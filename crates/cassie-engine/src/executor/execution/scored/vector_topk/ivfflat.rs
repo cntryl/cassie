@@ -1,12 +1,12 @@
 use std::time::Instant;
 
+use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::runtime::QueryExecutionControls;
 
 use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK, SqlVectorCandidate,
-};
+    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::{
     record_ivfflat_concurrent_source_change, source_generation_matches, wait_at_ann_rerank_boundary,
 };
@@ -206,7 +206,7 @@ fn rerank_ivfflat_candidates(
     top_needed: usize,
 ) -> Result<
     Option<(
-        std::collections::BinaryHeap<SqlVectorCandidate>,
+        std::collections::BinaryHeap<RankedCandidate>,
         crate::runtime::QueryMemoryReservation,
         usize,
     )>,
@@ -247,7 +247,7 @@ fn rerank_ivfflat_candidates(
         let score = spec.exact_distance(&vector);
         candidate_count = candidate_count.saturating_add(1);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: record.id,

@@ -1,5 +1,7 @@
 use std::collections::BinaryHeap;
 
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+
 use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
@@ -8,7 +10,7 @@ use crate::types::Value;
 use super::{SortDirection, VectorDistanceTopKSpec};
 
 pub(super) struct AccountedVectorTopK {
-    top: BinaryHeap<SqlVectorCandidate>,
+    top: BinaryHeap<RankedCandidate>,
     memory: QueryMemoryReservation,
 }
 
@@ -22,12 +24,12 @@ impl AccountedVectorTopK {
 
     pub(super) fn try_push(
         &mut self,
-        candidate: SqlVectorCandidate,
+        candidate: RankedCandidate,
         top_needed: usize,
     ) -> Result<(), CassieError> {
         if self.top.len() < top_needed {
             let previous_bytes = self.memory.bytes();
-            self.memory.try_grow(candidate.retained_bytes())?;
+            self.memory.try_grow(candidate_retained_bytes(&candidate))?;
             if let Err(error) = self.top.try_reserve_exact(1) {
                 self.memory.shrink_to(previous_bytes);
                 return Err(CassieError::ResourceLimit(format!(
@@ -43,8 +45,8 @@ impl AccountedVectorTopK {
             let previous_bytes = self
                 .top
                 .peek()
-                .map_or(0, SqlVectorCandidate::retained_bytes);
-            let next_bytes = candidate.retained_bytes();
+                .map_or(0, candidate_retained_bytes);
+            let next_bytes = candidate_retained_bytes(&candidate);
             if next_bytes > previous_bytes {
                 self.memory.try_grow(next_bytes - previous_bytes)?;
             }
@@ -58,40 +60,13 @@ impl AccountedVectorTopK {
         Ok(())
     }
 
-    pub(super) fn into_parts(self) -> (BinaryHeap<SqlVectorCandidate>, QueryMemoryReservation) {
+    pub(super) fn into_parts(self) -> (BinaryHeap<RankedCandidate>, QueryMemoryReservation) {
         (self.top, self.memory)
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct SqlVectorCandidate {
-    pub(super) sort_value: f64,
-    pub(super) score: f64,
-    pub(super) id: String,
-}
-
-impl SqlVectorCandidate {
-    fn is_better_than(&self, other: &Self) -> bool {
-        compare_sql_vector_candidates(self, other) == std::cmp::Ordering::Less
-    }
-
-    fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(self.id.len())
-    }
-}
-
-impl Eq for SqlVectorCandidate {}
-
-impl PartialOrd for SqlVectorCandidate {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for SqlVectorCandidate {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        compare_sql_vector_candidates(self, other)
-    }
+fn candidate_retained_bytes(candidate: &RankedCandidate) -> usize {
+    std::mem::size_of::<RankedCandidate>().saturating_add(candidate.id.len())
 }
 
 pub(super) fn candidate_sort_value(direction: &SortDirection, score: f64) -> f64 {
@@ -101,26 +76,17 @@ pub(super) fn candidate_sort_value(direction: &SortDirection, score: f64) -> f64
     }
 }
 
-pub(super) fn compare_sql_vector_candidates(
-    left: &SqlVectorCandidate,
-    right: &SqlVectorCandidate,
-) -> std::cmp::Ordering {
-    left.sort_value
-        .total_cmp(&right.sort_value)
-        .then_with(|| left.id.cmp(&right.id))
-}
-
 pub(super) fn vector_rows_from_top(
-    top: BinaryHeap<SqlVectorCandidate>,
+    top: BinaryHeap<RankedCandidate>,
     spec: &VectorDistanceTopKSpec,
 ) -> Vec<BatchRow> {
     let mut ranked = top.into_vec();
-    ranked.sort_by(compare_sql_vector_candidates);
+    ranked.sort_by(compare_ranked_candidates);
     vector_rows_from_ranked(ranked, spec)
 }
 
 pub(super) fn vector_rows_from_ranked(
-    ranked: Vec<SqlVectorCandidate>,
+    ranked: Vec<RankedCandidate>,
     spec: &VectorDistanceTopKSpec,
 ) -> Vec<BatchRow> {
     ranked

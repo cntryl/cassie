@@ -1,14 +1,13 @@
 use std::time::Instant;
 
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::runtime::accounted::AccountedVec;
 use crate::runtime::QueryExecutionControls;
 
 use super::candidate::{
-    candidate_sort_value, compare_sql_vector_candidates, vector_rows_from_ranked,
-    SqlVectorCandidate,
-};
+    candidate_sort_value, vector_rows_from_ranked};
 use super::diagnostics::{
     record_hnsw_concurrent_source_change, source_generation_matches, wait_at_ann_rerank_boundary,
 };
@@ -101,7 +100,7 @@ pub(super) fn execute_hnsw_vector_top_k(
         cassie.runtime.record_hnsw_fallback("candidate-exhausted");
         return Ok(None);
     }
-    reranked.sort_by(compare_sql_vector_candidates);
+    reranked.sort_by(compare_ranked_candidates);
     let exact_reranks = reranked.len();
     let rows = vector_rows_from_ranked(reranked, spec);
     drop(rerank_memory);
@@ -152,7 +151,7 @@ fn rerank_hnsw_candidates(
     candidates: Vec<crate::vector::hnsw::HnswCandidate>,
 ) -> Result<
     Option<(
-        Vec<SqlVectorCandidate>,
+        Vec<RankedCandidate>,
         crate::runtime::QueryMemoryReservation,
     )>,
     QueryError,
@@ -182,7 +181,7 @@ fn rerank_hnsw_candidates(
             return Ok(None);
         }
         let score = spec.exact_distance(&vector);
-        reranked.try_push_with(candidate.id.len(), || SqlVectorCandidate {
+        reranked.try_push_with(candidate.id.len(), || RankedCandidate {
             sort_value: candidate_sort_value(&spec.direction, score),
             score,
             id: candidate.id,

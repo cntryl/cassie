@@ -1,10 +1,11 @@
 //! Checked byte copying for scoped native BIT/VARBIT sort keys.
-use super::controls::SortKeyControls;
 use super::error::SortKeyError;
 use cassie_core::types::extended::ExtendedType;
 use cassie_core::types::semantic::SemanticValue;
 use cassie_core::types::typed::{TypedKey, TypedValue};
 use cassie_core::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Whether a value and its declared type select the native BIT key builder.
 #[must_use]
@@ -23,12 +24,12 @@ pub fn eligible(value: &Value, data_type: Option<&DataType>) -> bool {
 /// Builds the native BIT/VARBIT sort key, returning it with its retained bytes.
 ///
 /// # Errors
-/// Returns the controls' interruption or budget error, or a [`SortKeyError`]
+/// Returns the query's interruption or budget error, or a [`SortKeyError`]
 /// when the shape or the admitted directory is violated.
-pub fn build<J, A, R, C: SortKeyControls>(
+pub fn build<J, A, R>(
     value: &Value,
-    controls: &C,
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+    controls: &QueryExecutionControls,
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     build_observing(value, controls, |_| {})
 }
 
@@ -36,11 +37,11 @@ pub fn build<J, A, R, C: SortKeyControls>(
 ///
 /// # Errors
 /// Returns the same errors as [`build`].
-pub fn build_observing<J, A, R, C: SortKeyControls>(
+pub fn build_observing<J, A, R>(
     value: &Value,
-    controls: &C,
+    controls: &QueryExecutionControls,
     mut observe_chunk: impl FnMut(usize),
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     let Value::Typed(TypedValue::Bit(bit) | TypedValue::VarBit(bit)) = value else {
         return Err(SortKeyError::Execution("invalid controlled bit sort key shape".into()).into());
     };

@@ -1,19 +1,10 @@
-use super::{used, Controls, SelectParts};
+use super::{used, SelectParts};
+use cassie_runtime::controls::{ExecutionSettings, QueryExecutionControls};
 use cassie_sql::ast::QueryStatement;
+use std::time::Instant;
 
-struct Unlimited;
-
-impl Controls for Unlimited {
-    type Error = ();
-    type Reservation = ();
-
-    fn check_interruption(&self) -> Result<(), ()> {
-        Ok(())
-    }
-    fn reserve_query_memory(&self, _: usize) -> Result<(), ()> {
-        Ok(())
-    }
-    fn depth_error() {}
+fn unlimited() -> QueryExecutionControls {
+    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -26,7 +17,7 @@ fn should_keep_only_reachable_ctes() {
     };
 
     // Act
-    let live = used(&SelectParts::of(&select), &Unlimited).expect("analyze");
+    let live = used(&SelectParts::of(&select), &unlimited()).expect("analyze");
 
     // Assert
     assert!(live.contains(0));

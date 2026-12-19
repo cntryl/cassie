@@ -1,19 +1,20 @@
 //! Proven output-directory bound for controlled native ARRAY(Vector) keys.
-use super::controls::SortKeyControls;
 use super::error::SortKeyError;
 use cassie_core::request::accounted::retained::{add, mul};
 use cassie_core::types::semantic::SemanticValue;
 use cassie_core::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Returns the admitted byte bound for an ARRAY(Vector) value, or `None` for other shapes.
 ///
 /// # Errors
 /// Returns the controls' interruption error or an accounting error on overflow.
-pub fn bound<C: SortKeyControls>(
+pub fn bound(
     value: &Value,
     data_type: Option<&DataType>,
-    controls: &C,
-) -> Result<Option<usize>, C::Error> {
+    controls: &QueryExecutionControls,
+) -> Result<Option<usize>, CassieError> {
     let (Value::Array(array), Some(DataType::Array(element_type))) = (value, data_type) else {
         return Ok(None);
     };
@@ -43,11 +44,11 @@ pub fn bound<C: SortKeyControls>(
 /// Builds the ARRAY(Vector) sort key, returning it with its retained bytes.
 ///
 /// # Errors
-/// Returns the controls' interruption or budget error, or a [`SortKeyError`].
-pub fn build<J, A, R, C: SortKeyControls>(
+/// Returns the query's interruption or budget error, or a [`SortKeyError`].
+pub fn build<J, A, R>(
     value: &Value,
-    controls: &C,
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+    controls: &QueryExecutionControls,
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     build_observing(value, controls, |_| {})
 }
 
@@ -55,11 +56,11 @@ pub fn build<J, A, R, C: SortKeyControls>(
 ///
 /// # Errors
 /// Returns the same errors as [`build`].
-pub fn build_observing<J, A, R, C: SortKeyControls>(
+pub fn build_observing<J, A, R>(
     value: &Value,
-    controls: &C,
+    controls: &QueryExecutionControls,
     mut observe_component: impl FnMut(usize),
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     let Value::Array(array) = value else {
         return Err(invalid_shape().into());
     };

@@ -1,5 +1,4 @@
 //! Checked limb normalization for the scoped finite NUMERIC sort key.
-use super::controls::SortKeyControls;
 use super::error::SortKeyError;
 use cassie_core::request::accounted::retained::mul;
 use cassie_core::types::extended::numeric::{Numeric, NumericKey};
@@ -7,6 +6,8 @@ use cassie_core::types::extended::ExtendedType;
 use cassie_core::types::semantic::SemanticValue;
 use cassie_core::types::typed::{TypedKey, TypedValue};
 use cassie_core::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// A workspace step of the finite NUMERIC normalization, reported to observers.
 #[derive(Clone, Copy)]
@@ -39,11 +40,11 @@ pub fn bound(value: &Value, data_type: Option<&DataType>) -> Result<Option<usize
 /// Builds the normalized NUMERIC sort key, returning it with its retained bytes.
 ///
 /// # Errors
-/// Returns the controls' interruption or budget error, or a [`SortKeyError`].
-pub fn build<J, A, R, C: SortKeyControls>(
+/// Returns the query's interruption or budget error, or a [`SortKeyError`].
+pub fn build<J, A, R>(
     value: &Value,
-    controls: &C,
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+    controls: &QueryExecutionControls,
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     build_observing(value, controls, |_| {})
 }
 
@@ -51,11 +52,11 @@ pub fn build<J, A, R, C: SortKeyControls>(
 ///
 /// # Errors
 /// Returns the same errors as [`build`].
-pub fn build_observing<J, A, R, C: SortKeyControls>(
+pub fn build_observing<J, A, R>(
     value: &Value,
-    controls: &C,
+    controls: &QueryExecutionControls,
     mut observe: impl FnMut(NumericProgress),
-) -> Result<(SemanticValue<J, A, R>, usize), C::Error> {
+) -> Result<(SemanticValue<J, A, R>, usize), CassieError> {
     let Value::Typed(TypedValue::Numeric(Numeric::Finite { mantissa, scale })) = value else {
         return Err(invalid_shape().into());
     };

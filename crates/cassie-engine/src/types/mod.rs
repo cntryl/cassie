@@ -17,7 +17,7 @@ pub mod array;
 #[doc(hidden)]
 pub use cassie_expressions::values::context;
 pub use cassie_expressions::values::extended;
-pub use cassie_expressions::values::graph;
+pub use cassie_catalog::catalog::graph;
 #[doc(hidden)]
 pub use cassie_expressions::values::jsonb;
 pub(crate) use cassie_core::types::lanes;

@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
 use crate::app::{Cassie, CassieSession};
-use crate::catalog::metadata::RestCatalogSource;
+use crate::catalog::rest_catalog::RestCatalogSource;
 use crate::catalog::{FunctionArgMeta, IndexKind, PropertyGraphMeta, RelationId};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;

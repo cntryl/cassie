@@ -1,5 +1,6 @@
 //! Discover staged composite probes without allocating their predicate values.
 
+use crate::catalog::CatalogQueryIndexes;
 use super::{eligible_composite_index, DmlRowRequest, Expr};
 use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};

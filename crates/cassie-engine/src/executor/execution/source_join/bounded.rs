@@ -1,3 +1,4 @@
+use crate::catalog::CatalogQueryIndexes;
 use super::{
     accounting, catalog, check_timeout, collection_join_columns, collection_scan_fields,
     combine_all, combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,

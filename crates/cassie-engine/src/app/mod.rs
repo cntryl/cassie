@@ -67,7 +67,7 @@ pub(crate) use access::{require_table_read, session_is_unprivileged};
 mod cache;
 mod copy_csv;
 #[doc(hidden)]
-pub mod copy_decode;
+pub use cassie_catalog::catalog::copy_decode;
 #[doc(hidden)]
 pub mod enum_parameters;
 mod error_conversions;

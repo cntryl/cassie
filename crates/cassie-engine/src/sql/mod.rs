@@ -20,7 +20,7 @@ pub mod pagination;
 mod parameters;
 pub mod parser;
 pub(crate) use cassie_sql::projection_slot;
-pub(crate) mod subquery_outcome;
+pub(crate) use cassie_catalog::subquery_outcome;
 pub(crate) use subquery_outcome::{SubqueryExprWidthError, SubqueryOutcome};
 pub(crate) use cassie_expressions::functions::series_signature;
 mod source_identity;

@@ -4,7 +4,6 @@ pub mod array;
 pub mod executor_semantic;
 pub mod context;
 pub mod extended;
-pub mod graph;
 pub mod jsonb;
 pub mod numeric_comparison;
 pub mod numeric_validation;

@@ -314,7 +314,7 @@ fn qualify_alias_source(
     } else {
         Ok(source_rows::qualify_batches(
             batches,
-            &crate::sql::binder::alias_row_qualifier(alias),
+            &cassie_binder::aliases::qualifier(alias),
         ))
     }
 }

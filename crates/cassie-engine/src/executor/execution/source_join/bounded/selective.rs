@@ -50,7 +50,7 @@ impl<'a> Relation<'a> {
             return None;
         }
         let qualifier = alias.map_or(Cow::Borrowed(collection.as_str()), |name| {
-            Cow::Owned(crate::sql::binder::alias_row_qualifier(name))
+            Cow::Owned(cassie_binder::aliases::qualifier(name))
         });
         let names = collection_scan_fields(env, collection)?;
         Some(Self {

@@ -125,7 +125,7 @@ pub(super) fn outer_qualifier(source: &QuerySource) -> Option<String> {
         QuerySource::Subquery { alias, .. } => Some(alias.to_ascii_lowercase()),
         QuerySource::Cte(name) => Some(crate::sql::cte_identity::folded_qualifier(name)),
         QuerySource::TableFunction { name, .. } => Some(name.to_ascii_lowercase()),
-        QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
+        QuerySource::Aliased { alias, .. } => Some(cassie_binder::aliases::qualifier(alias)),
         _ => None,
     }
 }

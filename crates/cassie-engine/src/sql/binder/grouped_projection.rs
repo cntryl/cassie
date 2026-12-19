@@ -453,7 +453,7 @@ impl BaseRelation<'_> {
     fn qualifiers(&self) -> Vec<String> {
         self.alias.map_or_else(
             || crate::catalog::qualifier_variants(self.table.as_str()),
-            |alias| vec![super::aliases::qualifier(alias)],
+            |alias| vec![cassie_binder::aliases::qualifier(alias)],
         )
     }
 }

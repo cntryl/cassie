@@ -44,7 +44,7 @@ impl<'a> Input<'a> {
         controls: &QueryExecutionControls,
     ) -> Result<Option<Self>, CassieError> {
         let qualifier = if let QuerySource::Aliased { alias, .. } = source {
-            Some(crate::sql::binder::alias_row_qualifier(alias))
+            Some(cassie_binder::aliases::qualifier(alias))
         } else {
             None
         };

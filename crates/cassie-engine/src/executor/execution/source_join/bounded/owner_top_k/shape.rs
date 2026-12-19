@@ -151,7 +151,7 @@ impl<'a> Side<'a> {
         };
         column_aliases.is_empty().then(|| Self {
             name,
-            qualifier: crate::sql::binder::alias_row_qualifier(alias),
+            qualifier: cassie_binder::aliases::qualifier(alias),
         })
     }
 

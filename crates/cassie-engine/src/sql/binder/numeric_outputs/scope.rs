@@ -141,7 +141,7 @@ impl Analyzer<'_> {
 
             QuerySource::Aliased { source, alias, .. } => {
                 let inner = self.source(source, ctes, outer_fields)?;
-                let qualifier = super::super::aliases::qualifier(alias);
+                let qualifier = cassie_binder::aliases::qualifier(alias);
                 let mut result = exported_scope(inner.output, std::slice::from_ref(&qualifier));
                 let lookup = inner
                     .lookup

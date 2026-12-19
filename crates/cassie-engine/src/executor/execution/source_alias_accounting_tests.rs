@@ -65,7 +65,7 @@ fn should_retain_aliased_cte_source_qualification_until_output_drop() {
             controls: &controls,
         };
         let alias = "q".repeat(4096);
-        let qualifier = crate::sql::binder::alias_row_qualifier(&alias);
+        let qualifier = cassie_binder::aliases::qualifier(&alias);
         // Act
         let (output, _) =
             execute_query_source(&env, &source(alias), &mut context, true, None, None)
@@ -148,7 +148,7 @@ fn should_retain_aliased_cte_array_null_template_until_drop() {
             controls: &controls,
         };
         let alias = "q".repeat(4096);
-        let qualifier = crate::sql::binder::alias_row_qualifier(&alias);
+        let qualifier = cassie_binder::aliases::qualifier(&alias);
         // Act
         let template =
             source_shape::null_row(&env, &source(alias), &context).expect("aliased NULL template");

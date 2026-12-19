@@ -603,7 +603,7 @@ fn relations<'p>(
             QuerySource::Collection(_) => crate::sql::physical_collection(inner)?,
             _ => return None,
         };
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         if !column_aliases.is_empty()
             || relations
                 .iter()

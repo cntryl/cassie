@@ -280,7 +280,7 @@ pub(super) fn attach_types(
 
 fn source_qualifier(source: &QuerySource) -> Option<String> {
     match source {
-        QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
+        QuerySource::Aliased { alias, .. } => Some(cassie_binder::aliases::qualifier(alias)),
         QuerySource::TableSample { source, .. } => source_qualifier(source),
         QuerySource::Collection(name) => Some(name.to_string()),
         QuerySource::Cte(name) => Some(crate::sql::cte_identity::qualifier(name)),

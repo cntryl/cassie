@@ -51,5 +51,5 @@ pub(super) fn alias_qualifier(
 ) -> Result<(String, QueryMemoryReservation), QueryError> {
     check_timeout(env.controls)?;
     let scratch = source_collection::qualification_scratch(env, alias)?;
-    Ok((crate::sql::binder::alias_row_qualifier(alias), scratch))
+    Ok((cassie_binder::aliases::qualifier(alias), scratch))
 }

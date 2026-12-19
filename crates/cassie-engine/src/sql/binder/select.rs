@@ -750,7 +750,7 @@ pub(super) fn source_fields(
                 &[]
             };
             let names = super::aliases::columns(source, column_names, catalog, scope)?;
-            let qualifier = super::aliases::qualifier(alias);
+            let qualifier = cassie_binder::aliases::qualifier(alias);
             // Alias columns already contain canonical SQL field keys. Do not
             // quote those keys again as literal catalog field spellings.
             let mut fields = HashSet::new();

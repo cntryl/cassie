@@ -168,7 +168,7 @@ fn collect_values_columns<'a>(
     env.controls.check_interruption()?;
     if let Some((alias, names)) = super::super::exists_correlated::named_values_columns(source) {
         let _scratch = admission::reserve_clone(&alias, env.controls)?;
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         let name_bytes = add(mul(qualifier.len(), 2)?, 64)?;
         for (ordinal, visible) in names.iter().enumerate() {
             env.controls.check_interruption()?;

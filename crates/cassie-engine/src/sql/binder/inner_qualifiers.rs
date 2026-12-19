@@ -135,7 +135,7 @@ impl<'a> Scope<'a> {
             return Ok(());
         };
         // An alias qualifies its fields by a carrier derived from the alias name.
-        let carrier = super::alias_row_qualifier(qualifier);
+        let carrier = cassie_binder::aliases::qualifier(qualifier);
         let defined_here =
             self.qualifiers.contains(qualifier) || self.qualifiers.contains(carrier.as_str());
         if !defined_here

@@ -120,7 +120,7 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         Some(Self {
             collection,
             qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),

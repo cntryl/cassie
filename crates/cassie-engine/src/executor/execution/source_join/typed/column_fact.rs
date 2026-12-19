@@ -447,7 +447,7 @@ fn has_source_overlay(env: &SourceExecutionEnv<'_>, collection: &str) -> bool {
 
 fn source_qualifier(source: &QuerySource) -> Option<String> {
     match source {
-        QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
+        QuerySource::Aliased { alias, .. } => Some(cassie_binder::aliases::qualifier(alias)),
         QuerySource::Collection(name) => Some(name.to_string()),
         _ => None,
     }

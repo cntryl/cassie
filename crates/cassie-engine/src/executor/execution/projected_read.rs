@@ -216,7 +216,7 @@ pub(super) fn finalize_projected_filtered_read_with_index_usage(
     if let crate::sql::ast::QuerySource::Aliased { alias, .. } = &finalization.plan.source {
         // Physical reads use canonical stored field keys. Retain the source's
         // namespace as row aliases before evaluating qualified expressions.
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         for batch in &mut batches {
             *batch = std::mem::take(batch)
                 .into_iter()

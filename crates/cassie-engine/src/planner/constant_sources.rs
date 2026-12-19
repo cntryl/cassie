@@ -83,7 +83,7 @@ pub(crate) fn inline(
     let mut memory = controls.reserve_query_memory(add(qualifier_bytes, names_bytes)?)?;
     let input = Input {
         cells,
-        qualifier: alias.map(crate::sql::binder::alias_row_qualifier),
+        qualifier: alias.map(cassie_binder::aliases::qualifier),
         names: (!names.is_empty()).then(|| {
             names
                 .iter()

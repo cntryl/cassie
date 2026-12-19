@@ -9,7 +9,7 @@ use crate::sql::ast::{Expr, FunctionCall, WindowFunctionCall};
 use crate::types::Value;
 
 use super::state::AggregateAccumulator;
-use super::state_numeric::NumericSum;
+use cassie_executor::aggregate::numeric::NumericSum;
 use super::QueryError;
 
 pub(super) fn evaluate<'a>(

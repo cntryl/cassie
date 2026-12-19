@@ -17,6 +17,7 @@ use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 #[path = "aggregate_exec/bitwise.rs"]
 mod bitwise;
 mod boolean;
+mod error_map;
 mod bounded_rollup;
 pub(super) use bounded_rollup::IntegerRollupGroups;
 mod collection_json;
@@ -58,7 +59,6 @@ mod rewrite;
 mod state;
 #[path = "aggregate_exec/state_input.rs"]
 mod state_input;
-mod state_numeric;
 mod statistical;
 pub(super) mod subtotal;
 #[cfg(test)]
@@ -71,7 +71,6 @@ pub(super) use window::WindowFold;
 #[cfg(test)]
 pub(super) use window::{observe_window_work, WindowWork};
 
-use bitwise::BitwiseState;
 use collection_json::AggregateOutput;
 use group_keys::GroupValues;
 use group_memory::GroupMemory;
@@ -585,7 +584,7 @@ fn parallel_aggregation_eligibility(
         !matches!(
             spec.function.name.to_ascii_lowercase().as_str(),
             "count" | "sum" | "avg" | "min" | "max" | "any_value"
-        ) && boolean::BooleanState::new(&spec.function.name).is_none()
+        ) && boolean::state_for(&spec.function.name).is_none()
             && !crate::sql::functions::function(&spec.function.name).is_some_and(|metadata| {
                 crate::sql::functions::statistical::is_statistical_function(metadata.id)
             })
@@ -638,7 +637,7 @@ fn expr_supports_parallel_aggregation(
                     name.as_str(),
                     "count" | "sum" | "avg" | "min" | "max" | "any_value"
                 )
-                && boolean::BooleanState::new(&function.name).is_none()
+                && boolean::state_for(&function.name).is_none()
                 && !crate::sql::functions::function(&function.name).is_some_and(|metadata| {
                     crate::sql::functions::statistical::is_statistical_function(metadata.id)
                 })
@@ -759,14 +758,14 @@ fn evaluate_aggregate(
     }
     let is_string_aggregate = crate::sql::functions::function(&function.name)
         .is_some_and(|metadata| metadata.id == crate::sql::functions::FunctionId::StringAgg);
-    let is_bitwise_aggregate = BitwiseState::new(function).is_some();
+    let is_bitwise_aggregate = bitwise::state_for(function).is_some();
     let is_any_value_aggregate = crate::sql::functions::function(&function.name)
         .is_some_and(|metadata| metadata.id == crate::sql::functions::FunctionId::AnyValue);
     if matches!(name.as_str(), "count" | "sum" | "avg" | "min" | "max")
         || is_string_aggregate
         || is_bitwise_aggregate
         || is_any_value_aggregate
-        || boolean::BooleanState::new(&function.name).is_some()
+        || boolean::state_for(&function.name).is_some()
         || crate::sql::functions::function(&function.name).is_some_and(|metadata| {
             crate::sql::functions::regression::is_regression_function(metadata.id)
         })

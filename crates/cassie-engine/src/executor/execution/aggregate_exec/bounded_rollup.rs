@@ -2,11 +2,12 @@
 
 use std::mem::size_of;
 
+use cassie_executor::aggregate::numeric::NumericSum;
+
 use super::{
     aggregate_specs,
     collection_json::{AggregateOutput, OutputRow},
     finish_grouped_output, group_keys,
-    state_numeric::NumericSum,
     AggregateAccumulator, AggregateExecutionContext, Batch, BatchRow, Entry, FunctionCall,
     GroupValues, KeyedMap, QueryError, SemanticKey, Value,
 };

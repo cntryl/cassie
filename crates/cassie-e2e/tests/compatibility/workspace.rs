@@ -92,7 +92,7 @@ fn should_keep_subsystems_independent_of_engine() {
                         .dependencies
                         .iter()
                         .map(|dep| dep.name.as_str())
-                        .filter(|dep| packages.contains_key(dep)),
+                        .filter(|dep| packages.contains_key(*dep)),
                 );
             }
         }

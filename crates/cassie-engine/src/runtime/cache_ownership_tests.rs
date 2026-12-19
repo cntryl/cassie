@@ -317,3 +317,68 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
     assert_eq!(requester.current_query_memory_bytes(), 0);
     assert_eq!(producer.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_charge_shared_cache_views_locally_and_only_their_headers_to_the_pool() {
+    // Arrange
+    use crate::runtime::QueryMemoryReservation;
+    use std::num::NonZeroUsize;
+
+    let budget = 64 * 1024;
+    let runtime = RuntimeState::new(CassieRuntimeLimits {
+        query_memory_budget_bytes: budget,
+        shared_query_memory_budget_bytes: NonZeroUsize::new(budget),
+        ..CassieRuntimeLimits::default()
+    })
+    .expect("runtime with a shared pool");
+    let pool = runtime.shared_query_memory.as_ref().expect("shared pool");
+    let producer = runtime.query_controls(Instant::now());
+    let first = runtime.query_controls(Instant::now());
+    let second = runtime.query_controls(Instant::now());
+    let cached = result(&producer);
+    let payload = cached.retained_bytes();
+    runtime.execution_result_cache_store(&key(), cached);
+    let resident = pool.current_bytes();
+
+    // Act
+    let lookup = |request| {
+        runtime
+            .execution_result_cache_lookup_with_controls(&key(), request)
+            .expect("admit view")
+            .expect("cache hit")
+    };
+    let left = lookup(&first);
+    let right = lookup(&second);
+    let header = left.exposure_storage_bytes();
+    let shared = left.shares_storage(&right);
+    let viewed = pool.current_bytes();
+    let sibling = left.admission().try_sibling(17).expect("sibling");
+    let before = pool.current_bytes();
+    let converted = QueryMemoryReservation::from(sibling);
+    let after = pool.current_bytes();
+    let charged = first.current_query_memory_bytes();
+    drop(converted);
+    let released = first.current_query_memory_bytes();
+    runtime.invalidate_execution_result_cache();
+    let pinned = pool.current_bytes();
+    drop(left);
+    let remaining = pool.current_bytes();
+    let second_local = second.current_query_memory_bytes();
+    drop(right);
+
+    // Assert
+    assert!(shared);
+    assert!(header > 0);
+    assert_eq!(viewed, resident + 2 * header);
+    assert_eq!(before, viewed + 17);
+    assert_eq!(after, before);
+    assert_eq!(charged, payload + header + 17);
+    assert_eq!(released, payload + header);
+    assert_eq!(pinned, payload + 2 * header);
+    assert_eq!(remaining, payload + header);
+    assert_eq!(second_local, payload + header);
+    assert_eq!(first.current_query_memory_bytes(), 0);
+    assert_eq!(second.current_query_memory_bytes(), 0);
+    assert_eq!(producer.current_query_memory_bytes(), 0);
+    assert_eq!(pool.current_bytes(), 0);
+}

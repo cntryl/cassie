@@ -334,19 +334,27 @@ fn should_not_retire_a_replacement_when_an_owning_nested_statement_fails() {
         "WITH inserted AS (INSERT INTO owned_nested_rows VALUES (7) RETURNING id) SELECT id / (id - id) FROM inserted",
     ] {
         // Arrange
-        let cassie = crate::app::Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default()).unwrap();
+        let cassie = crate::app::Cassie::new_in_memory_with_config(
+            crate::config::CassieRuntimeConfig::default(),
+        )
+        .unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("owned_nested", None);
-        cassie.execute_sql(&session, "CREATE TABLE owned_nested_rows (id INT)", vec![]).unwrap();
+        cassie
+            .execute_sql(&session, "CREATE TABLE owned_nested_rows (id INT)", vec![])
+            .unwrap();
         let worker_cassie = cassie.clone();
         let worker_session = session.clone();
         let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let _pause = CassieSession::pause_owned_transaction_start_for_test(entered_tx, resume_rx);
+            let _pause =
+                CassieSession::pause_owned_transaction_start_for_test(entered_tx, resume_rx);
             worker_cassie.execute_sql(&worker_session, sql, vec![])
         });
-        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         session.rollback_transaction();
         session.begin_transaction(None).unwrap();
         let owner_b = session.transaction_unique_owner_id();
@@ -356,11 +364,21 @@ fn should_not_retire_a_replacement_when_an_owning_nested_statement_fails() {
         let old = worker.join().unwrap();
 
         // Assert
-        assert_eq!(old.unwrap_err().sql_state(), "25000", "old owning statement: {sql}");
+        assert_eq!(
+            old.unwrap_err().sql_state(),
+            "25000",
+            "old owning statement: {sql}"
+        );
         assert!(session.is_transaction_active());
         assert!(!session.is_transaction_failed());
         assert_eq!(session.transaction_unique_owner_id(), owner_b);
-        assert_eq!(cassie.execute_sql(&session, "SELECT id FROM owned_nested_rows", vec![]).unwrap().rows(), &[] as &[Vec<crate::types::Value>]);
+        assert_eq!(
+            cassie
+                .execute_sql(&session, "SELECT id FROM owned_nested_rows", vec![])
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
     }
 }
 
@@ -547,7 +565,7 @@ fn should_preserve_the_captured_owner_when_recovery_latches_after_admission() {
                         (parsed, "ROLLBACK"),
                         fingerprint,
                         (vec![], &[]),
-                        crate::runtime::ExecutionMode::ExtendedQuery,
+                        cassie_runtime::cache::ExecutionMode::ExtendedQuery,
                         &cancellation,
                     )
                 }
@@ -894,9 +912,11 @@ fn should_detach_only_the_explicit_unscoped_cleanup_clone() {
         operation.operation_failure_authority().unwrap().identity(),
         owner
     );
-    assert!(CassieSession::ensure_admitted_operation_owner(
-        operation.operation_failure_authority().unwrap()
-    )
-    .is_err());
+    assert!(
+        CassieSession::ensure_admitted_operation_owner(
+            operation.operation_failure_authority().unwrap()
+        )
+        .is_err()
+    );
     assert!(!root.is_transaction_failed());
 }

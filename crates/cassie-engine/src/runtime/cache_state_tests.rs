@@ -1,9 +1,9 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::ExecutionMode;
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
 
 fn key(id: u64) -> ExecutionResultCacheKey {
     ExecutionResultCacheKey {
@@ -93,9 +93,7 @@ fn should_account_variable_width_replacement_under_the_result_cache_byte_limit()
     assert_payload(&runtime, &second, 8_192);
     runtime.invalidate_execution_result_cache();
     assert_eq!(runtime.execution_result_cache_size(), (0, 0));
-    let cache = runtime.execution_result_cache.lock().expect("cache state");
-    assert!(cache.entries.is_empty());
-    assert!(cache.order.is_empty());
+    assert_eq!(runtime.execution_result_cache_retained_bytes(), 0);
 }
 
 #[test]
@@ -147,9 +145,7 @@ fn should_preserve_returned_result_ownership_after_cache_retirement() {
         "caller owns its independent result after cache retirement"
     );
     drop(returned);
-    let cache = runtime.execution_result_cache.lock().expect("cache state");
-    assert!(cache.entries.is_empty());
-    assert!(cache.order.is_empty());
+    assert_eq!(runtime.execution_result_cache_retained_bytes(), 0);
 }
 
 #[test]

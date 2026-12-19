@@ -1,0 +1,158 @@
+//! Stable query/cache identity records and parameter shaping.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Write};
+
+use cassie_core::types::{Value, typed::TypedValue};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExecutionMode {
+    SimpleQuery,
+    DescribeQuery,
+    ExtendedQuery,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PlanCacheKey {
+    pub sql_fingerprint: u64,
+    pub schema_epoch: u64,
+    pub data_epoch: u64,
+    pub index_feedback_epoch: u64,
+    pub cost_model_version: u32,
+    #[serde(default)]
+    pub adaptive_config_hash: u64,
+    pub parameter_shape: Vec<ParameterShape>,
+    pub mode: ExecutionMode,
+    pub database: Option<String>,
+    #[serde(default)]
+    pub search_path: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ParameterShape {
+    Null,
+    Bool,
+    Int64,
+    Float64,
+    String,
+    Vector(usize),
+    Array,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExecutionResultCacheKey {
+    pub sql_fingerprint: u64,
+    pub params_hash: u64,
+    pub schema_epoch: u64,
+    pub data_epoch: u64,
+    pub user: String,
+    pub database: Option<String>,
+    pub search_path: Vec<String>,
+    pub settings_fingerprint: u64,
+    pub mode: ExecutionMode,
+}
+
+/// Hashes parameter values without materializing JSON serialization buffers.
+///
+/// # Panics
+/// Panics if a JSON value cannot serialize into the infallible hashing sink.
+#[must_use]
+pub fn hash_params(params: &[Value]) -> u64 {
+    fn hash_value(hasher: &mut DefaultHasher, value: &Value) {
+        match value {
+            Value::Null => 0u8.hash(hasher),
+            Value::Bool(value) => {
+                1u8.hash(hasher);
+                value.hash(hasher);
+            }
+            Value::Int64(value) => {
+                2u8.hash(hasher);
+                value.hash(hasher);
+            }
+            Value::Float64(value) => {
+                3u8.hash(hasher);
+                value.to_bits().hash(hasher);
+            }
+            Value::String(value) => {
+                4u8.hash(hasher);
+                value.hash(hasher);
+            }
+            Value::Vector(vector) => {
+                5u8.hash(hasher);
+                vector.values.len().hash(hasher);
+                for value in &vector.values {
+                    value.to_bits().hash(hasher);
+                }
+            }
+            Value::Array(array) => {
+                8u8.hash(hasher);
+                array.dimensions().len().hash(hasher);
+                for dimension in array.dimensions() {
+                    dimension.length.hash(hasher);
+                    dimension.lower_bound.hash(hasher);
+                }
+                for value in array.elements() {
+                    hash_value(hasher, value);
+                }
+            }
+            Value::Json(value) => {
+                6u8.hash(hasher);
+                serde_json::to_writer(JsonHashWriter(hasher), value)
+                    .expect("JSON values serialize into the parameter hasher");
+                hasher.write_u8(0xff);
+            }
+            Value::Typed(TypedValue::Real(value)) => {
+                9u8.hash(hasher);
+                value.to_bits().hash(hasher);
+            }
+            Value::Typed(value) => {
+                7u8.hash(hasher);
+                value.key().hash(hasher);
+            }
+        }
+    }
+
+    let mut hasher = DefaultHasher::new();
+    for param in params {
+        hash_value(&mut hasher, param);
+    }
+    hasher.finish()
+}
+
+/// Converts values to the parameter families used by the plan cache.
+#[must_use]
+pub fn parameter_shape(params: &[Value]) -> Vec<ParameterShape> {
+    params.iter().map(parameter_shape_for_value).collect()
+}
+
+fn parameter_shape_for_value(value: &Value) -> ParameterShape {
+    match value {
+        Value::Null => ParameterShape::Null,
+        Value::Bool(_) => ParameterShape::Bool,
+        Value::Int64(_) => ParameterShape::Int64,
+        Value::Float64(_) => ParameterShape::Float64,
+        Value::String(_) | Value::Typed(_) => ParameterShape::String,
+        Value::Vector(vector) => ParameterShape::Vector(vector.values.len()),
+        Value::Json(_) => ParameterShape::Json,
+        Value::Array(_) => ParameterShape::Array,
+    }
+}
+
+struct JsonHashWriter<'a>(&'a mut DefaultHasher);
+
+impl Write for JsonHashWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod tests;

@@ -1,14 +1,15 @@
 //! Plain TEXT fixtures and real private-helper invocation for RETURNING probes.
 use super::super::{
-    build_dml_result, BatchRow, Cassie, CassieSession, DmlResultContext, QueryError,
-    QueryExecutionControls, SelectItem, Value,
+    BatchRow, Cassie, CassieSession, DmlResultContext, QueryError, QueryExecutionControls,
+    SelectItem, Value, build_dml_result,
 };
-use super::observer::{record, Hook, Observation, Phase, Records};
+use super::observer::{Hook, Observation, Phase, Records, record};
 use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryMemoryReservation};
+use crate::runtime::{QueryCancellationHandle, QueryMemoryReservation};
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
+use cassie_runtime::cache::ExecutionMode;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -307,12 +308,17 @@ pub(super) fn helper_run(
             .active_operator_workers,
         0
     );
-    assert!(records
-        .borrow()
-        .iter()
-        .flat_map(|record| &record.roots)
-        .all(super::observer::Roots::retired));
-    println!("helper leased={leased} caller={retain_caller} budget={budget} setup={setup_peak} peak={peak} retained={retained} phases={}", records.borrow().len());
+    assert!(
+        records
+            .borrow()
+            .iter()
+            .flat_map(|record| &record.roots)
+            .all(super::observer::Roots::retired)
+    );
+    println!(
+        "helper leased={leased} caller={retain_caller} budget={budget} setup={setup_peak} peak={peak} retained={retained} phases={}",
+        records.borrow().len()
+    );
     HelperRun {
         result,
         records,
@@ -413,11 +419,13 @@ pub(super) fn dml_run(budget: usize) -> DmlRun {
         0
     );
     fixture.assert_readback(result.is_ok());
-    assert!(records
-        .borrow()
-        .iter()
-        .flat_map(|record| &record.roots)
-        .all(super::observer::Roots::retired));
+    assert!(
+        records
+            .borrow()
+            .iter()
+            .flat_map(|record| &record.roots)
+            .all(super::observer::Roots::retired)
+    );
     println!(
         "actual DML budget={budget} peak={peak} result={:?} phases={}",
         result.as_ref().map(|result| (

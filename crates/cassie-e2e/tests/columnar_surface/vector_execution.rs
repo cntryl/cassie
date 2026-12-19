@@ -1,7 +1,7 @@
 //! Issue #1358: eligible queries over column tables read vector batches (no row
 //! documents), equal the heap tables, and report why the rest read documents.
 
-use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
+use super::pair::{COL, Pair, ROW, with_pair, with_pair_config};
 use cassie::types::Value;
 use cassie_storage::adapter::ColumnVectorReadSnapshot;
 
@@ -697,7 +697,7 @@ fn should_fall_back_with_the_unsupported_transport_budget_label() {
                         &pair.session,
                         &format!("INSERT INTO t_{mode} VALUES {ROWS}"),
                         vec![],
-                        cassie::runtime::ExecutionMode::SimpleQuery,
+                        cassie_runtime::cache::ExecutionMode::SimpleQuery,
                         &setup,
                     )
                     .expect("seed the table under independent setup controls");

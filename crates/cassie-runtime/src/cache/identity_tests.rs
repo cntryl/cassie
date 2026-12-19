@@ -1,8 +1,51 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::types::Value;
+use cassie_core::types::Value;
 
-use super::hash_params;
+use super::{ParameterShape, hash_params, parameter_shape};
+
+#[test]
+fn should_keep_float_parameter_hashes_sensitive_to_exact_bits() {
+    // Arrange
+    let positive_zero = [Value::Float64(0.0)];
+    let negative_zero = [Value::Float64(-0.0)];
+
+    // Act
+    let positive_hash = hash_params(&positive_zero);
+    let negative_hash = hash_params(&negative_zero);
+
+    // Assert
+    assert_ne!(positive_hash, negative_hash);
+}
+
+#[test]
+fn should_preserve_parameter_shapes_for_cache_keys() {
+    // Arrange
+    let params = [
+        Value::Null,
+        Value::Bool(true),
+        Value::Int64(1),
+        Value::Float64(1.0),
+        Value::String("value".to_owned()),
+        Value::Json(serde_json::json!({ "key": "value" })),
+    ];
+
+    // Act
+    let shapes = parameter_shape(&params);
+
+    // Assert
+    assert_eq!(
+        shapes,
+        vec![
+            ParameterShape::Null,
+            ParameterShape::Bool,
+            ParameterShape::Int64,
+            ParameterShape::Float64,
+            ParameterShape::String,
+            ParameterShape::Json,
+        ]
+    );
+}
 
 #[test]
 fn should_preserve_default_hasher_json_parameter_identity() {

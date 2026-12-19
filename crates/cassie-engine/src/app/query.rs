@@ -1,10 +1,11 @@
 use super::query_explain::QueryExplainOutput;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 #[path = "query_explain_entry.rs"]
 mod query_explain_entry;
 use super::{
-    current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
-    CassieSession, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
-    QueryCancellationHandle, QueryExecutionControls, QueryStatement,
+    Arc, Cassie, CassieError, CassieSession, Instant, PlanCacheProvenance, QueryCancellationHandle,
+    QueryExecutionControls, QueryStatement, current_time_millis, query_cache,
+    unsupported_sql_error,
 };
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
@@ -20,7 +21,7 @@ const PLAN_CACHE_COST_MODEL_VERSION: u32 = 38;
 pub(super) struct QueryCacheContext {
     pub(super) is_select: bool,
     pub(super) cache_key: Option<PlanCacheKey>,
-    pub(super) exec_cache_key: Option<crate::runtime::ExecutionResultCacheKey>,
+    pub(super) exec_cache_key: Option<cassie_runtime::cache::ExecutionResultCacheKey>,
     _key_memory: Option<crate::runtime::QueryMemoryReservation>,
 }
 

@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::cache::ExecutionMode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn assert_capture_interruption(deadline: bool) {
@@ -76,7 +77,12 @@ fn assert_capture_interruption(deadline: bool) {
 #[test]
 fn should_fail_current_owner_when_pgwire_capture_wait_is_canceled() {
     const CASE: &str = "pgwire_capture_canceled";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_capture_tests::should_fail_current_owner_when_pgwire_capture_wait_is_canceled", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_capture_tests::should_fail_current_owner_when_pgwire_capture_wait_is_canceled",
+        CASE,
+    ) {
+        return;
+    }
     // Arrange: the helper holds the root mutex and awaits real capture contention.
     // Act: it cancels and releases the lock.
     // Assert: the helper checks QueryCanceled, the failed owner and released slot.
@@ -87,7 +93,12 @@ fn should_fail_current_owner_when_pgwire_capture_wait_is_canceled() {
 #[test]
 fn should_fail_current_owner_when_pgwire_capture_wait_exceeds_deadline() {
     const CASE: &str = "pgwire_capture_deadline";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_capture_tests::should_fail_current_owner_when_pgwire_capture_wait_exceeds_deadline", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_capture_tests::should_fail_current_owner_when_pgwire_capture_wait_exceeds_deadline",
+        CASE,
+    ) {
+        return;
+    }
     // Arrange: the helper holds the root mutex and awaits real capture contention.
     // Act: the observer expires the worker's own controls and the helper releases the lock.
     // Assert: the helper checks DeadlineExceeded, the failed owner and released slot.
@@ -98,7 +109,12 @@ fn should_fail_current_owner_when_pgwire_capture_wait_exceeds_deadline() {
 #[test]
 fn should_capture_replacement_after_pgwire_worker_admission() {
     const CASE: &str = "pgwire_capture_replacement";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_capture_tests::should_capture_replacement_after_pgwire_worker_admission", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_capture_tests::should_capture_replacement_after_pgwire_worker_admission",
+        CASE,
+    ) {
+        return;
+    }
     {
         // Arrange: pause after the actual worker permit and timeout snapshot,
         // before capture, without retaining the transaction mutex.
@@ -197,7 +213,12 @@ fn should_cancel_pgwire_before_installing_statement_text() {
 #[test]
 fn should_preserve_pgwire_unsupported_error_after_statement_text_is_installed() {
     const CASE: &str = "pgwire_cancel_after_statement_text";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_capture_tests::should_preserve_pgwire_unsupported_error_after_statement_text_is_installed", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_capture_tests::should_preserve_pgwire_unsupported_error_after_statement_text_is_installed",
+        CASE,
+    ) {
+        return;
+    }
     {
         // Arrange: the future scoped hook pauses after actual statement-text installation.
         let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())

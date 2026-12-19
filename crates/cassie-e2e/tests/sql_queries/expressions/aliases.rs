@@ -1,8 +1,8 @@
 use super::support_sql_fixture::sql_fixture;
 use cassie::planner::physical::ReadAccessPath;
-use cassie::runtime::ExecutionMode;
-use cassie::sql::{parse_statement, QuerySource};
+use cassie::sql::{QuerySource, parse_statement};
 use cassie::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 
 #[test]
 fn should_bind_ordinary_aliases_without_changing_underlying_columns() {
@@ -218,12 +218,16 @@ fn should_join_aliased_relations_with_parameterized_pagination() {
         vec![vec![Value::Int64(2), Value::Int64(20)]]
     );
     assert!(fixture.execute("SELECT records.id FROM records r").is_err());
-    assert!(fixture
-        .execute("SELECT r.id FROM records AS \"R\"")
-        .is_err());
-    assert!(fixture
-        .execute("SELECT id FROM records l JOIN records r ON l.id=r.id")
-        .is_err());
+    assert!(
+        fixture
+            .execute("SELECT r.id FROM records AS \"R\"")
+            .is_err()
+    );
+    assert!(
+        fixture
+            .execute("SELECT id FROM records l JOIN records r ON l.id=r.id")
+            .is_err()
+    );
     assert!(fixture.execute("SELECT r.extra.id FROM records r").is_err());
 }
 
@@ -372,11 +376,13 @@ fn should_preserve_indexed_alias_pagination_context() {
         physical.read.access_path,
         ReadAccessPath::OrderedBoundedScan
     );
-    assert!(physical
-        .read
-        .projected_scan_fields
-        .iter()
-        .all(|field| field != "key"));
+    assert!(
+        physical
+            .read
+            .projected_scan_fields
+            .iter()
+            .all(|field| field != "key")
+    );
     assert_eq!(cached.expect("literal bounds").rows(), &original[..2]);
     assert!(literal_cache_hit);
     assert!(!dynamic_cache_hit);

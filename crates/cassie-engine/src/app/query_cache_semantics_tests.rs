@@ -3,6 +3,7 @@ use super::*;
 use crate::planner::physical::PhysicalPlan;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 
 // The decimal literal `0.0` is numeric, so the float8 domain is spelled as a cast.
 const SQL: &str =

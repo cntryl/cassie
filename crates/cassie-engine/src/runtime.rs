@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cassie_runtime::cache::{ExecutionResultCache, PlanCacheKey};
 use serde::{Deserialize, Serialize};
 
 use crate::app::CassieError;
@@ -12,10 +13,6 @@ use crate::config::{CassieRuntimeConfigError, CassieRuntimeLimits};
 use crate::planner::physical::PhysicalPlan;
 use crate::search::analyzer::AnalyzerConfig;
 use crate::types::Value;
-
-#[path = "runtime/cache_keys.rs"]
-mod cache_keys;
-pub use cache_keys::{ExecutionMode, ExecutionResultCacheKey, ParameterShape, PlanCacheKey};
 
 #[path = "runtime/accounted.rs"]
 #[doc(hidden)]
@@ -39,9 +36,9 @@ pub(crate) mod column_batch_metrics;
 mod controls;
 #[doc(hidden)]
 pub use aggregate_test_pause::{
-    pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
+    QueryAggregateTestPauseGuard, pause_next_query_after_aggregate_input,
 };
-pub(crate) use controls::{memory_budget_error, ExplainPhase};
+pub(crate) use controls::{ExplainPhase, memory_budget_error};
 #[path = "runtime/statement_work.rs"]
 mod statement_work;
 pub(crate) use cassie_runtime::controls::{StatementWork, StatementWorkCounts};
@@ -49,17 +46,17 @@ pub(crate) use cassie_runtime::controls::{StatementWork, StatementWorkCounts};
 mod pgwire_secret_key;
 #[doc(hidden)]
 pub use pgwire_secret_key::{
-    PgwireSecretKey, PGWIRE_SECRET_KEY_LONG_BYTES, PGWIRE_SECRET_KEY_MAX_BYTES,
-    PGWIRE_SECRET_KEY_MIN_BYTES,
+    PGWIRE_SECRET_KEY_LONG_BYTES, PGWIRE_SECRET_KEY_MAX_BYTES, PGWIRE_SECRET_KEY_MIN_BYTES,
+    PgwireSecretKey,
 };
 #[path = "runtime/sleep_test_pause.rs"]
 mod sleep_test_pause;
 #[doc(hidden)]
-pub use sleep_test_pause::{pause_next_query_at_sleep_entry, QuerySleepTestPauseGuard};
+pub use sleep_test_pause::{QuerySleepTestPauseGuard, pause_next_query_at_sleep_entry};
 #[path = "runtime/regex_test_pause.rs"]
 mod regex_test_pause;
 #[doc(hidden)]
-pub use regex_test_pause::{pause_next_query_after_regex_search, QueryRegexTestPauseGuard};
+pub use regex_test_pause::{QueryRegexTestPauseGuard, pause_next_query_after_regex_search};
 #[path = "runtime/scoring_test_pause.rs"]
 mod scoring_test_pause;
 #[doc(hidden)]
@@ -85,8 +82,8 @@ mod join_metrics;
 #[path = "runtime/metric_helpers.rs"]
 mod metric_helpers;
 use metric_helpers::{
-    increment_boundary_counter, increment_boundary_latency, increment_bounded_metric,
-    REST_METRIC_OVERFLOW_LABEL,
+    REST_METRIC_OVERFLOW_LABEL, increment_boundary_counter, increment_boundary_latency,
+    increment_bounded_metric,
 };
 #[path = "runtime/operator_feedback_state.rs"]
 mod operator_feedback_state;
@@ -133,24 +130,23 @@ mod vector_metrics;
 pub(crate) use vector_filtered_metrics::FilteredVectorWork;
 pub use vector_filtered_metrics::VectorFilteredSnapshot;
 
-use cache_state::ExecutionResultCacheState;
 pub(crate) use cassie_storage::operation_stats::ProjectionWriteStats;
-pub(crate) use cassie_storage::runtime_feedback::{stable_fingerprint, RuntimeFeedbackMutation};
 pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRecord};
+pub(crate) use cassie_storage::runtime_feedback::{RuntimeFeedbackMutation, stable_fingerprint};
 
 pub use controls::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{
-    normalized_feedback_key, observation_is_outlier, recompute_feedback_confidence,
-    OperatorFeedbackEstimate, RuntimeFeedbackLookup, RuntimeFeedbackLookupState,
     OPERATOR_FEEDBACK_CONFIDENCE_FLOOR_BPS, OPERATOR_FEEDBACK_MIN_STABLE_SAMPLES,
+    OperatorFeedbackEstimate, RuntimeFeedbackLookup, RuntimeFeedbackLookupState,
+    normalized_feedback_key, observation_is_outlier, recompute_feedback_confidence,
 };
 pub use fulltext::{FulltextIndexOptions, FulltextIndexOptionsCacheKey};
 use helpers::{
     adjust_signed, apply_feedback_observation, current_time_millis, duration_ms,
     prune_feedback_by_age, status_class, touch, touch_feedback,
 };
-pub use helpers::{error_class, hash_params, parameter_shape, sql_fingerprint};
+pub use helpers::{error_class, sql_fingerprint};
 pub(crate) use hybrid_metrics::HybridRetrievalDiagnostics;
 pub(crate) use join_metrics::VectorizedJoinInputRows;
 pub use pgwire_state::PgwireSessionGuard;
@@ -235,7 +231,7 @@ pub struct RuntimeState {
     plan_cache: Mutex<PlanCacheState>,
     statement_cache: Mutex<statement_cache::StatementCacheState>,
     feedback: Mutex<RuntimeFeedbackState>,
-    execution_result_cache: Mutex<ExecutionResultCacheState>,
+    execution_result_cache: ExecutionResultCache,
     fulltext_index_options: Mutex<HashMap<FulltextIndexOptionsCacheKey, FulltextIndexOptions>>,
     started_at: Mutex<Option<Instant>>,
     schema_epochs: SchemaEpochTracker,
@@ -287,7 +283,7 @@ impl RuntimeState {
             plan_cache: Mutex::new(PlanCacheState::default()),
             statement_cache: Mutex::new(statement_cache::StatementCacheState::default()),
             feedback: Mutex::new(RuntimeFeedbackState::default()),
-            execution_result_cache: Mutex::new(ExecutionResultCacheState::default()),
+            execution_result_cache: ExecutionResultCache::default(),
             fulltext_index_options: Mutex::new(HashMap::new()),
             started_at: Mutex::new(None),
             schema_epochs: SchemaEpochTracker::default(),

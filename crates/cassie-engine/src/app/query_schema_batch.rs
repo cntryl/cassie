@@ -1,11 +1,12 @@
 //! Atomic table and index setup in an idle pgwire Simple Query.
 
 use super::{
-    query_implicit_ddl::lock_publication, Cassie, CassieError, CassieSession, ExecutionMode,
-    QueryCancellationHandle, QueryStatement,
+    Cassie, CassieError, CassieSession, QueryCancellationHandle, QueryStatement,
+    query_implicit_ddl::lock_publication,
 };
 use crate::catalog::IndexKind;
 use crate::sql::ParsedStatement;
+use cassie_runtime::cache::ExecutionMode;
 
 #[must_use]
 pub fn is_indexed_table_batch(statements: &[ParsedStatement]) -> bool {

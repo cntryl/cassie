@@ -1,3 +1,4 @@
+use cassie_runtime::cache::{ExecutionMode, ParameterShape, PlanCacheKey};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::CassieError;
 use crate::executor::filter::SearchContext;
 use crate::planner::physical::PhysicalPlan;
-use crate::runtime::{stable_fingerprint, PlanCacheKey, RuntimeState};
+use crate::runtime::{RuntimeState, stable_fingerprint};
 use cassie_storage::adapter::{Midge, StorageFamily};
 
 const TEMP_ROOT: &[u8] = b"cassie";
@@ -325,7 +326,7 @@ mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
     use crate::planner::logical::LogicalPlan;
-    use crate::runtime::{ExecutionMode, ParameterShape};
+
     use crate::sql::ast::QuerySource;
     use uuid::Uuid;
 

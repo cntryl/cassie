@@ -1,8 +1,8 @@
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use parking_lot::Mutex;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 
 use crate::catalog::{
-    normalize_role_name, Catalog, ConstraintCheck, ConstraintOperator, FieldConstraint, RoleMeta,
+    Catalog, ConstraintCheck, ConstraintOperator, FieldConstraint, RoleMeta, normalize_role_name,
 };
 use crate::config::{
     CassieRuntimeConfig, CohereRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
@@ -20,6 +20,8 @@ use crate::config::{
     VoyageRuntimeConfig,
 };
 use crate::embeddings::{
+    DistanceMetric, Embedding, EmbeddingError, NormalizedVectorRecord, VectorIndexRecord,
+    VectorIndexType,
     cohere::{CohereProvider, CohereProviderConfig},
     compatible::{OpenAiCompatibleProvider, OpenAiCompatibleProviderConfig},
     local::{LocalProvider, LocalProviderConfig},
@@ -27,13 +29,11 @@ use crate::embeddings::{
     openai::{OpenAiProvider, OpenAiProviderConfig},
     tei::{TeiProvider, TeiProviderConfig},
     voyage::{VoyageProvider, VoyageProviderConfig},
-    DistanceMetric, Embedding, EmbeddingError, NormalizedVectorRecord, VectorIndexRecord,
-    VectorIndexType,
 };
-use crate::executor::{vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError};
+use crate::executor::{QueryError, vector_prefilter_fallback_reason, vector_prefilter_supported};
 use crate::runtime::{
-    query_cache, ExecutionMode, PlanCacheKey, QueryCancellationHandle, QueryExecutionControls,
-    RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeState,
+    QueryCancellationHandle, QueryExecutionControls, RuntimeFeedbackKey,
+    RuntimeFeedbackObservation, RuntimeState, query_cache,
 };
 use crate::sql::ast::{
     QueryStatement, TransactionAction, TransactionIsolation, TransactionStatement,
@@ -89,8 +89,8 @@ mod vector_write;
 mod write_options;
 
 use cache::{
-    current_time_millis, NormalizedVectorCacheEntry, NormalizedVectorCacheKey, PlanCacheProvenance,
-    QueryEmbeddingCacheKey, VectorSearchResultCacheKey,
+    NormalizedVectorCacheEntry, NormalizedVectorCacheKey, PlanCacheProvenance,
+    QueryEmbeddingCacheKey, VectorSearchResultCacheKey, current_time_millis,
 };
 #[doc(hidden)]
 #[must_use]
@@ -102,9 +102,9 @@ pub use error::{
     StorageRetryKind,
 };
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
-pub(crate) use session::is_projection_write_mode;
 pub use session::CassieSession;
 pub(crate) use session::PrivateOutputs;
+pub(crate) use session::is_projection_write_mode;
 #[doc(hidden)]
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
@@ -115,14 +115,14 @@ pub(crate) use session::{
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};
 pub(crate) use session::{
-    CursorOptions, SessionCursor, SessionPrepared, MAX_CURSORS_PER_SESSION,
-    MAX_PREPARED_PER_SESSION,
+    CursorOptions, MAX_CURSORS_PER_SESSION, MAX_PREPARED_PER_SESSION, SessionCursor,
+    SessionPrepared,
 };
-pub(crate) use session_objects::parameter_type_display as prepared_parameter_type_display;
 #[doc(hidden)]
 pub use session_objects::SessionObjectError;
+pub(crate) use session_objects::parameter_type_display as prepared_parameter_type_display;
 #[doc(hidden)]
-pub use session_settings::{all as all_session_settings, SettingKind, SettingSpec};
+pub use session_settings::{SettingKind, SettingSpec, all as all_session_settings};
 pub use skip_notice::SkipNotice;
 pub use state::{Cassie, CassieRuntimeConfigState, RestTlsOptions};
 
@@ -134,9 +134,9 @@ mod auth_rate_limit;
 mod bulk_ingest;
 pub(crate) use bulk_ingest::CopyIngestOptions;
 #[doc(hidden)]
-pub use bulk_ingest::{copy_columns, CopyCsvOptions};
-#[doc(hidden)]
 pub use bulk_ingest::{CopyColumn, CopyIngestResult, CopySkippedRow};
+#[doc(hidden)]
+pub use bulk_ingest::{CopyCsvOptions, copy_columns};
 #[doc(hidden)]
 pub use copy_csv::parse_csv_payload as parse_copy_csv_payload_controlled;
 mod consistency;
@@ -217,9 +217,9 @@ pub(crate) use composite_unique_keys::{
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{
+    RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
     collect_statement_unique_keys, collect_unique_keys, collect_upsert_unique_keys,
-    has_unique_wait_owner, validate_unique_key_candidate, RowKeyClaim, RowTransactionKey,
-    TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
+    has_unique_wait_owner, validate_unique_key_candidate,
 };
 mod storage_recovery;
 mod transaction_semantics;
@@ -235,13 +235,13 @@ mod write_refresh;
 
 pub use consistency::ProjectionManifestExportOptions;
 pub use database_images::{
-    DatabaseBackupStream, DatabaseRestoreSession, DATABASE_IMAGE_VERSION,
-    DATABASE_IMAGE_VERSION_WITH_PROTECTED_HEADER,
+    DATABASE_IMAGE_VERSION, DATABASE_IMAGE_VERSION_WITH_PROTECTED_HEADER, DatabaseBackupStream,
+    DatabaseRestoreSession,
 };
 pub use query_explain::{QueryExplainOutput, QueryExplainPlan};
+pub use replay::{ProjectionReplayBatch, ProjectionReplayEvent, ProjectionReplayReport};
 #[doc(hidden)]
 pub use replay::{projection_concurrency_test_guard, set_projection_replay_prepare_barriers};
-pub use replay::{ProjectionReplayBatch, ProjectionReplayEvent, ProjectionReplayReport};
 pub use snapshots::{CassieSnapshotManifest, CassieSnapshotOptions};
 
 #[cfg(test)]

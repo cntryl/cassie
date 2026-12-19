@@ -1,9 +1,7 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::mem::size_of;
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryStatement,
-    Value,
-};
+use super::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement, Value};
 use crate::sql::ast::{
     CreateTableAsClause, CreateTableStatement, FieldDefinition, ParsedStatement,
     SessionObjectStatement,

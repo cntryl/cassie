@@ -69,10 +69,11 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
 
     // Assert
     assert_eq!(row.entries().len(), 17);
-    assert!(row
-        .entries()
-        .iter()
-        .all(|(_, value)| value == &Value::String("s".repeat(65_536))));
+    assert!(
+        row.entries()
+            .iter()
+            .all(|(_, value)| value == &Value::String("s".repeat(65_536)))
+    );
     assert!(
         retained >= actual,
         "retained {retained} < actual returned backing {actual}"
@@ -149,10 +150,11 @@ fn collection_handoff(use_breakdown: bool) {
     let actual = row.unleased_body_bytes().expect("actual returned body");
     let row = row.with_query_memory(query).with_operator_memory(operator);
     assert_eq!(row.entries().len(), 17);
-    assert!(row
-        .entries()
-        .iter()
-        .all(|(_, value)| value == &Value::String("s".repeat(65_536))));
+    assert!(
+        row.entries()
+            .iter()
+            .all(|(_, value)| value == &Value::String("s".repeat(65_536)))
+    );
     // Existing ScalarBacked TEXT projection omits the ARRAY-only descriptor carrier.
     assert_eq!(row.data_types(), []);
     let retained = controls.current_query_memory_bytes();
@@ -404,7 +406,7 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
                 &session,
                 &sql,
                 vec![],
-                crate::runtime::ExecutionMode::SimpleQuery,
+                cassie_runtime::cache::ExecutionMode::SimpleQuery,
                 &ordinary_controls,
             )
             .expect("bounded ordinary query");
@@ -479,7 +481,7 @@ fn should_keep_only_the_ordered_window_of_a_dense_rowstore_read() {
                 &session,
                 &sql,
                 vec![],
-                crate::runtime::ExecutionMode::SimpleQuery,
+                cassie_runtime::cache::ExecutionMode::SimpleQuery,
                 &ordinary_controls,
             )
             .expect("bounded ordinary top-k");
@@ -533,7 +535,7 @@ fn should_release_rejected_ordered_window_on_the_same_session() {
             "ORDER BY sort_key DESC NULLS LAST, marker ASC LIMIT 20",
         ),
         vec![],
-        crate::runtime::ExecutionMode::SimpleQuery,
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
         &controls,
     );
     let next = cassie

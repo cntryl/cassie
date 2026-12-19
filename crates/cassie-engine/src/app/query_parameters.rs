@@ -99,8 +99,8 @@ pub(super) fn effective_parameter_type_oids(params: &[Value], declared: &[i32]) 
     oids
 }
 
-pub(super) fn parameter_shape_for_oids(oids: &[i32]) -> Vec<crate::runtime::ParameterShape> {
-    use crate::runtime::ParameterShape;
+pub(super) fn parameter_shape_for_oids(oids: &[i32]) -> Vec<cassie_runtime::cache::ParameterShape> {
+    use cassie_runtime::cache::ParameterShape;
 
     oids.iter()
         .map(

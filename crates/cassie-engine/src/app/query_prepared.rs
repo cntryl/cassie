@@ -1,3 +1,4 @@
+use cassie_runtime::cache::ExecutionMode;
 #[cfg(test)]
 #[path = "query_prepared/authority_capture_tests.rs"]
 mod authority_capture_tests;
@@ -21,8 +22,8 @@ use crate::runtime::{PgwireQueryAdmission, PgwireWorkerAdmission};
 use crate::sql::ast::{QueryStatement, TransactionAction};
 
 use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryCancellationHandle,
-    QueryExecutionControls, SessionTransactionStatus, Value,
+    Cassie, CassieError, CassieSession, QueryCancellationHandle, QueryExecutionControls,
+    SessionTransactionStatus, Value,
 };
 use cassie_runtime::QueryResult;
 

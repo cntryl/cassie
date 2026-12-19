@@ -4,8 +4,8 @@
 //! paused between its joined sources, that write must not appear as the
 //! reader's temporary writes, spill or memory pressure.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::app::local_test_storage::LocalTestCassie;
 use crate::app::{Cassie, CassieSession};
@@ -209,7 +209,7 @@ fn should_record_memory_pressure_when_the_statement_is_refused_memory() {
         &reader,
         READER,
         vec![],
-        crate::app::ExecutionMode::SimpleQuery,
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
         &controls,
     );
 

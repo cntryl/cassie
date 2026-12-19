@@ -3,6 +3,7 @@ use super::*;
 use crate::runtime::query_cache;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 use std::path::PathBuf;
 use std::sync::Arc;
 

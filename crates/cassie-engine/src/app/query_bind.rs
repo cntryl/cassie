@@ -1,8 +1,9 @@
 //! Validate executable plans at Bind without reading rows or applying writes.
+use cassie_runtime::cache::ExecutionMode;
 use std::time::Instant;
 
 use super::{Cassie, CassieError, CassieSession};
-use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryExecutionControls};
+use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::{ParsedStatement, QueryStatement};
 
 #[derive(Debug)]

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::{eval_scalar, BinaryOp, Expr, RowAccess, ScalarValue, Value};
+use super::{BinaryOp, Expr, RowAccess, ScalarValue, Value, eval_scalar};
 
 struct CountedRow {
     values: [(String, Value); 2],
@@ -80,7 +80,7 @@ fn should_preserve_expired_deadline_for_null_safe_predicates() {
             &session,
             "SELECT NULL IS NOT DISTINCT FROM NULL AS same",
             vec![],
-            crate::runtime::ExecutionMode::SimpleQuery,
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             &controls,
         );
         // Assert

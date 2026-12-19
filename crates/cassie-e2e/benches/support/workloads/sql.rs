@@ -2,11 +2,11 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
-use std::future::{ready, Ready};
+use std::future::{Ready, ready};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,18 +17,18 @@ use cassie::config::{
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
 use cassie::rest::{documents, search};
-use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_runtime::cache::ExecutionMode;
 use serde_json::json;
 use uuid::Uuid;
 
 use super::bound_sql;
 use super::context::{BenchContext, QueryBreakdownMicros};
 use super::scaling_legacy::WINDOW_FRAME_SCALING_SQL;
-use super::tier3::{assert_explain_contains, QueryPreflightEvidence};
+use super::tier3::{QueryPreflightEvidence, assert_explain_contains};
 
 pub fn sql_binding(ctx: &BenchContext) -> Ready<usize> {
     let parsed =
@@ -218,8 +218,12 @@ fn assert_window_partition<'a>(
     }
     let mut last_score = None;
     for row in rows {
-        let [Value::String(status), Value::Int64(score), Value::Int64(first), Value::Int64(last)] =
-            row
+        let [
+            Value::String(status),
+            Value::Int64(score),
+            Value::Int64(first),
+            Value::Int64(last),
+        ] = row
         else {
             panic!("invalid window frame result: {row:?}");
         };

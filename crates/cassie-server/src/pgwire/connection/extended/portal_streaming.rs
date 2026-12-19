@@ -1,16 +1,17 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::sync::Arc;
 
 use tokio::io::AsyncWrite;
 
 use super::super::blocking::prepare_pgwire_worker;
 use super::portal_state::{
-    write_materialized_result, write_streaming_result, write_suspended_result,
     MaterializedPortalWriteRequest, PortalExecution, PortalFetchWindow, StreamingPortalResult,
-    SuspendedPortalWriteRequest,
+    SuspendedPortalWriteRequest, write_materialized_result, write_streaming_result,
+    write_suspended_result,
 };
 use super::{
-    describe_prepared, run_pgwire_blocking, Cassie, CassieSession, ExecutionMode,
-    ExtendedQueryError, PortalSuspended, PreparedStatement, SessionState,
+    Cassie, CassieSession, ExtendedQueryError, PortalSuspended, PreparedStatement, SessionState,
+    describe_prepared, run_pgwire_blocking,
 };
 use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
 

@@ -1,6 +1,6 @@
 use super::{
-    catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
-    ProcedureMeta, QueryError, QueryExecutionControls, Value, Volatility,
+    Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand, ProcedureMeta, QueryError,
+    QueryExecutionControls, Value, Volatility, catalog, check_timeout, filter,
 };
 use cassie_runtime::QueryResult;
 
@@ -670,7 +670,7 @@ fn execute_call_procedure_command(
             &call_session,
             &metadata.body,
             evaluated_args,
-            crate::runtime::ExecutionMode::SimpleQuery,
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             (controls, authority),
         );
         call_session.leave_procedure_call();

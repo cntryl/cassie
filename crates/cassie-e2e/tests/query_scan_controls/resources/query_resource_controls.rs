@@ -1,10 +1,11 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::time::Instant;
 
 use super::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use cassie::executor::projection::set_projection_build_failure_point;
-use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie::runtime::QueryExecutionControls;
 use cassie::types::Value;
 use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
@@ -250,9 +251,11 @@ fn should_preserve_transaction_overlay_visibility_under_query_controls() {
 
     // Assert
     assert_eq!(result.rows().len(), 2);
-    assert!(result
-        .rows()
-        .contains(&vec![Value::String("staged".to_string())]));
+    assert!(
+        result
+            .rows()
+            .contains(&vec![Value::String("staged".to_string())])
+    );
     cassie
         .execute_sql(&session, "ROLLBACK", vec![])
         .expect("rollback transaction");
@@ -811,10 +814,12 @@ fn should_stream_common_aggregates_across_storage_modes() {
 
         // Assert
         assert_eq!(grouped.rows().len(), 100);
-        assert!(grouped
-            .rows()
-            .iter()
-            .all(|row| row == &vec![row[0].clone(), Value::Int64(50)]));
+        assert!(
+            grouped
+                .rows()
+                .iter()
+                .all(|row| row == &vec![row[0].clone(), Value::Int64(50)])
+        );
         assert_eq!(
             filtered.rows(),
             &[vec![

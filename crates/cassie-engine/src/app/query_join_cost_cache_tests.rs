@@ -4,6 +4,7 @@ use super::*;
 use crate::catalog::canonical_relation_name;
 use crate::planner::{optimizer, physical};
 use crate::types::Value;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 
 const SQL: &str = "SELECT cache_cost_a.id FROM cache_cost_a JOIN cache_cost_c ON cache_cost_a.id=cache_cost_c.ak JOIN cache_cost_b ON cache_cost_b.id=cache_cost_c.bk ORDER BY cache_cost_a.id";
 

@@ -1,3 +1,4 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -5,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryExecutionControls};
+use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
 use cassie_runtime::QueryResult;
 

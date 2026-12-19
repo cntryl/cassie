@@ -408,7 +408,7 @@ fn describe_plan_cache_key(
     sql_fingerprint: u64,
     parameter_type_oids: &[i32],
     session: Option<&super::CassieSession>,
-) -> Option<crate::runtime::PlanCacheKey> {
+) -> Option<cassie_runtime::cache::PlanCacheKey> {
     if !can_use_shared_plan_cache
         || !matches!(
             &parsed.statement,
@@ -427,7 +427,7 @@ fn describe_plan_cache_key(
     Some(cassie.plan_cache_key_from_fingerprint(
         sql_fingerprint,
         parameter_type_oids,
-        crate::runtime::ExecutionMode::DescribeQuery,
+        cassie_runtime::cache::ExecutionMode::DescribeQuery,
         database,
         &search_path,
     ))

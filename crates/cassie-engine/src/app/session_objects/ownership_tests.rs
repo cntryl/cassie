@@ -5,6 +5,7 @@ use crate::app::FailureAuthority;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::sql::ast::QueryStatement;
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -318,8 +319,11 @@ fn should_publish_a_held_cursor_after_its_own_modifying_cte_commits() {
     // Arrange
     let (cassie, session) = fixture();
     // Act
-    execute(&cassie, &session,
-        "DECLARE held CURSOR WITH HOLD FOR WITH changed AS (DELETE FROM objects_rows RETURNING id) SELECT id FROM changed ORDER BY id");
+    execute(
+        &cassie,
+        &session,
+        "DECLARE held CURSOR WITH HOLD FOR WITH changed AS (DELETE FROM objects_rows RETURNING id) SELECT id FROM changed ORDER BY id",
+    );
     let fetched = cassie
         .execute_sql(&session, "FETCH ALL FROM held", Vec::new())
         .expect("retained held result");

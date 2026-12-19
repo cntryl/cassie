@@ -1,3 +1,4 @@
+use cassie_runtime::cache::ExecutionMode;
 #[test]
 fn should_report_diagnostic_plan_cache_hit_after_query_execution() {
     // Arrange

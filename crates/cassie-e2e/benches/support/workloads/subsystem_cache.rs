@@ -1,13 +1,14 @@
 //! Production cache benchmark fixtures and their managed setup payloads.
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey};
 use std::sync::Arc;
 use std::time::Instant;
 
 use cassie::config::{CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::runtime::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, RuntimeState};
+use cassie::runtime::RuntimeState;
 use cassie::types::Value;
 use cassie_runtime::QueryResult;
 
-use super::{assert_tier2_fixture, usize_to_u64, PhysicalPlanningFixture};
+use super::{PhysicalPlanningFixture, assert_tier2_fixture, usize_to_u64};
 
 /// Direct production plan-cache and execution-result-cache operations.
 pub struct CacheFixture {

@@ -548,7 +548,7 @@ fn should_read_an_unrelated_table_with_a_small_budget_after_private_refreshes() 
         &session,
         "SELECT n FROM unrelated_small",
         vec![],
-        crate::runtime::ExecutionMode::SimpleQuery,
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
         &small,
     );
 

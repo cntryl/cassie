@@ -15,9 +15,9 @@ pub(crate) use prepared::parameter_type_display;
 mod ownership_tests;
 
 use super::{Cassie, CassieError, CassieSession, QueryExecutionControls};
-use crate::runtime::ExecutionMode;
 use crate::sql::ast::SessionObjectStatement;
 use cassie_runtime::QueryResult;
+use cassie_runtime::cache::ExecutionMode;
 
 /// A prepared statement, cursor or session-reset failure with its
 /// PostgreSQL SQLSTATE.

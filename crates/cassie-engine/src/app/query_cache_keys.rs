@@ -1,13 +1,12 @@
 //! Scoped SQL result-cache inputs; the caller namespaces SQL by admitted parameter OIDs.
 
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
 use std::mem::size_of;
 
 use crate::catalog::DEFAULT_SCHEMA;
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::owned_memory::allocation_error;
-use crate::runtime::{
-    ExecutionMode, ExecutionResultCacheKey, QueryExecutionControls, QueryMemoryReservation,
-};
+use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
 
 use super::{Cassie, CassieError, CassieSession};
@@ -22,7 +21,7 @@ impl Cassie {
         controls: &QueryExecutionControls,
     ) -> Result<(ExecutionResultCacheKey, QueryMemoryReservation), CassieError> {
         controls.check_interruption()?;
-        let params_hash = crate::runtime::hash_params(params);
+        let params_hash = cassie_runtime::cache::hash_params(params);
         let settings_fingerprint = session.settings_fingerprint();
         session.with_search_path(|path| {
             let bytes = key_bytes(session, path, controls)?;

@@ -3,7 +3,8 @@
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::runtime::QueryCancellationHandle;
-use std::sync::{mpsc, Arc, Barrier};
+use cassie_runtime::cache::ExecutionMode;
+use std::sync::{Arc, Barrier, mpsc};
 use std::time::Instant;
 
 const CREATE: &str = "CREATE TABLE IF NOT EXISTS startup_checkpoint \

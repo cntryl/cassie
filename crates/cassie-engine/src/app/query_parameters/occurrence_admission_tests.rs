@@ -1,12 +1,13 @@
 //! Selected parameter admission must precede cache and EXPLAIN shortcuts.
 
+use cassie_runtime::cache::ExecutionMode;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryExecutionControls};
-use crate::sql::{checked_parameter_types_in_scope, parse_statement, PrivateParameterTypeInput};
+use crate::runtime::QueryExecutionControls;
+use crate::sql::{PrivateParameterTypeInput, checked_parameter_types_in_scope, parse_statement};
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;

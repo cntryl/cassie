@@ -1,5 +1,6 @@
 //! Ordered-set aggregate retained-state budget and cancellation over pgwire (#806).
 
+use cassie_runtime::cache::ExecutionMode;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie::runtime::QueryExecutionControls;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 struct AggregateTestServer {
@@ -111,8 +112,8 @@ fn seed_ordered_set_text_input(cassie: &Cassie, table: &str, value: &str) {
 }
 
 #[test]
-fn should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded(
-) {
+fn should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded()
+ {
     // Arrange
     let runtime = current_thread_runtime();
     let mut config = crate::support_sql::with_test_root_password(

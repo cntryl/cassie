@@ -2,9 +2,9 @@
 
 use cassie::app::Cassie;
 use cassie::catalog::ProjectionVerificationState;
-use cassie::midge::adapter::{RowHashRecord, StorageFamily};
 use cassie::sql::ast::{ProjectionVerificationMode, QueryStatement};
 use cassie::types::Value;
+use cassie_storage::adapter::{RowHashRecord, StorageFamily};
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
@@ -159,7 +159,7 @@ fn should_report_empty_projection_root_after_delete() {
         // Assert
         assert!(row_hash.is_none());
         assert_eq!(root.row_count, 0);
-        assert_eq!(root.state, cassie::midge::adapter::StoredHashState::Empty);
+        assert_eq!(root.state, cassie_storage::adapter::StoredHashState::Empty);
 
         let _ = std::fs::remove_dir_all(path);
     });

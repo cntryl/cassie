@@ -1,7 +1,7 @@
 use cassie::app::Cassie;
 use cassie::catalog::{canonical_relation_name, output_collection_name, RollupState};
-use cassie::midge::adapter::set_rollup_maintenance_failure_point;
 use cassie::types::Value;
+use cassie_storage::adapter::set_rollup_maintenance_failure_point;
 
 static ROLLUP_FAILPOINT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

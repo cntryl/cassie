@@ -7,12 +7,12 @@ use cassie::embeddings::{
     openai::OpenAiConfig, DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
     DEFAULT_EMBEDDING_MODEL,
 };
-use cassie::midge::adapter::StorageFamily;
-use cassie::midge::adapter::{
+use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
+use cassie_storage::adapter::StorageFamily;
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint,
 };
-use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;

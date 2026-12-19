@@ -6,9 +6,9 @@ use super::{
 use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
-use crate::midge::adapter::{AccountedDocument, DocumentRef};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{row_identity::is_identity_reference, Value};
+use cassie_storage::adapter::{AccountedDocument, DocumentRef};
 
 mod accounting;
 mod proven;

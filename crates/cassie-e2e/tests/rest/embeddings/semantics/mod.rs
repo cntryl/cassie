@@ -11,8 +11,8 @@ use cassie::config::{
 };
 use cassie::embeddings::openai::OpenAiConfig;
 use cassie::embeddings::DEFAULT_EMBEDDING_MODEL;
-use cassie::midge::adapter::StorageFamily;
 use cassie::rest;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;

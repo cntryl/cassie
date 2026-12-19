@@ -8,8 +8,8 @@
 use super::exact::{filter_document, ExactVectorRequest, FilterContext, FilterOutcome, Ranker};
 use super::QueryError;
 use crate::app::Cassie;
-use crate::midge::adapter::{DocumentRef, MidgeRowCursor};
 use crate::midge::row_blob::VectorColumn;
+use cassie_storage::adapter::{DocumentRef, MidgeRowCursor};
 
 const DIRECT_PAGE_BYTE_TARGET: usize = 1 << 20;
 const DIRECT_PAGE_ROWS_MAX: usize = 256;

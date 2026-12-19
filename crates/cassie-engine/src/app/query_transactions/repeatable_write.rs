@@ -59,7 +59,7 @@ impl Cassie {
         catalog: Option<&crate::catalog::Catalog>,
         collections: &[String],
         controls: &QueryExecutionControls,
-        transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
+        transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
     ) -> Result<crate::app::statement_mutation::CommittedWriteBatch, CassieError> {
         let repeatable_write = session.is_repeatable_read_write();
         let operation = || {

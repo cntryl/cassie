@@ -176,7 +176,7 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 #[test]
 fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
     use crate::app::CassieError;
-    use crate::midge::adapter::{StatementDataRead, StatementReadScope};
+    use crate::app::{StatementDataRead, StatementReadScope};
     use crate::runtime::QueryExecutionControls;
     use std::{cell::Cell, collections::HashMap, rc::Rc, time::Instant};
 
@@ -230,7 +230,7 @@ fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
 
 #[test]
 fn should_use_the_base_table_when_the_analytical_output_proof_is_unreadable() {
-    use crate::midge::adapter::StorageFamily;
+    use cassie_storage::adapter::StorageFamily;
 
     // Arrange
     let (cassie, session) = analytical_fixture();

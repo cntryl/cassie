@@ -20,8 +20,8 @@ use std::{collections::HashMap, time::Duration};
 
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::StorageFamily;
 use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie_storage::adapter::StorageFamily;
 use cassie_test_support::support_pgwire as wire;
 use tokio::io::AsyncReadExt;
 mod support_sql {

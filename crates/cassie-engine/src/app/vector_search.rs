@@ -362,7 +362,7 @@ impl Cassie {
 
 fn result_row_bytes(
     schema: &CollectionSchema,
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
 ) -> Result<usize, CassieError> {
     // Keep both row arrays accounted while REST moves fields and expands f32 vectors to JSON.
     let slots = checked_mul(

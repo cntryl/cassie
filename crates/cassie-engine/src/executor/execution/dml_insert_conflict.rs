@@ -148,7 +148,7 @@ fn find_target_fields_by_unique_index(
         {
             return Ok(TargetIndexLookup::Resolved(None));
         }
-        key.push(crate::midge::adapter::index_key_field_value(
+        key.push(cassie_storage::adapter::index_key_field_value(
             &row_schema,
             stored.as_str(),
             value,
@@ -214,7 +214,7 @@ fn target_key_matches(
         let Some(value) = object.get(stored.as_str()) else {
             return false;
         };
-        actual.push(crate::midge::adapter::index_key_field_value(
+        actual.push(cassie_storage::adapter::index_key_field_value(
             row_schema,
             stored.as_str(),
             value,

@@ -1,7 +1,7 @@
 use super::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
 use serde_json::json;

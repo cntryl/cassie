@@ -14,7 +14,7 @@ pub(super) struct SessionSchemaContext {
     default_database: String,
     /// Weak so a session that outlives its `Cassie` does not keep the
     /// storage (and its writer lease) open.
-    midge: std::sync::Weak<crate::midge::Midge>,
+    midge: std::sync::Weak<cassie_storage::adapter::Midge>,
 }
 
 impl std::fmt::Debug for SessionSchemaContext {
@@ -89,7 +89,7 @@ impl CassieSession {
     ) -> Option<(
         Catalog,
         cassie_binder::BindingContext,
-        std::sync::Arc<crate::midge::Midge>,
+        std::sync::Arc<cassie_storage::adapter::Midge>,
     )> {
         let midge = self.schema_context.lock().as_ref()?.midge.upgrade()?;
         let (catalog, context) = self.object_lookup_context()?;

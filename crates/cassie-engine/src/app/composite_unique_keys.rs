@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::app::{CassieSession, TransactionRowChange, UniqueTransactionKey};
 use crate::catalog::{Catalog, IndexKind, IndexMeta};
-use crate::midge::adapter::Midge;
+use cassie_storage::adapter::Midge;
 
 /// The plain unique scalar index whose column set equals `fields`, if any.
 ///

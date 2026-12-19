@@ -5,12 +5,12 @@ use cassie::catalog::IndexKind;
 use cassie::embeddings::{
     DistanceMetric, IvfFlatIndexOptions, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
 };
-use cassie::midge::adapter::{
+use cassie::sql::ast::QueryStatement;
+use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint, StorageFamily,
 };
-use cassie::sql::ast::QueryStatement;
-use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;

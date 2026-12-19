@@ -34,10 +34,10 @@ enum Storage {
     Scalar(Vec<Value>),
     Encoded {
         parent: Column,
-        _source: Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>,
+        _source: Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>,
     },
-    EncodedNumeric(Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>),
-    EncodedBoolean(Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>),
+    EncodedNumeric(Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>),
+    EncodedBoolean(Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>),
     Constant(Value),
     Sequence {
         start: i64,
@@ -211,10 +211,10 @@ impl Column {
             }
             Storage::EncodedNumeric(source) => {
                 match source.get().numeric_values().expect("numeric owner") {
-                    crate::midge::adapter::NumericValues::Integer(values) => {
+                    cassie_storage::adapter::NumericValues::Integer(values) => {
                         values[lane].map_or(Cell::Null, Cell::Integer)
                     }
-                    crate::midge::adapter::NumericValues::Float(values) => {
+                    cassie_storage::adapter::NumericValues::Float(values) => {
                         values[lane].map_or(Cell::Null, Cell::Float)
                     }
                 }
@@ -592,7 +592,7 @@ impl Column {
     pub(crate) fn from_encoded(
         controls: &QueryExecutionControls,
         data_type: &DataType,
-        source: &Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>,
+        source: &Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>,
     ) -> Result<Self, QueryError> {
         check_controls(controls)?;
         let field = source.get();
@@ -603,7 +603,7 @@ impl Column {
             match (data_type, numeric) {
                 (
                     DataType::SmallInt | DataType::Int,
-                    crate::midge::adapter::NumericValues::Integer(values),
+                    cassie_storage::adapter::NumericValues::Integer(values),
                 ) => {
                     for value in values.iter().flatten() {
                         check_controls(controls)?;
@@ -621,9 +621,9 @@ impl Column {
                 }
                 (
                     DataType::BigInt | DataType::Float,
-                    crate::midge::adapter::NumericValues::Integer(_),
+                    cassie_storage::adapter::NumericValues::Integer(_),
                 )
-                | (DataType::Float, crate::midge::adapter::NumericValues::Float(_)) => {}
+                | (DataType::Float, cassie_storage::adapter::NumericValues::Float(_)) => {}
                 _ => return Err(invalid("encoded numeric does not match declared transport")),
             }
             return Ok(Self(Arc::new(Accounted::try_new(

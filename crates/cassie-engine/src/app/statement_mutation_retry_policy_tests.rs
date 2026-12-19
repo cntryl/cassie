@@ -2,12 +2,12 @@
 use super::*;
 use crate::catalog::SequenceCursor;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{
+use crate::types::Value;
+use cassie_storage::adapter::{
     arm_existing_unknown_on_next_data_submission, clear_existing_unknown_on_next_data_submission,
     install_data_submission_observer, observe_native_commits, DataSubmission,
     NativeCommitObservation,
 };
-use crate::types::Value;
 use cassie_storage::native::{DurabilityPolicy, WriteOptions};
 use std::cell::RefCell;
 use std::collections::HashMap;

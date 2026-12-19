@@ -13,7 +13,7 @@ use super::super::{
     JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows, PendingJoinDiagnostic,
     QueryError, QuerySource, SourceExecutionEnv,
 };
-use crate::midge::adapter::RowTraversal;
+use cassie_storage::adapter::RowTraversal;
 
 struct FactJoinPlan {
     fact_collection: String,

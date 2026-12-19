@@ -159,7 +159,7 @@ pub(super) fn execute_query_source(
         qualify,
         outer_row,
         row_budget,
-        crate::midge::adapter::RowTraversal::from_limit(row_budget),
+        cassie_storage::adapter::RowTraversal::from_limit(row_budget),
     )
 }
 
@@ -170,7 +170,7 @@ pub(super) fn execute_query_source_with_traversal(
     qualify: bool,
     outer_row: Option<&BatchRow>,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     execute_query_source_in_scope(
         env,
@@ -205,7 +205,7 @@ pub(super) fn execute_query_source_in_scope(
     qualify: bool,
     scope: SourceRowScope<'_>,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     let (mut batches, text_fields) = match source {
         QuerySource::Values { rows } if rows.iter().flatten().any(Expr::contains_subquery) => {
@@ -324,7 +324,7 @@ fn execute_collection_source(
     name: &str,
     qualify: bool,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     if name
         .trim()

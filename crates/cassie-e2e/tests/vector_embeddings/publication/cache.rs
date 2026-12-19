@@ -86,7 +86,7 @@ fn warm_reader(cassie: &Cassie, session: &CassieSession, embedded: bool) {
 #[test]
 fn should_invalidate_both_warm_readers_after_a_committed_backfill_error() {
     // Arrange
-    let _guard = cassie::midge::adapter::document_write_failure_point_test_guard();
+    let _guard = cassie_storage::adapter::document_write_failure_point_test_guard();
     use_local_storage();
     let path = data_dir("cache_two_readers_backfill_failure_restart");
     let (cassie, provider) = cache_instance(&path);
@@ -106,13 +106,13 @@ fn should_invalidate_both_warm_readers_after_a_committed_backfill_error() {
         "two separately warm identities"
     );
     let epoch = cassie.midge.data_epoch().expect("Data epoch");
-    cassie::midge::adapter::set_document_write_failure_point(Some(
-        cassie::midge::adapter::DocumentWriteFailurePoint::VectorState,
+    cassie_storage::adapter::set_document_write_failure_point(Some(
+        cassie_storage::adapter::DocumentWriteFailurePoint::VectorState,
     ));
 
     // Act
     let result = rest_index(&cassie, "cache_backfill_rows");
-    cassie::midge::adapter::set_document_write_failure_point(None);
+    cassie_storage::adapter::set_document_write_failure_point(None);
 
     // Assert
     let error = result.expect_err("actual Data-applied sidecar failure");

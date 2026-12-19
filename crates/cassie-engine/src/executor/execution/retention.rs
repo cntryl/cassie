@@ -334,7 +334,7 @@ fn enforce_with_held_referential_gates(
     super::rollups::refresh_rollups_for_source(
         cassie,
         &metadata.collection,
-        &crate::midge::adapter::documents::RollupSourceChangeReport::default(),
+        &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
         user_functions,
         controls,
         false,

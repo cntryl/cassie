@@ -565,7 +565,7 @@ fn should_return_success_when_commit_wins_timeout_race() {
 #[test]
 fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
     // Arrange
-    let _guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_storage::adapter::query_scan_control_test_guard();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -588,7 +588,7 @@ fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
         .expect("seed rows");
     let execution = RestRequestExecution::new(Duration::from_secs(30));
     let before = cassie.midge.query_scan_entries_for_diagnostics();
-    crate::midge::adapter::set_query_scan_cancellation_after_entries(Some(1));
+    cassie_storage::adapter::set_query_scan_cancellation_after_entries(Some(1));
 
     // Act
     let result = runtime.block_on(execution.run_blocking(
@@ -603,7 +603,7 @@ fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
             )
         },
     ));
-    crate::midge::adapter::set_query_scan_cancellation_after_entries(None);
+    cassie_storage::adapter::set_query_scan_cancellation_after_entries(None);
     let reads = cassie.midge.query_scan_entries_for_diagnostics() - before;
     let metrics = cassie.metrics();
 

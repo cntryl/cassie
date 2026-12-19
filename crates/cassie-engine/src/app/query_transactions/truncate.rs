@@ -8,7 +8,7 @@
 //! returns `40001` when any truncated table's write generation moved.
 
 use super::{CassieError, TransactionErrorKind};
-use crate::midge::adapter::StorageOverlay;
+use cassie_storage::adapter::StorageOverlay;
 
 pub(super) struct TruncateFence {
     generations: Vec<(String, u64)>,
@@ -41,7 +41,10 @@ impl TruncateFence {
     /// Fails with `40001` when a truncated table was written after the
     /// truncate observed it. Callers hold the gates from
     /// [`Self::gate_collections`].
-    pub(super) fn validate(&self, midge: &crate::midge::adapter::Midge) -> Result<(), CassieError> {
+    pub(super) fn validate(
+        &self,
+        midge: &cassie_storage::adapter::Midge,
+    ) -> Result<(), CassieError> {
         for (collection, observed) in &self.generations {
             if midge.collection_generation(collection)? != *observed {
                 return Err(CassieError::Transaction {

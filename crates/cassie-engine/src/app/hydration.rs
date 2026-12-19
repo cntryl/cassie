@@ -222,7 +222,7 @@ impl Cassie {
                         &index.name,
                         |stored| {
                             if *stored != index {
-                                return Err(crate::midge::adapter::StorageError::Execution(
+                                return Err(cassie_storage::adapter::StorageError::Execution(
                                     "legacy index changed during catalog hydration".into(),
                                 ));
                             }

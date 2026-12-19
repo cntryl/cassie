@@ -34,7 +34,7 @@ fn should_reconcile_committed_native_unknown_after_restart() {
             payload: Some(serde_json::json!({"title": "committed"})),
         }],
     };
-    crate::midge::adapter::inject_native_commit_unknown_after_success();
+    cassie_storage::adapter::inject_native_commit_unknown_after_success();
 
     // Act
     let result = cassie.replay_projection_batch(batch.clone());
@@ -152,7 +152,7 @@ fn should_reconcile_committed_replay_when_postcommit_metadata_read_fails() {
         .unwrap()
         .unwrap();
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
-    let index_request = crate::midge::adapter::ScalarIndexScanRequest {
+    let index_request = cassie_storage::adapter::ScalarIndexScanRequest {
         equality_prefix: vec![serde_json::json!("committed")],
         ..Default::default()
     };
@@ -301,7 +301,7 @@ fn should_reconcile_aborted_native_unknown_after_restart() {
             payload: Some(serde_json::json!({"title": "retried"})),
         }],
     };
-    crate::midge::adapter::inject_native_commit_unknown_before_commit();
+    cassie_storage::adapter::inject_native_commit_unknown_before_commit();
 
     // Act
     let failed = cassie.replay_projection_batch(batch.clone());
@@ -375,7 +375,7 @@ fn should_reconcile_buffered_committed_native_unknown_after_restart() {
             payload: Some(serde_json::json!({"title": "committed"})),
         }],
     };
-    crate::midge::adapter::inject_native_commit_unknown_after_success();
+    cassie_storage::adapter::inject_native_commit_unknown_after_success();
 
     // Act
     let result = cassie.replay_projection_batch(batch.clone());
@@ -448,7 +448,7 @@ fn should_reconcile_buffered_aborted_native_unknown_after_restart() {
             payload: Some(serde_json::json!({"title": "retried"})),
         }],
     };
-    crate::midge::adapter::inject_native_commit_unknown_before_commit();
+    cassie_storage::adapter::inject_native_commit_unknown_before_commit();
 
     // Act
     let failed = cassie.replay_projection_batch(batch.clone());

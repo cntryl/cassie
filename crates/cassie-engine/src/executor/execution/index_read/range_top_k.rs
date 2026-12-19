@@ -16,13 +16,13 @@ use crate::executor::execution::projected_read::{
 use crate::executor::retained_memory::add;
 use crate::executor::sort::{EvalInput, StreamingTopK};
 use crate::executor::{scan, QueryError};
-use crate::midge::adapter::StatementRowStoreIndex;
 use crate::planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, OrderExpr, QuerySource, TransactionIsolation};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_identity_reference;
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::StatementRowStoreIndex;
 
 type Finalization<'a> = ProjectedReadFinalization<'a>;
 

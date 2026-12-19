@@ -1,5 +1,5 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::set_unique_constraint_cleanup_failure_point;
+use cassie_storage::adapter::set_unique_constraint_cleanup_failure_point;
 
 use super::support_sql as support;
 

@@ -201,7 +201,7 @@ impl Cassie {
                 let fence = session
                     .is_repeatable_read_write()
                     .then(|| {
-                        crate::midge::adapter::RetainedRowFence::capture(
+                        cassie_storage::adapter::RetainedRowFence::capture(
                             &self.midge,
                             database,
                             &request,

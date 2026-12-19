@@ -4,8 +4,8 @@ use cassie::app::Cassie;
 use cassie::embeddings::{
     DistanceMetric, IvfFlatIndexOptions, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
 };
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use support::{data_dir, use_local_storage};
@@ -310,11 +310,11 @@ fn should_validate_healthy_ivfflat_without_retaining_all_normalized_rows() {
 
     // Act
     let refused = cassie.midge.reconcile_ivfflat_indexes(
-        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &tiny),
+        &cassie_storage::adapter::StorageRequestContext::new(None, interruption, &tiny),
     );
     cassie
         .midge
-        .reconcile_ivfflat_indexes(&cassie::midge::adapter::StorageRequestContext::new(
+        .reconcile_ivfflat_indexes(&cassie_storage::adapter::StorageRequestContext::new(
             None,
             interruption,
             &bounded,
@@ -364,7 +364,7 @@ fn should_validate_ivfflat_after_writes_leave_unchanged_vectors_at_prior_generat
 
     // Act
     let result = cassie.midge.reconcile_ivfflat_indexes(
-        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &bounded),
+        &cassie_storage::adapter::StorageRequestContext::new(None, interruption, &bounded),
     );
     let observed_sequence = cassie
         .midge

@@ -4,9 +4,9 @@ use super::{
     LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::midge::adapter::{DocumentRef, OrderedRowBound, RowDecode};
 use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::{DocumentRef, OrderedRowBound, RowDecode};
 
 #[cfg(test)]
 #[path = "ordered_read/character_array_owners.rs"]
@@ -151,7 +151,7 @@ fn execute_ordered_row_id_page_with_projection_probe(
     let mut cursor = cassie
         .midge
         .open_controlled_ordered_row_cursor(
-            crate::midge::adapter::OrderedRowScanRequest {
+            cassie_storage::adapter::OrderedRowScanRequest {
                 collection: spec.collection,
                 decode: RowDecode::ProjectedHistorical(scan_fields),
                 start_bound: start_bound.as_ref().map(Accounted::get),

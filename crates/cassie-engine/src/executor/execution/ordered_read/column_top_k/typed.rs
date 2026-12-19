@@ -48,7 +48,7 @@ pub(crate) fn try_execute(
         session,
         spec.collection,
         &spec.scan_fields,
-        crate::midge::adapter::RowTraversal::CompleteSource,
+        cassie_storage::adapter::RowTraversal::CompleteSource,
         controls,
     )?
     else {

@@ -1,9 +1,9 @@
 use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::midge::adapter::DocumentRef;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::DocumentRef;
 
 pub(super) struct AccountedTimeSeriesBatches {
     pub(super) batches: Vec<Batch>,

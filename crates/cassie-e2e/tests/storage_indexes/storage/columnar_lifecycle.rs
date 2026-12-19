@@ -3,10 +3,10 @@
 
 use cassie::app::{Cassie, CassieError, CassieSession};
 use cassie::config::CassieRuntimeConfig;
-use cassie::midge::adapter::{
+use cassie::types::Value;
+use cassie_storage::adapter::{
     set_document_write_storage_failures, DocumentWriteStorageFailure, StorageFamily,
 };
-use cassie::types::Value;
 use std::path::PathBuf;
 
 const SEEDED_ROWS: &[&str] = &[

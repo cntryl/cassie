@@ -6,7 +6,7 @@ use maintenance::{
 };
 
 use cassie::app::Cassie;
-use cassie::midge::adapter::set_fulltext_maintenance_failure_point;
+use cassie_storage::adapter::set_fulltext_maintenance_failure_point;
 
 /// Index-build transactions carry at most 1 MiB of index records, and a
 /// document commit rebuilds in place only below the same size.

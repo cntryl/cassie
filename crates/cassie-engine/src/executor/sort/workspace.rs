@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use cassie_core::request::RequestMemoryRefusal;
 
+use crate::app::StatementDataRead;
 use crate::executor::QueryError;
-use crate::midge::adapter::StatementDataRead;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 thread_local! {

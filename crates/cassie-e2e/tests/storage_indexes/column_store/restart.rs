@@ -6,8 +6,8 @@
 
 use super::Env;
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use std::path::PathBuf;
 
 pub(super) struct Store(PathBuf);

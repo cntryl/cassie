@@ -171,7 +171,7 @@ pub(super) fn reserve_hybrid_fallback_search_context(
 
 pub(super) fn reserve_tokenized_fulltext_documents(
     controls: &QueryExecutionControls,
-    documents: &[crate::midge::adapter::DocumentRef],
+    documents: &[cassie_storage::adapter::DocumentRef],
     text_field: &str,
     analyzer: &AnalyzerConfig,
 ) -> Result<Reservation, QueryError> {

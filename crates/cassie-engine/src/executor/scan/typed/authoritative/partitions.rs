@@ -18,9 +18,9 @@ use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::conversion;
 use crate::executor::typed_batch::TypedBatch;
 use crate::executor::QueryError;
-use crate::midge::adapter::{ColumnPartitionReader, COLUMN_VECTOR_BATCH_ROWS};
 use crate::runtime::{OperatorWorkerGuard, QueryExecutionControls};
 use crate::types::{DataType, Value};
+use cassie_storage::adapter::{ColumnPartitionReader, COLUMN_VECTOR_BATCH_ROWS};
 use std::mem::size_of;
 
 /// The configured worker limit is one.
@@ -248,7 +248,7 @@ const fn shared<T: Sync>() {}
 const _: () = shared::<AuthoritativeSource>();
 const _: () = shared::<Cassie>();
 const _: () = shared::<QueryExecutionControls>();
-const _: () = shared::<crate::midge::adapter::ColumnVectorReader>();
+const _: () = shared::<cassie_storage::adapter::ColumnVectorReader>();
 const _: () = shared::<Vec<(String, DataType)>>();
 const fn sent<T: Send>() {}
 const _: () = sent::<TypedBatch>();

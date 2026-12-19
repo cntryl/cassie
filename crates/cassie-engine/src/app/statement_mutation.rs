@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::midge::adapter::documents::RollupSourceChangeReport;
-use crate::midge::adapter::DocumentWriteBatchReport;
 use crate::runtime::QueryExecutionControls;
+use cassie_storage::adapter::documents::RollupSourceChangeReport;
+use cassie_storage::adapter::DocumentWriteBatchReport;
 
 use super::{Cassie, CassieError, CassieSession, StatementMutationBatch};
 
@@ -48,7 +48,7 @@ impl Cassie {
     fn commit_empty_staged_overlay(
         &self,
         staging: &CassieSession,
-        transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
+        transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
     ) -> Result<(), CassieError> {
         if let Some((database, overlay)) = transactional_ddl {
             self.midge.commit_storage_overlay(database, overlay)?;
@@ -148,7 +148,7 @@ impl Cassie {
         &self,
         staging: &CassieSession,
         controls: Option<&QueryExecutionControls>,
-        transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
+        transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
     ) -> Result<CommittedWriteBatch, CassieError> {
         self.apply_staged_write_batches_with_data_writes(staging, controls, transactional_ddl, None)
     }
@@ -157,7 +157,7 @@ impl Cassie {
         &self,
         staging: &CassieSession,
         controls: Option<&QueryExecutionControls>,
-        transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
+        transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
         additional_data: Option<&AdditionalDataWrites>,
     ) -> Result<CommittedWriteBatch, CassieError> {
         let fallback = controls
@@ -180,7 +180,7 @@ impl Cassie {
 
         let collections = writes.rows.keys().cloned().collect::<Vec<_>>();
         let mut options = if collections.is_empty() {
-            crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+            cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
                 self.midge.write_options_buffered(),
             )
         } else {
@@ -235,7 +235,7 @@ impl Cassie {
                 } else {
                     let retry_collections = writes.rows.keys().cloned().collect::<Vec<_>>();
                     let mut retry_options = if retry_collections.is_empty() {
-                        crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+                        cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
                             self.midge.write_options_buffered(),
                         )
                     } else {
@@ -324,7 +324,7 @@ impl Cassie {
         controls: Option<&QueryExecutionControls>,
     ) {
         #[cfg(feature = "replay-benchmark-observation")]
-        crate::midge::adapter::observe_pgwire_post_commit(|| {
+        cassie_storage::adapter::observe_pgwire_post_commit(|| {
             self.finish_staged_write_batches_inner(committed, controls);
         });
         #[cfg(not(feature = "replay-benchmark-observation"))]

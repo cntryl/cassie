@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{AuthenticatedPrincipal, Cassie, CassieError, CassieSession, NetworkPrincipal};
 use crate::catalog::{normalize_role_name, RoleMeta};
-use crate::midge::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 
 const SESSION_KEY_PREFIX: &[u8] = b"cassie.rest.session.";
 const SESSION_QUOTA_REVISION_KEY: &[u8] = b"cassie.rest.sessions.quota-revision";
@@ -379,7 +379,10 @@ mod tests {
         let token = issue(&cassie, &role).expect("issue session");
         let record_bytes = cassie
             .midge
-            .raw_get(crate::midge::StorageFamily::Schema, &session_key(&token))
+            .raw_get(
+                cassie_storage::adapter::StorageFamily::Schema,
+                &session_key(&token),
+            )
             .expect("session lookup")
             .expect("persisted session record");
         let record = super::decode_record(&record_bytes).expect("decode session record");
@@ -418,7 +421,10 @@ mod tests {
         let token = issue(&cassie, &role).expect("issue session");
         let entries = cassie
             .midge
-            .raw_scan_prefix(crate::midge::StorageFamily::Schema, b"cassie.rest.session.")
+            .raw_scan_prefix(
+                cassie_storage::adapter::StorageFamily::Schema,
+                b"cassie.rest.session.",
+            )
             .expect("scan session records");
 
         // Assert
@@ -498,7 +504,10 @@ mod tests {
         assert!(matches!(error, CassieError::Unauthorized));
         assert!(cassie
             .midge
-            .raw_get(crate::midge::StorageFamily::Schema, &session_key(&token))
+            .raw_get(
+                cassie_storage::adapter::StorageFamily::Schema,
+                &session_key(&token)
+            )
             .expect("session lookup")
             .is_none());
     }
@@ -520,7 +529,10 @@ mod tests {
         assert!(matches!(error, CassieError::Unauthorized));
         assert!(cassie
             .midge
-            .raw_get(crate::midge::StorageFamily::Schema, &session_key(&token))
+            .raw_get(
+                cassie_storage::adapter::StorageFamily::Schema,
+                &session_key(&token)
+            )
             .expect("session lookup")
             .is_none());
     }

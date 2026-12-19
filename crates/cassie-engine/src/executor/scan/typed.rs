@@ -20,7 +20,7 @@ pub(crate) struct TypedScanStream<'a> {
     cassie: &'a Cassie,
     cursor: Option<SessionRowCursor>,
     authoritative: Option<authoritative::AuthoritativeSource>,
-    encoded: Option<crate::midge::adapter::EncodedSource>,
+    encoded: Option<cassie_storage::adapter::EncodedSource>,
     encoded_position: usize,
     /// Each schema column's lane, matched once against a cursor's shared
     /// field names.
@@ -35,7 +35,7 @@ impl<'a> TypedScanStream<'a> {
     /// excludes. The caller still applies the filter to every row it receives.
     pub(crate) fn set_column_pruning(
         &mut self,
-        filter: &crate::midge::adapter::ColumnBatchScanFilter,
+        filter: &cassie_storage::adapter::ColumnBatchScanFilter,
     ) {
         if let Some(cursor) = self.cursor.as_mut() {
             cursor.set_column_pruning(&self.cassie.midge, filter);
@@ -80,7 +80,7 @@ impl<'a> TypedScanStream<'a> {
             session,
             collection,
             fields,
-            crate::midge::adapter::RowTraversal::CompleteSource,
+            cassie_storage::adapter::RowTraversal::CompleteSource,
             controls,
         )
     }
@@ -90,7 +90,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_with_policy(
@@ -105,7 +105,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_with_policy(
@@ -118,7 +118,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
         authoritative_only: bool,
     ) -> Result<Option<Self>, QueryError> {
@@ -144,7 +144,7 @@ impl<'a> TypedScanStream<'a> {
                 fields,
                 &controls.storage_request(),
             ) {
-                Ok(crate::midge::adapter::EncodedSourceDecision::Hit(source)) => {
+                Ok(cassie_storage::adapter::EncodedSourceDecision::Hit(source)) => {
                     cassie.runtime.record_column_batch_scan(&source.metrics);
                     cassie
                         .runtime
@@ -161,10 +161,10 @@ impl<'a> TypedScanStream<'a> {
                         _schema_memory: memory,
                     }));
                 }
-                Ok(crate::midge::adapter::EncodedSourceDecision::Fallback(reason)) => {
+                Ok(cassie_storage::adapter::EncodedSourceDecision::Fallback(reason)) => {
                     cassie.runtime.record_column_batch_fallback(reason.as_str());
                 }
-                Ok(crate::midge::adapter::EncodedSourceDecision::TransportBudget) => {
+                Ok(cassie_storage::adapter::EncodedSourceDecision::TransportBudget) => {
                     return Ok(None);
                 }
                 Err(error) => return Err(controlled_storage_error(cassie, controls, error.into())),
@@ -374,7 +374,7 @@ impl<'a> TypedScanStream<'a> {
 
     fn page_batch(
         &mut self,
-        mut page: crate::midge::adapter::LanePage,
+        mut page: cassie_storage::adapter::LanePage,
     ) -> Result<TypedBatch, QueryError> {
         let rows = page.rows();
         let slots = self.lane_slots(page.shared_fields())?;
@@ -562,7 +562,7 @@ mod tests {
     #[test]
     fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {
         // Arrange
-        let _guard = crate::midge::adapter::query_scan_control_test_guard();
+        let _guard = cassie_storage::adapter::query_scan_control_test_guard();
         let cassie =
             Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
                 .expect("memory fixture");
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn should_retain_validated_encoded_backing_after_advancing_the_scan() {
         // Arrange
-        let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
         let path =
             std::env::temp_dir().join(format!("cassie-typed-encoded-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("Cassie");
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn should_read_controlled_midge_documents_directly_into_typed_columns() {
         // Arrange
-        let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
         let path = std::env::temp_dir().join(format!("cassie-typed-scan-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("cassie");
         let schema = Schema {

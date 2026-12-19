@@ -87,7 +87,7 @@ pub(super) struct JoinExecutionSpec<'a> {
     pub(super) on: &'a Expr,
     pub(super) scope: SourceRowScope<'a>,
     pub(super) row_budget: Option<usize>,
-    pub(super) traversal: crate::midge::adapter::RowTraversal,
+    pub(super) traversal: cassie_storage::adapter::RowTraversal,
 }
 
 pub(in crate::executor::execution) fn authoritative_fact_join_eligible(

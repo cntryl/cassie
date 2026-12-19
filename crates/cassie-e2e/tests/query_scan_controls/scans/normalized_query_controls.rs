@@ -2,7 +2,7 @@ use cassie::app::{Cassie, CassieError};
 use cassie::config::{
     CassieRuntimeConfig, CassieRuntimeLimits, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
 };
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
 

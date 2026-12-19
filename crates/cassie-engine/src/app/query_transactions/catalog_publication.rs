@@ -2,8 +2,8 @@
 
 use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
 use crate::catalog::{Catalog, ControlledCatalogSnapshot, DatabaseMeta};
-use crate::midge::adapter::StorageOverlay;
 use crate::runtime::QueryExecutionControls;
+use cassie_storage::adapter::StorageOverlay;
 use std::sync::Arc;
 
 impl Cassie {

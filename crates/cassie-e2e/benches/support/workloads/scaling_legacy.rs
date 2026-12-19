@@ -2,8 +2,8 @@ use std::future::{ready, Ready};
 use std::path::PathBuf;
 
 use cassie::app::CassieError;
-use cassie::midge::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 use cassie::types::Value;
+use cassie_storage::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 
 use super::context::{
     reopen_scaling_query_context_now, scaling_query_disk_context_now, usize_mod_i64, BenchContext,

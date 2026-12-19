@@ -451,7 +451,7 @@ impl Cassie {
         // A new top-level statement never borrows an enclosing read authority.
         // This also protects early transaction/EXPLAIN returns and fresh gated
         // commit validation when embedded execution is nested on one thread.
-        let _entry_read_scope = crate::midge::adapter::StatementReadScope::enter(None);
+        let _entry_read_scope = crate::app::StatementReadScope::enter(None);
         let _entry_overlay_scope = super::SessionReadScope::enter(None);
         let _publication_controls =
             crate::midge::adapter::PublicationControlScope::enter(Some(controls));
@@ -811,18 +811,14 @@ impl Cassie {
     fn enter_bound_statement_read(
         cache_context: &mut super::query::QueryCacheContext,
         controls: &QueryExecutionControls,
-    ) -> (
-        crate::midge::adapter::StatementReadScope,
-        super::SessionReadScope,
-    ) {
+    ) -> (crate::app::StatementReadScope, super::SessionReadScope) {
         if let (Some(key), Some(owner)) = (
             cache_context.exec_cache_key.as_mut(),
             controls.statement_read(),
         ) {
             key.data_epoch = owner.data_epoch();
         }
-        let read_scope =
-            crate::midge::adapter::StatementReadScope::enter(controls.statement_read());
+        let read_scope = crate::app::StatementReadScope::enter(controls.statement_read());
 
         let overlay_scope = super::SessionReadScope::enter(
             controls.statement_read().and_then(|owner| owner.overlay()),

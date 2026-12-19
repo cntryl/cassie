@@ -1,5 +1,5 @@
 use super::sort_time_series_documents;
-use crate::midge::adapter::DocumentRef;
+use cassie_storage::adapter::DocumentRef;
 
 fn document(id: &str, at: &str) -> DocumentRef {
     DocumentRef {

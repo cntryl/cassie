@@ -60,7 +60,7 @@ struct StreamingJoinSpec<'a> {
     left_scan_fields: Vec<String>,
     right_scan_fields: Vec<String>,
     output_budget: usize,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,7 @@ struct IndexedJoinSpec<'a> {
     plan: &'a IndexedJoinPlan,
     filter: Option<IndexedFilter<'a>>,
     output_budget: usize,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 }
 
 pub(super) fn try_execute_indexed_bounded_inner_join(
@@ -378,7 +378,7 @@ pub(super) fn has_large_left_join_build(
     else {
         return false;
     };
-    if join.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+    if join.traversal != cassie_storage::adapter::RowTraversal::VisitedRows
         || limit >= env.controls.max_result_rows.saturating_add(1)
     {
         return false;
@@ -432,7 +432,7 @@ fn bounded_integer_columns(
     spec: &StreamingJoinSpec<'_>,
 ) -> Result<Option<exact_integer::IntegerColumns>, QueryError> {
     if spec.output_budget >= env.controls.max_result_rows.saturating_add(1)
-        || spec.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+        || spec.traversal != cassie_storage::adapter::RowTraversal::VisitedRows
     {
         return Ok(None);
     }
@@ -519,7 +519,7 @@ fn streaming_join_spec<'a>(
     kind: JoinKind,
     on: &'a Expr,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> Option<StreamingJoinSpec<'a>> {
     let output_budget = row_budget?;
 

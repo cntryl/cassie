@@ -6,12 +6,12 @@ use crate::app::{Cassie, CassieError, CassieSession};
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::executor::{scan, QueryError};
-use crate::midge::adapter::{DocumentRef, RowDecode};
 use crate::runtime::accounted::{json, AccountedVec};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{AlterTableOperation, Expr};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::{DocumentRef, RowDecode};
 
 pub(super) struct Context<'a> {
     pub(super) cassie: &'a Cassie,
@@ -56,7 +56,7 @@ impl Context<'_> {
         self.cassie.midge.scan_rows_until_with_traversal(
             table,
             RowDecode::Full,
-            crate::midge::adapter::RowTraversal::CompleteSource,
+            cassie_storage::adapter::RowTraversal::CompleteSource,
             &self.controls.storage_request(),
             |document| {
                 let _row_memory = self

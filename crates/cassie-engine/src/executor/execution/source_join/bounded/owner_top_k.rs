@@ -14,12 +14,12 @@ use crate::executor::batch::Batch;
 use crate::executor::execution::dispatch::PlanExecutionEnv;
 use crate::executor::retained_memory::add;
 use crate::executor::sort::{EvalInput, StreamingTopK};
-use crate::midge::adapter::{ScalarIndexScanRequest, StatementRowStoreIndex};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::TransactionIsolation;
 use crate::types::DataType;
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::{ScalarIndexScanRequest, StatementRowStoreIndex};
 
 #[path = "owner_top_k/shape.rs"]
 mod shape;

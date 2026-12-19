@@ -2,7 +2,7 @@ use super::{
     controlled_storage_error, uses_controlled_row_scan, Cassie, CassieSession, ProjectedScanStream,
     QueryExecutionControls, RowDecode,
 };
-use crate::midge::adapter::RowTraversal;
+use cassie_storage::adapter::RowTraversal;
 
 #[cfg(test)]
 pub(crate) fn projected_scan_stream<'a>(

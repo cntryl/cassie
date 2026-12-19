@@ -926,7 +926,7 @@ fn should_keep_sparse_build_admitted_during_a_late_probe() {
 #[test]
 fn should_release_bounded_integer_join_state_when_probe_is_canceled() {
     use cassie::app::CassieError;
-    use cassie::midge::adapter::{
+    use cassie_storage::adapter::{
         query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
     };
 

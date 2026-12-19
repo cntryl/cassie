@@ -14,13 +14,13 @@ use super::{
 use crate::app::StagedRowSet;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{Column, TypedBatch};
-use crate::midge::adapter::{
-    identity_lanes, ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReader,
-    COLUMN_VECTOR_BATCH_ROWS,
-};
 use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
 use cassie_executor::column_vector_eligibility::type_eligibility;
+use cassie_storage::adapter::{
+    identity_lanes, ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReader,
+    COLUMN_VECTOR_BATCH_ROWS,
+};
 use std::mem::size_of;
 
 mod partitions;
@@ -41,7 +41,7 @@ pub(super) fn open(
     collection: &str,
     fields: &[String],
     schema: &[(String, DataType)],
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AuthoritativeSource>, QueryError> {
     if !cassie.midge.column_vector_enabled()
@@ -88,7 +88,7 @@ impl AuthoritativeSource {
     pub(super) fn set_pruning(
         &mut self,
         cassie: &Cassie,
-        filter: &crate::midge::adapter::ColumnBatchScanFilter,
+        filter: &cassie_storage::adapter::ColumnBatchScanFilter,
         controls: &QueryExecutionControls,
     ) {
         let staged = self

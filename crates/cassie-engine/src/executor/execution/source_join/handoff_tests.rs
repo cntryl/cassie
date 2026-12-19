@@ -303,7 +303,11 @@ fn poison_unleased_join_right_source(cassie: &Cassie) -> String {
         .expect("unique right source payload");
     cassie
         .midge
-        .raw_put(crate::midge::adapter::StorageFamily::Data, &key, &[u8::MAX])
+        .raw_put(
+            cassie_storage::adapter::StorageFamily::Data,
+            &key,
+            &[u8::MAX],
+        )
         .expect("poison right source before its first decode");
     collection
 }

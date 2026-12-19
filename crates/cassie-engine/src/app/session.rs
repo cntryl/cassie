@@ -68,7 +68,7 @@ use super::{
     normalize_role_name, Arc, BTreeMap, CassieError, Mutex, Serialize, TransactionIsolation,
 };
 use crate::catalog::{Catalog, DEFAULT_SCHEMA};
-use crate::midge::adapter::StorageOverlay;
+use cassie_storage::adapter::StorageOverlay;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use uuid::Uuid;

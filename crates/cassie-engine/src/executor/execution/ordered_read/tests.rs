@@ -3,12 +3,12 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
-};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, ReadPathSnapshot};
 use crate::types::Value;
+use cassie_storage::adapter::{
+    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
+};
 
 use super::{
     execute_ordered_column_top_k, execute_ordered_column_top_k_with_projection_probe,

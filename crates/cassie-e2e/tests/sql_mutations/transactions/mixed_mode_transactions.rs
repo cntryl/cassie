@@ -2,12 +2,12 @@
 //! rolls back and fails as a unit (issue #1108).
 
 use cassie::app::{Cassie, CassieError, TransactionErrorKind};
-use cassie::midge::adapter::{
+use cassie::sql::ast::{CopyFormat, CopyStatement};
+use cassie::types::Value;
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint,
 };
-use cassie::sql::ast::{CopyFormat, CopyStatement};
-use cassie::types::Value;
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
 

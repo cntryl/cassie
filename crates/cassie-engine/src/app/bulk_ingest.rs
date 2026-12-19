@@ -325,7 +325,7 @@ impl Cassie {
     ) -> Result<
         (
             CopyIngestResult,
-            Option<crate::midge::adapter::DocumentWriteBatchReport>,
+            Option<cassie_storage::adapter::DocumentWriteBatchReport>,
         ),
         CassieError,
     > {
@@ -440,7 +440,7 @@ impl Cassie {
         batch: &StatementMutationBatch,
         context: &CopyRowsContext<'_, '_, '_>,
         transactional: bool,
-    ) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
+    ) -> Result<Option<cassie_storage::adapter::DocumentWriteBatchReport>, CassieError> {
         if transactional {
             check_copy_cancellation(context.cancellation)?;
             context.session.publish_statement_batch(batch)?;
@@ -464,7 +464,7 @@ fn apply_autocommit_copy_rows(
     staging: &CassieSession,
     table: &str,
     controls: &QueryExecutionControls,
-) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
+) -> Result<Option<cassie_storage::adapter::DocumentWriteBatchReport>, CassieError> {
     // Autocommit COPY has no COMMIT, so run its parent-side check here: an
     // explicit `_id` can replace a referenced key that children still use.
     cassie.validate_staged_parent_references(staging)?;

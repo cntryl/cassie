@@ -360,12 +360,9 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
     // Arrange
     let (cassie, session) = fixture();
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
-    let before = crate::midge::adapter::StatementDataRead::capture(
-        &cassie.midge,
-        &cassie.default_database,
-        &controls,
-    )
-    .expect("pin statement before CREATE INDEX");
+    let before =
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement before CREATE INDEX");
     cassie
         .execute_sql(
             &session,
@@ -385,16 +382,13 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
         .catalog
         .collection_storage_id(&table)
         .expect("relation identity");
-    let after = crate::midge::adapter::StatementDataRead::capture(
-        &cassie.midge,
-        &cassie.default_database,
-        &controls,
-    )
-    .expect("pin statement after CREATE INDEX");
+    let after =
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement after CREATE INDEX");
 
     // Act
     let lookup = |owner| {
-        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        let _scope = crate::app::StatementReadScope::enter(Some(owner));
         cassie
             .midge
             .statement_scalar_index_locator(&index, relation_id, &controls.storage_request())
@@ -421,12 +415,8 @@ fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
         .expect("nullable suffix");
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
     let pin = || {
-        crate::midge::adapter::StatementDataRead::capture(
-            &cassie.midge,
-            &cassie.default_database,
-            &controls,
-        )
-        .expect("pin statement")
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement")
     };
     let before = pin();
     cassie
@@ -445,7 +435,7 @@ fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
 
     // Act
     let check = |owner, data_type| {
-        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        let _scope = crate::app::StatementReadScope::enter(Some(owner));
         cassie
             .midge
             .statement_scalar_join_schema_matches(

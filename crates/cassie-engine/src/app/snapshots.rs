@@ -345,14 +345,14 @@ fn snapshot_hash_manifest(
     })
 }
 
-fn stored_hash_state(state: &crate::midge::adapter::StoredHashState) -> &'static str {
+fn stored_hash_state(state: &cassie_storage::adapter::StoredHashState) -> &'static str {
     match state {
-        crate::midge::adapter::StoredHashState::Current => "current",
-        crate::midge::adapter::StoredHashState::Stale => "stale",
-        crate::midge::adapter::StoredHashState::Incomplete => "incomplete",
-        crate::midge::adapter::StoredHashState::Incompatible => "incompatible",
-        crate::midge::adapter::StoredHashState::Empty => "empty",
-        crate::midge::adapter::StoredHashState::Tombstone => "tombstone",
+        cassie_storage::adapter::StoredHashState::Current => "current",
+        cassie_storage::adapter::StoredHashState::Stale => "stale",
+        cassie_storage::adapter::StoredHashState::Incomplete => "incomplete",
+        cassie_storage::adapter::StoredHashState::Incompatible => "incompatible",
+        cassie_storage::adapter::StoredHashState::Empty => "empty",
+        cassie_storage::adapter::StoredHashState::Tombstone => "tombstone",
     }
 }
 

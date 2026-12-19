@@ -128,7 +128,7 @@ fn should_preserve_typed_aggregate_identities_without_non_null_inputs() {
 #[test]
 fn should_release_numeric_aggregate_stream_owners() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let path =
         std::env::temp_dir().join(format!("cassie-typed-aggregate-{}", uuid::Uuid::new_v4()));
     let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("cassie");
@@ -431,7 +431,7 @@ fn should_preserve_equal_carrier_order_in_typed_partial_merges() {
 #[test]
 fn should_publish_only_completed_bounded_typed_aggregation() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let rows = 2 * crate::executor::batch::DEFAULT_BATCH_SIZE + 3;
     for workers in [1, 2, 4] {
         let path =
@@ -500,7 +500,7 @@ fn should_publish_only_completed_bounded_typed_aggregation() {
 #[test]
 fn should_release_typed_worker_owners_after_exact_prefixes_beyond_int64() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let path = std::env::temp_dir().join(format!(
         "cassie-typed-worker-overflow-{}",
         uuid::Uuid::new_v4()
@@ -560,7 +560,7 @@ fn should_release_typed_worker_owners_after_exact_prefixes_beyond_int64() {
 #[test]
 fn should_handoff_encoded_numeric_predicates_to_typed_aggregates_without_objects() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let path =
         std::env::temp_dir().join(format!("cassie-typed-predicate-{}", uuid::Uuid::new_v4()));
     let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("Cassie");
@@ -682,7 +682,7 @@ fn should_fold_immutable_predicate_functions_once_per_statement() {
 #[test]
 fn should_preserve_float_fold_semantics_through_encoded_numeric_owners() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     for workers in [1, 4] {
         let path =
             std::env::temp_dir().join(format!("cassie-typed-float-owner-{}", uuid::Uuid::new_v4()));
@@ -755,7 +755,7 @@ fn should_preserve_float_fold_semantics_through_encoded_numeric_owners() {
 #[test]
 fn should_cancel_after_a_completed_typed_worker_wave_without_success_or_retained_owners() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let path =
         std::env::temp_dir().join(format!("cassie-typed-wave-cancel-{}", uuid::Uuid::new_v4()));
     let mut config = crate::config::CassieRuntimeConfig::from_env().expect("config");
@@ -827,7 +827,7 @@ fn fallback_fixture() -> (std::path::PathBuf, Cassie, CassieSession) {
 #[test]
 fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let (path, cassie, session) = fallback_fixture();
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
     // Act
@@ -880,7 +880,7 @@ fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
 #[test]
 fn should_preserve_encoded_aggregate_identities_without_non_null_inputs() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let (path, cassie, session) = fallback_fixture();
     // Act
     for (predicate, expected) in [
@@ -920,7 +920,7 @@ fn should_preserve_encoded_aggregate_identities_without_non_null_inputs() {
 #[test]
 fn should_preserve_session_visibility_through_encoded_aggregation() {
     // Arrange
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let (path, cassie, session) = fallback_fixture();
     // Act
     cassie

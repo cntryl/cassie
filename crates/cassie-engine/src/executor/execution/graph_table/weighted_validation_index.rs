@@ -6,10 +6,10 @@ use super::store::Reads;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
 use crate::catalog::{IndexKind, IndexMeta};
 use crate::executor::{retained_memory, scan};
-use crate::midge::adapter::ScalarIndexScanRequest;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_storage::adapter::ScalarIndexScanRequest;
 
 pub(super) struct InvalidWeights {
     index: IndexMeta,

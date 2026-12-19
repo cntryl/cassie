@@ -6,8 +6,8 @@
 
 use crate::app::{Cassie, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::set_projection_hash_maintenance_failure_point;
 use crate::types::Value;
+use cassie_storage::adapter::set_projection_hash_maintenance_failure_point;
 
 #[derive(Clone, Copy, Debug)]
 enum Profile {

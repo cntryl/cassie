@@ -5,9 +5,9 @@ use cassie_core::request::accounted::AccountedVec;
 use crate::app::CassieError;
 use crate::catalog::{IndexKind, IndexMeta};
 use crate::executor::execution::index_read::index_trailing_keys_not_null;
-use crate::midge::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ColumnIdentifierPath;
+use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
 
 use super::{
     integer_predicate, Expr, QueryError, Relation, SourceExecutionEnv, INTEGER_PROBE_BYTES,

@@ -151,7 +151,7 @@ fn ivfflat_training(
     spec: &VectorDistanceTopKSpec,
     stored_vector_field: &str,
     controls: &QueryExecutionControls,
-) -> Result<Option<crate::midge::adapter::PersistedIvfFlatTrainingSnapshot>, QueryError> {
+) -> Result<Option<cassie_storage::adapter::PersistedIvfFlatTrainingSnapshot>, QueryError> {
     let index = cassie
         .midge
         .get_vector_index_definition(&spec.collection, stored_vector_field)?;

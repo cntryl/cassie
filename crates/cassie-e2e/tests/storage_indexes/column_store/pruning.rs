@@ -8,8 +8,8 @@
 
 use super::{env, Env};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::{ColumnFieldReadSnapshot, ColumnPruningSnapshot, StorageFamily};
 use cassie::types::Value;
+use cassie_storage::adapter::{ColumnFieldReadSnapshot, ColumnPruningSnapshot, StorageFamily};
 
 pub(super) const TABLE: &str = "events";
 const ROWS: usize = 1_280;

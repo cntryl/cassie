@@ -12,7 +12,6 @@ use super::{
 use crate::app::CassieError;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::midge::adapter::StorageFamily;
 use crate::runtime::test_sync::join_test_thread;
 use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{
@@ -23,6 +22,7 @@ use crate::sql::binder::bind_with_context;
 use crate::types::Value;
 use cassie_binder::BindingContext;
 use cassie_runtime::QueryResult;
+use cassie_storage::adapter::StorageFamily;
 
 const TABLE: &str = "postgres.public.retention_events";
 const POLICY: &str = "postgres.public.retention_policy";

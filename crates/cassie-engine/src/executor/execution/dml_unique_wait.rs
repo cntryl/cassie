@@ -229,7 +229,7 @@ fn attempt_new_unique_dml(
         .transaction_catalog_overlay()
         .unwrap_or_else(|| cassie.catalog.clone());
     let (keys, candidate_keys) = {
-        let _read = crate::midge::adapter::StatementReadScope::enter(None);
+        let _read = crate::app::StatementReadScope::enter(None);
         let _overlay = crate::app::SessionReadScope::enter(None);
         crate::app::collect_statement_unique_keys(
             &catalog,
@@ -321,7 +321,7 @@ fn claim_unique_dml(
 
     // A modifying WITH statement may still own a source snapshot. Its row
     // expressions retain that snapshot, while arbitration checks current data.
-    let _read = crate::midge::adapter::StatementReadScope::enter(None);
+    let _read = crate::app::StatementReadScope::enter(None);
     let _overlay = crate::app::SessionReadScope::enter(None);
     let waits = &cassie.transaction_unique_waits;
     let catalog = pending

@@ -6,8 +6,8 @@
 
 use super::{env, Env};
 use cassie::app::CassieError;
-use cassie::midge::adapter::ColumnFieldReadSnapshot;
 use cassie::types::Value;
+use cassie_storage::adapter::ColumnFieldReadSnapshot;
 
 const ROWS: usize = 20;
 const ID_FIELD: u32 = 1;
@@ -274,7 +274,7 @@ fn should_match_row_tables_for_null_default_rename_point_pagination() {
         .cassie
         .midge
         .raw_get(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &env.field_key("t_col", STATUS_FIELD, &third),
         )
         .expect("raw get");
@@ -291,7 +291,7 @@ fn should_fail_complete_traversal_on_an_orphan_field_but_not_a_bounded_limit() {
     env.cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &env.field_key("wide_col", ID_FIELD, "zz-ghost"),
             &orphan,
         )
@@ -321,7 +321,7 @@ fn should_leave_an_orphan_in_an_unread_field_to_the_verifier() {
     env.cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &env.field_key("wide_col", BIG_FIELD, "zz-ghost"),
             &orphan,
         )
@@ -360,7 +360,7 @@ fn should_not_visit_corruption_outside_the_rows_a_limit_reads() {
     env.cassie
         .midge
         .raw_delete(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &env.field_key("wide_col", STATUS_FIELD, &last),
         )
         .expect("delete selected field");
@@ -391,7 +391,7 @@ fn should_keep_the_missing_field_error_without_decoding_unrelated_values() {
     env.cassie
         .midge
         .raw_delete(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &env.field_key("wide_col", STATUS_FIELD, &first),
         )
         .expect("delete selected field");

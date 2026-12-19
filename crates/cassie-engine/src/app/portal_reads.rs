@@ -6,7 +6,7 @@ pub(crate) struct PortalReadSpec {
     pub(crate) collection: String,
     pub(crate) source_fields: Vec<String>,
     pub(crate) includes_wildcard: bool,
-    pub(crate) traversal: crate::midge::adapter::RowTraversal,
+    pub(crate) traversal: cassie_storage::adapter::RowTraversal,
 }
 
 impl Cassie {
@@ -45,9 +45,9 @@ impl Cassie {
                 && physical.logical.distinct_on.is_empty()
                 && physical.logical.set.is_none()
             {
-                crate::midge::adapter::RowTraversal::VisitedRows
+                cassie_storage::adapter::RowTraversal::VisitedRows
             } else {
-                crate::midge::adapter::RowTraversal::CompleteSource
+                cassie_storage::adapter::RowTraversal::CompleteSource
             },
         }))
     }
@@ -141,15 +141,15 @@ mod tests {
         // Assert
         assert_eq!(
             ordered.traversal,
-            crate::midge::adapter::RowTraversal::CompleteSource
+            cassie_storage::adapter::RowTraversal::CompleteSource
         );
         assert_eq!(
             full.traversal,
-            crate::midge::adapter::RowTraversal::CompleteSource
+            cassie_storage::adapter::RowTraversal::CompleteSource
         );
         assert_eq!(
             bounded.traversal,
-            crate::midge::adapter::RowTraversal::VisitedRows
+            cassie_storage::adapter::RowTraversal::VisitedRows
         );
     }
 }

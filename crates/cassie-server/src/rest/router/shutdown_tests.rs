@@ -15,9 +15,10 @@ use tokio::task::JoinHandle;
 use super::request_execution::lifecycle_test_hooks::{arm, observe_connection_close, Probe};
 use crate::app::{Cassie, CassieError};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{NativePublicationControlScope, PublicationControlScope};
+use crate::midge::adapter::PublicationControlScope;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::shutdown::Shutdown;
+use cassie_storage::adapter::NativePublicationControlScope;
 
 #[test]
 fn should_exit_rest_listener_when_shutdown_was_requested_before_serving() {

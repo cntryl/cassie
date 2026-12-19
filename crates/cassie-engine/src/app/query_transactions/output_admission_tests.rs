@@ -496,7 +496,7 @@ fn should_preserve_confirmed_commit_success_after_request_cancellation() {
     let confirmed = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = std::rc::Rc::clone(&confirmed);
     let cancel_after_native_ok = cancellation.clone();
-    let _observer = crate::midge::Midge::observe_next_row_commit_for_test(move || {
+    let _observer = cassie_storage::adapter::Midge::observe_next_row_commit_for_test(move || {
         observed.set(true);
         cancel_after_native_ok.cancel();
     });

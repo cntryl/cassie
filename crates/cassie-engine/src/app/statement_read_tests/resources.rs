@@ -159,7 +159,7 @@ fn should_measure_combined_statement_owner_charge_during_materialized_source_exe
     let plan = direct_plan(&cassie, "SELECT lower(payload) AS payload FROM portal_shared_memory WHERE payload IS NOT NULL LIMIT 1001 OFFSET 0");
     let calibration_budget = cassie.runtime.limits().query_memory_budget_bytes;
     let data_controls = controls_for_budget(&cassie, calibration_budget);
-    let data = crate::midge::adapter::StatementDataRead::capture(
+    let data = crate::app::StatementDataRead::capture(
         &cassie.midge,
         &cassie.default_database,
         &data_controls,
@@ -171,7 +171,7 @@ fn should_measure_combined_statement_owner_charge_during_materialized_source_exe
     println!(
         "data-only: budget={calibration_budget} Transaction={} StatementDataRead={} charge={data_charge} final={data_released}",
         std::mem::size_of::<cassie_storage::native::Transaction>(),
-        std::mem::size_of::<crate::midge::adapter::StatementDataRead>()
+        std::mem::size_of::<crate::app::StatementDataRead>()
     );
 
     // Act

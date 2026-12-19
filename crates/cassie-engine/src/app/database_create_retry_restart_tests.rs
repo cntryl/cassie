@@ -1,7 +1,7 @@
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::create_retry_test_hooks as hooks;
 use crate::types::Value;
+use cassie_storage::adapter::create_retry_test_hooks as hooks;
 use std::path::Path;
 use uuid::Uuid;
 

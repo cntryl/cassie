@@ -52,7 +52,7 @@ pub(super) fn execute_indexed_bounded_inner_join(
         .midge
         .scan_rows_until_with_traversal::<QueryError, _>(
             stream_collection,
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
             spec.traversal,
             &env.controls.storage_request(),
             |document| {
@@ -254,7 +254,7 @@ fn scan_indexed_join_ids(
             .reserve_query_memory(size_of::<serde_json::Value>())?;
         let hits = env.cassie.midge.scan_scalar_index_controlled(
             index,
-            &crate::midge::adapter::ScalarIndexScanRequest {
+            &cassie_storage::adapter::ScalarIndexScanRequest {
                 equality_prefix: vec![value],
                 limit: Some(limit),
                 ..Default::default()

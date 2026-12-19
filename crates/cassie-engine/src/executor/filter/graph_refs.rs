@@ -14,12 +14,12 @@ use super::{EvalContext, QueryError, Value};
 use crate::app::CassieSession;
 use crate::catalog::graph_resolution::ResolvedMapping;
 use crate::catalog::property_graphs::PropertyGraphMeta;
-use crate::midge::adapter::RowDecode;
-use crate::midge::Midge;
 use crate::sql::functions::FunctionId;
 use crate::types::graph::{ElementKind, KeyPart};
 use crate::types::typed::TypedValue;
 use crate::types::DataType;
+use cassie_storage::adapter::Midge;
+use cassie_storage::adapter::RowDecode;
 
 pub(super) fn evaluate(
     id: FunctionId,
@@ -260,9 +260,9 @@ fn find_element(
         // The key is unique and indexed: read the one index entry and the row it names
         // instead of the whole mapped table. A row the transaction rewrote or deleted is
         // judged by its pending change below; every candidate is re-checked against the key.
-        let request = crate::midge::adapter::ScalarIndexScanRequest {
+        let request = cassie_storage::adapter::ScalarIndexScanRequest {
             equality_prefix: order.iter().map(|at| key_json(&key[*at])).collect(),
-            ..crate::midge::adapter::ScalarIndexScanRequest::default()
+            ..cassie_storage::adapter::ScalarIndexScanRequest::default()
         };
         let (hits, _hits_memory) = midge
             .scan_scalar_index_controlled(&index, &request, &controls.storage_request())?

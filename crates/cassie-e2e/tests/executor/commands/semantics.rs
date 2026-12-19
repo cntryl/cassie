@@ -4,7 +4,6 @@ use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{openai::OpenAiConfig, DistanceMetric, DEFAULT_EMBEDDING_MODEL};
 use cassie::executor;
-use cassie::midge::adapter::set_index_publication_failure_point;
 use cassie::planner::logical::LogicalPlan;
 use cassie::planner::physical::{
     AdaptivePlanDiagnostics, OperatorFeedbackPlanDiagnostics, PhysicalAggregatePlan,
@@ -14,6 +13,7 @@ use cassie::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use cassie::sql::binder;
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::set_index_publication_failure_point;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 

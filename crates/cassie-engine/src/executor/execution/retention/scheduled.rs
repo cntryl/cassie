@@ -1,8 +1,8 @@
 use super::super::{Cassie, QueryError, QueryExecutionControls};
 use super::ownership::RetentionOwner;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
-use crate::midge::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 use cassie_runtime::QueryResult;
+use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 
 const BATCH_ROWS: usize = 256;
 const MICROS_PER_DAY: i64 = 86_400_000_000;
@@ -298,7 +298,7 @@ fn account_retention_row(
     cassie: &Cassie,
     staged: &mut StagedRetentionRows,
     metadata: &RetentionPolicyMeta,
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     delete_before: time::OffsetDateTime,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {

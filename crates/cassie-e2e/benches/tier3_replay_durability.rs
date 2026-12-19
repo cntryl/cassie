@@ -3,7 +3,7 @@
 
 use cassie::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use cassie::midge::adapter::observe_native_commits;
+use cassie_storage::adapter::observe_native_commits;
 use serde_json::json;
 use std::time::Instant;
 
@@ -67,7 +67,7 @@ fn sql_transaction(
     batch: &ProjectionReplayBatch,
 ) -> (
     Result<(), cassie::app::CassieError>,
-    cassie::midge::adapter::NativeCommitObservation,
+    cassie_storage::adapter::NativeCommitObservation,
 ) {
     let run = |sql: &str| cassie.execute_sql(session, sql, vec![]).map(|_| ());
     let values = batch
@@ -100,7 +100,7 @@ fn sql_transaction(
     if let Err(error) = staged {
         return (
             Err(error),
-            cassie::midge::adapter::NativeCommitObservation::default(),
+            cassie_storage::adapter::NativeCommitObservation::default(),
         );
     }
     observe_native_commits(|| run("COMMIT"))
@@ -154,7 +154,7 @@ fn measure_batch(
     workload: Workload,
     batch: ProjectionReplayBatch,
     batch_size: usize,
-) -> (u128, cassie::midge::adapter::NativeCommitObservation) {
+) -> (u128, cassie_storage::adapter::NativeCommitObservation) {
     let start = Instant::now();
     let commits = if mode.is_sql() {
         let (result, commits) = sql_transaction(cassie, session, mode, &batch);

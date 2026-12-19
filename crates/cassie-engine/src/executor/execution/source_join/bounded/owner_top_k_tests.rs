@@ -344,7 +344,7 @@ fn should_keep_staged_payloads_on_the_ordinary_join_path() {
 
 #[test]
 fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
-    use crate::midge::adapter::{
+    use cassie_storage::adapter::{
         query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
     };
 

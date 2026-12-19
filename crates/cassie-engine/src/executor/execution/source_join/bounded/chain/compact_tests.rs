@@ -145,7 +145,7 @@ fn should_carry_only_the_projected_integer_link() {
 
 #[test]
 fn should_decline_projected_integer_shortcuts_for_ambiguous_values() {
-    use crate::midge::adapter::ProvenValue;
+    use cassie_storage::adapter::ProvenValue;
     use serde_json::json;
 
     // Arrange

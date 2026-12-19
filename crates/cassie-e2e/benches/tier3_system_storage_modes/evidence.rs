@@ -82,8 +82,8 @@ pub fn assert_vector_path(tokens: &Tokens, query: &str) {
 }
 
 struct Snapshot {
-    field_reads: cassie::midge::adapter::ColumnFieldReadSnapshot,
-    vector_reads: cassie::midge::adapter::ColumnVectorReadSnapshot,
+    field_reads: cassie_storage::adapter::ColumnFieldReadSnapshot,
+    vector_reads: cassie_storage::adapter::ColumnVectorReadSnapshot,
     validation_reads: u64,
     metrics: Json,
     memtable_bytes: Option<u64>,

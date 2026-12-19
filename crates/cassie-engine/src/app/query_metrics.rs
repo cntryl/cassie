@@ -87,7 +87,7 @@ pub(crate) struct ExplainAnalyzeReport {
     pub(crate) elapsed_ms: u128,
     pub(crate) deltas: ExplainAnalyzeDeltas,
     /// Column vector reader work of the statement.
-    pub(crate) vector: crate::midge::adapter::ColumnVectorReadSnapshot,
+    pub(crate) vector: cassie_storage::adapter::ColumnVectorReadSnapshot,
     pub(crate) column_vector_top_k: bool,
 }
 

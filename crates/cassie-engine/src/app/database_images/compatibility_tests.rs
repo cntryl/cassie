@@ -294,7 +294,7 @@ fn should_keep_the_v2_requirement_when_restore_publication_fails() {
 #[test]
 fn should_keep_restore_staging_abortable_when_marker_admission_fails() {
     // Arrange
-    use crate::midge::adapter::StorageFamily;
+    use cassie_storage::adapter::StorageFamily;
     let cassie = fixture();
     let image = v2_image();
     let mut restore = cassie.begin_database_restore("rejected").expect("staging");

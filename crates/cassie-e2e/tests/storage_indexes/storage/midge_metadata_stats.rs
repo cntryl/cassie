@@ -2,8 +2,8 @@
 use cassie::app::Cassie;
 use cassie::catalog::{CollectionMeta, CollectionStorageMode, IndexKind, IndexMeta};
 use cassie::catalog::{ProjectionFreshness, ProjectionRebuildState};
-use cassie::midge::adapter::{RowDecode, StorageFamily, StorageLayout};
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_storage::adapter::{RowDecode, StorageFamily, StorageLayout};
 use cntryl_midge::TransactionMode;
 use std::path::PathBuf;
 use uuid::Uuid;

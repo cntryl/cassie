@@ -1,10 +1,10 @@
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
 use cassie::runtime::QueryCancellationHandle;
 use cassie::types::Value;
+use cassie_storage::adapter::{
+    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+};
 fn configured_cassie(memory_budget: usize) -> Cassie {
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
     config.limits.query_memory_budget_bytes = memory_budget;

@@ -1,6 +1,6 @@
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 
 pub const COLLECTION: &str = "controlled_column_store";
 

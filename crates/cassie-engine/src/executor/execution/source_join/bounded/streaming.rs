@@ -106,7 +106,7 @@ pub(super) fn execute_dense_streaming_bounded_inner_join(
         .midge
         .scan_rows_until_with_traversal::<QueryError, _>(
             spec.left_collection,
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
             spec.traversal,
             &env.controls.storage_request(),
             |left_document| {
@@ -130,7 +130,7 @@ pub(super) fn execute_dense_streaming_bounded_inner_join(
                     .midge
                     .scan_rows_until_with_traversal::<QueryError, _>(
                         spec.right_collection,
-                        crate::midge::adapter::RowDecode::Full,
+                        cassie_storage::adapter::RowDecode::Full,
                         spec.traversal,
                         &env.controls.storage_request(),
                         |right_document| {
@@ -337,7 +337,7 @@ fn stream_rows(
         .midge
         .scan_rows_until_with_traversal::<QueryError, _>(
             collection,
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
             spec.traversal,
             &env.controls.storage_request(),
             |document| {

@@ -2,10 +2,10 @@
 
 use cassie::app::Cassie;
 use cassie::catalog::IndexKind;
-use cassie::midge::adapter::StorageFamily;
 use cassie::sql::ast::QueryStatement;
 use cassie::sql::parse_statement;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;

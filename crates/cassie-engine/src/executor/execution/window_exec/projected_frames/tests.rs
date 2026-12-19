@@ -91,7 +91,7 @@ fn should_use_one_statement_snapshot_for_both_projected_window_passes() {
         .expect("visit eligibility rows")
         .expect("eligible rows");
     {
-        let _writer_scope = crate::midge::adapter::StatementReadScope::enter(None);
+        let _writer_scope = crate::app::StatementReadScope::enter(None);
         put(&cassie, &collection, "after", 2);
     }
     let second = source

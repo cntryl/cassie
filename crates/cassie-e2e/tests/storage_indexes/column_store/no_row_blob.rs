@@ -2,9 +2,9 @@
 //! table, and every live row keeps a marker plus one key per field.
 
 use super::{env, Env};
-use cassie::midge::adapter::StorageFamily;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::{DataType, FieldSchema};
+use cassie_storage::adapter::StorageFamily;
 
 const TABLE: &str = "ingress";
 const FIELDS: usize = 3;
@@ -77,7 +77,7 @@ fn should_reject_a_write_when_a_column_table_owns_any_row_authority() {
                 .expect("plant foreign authority");
 
             // Act
-            let result: Result<(), cassie::midge::adapter::StorageError> = if delete {
+            let result: Result<(), cassie_storage::adapter::StorageError> = if delete {
                 env.cassie.midge.delete_document(TABLE, "foreign").map(drop)
             } else {
                 env.cassie
@@ -94,7 +94,7 @@ fn should_reject_a_write_when_a_column_table_owns_any_row_authority() {
             assert!(
                 matches!(
                     result,
-                    Err(cassie::midge::adapter::StorageError::Diagnostic {
+                    Err(cassie_storage::adapter::StorageError::Diagnostic {
                         sql_state: "XX001",
                         ..
                     })

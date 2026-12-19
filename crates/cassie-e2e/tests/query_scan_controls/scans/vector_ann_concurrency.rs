@@ -160,7 +160,7 @@ fn exact_after_dropping_index(cassie: &Cassie) -> Vec<Vec<cassie::types::Value>>
 #[test]
 fn should_preserve_captured_hnsw_source_when_deleted_before_reranking() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let mut expected = None;
     let cassie = fixture_before_index("hnsw", |cassie| {
         expected = Some(
@@ -265,7 +265,7 @@ fn should_preserve_captured_hnsw_source_when_deleted_before_reranking() {
 #[test]
 fn should_preserve_captured_ivfflat_source_when_replaced_before_reranking() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let mut expected = None;
     let cassie = fixture_before_index("ivfflat", |cassie| {
         expected = Some(
@@ -416,10 +416,10 @@ fn should_pause_only_the_installing_fixture_at_the_ann_rerank_boundary() {
 #[test]
 fn should_cancel_hnsw_candidate_loading_without_publishing_success_metrics() {
     // Arrange
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("hnsw");
     let before = cassie.metrics();
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(3));
+    cassie_storage::adapter::set_query_scan_cancellation_after_entries(Some(3));
 
     // Act
     let error = cassie
@@ -446,10 +446,10 @@ fn should_cancel_hnsw_candidate_loading_without_publishing_success_metrics() {
 #[test]
 fn should_cancel_ivfflat_membership_loading_without_publishing_success_metrics() {
     // Arrange
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("ivfflat");
     let before = cassie.metrics();
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(3));
+    cassie_storage::adapter::set_query_scan_cancellation_after_entries(Some(3));
 
     // Act
     let error = cassie
@@ -476,7 +476,7 @@ fn should_cancel_ivfflat_membership_loading_without_publishing_success_metrics()
 #[test]
 fn should_reject_hnsw_loading_when_query_memory_is_exhausted() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("hnsw");
     let plan = cassie
         .compile_sql_physical_plan_for_diagnostics(QUERY)
@@ -532,7 +532,7 @@ fn should_reject_hnsw_loading_when_query_memory_is_exhausted() {
 #[test]
 fn should_publish_hnsw_metrics_only_after_selecting_the_ann_path() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("hnsw");
     let before = cassie.metrics();
 
@@ -568,7 +568,7 @@ fn should_publish_hnsw_metrics_only_after_selecting_the_ann_path() {
 #[test]
 fn should_reject_ivfflat_loading_when_query_memory_is_exhausted() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("ivfflat");
     let plan = cassie
         .compile_sql_physical_plan_for_diagnostics(QUERY)
@@ -624,7 +624,7 @@ fn should_reject_ivfflat_loading_when_query_memory_is_exhausted() {
 #[test]
 fn should_publish_ivfflat_metrics_only_after_selecting_the_ann_path() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     let cassie = fixture("ivfflat");
     let before = cassie.metrics();
 

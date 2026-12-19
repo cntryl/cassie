@@ -4,7 +4,7 @@ use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint, StorageFamily,
 };

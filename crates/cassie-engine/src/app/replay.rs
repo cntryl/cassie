@@ -2,9 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::midge::adapter::{
-    documents::ReplayBatchCommit, DocumentWriteOp, PublicationControlScope,
-};
+use crate::midge::adapter::PublicationControlScope;
+use cassie_storage::adapter::{documents::ReplayBatchCommit, DocumentWriteOp};
 
 use super::{Cassie, CassieError};
 
@@ -452,7 +451,7 @@ impl Cassie {
     fn refresh_rollups_after_replay(
         &self,
         projection: &str,
-        changes: &crate::midge::adapter::documents::RollupSourceChangeReport,
+        changes: &cassie_storage::adapter::documents::RollupSourceChangeReport,
     ) {
         if changes.rows.is_empty() && !changes.exceeded_limit {
             return;
@@ -560,7 +559,7 @@ impl Cassie {
         self.catalog.register_projection_metadata(metadata.clone());
         self.runtime
             .record_projection_replay(batch.projection, prepared.applied, prepared.skipped);
-        crate::midge::adapter::check_projection_replay_post_commit_failure_point()?;
+        cassie_storage::adapter::check_projection_replay_post_commit_failure_point()?;
 
         Ok(ProjectionReplayReport {
             applied_event_count: prepared.applied,

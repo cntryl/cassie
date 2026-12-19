@@ -127,7 +127,7 @@ pub(in crate::executor::execution) fn execute(
     let Some(output) = publication.active_output_collection() else {
         return Ok(None);
     };
-    let _read = crate::midge::adapter::StatementDataRead::enter_materialized_output(
+    let _read = crate::app::StatementDataRead::enter_materialized_output(
         env.controls,
         &plan.collection,
         output,

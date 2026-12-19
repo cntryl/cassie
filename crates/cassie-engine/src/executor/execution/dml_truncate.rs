@@ -153,7 +153,7 @@ fn delete_every_row(
     // rejects a pending truncate once a later write advanced it (#1921).
     let collection = cassie.midge.canonical_collection_name(table);
     let generation = {
-        let _fresh = crate::midge::adapter::StatementReadScope::enter(None);
+        let _fresh = crate::app::StatementReadScope::enter(None);
         cassie
             .midge
             .collection_generation(&collection)

@@ -4,10 +4,10 @@ use super::support_pgwire as pgwire_support;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::catalog::{IndexKind, IndexMeta};
-use cassie::midge::adapter::set_operator_feedback_persistence_failure_point;
-use cassie::midge::StorageFamily;
 use cassie::runtime::{RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeFeedbackRecord};
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_storage::adapter::set_operator_feedback_persistence_failure_point;
+use cassie_storage::adapter::StorageFamily;
 use pgwire_support::{data_dir, describe_statement_frame, startup_frame, use_local_storage};
 use std::collections::BTreeMap;
 use std::time::Duration;

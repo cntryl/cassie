@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::catalog::{IndexKind, RollupMeta, RollupState};
-use crate::midge::adapter::documents::RollupSourceChangeReport;
-use crate::midge::adapter::time_series_indexes::{
-    ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
-};
-use crate::midge::adapter::{DocumentRef, DocumentWriteOp};
 use crate::runtime::RollupGroupSnapshot;
 use crate::sql::ast::{AggregateQuantifier, Expr};
 use crate::types::{temporal::parse_timestamp_utc, DataType};
+use cassie_storage::adapter::documents::RollupSourceChangeReport;
+use cassie_storage::adapter::time_series_indexes::{
+    ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
+};
+use cassie_storage::adapter::{DocumentRef, DocumentWriteOp};
 
 use super::{Cassie, QueryError, QueryExecutionControls};
 
@@ -486,7 +486,7 @@ fn publish_selected_groups(
         .midge
         .rollup_data_write(&updated)
         .map_err(QueryError::from)?;
-    let mut options = crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+    let mut options = cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
         cassie.midge.write_options_buffered(),
     );
     options.data_database = Some(database);

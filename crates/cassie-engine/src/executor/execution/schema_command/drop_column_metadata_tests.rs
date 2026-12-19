@@ -1,7 +1,7 @@
 use super::*;
 use crate::catalog::IndexMeta;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 
 #[test]
 fn should_preserve_cascade_dependents_when_index_expression_metadata_is_malformed() {

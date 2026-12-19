@@ -1,8 +1,8 @@
 //! Memory retained from decoded COPY input through atomic batch publication.
 
 use crate::app::{CassieError, StagedWriteSnapshot, TransactionRowChange};
-use crate::midge::adapter::DocumentWriteRef;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::DocumentWriteRef;
 
 pub(super) fn reserve_duplicate_id(
     memory: &mut QueryMemoryReservation,

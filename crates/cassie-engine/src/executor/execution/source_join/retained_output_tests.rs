@@ -225,14 +225,14 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
         vec![
             vec![
                 Value::Int64(
-                    i64::try_from(crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+                    i64::try_from(cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS)
                         .expect("batch size fits BIGINT")
                 ),
                 Value::String("first".to_owned()),
             ],
             vec![
                 Value::Int64(
-                    i64::try_from(crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+                    i64::try_from(cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS)
                         .expect("batch size fits BIGINT")
                 ),
                 Value::String("second".to_owned()),
@@ -279,12 +279,12 @@ fn authoritative_fact_join_fixture() -> (Cassie, CassieSession) {
             .execute_sql(&session, sql, vec![])
             .expect("fixture SQL");
     }
-    let fact_ids = (0..=crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
+    let fact_ids = (0..=cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
     for rows in fact_ids.chunks(250) {
         let values = rows
             .iter()
             .map(|id| {
-                let join_key = if *id == crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
+                let join_key = if *id == cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS {
                     10
                 } else {
                     99
@@ -433,7 +433,7 @@ fn should_keep_lateral_output_charged_after_its_right_source_drops() {
                 on: &on,
                 scope: crate::executor::execution::source::SourceRowScope::default(),
                 row_budget: None,
-                traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+                traversal: cassie_storage::adapter::RowTraversal::CompleteSource,
             },
             &mut context,
             left_batches,

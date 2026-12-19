@@ -218,7 +218,7 @@ fn should_merge_captured_overlay_in_projected_batched_scan_helpers() {
             &controls,
         )
         .expect("capture helper view");
-    let read_scope = crate::midge::adapter::StatementReadScope::enter(Some(&owner));
+    let read_scope = crate::app::StatementReadScope::enter(Some(&owner));
     let overlay_scope = crate::app::SessionReadScope::enter(owner.overlay());
     let read = || {
         fixture

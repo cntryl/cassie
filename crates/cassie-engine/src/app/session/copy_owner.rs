@@ -6,8 +6,8 @@ use super::{
 };
 use crate::app::Cassie;
 use crate::catalog::ControlledCatalogSnapshot;
-use crate::midge::adapter::CopyStorageSnapshot;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::CopyStorageSnapshot;
 use std::sync::Weak;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub struct CopyCommandOwner {
     database: String,
     default_database: String,
     target: Option<(String, u64, u64)>,
-    midge: Arc<crate::midge::adapter::Midge>,
+    midge: Arc<cassie_storage::adapter::Midge>,
     catalog: Arc<ControlledCatalogSnapshot>,
     storage: Arc<CopyStorageSnapshot>,
     publication_catalog: Catalog,

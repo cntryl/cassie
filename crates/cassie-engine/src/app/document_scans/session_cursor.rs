@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::midge::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 use crate::runtime::accounted::{json, Accounted, AccountedVec};
 use crate::runtime::QueryExecutionControls;
+use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
 use super::super::vector_helpers::project_payload_fields;
 use super::super::{CassieError, CassieSession, TransactionRowChange};
@@ -45,7 +45,7 @@ impl SessionRowCursor {
     pub(crate) fn set_column_pruning(
         &mut self,
         midge: &Midge,
-        filter: &crate::midge::adapter::ColumnBatchScanFilter,
+        filter: &cassie_storage::adapter::ColumnBatchScanFilter,
     ) {
         self.persisted.set_column_pruning(midge, filter);
     }
@@ -124,7 +124,7 @@ impl SessionRowCursor {
         midge: &Midge,
         limit: usize,
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::midge::adapter::LanePage>, CassieError> {
+    ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
         if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
             return Ok(None);
         }
@@ -140,7 +140,7 @@ impl SessionRowCursor {
         midge: &Midge,
         ids: &[String],
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::midge::adapter::LanePage>, CassieError> {
+    ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
         if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
             return Ok(None);
         }
@@ -297,9 +297,9 @@ mod tests {
     use std::time::Instant;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::midge::adapter::query_scan_control_test_guard;
     use crate::runtime::QueryCancellationHandle;
     use crate::types::{DataType, FieldSchema, Schema};
+    use cassie_storage::adapter::query_scan_control_test_guard;
 
     use super::{
         staged_document_retained_bytes, AccountedDocument, CassieError, CassieSession, DocumentRef,

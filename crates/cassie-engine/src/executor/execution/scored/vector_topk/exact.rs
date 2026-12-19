@@ -235,11 +235,11 @@ pub(super) fn select_exact_candidates(
     }))
 }
 
-fn stream_decode(request: &ExactVectorRequest<'_>) -> crate::midge::adapter::RowDecode {
+fn stream_decode(request: &ExactVectorRequest<'_>) -> cassie_storage::adapter::RowDecode {
     if request.filter_expr.is_some() {
-        crate::midge::adapter::RowDecode::Full
+        cassie_storage::adapter::RowDecode::Full
     } else {
-        crate::midge::adapter::RowDecode::ProjectedHistorical(vec![
+        cassie_storage::adapter::RowDecode::ProjectedHistorical(vec![
             crate::sql::ColumnIdentifierPath::from_field_name(request.stored_vector_field)
                 .canonical_sql(),
         ])
@@ -456,7 +456,7 @@ pub(super) enum FilterOutcome {
 /// Applies the filter to one document. A general query shape evaluates it on typed rows exactly
 /// as the generic executor does.
 pub(super) fn filter_document(
-    document: &mut crate::midge::adapter::DocumentRef,
+    document: &mut cassie_storage::adapter::DocumentRef,
     request: &ExactVectorRequest<'_>,
     filter: &FilterContext<'_>,
 ) -> Result<FilterOutcome, QueryError> {
@@ -486,7 +486,7 @@ pub(super) fn filter_document(
 }
 
 fn typed_row_matches(
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     schema: Option<&cassie_catalog::CollectionSchema>,
     filter_expr: &Expr,
     request: &ExactVectorRequest<'_>,
@@ -509,7 +509,7 @@ fn exact_vector_is_valid(spec: &VectorDistanceTopKSpec, vector: &[f32]) -> bool 
 }
 
 fn document_matches_filter(
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     filter_expr: Option<&Expr>,
     skipped_field: Option<&str>,
     params: &[Value],

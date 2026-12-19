@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::CassieError;
 use crate::executor::filter::SearchContext;
-use crate::midge::adapter::{Midge, StorageFamily};
 use crate::planner::physical::PhysicalPlan;
 use crate::runtime::{stable_fingerprint, PlanCacheKey, RuntimeState};
+use cassie_storage::adapter::{Midge, StorageFamily};
 
 const TEMP_ROOT: &[u8] = b"cassie";
 const TEMP_LEXKEY: &[u8] = b"lexkey";

@@ -54,7 +54,7 @@ struct JoinCursor<'a> {
     kind: JoinKind,
     source: QuerySource,
     matched: bool,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
     _memory: QueryMemoryReservation,
 }
 
@@ -65,7 +65,7 @@ impl<'a> Cursor<'a> {
         ctes: &mut CteContext,
         outer: Option<&BatchRow>,
         qualify: bool,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
     ) -> Result<Self, QueryError> {
         env.controls.check_interruption()?;
         match source {
@@ -167,7 +167,7 @@ impl<'a> Cursor<'a> {
         ctes: &mut CteContext,
         outer: Option<&BatchRow>,
         qualify: bool,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
     ) -> Result<Self, QueryError> {
         let QuerySource::Subquery {
             alias,
@@ -234,7 +234,7 @@ impl<'a> Cursor<'a> {
                     ctes,
                     outer,
                     outer.is_some(),
-                    if traversal == crate::midge::adapter::RowTraversal::VisitedRows {
+                    if traversal == cassie_storage::adapter::RowTraversal::VisitedRows {
                         traversal
                     } else {
                         super::source_traversal(&plan)

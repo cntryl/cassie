@@ -1,9 +1,9 @@
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::{
+use cassie::runtime::QueryCancellationHandle;
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
-use cassie::runtime::QueryCancellationHandle;
 fn configured_cassie() -> Cassie {
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
     crate::support_sql::test_root_password().clone_into(&mut config.password);

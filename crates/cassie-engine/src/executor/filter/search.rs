@@ -136,7 +136,7 @@ impl SearchTermStats {
 
     /// Persisted statistics including the stored token positions.
     pub(crate) fn from_persisted_with_positions(
-        stats: &crate::midge::adapter::fulltext_retrieval::PersistedFulltextDocumentStats,
+        stats: &cassie_storage::adapter::fulltext_retrieval::PersistedFulltextDocumentStats,
     ) -> Self {
         Self {
             positions: Some(

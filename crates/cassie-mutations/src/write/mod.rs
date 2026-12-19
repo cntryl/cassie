@@ -1,3 +1,4 @@
 //! Write-path decision logic for UPDATE, DELETE, MERGE, and TRUNCATE.
 
 pub mod array_assignment;
+pub mod referential_action;

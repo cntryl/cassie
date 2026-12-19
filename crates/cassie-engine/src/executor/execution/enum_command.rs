@@ -18,8 +18,9 @@ use crate::catalog::{
     ENUM_TYPE_FORMAT_VERSION,
 };
 use crate::sql::ast::TypeAlteration;
-use crate::types::enum_type::{sort_order_at, EnumMember, MAX_ENUM_LABEL_BYTES};
+use crate::types::enum_type::{sort_order_at, EnumMember};
 use crate::types::EnumValuePlacement;
+use cassie_ddl::lifecycle::enum_labels;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
@@ -32,35 +33,14 @@ fn alter_error(error: TypeAlterError) -> QueryError {
     diagnostic(error.sqlstate, error.message)
 }
 
-/// `42602` for a label longer than 63 bytes, as PostgreSQL reports it.
+/// `42602` for a label longer than 63 bytes; see `cassie_ddl::lifecycle::enum_labels`.
 fn validate_label(label: &str) -> Result<(), QueryError> {
-    if label.len() <= MAX_ENUM_LABEL_BYTES {
-        return Ok(());
-    }
-    Err(CassieError::from(
-        DiagnosticError::new("42602", format!("invalid enum label \"{label}\"")).with_detail(
-            format!("Labels must be {MAX_ENUM_LABEL_BYTES} bytes or less."),
-        ),
-    )
-    .into())
+    enum_labels::validate_label(label).map_err(QueryError::Cassie)
 }
 
-/// Validates every label of `CREATE TYPE ... AS ENUM`: length first, then
-/// uniqueness (`23505`, the violation of `pg_enum_typid_label_index`).
+/// Validates every label of `CREATE TYPE ... AS ENUM`; see `cassie_ddl::lifecycle::enum_labels`.
 fn validate_labels(labels: &[String]) -> Result<(), QueryError> {
-    for label in labels {
-        validate_label(label)?;
-    }
-    for (index, label) in labels.iter().enumerate() {
-        if labels[..index].contains(label) {
-            return Err(diagnostic(
-                "23505",
-                "duplicate key value violates unique constraint \"pg_enum_typid_label_index\""
-                    .into(),
-            ));
-        }
-    }
-    Ok(())
+    enum_labels::validate_labels(labels).map_err(QueryError::Cassie)
 }
 
 pub(super) fn create(

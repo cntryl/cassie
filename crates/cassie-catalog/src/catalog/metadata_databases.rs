@@ -24,6 +24,10 @@ impl Catalog {
         self.state.database_exists(name)
     }
 
+    pub(crate) fn database_map_is_empty(&self) -> bool {
+        self.state.database_map().read().is_empty()
+    }
+
     #[must_use]
     pub fn list_databases(&self) -> Vec<DatabaseMeta> {
         self.state.list_databases()

@@ -307,3 +307,28 @@ fn should_publish_no_oid_for_a_routine_stored_without_an_identity() {
     // Assert
     assert!(matches!(resolved, Ok(None)));
 }
+
+#[test]
+fn should_resolve_a_legacy_routine_given_an_empty_database_catalog() {
+    // Arrange
+    let catalog = Catalog::new();
+    let name = "legacy_rate";
+    register_function(&catalog, name, vec![DataType::Int]);
+    let oid = cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID
+        + u32::try_from(object_id_of(name)).expect("fixture identity fits an OID");
+    let detached = catalog.detached_transaction_snapshot();
+    let search_path = path(&["public"]);
+    let live_scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
+    let detached_scope = ObjectScope::new(&detached, lookup_scope(&search_path));
+
+    // Act
+    let initially_unscoped = live_scope.resolve(ObjectIdKind::RegProc, name);
+    catalog.register_database("other_db", None);
+    let scoped = live_scope.resolve(ObjectIdKind::RegProc, name);
+    let detached_unscoped = detached_scope.resolve(ObjectIdKind::RegProc, name);
+
+    // Assert
+    assert_eq!(initially_unscoped, Ok(Some(oid)));
+    assert_eq!(scoped, Ok(None));
+    assert_eq!(detached_unscoped, Ok(Some(oid)));
+}

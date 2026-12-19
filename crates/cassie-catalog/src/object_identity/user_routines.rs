@@ -155,7 +155,8 @@ impl ObjectScope<'_> {
         let schemas = qualifier.map_or_else(
             || {
                 self.scope
-                    .relation_search_iter()
+                    .relation_search_order()
+                    .into_iter()
                     .map(str::to_string)
                     .collect()
             },
@@ -226,7 +227,7 @@ impl ObjectScope<'_> {
 
     /// The schema and local name of a stored routine in the session's database.
     fn routine_location(&self, canonical: &str) -> Option<(String, String)> {
-        let unscoped = self.catalog.list_databases().is_empty();
+        let unscoped = self.catalog.database_map_is_empty();
         match parse_name(canonical).ok()? {
             ParsedName::DatabaseQualified {
                 database,

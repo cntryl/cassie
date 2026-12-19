@@ -544,3 +544,33 @@ row sources. The independently measured operations are catalog access,
 cloning, comparison and row construction. Authentication, sequence
 advancement, SQL declaration processing, scheduler execution, persistence
 and Midge activity are timed by their respective owners.
+
+### Catalog optimization targets
+
+The paired checkpoint medians were 280.14 µs per lookup with 128 routines
+and 16 databases, 5.83 µs with 16 routines and two databases, and
+102.02 µs per label with 512 tables. Five-second profiles observed 475
+top frames in database sorting during routine lookup and 862 in two
+collection sort comparators during label rendering. The embedded routine
+baseline was 260.91 µs per query.
+
+Replace database listing for emptiness with a read of the same catalog
+map under its existing lock. For relation display, find the first
+case-insensitive canonical name for a matching storage ID and clone that
+name. Preserve the old stable tie rule, select before enforcing database
+scope, and preserve object-kind precedence. The candidate keeps borrowed
+relation traversal. The routine-specific iterator is removed after its
+signature-label median regressed 5.03% initially and 6.21% on repeat.
+
+| Workload | Target against benchmark checkpoint B |
+| --- | --- |
+| Routine lookup, 128 routines and 16 databases | At least 60% lower median, approximately 112 µs per lookup or less |
+| Routine lookup, 16 routines and two databases | Aim for 15% lower median |
+| Relation labels with 512 tables | At least 70% lower median, approximately 31 µs per label or less |
+| Embedded catalog SQL | Aim for 5% lower routine query median. Preserve access path, exact rows, storage, cache, fallback and memory. Investigate paired median or p95 slowdowns above 5% |
+
+A local gain requires at least five faster pairs of six and a median
+improvement above 5% and twice its median absolute deviation. The
+3.55 ms large `pg_tables` discovery case profiles repeated logical index
+snapshot and row work. A change there needs a separate check of materialized
+view publication and legacy index history.

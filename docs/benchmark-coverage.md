@@ -14,7 +14,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 2 | cassie-runtime | Reviewed, accepted for the next crate |
 | 3 | cassie-sql | Reviewed, accepted for the next crate |
 | 4 | cassie-vector | Reviewed, accepted for the next crate |
-| 5 | cassie-catalog | In progress |
+| 5 | cassie-catalog | Measured, awaiting review |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
@@ -503,11 +503,15 @@ tied candidates, with ordered controls within 5% at the median and p95.
 
 ## Catalog audit
 
+The expanded suite contains 41 Tier 1 kernels, 30 Tier 2 cases and three
+embedded SQL workloads. See the [catalog evidence](evidence/catalog-2026-12-19/README.md)
+for decision pairs, repeats and resource counters.
+
 The existing Tier 1 case measures `LookupScope::relation_search_order`,
 which returns an owned list. The Tier 2 case detaches a 128-database
 `CatalogState` and checks every database name. Both remain controls.
 Neither enters the three call sites changed between `3d764419` and
-`46ba6fa4`. The private borrowed iterator is used by unqualified relation
+`46ba6fa4`. In B, the private borrowed iterator is used by unqualified relation
 resolution, relation display and visible routine enumeration. Comparator A
 restores owned traversal at those three call sites and keeps the current
 tests and previously accepted crates in place. B retains the iterator.
@@ -525,18 +529,18 @@ and local fixtures with independently declared object identifiers and names.
 
 | Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Search path and relation identity, `lib`, `object_identity`, `object_identity/names`, `user_types` | SQL binding scopes, executor regclass input and result labels, sequence and object-address helpers | Owned order, current schema, identifier escape, relation resolve and label | Mixed object identities with shadowing and varied catalog/path sizes | Generated rows with regclass lookup and rendering | Implicit and explicit `pg_catalog`, repeated entries, early and late hits, exact quoted spelling, missing and cross-database names, known IDs and labels | Planned | Core canonicalization is already measured by its owning crate |
-| Built-in and user routine, type, operator and namespace identity, `builtin_identity`, `object_identity/{routines,user_routines,user_types,enum_types}`, `catalog/function_resolution` | Reg* coercion, binder function input and type resolution, catalog discovery | Built-in lookups, signatures, overloads, array mapping and diagnostics | Multi-schema routines, overload visibility and database scope | Generated rows with regprocedure lookup and rendering | Matched and absent signatures, ambiguity, shadowing, overload order and canonical labels. Compare fixed row IDs and exact argument types | Planned | Static TSV parsing occurs once per process. The benchmark measures warmed discovery and lookup |
-| Schema fields and type descriptors, `schemas`, `catalog/{metadata,metadata_domains,metadata_stored_names,controlled_name}` | Binder fields and types, REST introspection, insert descriptors and graph properties | Read and clone field metadata, declared domain attributes, exact and fallback stored names | Wide schema clone, typed metadata and catalog discovery | Attribute discovery over live schema | Plain and quoted fields, first/last/missing, type and case checks, interrupted or memory-refused metadata clone | Planned | Row value coercion and complete DDL publication have separate owners |
+| Search path and relation identity, `lib`, `object_identity`, `object_identity/names`, `user_types` | SQL binding scopes, executor regclass input and result labels, sequence and object-address helpers | Owned order, current schema, identifier escape, relation resolve and label | Mixed object identities with shadowing and varied catalog/path sizes | Generated rows with regclass lookup and rendering | Implicit and explicit `pg_catalog`, repeated entries, early and late hits, exact quoted spelling, missing and cross-database names, known IDs and labels | Optimized and verified | Core canonicalization is already measured by its owning crate |
+| Built-in and user routine, type, operator and namespace identity, `builtin_identity`, `object_identity/{routines,user_routines,user_types,enum_types}`, `catalog/function_resolution` | Reg* coercion, binder function input and type resolution, catalog discovery | Built-in lookups, signatures, overloads, array mapping and diagnostics | Multi-schema routines, overload visibility and database scope | Generated rows with regprocedure lookup and rendering | Matched and absent signatures, ambiguity, shadowing, overload order and canonical labels. Compare fixed row IDs and exact argument types | Optimized and verified | Static TSV parsing occurs once per process. The benchmark measures warmed discovery and lookup |
+| Schema fields and type descriptors, `schemas`, `catalog/{metadata,metadata_domains,metadata_stored_names,controlled_name}` | Binder fields and types, REST introspection, insert descriptors and graph properties | Read and clone field metadata, declared domain attributes, exact and fallback stored names | Wide schema clone, typed metadata and catalog discovery | — | Plain and quoted fields, first/last/missing, type and case checks, narrow and wide schema clones | Measured | Attribute rows are measured in Tier 2. Row value coercion and complete DDL publication have separate owners |
 
 ### State, transactions and discovery
 
 | Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Revision counters and computed metadata, `revisions`, `catalog/metadata/{cardinality,index_namespace,index_relations}` | Binder, planner index eligibility and constraint discovery, transaction validation | Publication/binding checks and warm derived lookups | Derive metadata on a miss, hit and invalidation | Embedded plans with catalog binding | Correct revision ownership, returned index/field sets and reuse; check isolated revision domains | Planned | Physical index reads and cached-plan eligibility are planner and executor paths |
-| Controlled snapshots, database selection, schema clone accounting, reconciliation and metadata comparison, `state/capture`, `snapshot`, `catalog/{clone_footprint,metadata/snapshot}` | Session snapshot and catalog overlay, DDL rebasing and publication | Revision and schema lookups above | Detached catalog, mixed scoped and controlled capture, cancellation, memory refusal, delta, rebase and conflict comparison | Transaction-scoped catalog read when applicable | Small/wide catalog, external database churn, added/replaced/removed metadata, retained-byte lease and release, exact conflict outcome | Planned | Timing the Midge write and restart belongs to storage; the public capture methods here operate on the catalog itself |
-| Virtual rows, `virtual_views/{relations,pg,procedures,dependencies,shared_dependencies,extensions,timezones,storage,projections,repair,consistency}` | Embedded and pgwire catalog discovery, introspection and administrative queries | Built-in data lookup and schema/field lookup | Database-scoped relation and attribute row production; representative metadata-only lookup | Embedded catalog discovery over several schemas | System and user objects, unrelated databases, NULL/value shape, fields and ordering assertions | Planned | Static supported view layouts and producer-specific operational state are covered by their integration suites. Engine-owned ACL checks, predicate filtering and result shaping are measured only through SQL |
-| Graph and type metadata, `catalog/{graph,graph_key_index,graph_resolution,graph_schema,user_type_resolution,composite_reconcile,enum_reconcile,relation_row_type}` | Graph lookup, type attachment and refresh, dependency validation | Descriptor and identity lookup above | Representative mapped-table graph identity and routine dependency lookup | Existing graph and named-type query owners | Visible and stale identities, exact mapped relation and dependency set | Planned | Graph execution, persisted repair and type alteration orchestration belong to executor, DDL or storage |
+| Revision counters and computed metadata, `revisions`, `catalog/metadata/{cardinality,index_namespace,index_relations}` | Binder, planner index eligibility and constraint discovery, transaction validation | Publication/binding checks and warm derived lookups | Derive metadata on a miss, hit and invalidation | — | Correct revision ownership, returned index/field sets and reuse; check isolated revision domains | Measured | The memo is internal to planning. Physical index reads and cached-plan eligibility are planner and executor paths |
+| Controlled snapshots, database selection, schema clone accounting, reconciliation and metadata comparison, `state/capture`, `snapshot`, `catalog/{clone_footprint,metadata/snapshot}` | Session snapshot and catalog overlay, DDL rebasing and publication | Revision and schema lookups above | Detached catalog, mixed scoped and controlled capture, cancellation, memory refusal, delta, rebase and conflict comparison | Embedded discovery preflight verifies repeatable-read visibility | Small/wide catalog, external database churn, added/replaced/removed metadata, retained-byte lease and release, exact conflict outcome | Measured | Timing the Midge write and restart belongs to storage; the public capture methods here operate on the catalog itself |
+| Virtual rows, `virtual_views/{relations,pg,procedures,dependencies,shared_dependencies,extensions,timezones,storage,projections,repair,consistency}` | Embedded and pgwire catalog discovery, introspection and administrative queries | Built-in data lookup and schema/field lookup | Database-scoped table rows and attribute row production | Embedded pg_class discovery over several schemas | System and user objects, unrelated databases, NULL/value shape, fields and ordering assertions | Measured | Static supported view layouts and producer-specific operational state are covered by their integration suites. Engine-owned ACL checks, predicate filtering and result shaping are measured only through SQL |
+| Graph and type metadata, `catalog/{graph,graph_key_index,graph_resolution,graph_schema,user_type_resolution,composite_reconcile,enum_reconcile,relation_row_type}` | Graph lookup, type attachment and refresh, dependency validation | Descriptor and identity lookup above | Mapped-table graph dependency and graph element identity | Existing graph query owners | Live and wrong-database identities, exact mapped relation and dependency set | Measured | Identity lookup is covered by the object rows above. Graph execution, type alteration and descriptor repair belong to executor, DDL or storage |
 
 Catalog metadata structs for roles, sequences, constraints, indexes,
 retention, rollups, projections and repair reports are snapshot inputs and
@@ -562,12 +566,12 @@ scope, and preserve object-kind precedence. The candidate keeps borrowed
 relation traversal. The routine-specific iterator is removed after its
 signature-label median regressed 5.03% initially and 6.21% on repeat.
 
-| Workload | Target against benchmark checkpoint B |
-| --- | --- |
-| Routine lookup, 128 routines and 16 databases | At least 60% lower median, approximately 112 µs per lookup or less |
-| Routine lookup, 16 routines and two databases | Aim for 15% lower median |
-| Relation labels with 512 tables | At least 70% lower median, approximately 31 µs per label or less |
-| Embedded catalog SQL | Aim for 5% lower routine query median. Preserve access path, exact rows, storage, cache, fallback and memory. Investigate paired median or p95 slowdowns above 5% |
+| Workload | Target against benchmark checkpoint B | Measured change against B |
+| --- | --- | --- |
+| Routine lookup, 128 routines and 16 databases | At least 60% lower median, approximately 112 µs per lookup or less | 87.80% lower |
+| Routine lookup, 16 routines and two databases | Aim for 15% lower median | 24.13% lower in the primary comparison. See repeat and quality notes in the report |
+| Relation labels with 512 tables | At least 70% lower median, approximately 31 µs per label or less | 99.25% lower |
+| Embedded catalog SQL | Aim for 5% lower routine query median. Preserve access path, exact rows, storage, cache, fallback and memory. Investigate paired median or p95 slowdowns above 5% | Routine −4.14%, relation lookup −0.97%, discovery +0.74%. Result and resource observations matched |
 
 A local gain requires at least five faster pairs of six and a median
 improvement above 5% and twice its median absolute deviation. The

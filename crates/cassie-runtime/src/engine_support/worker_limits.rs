@@ -68,7 +68,7 @@ mod tests {
     use super::WorkerLease;
 
     #[test]
-    fn should_prevent_worker_lease_oversubscription_and_return_units_on_drop() {
+    fn should_prevent_worker_lease_oversubscription_when_units_are_released() {
         // Arrange
         let active = Arc::new(AtomicU64::new(0));
         let first = WorkerLease::try_acquire(&active, 2, 2, 2).expect("first lease");

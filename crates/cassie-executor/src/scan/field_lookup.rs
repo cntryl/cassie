@@ -30,7 +30,7 @@ mod tests {
     use super::plain_field_key;
 
     #[test]
-    fn should_key_plain_identifiers_and_decline_other_spellings() {
+    fn should_key_plain_identifiers_without_declining_reserved_spellings() {
         // Arrange
         let plain = ["name", "net_cents", "_x1", "a.b_2"];
         let other = ["Name", "with space", "1x", "a.B", "x.y.z", "\"quoted\""];

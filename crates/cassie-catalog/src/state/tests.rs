@@ -8,7 +8,7 @@ use super::{stored_name, CatalogState};
 use crate::CollectionSchema;
 
 #[test]
-fn should_detach_database_and_schema_maps_with_independent_revisions() {
+fn should_isolate_detached_database_schema_revisions() {
     // Arrange
     let state = CatalogState::<()>::new();
     let database =
@@ -40,7 +40,7 @@ fn should_detach_database_and_schema_maps_with_independent_revisions() {
 }
 
 #[test]
-fn should_preserve_exact_stored_identity_and_reject_ambiguous_matches() {
+fn should_preserve_exact_stored_identity_when_ambiguity_is_rejected() {
     // Arrange
     let entries = HashMap::from([
         ("orders.public.Users".to_owned(), true),
@@ -57,7 +57,7 @@ fn should_preserve_exact_stored_identity_and_reject_ambiguous_matches() {
 }
 
 #[test]
-fn should_detach_portable_relation_namespace_and_projection_maps() {
+fn should_detach_portable_relation_namespaces_from_projection_maps() {
     // Arrange
     let state = CatalogState::<()>::new();
     state.collections().write().insert(

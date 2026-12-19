@@ -233,7 +233,9 @@ mod tests {
 
     #[test]
     fn should_select_components_for_each_mode() {
-        // Arrange / Act / Assert
+        // Arrange
+        // Act
+        // Assert
         assert_eq!(
             mode_components(ProjectionVerificationMode::MetadataOnly),
             (true, false, false)

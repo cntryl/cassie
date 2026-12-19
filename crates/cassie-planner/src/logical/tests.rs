@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 struct RuntimeAttachment(u8);
 
 #[test]
-fn should_preserve_generic_attachment_and_serde_shape_when_constructing_a_plan() {
+fn should_preserve_generic_attachment_shape_when_constructing_a_plan() {
     // Arrange
     let parsed = cassie_sql::parse_statement("SELECT (SELECT 1)").expect("parse subquery");
     let mut statement =
@@ -64,7 +64,7 @@ fn should_preserve_generic_attachment_and_serde_shape_when_constructing_a_plan()
 }
 
 #[test]
-fn should_preserve_planner_error_category_and_message_for_invalid_create_table() {
+fn should_preserve_planner_error_category_for_invalid_create_table() {
     // Arrange
     let mut parsed =
         cassie_sql::parse_statement("CREATE TABLE items (id BIGINT)").expect("parse create table");
@@ -84,7 +84,7 @@ fn should_preserve_planner_error_category_and_message_for_invalid_create_table()
 }
 
 #[test]
-fn should_preserve_unsupported_error_category_and_message_for_invalid_access_method() {
+fn should_preserve_unsupported_error_category_for_invalid_access_method() {
     // Arrange
     let mut parsed = cassie_sql::parse_statement("ALTER TABLE items SET ACCESS METHOD heap")
         .expect("parse alter table");

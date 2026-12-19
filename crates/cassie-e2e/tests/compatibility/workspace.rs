@@ -244,7 +244,7 @@ fn should_keep_storage_below_every_subsystem() {
 }
 
 #[test]
-fn should_keep_runtime_independent_of_sql_and_specialist_crates() {
+fn should_keep_runtime_independent_from_sql_specialist_crates() {
     // Arrange
     let packages = workspace_packages();
 

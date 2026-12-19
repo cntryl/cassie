@@ -145,7 +145,9 @@ mod tests {
 
     #[test]
     fn should_flag_only_single_row_results_with_more_than_one_row() {
-        // Arrange / Act / Assert
+        // Arrange
+        // Act
+        // Assert
         assert!(violates_single_row(true, 2));
         assert!(!violates_single_row(true, 1));
         assert!(!violates_single_row(false, 5));
@@ -153,7 +155,9 @@ mod tests {
 
     #[test]
     fn should_cap_single_row_limits_at_two() {
-        // Arrange / Act / Assert
+        // Arrange
+        // Act
+        // Assert
         assert_eq!(single_row_limit(LimitBound::Absent), Some(2));
         assert_eq!(single_row_limit(LimitBound::Known(9)), Some(2));
         assert_eq!(single_row_limit(LimitBound::Known(1)), Some(1));

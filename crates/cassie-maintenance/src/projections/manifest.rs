@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn should_report_mismatched_field_and_stop_checking() {
+    fn should_report_mismatched_field_without_continuing_checks() {
         // Arrange
         let manifest = serde_json::json!({
             "algorithm": "md5",

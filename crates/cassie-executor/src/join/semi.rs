@@ -135,17 +135,26 @@ mod tests {
     }
 
     #[test]
-    fn should_accept_a_positive_constant_limit_and_null_limit() {
+    fn should_accept_a_positive_constant_limit() {
         // Arrange
         let positive = PLAIN.with_limit(LimitShape::Integer(3));
-        let null = PLAIN.with_limit(LimitShape::Null);
 
         // Act
         let positive_irrelevant = positive.target_is_irrelevant();
-        let null_irrelevant = null.target_is_irrelevant();
 
         // Assert
         assert!(positive_irrelevant);
+    }
+
+    #[test]
+    fn should_accept_a_null_limit() {
+        // Arrange
+        let null = PLAIN.with_limit(LimitShape::Null);
+
+        // Act
+        let null_irrelevant = null.target_is_irrelevant();
+
+        // Assert
         assert!(null_irrelevant);
     }
 

@@ -30,7 +30,7 @@ mod tests {
     use cassie_core::types::DataType;
 
     #[test]
-    fn should_order_listed_carriers_by_value_and_decline_others() {
+    fn should_order_listed_carriers_by_value() {
         // Arrange
         let ordered = [DataType::Int, DataType::Text, DataType::Timestamp];
         let declined = [DataType::Array(Box::new(DataType::Int))];

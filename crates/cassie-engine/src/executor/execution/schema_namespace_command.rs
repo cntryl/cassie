@@ -8,6 +8,10 @@ use crate::sql::ast::{
     AlterSchemaOperation, AlterSchemaStatement, CreateDatabaseStatement, CreateSchemaStatement,
     DropDatabaseStatement, DropSchemaStatement,
 };
+pub(crate) use cassie_ddl::lifecycle::schema_object_names::{
+    object_in_schema, rewrite_relation_name_for_schema, rewrite_relation_name_from_map,
+};
+use cassie_ddl::lifecycle::schema_qualifier_rewrite::mentions_schema_qualifier;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -532,7 +536,7 @@ fn prepare_schema_view_renames(
         let current_query = view.query.clone();
         let current_function_search_path = view.function_dependency_search_path.clone();
         let parsed = super::super::domain_view_dependents::parse_view(cassie, &view.query, None);
-        if parsed.is_none() && has_schema_qualified_name(&view.query, &current_local) {
+        if parsed.is_none() && mentions_schema_qualifier(&view.query, &current_local) {
             return Err(unsafe_view_rename_error(&view.name));
         }
         let rewritten =
@@ -596,24 +600,6 @@ fn validate_schema_rewrites(
         )?;
     }
     Ok(())
-}
-
-fn has_schema_qualified_name(sql: &str, schema: &str) -> bool {
-    let tokens = cassie_ddl::sql_text_tokens::tokenize(sql);
-    cassie_ddl::sql_text_tokens::chains(sql, &tokens)
-        .into_iter()
-        .any(|chain| {
-            (0..chain.parts.len().saturating_sub(1)).any(|part| {
-                let token = tokens[chain.parts[part]];
-                token.identifier(sql).is_some_and(|identifier| {
-                    if token.text(sql).starts_with('"') {
-                        identifier == schema
-                    } else {
-                        identifier.eq_ignore_ascii_case(schema)
-                    }
-                })
-            })
-        })
 }
 
 fn unsafe_view_rename_error(view: &str) -> QueryError {
@@ -883,64 +869,4 @@ fn database_is_empty(cassie: &Cassie, database: &str) -> bool {
             .list_retention_policies()
             .into_iter()
             .any(|policy| crate::catalog::relation_belongs_to_database(&policy.name, database))
-}
-
-pub(crate) fn object_in_schema(name: &str, schema: &str) -> bool {
-    let (object_database, object_schema) = match crate::catalog::parse_name(name) {
-        Ok(crate::catalog::ParsedName::DatabaseQualified {
-            database, schema, ..
-        }) => (Some(database), schema),
-        Ok(crate::catalog::ParsedName::SchemaQualified { schema, .. }) => (None, schema),
-        Ok(crate::catalog::ParsedName::Unqualified(_)) => {
-            (None, crate::catalog::DEFAULT_SCHEMA.to_owned())
-        }
-        Err(_) => return false,
-    };
-    if !crate::catalog::name_matches(&crate::catalog::local_name(schema), &object_schema) {
-        return false;
-    }
-
-    let target_database = crate::catalog::schema_database_name(schema);
-    target_database.as_ref().is_none_or(|database| {
-        object_database
-            .as_ref()
-            .is_none_or(|object_database| object_database.eq_ignore_ascii_case(database))
-    })
-}
-
-pub(crate) fn rewrite_relation_name_for_schema(
-    name: &str,
-    _current_schema: &str,
-    next_schema: &str,
-) -> String {
-    match crate::catalog::parse_name(name) {
-        Ok(crate::catalog::ParsedName::DatabaseQualified { database, .. }) => {
-            crate::catalog::canonical_relation_name(
-                &database,
-                &crate::catalog::local_name(next_schema),
-                &crate::catalog::local_name(name),
-            )
-        }
-        Ok(crate::catalog::ParsedName::SchemaQualified { .. }) => format!(
-            "{}.{}",
-            crate::catalog::local_name(next_schema),
-            crate::catalog::local_name(name)
-        ),
-        _ => name.to_string(),
-    }
-}
-
-pub(crate) fn rewrite_relation_name_from_map(
-    name: &str,
-    relation_renames: &std::collections::HashMap<String, String>,
-    current_schema: &str,
-    next_schema: &str,
-) -> String {
-    relation_renames.get(name).cloned().unwrap_or_else(|| {
-        if object_in_schema(name, current_schema) {
-            rewrite_relation_name_for_schema(name, current_schema, next_schema)
-        } else {
-            name.to_string()
-        }
-    })
 }

@@ -1,6 +1,7 @@
 use super::command_output::empty as empty_command;
 use super::{Cassie, QueryError};
 use crate::catalog::DefaultSequenceOwnership;
+use cassie_ddl::lifecycle::field_constraint_set;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -359,42 +360,11 @@ pub(super) fn mutate_field_constraint(
 ) -> Result<(), QueryError> {
     let mut constraints = cassie.catalog.get_constraints(table);
     crate::sql::definition_guard::constraints(&constraints).map_err(QueryError::from)?;
-    let position = constraints.iter().position(|constraint| {
-        crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-    });
-    let mut constraint = position
-        .and_then(|position| constraints.get(position).cloned())
-        .unwrap_or_else(|| crate::catalog::FieldConstraint::new(field));
-    mutate(&mut constraint);
-
-    if let Some(position) = position {
-        if constraint_is_populated(&constraint) {
-            constraints[position] = constraint;
-        } else {
-            constraints.remove(position);
-        }
-    } else if constraint_is_populated(&constraint) {
-        constraints.push(constraint);
-    }
-
+    field_constraint_set::mutate_field_constraint(&mut constraints, field, mutate);
     cassie
         .midge
         .save_constraints(table, constraints.as_slice())
         .map_err(QueryError::from)?;
     cassie.catalog.register_constraints(table, constraints);
     Ok(())
-}
-
-fn constraint_is_populated(constraint: &crate::catalog::FieldConstraint) -> bool {
-    constraint.primary_key
-        || constraint.unique
-        || constraint.not_null
-        || constraint.default_value.is_some()
-        || constraint.default_expression.is_some()
-        || constraint.default_sequence.is_some()
-        || constraint.check.is_some()
-        || constraint.references_table.is_some()
-        || constraint.identity.is_some()
-        || constraint.storage.is_some()
-        || constraint.compression.is_some()
 }

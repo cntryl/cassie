@@ -260,23 +260,21 @@ fn information_schema_rows_for(
     session: Option<&CassieSession>,
 ) -> Option<Vec<VirtualRow>> {
     match name {
-        "information_schema.tables" => Some(information_schema::tables(
+        "information_schema.tables" => Some(information_schema_tables(
             catalog,
             current_database,
-            session_readable(catalog, current_database, session),
+            session,
         )),
         "information_schema.columns" => Some(information_schema_columns(
             catalog,
             current_database,
             session,
         )),
-        "information_schema.views" => Some(information_schema::views(
-            catalog,
-            current_database,
-            session_readable(catalog, current_database, session),
-        )),
+        "information_schema.views" => {
+            Some(information_schema_views(catalog, current_database, session))
+        }
         "information_schema.schemata" => {
-            Some(information_schema::schemata(catalog, current_database))
+            Some(information_schema_schemata(catalog, current_database))
         }
         "information_schema.sequences" => Some(
             virtual_views_sequences::information_schema_sequences(catalog, current_database),
@@ -632,6 +630,115 @@ fn database_row(database: DatabaseMeta) -> VirtualRow {
         string("datcollate", "C"),
         string("datctype", "C"),
     ]
+}
+
+fn information_schema_tables(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    session: Option<&CassieSession>,
+) -> Vec<VirtualRow> {
+    let readable = session_readable(catalog, current_database, session);
+    let mut rows = catalog
+        .list_collections_canonical()
+        .into_iter()
+        .filter(|collection| {
+            current_database
+                .is_none_or(|database| relation_belongs_to_database(&collection.name, database))
+                && readable(&collection.name)
+        })
+        .map(|collection| {
+            vec![
+                string("table_schema", relation_schema_name(&collection.name)),
+                string("table_name", local_name(&collection.name)),
+                string("table_type", "BASE TABLE"),
+            ]
+        })
+        .collect::<Vec<_>>();
+
+    rows.extend(
+        catalog
+            .list_views()
+            .into_iter()
+            .filter(|view| {
+                current_database
+                    .is_none_or(|database| relation_belongs_to_database(&view.name, database))
+                    && readable(&view.name)
+            })
+            .map(|view| {
+                vec![
+                    string("table_schema", relation_schema_name(&view.name)),
+                    string("table_name", local_name(&view.name)),
+                    string("table_type", "VIEW"),
+                ]
+            }),
+    );
+
+    rows.sort_by_key(row_sort_key);
+    rows
+}
+
+fn information_schema_views(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    session: Option<&CassieSession>,
+) -> Vec<VirtualRow> {
+    let readable = session_readable(catalog, current_database, session);
+    let mut rows = catalog
+        .list_views()
+        .into_iter()
+        .filter(|view| {
+            current_database
+                .is_none_or(|database| relation_belongs_to_database(&view.name, database))
+                && readable(&view.name)
+        })
+        .map(|view| {
+            vec![
+                string("table_schema", relation_schema_name(&view.name)),
+                string("table_name", local_name(&view.name)),
+                string("view_definition", view.query),
+            ]
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(row_sort_key);
+    rows
+}
+
+fn information_schema_schemata(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+) -> Vec<VirtualRow> {
+    let database = current_database.unwrap_or("postgres");
+    let mut rows = vec![
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "information_schema"),
+        ],
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "pg_catalog"),
+        ],
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "public"),
+        ],
+    ];
+    rows.extend(
+        catalog
+            .list_namespaces()
+            .into_iter()
+            .filter(|namespace| {
+                current_database.is_none_or(|db| schema_belongs_to_database(&namespace.name, db))
+            })
+            .map(|namespace| {
+                vec![
+                    string("catalog_name", database),
+                    string("schema_name", local_name(&namespace.name)),
+                ]
+            }),
+    );
+    rows.sort_by_key(row_sort_key);
+    rows.dedup_by_key(|row| row_sort_key(row));
+    rows
 }
 
 fn information_schema_columns(

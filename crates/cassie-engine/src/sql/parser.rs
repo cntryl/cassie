@@ -11,7 +11,3 @@ pub use cassie_binder::parser::{
 #[cfg(test)]
 #[path = "parser/expr_recursion_tests.rs"]
 mod expr_recursion_tests;
-
-#[cfg(test)]
-#[path = "parser/expr_recursion_tests.rs"]
-mod expr_recursion_tests;

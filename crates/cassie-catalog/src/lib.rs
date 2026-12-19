@@ -49,6 +49,7 @@ impl<'a> LookupScope<'a> {
         order
     }
 
+    #[inline]
     fn implicit_catalog(self) -> Option<&'a str> {
         let explicit = self
             .search_path

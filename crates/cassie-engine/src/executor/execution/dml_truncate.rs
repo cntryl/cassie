@@ -11,6 +11,7 @@ use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionCont
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
 use cassie_runtime::DiagnosticError;
+use cassie_mutations::write::truncate::expand_truncated_tables;
 use cassie_runtime::QueryResult;
 
 pub(in crate::executor::execution) fn execute_truncate(
@@ -58,48 +59,29 @@ fn truncated_tables(
     cassie: &Cassie,
     statement: &TruncateStatement,
 ) -> Result<Vec<String>, QueryError> {
-    let mut tables = Vec::<String>::new();
-    for table in &statement.tables {
-        let name = canonical_name(cassie, table);
-        if !tables
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&name))
-        {
-            tables.push(name);
-        }
-    }
-    let mut index = 0;
-    while index < tables.len() {
-        let referenced = tables[index].clone();
-        for referencing in referencing_tables(cassie, &referenced) {
-            if tables
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&referencing))
-            {
-                continue;
-            }
-            if !statement.cascade {
-                let child = crate::catalog::local_name(&referencing);
-                return Err(QueryError::Cassie(
-                    DiagnosticError::new(
-                        "0A000",
-                        "cannot truncate a table referenced in a foreign key constraint",
-                    )
-                    .with_detail(format!(
-                        "Table \"{child}\" references \"{}\".",
-                        crate::catalog::local_name(&referenced)
-                    ))
-                    .with_hint(format!(
-                        "Truncate table \"{child}\" at the same time, or use TRUNCATE ... CASCADE."
-                    ))
-                    .into(),
-                ));
-            }
-            tables.push(referencing);
-        }
-        index += 1;
-    }
-    Ok(tables)
+    expand_truncated_tables(
+        &statement.tables,
+        statement.cascade,
+        |table| canonical_name(cassie, table),
+        |table| referencing_tables(cassie, table),
+    )
+    .map_err(|unlisted| {
+        let child = crate::catalog::local_name(&unlisted.referencing);
+        QueryError::Cassie(
+            DiagnosticError::new(
+                "0A000",
+                "cannot truncate a table referenced in a foreign key constraint",
+            )
+            .with_detail(format!(
+                "Table \"{child}\" references \"{}\".",
+                crate::catalog::local_name(&unlisted.referenced)
+            ))
+            .with_hint(format!(
+                "Truncate table \"{child}\" at the same time, or use TRUNCATE ... CASCADE."
+            ))
+            .into(),
+        )
+    })
 }
 
 fn canonical_name(cassie: &Cassie, table: &str) -> String {

@@ -647,9 +647,7 @@ fn reserve_tracker_memory(
             };
             observation.record(error, current, bytes, tracker.peak_bytes());
         }
-    })?;
-    record_tracker_admission(tracker, bytes);
-    Ok(())
+    })
 }
 
 fn try_reserve_tracker_memory(
@@ -667,16 +665,16 @@ fn try_reserve_tracker_memory(
         // Retry the allocation once. No statement work is repeated.
         reserve_local_tracker_memory(tracker, bytes)?;
     }
-    if let Some(Err(error)) = tracker
-        .shared
-        .as_ref()
-        .map(|shared| try_reserve_tracker_memory(shared, bytes))
-    {
-        tracker.used.fetch_sub(bytes, Ordering::AcqRel);
-        return Err(match error {
-            RequestMemoryRefusal::LocalLimit(limit) => RequestMemoryRefusal::Shared(limit),
-            other => other,
-        });
+    if let Some(shared) = &tracker.shared {
+        if let Err(error) = try_reserve_tracker_memory(shared, bytes) {
+            tracker.used.fetch_sub(bytes, Ordering::AcqRel);
+            return Err(match error {
+                RequestMemoryRefusal::LocalLimit(limit) => RequestMemoryRefusal::Shared(limit),
+                other => other,
+            });
+        }
+        // All ancestors admitted this lease. Publish from the root back to the requester.
+        record_local_admission(tracker, bytes);
     }
     Ok(())
 }
@@ -717,13 +715,6 @@ fn reserve_local_tracker_memory(
     }
 }
 
-fn record_tracker_admission(tracker: &RequestMemoryTracker, bytes: usize) {
-    if let Some(shared) = &tracker.shared {
-        record_tracker_admission(shared, bytes);
-        record_local_admission(tracker, bytes);
-    }
-}
-
 fn record_local_admission(tracker: &RequestMemoryTracker, bytes: usize) {
     let previous = tracker.admitted.fetch_add(bytes, Ordering::AcqRel);
     raise_peak(&tracker.peak, previous + bytes);
@@ -746,6 +737,9 @@ fn release_local_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
 }
 
 fn release_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
+    if bytes == 0 {
+        return;
+    }
     let mut tracker = Some(tracker);
     while let Some(current) = tracker {
         release_local_tracker_memory(current, bytes);

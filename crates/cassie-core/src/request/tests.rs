@@ -517,3 +517,35 @@ fn should_keep_the_highest_live_total_as_peak_on_both_levels() {
     assert_eq!((query.current_bytes(), pool.current_bytes()), (0, 0));
     assert_eq!((query.peak_bytes(), pool.peak_bytes()), (210, 210));
 }
+
+#[test]
+fn should_publish_nested_lease_peaks_only_after_shared_admission() {
+    // Arrange
+    let root = RequestMemory::new(5);
+    // Growth reaches both local limits. The next lease can fit only after rollback.
+    let pool = RequestMemory::with_shared_budget(6, &root);
+    let request = RequestMemory::with_shared_budget(6, &pool);
+    let mut lease = request.reserve(3).expect("initial lease");
+    // Act
+    let refused = lease.try_grow(3);
+    let rollback = [&request, &pool, &root].map(|tracker| {
+        (
+            tracker.current_bytes(),
+            tracker.peak_bytes(),
+            tracker.budget_refusal_revision(),
+        )
+    });
+    lease.absorb(lease.try_sibling(2).expect("fill remaining space"));
+    lease.shrink_to(4);
+    // Assert
+    assert_eq!(refused.expect_err("shared refusal").budget, 5);
+    assert_eq!(rollback, [(3, 3, 1), (3, 3, 0), (3, 3, 0)]);
+    for tracker in [&request, &pool, &root] {
+        assert_eq!(tracker.current_bytes(), 4);
+        assert_eq!(tracker.peak_bytes(), 5);
+    }
+    drop(lease);
+    for tracker in [&request, &pool, &root] {
+        assert_eq!(tracker.current_bytes(), 0);
+    }
+}

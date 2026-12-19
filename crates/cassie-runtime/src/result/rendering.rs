@@ -22,7 +22,7 @@ pub(super) fn admit<'a, C: ResultControls>(
     mut values: impl Iterator<Item = &'a Value>,
     controls: &C,
     session: &TemporalSession,
-) -> Result<RequestMemoryReservation, C::Error> {
+) -> Result<Option<RequestMemoryReservation>, C::Error> {
     let bytes = values.try_fold(0, |bytes, value| -> Result<usize, C::Error> {
         controls.check_interruption()?;
         let Value::Typed(value) = value else {
@@ -31,11 +31,14 @@ pub(super) fn admit<'a, C: ResultControls>(
         let bound = bound(value, session)?;
         Ok(retained::add(bytes, retained::mul(bound.max(128), 4)?)?)
     })?;
+    if bytes == 0 {
+        return Ok(None);
+    }
     let reservation = controls
         .request_memory()
         .reserve(bytes)
         .map_err(AccountingError::from)?;
-    Ok(reservation)
+    Ok(Some(reservation))
 }
 
 #[doc(hidden)]
@@ -116,12 +119,13 @@ mod tests {
         }
     }
 
-    struct TestControls(RequestMemory);
+    struct TestControls(RequestMemory, std::cell::Cell<usize>);
 
     impl ResultControls for TestControls {
         type Error = TestError;
 
         fn check_interruption(&self) -> Result<(), Self::Error> {
+            self.1.set(self.1.get() + 1);
             Ok(())
         }
 
@@ -147,6 +151,18 @@ mod tests {
     }
 
     #[test]
+    fn should_check_every_plain_value_without_taking_a_rendering_lease() {
+        // Arrange
+        let controls = TestControls(RequestMemory::new(0), std::cell::Cell::new(0));
+        let plain = [Value::String("id".into()), Value::Null, Value::Int64(2)];
+        // Act
+        let lease = admit(plain.iter(), &controls, &TemporalSession::default()).expect("plain row");
+        // Assert
+        assert!(lease.is_none());
+        assert_eq!(controls.1.get(), plain.len());
+    }
+
+    #[test]
     fn should_admit_native_numeric_rendering_before_either_result_text_allocation() {
         // Arrange
         let value = Value::Typed(TypedValue::Numeric(
@@ -155,7 +171,7 @@ mod tests {
 
         for (budget, accepted, expected_renders) in [(4_096, false, 0), (32_768, true, 2)] {
             // Arrange
-            let controls = TestControls(RequestMemory::new(budget));
+            let controls = TestControls(RequestMemory::new(budget), std::cell::Cell::new(0));
             RENDER_COUNT.with(|count| count.set(0));
             let mut builder = QueryResult::try_builder(&controls).expect("result owner");
 

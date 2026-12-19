@@ -342,7 +342,8 @@ fn dispatch_with_memory(
             let (Some(input), Some(template)) = (text(input), text(template)) else {
                 return Err(argument_error(name, args));
             };
-            super::number_format::to_number(&input, &template)
+            cassie_expressions::eval::number_format::to_number(&input, &template)
+                .map_err(type_error)
                 .map(|value| Value::Typed(TypedValue::Numeric(value)))
         }
         ("extract", [field, source]) => {

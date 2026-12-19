@@ -123,8 +123,6 @@ pub(crate) use functions::{
     expression_contains_routine_subquery, expression_contains_unresolved_routine_subquery,
     function_contains_routine_subquery,
 };
-#[path = "filter/number_format.rs"]
-mod number_format;
 #[path = "filter/search.rs"]
 mod search;
 #[path = "filter/search_functions.rs"]

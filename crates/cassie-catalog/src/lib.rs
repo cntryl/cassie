@@ -42,15 +42,19 @@ impl<'a> LookupScope<'a> {
     #[must_use]
     pub fn relation_search_order(self) -> Vec<&'a str> {
         let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        if !self
+        order.extend(self.relation_search_iter());
+        order
+    }
+
+    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
+        let explicit = self
             .search_path
             .iter()
-            .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA))
-        {
-            order.push(PG_CATALOG_SCHEMA);
-        }
-        order.extend(self.search_path.iter().map(String::as_str));
-        order
+            .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA));
+        (!explicit)
+            .then_some(PG_CATALOG_SCHEMA)
+            .into_iter()
+            .chain(self.search_path.iter().map(String::as_str))
     }
 }
 
@@ -70,6 +74,27 @@ pub fn normalize_search_path(path: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::LookupScope;
+
+    #[test]
+    fn should_preserve_explicit_catalog_position_and_repeated_schemas() {
+        // Arrange
+        let path = ["app", "PG_Catalog", "app", "pg_catalog"].map(str::to_owned);
+        let scope = LookupScope {
+            database: "db",
+            search_path: &path,
+            enforce_database_scope: true,
+        };
+        // Act
+        let explicit = scope.relation_search_order();
+        let empty = LookupScope {
+            search_path: &[],
+            ..scope
+        }
+        .relation_search_order();
+        // Assert
+        assert_eq!(explicit, ["app", "PG_Catalog", "app", "pg_catalog"]);
+        assert_eq!(empty, ["pg_catalog"]);
+    }
 
     #[test]
     fn should_respect_pg_catalog_search_precedence() {

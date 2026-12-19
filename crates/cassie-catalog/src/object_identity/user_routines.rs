@@ -155,8 +155,7 @@ impl ObjectScope<'_> {
         let schemas = qualifier.map_or_else(
             || {
                 self.scope
-                    .relation_search_order()
-                    .into_iter()
+                    .relation_search_iter()
                     .map(str::to_string)
                     .collect()
             },

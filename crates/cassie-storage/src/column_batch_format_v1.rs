@@ -125,3 +125,6 @@ mod boolean_tests;
 
 #[cfg(test)]
 mod numeric_tests;
+
+#[cfg(any(test, feature = "storage-test-hooks"))]
+pub mod test_fixtures;

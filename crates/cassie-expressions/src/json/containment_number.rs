@@ -1,33 +1,36 @@
 //! Checked equality of validated finite JSON number tokens.
-use crate::executor::QueryError;
 use cassie_runtime::accounted::{json_arena::raw_number, Accounted};
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static CANCEL_AFTER_FORMAT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
     static CANCEL_AFTER_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) fn cancel_after_number_format_once(
-    handle: cassie_runtime::controls::QueryCancellationHandle,
-) {
+/// Cancels the query after the next number token is formatted (test hook).
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn cancel_after_number_format_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_FORMAT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
-#[cfg(test)]
-pub(crate) fn cancel_after_number_compare_once(
-    handle: cassie_runtime::controls::QueryCancellationHandle,
-) {
+/// Cancels the query after the next number chunk comparison (test hook).
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn cancel_after_number_compare_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
-pub(super) fn equal(
+/// Compares two validated finite JSON number tokens for numeric equality.
+///
+/// # Errors
+///
+/// Returns the cancellation, resource or numeric-format error raised while normalizing a token.
+pub fn equal(
     candidate: &str,
     required: &str,
     controls: &QueryExecutionControls,
-) -> Result<bool, QueryError> {
+) -> Result<bool, CassieError> {
     let candidate = format(candidate, controls)?;
     let required = format(required, controls)?;
     let left = normalized(candidate.get().as_bytes(), controls)?;
@@ -38,7 +41,7 @@ pub(super) fn equal(
     for (left, right) in left.chunks(1024).zip(right.chunks(1024)) {
         controls.check_interruption()?;
         let equal = left == right;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hooks"))]
         CANCEL_AFTER_COMPARE.with(|slot| {
             if let Some(handle) = slot.borrow_mut().take() {
                 handle.cancel();
@@ -52,10 +55,13 @@ pub(super) fn equal(
     Ok(true)
 }
 
-fn format(token: &str, controls: &QueryExecutionControls) -> Result<Accounted<String>, QueryError> {
-    #[cfg(not(test))]
+fn format(
+    token: &str,
+    controls: &QueryExecutionControls,
+) -> Result<Accounted<String>, CassieError> {
+    #[cfg(not(any(test, feature = "test-hooks")))]
     let result = raw_number::format(token, controls);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     let result = raw_number::format_observing(token, controls, || {
         CANCEL_AFTER_FORMAT.with(|slot| {
             if let Some(handle) = slot.borrow_mut().take() {
@@ -65,7 +71,7 @@ fn format(token: &str, controls: &QueryExecutionControls) -> Result<Accounted<St
     });
     result.map_err(|error| match error {
         raw_number::RawNumberError::Overflow => {
-            QueryError::General("value overflows numeric format".into())
+            CassieError::Execution("value overflows numeric format".into())
         }
         raw_number::RawNumberError::Control(error) => error.into(),
     })
@@ -74,7 +80,7 @@ fn format(token: &str, controls: &QueryExecutionControls) -> Result<Accounted<St
 fn normalized<'a>(
     text: &'a [u8],
     controls: &QueryExecutionControls,
-) -> Result<&'a [u8], QueryError> {
+) -> Result<&'a [u8], CassieError> {
     let mut dot = None;
     for (index, chunk) in text.chunks(1024).enumerate() {
         controls.check_interruption()?;

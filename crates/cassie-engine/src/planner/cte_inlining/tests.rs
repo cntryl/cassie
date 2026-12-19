@@ -6,7 +6,7 @@ use crate::config::CassieRuntimeLimits;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use std::time::Instant;
 
-fn logical(sql: &str) -> crate::planner::LogicalPlan {
+fn logical(sql: &str) -> crate::planner::logical::LogicalPlan {
     let parsed = crate::sql::parse_statement(sql).expect("parse");
     let bound = crate::sql::bind(parsed, &Catalog::new()).expect("bind");
     crate::planner::logical::plan(&bound).expect("plan")

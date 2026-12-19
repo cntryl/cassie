@@ -86,7 +86,7 @@ impl Reader<'_> {
         self.guard(0)?;
         for expr in limit.into_iter().chain(offset) {
             self.bound_depth(expr, 0)?;
-            if !self.depth_only && !super::super::is_admitted(expr) {
+            if !self.depth_only && !cassie_planner::logical::is_admitted(expr) {
                 return Err(super::super::type_error());
             }
         }

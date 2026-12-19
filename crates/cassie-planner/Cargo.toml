@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 cassie-core.workspace = true
 cassie-sql.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

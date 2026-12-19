@@ -1,6 +1,6 @@
 //! Connect bound plans and query resource limits to the syntax-level dependency walk.
-use super::LogicalPlan;
 use crate::app::CassieError;
+use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_planner::{Controls, SelectParts};
 

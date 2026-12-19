@@ -324,7 +324,7 @@ fn store_working_rows(
 
 fn execute_cte_plan(
     env: &PlanExecutionEnv<'_>,
-    plan: &crate::planner::LogicalPlan,
+    plan: &crate::planner::logical::LogicalPlan,
     context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<RetainedRows, QueryError> {

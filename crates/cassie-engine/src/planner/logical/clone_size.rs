@@ -1,7 +1,7 @@
 //! Admission for the unpublished logical copy and every expanded expression.
+use super::LogicalPlan;
 use crate::app::CassieError;
 use crate::executor::retained_memory::add;
-use crate::planner::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::parse_analysis as ast;
 use std::mem::size_of;

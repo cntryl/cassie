@@ -330,7 +330,7 @@ fn rewrite_expr(expr: &mut Expr) {
 mod tests {
     use super::rewrite_reserved_id_references;
     use crate::catalog::Catalog;
-    use crate::planner::LogicalPlan;
+    use crate::planner::logical::LogicalPlan;
     use crate::sql::ast::{
         BinaryOp, Expr, NullsOrder, OrderExpr, QuerySource, SelectItem, SortDirection,
     };

@@ -10,7 +10,7 @@ mod tests;
 use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::executor::retained_memory::{add, mul};
-use crate::planner::LogicalPlan;
+use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{
     CommonTableExpression, CteMaterialization, CteQuery, Expr, QuerySource, QueryStatement,
@@ -146,7 +146,7 @@ fn expand(
                 item.expr = input.rewrite(&item.expr, controls)?;
             }
         }
-        plan.collection = crate::planner::logical::source_name(&source);
+        plan.collection = cassie_planner::logical::source_name(&source);
         plan.source = source;
         plan.projection = projection;
         plan.filter = filter;
@@ -162,7 +162,7 @@ fn expand(
     // per reference. Volatile and recursive definitions retain the shared cache.
     let mut source = plan.source.clone();
     if references(&mut source, &plan.ctes, catalog, controls, memory)? {
-        plan.collection = crate::planner::logical::source_name(&source);
+        plan.collection = cassie_planner::logical::source_name(&source);
         plan.source = source;
         changed = true;
     }
@@ -286,7 +286,7 @@ fn rewrite_list(
 fn from_select(select: &SelectStatement, outer: &[CommonTableExpression]) -> LogicalPlan {
     LogicalPlan {
         command: None,
-        collection: crate::planner::logical::source_name(&select.source),
+        collection: cassie_planner::logical::source_name(&select.source),
         source: select.source.clone(),
         ctes: outer.to_vec(),
         distinct: select.distinct,

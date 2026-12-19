@@ -22,7 +22,7 @@ owning workspace packages.
 | [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
-| [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
+| [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | Generic SQL AST-backed logical plan and command records, plan construction, CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
 | [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed row and column scan eligibility, proven-row layouts, direct value conversion, TABLESAMPLE selection, validity bitmaps and selected integer lane iteration |
 | [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity rules, typed payloads, EXCLUDED arguments and conflict decisions |
 | [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Constraint naming and lifecycle, foreign-key dependency and rewrite rules, and stored SQL rewrites |
@@ -112,6 +112,9 @@ the result and maps errors to query diagnostics.
 The [join optimizer](../crates/cassie-planner/src/optimizer.rs) costs and
 orders eligible inner joins using supplied cardinality statistics. The engine
 provides bound qualifiers for crossing equalities and keeps the residual filter.
+The planner constructs generic logical plans from SQL statements. The engine
+specializes their AST attachment, maps planner errors to query diagnostics, and
+retains catalog-dependent reserved-identity rewrites.
 The planner walks generic SQL syntax using the caller's interruption checks
 and reservations. The returned CTE mask retains its charge. The engine supplies
 the bound plan fields and performs materialization. A captured read receives

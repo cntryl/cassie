@@ -1,5 +1,6 @@
 //! Scope-aware CTE dependency analysis and join optimization over SQL syntax.
 
+pub mod logical;
 pub mod optimizer;
 
 use cassie_sql::ast::{

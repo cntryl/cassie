@@ -292,7 +292,7 @@ fn estimated_source_rows<S: BuildHasher>(
             }
         }
         QuerySource::Subquery { select, .. } => {
-            crate::sql::pagination::constant_bound(select.limit.as_ref())
+            cassie_planner::logical::constant_bound(select.limit.as_ref())
                 .and_then(|limit| usize::try_from(limit.max(0)).ok())
                 .map_or(PlanEstimates::DEFAULT_ROWS, |limit| limit as u64)
         }

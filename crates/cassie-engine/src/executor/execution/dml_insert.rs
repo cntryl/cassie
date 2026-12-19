@@ -388,7 +388,7 @@ fn insert_source_rows(
                     QuerySource::Values { .. } => "values".into(),
                     QuerySource::Aliased { source, .. }
                     | QuerySource::TableSample { source, .. } => {
-                        crate::planner::logical::source_name(source)
+                        cassie_planner::logical::source_name(source)
                     }
                     QuerySource::Collection(name) => name.to_string(),
                     QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {

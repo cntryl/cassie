@@ -210,7 +210,7 @@ fn json_value_bytes(
 ) -> Result<usize, CassieError> {
     controls.check_interruption()?;
     let bytes = match value {
-        Value::Typed(typed) => crate::executor::native_result_text_bound(
+        Value::Typed(typed) => cassie_runtime::native_result_text_bound(
             typed,
             &filter::temporal::session_of(Some(controls)),
         )?,

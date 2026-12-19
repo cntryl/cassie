@@ -188,7 +188,7 @@ fn append_error_field(payload: &mut Vec<u8>, tag: u8, value: Option<&str>) {
 
 pub(super) async fn write_simple_query_result(
     write_half: &mut (impl AsyncWrite + Unpin),
-    result: crate::executor::QueryResult,
+    result: cassie_runtime::QueryResult,
 ) -> io::Result<()> {
     let columns = result.columns();
     let rows = result.rows();
@@ -333,7 +333,7 @@ pub(super) fn append_result_data_row_frame_in(
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
     session: &crate::types::extended::temporal::TemporalSession,
-    result_row: Option<(&crate::executor::QueryResult, usize)>,
+    result_row: Option<(&cassie_runtime::QueryResult, usize)>,
 ) -> io::Result<()> {
     validate_result_formats(columns, result_formats)?;
     ensure_row_width(row, columns)?;

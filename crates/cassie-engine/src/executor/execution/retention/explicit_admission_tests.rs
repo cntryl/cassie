@@ -6,13 +6,14 @@ use super::enforce_retention_policy;
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::catalog::{RetentionPolicyMeta, RetentionPolicyState};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::executor::{QueryError, QueryResult};
+use crate::executor::QueryError;
 use crate::midge::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{EnforceRetentionPolicyStatement, RetentionEnforcementMode};
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const POLICY: &str = "postgres.public.retention_probe_policy";
 const TABLE: &str = "postgres.public.retention_probe";

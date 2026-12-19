@@ -17,9 +17,7 @@ fn run(cassie: &Cassie, session: &CassieSession, sql: &str) {
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
 }
 
-fn violated_constraint(
-    result: Result<cassie::executor::QueryResult, CassieError>,
-) -> Option<String> {
+fn violated_constraint(result: Result<cassie_runtime::QueryResult, CassieError>) -> Option<String> {
     if let Err(CassieError::UniqueViolation { constraint, .. }) = result {
         Some(constraint)
     } else {

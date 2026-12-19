@@ -23,7 +23,7 @@ fn seed_column_store_projection_crud(cassie: &Cassie, session: &CassieSession) {
         }
 }
 
-fn assert_column_store_before_rows(result: &cassie::executor::QueryResult) {
+fn assert_column_store_before_rows(result: &cassie_runtime::QueryResult) {
     assert_eq!(
         result.rows(),
         vec![
@@ -43,7 +43,7 @@ fn assert_column_store_before_rows(result: &cassie::executor::QueryResult) {
     );
 }
 
-fn assert_column_store_after_rows(result: &cassie::executor::QueryResult) {
+fn assert_column_store_after_rows(result: &cassie_runtime::QueryResult) {
     assert_eq!(
         result.rows(),
         vec![vec![

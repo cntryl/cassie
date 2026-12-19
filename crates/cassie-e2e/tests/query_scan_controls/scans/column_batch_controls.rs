@@ -57,7 +57,7 @@ fn metric(metrics: &serde_json::Value, family: &str, name: &str) -> u64 {
 fn execute_with_first_segment_cancellation(
     fixture: &Fixture,
     sql: &str,
-) -> (Result<cassie::executor::QueryResult, CassieError>, u64) {
+) -> (Result<cassie_runtime::QueryResult, CassieError>, u64) {
     let session = fixture.cassie.create_session("reader", None);
     let before_reads = fixture.cassie.midge.query_scan_entries_for_diagnostics();
     cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(1));
@@ -73,7 +73,7 @@ fn execute_with_first_segment_cancellation(
 
 fn assert_resource_rejection_before_segment_reads(
     fixture: &Fixture,
-    result: Result<cassie::executor::QueryResult, CassieError>,
+    result: Result<cassie_runtime::QueryResult, CassieError>,
     reads: u64,
     before: &serde_json::Value,
     metric_family: &str,

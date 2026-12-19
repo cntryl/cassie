@@ -3,8 +3,8 @@ use cassie::types::Value;
 
 fn assert_wildcard_index_result(
     table: &str,
-    baseline: &cassie::executor::QueryResult,
-    indexed: &cassie::executor::QueryResult,
+    baseline: &cassie_runtime::QueryResult,
+    indexed: &cassie_runtime::QueryResult,
     before: &serde_json::Value,
     after: &serde_json::Value,
 ) {

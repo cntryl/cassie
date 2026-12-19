@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::executor::QueryResult;
 use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const PAGE: &str =
     "SELECT id, title FROM page_docs WHERE score >= 32 ORDER BY score, id LIMIT 2 OFFSET 1";

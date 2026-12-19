@@ -1,8 +1,7 @@
 //! Shared transaction unique-key arbitration for atomic DML commands.
 
-use super::{
-    check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, QueryResult,
-};
+use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls};
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "dml_unique_wait_tests.rs"]

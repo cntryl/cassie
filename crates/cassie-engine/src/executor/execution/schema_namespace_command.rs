@@ -1,7 +1,7 @@
 use super::super::command_output::empty as empty_command;
 use super::super::schema_creation::CreationOutcome;
 use super::super::schema_sql_rewrite::rewrite_schema_qualified_sql;
-use super::super::{catalog, Cassie, QueryError, QueryResult};
+use super::super::{catalog, Cassie, QueryError};
 use super::{schema_foreign_keys, schema_sequence_rename};
 use crate::app::CassieSession;
 use crate::runtime::QueryExecutionControls;
@@ -9,6 +9,7 @@ use crate::sql::ast::{
     AlterSchemaOperation, AlterSchemaStatement, CreateDatabaseStatement, CreateSchemaStatement,
     DropDatabaseStatement, DropSchemaStatement,
 };
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "schema_namespace_command/database_retirement_tests.rs"]

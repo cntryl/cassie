@@ -156,7 +156,7 @@ impl WireHarness {
         self.server.await.unwrap().unwrap();
     }
 
-    fn query(&self, sql: &str) -> Result<crate::executor::QueryResult, CassieError> {
+    fn query(&self, sql: &str) -> Result<cassie_runtime::QueryResult, CassieError> {
         self.cassie.execute_sql(&self.session, sql, vec![])
     }
 }

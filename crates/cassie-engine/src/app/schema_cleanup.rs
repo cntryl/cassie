@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError, CassieSession, QueryResult};
+use super::{Cassie, CassieError, CassieSession};
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     #[doc(hidden)]

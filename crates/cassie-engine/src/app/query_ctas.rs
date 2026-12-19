@@ -1,13 +1,14 @@
 use std::mem::size_of;
 
 use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryResult,
-    QueryStatement, Value,
+    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryStatement,
+    Value,
 };
 use crate::sql::ast::{
     CreateTableAsClause, CreateTableStatement, FieldDefinition, ParsedStatement,
     SessionObjectStatement,
 };
+use cassie_runtime::QueryResult;
 
 const CTAS_SAVEPOINT_NAME: &str = "cassie_ctas_statement";
 

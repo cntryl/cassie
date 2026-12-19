@@ -1,8 +1,9 @@
 //! Measured owner charge and materialized-source overlap for portal calibration.
 use super::{direct_plan, execute, Cassie, CassieSession, Value};
-use crate::executor::{QueryError, QueryResult};
+use crate::executor::QueryError;
 use crate::planner::physical::PhysicalPlan;
 use crate::runtime::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;

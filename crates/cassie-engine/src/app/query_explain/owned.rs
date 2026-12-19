@@ -5,8 +5,8 @@ use serde::ser::SerializeStruct;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, mul};
-use crate::executor::QueryResult;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::QueryResult;
 
 use super::allocation::PlanAllocation;
 use super::{

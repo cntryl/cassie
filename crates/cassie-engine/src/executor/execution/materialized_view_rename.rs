@@ -1,9 +1,10 @@
 //! Same-schema SQL materialized-view rename using existing catalog metadata.
-use super::{Cassie, QueryError, QueryExecutionControls, QueryResult};
+use super::{Cassie, QueryError, QueryExecutionControls};
 use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::sql::ast::RenameMaterializedViewStatement;
 use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 pub(super) fn rename(
     cassie: &Cassie,

@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, inserted_row_to_batch_row,
     row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
-    FunctionMeta, HashMap, QueryError, QueryExecutionControls, QueryResult, Value,
+    FunctionMeta, HashMap, QueryError, QueryExecutionControls, Value,
 };
+use cassie_runtime::QueryResult;
 
 pub(in crate::executor::execution) fn execute_delete(
     cassie: &Cassie,

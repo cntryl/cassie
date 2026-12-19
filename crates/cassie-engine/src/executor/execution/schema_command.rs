@@ -1,11 +1,12 @@
 use super::command_output::empty as empty_command;
-use super::{catalog, virtual_views, Cassie, QueryError, QueryResult, QueryStatement};
+use super::{catalog, virtual_views, Cassie, QueryError, QueryStatement};
 use crate::app::{CassieError, CassieSession, CatalogObjectKind};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     AlterTableOperation, AlterTableStatement, CreateViewStatement, DropTableStatement,
     DropViewStatement,
 };
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "schema_command/drop_column_metadata_tests.rs"]

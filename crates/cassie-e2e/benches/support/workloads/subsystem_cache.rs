@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cassie::config::{CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::executor::QueryResult;
 use cassie::runtime::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, RuntimeState};
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 use super::{assert_tier2_fixture, usize_to_u64, PhysicalPlanningFixture};
 

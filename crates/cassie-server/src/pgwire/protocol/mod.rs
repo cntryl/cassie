@@ -147,7 +147,7 @@ pub struct Portal {
 #[derive(Debug)]
 pub struct PortalSuspended {
     /// The complete immutable payload remains owned while any page is retained.
-    pub result: crate::executor::QueryResult,
+    pub result: cassie_runtime::QueryResult,
     pub row_offset: usize,
     pub row_description_sent: bool,
     pub streaming: bool,

@@ -16,7 +16,7 @@ impl Drop for NumericDirectory {
     }
 }
 
-fn bool_rows(result: &cassie::executor::QueryResult) -> Vec<Vec<Value>> {
+fn bool_rows(result: &cassie_runtime::QueryResult) -> Vec<Vec<Value>> {
     result.rows().to_vec()
 }
 

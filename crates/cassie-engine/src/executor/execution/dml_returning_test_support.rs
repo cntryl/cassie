@@ -1,13 +1,14 @@
 //! Plain TEXT fixtures and real private-helper invocation for RETURNING probes.
 use super::super::{
     build_dml_result, BatchRow, Cassie, CassieSession, DmlResultContext, QueryError,
-    QueryExecutionControls, QueryResult, SelectItem, Value,
+    QueryExecutionControls, SelectItem, Value,
 };
 use super::observer::{record, Hook, Observation, Phase, Records};
 use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryMemoryReservation};
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::executor::QueryResult;
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const CORE: &str =
     "SELECT o.id, u.name, o.total FROM users u JOIN orders_1 o ON u.user_key = o.owner";

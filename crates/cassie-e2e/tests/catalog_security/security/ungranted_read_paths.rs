@@ -2,7 +2,7 @@
 
 use cassie::app::{Cassie, CassieError, CassieSession};
 
-fn run_as_reader(sql: &str) -> Result<cassie::executor::QueryResult, CassieError> {
+fn run_as_reader(sql: &str) -> Result<cassie_runtime::QueryResult, CassieError> {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
     cassie.startup().expect("startup");
     let admin = cassie
@@ -30,7 +30,7 @@ fn run_chain(
     cassie: &Cassie,
     session: &CassieSession,
     sql: &str,
-) -> Result<cassie::executor::QueryResult, CassieError> {
+) -> Result<cassie_runtime::QueryResult, CassieError> {
     let mut last = None;
     for statement in sql.split(';') {
         last = Some(cassie.execute_sql(session, statement.trim(), vec![])?);

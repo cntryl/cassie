@@ -4,10 +4,11 @@ use super::{
     reserve_projection_output_before_building, resolve_exists_expr, scan, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
     FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError,
-    QueryExecutionControls, QueryResult, QuerySource, SelectItem, Value,
+    QueryExecutionControls, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 #[path = "dml_delete.rs"]
 mod dml_delete;

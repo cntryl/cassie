@@ -1,9 +1,10 @@
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     AlterRoleStatement, CreateRoleStatement, DatabaseConnectPrivilegeStatement, DropRoleStatement,
 };
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_role(
     cassie: &Cassie,

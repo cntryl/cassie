@@ -2,7 +2,6 @@ use std::fmt::Write as _;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::executor::QueryResult;
 use cassie::runtime::QueryCancellationHandle;
 use cassie::types::Value;
 use cassie_core::request::RequestMemory;
@@ -10,6 +9,7 @@ use cassie_core::types::{
     extended::numeric::{self, Numeric},
     typed::TypedValue,
 };
+use cassie_runtime::QueryResult;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 

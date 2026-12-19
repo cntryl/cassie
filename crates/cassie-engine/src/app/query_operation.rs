@@ -1,8 +1,7 @@
 //! Explicit operation authority at SQL and executor boundaries.
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryResult,
-};
+use super::{Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls};
+use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
 impl Cassie {

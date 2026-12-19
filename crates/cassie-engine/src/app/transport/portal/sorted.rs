@@ -14,7 +14,6 @@ use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::projected_scan_stream_with_traversal;
 use crate::executor::sort::tie;
-use crate::executor::QueryResult;
 use crate::midge::adapter::RowTraversal;
 use crate::planner::physical::{Operator, PhysicalPlan, ReadAccessPath};
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
@@ -23,6 +22,7 @@ use crate::sql::ast::{
 };
 use crate::types::{DataType, Value};
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 mod accounting_tests;

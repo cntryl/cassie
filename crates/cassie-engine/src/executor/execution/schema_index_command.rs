@@ -2,11 +2,12 @@
 use super::super::schema_creation::copy_jsonb_index_generation;
 use super::{
     catalog, empty_command, refresh_table_cardinality_stats, schema_constraint_helpers,
-    schema_foreign_keys, Cassie, QueryError, QueryExecutionControls, QueryResult,
+    schema_foreign_keys, Cassie, QueryError, QueryExecutionControls,
 };
 use crate::sql::ast::{
     AlterIndexOperation, AlterIndexStatement, DropIndexStatement, ReindexStatement, ReindexTarget,
 };
+use cassie_runtime::QueryResult;
 use cassie_storage::{adapter::error::CatalogObjectKind as StorageCatalogObjectKind, StorageError};
 
 pub(in crate::executor::execution) fn alter_index_storage_parameters(

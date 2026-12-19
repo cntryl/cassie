@@ -287,7 +287,7 @@ fn commit(
     fixture: &Fixture,
     unknown_after_success: bool,
 ) -> (
-    Result<crate::executor::QueryResult, CassieError>,
+    Result<cassie_runtime::QueryResult, CassieError>,
     Report,
     Vec<Event>,
 ) {

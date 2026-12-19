@@ -22,10 +22,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, Expr, FunctionCall,
-    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QueryResult, QuerySource,
-    QueryStatement, Schema, SelectItem,
+    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QuerySource, QueryStatement,
+    Schema, SelectItem,
 };
 use crate::midge::adapter::RootHashRecord;
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "materialized_projection/freshness_tests.rs"]

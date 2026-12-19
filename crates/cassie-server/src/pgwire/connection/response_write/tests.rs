@@ -13,10 +13,10 @@ use tracing_subscriber::prelude::*;
 
 use super::super::writers::write_simple_query_result;
 use crate::config::CassieRuntimeLimits;
-use crate::executor::QueryResult;
 use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 #[test]
 fn should_scope_the_response_child_to_terminal_io() {

@@ -65,11 +65,11 @@ use super::writers::{
 };
 use super::{ConnectionStep, PgwireReader};
 use crate::app::{unsupported_sql_error, Cassie, CassieError, CassieSession};
-use crate::executor::QueryResult;
 use crate::pgwire::protocol::{Portal, PortalSuspended, PreparedStatement};
 use crate::runtime::{ExecutionMode, RuntimeState};
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 #[path = "extended/bind_parameters.rs"]
 mod bind_parameters;

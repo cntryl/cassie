@@ -13,7 +13,7 @@ fn fixture(label: &str) -> SqlFixture {
     )
 }
 
-fn column_names(result: &cassie::executor::QueryResult) -> Vec<String> {
+fn column_names(result: &cassie_runtime::QueryResult) -> Vec<String> {
     result
         .columns()
         .iter()

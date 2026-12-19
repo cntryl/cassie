@@ -191,9 +191,9 @@ mod tests {
     use http_body_util::BodyExt;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::executor::QueryResult;
     use crate::types::Value;
     use cassie_runtime::ColumnMeta;
+    use cassie_runtime::QueryResult;
 
     use super::{
         try_query_json_response, CassieError, QueryExecutionControls, RestQueryResult, StatusCode,

@@ -1,7 +1,8 @@
-use super::super::{Cassie, QueryError, QueryExecutionControls, QueryResult};
+use super::super::{Cassie, QueryError, QueryExecutionControls};
 use super::ownership::RetentionOwner;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
 use crate::midge::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
+use cassie_runtime::QueryResult;
 
 const BATCH_ROWS: usize = 256;
 const MICROS_PER_DAY: i64 = 86_400_000_000;

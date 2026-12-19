@@ -1,8 +1,8 @@
 //! Literal family controls for the finite EXISTS RETURNING acceptance boundary.
 use crate::support_relational_qualification::{fixture, Fixture};
 use crate::support_returning_phases::column;
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 pub fn seeded() -> Fixture {
     let fixture = fixture();

@@ -69,7 +69,7 @@ fn start_waiting_multi_row_insert(
     session: cassie::app::CassieSession,
 ) -> (
     std::thread::JoinHandle<()>,
-    mpsc::Receiver<Result<cassie::executor::QueryResult, CassieError>>,
+    mpsc::Receiver<Result<cassie_runtime::QueryResult, CassieError>>,
 ) {
     let (result_sender, result_receiver) = mpsc::sync_channel(1);
     let started = Arc::new(Barrier::new(2));
@@ -90,14 +90,14 @@ fn start_waiting_multi_row_insert(
 }
 
 fn resolve_waiter_after_savepoint(
-    receiver: &mpsc::Receiver<Result<cassie::executor::QueryResult, CassieError>>,
+    receiver: &mpsc::Receiver<Result<cassie_runtime::QueryResult, CassieError>>,
     before_savepoint: Result<
-        Result<cassie::executor::QueryResult, CassieError>,
+        Result<cassie_runtime::QueryResult, CassieError>,
         mpsc::RecvTimeoutError,
     >,
 ) -> (
     bool,
-    Option<Result<cassie::executor::QueryResult, CassieError>>,
+    Option<Result<cassie_runtime::QueryResult, CassieError>>,
 ) {
     let returned_before_savepoint = before_savepoint.is_ok();
     let before_owner_commit = if let Ok(result) = before_savepoint {
@@ -119,7 +119,7 @@ struct DeadlockWaitCycle {
     first_session: cassie::app::CassieSession,
     victim_session: cassie::app::CassieSession,
     waiter: std::thread::JoinHandle<()>,
-    result_receiver: mpsc::Receiver<Result<cassie::executor::QueryResult, CassieError>>,
+    result_receiver: mpsc::Receiver<Result<cassie_runtime::QueryResult, CassieError>>,
     request_entered_engine: bool,
 }
 

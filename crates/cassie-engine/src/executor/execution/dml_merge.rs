@@ -20,12 +20,13 @@ use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::{
     build_dml_result, check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    QueryExecutionControls, Value,
 };
 use crate::sql::ast::{
     InsertSource, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
     MERGE_ACTION_COLUMN,
 };
+use cassie_runtime::QueryResult;
 
 struct MergeRun<'a> {
     scope: ExecutionScope<'a>,

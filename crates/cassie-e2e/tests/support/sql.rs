@@ -234,7 +234,7 @@ pub fn clear_time_series_sidecars(cassie: &Cassie, collection: &str, index_name:
 ///
 /// Panics if the supplied test data is invalid or a required fixture operation fails.
 #[must_use]
-pub fn explain_plan_text(result: &cassie::executor::QueryResult) -> &str {
+pub fn explain_plan_text(result: &cassie_runtime::QueryResult) -> &str {
     match &result.rows()[0][0] {
         cassie::types::Value::String(plan) => plan,
         _ => panic!("expected textual plan"),

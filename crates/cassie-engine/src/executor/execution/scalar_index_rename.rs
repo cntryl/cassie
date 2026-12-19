@@ -1,8 +1,9 @@
 //! Scalar index metadata rename without rewriting stored index entries.
-use super::{empty_command, Cassie, QueryError, QueryExecutionControls, QueryResult};
+use super::{empty_command, Cassie, QueryError, QueryExecutionControls};
 use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::{local_name, FieldConstraint, IndexKind, IndexMeta};
 use crate::sql::ast::AlterIndexStatement;
+use cassie_runtime::QueryResult;
 
 pub(super) fn rename(
     cassie: &Cassie,

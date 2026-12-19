@@ -18,14 +18,14 @@ mod explicit_admission_tests;
 mod ownership_tests;
 
 use super::{
-    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult,
+    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls,
 };
 use crate::app::CassieError;
 use crate::catalog::RetentionPolicyMeta;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
 };
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_retention_policy(
     cassie: &Cassie,

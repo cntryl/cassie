@@ -6,8 +6,9 @@ use super::super::result_frames::QueryResultFrames;
 use super::super::writers::ensure_row_widths;
 use super::{
     write_frame, CassieError, ExtendedQueryError, Portal, PortalSuspended, PreparedStatement,
-    QueryResult, SessionState, Value,
+    SessionState, Value,
 };
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "portal_state/ownership_tests.rs"]

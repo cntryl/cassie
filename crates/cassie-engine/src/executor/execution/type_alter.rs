@@ -13,7 +13,7 @@ use super::type_command::{
     diagnostic, relation_name_occupied, rename_collision, set_schema_collision, ROOT_OID,
 };
 use super::type_publish::{publish_change, Altered};
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::composite_alter::TypeAlterError;
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, local_name,
@@ -21,6 +21,7 @@ use crate::catalog::{
 };
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{DomainAlteration, TypeAlteration};
+use cassie_runtime::QueryResult;
 
 /// The session context a type name resolves in.
 pub(super) struct AlterScope<'a> {

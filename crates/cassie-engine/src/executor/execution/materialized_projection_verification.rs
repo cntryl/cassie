@@ -3,10 +3,10 @@ use super::super::command_output::Cell;
 use super::super::{check_timeout, command_output};
 use super::{
     catalog, now_ms, persist_projection_metadata, Cassie, QueryError, QueryExecutionControls,
-    QueryResult,
 };
 use crate::midge::adapter::IntegrityCheckReport;
 use crate::types::DataType;
+use cassie_runtime::QueryResult;
 
 pub(crate) fn projection_verification_column_definitions() -> [(&'static str, DataType); 10] {
     [

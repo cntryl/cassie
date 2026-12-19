@@ -7,12 +7,13 @@ use super::vector_helpers::{
 use super::{
     cosine_distance_from_normalized_query, normalize_vector, Arc, Cassie, CassieError,
     CollectionSchema, DistanceMetric, Embedding, Instant, NormalizedVectorCacheEntry,
-    NormalizedVectorCacheKey, NormalizedVectorRecord, QueryEmbeddingCacheKey, QueryResult,
-    RowDecode, VectorIndexRecord, VectorIndexType, VectorSearchResultCacheKey,
+    NormalizedVectorCacheKey, NormalizedVectorRecord, QueryEmbeddingCacheKey, RowDecode,
+    VectorIndexRecord, VectorIndexType, VectorSearchResultCacheKey,
 };
 use crate::runtime::accounted::AccountedVec;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 use std::mem::size_of;
 
 mod accounting;

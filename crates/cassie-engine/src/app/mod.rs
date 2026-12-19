@@ -30,9 +30,7 @@ use crate::embeddings::{
     DistanceMetric, Embedding, EmbeddingError, NormalizedVectorRecord, VectorIndexRecord,
     VectorIndexType,
 };
-use crate::executor::{
-    vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError, QueryResult,
-};
+use crate::executor::{vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError};
 use crate::midge::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
 use crate::runtime::{
     query_cache, ExecutionMode, PlanCacheKey, QueryCancellationHandle, QueryExecutionControls,
@@ -44,6 +42,7 @@ use crate::sql::ast::{
 use crate::sql::binder;
 use crate::types::{Value, Vector};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::QueryResult;
 
 pub(crate) fn field_value_is_sql_null(
     value: Option<&serde_json::Value>,

@@ -1,7 +1,8 @@
 use super::command_output::empty as empty_command;
-use super::{Cassie, QueryError, QueryResult};
+use super::{Cassie, QueryError};
 use crate::catalog::DefaultSequenceOwnership;
 use crate::runtime::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_sequence(
     cassie: &Cassie,

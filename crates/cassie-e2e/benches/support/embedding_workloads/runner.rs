@@ -161,7 +161,7 @@ fn open(dir: &Path, dimensions: usize, memory_budget: usize) -> Result<(Cassie, 
     Ok((cassie, memory))
 }
 
-fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie::executor::QueryResult, String> {
+fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie_runtime::QueryResult, String> {
     cassie
         .execute_sql(&cassie.create_session("root", None), sql, Vec::new())
         .map_err(|error| {
@@ -415,7 +415,7 @@ fn query_sql(workload: &Workload, query: usize, metric: Metric, filter: Option<&
     )
 }
 
-fn returned_rows(result: &cassie::executor::QueryResult) -> Vec<usize> {
+fn returned_rows(result: &cassie_runtime::QueryResult) -> Vec<usize> {
     result
         .rows()
         .iter()

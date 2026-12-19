@@ -1,7 +1,8 @@
 use super::query_explain::{
     QueryPlanAnalyze, QueryPlanAnalyzeDiagnostics, QueryPlanOperatorActual,
 };
-use crate::app::{CassieError, QueryResult, RuntimeFeedbackObservation};
+use crate::app::{CassieError, RuntimeFeedbackObservation};
+use cassie_runtime::QueryResult;
 
 pub(crate) struct RuntimeFeedbackDeltas {
     pub(crate) storage_reads: u64,

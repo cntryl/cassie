@@ -76,7 +76,7 @@ fn replace_artifact(cassie: &Cassie, magic: [u8; 4], replacement: Vec<u8>) {
         .expect("commit artifact replacement");
 }
 
-fn search(cassie: &Cassie, sql: &str) -> cassie::executor::QueryResult {
+fn search(cassie: &Cassie, sql: &str) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(&cassie.create_session("tester", None), sql, vec![])
         .expect("fulltext query")

@@ -4,8 +4,8 @@
 //! COALESCE prune constant inputs in argument order exactly as the folding does.
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
 use cassie::app::CassieError;
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 fn planning_fixture(label: &str) -> SqlFixture {
     sql_fixture(

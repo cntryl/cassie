@@ -154,7 +154,7 @@ impl Db {
         db.query("CREATE INDEX primitive_cover ON primitive_indexed USING column (n,b) WITH (segment_size=1024)");
         db
     }
-    pub fn query(&self, sql: &str) -> cassie::executor::QueryResult {
+    pub fn query(&self, sql: &str) -> cassie_runtime::QueryResult {
         self.cassie
             .execute_sql(&self.session, sql, vec![])
             .unwrap_or_else(|error| panic!("primitive SQL failed: {sql}: {error}"))

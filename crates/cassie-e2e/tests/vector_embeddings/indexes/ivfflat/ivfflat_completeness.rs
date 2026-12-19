@@ -100,7 +100,7 @@ fn remove_one_membership(cassie: &Cassie, collection: &str) {
         .expect("commit membership corruption");
 }
 
-fn execute_top_k(cassie: &Cassie, collection: &str) -> cassie::executor::QueryResult {
+fn execute_top_k(cassie: &Cassie, collection: &str) -> cassie_runtime::QueryResult {
     cassie
             .execute_sql(
                 &cassie.create_session("tester", None),

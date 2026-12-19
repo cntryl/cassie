@@ -1,13 +1,14 @@
 //! Persistence for the selected schema, table, and column COMMENT commands.
 
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     object_identity::{stored_namespace_oid, stored_relation_oid},
     ObjectCommentAddress, ObjectCommentMeta,
 };
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CommentOnObjectKind, CommentOnStatement};
+use cassie_runtime::QueryResult;
 
 const PG_CLASS_OID: u32 = 1259;
 const PG_NAMESPACE_OID: u32 = 2615;

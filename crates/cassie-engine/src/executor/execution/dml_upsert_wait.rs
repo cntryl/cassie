@@ -1,11 +1,11 @@
 //! Claim the selected arbiter before executing an upsert action or RETURNING.
 use super::{
-    Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls, QueryResult,
-    Value,
+    Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls, Value,
 };
 use crate::app::{UniqueKeyClaim, UniqueTransactionKey};
 use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use crate::types::DataType;
+use cassie_runtime::QueryResult;
 use std::collections::BTreeSet;
 
 #[cfg(test)]

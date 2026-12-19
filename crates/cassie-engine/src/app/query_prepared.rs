@@ -22,8 +22,9 @@ use crate::sql::ast::{QueryStatement, TransactionAction};
 
 use super::{
     Cassie, CassieError, CassieSession, ExecutionMode, QueryCancellationHandle,
-    QueryExecutionControls, QueryResult, SessionTransactionStatus, Value,
+    QueryExecutionControls, SessionTransactionStatus, Value,
 };
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     /// Starts a wire statement's controls before asynchronous admission.

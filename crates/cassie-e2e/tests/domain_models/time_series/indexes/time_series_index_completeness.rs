@@ -128,7 +128,7 @@ fn bucket_count_entries(cassie: &Cassie) -> Vec<(Vec<u8>, Vec<u8>)> {
         .expect("bucket count entries")
 }
 
-fn execute_query(cassie: &Cassie) -> cassie::executor::QueryResult {
+fn execute_query(cassie: &Cassie) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(&cassie.create_session("tester", None), QUERY, vec![])
         .expect("time-series query")

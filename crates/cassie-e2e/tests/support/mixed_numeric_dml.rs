@@ -2,8 +2,8 @@
 use crate::support_sql_fixture::sql_fixture_with_config;
 use cassie::app::CassieError;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 #[path = "mixed_numeric_dml_cases.rs"]
 mod cases;

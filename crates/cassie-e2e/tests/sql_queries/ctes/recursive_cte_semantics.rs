@@ -45,7 +45,7 @@ fn seeded_integer_collection(name: &str, values: &[i64]) -> (Cassie, PathBuf) {
     (cassie, path.into())
 }
 
-fn integer_values(result: cassie::executor::QueryResult) -> Vec<i64> {
+fn integer_values(result: cassie_runtime::QueryResult) -> Vec<i64> {
     let values = result
         .rows()
         .iter()

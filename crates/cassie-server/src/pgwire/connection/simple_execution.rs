@@ -245,7 +245,7 @@ async fn execute_simple_statement(
 /// A statement's result and controls, plus the outcome of its implicit
 /// COMMIT when that ran on the same worker.
 type WorkerOutcome = (
-    crate::executor::QueryResult,
+    cassie_runtime::QueryResult,
     crate::runtime::QueryExecutionControls,
     Option<Result<(), CassieError>>,
 );

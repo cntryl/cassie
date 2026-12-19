@@ -7,9 +7,9 @@ use crate::graph_oracle::model::{
 use crate::graph_oracle::weighted::{WeightedPath, WeightedQuery};
 use cassie::app::{Cassie, CassieError, CassieSession};
 use cassie::config::CassieRuntimeLimits;
-use cassie::executor::QueryResult;
 use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 /// How a world reads its graph: through the lazy indexed store or forced onto the exact full
 /// read, and whether the edge tables carry indexes on their endpoint columns.

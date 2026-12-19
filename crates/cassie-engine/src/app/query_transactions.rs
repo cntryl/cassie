@@ -1,7 +1,8 @@
 use super::{
-    Cassie, CassieError, CassieSession, QueryResult, QueryStatement, TransactionAction,
-    TransactionErrorKind, TransactionStatement,
+    Cassie, CassieError, CassieSession, QueryStatement, TransactionAction, TransactionErrorKind,
+    TransactionStatement,
 };
+use cassie_runtime::QueryResult;
 
 #[path = "query_transactions/catalog_publication.rs"]
 mod catalog_publication;

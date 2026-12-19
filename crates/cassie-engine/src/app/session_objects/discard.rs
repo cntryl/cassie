@@ -7,8 +7,9 @@
 //! and it has no session-scoped temporary relations for `DISCARD TEMP`.
 
 use super::command_result;
-use crate::app::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryResult};
+use crate::app::{Cassie, CassieError, CassieSession, QueryExecutionControls};
 use crate::sql::ast::DiscardTarget;
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     pub(super) fn execute_discard(

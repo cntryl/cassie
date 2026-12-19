@@ -1,8 +1,8 @@
 use super::support_sql as support;
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 use support::data_dir;
 

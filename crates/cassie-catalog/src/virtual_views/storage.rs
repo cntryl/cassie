@@ -1,8 +1,8 @@
 use super::VirtualRow;
 use crate::catalog::{local_name, relation_belongs_to_database, relation_schema_name, Catalog};
-use crate::types::{DataType, Value};
+use cassie_core::types::{DataType, Value};
 
-pub(super) fn schema() -> Vec<(String, DataType)> {
+pub fn schema() -> Vec<(String, DataType)> {
     vec![
         text("schemaname"),
         text("tablename"),
@@ -11,7 +11,7 @@ pub(super) fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = catalog
         .list_collections_canonical()
         .into_iter()

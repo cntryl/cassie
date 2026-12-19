@@ -1,12 +1,12 @@
 //! Finite built-in procedure metadata from the pinned PostgreSQL identity table.
 
-use crate::catalog::object_identity::normal_oid;
-use crate::catalog::virtual_views::VirtualRow;
+use crate::object_identity::normal_oid;
+use crate::virtual_views::VirtualRow;
 use crate::catalog::Catalog;
-use crate::types::{DataType, ObjectIdKind, Value};
-use cassie_catalog::builtin_identity::builtin_identities;
+use cassie_core::types::{DataType, ObjectIdKind, Value};
+use crate::builtin_identity::builtin_identities;
 
-pub(super) fn schema() -> Vec<(String, DataType)> {
+pub fn schema() -> Vec<(String, DataType)> {
     vec![
         ("oid".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
         ("proname".to_owned(), DataType::Text),
@@ -21,7 +21,7 @@ pub(super) fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = builtin_identities()
         .procs
         .iter()
@@ -46,7 +46,7 @@ pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Vir
             continue;
         }
         let Some(namespace) =
-            crate::catalog::object_identity::stored_namespace_oid(catalog, &extension.schema)
+            crate::object_identity::stored_namespace_oid(catalog, &extension.schema)
         else {
             continue;
         };

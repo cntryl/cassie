@@ -1,10 +1,11 @@
 //! Finite extension catalog rows for the selected built-in profiles.
-use crate::catalog::{object_identity::normal_oid, Catalog};
-use crate::types::{DataType, ObjectIdKind, Value};
+use crate::catalog::Catalog;
+use crate::object_identity::normal_oid;
+use cassie_core::types::{DataType, ObjectIdKind, Value};
 
 use super::VirtualRow;
 
-pub(super) fn installed_schema() -> Vec<(String, DataType)> {
+pub fn installed_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         ("extname".to_owned(), DataType::Name),
@@ -15,7 +16,7 @@ pub(super) fn installed_schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn available_schema() -> Vec<(String, DataType)> {
+pub fn available_schema() -> Vec<(String, DataType)> {
     vec![
         ("name".to_owned(), DataType::Name),
         ("default_version".to_owned(), DataType::Text),
@@ -23,7 +24,7 @@ pub(super) fn available_schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let extensions = current_database.map_or_else(
         || catalog.list_extensions(),
         |database| catalog.list_extensions_for_database(database),
@@ -33,7 +34,7 @@ pub(super) fn installed_rows(catalog: &Catalog, current_database: Option<&str>) 
         .filter_map(|extension| {
             let oid = normal_oid(extension.object_id)?;
             let namespace_oid =
-                crate::catalog::object_identity::stored_namespace_oid(catalog, &extension.schema)?;
+                crate::object_identity::stored_namespace_oid(catalog, &extension.schema)?;
             Some(vec![
                 ("oid".to_owned(), Value::Int64(i64::from(oid))),
                 ("extname".to_owned(), Value::String(extension.name)),
@@ -52,7 +53,7 @@ pub(super) fn installed_rows(catalog: &Catalog, current_database: Option<&str>) 
         .collect()
 }
 
-pub(super) fn available_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn available_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     [("pgcrypto", "1.4"), ("vector", "0.8.7")]
         .into_iter()
         .map(|(name, version)| {

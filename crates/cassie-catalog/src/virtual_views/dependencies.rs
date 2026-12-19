@@ -1,16 +1,16 @@
 //! Selected `pg_depend` rows: sequence ownership and extension membership.
 
 use crate::catalog::{relation_belongs_to_database, Catalog, SequenceMeta};
-use crate::types::{DataType, ObjectIdKind, Value};
+use cassie_core::types::{DataType, ObjectIdKind};
 
+use super::row::{int_value, oid_value, string_value};
 use super::VirtualRow;
 
-#[path = "virtual_views_extension_dependencies.rs"]
-mod extension_members;
+use super::extension_dependencies as extension_members;
 
 const PG_CLASS_OID: i64 = 1259;
 
-pub(super) fn schema() -> Vec<(String, DataType)> {
+pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("classid"),
         oid("objid"),
@@ -22,7 +22,7 @@ pub(super) fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = sequence_rows(catalog, current_database);
     rows.extend(extension_members::rows(catalog, current_database));
     rows
@@ -60,8 +60,8 @@ fn dependency_row(
         .position(|field| field.name == owner.column)?
         .checked_add(1)?;
     let field_ordinal = i64::try_from(field_ordinal).ok()?;
-    let owner_oid = super::virtual_views_pg::relation_oid(catalog, &owner.table);
-    let sequence_oid = super::virtual_views_pg::relation_oid(catalog, &sequence.name);
+    let owner_oid = crate::virtual_views::pg::relation_oid(catalog, &owner.table);
+    let sequence_oid = crate::virtual_views::pg::relation_oid(catalog, &sequence.name);
     let identity = catalog
         .get_constraint(&owner.table, &owner.column)
         .is_some_and(|constraint| constraint.identity.is_some());
@@ -83,16 +83,4 @@ fn oid(name: &str) -> (String, DataType) {
 
 fn int(name: &str) -> (String, DataType) {
     (name.to_owned(), DataType::Int)
-}
-
-fn oid_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_owned(), Value::Int64(value))
-}
-
-fn int_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_owned(), Value::Int64(value))
-}
-
-fn string_value(name: &str, value: &str) -> (String, Value) {
-    (name.to_owned(), Value::String(value.to_owned()))
 }

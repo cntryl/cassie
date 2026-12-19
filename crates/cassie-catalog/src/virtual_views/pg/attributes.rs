@@ -1,21 +1,20 @@
 //! `pg_attribute` row construction shared by relations and composite types.
-use super::{
-    bool_value, collation, constraint_has_default, int_value, is_not_null, relation_oid, string,
-    VirtualRow,
-};
+use super::{collation, constraint_has_default, is_not_null, relation_oid};
+use crate::virtual_views::row::{bool_value, int_value, string};
+use crate::virtual_views::VirtualRow;
 use crate::catalog::{Catalog, FieldConstraint};
-use crate::types::DataType;
+use cassie_core::types::DataType;
 
 /// One `pg_attribute` column described independently of its owning relation.
-pub(super) struct AttributeSpec<'a> {
-    pub(super) field_name: &'a str,
-    pub(super) data_type: &'a DataType,
-    pub(super) attnum: i64,
-    pub(super) constraint: Option<&'a FieldConstraint>,
-    pub(super) is_dropped: bool,
+pub struct AttributeSpec<'a> {
+    pub field_name: &'a str,
+    pub data_type: &'a DataType,
+    pub attnum: i64,
+    pub constraint: Option<&'a FieldConstraint>,
+    pub is_dropped: bool,
 }
 
-pub(super) fn attribute_row(
+pub fn attribute_row(
     catalog: &Catalog,
     relation: &str,
     attribute: &AttributeSpec<'_>,
@@ -51,7 +50,7 @@ pub(super) fn attribute_row(
             } else {
                 current_database
                     .and_then(|database| {
-                        crate::catalog::object_identity::type_oid_for_database(
+                        crate::object_identity::type_oid_for_database(
                             catalog, database, data_type,
                         )
                     })

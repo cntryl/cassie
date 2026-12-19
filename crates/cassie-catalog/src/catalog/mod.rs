@@ -1,6 +1,7 @@
 pub mod collections;
 pub mod clone_footprint;
 pub mod graph;
+pub mod graph_key_index;
 pub mod column_storage;
 pub mod copy_decode;
 pub use column_storage::{ColumnCompression, ColumnStorage, ColumnStorageSetting};

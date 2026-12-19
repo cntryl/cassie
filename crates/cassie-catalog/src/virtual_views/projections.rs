@@ -1,22 +1,20 @@
 //! Projection catalog descriptors and rows; database visibility remains in the dispatcher.
 
-use super::{
-    bool, bool_value, int, int_value, string, text, virtual_views_consistency,
-    virtual_views_repair, VirtualRow,
-};
+use super::row::{bool, bool_value, int, int_value, string, text};
+use super::{consistency as virtual_views_consistency, repair as virtual_views_repair, VirtualRow};
 use crate::catalog::Catalog;
 
-pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::SchemaFactory> {
+pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
     projection_schema_factory(name).or_else(|| projection_report_schema_factory(name))
 }
 
-fn projection_schema_factory(name: &str) -> Option<super::virtual_views_schema::SchemaFactory> {
+fn projection_schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
     projection_summary_schema_factory(name).or_else(|| projection_detail_schema_factory(name))
 }
 
 fn projection_summary_schema_factory(
     name: &str,
-) -> Option<super::virtual_views_schema::SchemaFactory> {
+) -> Option<crate::virtual_views::SchemaFactory> {
     match name {
         "pg_catalog.pg_projection_checkpoints" => Some(|| {
             vec![
@@ -75,7 +73,7 @@ fn projection_summary_schema_factory(
 
 fn projection_detail_schema_factory(
     name: &str,
-) -> Option<super::virtual_views_schema::SchemaFactory> {
+) -> Option<crate::virtual_views::SchemaFactory> {
     match name {
         "pg_catalog.pg_projection_hashes" => Some(|| {
             vec![
@@ -131,7 +129,7 @@ fn projection_detail_schema_factory(
 
 fn projection_report_schema_factory(
     name: &str,
-) -> Option<super::virtual_views_schema::SchemaFactory> {
+) -> Option<crate::virtual_views::SchemaFactory> {
     match name {
         "pg_catalog.pg_projection_consistency_reports" => Some(virtual_views_consistency::schema),
         "pg_catalog.pg_projection_repair_reports" => Some(virtual_views_repair::schema),
@@ -141,7 +139,7 @@ fn projection_report_schema_factory(
 
 /// Operator diagnostics that carry table-derived content (row counts, digests,
 /// mismatch samples, last errors) and so are not shown to restricted roles.
-pub(super) fn is_operator_view(name: &str) -> bool {
+pub fn is_operator_view(name: &str) -> bool {
     name.starts_with("pg_catalog.pg_projection_")
         || matches!(
             name,
@@ -153,7 +151,7 @@ pub(super) fn is_operator_view(name: &str) -> bool {
         )
 }
 
-pub(super) fn rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualRow>> {
+pub fn rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualRow>> {
     match name {
         "pg_catalog.pg_projection_checkpoints" => Some(pg_projection_checkpoints_rows(catalog)),
         "pg_catalog.pg_materialized_projections" => Some(pg_materialized_projections_rows(catalog)),

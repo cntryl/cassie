@@ -1,11 +1,11 @@
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, SequenceMeta,
 };
-use crate::types::{DataType, Value};
+use cassie_core::types::{DataType, Value};
 
 use super::VirtualRow;
 
-pub(super) fn information_schema_sequences_schema() -> Vec<(String, DataType)> {
+pub fn information_schema_sequences_schema() -> Vec<(String, DataType)> {
     vec![
         text("sequence_catalog"),
         text("sequence_schema"),
@@ -22,7 +22,7 @@ pub(super) fn information_schema_sequences_schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn information_schema_sequences(
+pub fn information_schema_sequences(
     catalog: &Catalog,
     current_database: Option<&str>,
 ) -> Vec<VirtualRow> {
@@ -38,7 +38,7 @@ pub(super) fn information_schema_sequences(
 }
 
 /// Blanks the `last_value` column of `pg_catalog.pg_sequences` rows.
-pub(super) fn hide_last_value(mut rows: Vec<VirtualRow>) -> Vec<VirtualRow> {
+pub fn hide_last_value(mut rows: Vec<VirtualRow>) -> Vec<VirtualRow> {
     for (name, value) in rows.iter_mut().flatten() {
         if name == "last_value" {
             *value = Value::Null;

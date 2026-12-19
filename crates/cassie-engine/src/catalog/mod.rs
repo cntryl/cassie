@@ -20,7 +20,7 @@ pub use cassie_catalog::catalog::enum_reconcile;
 pub use cassie_catalog::catalog::enum_types;
 pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
 pub use cassie_catalog::catalog::function_resolution;
-pub mod graph_key_index;
+pub use cassie_catalog::catalog::graph_key_index;
 pub use cassie_catalog::catalog::graph_resolution;
 pub use cassie_catalog::catalog::graph_schema;
 pub use cassie_catalog::catalog::indexes;

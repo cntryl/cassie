@@ -1,10 +1,11 @@
 //! Finite pgvector catalog rows derived from the active database's extension identities.
 
-use crate::catalog::object_identity::{normal_oid, stored_namespace_oid, type_oid_for_database};
+use crate::object_identity::{normal_oid, stored_namespace_oid, type_oid_for_database};
 use crate::catalog::{Catalog, VectorAnnCatalogIdentityIds};
-use crate::types::{DataType, ObjectIdKind};
+use cassie_core::types::{DataType, ObjectIdKind};
 
-use super::{bool_value, int_value, string, VirtualRow};
+use crate::virtual_views::row::{bool_value, int_value, string};
+use crate::virtual_views::VirtualRow;
 
 const FLOAT8_BTREE_OPERATOR_FAMILY_OID: i64 = 1_970;
 // pgvector 0.8.7 declares each distance member `FOR ORDER BY float_ops`; this is
@@ -41,7 +42,7 @@ struct DistanceClassIdentity {
     is_default: bool,
 }
 
-pub(in crate::catalog::virtual_views) fn operator_schema() -> Vec<(String, DataType)> {
+pub fn operator_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         name("oprname"),
@@ -58,7 +59,7 @@ pub(in crate::catalog::virtual_views) fn operator_schema() -> Vec<(String, DataT
     ]
 }
 
-pub(in crate::catalog::virtual_views) fn operator_family_schema() -> Vec<(String, DataType)> {
+pub fn operator_family_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         oid("opfmethod"),
@@ -68,7 +69,7 @@ pub(in crate::catalog::virtual_views) fn operator_family_schema() -> Vec<(String
     ]
 }
 
-pub(in crate::catalog::virtual_views) fn operator_class_schema() -> Vec<(String, DataType)> {
+pub fn operator_class_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         oid("opcmethod"),
@@ -82,7 +83,7 @@ pub(in crate::catalog::virtual_views) fn operator_class_schema() -> Vec<(String,
     ]
 }
 
-pub(in crate::catalog::virtual_views) fn access_method_operator_schema() -> Vec<(String, DataType)>
+pub fn access_method_operator_schema() -> Vec<(String, DataType)>
 {
     vec![
         oid("amopfamily"),
@@ -97,7 +98,7 @@ pub(in crate::catalog::virtual_views) fn access_method_operator_schema() -> Vec<
 }
 
 /// Return built-in access methods and the two methods owned by installed vector.
-pub(in crate::catalog::virtual_views) fn access_method_rows(
+pub fn access_method_rows(
     catalog: &Catalog,
     database: Option<&str>,
 ) -> Vec<VirtualRow> {
@@ -140,7 +141,7 @@ pub(in crate::catalog::virtual_views) fn access_method_rows(
     rows
 }
 
-pub(in crate::catalog::virtual_views) fn operator_rows(
+pub fn operator_rows(
     catalog: &Catalog,
     database: Option<&str>,
 ) -> Vec<VirtualRow> {
@@ -170,7 +171,7 @@ pub(in crate::catalog::virtual_views) fn operator_rows(
         .collect()
 }
 
-pub(in crate::catalog::virtual_views) fn operator_family_rows(
+pub fn operator_family_rows(
     catalog: &Catalog,
     database: Option<&str>,
 ) -> Vec<VirtualRow> {
@@ -180,7 +181,7 @@ pub(in crate::catalog::virtual_views) fn operator_family_rows(
         string("opfname", "float_ops"),
         int_value(
             "opfnamespace",
-            cassie_catalog::builtin_identity::PG_CATALOG_NAMESPACE_OID,
+            crate::builtin_identity::PG_CATALOG_NAMESPACE_OID,
         ),
         int_value("opfowner", 10),
     ]];
@@ -201,7 +202,7 @@ pub(in crate::catalog::virtual_views) fn operator_family_rows(
     rows
 }
 
-pub(in crate::catalog::virtual_views) fn operator_class_rows(
+pub fn operator_class_rows(
     catalog: &Catalog,
     database: Option<&str>,
 ) -> Vec<VirtualRow> {
@@ -229,7 +230,7 @@ pub(in crate::catalog::virtual_views) fn operator_class_rows(
         .collect()
 }
 
-pub(in crate::catalog::virtual_views) fn access_method_operator_rows(
+pub fn access_method_operator_rows(
     catalog: &Catalog,
     database: Option<&str>,
 ) -> Vec<VirtualRow> {

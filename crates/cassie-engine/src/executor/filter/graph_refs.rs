@@ -308,7 +308,7 @@ fn key_index(
         .collect::<Vec<_>>();
     crate::catalog::graph_key_index::scalar_key_index(
         &catalog,
-        Some(session),
+        |index, catalog| session.transaction_index_visible(index, catalog),
         &resolved.table,
         &columns,
     )

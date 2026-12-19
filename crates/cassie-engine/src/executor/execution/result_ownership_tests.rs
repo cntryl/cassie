@@ -343,6 +343,40 @@ fn should_preserve_source_at_the_metadata_replacement_overlap_budget_frontier() 
 }
 
 #[test]
+fn should_keep_real_nan_bits_only_while_reusing_the_original_rows() {
+    // Arrange
+    use crate::types::{extended::ExtendedType, typed::TypedValue, DataType};
+
+    let controls = controls(64 * 1024);
+    let real = DataType::Extended(ExtendedType::Real);
+    let bits = 0x7fc0_1234;
+    let mut builder = QueryResult::try_builder(&controls).expect("admitted builder");
+    builder
+        .try_push_column(&ColumnMeta::from_data_type("source", &real))
+        .expect("column");
+    builder
+        .try_push_row(&[Value::Typed(TypedValue::Real(f32::from_bits(bits)))])
+        .expect("NaN row");
+    let result = builder.finish().expect("admitted result");
+    let renamed = [ColumnMeta::from_data_type("renamed", &real)];
+    let finite = [vec![Value::Typed(TypedValue::Real(1.5))]];
+
+    // Act
+    let rebuilt = result
+        .try_with_columns(&controls, &renamed)
+        .expect("rebuilt columns");
+    let replaced = rebuilt
+        .try_with_rows(&controls, &finite)
+        .expect("replaced rows");
+
+    // Assert
+    assert_eq!(result.real_nan_bits(0, 0), Some(bits));
+    assert_eq!(rebuilt.columns(), renamed);
+    assert_eq!(rebuilt.real_nan_bits(0, 0), Some(bits));
+    assert_eq!(replaced.real_nan_bits(0, 0), None);
+}
+
+#[test]
 fn should_keep_object_identifier_oids_when_only_column_metadata_is_rebuilt() {
     // Arrange
     let controls = controls(1_048_576);

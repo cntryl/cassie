@@ -21,7 +21,7 @@ mod native_scalar;
 mod operations;
 pub(crate) use operations::ChunkVisit;
 pub(crate) mod relational;
-pub(crate) mod relational_diagnostics;
+pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
 pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]

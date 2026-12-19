@@ -202,7 +202,9 @@ fn working_bytes(
     input: Option<&Value>,
 ) -> Result<usize, QueryError> {
     match accumulator {
-        AggregateAccumulator::Statistical(state) => state.working_bytes(input),
+        AggregateAccumulator::Statistical(state) => {
+            state.working_bytes(input).map_err(QueryError::from)
+        }
         _ => Ok(0),
     }
 }

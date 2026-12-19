@@ -15,7 +15,8 @@ use super::regression::RegressionAccumulator;
 use super::retained_change::{value_retained_bytes, RetainedChange};
 use cassie_executor::aggregate::numeric::integer_overflow;
 pub(super) use cassie_executor::aggregate::numeric::{AvgSum, NumericSum};
-use super::statistical::StatisticalAccumulator;
+use super::statistical;
+use cassie_executor::aggregate::statistical::StatisticalAccumulator;
 use super::{AggregateExecutionContext, AggregateSpec, QueryError};
 
 #[derive(Clone)]
@@ -241,7 +242,7 @@ impl AggregateAccumulator {
         if let Some(state) = RegressionAccumulator::new(function) {
             return Self::Regression(state);
         }
-        if let Some(state) = StatisticalAccumulator::new_with_arguments(function, arguments) {
+        if let Some(state) = statistical::accumulator_for(function, arguments) {
             return Self::Statistical(state);
         }
         if let Some(state) = boolean::state_for(&function.name) {

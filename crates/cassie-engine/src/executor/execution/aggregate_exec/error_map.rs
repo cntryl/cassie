@@ -9,6 +9,11 @@ impl From<AggregateError> for QueryError {
         match error {
             AggregateError::General(message) => Self::General(message),
             AggregateError::TypeInput(error) => Self::Cassie(CassieError::TypeInput(error)),
+            AggregateError::ResourceLimit(message) => {
+                Self::Cassie(CassieError::ResourceLimit(message))
+            }
+            AggregateError::FloatInput(error) => Self::Cassie(CassieError::FloatInput(error)),
+            AggregateError::Accounting(error) => Self::Cassie(error.into()),
         }
     }
 }

@@ -145,7 +145,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_preserve_local_embedding_bits_for_long_input_and_partial_digest() {
+    fn should_preserve_local_embedding_bits_through_a_partial_final_digest() {
         // Arrange
         let provider = LocalProvider::with_config(LocalProviderConfig {
             model: "model".into(),

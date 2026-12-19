@@ -377,7 +377,7 @@ mod tests {
     use super::ColumnIdentifierPath;
 
     #[test]
-    fn should_keep_the_same_final_key_for_stored_and_qualified_delimited_fields() {
+    fn should_resolve_qualified_delimited_fields_to_the_stored_key() {
         // Arrange
         for (spelling, key) in [
             ("word", "word"),

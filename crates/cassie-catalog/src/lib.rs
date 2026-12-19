@@ -76,7 +76,7 @@ mod tests {
     use super::LookupScope;
 
     #[test]
-    fn should_preserve_explicit_catalog_position_and_repeated_schemas() {
+    fn should_preserve_search_order_with_repeated_catalog_entries() {
         // Arrange
         let path = ["app", "PG_Catalog", "app", "pg_catalog"].map(str::to_owned);
         let scope = LookupScope {

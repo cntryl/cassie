@@ -205,7 +205,7 @@ fn should_reject_updating_the_same_conflicting_row_twice() {
 }
 
 #[test]
-fn should_preserve_field_access_and_stop_before_defaults_on_encoder_failure() {
+fn should_preserve_callback_order_on_encoder_failure() {
     // Arrange
     let fields = [TestField {
         name: "doc".into(),

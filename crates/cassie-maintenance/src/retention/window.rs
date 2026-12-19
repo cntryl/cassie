@@ -90,7 +90,7 @@ mod tests {
     use super::parse_duration;
 
     #[test]
-    fn should_preserve_duration_units_case_and_overflow_errors() {
+    fn should_parse_retention_durations_with_mixed_case_units() {
         // Arrange
         let inputs = [
             "1 MiNuTe",

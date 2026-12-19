@@ -166,7 +166,7 @@ mod tests {
     use cntryl_lexkey::Encoder;
 
     #[test]
-    fn should_preserve_composite_framing_for_empty_and_binary_key_components() {
+    fn should_preserve_composite_framing_for_binary_component_slices() {
         // Arrange
         let components: [&[u8]; 4] = [b"", b"a\0b", b"\xff", b""];
         for count in 0..=components.len() {

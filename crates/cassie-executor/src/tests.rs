@@ -27,7 +27,7 @@ fn should_visit_non_null_values_in_checked_selection_order() {
 }
 
 #[test]
-fn should_pack_flags_in_lane_order_and_zero_unused_tail_bits() {
+fn should_pack_validity_words_with_zero_padded_tail_bits() {
     // Arrange
     let mut flags = [false; 129];
     for lane in [0, 62, 63, 64, 66, 127, 128] {

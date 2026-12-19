@@ -107,7 +107,8 @@ pub fn resolve_reference(
 ) -> Result<String, AliasResolutionError> {
     let path = ColumnIdentifierPath::parse(name).map_err(AliasResolutionError::InvalidReference)?;
     let field = path.field_lookup_key();
-    if path.is_qualified() && path.namespace_qualifier().is_none() {
+    let qualifier = path.namespace_qualifier();
+    if path.is_qualified() && qualifier.is_none() {
         if single {
             return Err(AliasResolutionError::Planner(format!(
                 "unknown relation qualifier in '{name}'"
@@ -115,7 +116,7 @@ pub fn resolve_reference(
         }
         return Ok(name.to_string());
     }
-    if let Some(qualifier) = path.namespace_qualifier() {
+    if let Some(qualifier) = qualifier {
         if namespaces
             .iter()
             .any(|namespace| namespace.qualifier == qualifier)
@@ -141,48 +142,24 @@ pub fn resolve_reference(
         if namespace.qualifier_only {
             return Ok(format!("{}.{field}", namespace.qualifier));
         }
-        if ambiguous_field(namespace, &field) {
-            return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
-        }
-        let physical = if field == "_id" && namespace.reserved_identity {
-            "_id"
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-                .ok_or_else(|| AliasResolutionError::UndefinedColumn(name.to_string()))?
-        };
+        let physical = resolve_field(namespace, &field, name)?
+            .ok_or_else(|| AliasResolutionError::UndefinedColumn(name.to_string()))?;
         return Ok(if single {
             physical.to_string()
         } else {
             format!("{}.{}", namespace.qualifier, physical)
         });
     }
-    if namespaces.iter().any(|space| {
-        space
-            .fields
-            .iter()
-            .filter(|(visible, _)| *visible == field)
-            .count()
-            > 1
-    }) {
-        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+    let mut resolved = None;
+    for namespace in namespaces {
+        if let Some(physical) = resolve_field(namespace, &field, name)? {
+            if resolved.is_some() {
+                return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+            }
+            resolved = Some((namespace, physical));
+        }
     }
-    let mut matches = namespaces.iter().filter_map(|namespace| {
-        let physical = if field == "_id" && namespace.reserved_identity {
-            Some("_id")
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-        }?;
-        Some((namespace, physical))
-    });
-    let Some((namespace, physical)) = matches.next() else {
+    let Some((namespace, physical)) = resolved else {
         if namespaces.iter().any(|space| {
             space
                 .fields
@@ -193,9 +170,6 @@ pub fn resolve_reference(
         }
         return Ok(name.to_string());
     };
-    if matches.next().is_some() {
-        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
-    }
     Ok(if single {
         physical.to_string()
     } else {
@@ -235,13 +209,23 @@ pub fn resolve_reference_with_outer(
     }
 }
 
-fn ambiguous_field(namespace: &Namespace, field: &str) -> bool {
-    namespace
+fn resolve_field<'a>(
+    namespace: &'a Namespace,
+    field: &str,
+    name: &str,
+) -> Result<Option<&'a str>, AliasResolutionError> {
+    let mut matches = namespace
         .fields
         .iter()
-        .filter(|(visible, _)| visible == field)
-        .count()
-        > 1
+        .filter(|(visible, _)| visible == field);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+    }
+    if field == "_id" && namespace.reserved_identity {
+        return Ok(Some("_id"));
+    }
+    Ok(first.map(|(_, physical)| physical.as_str()))
 }
 
 #[cfg(test)]
@@ -266,6 +250,31 @@ mod tests {
             hidden: Vec::new(),
             qualifier_only: false,
         }
+    }
+
+    #[test]
+    fn should_reject_duplicate_fields_before_applying_reserved_identity() {
+        // Arrange
+        let namespaces = [namespace(
+            "a",
+            "a_row",
+            &[("_id", "left"), ("other", "middle"), ("_id", "right")],
+            true,
+        )];
+        // Act
+        let qualified = resolve_reference("A._id", &namespaces, false);
+        let bare = resolve_reference("_id", &namespaces, true);
+        let unique = resolve_reference("A.other", &namespaces, true);
+        // Assert
+        assert_eq!(
+            qualified,
+            Err(AliasResolutionError::AmbiguousColumn("A._id".into()))
+        );
+        assert_eq!(
+            bare,
+            Err(AliasResolutionError::AmbiguousColumn("_id".into()))
+        );
+        assert_eq!(unique, Ok("middle".into()));
     }
 
     #[test]

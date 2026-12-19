@@ -30,7 +30,7 @@ pub(super) fn should_reject_incorrect_join_rows() {
         .collect::<Vec<_>>();
     // Act
     let valid = matches_join_fixture(&rows);
-    rows[0] = rows[1].clone();
+    rows[0] = vec![Value::String("user-148".into()), Value::Int64(48)];
     let duplicate = matches_join_fixture(&rows);
     rows[0] = vec![Value::String("user-149".into()), Value::Int64(50)];
     let wrong_total = matches_join_fixture(&rows);

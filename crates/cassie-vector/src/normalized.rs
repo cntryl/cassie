@@ -40,7 +40,7 @@ pub fn normalize(values: &[f32]) -> Option<NormalizedVector> {
         let mut normalized_values = Vec::with_capacity(values.len());
         for value in values {
             let normalized = f64::from(*value) / magnitude;
-            normalized_values.push(normalized.to_string().parse::<f32>().ok()?);
+            normalized_values.push(super::f64_to_finite_f32(normalized)?);
         }
         normalized_values
     };
@@ -92,6 +92,72 @@ pub fn cosine_distance_from_normalized_query(
 
 #[cfg(test)]
 mod tests {
+    fn decimal_normalized_bits(values: &[f32]) -> Option<(u64, Vec<u32>)> {
+        if values.is_empty() {
+            return None;
+        }
+        let magnitude = values
+            .iter()
+            .map(|&value| f64::from(value).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if !magnitude.is_finite() {
+            return None;
+        }
+
+        let coordinates = if magnitude == 0.0 {
+            vec![0; values.len()]
+        } else {
+            values
+                .iter()
+                .map(|&value| {
+                    (f64::from(value) / magnitude)
+                        .to_string()
+                        .parse::<f32>()
+                        .map(f32::to_bits)
+                        .ok()
+                })
+                .collect::<Option<Vec<_>>>()?
+        };
+        Some((magnitude.to_bits(), coordinates))
+    }
+
+    #[test]
+    fn should_preserve_decimal_normalization_bits() {
+        // Arrange
+        let smallest_coordinate = f32::from_bits(1);
+        let inputs: &[&[f32]] = &[
+            &[3.0, 4.0, -0.0],
+            &[
+                f32::MAX,
+                -f32::MAX,
+                smallest_coordinate,
+                -smallest_coordinate,
+            ],
+            &[f32::MIN_POSITIVE, smallest_coordinate, -0.0],
+            &[smallest_coordinate, -smallest_coordinate],
+            &[0.0, -0.0],
+            &[],
+            &[f32::NAN],
+            &[1.0, f32::NEG_INFINITY],
+        ];
+
+        // Act
+        let results = inputs.iter().map(|values| super::normalize(values));
+
+        // Assert
+        for (&values, result) in inputs.iter().zip(results) {
+            let bits = result.map(|vector| {
+                assert!(vector.values.capacity() <= values.len());
+                (
+                    vector.magnitude.to_bits(),
+                    vector.values.into_iter().map(f32::to_bits).collect(),
+                )
+            });
+            assert_eq!(bits, decimal_normalized_bits(values), "{values:?}");
+        }
+    }
+
     #[test]
     fn should_bound_normalized_vector_storage_by_reserved_dimensions() {
         // Arrange

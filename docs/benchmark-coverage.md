@@ -472,3 +472,28 @@ cardinality, memory and read bounds. Persisted HNSW and IVFFlat additionally
 check the 0.90 recall floor against exact retrieval and record the index
 parameters. The [realistic recall issue](https://github.com/cntryl/cassie/issues/1365)
 owns deployment qualification across wider vectors and selective filters.
+
+### Vector optimization targets
+
+The default survey measured 24.58 µs for a 384-coordinate normalization,
+96.23 µs for 1,536 coordinates, and 20.71 µs per vector for the composed
+384-coordinate round trip. The 512-record controlled HNSW fixture took
+22.13 µs per query. Stack samples of the round trip and loaded HNSW both
+observed decimal formatting and parsing on the conversion path. The
+candidate uses the existing binary narrowing routine for finite
+in-range values at normal `f32` magnitude and for signed zero. Nonzero
+subnormal-range inputs and exact halfway values retain decimal narrowing.
+Bit identity matters for persisted source tokens, reconstructed coordinates
+and ranking ties.
+
+| Workload | Target against benchmark checkpoint B |
+| --- | --- |
+| Normalization at 384 and 1,536 dimensions | At least 70% lower median latency |
+| Compose normalization and reconstruction at 384 dimensions | At least 70% lower median per vector |
+| Controlled HNSW over 512 records | Aim for 15% lower median latency per query |
+| Embedded exact and ANN | Preserve result shape, access path, recall, fallback, and tracked memory. Aim for 5% lower HNSW query latency. Investigate paired median or p95 slowdowns above 5% |
+
+Require at least five faster pairs of six and an improvement above 5%
+and twice the median absolute deviation for a claimed gain. The
+standalone ranking decision is based on its separate six-pair baseline
+comparison with the original implementation.

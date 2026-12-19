@@ -1,7 +1,7 @@
-use super::{format_text_array, parse_text_array};
-use crate::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
-use crate::types::typed::TypedValue;
-use crate::types::{DataType, EnumMember, EnumRef, EnumType, EnumValue, SqlArray, Value};
+use super::{format_text_array, no_bytea, parse_text_array};
+use cassie_core::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
+use cassie_core::types::typed::TypedValue;
+use cassie_core::types::{DataType, EnumMember, EnumRef, EnumType, EnumValue, SqlArray, Value};
 
 fn mood() -> EnumRef {
     EnumRef::new(EnumType {
@@ -29,7 +29,7 @@ fn should_parse_text_array_labels_to_the_stored_scalar_form() {
     let element_type = DataType::Enum(mood());
 
     // Act
-    let values = parse_text_array("{sad,happy}", &element_type).expect("parse enum array");
+    let values = parse_text_array("{sad,happy}", &element_type, no_bytea).expect("parse enum array");
 
     // Assert
     assert_eq!(
@@ -44,7 +44,7 @@ fn should_reject_an_unknown_label_in_an_enum_array_literal() {
     let element_type = DataType::Enum(mood());
 
     // Act
-    let result = parse_text_array("{sad,furious}", &element_type);
+    let result = parse_text_array("{sad,furious}", &element_type, no_bytea);
 
     // Assert
     assert!(result.is_err());

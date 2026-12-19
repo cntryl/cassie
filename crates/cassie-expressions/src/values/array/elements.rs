@@ -1,10 +1,13 @@
 use serde_json::Value as JsonValue;
 
-use crate::types::DataType;
+use cassie_core::types::DataType;
+
+use super::ByteaCanonicalizer;
 
 pub(super) fn parse_json_numeric_array(
     input: &str,
     data_type: &DataType,
+    canonical_bytea: ByteaCanonicalizer,
 ) -> Result<JsonValue, String> {
     // Borrow original tokens after complete JSON grammar validation, so the
     // document decoder cannot round FLOAT or reclassify lexical integer -0.
@@ -18,7 +21,7 @@ pub(super) fn parse_json_numeric_array(
             }
             let value = match data_type {
                 DataType::Float => serde_json::Number::from_f64(
-                    crate::types::float_input::parse(token.get())
+                    cassie_core::types::float_input::parse(token.get())
                         .map_err(|error| error.to_string())?,
                 )
                 .map(JsonValue::Number)
@@ -30,7 +33,7 @@ pub(super) fn parse_json_numeric_array(
                     .map_err(|_| "integer array element expects an exact i64 token".to_string())?,
                 _ => return Err("numeric array element family required".to_string()),
             };
-            normalize_element(value, data_type)
+            normalize_element(value, data_type, canonical_bytea)
         })
         .collect::<Result<Vec<_>, _>>()
         .map(JsonValue::Array)
@@ -58,6 +61,7 @@ pub(super) fn parse_json_document(input: &str) -> Result<JsonValue, String> {
 pub(super) fn normalize_element(
     value: JsonValue,
     data_type: &DataType,
+    canonical_bytea: ByteaCanonicalizer,
 ) -> Result<JsonValue, String> {
     if value.is_null() {
         return Ok(value);
@@ -66,7 +70,7 @@ pub(super) fn normalize_element(
         DataType::SmallInt => normalize_integer(&value, i64::from(i16::MIN), i64::from(i16::MAX)),
         DataType::Int => normalize_integer(&value, i64::from(i32::MIN), i64::from(i32::MAX)),
         DataType::BigInt => normalize_integer(&value, i64::MIN, i64::MAX),
-        DataType::ObjectId(_) => normalize_integer(&value, 0, crate::types::object_id::MAX_OID),
+        DataType::ObjectId(_) => normalize_integer(&value, 0, cassie_core::types::object_id::MAX_OID),
         DataType::Extended(kind) => kind
             .from_json(&value)
             .map(|typed| typed.to_json())
@@ -75,7 +79,7 @@ pub(super) fn normalize_element(
             .as_bool()
             .map(JsonValue::Bool)
             .ok_or_else(|| "boolean array element expects bool".to_string()),
-        DataType::Float if crate::types::array_value::non_finite_float(&value).is_some() => {
+        DataType::Float if cassie_core::types::array_value::non_finite_float(&value).is_some() => {
             Ok(value)
         }
         DataType::Float => value
@@ -95,7 +99,7 @@ pub(super) fn normalize_element(
             let JsonValue::String(text) = value else {
                 return Err("string-backed array element expects string".to_string());
             };
-            normalize_string(text, data_type).map(JsonValue::String)
+            normalize_string(text, data_type, canonical_bytea).map(JsonValue::String)
         }
         // These are document/storage families, not the selected scalar-array
         // wire family matrix. Keep their existing element policy.
@@ -116,22 +120,26 @@ pub(super) fn normalize_element(
     }
 }
 
-fn normalize_string(text: String, data_type: &DataType) -> Result<String, String> {
+fn normalize_string(
+    text: String,
+    data_type: &DataType,
+    canonical_bytea: ByteaCanonicalizer,
+) -> Result<String, String> {
     match data_type {
-        DataType::Name => Ok(crate::types::name::parse_text(&text)),
+        DataType::Name => Ok(cassie_core::types::name::parse_text(&text)),
         DataType::Char { length: Some(_) } | DataType::Varchar { length: Some(_) } => {
             character_input(&text, data_type)
                 .expect("character input")
                 .map_err(|error| error.to_string())
         }
-        DataType::Uuid => crate::types::uuid_text::parse(&text)
+        DataType::Uuid => cassie_core::types::uuid_text::parse(&text)
             .map(|uuid| uuid.to_string())
             .ok_or_else(|| "invalid UUID array element".to_string()),
         DataType::Bytea => {
-            crate::midge::row_blob::canonical_bytea_text(&text).map_err(|error| error.to_string())
+            canonical_bytea(&text)
         }
         DataType::Date | DataType::Time | DataType::Timestamp => {
-            use crate::types::extended::ExtendedType;
+            use cassie_core::types::extended::ExtendedType;
             let kind = match data_type {
                 DataType::Date => ExtendedType::Date,
                 DataType::Time => ExtendedType::Time { precision: None },
@@ -141,7 +149,7 @@ fn normalize_string(text: String, data_type: &DataType) -> Result<String, String
                 .parse_text(text.trim())
                 .map_err(|error| error.to_string())?;
             Ok(
-                crate::types::extended::temporal_legacy_text(&value)
+                cassie_core::types::extended::temporal_legacy_text(&value)
                     .unwrap_or_else(|| value.text()),
             )
         }
@@ -152,19 +160,19 @@ fn normalize_string(text: String, data_type: &DataType) -> Result<String, String
 pub(super) fn character_input(
     text: &str,
     data_type: &DataType,
-) -> Option<Result<String, crate::types::extended::TypeInputError>> {
+) -> Option<Result<String, cassie_core::types::extended::TypeInputError>> {
     let (width, padded) = match data_type {
         DataType::Char { length } => (*length, true),
         DataType::Varchar { length } => (*length, false),
         _ => return None,
     };
     Some(
-        crate::types::char_text::conversion_plan(text, width, padded, false).map(|plan| {
+        cassie_core::types::char_text::conversion_plan(text, width, padded, false).map(|plan| {
             let text = &text[..plan.prefix_bytes];
             // This parser also feeds the existing canonical stored CHAR carrier.
             // Query casts materialize padding only after their own admission.
             if padded && width.is_some() {
-                crate::types::char_text::canonical_char_text(text).to_owned()
+                cassie_core::types::char_text::canonical_char_text(text).to_owned()
             } else {
                 text.to_owned()
             }
@@ -184,10 +192,10 @@ fn normalize_integer(value: &JsonValue, minimum: i64, maximum: i64) -> Result<Js
 /// `{"$cassie_enum_v1": member_id}`. Label text goes through `enum_in`; a
 /// stored document must name a member of `descriptor`.
 pub(crate) fn enum_element(
-    descriptor: &crate::types::EnumType,
+    descriptor: &cassie_core::types::EnumType,
     value: &JsonValue,
 ) -> Result<JsonValue, String> {
-    use crate::types::{EnumRef, EnumValue};
+    use cassie_core::types::{EnumRef, EnumValue};
 
     if let Some(member_id) = EnumValue::storage_member_id(value) {
         return descriptor

@@ -1,5 +1,6 @@
 //! Shared parsing and rendering for built-in object identity names.
 
+pub mod enum_types;
 mod names;
 mod routines;
 

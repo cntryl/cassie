@@ -3,8 +3,8 @@
 
 /// The `pg_type.oid` of an enum column type (its array type for an enum array
 /// column), or `None` for any other type.
-pub(crate) fn enum_column_type_oid(data_type: &crate::types::DataType) -> Option<i64> {
-    use crate::types::DataType;
+pub fn enum_column_type_oid(data_type: &cassie_core::types::DataType) -> Option<i64> {
+    use cassie_core::types::DataType;
     match data_type {
         DataType::Enum(descriptor) => Some(i64::from(descriptor.oid)),
         DataType::Array(inner) => match inner.as_ref() {
@@ -15,6 +15,3 @@ pub(crate) fn enum_column_type_oid(data_type: &crate::types::DataType) -> Option
     }
 }
 
-#[cfg(test)]
-#[path = "enum_types_tests.rs"]
-mod tests;

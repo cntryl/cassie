@@ -20,8 +20,10 @@ use cassie_catalog::object_identity::{
 use cassie_catalog::LookupScope;
 use cassie_core::catalog::identifier::{leading_qualified_name, qualified_name, Identifier};
 
-#[path = "object_identity/enum_types.rs"]
-mod enum_types;
+pub(crate) use cassie_catalog::object_identity::enum_types;
+#[cfg(test)]
+#[path = "object_identity/enum_types_tests.rs"]
+mod enum_types_tests;
 #[path = "object_identity/identify.rs"]
 mod identify;
 #[path = "object_identity/user_routines.rs"]

@@ -5,8 +5,6 @@ use crate::catalog::{IndexKind, RollupMeta, RollupState};
 use crate::runtime::RollupGroupSnapshot;
 use crate::sql::ast::Expr;
 use crate::types::{temporal::parse_timestamp_utc, DataType};
-#[cfg(test)]
-use cassie_maintenance::rollups::incremental::MAX_AFFECTED_GROUPS;
 use cassie_maintenance::rollups::incremental::{
     self as maintenance, AggregateAccumulator, AggregateField, AggregateInput, AggregateKind,
     AggregateSpec, FallbackReason, GroupChange, GroupKey, RefreshCheck, StoredAggregate,
@@ -86,15 +84,14 @@ fn try_refresh_rollup_inner(
         return Ok(Attempt::Fallback(reason.as_str()));
     }
     let Some(index) = matching_index(cassie, meta) else {
-        let reason = maintenance::fallback_reason(RefreshCheck::MatchingIndex { available: false })
-            .expect("unavailable matching index has a fallback reason");
-        return Ok(Attempt::Fallback(reason.as_str()));
+        return Ok(Attempt::Fallback(
+            FallbackReason::MatchingIndexUnavailable.as_str(),
+        ));
     };
     let Some(aggregates) = supported_aggregates(cassie, meta) else {
-        let reason =
-            maintenance::fallback_reason(RefreshCheck::SupportedAggregates { supported: false })
-                .expect("unsupported aggregate has a fallback reason");
-        return Ok(Attempt::Fallback(reason.as_str()));
+        return Ok(Attempt::Fallback(
+            FallbackReason::UnsupportedRollupDefinition.as_str(),
+        ));
     };
     let Some(groups) = affected_groups(report, meta) else {
         return Ok(Attempt::Fallback(
@@ -179,14 +176,10 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
 
 fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<AggregateSpec>> {
     let schema = cassie.midge.collection_schema(&meta.source_collection)?;
-    let stored = meta
-        .aggregates
-        .iter()
-        .map(|aggregate| StoredAggregate {
-            expression: &aggregate.expression,
-            alias: &aggregate.alias,
-        })
-        .collect::<Vec<_>>();
+    let stored = meta.aggregates.iter().map(|aggregate| StoredAggregate {
+        expression: &aggregate.expression,
+        alias: &aggregate.alias,
+    });
     let fields = schema.fields.iter().map(|field| AggregateField {
         name: &field.name,
         is_supported_integer: matches!(
@@ -194,38 +187,22 @@ fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<Aggreg
             DataType::SmallInt | DataType::Int | DataType::BigInt
         ),
     });
-    maintenance::supported_aggregates(&stored, fields)
+    maintenance::supported_aggregates(stored, fields)
 }
 
 fn affected_groups(
     report: &RollupSourceChangeReport,
     meta: &RollupMeta,
 ) -> Option<maintenance::AffectedGroups> {
-    collect_affected_groups(report, meta).ok()
-}
-
-fn collect_affected_groups(
-    report: &RollupSourceChangeReport,
-    meta: &RollupMeta,
-) -> Result<maintenance::AffectedGroups, maintenance::AffectedGroupError> {
     let group_key = &meta.group_keys[0];
-    maintenance::affected_groups(report.rows.iter().map(|row| {
-        let before = match row.before.as_ref() {
-            Some(payload) => match group_for_payload(payload, &meta.timestamp_field, group_key) {
-                Some(group) => Some(group),
-                None => return GroupChange::Invalid,
-            },
-            None => None,
-        };
-        let after = match row.after.as_ref() {
-            Some(payload) => match group_for_payload(payload, &meta.timestamp_field, group_key) {
-                Some(group) => Some(group),
-                None => return GroupChange::Invalid,
-            },
-            None => None,
-        };
-        GroupChange::Changed { before, after }
-    }))
+    let changes = report.rows.iter().map(|row| GroupChange {
+        before: row.before.as_ref(),
+        after: row.after.as_ref(),
+    });
+    maintenance::affected_groups(changes, |payload| {
+        group_for_payload(payload, &meta.timestamp_field, group_key)
+    })
+    .ok()
 }
 
 fn group_for_payload(
@@ -478,7 +455,7 @@ fn scan_selected_group(
 ) -> Result<SelectedGroupScan, QueryError> {
     let upper = group
         .bucket_seconds
-        .checked_add(DAILY_BUCKET_SECONDS)
+        .checked_add(maintenance::DAILY_BUCKET_SECONDS)
         .ok_or_else(|| QueryError::General("rollup bucket upper bound overflow".to_string()))?;
     let (hits, scan_memory) = match cassie
         .midge
@@ -557,26 +534,26 @@ fn aggregate_group_payload(
                 field
             }
         };
-        for document in documents {
-            let input = match document.payload.get(field) {
+        let inputs = documents
+            .iter()
+            .map(|document| match document.payload.get(field) {
                 None | Some(serde_json::Value::Null) => AggregateInput::Null,
                 Some(raw) => raw
                     .as_i64()
                     .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
-            };
-            values.observe(index, input).map_err(|error| match error {
-                maintenance::AggregateError::NonIntegerSource => QueryError::General(format!(
-                    "incremental rollup source field '{field}' is not an integer"
-                )),
-                maintenance::AggregateError::SumOverflow => {
-                    QueryError::General("rollup SUM overflow".to_string())
-                }
-                maintenance::AggregateError::InvalidAggregateIndex
-                | maintenance::AggregateError::CountValueObserved => QueryError::General(
-                    "incremental rollup aggregate input does not match its definition".to_owned(),
-                ),
-            })?;
-        }
+            });
+        values.observe(index, inputs).map_err(|error| match error {
+            maintenance::AggregateError::NonIntegerSource => QueryError::General(format!(
+                "incremental rollup source field '{field}' is not an integer"
+            )),
+            maintenance::AggregateError::SumOverflow => {
+                QueryError::General("rollup SUM overflow".to_string())
+            }
+            maintenance::AggregateError::InvalidAggregateIndex
+            | maintenance::AggregateError::CountValueObserved => QueryError::General(
+                "incremental rollup aggregate input does not match its definition".to_owned(),
+            ),
+        })?;
     }
     for aggregate in values.finish() {
         payload.insert(

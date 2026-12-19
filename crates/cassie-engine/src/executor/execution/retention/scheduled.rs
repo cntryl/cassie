@@ -3,7 +3,7 @@ use super::ownership::RetentionOwner;
 use crate::catalog::{RetentionPolicyMeta, RetentionPolicyState, RetentionScheduleState};
 use cassie_maintenance::retention::{
     self as maintenance, CutoffCompletionInput, DueWindowPreparation, FailureProgressInput,
-    LegacyDurationCandidate, PendingWindowProgress, ScheduleState,
+    PendingWindowProgress, ScheduleState,
 };
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
@@ -32,20 +32,16 @@ fn prepare_due_window(
         metadata.pending_cutoff_us,
         metadata.next_due_at_us,
     ) {
-        DueWindowPreparation::NoSchedule => {
-            return Err(QueryError::General(format!(
-                "retention policy '{}' has no schedule",
-                metadata.name
-            )));
-        }
-        DueWindowPreparation::NotDue => return Ok(false),
-        DueWindowPreparation::ContinuePending => return Ok(true),
-        DueWindowPreparation::MissingNextDue => {
-            return Err(QueryError::General(format!(
-                "retention policy '{}' is missing its next due time",
-                metadata.name
-            )));
-        }
+        DueWindowPreparation::NoSchedule => Err(QueryError::General(format!(
+            "retention policy '{}' has no schedule",
+            metadata.name
+        ))),
+        DueWindowPreparation::NotDue => Ok(false),
+        DueWindowPreparation::ContinuePending => Ok(true),
+        DueWindowPreparation::MissingNextDue => Err(QueryError::General(format!(
+            "retention policy '{}' is missing its next due time",
+            metadata.name
+        ))),
         DueWindowPreparation::CheckDueAt(next_due_at_us) => {
             let _next_due = super::timestamp_from_micros(next_due_at_us)?;
             if !maintenance::is_due_at(tick.unix_timestamp_nanos(), next_due_at_us) {
@@ -74,14 +70,12 @@ pub(super) fn preserve_pending_duration_before_alter(
         return;
     };
     // Legacy windows first try the duration already configured for the cutoff.
-    let candidates = [metadata.retention_duration.as_str(), new_duration].map(|duration| {
-        LegacyDurationCandidate {
-            duration,
-            usable: super::retention_delete_before(enforce_at, duration).is_ok(),
-        }
-    });
-    metadata.pending_retention_duration =
-        maintenance::preferred_legacy_pending_duration(true, false, &candidates).map(str::to_owned);
+    metadata.pending_retention_duration = maintenance::preferred_legacy_pending_duration(
+        &metadata.retention_duration,
+        new_duration,
+        |duration| super::retention_delete_before(enforce_at, duration).is_ok(),
+    )
+    .map(str::to_owned);
 }
 
 pub(super) fn replay_pending(
@@ -187,7 +181,7 @@ fn stage_and_publish_batch(
         .checked_add(staged.skipped)
         .ok_or_else(|| QueryError::General("scheduled retention counter overflow".to_owned()))?;
     metadata.pending_last_row_id = if has_more { staged.last_row_id } else { None };
-    metadata.state = crate::catalog::RetentionPolicyState::Ready;
+    metadata.state = RetentionPolicyState::Ready;
     metadata.last_error = None;
     if !has_more {
         complete_cutoff(&mut metadata, window.cutoff_us, window.enforce_at)?;
@@ -387,7 +381,7 @@ fn persist_failure(
     };
     let progress = maintenance::failure_progress(FailureProgressInput {
         current_cutoff_us: current.pending_cutoff_us,
-        current_duration: current.pending_retention_duration.as_deref(),
+        current_duration: current.pending_retention_duration.take(),
         current_last_successful_cutoff_us: current.last_successful_cutoff_us,
         current_next_due_at_us: current.next_due_at_us,
         current_schedule: maintenance_schedule_state(current.schedule_state),

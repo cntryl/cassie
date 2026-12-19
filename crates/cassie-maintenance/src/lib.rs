@@ -1,5 +1,7 @@
-//! Durable SQL definitions for incremental rollup maintenance.
+//! Rollup definitions, incremental refresh and scheduled retention policy.
+pub mod retention;
 pub mod rollup_expression;
+pub mod rollups;
 
 #[cfg(test)]
 mod tests {

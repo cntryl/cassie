@@ -26,7 +26,7 @@ owning workspace packages.
 | [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed row and column scan eligibility, proven-row layouts, direct value conversion, TABLESAMPLE selection, validity bitmaps and selected integer lane iteration |
 | [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity rules, typed payloads, EXCLUDED arguments and conflict decisions |
 | [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Constraint naming and lifecycle, foreign-key dependency and rewrite rules, and stored SQL rewrites |
-| [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Canonical SQL for durable rollup aggregates and predicates |
+| [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Rollup SQL, stored output mapping, incremental refresh decisions, bounded group accounting, integer aggregation and retention scheduling |
 | [`cassie-engine`](../crates/cassie-engine/src/lib.rs) | Sessions, authorization, statement routing, transaction boundaries and publication, plus the remaining database-dependent implementations described below |
 | [`cassie-server`](../crates/cassie-server/src/lib.rs) | PostgreSQL wire transport, administrative REST and the cassie binary |
 | [`cassie-e2e`](../crates/cassie-e2e/Cargo.toml) | Integration suites and subsystem benchmarks |
@@ -48,6 +48,10 @@ The executor matches exact stored field names and maps them into schema order
 and returns unsupported carriers for general conversion. The engine opens
 native readers, admits memory and checks cancellation. It evaluates sample
 expressions and supplies the hash used for row and block selection.
+
+Maintenance selects the rollup refresh path and retention window from
+explicit inputs. The engine reads catalog and storage state, reserves memory,
+acquires write gates, performs native scans and publishes the resulting changes.
 
 The DDL and mutation crates use core values and SQL declarations directly.
 Neither depends on storage. The engine reads the live catalog, authorizes

@@ -86,29 +86,17 @@ impl PendingWindowProgress {
     }
 }
 
-/// A candidate legacy pending duration and whether it is valid for its cutoff.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegacyDurationCandidate<'a> {
-    /// Duration text to capture if this candidate is usable.
-    pub duration: &'a str,
-    /// Whether subtracting this duration from the existing cutoff succeeds.
-    pub usable: bool,
-}
-
-/// Selects the first usable duration for a legacy pending scheduled window.
+/// Prefer the configured duration for legacy windows. Consult the replacement
+/// only when the existing duration cannot be applied to the saved cutoff.
 #[must_use]
 pub fn preferred_legacy_pending_duration<'a>(
-    has_pending_cutoff: bool,
-    has_captured_duration: bool,
-    candidates: &[LegacyDurationCandidate<'a>],
+    configured: &'a str,
+    replacement: &'a str,
+    mut usable: impl FnMut(&str) -> bool,
 ) -> Option<&'a str> {
-    if !has_pending_cutoff || has_captured_duration {
-        return None;
-    }
-    candidates
-        .iter()
-        .find(|candidate| candidate.usable)
-        .map(|candidate| candidate.duration)
+    [configured, replacement]
+        .into_iter()
+        .find(|duration| usable(duration))
 }
 
 /// The effective duration for processing a pending window.
@@ -206,12 +194,12 @@ pub fn complete_cutoff(
 }
 
 /// Inputs used when retaining failed-window progress after a concurrent reload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailureProgressInput<'a> {
     /// Pending cutoff found on the reloaded current policy.
     pub current_cutoff_us: Option<i64>,
     /// Captured duration found on the reloaded current policy.
-    pub current_duration: Option<&'a str>,
+    pub current_duration: Option<String>,
     /// Last successful cutoff found on the reloaded current policy.
     pub current_last_successful_cutoff_us: Option<i64>,
     /// Next due time found on the reloaded current policy.
@@ -253,7 +241,7 @@ pub fn failure_progress(input: FailureProgressInput<'_>) -> FailureProgress {
     {
         cutoff_us = input.attempted_cutoff_us;
     }
-    let mut duration = input.current_duration.map(str::to_owned);
+    let mut duration = input.current_duration;
     if cutoff_us.is_some() && cutoff_us == input.attempted_cutoff_us && duration.is_none() {
         duration = input.attempted_duration.map(str::to_owned);
     }
@@ -277,13 +265,23 @@ pub struct CollectionOwner<'a> {
 }
 
 impl CollectionOwner<'_> {
-    /// Reports whether the two captured owner identities still match exactly.
+    /// A reloaded policy must still have its original name and storage owner.
     #[must_use]
-    pub fn matches(self, current: CollectionOwner<'_>) -> bool {
-        self.policy_name == current.policy_name
-            && self.policy_collection == current.policy_collection
-            && self.catalog_collection == current.catalog_collection
-            && self.relation_id == current.relation_id
+    pub fn matches_policy(&self, policy_name: &str, policy_collection: &str) -> bool {
+        self.policy_name == policy_name && self.policy_collection == policy_collection
+    }
+
+    /// Compare the catalog spelling before reading the storage relation identity.
+    ///
+    /// # Errors
+    /// Propagates a failed relation identity lookup when the catalog owner matches.
+    pub fn matches_collection<E>(
+        &self,
+        catalog_collection: &str,
+        relation_id: impl FnOnce() -> Result<Option<u64>, E>,
+    ) -> Result<bool, E> {
+        Ok(self.catalog_collection == catalog_collection
+            && relation_id()? == Some(self.relation_id))
     }
 }
 
@@ -292,12 +290,12 @@ mod tests {
     use super::{
         complete_cutoff, due_window_preparation, effective_pending_duration, failure_progress,
         is_due_at, preferred_legacy_pending_duration, CollectionOwner, CutoffCompletionError,
-        CutoffCompletionInput, DueWindowPreparation, FailureProgressInput, LegacyDurationCandidate,
-        PendingWindowProgress, ScheduleState,
+        CutoffCompletionInput, DueWindowPreparation, FailureProgressInput, PendingWindowProgress,
+        ScheduleState,
     };
 
     #[test]
-    fn should_start_a_due_window_and_reset_its_progress() {
+    fn should_reset_progress_when_starting_a_due_window() {
         // Arrange
         let next_due_at_us = 10_000_000;
 
@@ -312,6 +310,7 @@ mod tests {
             DueWindowPreparation::CheckDueAt(next_due_at_us)
         );
         assert!(is_due);
+        assert!(!is_due_at(9_999_999_999, next_due_at_us));
         assert_eq!(progress.cutoff_us, Some(20_000_000));
         assert_eq!(progress.retention_duration, None);
         assert_eq!(progress.last_row_id, None);
@@ -352,26 +351,21 @@ mod tests {
     #[test]
     fn should_prefer_the_existing_duration_for_a_legacy_pending_window() {
         // Arrange
-        let candidates = [
-            LegacyDurationCandidate {
-                duration: "30 days",
-                usable: true,
-            },
-            LegacyDurationCandidate {
-                duration: "7 days",
-                usable: true,
-            },
-        ];
+        let mut checked = Vec::new();
 
         // Act
-        let selected = preferred_legacy_pending_duration(true, false, &candidates);
+        let selected = preferred_legacy_pending_duration("30 days", "7 days", |duration| {
+            checked.push(duration.to_owned());
+            true
+        });
 
         // Assert
         assert_eq!(selected, Some("30 days"));
+        assert_eq!(checked, ["30 days"]);
     }
 
     #[test]
-    fn should_complete_a_cutoff_and_schedule_the_next_daily_tick() {
+    fn should_schedule_the_next_daily_tick_on_cutoff_completion() {
         // Arrange
         let input = CutoffCompletionInput {
             cutoff_us: 12,
@@ -385,8 +379,8 @@ mod tests {
         let completed = complete_cutoff(input).expect("next daily tick");
 
         // Assert
-        assert_eq!(completed.last_successful_cutoff_us, 12);
-        assert_eq!(completed.last_enforced_ms, 5);
+        assert_eq!(completed.last_successful_cutoff_us, Some(12));
+        assert_eq!(completed.last_enforced_ms, Some(5));
         assert_eq!((completed.last_deleted, completed.last_skipped), (4, 3));
         assert_eq!(completed.next_due_at_us, Some(86_400_000_020));
         assert_eq!(
@@ -431,15 +425,18 @@ mod tests {
         };
 
         // Act
-        let matches = expected.matches(CollectionOwner {
-            policy_name: "events_retention",
-            policy_collection: "postgres.public.events",
-            catalog_collection: "postgres.public.events",
-            relation_id: 13,
-        });
+        let replaced =
+            expected.matches_collection("postgres.public.events", || Ok::<_, ()>(Some(13)));
+        let renamed = expected
+            .matches_collection("postgres.public.other", || -> Result<Option<u64>, ()> {
+                panic!("storage lookup after a catalog mismatch")
+            });
+        let moved = expected.matches_policy("events_retention", "postgres.public.other");
 
         // Assert
-        assert!(!matches);
+        assert_eq!(replaced, Ok(false));
+        assert_eq!(renamed, Ok(false));
+        assert!(!moved);
     }
 
     #[test]

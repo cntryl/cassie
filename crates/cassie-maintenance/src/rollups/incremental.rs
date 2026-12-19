@@ -8,7 +8,8 @@ use cassie_sql::ast::{AggregateQuantifier, Expr};
 /// Maximum distinct source groups accepted by one incremental refresh.
 pub const MAX_AFFECTED_GROUPS: usize = 256;
 const MAX_AFFECTED_GROUP_BYTES: usize = 64 * 1024;
-const DAILY_BUCKET_SECONDS: i64 = 86_400;
+/// Width of the UTC buckets used for incremental time-series index reads.
+pub const DAILY_BUCKET_SECONDS: i64 = 86_400;
 
 /// Input to one ordered gate in incremental refresh selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,16 +38,6 @@ pub enum RefreshCheck {
         cursor_generation: u64,
         /// Current source collection generation.
         current_generation: u64,
-    },
-    /// Availability of the matching native time-series index.
-    MatchingIndex {
-        /// Whether a matching index was found.
-        available: bool,
-    },
-    /// Whether the definition contains supported aggregate forms.
-    SupportedAggregates {
-        /// Whether all aggregates are supported.
-        supported: bool,
     },
     /// Whether at least one affected group was selected.
     AffectedGroups {
@@ -105,8 +96,9 @@ pub fn fallback_reason(check: RefreshCheck) -> Option<FallbackReason> {
             exceeded_limit: true,
             ..
         } => Some(FallbackReason::ChangeReportLimit),
-        RefreshCheck::ChangeReport { .. } => None,
-        RefreshCheck::RollupMetadata {
+        RefreshCheck::ChangeReport { .. }
+        | RefreshCheck::AffectedGroups { has_groups: true }
+        | RefreshCheck::RollupMetadata {
             version_current: true,
             output_key_current: true,
             ready: true,
@@ -116,17 +108,8 @@ pub fn fallback_reason(check: RefreshCheck) -> Option<FallbackReason> {
         RefreshCheck::SourceGeneration {
             cursor_generation,
             current_generation,
-        } if cursor_generation.checked_add(1) == Some(current_generation) => None,
-        RefreshCheck::SourceGeneration { .. } => Some(FallbackReason::GenerationGap),
-        RefreshCheck::MatchingIndex { available: true }
-        | RefreshCheck::SupportedAggregates { supported: true }
-        | RefreshCheck::AffectedGroups { has_groups: true } => None,
-        RefreshCheck::MatchingIndex { available: false } => {
-            Some(FallbackReason::MatchingIndexUnavailable)
-        }
-        RefreshCheck::SupportedAggregates { supported: false } => {
-            Some(FallbackReason::UnsupportedRollupDefinition)
-        }
+        } => (cursor_generation.checked_add(1) != Some(current_generation))
+            .then_some(FallbackReason::GenerationGap),
         RefreshCheck::AffectedGroups { has_groups: false } => {
             Some(FallbackReason::NoAffectedGroups)
         }
@@ -142,18 +125,14 @@ pub struct GroupKey {
     pub partition: String,
 }
 
-/// A before/after pair extracted from one source row change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupChange {
-    /// A before or after payload could not be mapped to its timestamp/partition.
-    Invalid,
-    /// The row's optional before and after groups.
-    Changed {
-        /// Group occupied by the row before the change.
-        before: Option<GroupKey>,
-        /// Group occupied by the row after the change.
-        after: Option<GroupKey>,
-    },
+/// Before and after images of one changed row. The caller can borrow both
+/// payloads without decoding or allocating either group key in advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupChange<T> {
+    /// Source image before the change.
+    pub before: Option<T>,
+    /// Source image after the change.
+    pub after: Option<T>,
 }
 
 /// The distinct groups to recompute and their source row-count deltas.
@@ -291,12 +270,16 @@ impl<'a> AggregateAccumulator<'a> {
         }
     }
 
-    /// Adds one source value to a non-count aggregate.
+    /// Accumulates one column in source order with one alias lookup.
     ///
     /// # Errors
     /// Returns an error when `index` is invalid, when COUNT receives an input,
     /// when a non-integer value is supplied, or when SUM overflows.
-    pub fn observe(&mut self, index: usize, input: AggregateInput) -> Result<(), AggregateError> {
+    pub fn observe(
+        &mut self,
+        index: usize,
+        inputs: impl IntoIterator<Item = AggregateInput>,
+    ) -> Result<(), AggregateError> {
         let aggregate = self
             .aggregates
             .get(index)
@@ -304,46 +287,45 @@ impl<'a> AggregateAccumulator<'a> {
         if matches!(&aggregate.kind, AggregateKind::Count) {
             return Err(AggregateError::CountValueObserved);
         }
-        let number = match input {
-            AggregateInput::Null => return Ok(()),
-            AggregateInput::Integer(number) => number,
-            AggregateInput::NonInteger => return Err(AggregateError::NonIntegerSource),
-        };
         let value = self
             .values
             .get_mut(&aggregate.alias)
             .ok_or(AggregateError::InvalidAggregateIndex)?;
-        match &aggregate.kind {
-            AggregateKind::Count => Err(AggregateError::CountValueObserved),
-            AggregateKind::Sum(_) => {
-                value.sum = Some(
-                    value
-                        .sum
-                        .unwrap_or_default()
-                        .checked_add(number)
-                        .ok_or(AggregateError::SumOverflow)?,
-                );
-                Ok(())
-            }
-            AggregateKind::Min(_) => {
-                value.min = Some(value.min.map_or(number, |current| current.min(number)));
-                Ok(())
-            }
-            AggregateKind::Max(_) => {
-                value.max = Some(value.max.map_or(number, |current| current.max(number)));
-                Ok(())
+        for input in inputs {
+            let number = match input {
+                AggregateInput::Null => continue,
+                AggregateInput::Integer(number) => number,
+                AggregateInput::NonInteger => return Err(AggregateError::NonIntegerSource),
+            };
+            match &aggregate.kind {
+                AggregateKind::Count => return Err(AggregateError::CountValueObserved),
+                AggregateKind::Sum(_) => {
+                    value.sum = Some(
+                        value
+                            .sum
+                            .unwrap_or_default()
+                            .checked_add(number)
+                            .ok_or(AggregateError::SumOverflow)?,
+                    );
+                }
+                AggregateKind::Min(_) => {
+                    value.min = Some(value.min.map_or(number, |current| current.min(number)));
+                }
+                AggregateKind::Max(_) => {
+                    value.max = Some(value.max.map_or(number, |current| current.max(number)));
+                }
             }
         }
+        Ok(())
     }
 
     /// Finishes accumulation in definition order.
-    #[must_use]
-    pub fn finish(self) -> Vec<AggregateOutput> {
+    pub fn finish(self) -> impl Iterator<Item = AggregateOutput> + 'a {
         let row_count = self.row_count;
         let values = self.values;
         self.aggregates
             .iter()
-            .map(|aggregate| AggregateOutput {
+            .map(move |aggregate| AggregateOutput {
                 alias: aggregate.alias.clone(),
                 value: match (&aggregate.kind, values.get(&aggregate.alias)) {
                     (AggregateKind::Count, _) => Some(row_count),
@@ -356,7 +338,6 @@ impl<'a> AggregateAccumulator<'a> {
                     ) => None,
                 },
             })
-            .collect()
     }
 }
 
@@ -383,19 +364,17 @@ pub fn group_key(unix_seconds: i64, partition: String) -> GroupKey {
 /// # Errors
 /// Returns `InvalidOrOverLimit` for an invalid payload, arithmetic overflow, or
 /// when the group-count or accounted-byte bound is exceeded.
-pub fn affected_groups(
-    changes: impl IntoIterator<Item = GroupChange>,
+pub fn affected_groups<T>(
+    changes: impl IntoIterator<Item = GroupChange<T>>,
+    mut group_for: impl FnMut(T) -> Option<GroupKey>,
 ) -> Result<AffectedGroups, AffectedGroupError> {
     let mut groups = AffectedGroups::default();
     for change in changes {
-        let GroupChange::Changed { before, after } = change else {
-            return Err(AffectedGroupError::InvalidOrOverLimit);
-        };
-        if let Some(before) = before {
-            add_group_delta(&mut groups, before, -1)?;
-        }
-        if let Some(after) = after {
-            add_group_delta(&mut groups, after, 1)?;
+        for (image, delta) in [(change.before, -1), (change.after, 1)] {
+            if let Some(image) = image {
+                let group = group_for(image).ok_or(AffectedGroupError::InvalidOrOverLimit)?;
+                add_group_delta(&mut groups, group, delta)?;
+            }
         }
     }
     Ok(groups)
@@ -403,11 +382,11 @@ pub fn affected_groups(
 
 /// Selects integer aggregates supported by the bounded refresh path.
 ///
-/// The source field list is a typed catalog snapshot supplied by the engine;
-/// the policy owns parsing and recognizing the supported SQL aggregate forms.
+/// The engine supplies source field metadata. The policy parses the stored
+/// SQL expressions and recognizes supported aggregate forms.
 #[must_use]
 pub fn supported_aggregates<'a>(
-    stored: &[StoredAggregate<'a>],
+    stored: impl ExactSizeIterator<Item = StoredAggregate<'a>>,
     fields: impl Clone + Iterator<Item = AggregateField<'a>>,
 ) -> Option<Vec<AggregateSpec>> {
     let mut aggregates = Vec::with_capacity(stored.len());
@@ -530,13 +509,13 @@ mod tests {
             bucket_seconds: 1_767_225_600,
             partition: "device-1".to_owned(),
         };
-        let changes = [GroupChange::Changed {
+        let changes = [GroupChange {
             before: Some(group.clone()),
             after: Some(group.clone()),
         }];
 
         // Act
-        let groups = affected_groups(changes).expect("one changed group");
+        let groups = affected_groups(changes, Some).expect("one changed group");
 
         // Assert
         assert_eq!(groups.deltas().get(&group), Some(&0));
@@ -544,7 +523,49 @@ mod tests {
     }
 
     #[test]
-    fn should_select_count_and_supported_integer_aggregates() {
+    fn should_stop_before_decoding_the_after_image_when_group_memory_is_exhausted() {
+        // Arrange
+        let overhead = std::mem::size_of::<GroupKey>()
+            + std::mem::size_of::<i64>()
+            + 3 * std::mem::size_of::<usize>();
+        let capacity = super::MAX_AFFECTED_GROUP_BYTES - overhead;
+        let change = |size| GroupChange {
+            before: Some(size),
+            after: None,
+        };
+
+        // Act
+        let admitted = affected_groups([change(capacity)], |size| {
+            Some(super::group_key(-1, String::with_capacity(size)))
+        })
+        .expect("the exact limit is admissible");
+        let declined = affected_groups(
+            [GroupChange {
+                before: Some(capacity + 1),
+                after: Some(0),
+            }],
+            |size| {
+                assert_ne!(size, 0, "decoded an after image following a refusal");
+                Some(super::group_key(-1, String::with_capacity(size)))
+            },
+        );
+
+        // Assert
+        assert_eq!(admitted.retained_bytes(), super::MAX_AFFECTED_GROUP_BYTES);
+        assert_eq!(
+            admitted
+                .deltas()
+                .keys()
+                .next()
+                .expect("one bucket")
+                .bucket_seconds,
+            -86_400
+        );
+        assert_eq!(declined, Err(super::AffectedGroupError::InvalidOrOverLimit));
+    }
+
+    #[test]
+    fn should_select_supported_integer_aggregates_with_count() {
         // Arrange
         let stored = [
             StoredAggregate {
@@ -562,7 +583,7 @@ mod tests {
         }];
 
         // Act
-        let aggregates = supported_aggregates(&stored, fields.into_iter());
+        let aggregates = supported_aggregates(stored.into_iter(), fields.into_iter());
 
         // Assert
         assert_eq!(
@@ -581,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_count_and_integer_aggregate_null_semantics() {
+    fn should_preserve_null_semantics_for_count_plus_integer_aggregates() {
         // Arrange
         let aggregates = vec![
             AggregateSpec {
@@ -605,37 +626,37 @@ mod tests {
 
         // Act
         values
-            .observe(1, AggregateInput::Integer(8))
+            .observe(1, [AggregateInput::Integer(8)])
             .expect("sum input");
         values
-            .observe(2, AggregateInput::Integer(8))
+            .observe(2, [AggregateInput::Integer(8)])
             .expect("min input");
         values
-            .observe(3, AggregateInput::Integer(8))
+            .observe(3, [AggregateInput::Integer(8)])
             .expect("max input");
         values
-            .observe(1, AggregateInput::Integer(-3))
+            .observe(1, [AggregateInput::Integer(-3)])
             .expect("sum input");
         values
-            .observe(2, AggregateInput::Integer(-3))
+            .observe(2, [AggregateInput::Integer(-3)])
             .expect("min input");
         values
-            .observe(3, AggregateInput::Integer(-3))
+            .observe(3, [AggregateInput::Integer(-3)])
             .expect("max input");
         values
-            .observe(1, AggregateInput::Null)
+            .observe(1, [AggregateInput::Null])
             .expect("null sum input");
         values
-            .observe(2, AggregateInput::Null)
+            .observe(2, [AggregateInput::Null])
             .expect("null min input");
         values
-            .observe(3, AggregateInput::Null)
+            .observe(3, [AggregateInput::Null])
             .expect("null max input");
         let result = values.finish();
 
         // Assert
         assert_eq!(
-            result.iter().map(|value| value.value).collect::<Vec<_>>(),
+            result.map(|value| value.value).collect::<Vec<_>>(),
             vec![Some(3), Some(5), Some(-3), Some(8)]
         );
     }
@@ -651,9 +672,9 @@ mod tests {
 
         // Act
         values
-            .observe(0, AggregateInput::Integer(i64::MAX))
+            .observe(0, [AggregateInput::Integer(i64::MAX)])
             .expect("first sum input");
-        let result = values.observe(0, AggregateInput::Integer(1));
+        let result = values.observe(0, [AggregateInput::Integer(1)]);
 
         // Assert
         assert_eq!(result, Err(super::AggregateError::SumOverflow));

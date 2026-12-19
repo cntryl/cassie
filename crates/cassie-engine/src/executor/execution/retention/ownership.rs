@@ -132,29 +132,27 @@ impl RetentionOwner {
         )?)
     }
 
-    pub(super) fn verify_collection(&self, cassie: &Cassie) -> Result<(), QueryError> {
-        let Some(collection) = cassie.catalog.get_collection(&self.collection) else {
-            return Err(owner_changed(&self.name));
-        };
-        let Some(relation_id) = cassie
-            .midge
-            .current_row_schema_identity(&self.storage_collection)?
-        else {
-            return Err(owner_changed(&self.name));
-        };
-        let expected = PolicyOwner {
+    fn expected_owner(&self) -> PolicyOwner<'_> {
+        PolicyOwner {
             policy_name: &self.name,
             policy_collection: &self.storage_collection,
             catalog_collection: &self.collection,
             relation_id: self.relation_id,
+        }
+    }
+
+    pub(super) fn verify_collection(&self, cassie: &Cassie) -> Result<(), QueryError> {
+        let Some(collection) = cassie.catalog.get_collection(&self.collection) else {
+            return Err(owner_changed(&self.name));
         };
-        let current = PolicyOwner {
-            policy_name: &self.name,
-            policy_collection: &self.storage_collection,
-            catalog_collection: &collection.name,
-            relation_id,
-        };
-        if !expected.matches(current) {
+        if !self
+            .expected_owner()
+            .matches_collection(&collection.name, || {
+                cassie
+                    .midge
+                    .current_row_schema_identity(&self.storage_collection)
+            })?
+        {
             return Err(owner_changed(&self.name));
         }
         Ok(())
@@ -169,19 +167,10 @@ impl RetentionOwner {
         let Some(mut policy) = self.read_policy(cassie, controls)? else {
             return Ok(None);
         };
-        let expected = PolicyOwner {
-            policy_name: &self.name,
-            policy_collection: &self.storage_collection,
-            catalog_collection: &self.collection,
-            relation_id: self.relation_id,
-        };
-        let current = PolicyOwner {
-            policy_name: &policy.name,
-            policy_collection: &policy.collection,
-            catalog_collection: &self.collection,
-            relation_id: self.relation_id,
-        };
-        if !expected.matches(current) {
+        if !self
+            .expected_owner()
+            .matches_policy(&policy.name, &policy.collection)
+        {
             return Err(owner_changed(&self.name));
         }
         self.verify_collection(cassie)?;

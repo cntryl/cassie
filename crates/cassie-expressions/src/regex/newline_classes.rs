@@ -3,7 +3,7 @@
 use regex_syntax::ast::{self, Ast, ClassBracketed, ClassSetItem, Visitor};
 
 use super::pattern_memory::{syntax_scratch, PatternText};
-use super::{invalid_regular_expression, resource_limit, QueryError};
+use super::{invalid_regular_expression, resource_limit, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[derive(Default)]
@@ -24,7 +24,7 @@ impl NegatedClasses {
 
 impl Visitor for NegatedClasses {
     type Output = Vec<(usize, &'static str)>;
-    type Err = QueryError;
+    type Err = CassieError;
 
     fn finish(self) -> Result<Self::Output, Self::Err> {
         Ok(self.insertions)
@@ -45,11 +45,11 @@ impl Visitor for NegatedClasses {
     }
 }
 
-pub(super) fn exclude_newlines_owned(
+pub fn exclude_newlines_owned(
     pattern: &str,
     expanded: bool,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let _syntax_memory = syntax_scratch(pattern.len(), controls)?;
     let ast = ast::parse::ParserBuilder::new()
         .ignore_whitespace(expanded)
@@ -79,7 +79,7 @@ pub(super) fn exclude_newlines_owned(
 }
 
 #[cfg(test)]
-fn exclude_newlines(pattern: &str, expanded: bool) -> Result<String, QueryError> {
+fn exclude_newlines(pattern: &str, expanded: bool) -> Result<String, CassieError> {
     exclude_newlines_owned(pattern, expanded, None).map(|text| text.into_parts().0)
 }
 

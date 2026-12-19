@@ -1,25 +1,33 @@
 //! Private text owners for pattern preparation and nested scalar handoff.
 
-use super::{check_interruption, resource_limit, QueryError};
+use super::{check_interruption, resource_limit, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
-pub(super) struct PatternText {
+/// Pattern text with its admitted memory reservation.
+pub struct PatternText {
     text: String,
     memory: Option<QueryMemoryReservation>,
 }
 
-pub(super) struct Writer {
+/// Incremental pattern-text writer that admits growth before reallocation.
+pub struct Writer {
     text: String,
     admitted: usize,
 }
 
 impl Writer {
-    pub(super) fn len(&self) -> usize {
+    /// Returns the number of bytes written so far.
+    pub fn len(&self) -> usize {
         self.text.len()
     }
 
-    pub(super) fn push_str(&mut self, text: &str) -> Result<(), QueryError> {
+    /// Appends text, admitting the growth first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a resource-limit error when the growth is refused.
+    pub fn push_str(&mut self, text: &str) -> Result<(), CassieError> {
         let length = self
             .text
             .len()
@@ -34,17 +42,27 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) fn push(&mut self, character: char) -> Result<(), QueryError> {
+    /// Appends one character, admitting the growth first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a resource-limit error when the growth is refused.
+    pub fn push(&mut self, character: char) -> Result<(), CassieError> {
         self.push_str(character.encode_utf8(&mut [0; 4]))
     }
 }
 
 impl PatternText {
-    pub(super) fn build(
+    /// Builds pattern text through a writer with admitted capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the builder's error or a resource-limit error.
+    pub fn build(
         capacity: usize,
         controls: Option<&QueryExecutionControls>,
-        build: impl FnOnce(&mut Writer) -> Result<(), QueryError>,
-    ) -> Result<Self, QueryError> {
+        build: impl FnOnce(&mut Writer) -> Result<(), CassieError>,
+    ) -> Result<Self, CassieError> {
         check_interruption(controls)?;
         let memory = reserve(controls, capacity)?;
         let mut text = String::new();
@@ -70,45 +88,67 @@ impl PatternText {
         })
     }
 
-    pub(super) fn copy(
+    /// Copies pattern text under admitted memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns a cancellation or resource-limit error.
+    pub fn copy(
         input: &str,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Self, QueryError> {
+    ) -> Result<Self, CassieError> {
         Self::build(input.len(), controls, |writer| writer.push_str(input))
     }
 
-    pub(super) fn transform(
+    /// Transforms pattern text through a writer with admitted capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the builder's error or a resource-limit error.
+    pub fn transform(
         self,
         capacity: usize,
         controls: Option<&QueryExecutionControls>,
-        build: impl FnOnce(&str, &mut Writer) -> Result<(), QueryError>,
-    ) -> Result<Self, QueryError> {
+        build: impl FnOnce(&str, &mut Writer) -> Result<(), CassieError>,
+    ) -> Result<Self, CassieError> {
         Self::build(capacity, controls, |writer| build(&self.text, writer))
     }
 
-    pub(super) fn as_str(&self) -> &str {
+    /// Returns the pattern text.
+    pub fn as_str(&self) -> &str {
         &self.text
     }
 
-    pub(super) fn into_parts(self) -> (String, Option<QueryMemoryReservation>) {
+    /// Splits the text from its memory reservation.
+    pub fn into_parts(self) -> (String, Option<QueryMemoryReservation>) {
         (self.text, self.memory)
     }
 }
 
-pub(super) fn reserve(
+/// Admits `bytes` of query memory when a budget is configured.
+///
+/// # Errors
+///
+/// Returns the cancellation error or a resource-limit error when the budget is exceeded.
+pub fn reserve(
     controls: Option<&QueryExecutionControls>,
     bytes: usize,
-) -> Result<Option<QueryMemoryReservation>, QueryError> {
+) -> Result<Option<QueryMemoryReservation>, CassieError> {
     check_interruption(controls)?;
     controls
         .map(|controls| controls.reserve_query_memory(bytes).map_err(Into::into))
         .transpose()
 }
 
-pub(super) fn syntax_scratch(
+/// Admits scratch memory for parsing a pattern of `pattern_bytes` bytes.
+///
+/// # Errors
+///
+/// Returns a resource-limit error when the bound overflows or the budget is exceeded.
+pub fn syntax_scratch(
     pattern_bytes: usize,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Option<QueryMemoryReservation>, QueryError> {
+) -> Result<Option<QueryMemoryReservation>, CassieError> {
     // AST nodes, span metadata, parser/visitor stacks and transition records
     // have a linear source-size envelope in locked regex-syntax 0.8.11.
     // This is not the Unicode-expanded HIR/native compiler workspace bound.
@@ -122,17 +162,15 @@ pub(super) fn syntax_scratch(
 #[cfg(test)]
 mod tests {
     use super::PatternText;
-    use crate::config::CassieRuntimeLimits;
-    use crate::executor::filter::QueryError;
     use cassie_runtime::controls::QueryExecutionControls;
     use cassie_runtime::CassieError;
 
     #[test]
     fn should_keep_pattern_translation_overlap_charged() {
         // Arrange
-        let limits = CassieRuntimeLimits {
+        let limits = cassie_runtime::controls::ExecutionSettings {
             query_memory_budget_bytes: 7,
-            ..CassieRuntimeLimits::default()
+            ..cassie_runtime::controls::ExecutionSettings::default()
         };
         let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
         let original = PatternText::copy("abc", Some(&controls)).expect("original admitted text");
@@ -158,9 +196,9 @@ mod tests {
     #[test]
     fn should_reject_pattern_growth_before_reallocation() {
         // Arrange
-        let limits = CassieRuntimeLimits {
+        let limits = cassie_runtime::controls::ExecutionSettings {
             query_memory_budget_bytes: 3,
-            ..CassieRuntimeLimits::default()
+            ..cassie_runtime::controls::ExecutionSettings::default()
         };
         let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
 
@@ -170,7 +208,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            Err(CassieError::ResourceLimit(_))
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 3);
         assert_eq!(controls.current_query_memory_bytes(), 0);

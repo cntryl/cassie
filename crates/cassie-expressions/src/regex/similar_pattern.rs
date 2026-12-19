@@ -1,27 +1,38 @@
 //! Controlled PostgreSQL 18 lexical SIMILAR-pattern translation.
 
-use crate::types::Value;
+use cassie_core::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 use super::pattern_memory::PatternText;
-use super::{check_interruption, resource_limit, text_argument, QueryError};
+use super::{check_interruption, resource_limit, text_argument, CassieError};
 
-pub(super) fn evaluate(
+/// Evaluates `similar_to_escape` to its text result.
+///
+/// # Errors
+///
+/// Returns invalid-pattern, resource-limit, or cancellation errors.
+pub fn evaluate(
     arguments: &[Value],
     controls: Option<&QueryExecutionControls>,
-) -> Result<Value, QueryError> {
+) -> Result<Value, CassieError> {
     evaluate_owned(arguments, controls).map(|text| match text {
         Some(text) => Value::String(text.into_parts().0),
         None => Value::Null,
     })
 }
 
-pub(super) fn evaluate_owned(
+/// Translates a SIMILAR TO pattern into admitted owned pattern text.
+///
+/// Returns `None` when an input is NULL.
+///
+/// # Errors
+///
+/// Returns invalid-pattern, resource-limit, or cancellation errors.
+pub fn evaluate_owned(
     arguments: &[Value],
     controls: Option<&QueryExecutionControls>,
-) -> Result<Option<PatternText>, QueryError> {
+) -> Result<Option<PatternText>, CassieError> {
     if arguments.iter().any(|value| matches!(value, Value::Null)) {
         return Ok(None);
     }
@@ -34,7 +45,7 @@ pub(super) fn evaluate_owned(
     let mut characters = escape.chars();
     let escape = characters.next();
     if characters.next().is_some() {
-        return Err(CassieError::Execution("invalid escape string".into()).into());
+        return Err(CassieError::Execution("invalid escape string".into()));
     }
     let mut length = 0_usize;
     translate(pattern, escape, controls, |text| {
@@ -53,8 +64,8 @@ fn translate(
     pattern: &str,
     escape: Option<char>,
     controls: Option<&QueryExecutionControls>,
-    mut emit: impl FnMut(&str) -> Result<(), QueryError>,
-) -> Result<(), QueryError> {
+    mut emit: impl FnMut(&str) -> Result<(), CassieError>,
+) -> Result<(), CassieError> {
     let mut after_escape = false;
     let mut quotes = 0_u8;
     let mut brackets = 0_usize;
@@ -88,7 +99,7 @@ fn translate(
                     1 => emit("){1,1}(?:")?,
                     _ => return Err(CassieError::Diagnostic(Box::new(DiagnosticError::new(
                         "2200C", "SQL regular expression may not contain more than two escape-double-quote separators",
-                    ))).into()),
+                    )))),
                 }
                 quotes += 1;
             } else {
@@ -138,9 +149,7 @@ fn translate(
 #[cfg(test)]
 mod tests {
     use super::evaluate;
-    use crate::config::CassieRuntimeLimits;
-    use crate::executor::filter::QueryError;
-    use crate::types::Value;
+    use cassie_core::types::Value;
     use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::controls::QueryExecutionControls;
     use cassie_runtime::CassieError;
@@ -185,9 +194,9 @@ mod tests {
     fn should_admit_similar_translation_at_exact_output_bytes() {
         // Arrange
         let arguments = [Value::String("a%b".into())];
-        let limits = |bytes| CassieRuntimeLimits {
+        let limits = |bytes| cassie_runtime::controls::ExecutionSettings {
             query_memory_budget_bytes: bytes,
-            ..CassieRuntimeLimits::default()
+            ..cassie_runtime::controls::ExecutionSettings::default()
         };
         let below = QueryExecutionControls::from_limits(&limits(9), std::time::Instant::now());
         let exact = QueryExecutionControls::from_limits(&limits(10), std::time::Instant::now());
@@ -199,7 +208,7 @@ mod tests {
         // Assert
         assert!(matches!(
             rejected,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            Err(CassieError::ResourceLimit(_))
         ));
         assert_eq!(
             accepted.expect("exact output admission"),
@@ -215,7 +224,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            cassie_runtime::controls::ExecutionSettings::default(),
             std::time::Instant::now(),
             cancellation.clone(),
         );
@@ -234,7 +243,7 @@ mod tests {
         assert!(scanned);
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(CassieError::QueryCanceled))
+            Err(CassieError::QueryCanceled)
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
     }
@@ -244,7 +253,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            cassie_runtime::controls::ExecutionSettings::default(),
             std::time::Instant::now(),
             cancellation.clone(),
         );
@@ -257,7 +266,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(CassieError::QueryCanceled))
+            Err(CassieError::QueryCanceled)
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
     }

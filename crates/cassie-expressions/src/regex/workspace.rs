@@ -1,7 +1,7 @@
 //! Source-qualified pre-admission of native AST/HIR and forward compiler scratch.
 
 use super::pattern_memory::syntax_scratch;
-use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
+use super::{check_interruption, invalid_regular_expression, resource_limit, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 use regex_automata::util::syntax;
 use regex_syntax::ast::{self, Ast, ClassSetItem, Flag, Flags, FlagsItemKind, GroupKind, Visitor};
@@ -46,7 +46,7 @@ impl Shape {
         self.ascii_fold_special += usize::from(matches!(character, 'k' | 'K' | 's' | 'S'));
     }
 
-    fn bytes(&self, pattern_bytes: usize) -> Result<usize, QueryError> {
+    fn bytes(&self, pattern_bytes: usize) -> Result<usize, CassieError> {
         let mut ranges = mul(self.properties, SYMBOLIC_CLASS_RANGES)?;
         ranges = add(ranges, mul(self.dots, 4)?)?;
         ranges = add(ranges, mul(self.literals, if self.folded { 4 } else { 0 })?)?;
@@ -102,11 +102,11 @@ struct Survey<'a> {
 }
 impl Visitor for Survey<'_> {
     type Output = Shape;
-    type Err = QueryError;
-    fn finish(self) -> Result<Shape, QueryError> {
+    type Err = CassieError;
+    fn finish(self) -> Result<Shape, CassieError> {
         Ok(self.shape)
     }
-    fn visit_pre(&mut self, ast: &Ast) -> Result<(), QueryError> {
+    fn visit_pre(&mut self, ast: &Ast) -> Result<(), CassieError> {
         check_interruption(self.controls)?;
         match ast {
             Ast::Literal(literal) => self.shape.literal(literal.c, false),
@@ -123,7 +123,7 @@ impl Visitor for Survey<'_> {
         }
         Ok(())
     }
-    fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), QueryError> {
+    fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), CassieError> {
         check_interruption(self.controls)?;
         match item {
             ClassSetItem::Literal(literal) => self.shape.literal(literal.c, true),
@@ -146,11 +146,11 @@ impl Visitor for Survey<'_> {
     }
 }
 
-pub(super) fn bytes(
+pub fn bytes(
     pattern: &str,
     syntax: syntax::Config,
     controls: Option<&QueryExecutionControls>,
-) -> Result<usize, QueryError> {
+) -> Result<usize, CassieError> {
     check_interruption(controls)?;
     if !syntax.get_case_insensitive()
         && !syntax.get_ignore_whitespace()
@@ -180,11 +180,11 @@ pub(super) fn bytes(
     shape.bytes(pattern.len())
 }
 
-fn add(left: usize, right: usize) -> Result<usize, QueryError> {
+fn add(left: usize, right: usize) -> Result<usize, CassieError> {
     left.checked_add(right)
         .ok_or_else(|| resource_limit("regex compiler workspace size overflow"))
 }
-fn mul(left: usize, right: usize) -> Result<usize, QueryError> {
+fn mul(left: usize, right: usize) -> Result<usize, CassieError> {
     left.checked_mul(right)
         .ok_or_else(|| resource_limit("regex compiler workspace size overflow"))
 }

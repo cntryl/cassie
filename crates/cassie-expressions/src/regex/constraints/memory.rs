@@ -6,27 +6,27 @@ use std::{
 };
 
 use super::super::pattern_memory::reserve;
-use super::{check_interruption, resource_limit, QueryError};
+use super::{check_interruption, resource_limit, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
-pub(super) struct Directory<T> {
-    pub(super) values: Vec<T>,
+pub struct Directory<T> {
+    pub values: Vec<T>,
     _memory: Option<QueryMemoryReservation>,
 }
 
 impl<T> Directory<T> {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             values: Vec::new(),
             _memory: None,
         }
     }
 
-    pub(super) fn with_capacity(
+    pub fn with_capacity(
         capacity: usize,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Self, QueryError> {
+    ) -> Result<Self, CassieError> {
         let bytes = capacity
             .checked_mul(size_of::<T>())
             .ok_or_else(|| resource_limit("regex interpreter directory overflow"))?;
@@ -46,11 +46,11 @@ impl<T> Directory<T> {
         })
     }
 
-    pub(super) fn push(
+    pub fn push(
         &mut self,
         value: T,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<(), QueryError> {
+    ) -> Result<(), CassieError> {
         check_interruption(controls)?;
         if self.values.len() == self.values.capacity() {
             let capacity = self
@@ -68,7 +68,7 @@ impl<T> Directory<T> {
         Ok(())
     }
 
-    pub(super) fn copy(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, QueryError>
+    pub fn copy(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError>
     where
         T: Clone,
     {
@@ -80,11 +80,11 @@ impl<T> Directory<T> {
         Ok(result)
     }
 
-    pub(super) fn append(
+    pub fn append(
         &mut self,
         other: &mut Self,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<(), QueryError> {
+    ) -> Result<(), CassieError> {
         for value in other.values.drain(..) {
             self.push(value, controls)?;
         }

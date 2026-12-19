@@ -1,21 +1,20 @@
 //! Ordered quantified LIKE/ILIKE/regex matching over the selected TEXT[] carrier.
 
-use super::{check_interruption, regexp_like_text, reserve_output, resource_limit, QueryError};
-use crate::types::DataType;
-use crate::types::SqlArray;
-use crate::types::Value;
+use super::{check_interruption, regexp_like_text, reserve_output, resource_limit, CassieError};
+use cassie_core::types::DataType;
+use cassie_core::types::SqlArray;
+use cassie_core::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::CassieError;
 
-pub(super) fn evaluate(
+pub fn evaluate(
     arguments: &[Value],
     controls: Option<&QueryExecutionControls>,
-) -> Result<Value, QueryError> {
+) -> Result<Value, CassieError> {
     check_interruption(controls)?;
     let [left, right, Value::String(mode), Value::Bool(negated), Value::Bool(all)] = arguments
     else {
         return Err(
-            CassieError::Execution("invalid internal quantified pattern arguments".into()).into(),
+            CassieError::Execution("invalid internal quantified pattern arguments".into()),
         );
     };
     let decoded;
@@ -38,8 +37,7 @@ pub(super) fn evaluate(
         _ => {
             return Err(CassieError::Execution(
                 "op ANY/ALL (array) requires array on right side".into(),
-            )
-            .into())
+            ))
         }
     };
     let mut unknown = false;
@@ -52,8 +50,7 @@ pub(super) fn evaluate(
             }
             return Err(CassieError::Execution(
                 "operator does not exist for pattern operand types".into(),
-            )
-            .into());
+            ));
         };
         let matched = match mode.as_str() {
             "regex" | "iregex" => regexp_like_text(
@@ -62,7 +59,7 @@ pub(super) fn evaluate(
                 if mode == "iregex" { "i" } else { "" },
                 controls,
             )?,
-            "like" | "ilike" => cassie_expressions::like::controlled(
+            "like" | "ilike" => crate::like::controlled(
                 input,
                 pattern,
                 Some('\\'),
@@ -70,16 +67,15 @@ pub(super) fn evaluate(
                 || check_interruption(controls),
             )
             .map_err(|error| match error {
-                cassie_expressions::like::MatchError::Pattern => {
-                    QueryError::General(cassie_expressions::like::LikePatternError.to_string())
+                crate::like::MatchError::Pattern => {
+                    CassieError::Execution(crate::like::LikePatternError.to_string())
                 }
-                cassie_expressions::like::MatchError::Interrupted(error) => error,
+                crate::like::MatchError::Interrupted(error) => error,
             })?,
             _ => {
                 return Err(CassieError::Execution(
                     "invalid internal quantified pattern mode".into(),
-                )
-                .into())
+                ))
             }
         };
         let compared = matched != *negated;
@@ -95,17 +91,22 @@ pub(super) fn evaluate(
     })
 }
 
-fn decode_array(text: &str) -> Result<SqlArray, QueryError> {
-    crate::types::array::parse_sql_text_array(text, &DataType::Text)
+/// Text array elements are never canonicalized as bytea, so the element text passes through unchanged.
+fn text_element(text: &str) -> Result<String, String> {
+    Ok(text.to_owned())
+}
+
+fn decode_array(text: &str) -> Result<SqlArray, CassieError> {
+    crate::values::array::parse_sql_text_array(text, &DataType::Text, text_element)
         .map_err(|error| CassieError::ArrayInput(error.to_string()))?
         .into_sql_array(&DataType::Text)
-        .map_err(|message| CassieError::ArrayInput(message).into())
+        .map_err(|message| CassieError::ArrayInput(message))
 }
 
 #[cfg(test)]
 mod tests {
     use super::evaluate;
-    use crate::types::{SqlArray, Value};
+    use cassie_core::types::{SqlArray, Value};
 
     struct Case {
         label: &'static str,

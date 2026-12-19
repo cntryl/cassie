@@ -1,10 +1,11 @@
 //! Admit independent sequence effects under their operation's root owner.
 
-use super::{CassieError, CassieSession, FailureAuthority};
+use super::{CassieSession, FailureAuthority};
+use cassie_runtime::CassieError;
 
 pub(super) fn changed() -> CassieError {
     CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::InvalidState,
+        kind: cassie_runtime::error::TransactionErrorKind::InvalidState,
         message: "session transaction changed before the operation could take effect".into(),
     }
 }

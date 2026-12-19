@@ -1,7 +1,7 @@
 //! Frame-position admission and cooperative cancellation witnesses.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::cell::RefCell;
 use std::time::Instant;
 
@@ -82,9 +82,9 @@ fn should_admit_frame_positions_before_allocating_with_hold_until_drop() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(denied.current_query_memory_bytes(), 0);
 }
@@ -123,7 +123,9 @@ fn should_cancel_during_unordered_frame_construction_with_release_its_reservatio
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -184,13 +186,15 @@ fn should_admit_peer_groups_with_cancel_while_scanning_unordered_rows() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert!(matches!(
         rejected,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert!(matches!(
         interrupted,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(denied.current_query_memory_bytes(), 0);
     assert_eq!(canceled.current_query_memory_bytes(), 0);

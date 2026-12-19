@@ -1,9 +1,10 @@
 //! DISCARD forgets session sequence history without losing rollback work.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::SequenceCursor;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 use std::sync::mpsc;
 use std::time::Duration;
 

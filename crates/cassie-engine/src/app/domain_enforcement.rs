@@ -5,10 +5,11 @@
 //! descriptor in the catalog decides the default, NOT NULL flag and CHECK
 //! constraints, so `ALTER DOMAIN` takes effect without rewriting a table.
 
-use super::{field_value_is_sql_null, Cassie, CassieError, CassieSession};
+use super::{field_value_is_sql_null, Cassie, CassieSession};
 use crate::executor::filter::{evaluate_check, first_violation};
 use crate::types::{DomainCheck, DomainRef, DomainType, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 const SCAN_BATCH_SIZE: usize = 1024;

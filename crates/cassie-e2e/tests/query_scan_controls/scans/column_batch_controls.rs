@@ -1,5 +1,6 @@
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie_runtime::CassieError;
 
 const COLLECTION: &str = "controlled_column_metadata";
 const METADATA_REJECTION_BUDGET: usize = 1_024;
@@ -60,9 +61,9 @@ fn execute_with_first_segment_cancellation(
 ) -> (Result<cassie_runtime::QueryResult, CassieError>, u64) {
     let session = fixture.cassie.create_session("reader", None);
     let before_reads = fixture.cassie.midge.query_scan_entries_for_diagnostics();
-    cassie_storage::adapter::set_query_scan_cancellation_after_entries(Some(1));
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(1));
     let result = fixture.cassie.execute_sql(&session, sql, vec![]);
-    cassie_storage::adapter::set_query_scan_cancellation_after_entries(None);
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(None);
     let reads = fixture
         .cassie
         .midge
@@ -93,7 +94,7 @@ fn assert_resource_rejection_before_segment_reads(
 
 #[test]
 fn should_reserve_projection_metadata_before_loading_column_segments() {
-    let _guard = cassie_storage::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     // Arrange
     let fixture = fixture();
     let before = fixture.cassie.metrics();
@@ -116,7 +117,7 @@ fn should_reserve_projection_metadata_before_loading_column_segments() {
 
 #[test]
 fn should_reserve_aggregate_metadata_before_validating_column_segments() {
-    let _guard = cassie_storage::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     // Arrange
     let fixture = fixture();
     let before = fixture.cassie.metrics();

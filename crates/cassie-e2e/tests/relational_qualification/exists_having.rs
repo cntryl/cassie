@@ -84,7 +84,7 @@ fn should_preserve_having_scalar_selection() {
     for result in [reached, eager] {
         let error = result.expect_err("selected occurrence must raise division error");
         assert!(
-            matches!(error,cassie::app::CassieError::Execution(ref message) if message.contains("division by zero")),
+            matches!(error,cassie_runtime::CassieError::Execution(ref message) if message.contains("division by zero")),
             "{error}"
         );
     }

@@ -2,8 +2,9 @@
 
 use std::io::{self, Write};
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 struct CountingWriter<'a> {
     bytes: usize,

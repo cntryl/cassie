@@ -1,12 +1,12 @@
 //! Evaluation for the selected JSON/JSONB SQL/JSON path operators.
 use super::{BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     let exists = match op {
         BinaryOp::JsonPathExists => true,
@@ -20,7 +20,7 @@ fn evaluate_path(
     left: &ScalarValue,
     right: &ScalarValue,
     exists: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return Ok(ScalarValue::Null);
@@ -31,15 +31,15 @@ fn evaluate_path(
     let path_text = right.as_str().ok_or_else(|| {
         CassieError::Execution("JSONPATH operator requires a JSONPATH value".into())
     })?;
-    let document = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    let document = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         document_text.as_bytes(),
         controls,
     )
     .map_err(|error| match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => CassieError::Execution(
-            crate::runtime::accounted::json_arena::syntax_error(document_text.as_bytes()),
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => CassieError::Execution(
+            cassie_runtime::accounted::json_arena::syntax_error(document_text.as_bytes()),
         ),
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
     })?;
     let path = sql_json_path::JsonPath::new(path_text)
         .map_err(|error| CassieError::Parse(error.to_string()))?;

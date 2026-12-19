@@ -183,7 +183,7 @@ fn should_reject_loaded_join_inputs_before_operator_selection() {
 
         // Assert
         assert!(
-            matches!(error, cassie::app::CassieError::ResourceLimit(_)),
+            matches!(error, cassie_runtime::CassieError::ResourceLimit(_)),
             "the loaded input admission must fail before operator selection: {error:?}"
         );
         let metrics = cassie.metrics();

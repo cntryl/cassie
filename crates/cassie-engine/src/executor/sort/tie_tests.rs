@@ -2,8 +2,9 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::{row_tie_key, BatchRow};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{ArrayDimension, SqlArray, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -237,7 +238,9 @@ fn should_cancel_during_tie_string_copy() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert!(copied > 0 && copied < 8192);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -266,7 +269,9 @@ fn should_keep_both_tie_buffers_owned_during_growth_cancellation() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert!(copied > 0 && copied < input.len());
     assert!(retained > input.len());
@@ -300,7 +305,9 @@ fn should_release_replacement_stack_when_canceled_during_a_frame_move() {
     assert_eq!(moved, 1);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), original);
     drop(stack);

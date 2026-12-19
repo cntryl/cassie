@@ -1,8 +1,9 @@
 //! BYTEA input on stored rows, cached plans and owned query results.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_decode_stored_text_given_escape_input_when_a_row_is_cast_to_bytea() {
@@ -105,7 +106,10 @@ fn physical(fixture: &SqlFixture) -> std::sync::Arc<cassie::planner::physical::P
     let parsed = cassie::sql::parse_statement("SELECT $1::TEXT::BYTEA AS output").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    std::sync::Arc::new(cassie::planner::physical::build(logical))
+    std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical))
 }
 
 #[test]

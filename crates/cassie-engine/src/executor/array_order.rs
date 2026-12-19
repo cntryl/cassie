@@ -62,8 +62,8 @@ pub(super) fn key<R: RowAccess + ?Sized>(
     expr: &Expr,
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<SemanticValue, crate::app::CassieError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<SemanticValue, cassie_runtime::CassieError> {
     key_with_parameter_oids(row, expr, value, functions, &[], controls)
 }
 
@@ -73,8 +73,8 @@ pub(super) fn key_with_parameter_oids<R: RowAccess + ?Sized>(
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
     parameter_type_oids: &[i32],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<SemanticValue, crate::app::CassieError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<SemanticValue, cassie_runtime::CassieError> {
     if let Some(key) = super::search_lineage::extract(row, expr, controls)? {
         return Ok(key);
     }
@@ -87,8 +87,8 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
     parameter_type_oids: &[i32],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<SemanticValue, crate::app::CassieError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<SemanticValue, cassie_runtime::CassieError> {
     let declared = match expr {
         Expr::Column(name) => row.column_type(name),
         Expr::Cast { data_type, .. } => Some(data_type),
@@ -116,8 +116,8 @@ pub(super) fn sort_vector_key<R: RowAccess + ?Sized>(
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
     expected: &DataType,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(SemanticValue, Option<usize>), crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(SemanticValue, Option<usize>), cassie_runtime::CassieError> {
     if let Some(key) = super::search_lineage::extract(row, expr, Some(controls))? {
         return Ok((key, None));
     }
@@ -139,8 +139,8 @@ pub(super) fn sort_numeric_key<R: RowAccess + ?Sized>(
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
     expected: &DataType,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(SemanticValue, Option<usize>), crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(SemanticValue, Option<usize>), cassie_runtime::CassieError> {
     if let Some(key) = super::search_lineage::extract(row, expr, Some(controls))? {
         return Ok((key, None));
     }
@@ -162,8 +162,8 @@ pub(super) fn sort_bit_key<R: RowAccess + ?Sized>(
     value: &Value,
     functions: &HashMap<String, FunctionMeta>,
     expected: &DataType,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(SemanticValue, Option<usize>), crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(SemanticValue, Option<usize>), cassie_runtime::CassieError> {
     if let Some(key) = super::search_lineage::extract(row, expr, Some(controls))? {
         return Ok((key, None));
     }
@@ -182,8 +182,8 @@ pub(super) fn sort_bit_key<R: RowAccess + ?Sized>(
 fn typed_key(
     value: &Value,
     data_type: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<SemanticValue, crate::app::CassieError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<SemanticValue, cassie_runtime::CassieError> {
     let Some(DataType::Array(element_type)) = data_type else {
         return super::semantic::typed_value(value, None, controls);
     };
@@ -333,8 +333,8 @@ pub(super) fn compare_with_controls<R: RowAccess + ?Sized>(
     right: (&Expr, &Value),
     functions: &HashMap<String, FunctionMeta>,
     local_args: Option<&HashMap<String, Value>>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<Option<Ordering>, crate::app::CassieError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Option<Ordering>, cassie_runtime::CassieError> {
     let (Some(controls), Value::Array(left_array), Value::Array(right_array)) =
         (controls, left.1, right.1)
     else {
@@ -371,8 +371,8 @@ pub(super) fn compare_direct_arrays<R: RowAccess + ?Sized>(
     right: (&Expr, &crate::types::SqlArray),
     functions: &HashMap<String, FunctionMeta>,
     local_args: Option<&HashMap<String, Value>>,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<DirectArrayComparison, crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<DirectArrayComparison, cassie_runtime::CassieError> {
     if !has_record_element(left.1, controls)? && !has_record_element(right.1, controls)? {
         if !row.has_array_types() {
             return Ok(DirectArrayComparison::NotApplicable);
@@ -407,8 +407,8 @@ pub(super) fn compare_direct_arrays<R: RowAccess + ?Sized>(
 
 fn has_record_element(
     array: &SqlArray,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<bool, crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<bool, cassie_runtime::CassieError> {
     for value in array.elements() {
         controls.check_interruption()?;
         if !value.is_null() {

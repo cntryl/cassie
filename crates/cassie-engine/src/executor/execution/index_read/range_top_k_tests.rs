@@ -1,12 +1,14 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 const PAGE: &str =
@@ -236,9 +238,8 @@ fn should_keep_ambiguous_complete_peers_on_the_ordinary_scalar_range() {
 
 #[test]
 fn should_cancel_the_uncovered_range_before_publishing_a_page() {
-    use cassie_storage::adapter::{
-        query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    };
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
 
     // Arrange
     let fixture = Fixture::new();

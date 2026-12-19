@@ -43,9 +43,9 @@ fn should_admit_decorated_jsonb_union_rows_at_the_measured_boundary() {
     );
     assert!(matches!(
         denied,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(rows);
     assert_eq!(exact.current_query_memory_bytes(), 0);
@@ -60,7 +60,7 @@ fn should_release_decorated_jsonb_union_keys_after_a_late_numeric_error() {
     let result = sort_union_all_rows(vec![row("1")], vec![row("1e-16384")], &controls);
     // Assert
     assert!(
-        matches!(result,Err(QueryError::Cassie(crate::app::CassieError::TypeInput(ref error))) if error.sqlstate=="22003")
+        matches!(result,Err(QueryError::Cassie(cassie_runtime::CassieError::TypeInput(ref error))) if error.sqlstate=="22003")
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

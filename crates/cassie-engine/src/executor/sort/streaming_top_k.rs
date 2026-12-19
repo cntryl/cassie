@@ -8,13 +8,14 @@ use super::{
     compare_top_candidates, push_top_candidate, sort_allocation_error, typed, EvalInput,
     TopCandidate,
 };
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::mul;
 use crate::executor::typed_batch::relational_diagnostics;
 use crate::executor::QueryError;
-use crate::runtime::owned_memory;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::memory::retained::mul;
+use cassie_runtime::CassieError;
 
 pub(crate) struct StreamingTopK<'a> {
     candidates: BinaryHeap<TopCandidate>,

@@ -1,9 +1,10 @@
 //! Capacity-coupled row directory for JSON object-key expansion.
 use super::row::PreparedRow;
 use super::{observe, Progress};
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_object_keys_rows_tests.rs"]
@@ -63,7 +64,7 @@ impl Rows {
                     CassieError::ResourceLimit("JSON object-key row directory overflow".into())
                 })?;
             let (rows, slots) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.slots)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.slots)?;
             let mut replacement = Replacement { rows, slots };
             while let Some(row) = self.entries.pop() {
                 controls.check_interruption()?;

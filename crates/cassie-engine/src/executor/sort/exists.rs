@@ -1,10 +1,10 @@
 //! Deferred EXISTS keys use the admitted scalar sort with actual input rows.
 use super::{
-    chunk_rows_controlled, sort_rows_by_key, Batch, EvalInput, Expr, QueryExecutionControls,
-    SortRetentionContext, Value,
+    chunk_rows_controlled, sort_rows_by_key, Batch, EvalInput, Expr, SortRetentionContext, Value,
 };
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(crate) fn sort_batches_resolving(
     batches: Vec<Batch>,

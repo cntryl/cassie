@@ -4,13 +4,15 @@ use super::{
     bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
     describe_prepared, missing_statement_error, session_vector_oid, validate_format_codes,
     validate_format_count, validate_prepared_result_types, validate_result_formats,
-    write_bind_complete, Arc, AsyncWrite, Cassie, CassieError, CassieSession, ExtendedQueryError,
-    Portal, RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
+    write_bind_complete, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal,
+    RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
 };
+use cassie_runtime::CassieError;
 
 use super::super::trace_parent::RemoteParent;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{owned_memory::try_reserve_vec, QueryMemoryReservation};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::try_reserve_vec;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 
 pub(super) struct BindRequest {

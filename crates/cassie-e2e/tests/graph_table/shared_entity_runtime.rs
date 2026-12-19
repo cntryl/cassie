@@ -5,7 +5,8 @@ use crate::shared_entity_fixture::{cells, limited_world, strings, world};
 use crate::support_sql_fixture::SqlFixture;
 use cassie::app::CassieSession;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Duration;
 
 /// Sources of tenant `a`'s vertex 3 paired with tenant `a`'s new vertex 6.

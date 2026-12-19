@@ -1,13 +1,17 @@
-use crate::app::{CassieError, SessionRowCursor};
-use crate::runtime::accounted::AccountedVec;
+use crate::app::SessionRowCursor;
+use cassie_executor::scan::order::carrier_order_is_value_order;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::CassieError;
 
 use super::{
     accounted_ordered_projection, batch, check_timeout, compare_ordered_column_candidates,
     ordered_accounting_overflow, ordered_column_heap, ordered_projection_row,
     push_ordered_column_top_k, scan, BatchRow, BinaryHeap, Cassie, CassieSession, CollectionSchema,
     DocumentRef, OrderedColumnCandidate, OrderedColumnTopKSpec, OrderedProjectionColumn,
-    QueryError, QueryExecutionControls, QueryMemoryReservation, RowDecode, SelectItem, Value,
+    QueryError, RowDecode, SelectItem, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[path = "column_top_k/typed.rs"]
 pub(super) mod typed;
@@ -34,28 +38,6 @@ pub(super) fn execute(
     let (top, _heap_memory) =
         retain_candidates(cassie, spec, &mut read, controls, projection_probe)?;
     finish_candidates(cassie, spec, top, controls).map(Some)
-}
-
-/// Whether comparing the stored carrier of a column of this type orders rows
-/// by value. A type that is not listed uses the shared typed top-k instead.
-fn carrier_order_is_value_order(data_type: &crate::types::DataType) -> bool {
-    use crate::types::DataType;
-    matches!(
-        data_type,
-        DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Float
-            | DataType::Boolean
-            | DataType::Name
-            | DataType::Text
-            | DataType::Char { .. }
-            | DataType::Varchar { .. }
-            | DataType::Uuid
-            | DataType::Date
-            | DataType::Time
-            | DataType::Timestamp
-    )
 }
 
 fn prepare_read(

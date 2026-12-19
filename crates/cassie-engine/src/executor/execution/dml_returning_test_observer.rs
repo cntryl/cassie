@@ -1,8 +1,9 @@
 //! Scoped, borrowing observations of the actual DML result helper.
-use super::super::{BatchRow, QueryExecutionControls};
+use super::super::BatchRow;
 use crate::executor::batch::OperatorMemory;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};

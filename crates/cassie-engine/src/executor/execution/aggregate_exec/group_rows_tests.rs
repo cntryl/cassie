@@ -2,9 +2,9 @@ use std::mem::size_of;
 use std::time::Instant;
 
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

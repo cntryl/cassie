@@ -1,10 +1,10 @@
 //! Validate the fixed Boolean aggregate signature with the shared result resolver.
 
 use super::super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionInputSignature};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 fn is_boolean_aggregate(function: &FunctionCall) -> bool {
     functions::function(&function.name).is_some_and(|metadata| {

@@ -1,8 +1,9 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::Cassie;
 

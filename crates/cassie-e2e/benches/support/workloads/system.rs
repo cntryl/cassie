@@ -10,16 +10,15 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{
-    Cassie, CassieError, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent,
-};
+use cassie::app::{Cassie, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
+
 use cassie::rest::{documents, search};
-use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};

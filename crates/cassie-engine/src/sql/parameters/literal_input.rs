@@ -2,7 +2,7 @@
 use super::admission::{check_controls, memory_error};
 use super::diagnostics::ScalarLiteralDiagnostic;
 use super::ParameterAdmissionError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn admit(
     input: &str,

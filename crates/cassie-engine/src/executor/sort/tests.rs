@@ -2,12 +2,13 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::{BatchRow, RowAccess};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{Expr, OrderExpr, SortDirection};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{
     sort_rows_with_context, sort_rows_with_controls, top_k_batches_with_context, EvalInput,
@@ -172,7 +173,7 @@ fn should_admit_inherited_array_type_clones_before_inferring_a_sort_key() {
         super::accounting::type_scratch(&row, &expr, &functions).expect("type scratch shape");
     let inferred = crate::executor::array_order::expression_type(&row, &expr, &functions)
         .expect("inherited ARRAY type");
-    let cloned_heap = crate::executor::retained_memory::data_type_clone_bytes(&inferred)
+    let cloned_heap = cassie_runtime::memory::retained::data_type_clone_bytes(&inferred)
         .expect("recursive ARRAY clone size");
 
     // Assert

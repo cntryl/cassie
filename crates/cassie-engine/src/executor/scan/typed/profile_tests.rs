@@ -160,7 +160,7 @@ fn should_distinguish_numeric_encoded_lanes_from_native_boolean_lanes() {
 fn should_withhold_completion_observations_after_cancellation() {
     // Arrange
     let (cassie, session) = fixture(false);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),

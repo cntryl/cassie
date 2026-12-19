@@ -1,5 +1,6 @@
 //! Existing JSON key and path operator operand families.
-use super::{BinaryOp, CassieError, DataType, Expr, OperandFamily};
+use super::{BinaryOp, DataType, Expr, OperandFamily};
+use cassie_runtime::CassieError;
 
 pub(super) fn json_delete_key_family(
     right: &Expr,

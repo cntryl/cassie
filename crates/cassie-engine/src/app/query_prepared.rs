@@ -1,3 +1,4 @@
+use cassie_runtime::cache::ExecutionMode;
 #[cfg(test)]
 #[path = "query_prepared/authority_capture_tests.rs"]
 mod authority_capture_tests;
@@ -20,10 +21,10 @@ use std::time::Instant;
 use crate::runtime::{PgwireQueryAdmission, PgwireWorkerAdmission};
 use crate::sql::ast::{QueryStatement, TransactionAction};
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryCancellationHandle,
-    QueryExecutionControls, SessionTransactionStatus, Value,
-};
+use super::{Cassie, CassieSession, SessionTransactionStatus, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 impl Cassie {
@@ -261,7 +262,7 @@ impl Cassie {
                     return Err(CassieError::Unauthorized);
                 }
                 self.ensure_session_database_access(session)?;
-                if let Some(error) = super::unsupported_sql_error(sql) {
+                if let Some(error) = cassie_runtime::error::unsupported_sql_error(sql) {
                     if session.is_authenticated_read_only() {
                         return Err(CassieError::InsufficientPrivilege);
                     }

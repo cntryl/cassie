@@ -1,8 +1,9 @@
 //! A SQL `COMMIT` whose native outcome is unknown fences storage until restart.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 /// What a client can observe after an unknown commit outcome, before and after
 /// the store is reopened.

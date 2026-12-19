@@ -106,14 +106,14 @@ pub struct PreparedStatement {
     pub parameter_count: usize,
     pub parameter_types: std::sync::Arc<Vec<i32>>,
     pub described: bool,
-    pub(crate) memory: Option<std::sync::Arc<crate::runtime::QueryMemoryReservation>>,
+    pub(crate) memory: Option<std::sync::Arc<cassie_runtime::controls::QueryMemoryReservation>>,
 }
 
 #[derive(Debug)]
 pub(crate) struct PreparedResultDescriptor {
     pub(crate) columns: Vec<cassie_runtime::ColumnMeta>,
     pub(crate) catalog_version: std::sync::atomic::AtomicU64,
-    pub(crate) _memory: crate::runtime::QueryMemoryReservation,
+    pub(crate) _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 impl PreparedResultDescriptor {
@@ -136,7 +136,7 @@ pub struct Portal {
     pub params: Vec<crate::types::Value>,
     pub result_formats: Vec<i16>,
     /// Admission for the retained Bind fields, index names and decoded values.
-    pub parameter_memory: Vec<crate::runtime::QueryMemoryReservation>,
+    pub parameter_memory: Vec<cassie_runtime::controls::QueryMemoryReservation>,
     pub described: bool,
     pub suspended: Option<PortalSuspended>,
     /// Command tag reported when a portal that already ran to completion is
@@ -152,8 +152,8 @@ pub struct PortalSuspended {
     pub row_description_sent: bool,
     pub streaming: bool,
     pub rows_emitted: usize,
-    pub cancellation: Option<crate::runtime::QueryCancellationHandle>,
-    pub portal_memory: Option<crate::runtime::QueryMemoryReservation>,
+    pub cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
+    pub portal_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 impl ServerMessage {

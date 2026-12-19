@@ -5,15 +5,18 @@ use super::{
     check_timeout, filter, group_memory, ordered_set, state_input, AggregateExecutionContext,
     Batch, BatchRow, Expr, QueryError, Value,
 };
-use crate::executor::{
-    array_order,
-    retained_memory::{add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes},
-};
+use crate::executor::array_order;
 use crate::planner::logical::{plan_clone_bytes, LogicalPlan};
-use crate::runtime::{owned_memory::grow_vec, QueryMemoryReservation};
 use crate::sql::ast::{FunctionCall, SelectItem};
 use crate::sql::functions::is_aggregate_function;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::memory::retained::data_type_clone_bytes;
+use cassie_runtime::memory::retained::lookup_bytes;
+use cassie_runtime::memory::retained::mul;
+use cassie_runtime::memory::retained::value_clone_bytes;
 use std::{mem::size_of, sync::Arc};
 
 pub(in crate::executor::execution) struct PreparedPlan {

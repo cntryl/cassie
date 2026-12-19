@@ -1,9 +1,10 @@
 //! Column-authoritative table lifecycle (#1106, #1112): transactional create,
 //! restart, and atomic conversion between row and column authority.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{
     set_document_write_storage_failures, DocumentWriteStorageFailure, StorageFamily,
 };

@@ -1,0 +1,258 @@
+//! Conditional expression type policy and typed AST normalization.
+
+use cassie_core::types::{extended::ExtendedType, DataType};
+use cassie_sql::ast::{CastIdentity, Expr, FunctionCall};
+use cassie_sql::definition_guard::original_operand;
+
+/// A type-policy failure that the engine translates into its public SQL error.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConditionalTypeError {
+    /// A conditional function has an invalid number of arguments.
+    InvalidArgumentCount {
+        /// The SQL function name as it appeared in the expression.
+        function: String,
+    },
+    /// A conditional function received a type outside its supported contract.
+    UnsupportedArgumentType {
+        /// The SQL function name as it appeared in the expression.
+        function: String,
+    },
+    /// Two named enum types cannot be converted to one another.
+    EnumTypeMismatch {
+        /// The SQL function name as it appeared in the expression.
+        function: String,
+        /// Source enum type name from the right side of the attempted coercion.
+        source: String,
+        /// Target enum type name from the accumulated left side.
+        target: String,
+    },
+    /// Two input types have no common type for the operation.
+    IncompatibleTypes {
+        /// The SQL function name as it appeared in the expression.
+        function: String,
+        /// The accumulated type from preceding arguments.
+        left: DataType,
+        /// The current argument type.
+        right: DataType,
+        /// Whether the operation requires equality semantics (`NULLIF`).
+        equality: bool,
+    },
+}
+
+/// Returns the selected common type for CASE-like inputs.
+#[must_use]
+pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
+    if left == DataType::Null {
+        return Some(right);
+    }
+    if right == DataType::Null {
+        return Some(left);
+    }
+    if left == right {
+        return Some(left);
+    }
+    if let Some(common) = cassie_core::types::extended::numeric_types::common(&left, &right) {
+        return Some(common);
+    }
+    if matches!(
+        &left,
+        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    ) && matches!(
+        &right,
+        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    ) {
+        return Some(DataType::Text);
+    }
+    if is_integer_or_float(&left) && is_integer_or_float(&right) {
+        if left == DataType::Float || right == DataType::Float {
+            return Some(DataType::Float);
+        }
+        if left == DataType::BigInt || right == DataType::BigInt {
+            return Some(DataType::BigInt);
+        }
+        if left == DataType::Int || right == DataType::Int {
+            return Some(DataType::Int);
+        }
+        return Some(DataType::SmallInt);
+    }
+    None
+}
+
+/// Returns whether a function uses conditional expression result typing.
+#[must_use]
+pub fn is_conditional(name: &str) -> bool {
+    ["nullif", "greatest", "least"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+}
+
+/// Selects the result type for `GREATEST`, `LEAST`, and `NULLIF` arguments.
+///
+/// # Errors
+///
+/// Returns the policy failure for invalid arity, unsupported inputs, or
+/// incompatible types. The engine owns conversion into Cassie's SQL errors.
+pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, ConditionalTypeError> {
+    if (name.eq_ignore_ascii_case("nullif") && arguments.len() != 2) || arguments.is_empty() {
+        return Err(ConditionalTypeError::InvalidArgumentCount {
+            function: name.to_owned(),
+        });
+    }
+    let mut common = DataType::Null;
+    for argument in arguments {
+        if !is_supported_conditional_type(argument) {
+            return Err(ConditionalTypeError::UnsupportedArgumentType {
+                function: name.to_owned(),
+            });
+        }
+        common = common_case_type(common.clone(), argument.clone())
+            .ok_or_else(|| incompatible_types(name, &common, argument))?;
+    }
+    let result = if name.eq_ignore_ascii_case("nullif") && common != DataType::Float {
+        arguments
+            .first()
+            .filter(|first| **first != DataType::Null)
+            .cloned()
+            .unwrap_or(common)
+    } else {
+        common
+    };
+    Ok(if result == DataType::Null {
+        DataType::Text
+    } else {
+        result
+    })
+}
+
+/// Infers argument types only for conditional functions and normalizes the
+/// selected floating-point domain with a single pass over the inferred types.
+pub fn coerce_function<A: Clone>(
+    function: &mut FunctionCall<A>,
+    mut expression_type: impl FnMut(&Expr<A>) -> Option<DataType>,
+) {
+    if !is_conditional(&function.name) {
+        return;
+    }
+    let types = function
+        .args
+        .iter()
+        .map(|argument| expression_type(argument).unwrap_or(DataType::Null))
+        .collect::<Vec<_>>();
+    if result_type(&function.name, &types).ok() != Some(DataType::Float) {
+        return;
+    }
+    for (argument, data_type) in function.args.iter_mut().zip(types) {
+        if is_integer_or_float(&data_type) {
+            *argument = float_carrier(argument.clone());
+        }
+    }
+}
+
+/// Normalizes COALESCE arguments after domain resolution. An existing lazy
+/// anchor bypasses inference, and incompatible arguments stop the type fold.
+pub fn coerce_coalesce<A>(
+    function: &mut FunctionCall<A>,
+    resolved_domains: bool,
+    mut expression_type: impl FnMut(&Expr<A>) -> Option<DataType>,
+) {
+    if !resolved_domains
+        || !function.name.eq_ignore_ascii_case("coalesce")
+        || has_float_domain(function)
+    {
+        return;
+    }
+    let result = function
+        .args
+        .iter()
+        .filter_map(&mut expression_type)
+        .try_fold(DataType::Null, common_case_type);
+    if result == Some(DataType::Float) {
+        function.args.push(float_carrier(Expr::Null));
+    }
+    if let Some(numeric @ DataType::Extended(ExtendedType::Numeric(_))) = result {
+        for argument in &mut function.args {
+            if matches!(
+                expression_type(argument),
+                Some(DataType::SmallInt | DataType::Int | DataType::BigInt)
+            ) {
+                *argument = Expr::Cast {
+                    expr: Box::new(std::mem::replace(argument, Expr::Null)),
+                    data_type: numeric.clone(),
+                    source_type: None,
+                    identity: CastIdentity::Scalar,
+                };
+            }
+        }
+    }
+}
+
+/// Returns whether a COALESCE AST already carries a lazy FLOAT domain anchor.
+#[must_use]
+pub fn has_float_domain<A>(function: &FunctionCall<A>) -> bool {
+    function.args.last().is_some_and(|argument| {
+        matches!(argument, Expr::Cast { expr, data_type: DataType::Float, .. } if matches!(expr.as_ref(), Expr::Null))
+            || original_operand(argument).is_some_and(|original| matches!(original, Expr::Null))
+    })
+}
+
+/// Wraps an expression in the private FLOAT carrier while preserving provenance.
+#[must_use]
+pub fn float_carrier<A>(operand: Expr<A>) -> Expr<A> {
+    if original_operand(&operand).is_some() {
+        return operand;
+    }
+    Expr::Cast {
+        expr: Box::new(Expr::Case {
+            operand: None,
+            branches: Vec::new(),
+            else_expr: Some(Box::new(operand)),
+        }),
+        data_type: DataType::Float,
+        source_type: None,
+        identity: CastIdentity::Scalar,
+    }
+}
+
+fn is_integer_or_float(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
+    )
+}
+
+fn is_supported_conditional_type(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Null
+            | DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+            | DataType::Text
+            | DataType::Boolean
+            | DataType::Enum(_)
+    )
+}
+
+fn incompatible_types(name: &str, left: &DataType, right: &DataType) -> ConditionalTypeError {
+    if let (DataType::Enum(left), DataType::Enum(right)) = (left, right) {
+        if !name.eq_ignore_ascii_case("nullif") {
+            return ConditionalTypeError::EnumTypeMismatch {
+                function: name.to_owned(),
+                source: right.name.clone(),
+                target: left.name.clone(),
+            };
+        }
+    }
+    ConditionalTypeError::IncompatibleTypes {
+        function: name.to_owned(),
+        left: left.clone(),
+        right: right.clone(),
+        equality: name.eq_ignore_ascii_case("nullif"),
+    }
+}
+
+#[cfg(test)]
+#[path = "conditional_tests.rs"]
+mod tests;

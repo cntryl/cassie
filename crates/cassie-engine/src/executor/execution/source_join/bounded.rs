@@ -6,6 +6,7 @@ use super::{
     JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
     SourceExecutionEnv, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::executor::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::DataType;
@@ -481,7 +482,7 @@ fn execute_right_build_streaming_bounded_inner_join(
             &spec.keys.right,
         ))
         .map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain bounded join build: {error}"
             ))
         })?;
@@ -668,7 +669,7 @@ pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
             if message.starts_with("query memory budget exceeded:")
     ) || matches!(
         error,
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(message))
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(message))
             if message.starts_with("query memory budget exceeded:")
     )
 }

@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls};
+use cassie_mutations::write::referential_action::{referenced_row_message, ForeignKeyAction};
+
+use super::{check_timeout, Cassie, CassieSession, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn stored_value_is_sql_null(
     cassie: &Cassie,
@@ -17,15 +20,15 @@ pub(super) fn delete_document_with_referential_actions(
     table: &str,
     row_id: &str,
     payload: &serde_json::Value,
-    cancellation: crate::runtime::QueryCancellationHandle,
-) -> Result<bool, crate::app::CassieError> {
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<bool, cassie_runtime::CassieError> {
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         std::time::Instant::now(),
         cancellation,
     );
     match delete_existing_row(cassie, None, table, row_id, payload, &controls)
-        .map_err(crate::app::CassieError::from)?
+        .map_err(cassie_runtime::CassieError::from)?
     {
         DeleteOutcome::Deleted(deleted) => Ok(deleted),
         DeleteOutcome::Restricted(error) => Err(error.into()),
@@ -138,7 +141,7 @@ fn preflight_update_actions(
         }
 
         if matches!(
-            foreign_key_action(constraint.foreign_key_on_update.as_deref()),
+            ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
             ForeignKeyAction::Cascade | ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault
         ) {
             collections.insert(child_table);
@@ -189,7 +192,7 @@ fn find_delete_restriction(
             continue;
         }
 
-        match foreign_key_action(constraint.foreign_key_on_delete.as_deref()) {
+        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
             ForeignKeyAction::Cascade => {
                 for child in child_rows {
                     if let Some(error) = find_delete_restriction(
@@ -261,7 +264,7 @@ fn collect_delete_action_collections(
             continue;
         }
 
-        match foreign_key_action(constraint.foreign_key_on_delete.as_deref()) {
+        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
             ForeignKeyAction::Cascade => {
                 collections.insert(child_table.clone());
                 for child in child_rows {
@@ -349,7 +352,7 @@ fn apply_delete_actions(
             continue;
         }
 
-        match foreign_key_action(constraint.foreign_key_on_delete.as_deref()) {
+        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
             ForeignKeyAction::Cascade => {
                 for child in child_rows {
                     check_timeout(controls)?;
@@ -369,8 +372,8 @@ fn apply_delete_actions(
                 }
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                let action = foreign_key_action(constraint.foreign_key_on_delete.as_deref());
-                let value = action_update_value(action, &constraint);
+                let action = ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref());
+                let value = action.update_value(constraint.default_value.as_ref());
                 let update = if matches!(action, ForeignKeyAction::SetNull) {
                     ChildReferenceUpdate::SqlNull
                 } else {
@@ -441,7 +444,7 @@ fn assert_referenced_values_can_change(
             continue;
         }
 
-        match foreign_key_action(constraint.foreign_key_on_update.as_deref()) {
+        match ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()) {
             ForeignKeyAction::Cascade
             | ForeignKeyAction::SetNull
             | ForeignKeyAction::SetDefault => {}
@@ -500,7 +503,7 @@ fn apply_referenced_update_actions(
             continue;
         }
 
-        match foreign_key_action(constraint.foreign_key_on_update.as_deref()) {
+        match ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()) {
             ForeignKeyAction::Cascade => {
                 if let Some(new_value) = new_value {
                     set_child_reference_values(
@@ -525,8 +528,8 @@ fn apply_referenced_update_actions(
                 }
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                let action = foreign_key_action(constraint.foreign_key_on_update.as_deref());
-                let value = action_update_value(action, &constraint);
+                let action = ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref());
+                let value = action.update_value(constraint.default_value.as_ref());
                 let update = if matches!(action, ForeignKeyAction::SetNull) {
                     ChildReferenceUpdate::SqlNull
                 } else {
@@ -592,7 +595,7 @@ fn referencing_constraints(
     cassie: &Cassie,
     referenced_table: &str,
     controls: &QueryExecutionControls,
-) -> Result<Vec<(String, crate::catalog::FieldConstraint)>, crate::app::CassieError> {
+) -> Result<Vec<(String, crate::catalog::FieldConstraint)>, cassie_runtime::CassieError> {
     let mut out = Vec::new();
     cassie.catalog.visit_referencing_constraints(
         referenced_table,
@@ -603,42 +606,6 @@ fn referencing_constraints(
         },
     )?;
     Ok(out)
-}
-
-#[path = "dml_referential_actions/row_wait.rs"]
-pub(super) mod row_wait;
-
-#[derive(Clone, Copy)]
-enum ForeignKeyAction {
-    Cascade,
-    SetNull,
-    SetDefault,
-    NoAction,
-    Restrict,
-}
-
-fn foreign_key_action(raw: Option<&str>) -> ForeignKeyAction {
-    match raw.unwrap_or("NO ACTION").to_ascii_uppercase().as_str() {
-        "CASCADE" => ForeignKeyAction::Cascade,
-        "SET NULL" => ForeignKeyAction::SetNull,
-        "SET DEFAULT" => ForeignKeyAction::SetDefault,
-        "RESTRICT" => ForeignKeyAction::Restrict,
-        _ => ForeignKeyAction::NoAction,
-    }
-}
-
-fn action_update_value(
-    action: ForeignKeyAction,
-    constraint: &crate::catalog::FieldConstraint,
-) -> serde_json::Value {
-    if matches!(action, ForeignKeyAction::SetDefault) {
-        constraint
-            .default_value
-            .clone()
-            .unwrap_or(serde_json::Value::Null)
-    } else {
-        serde_json::Value::Null
-    }
 }
 
 fn referencing_child_rows(
@@ -759,7 +726,10 @@ fn referenced_row_error(
     table: &str,
     reference_field: &str,
 ) -> QueryError {
-    QueryError::General(format!(
-        "foreign key constraint '{constraint_name}' on '{child_table}' still references '{table}.{reference_field}'"
+    QueryError::General(referenced_row_message(
+        constraint_name,
+        child_table,
+        table,
+        reference_field,
     ))
 }

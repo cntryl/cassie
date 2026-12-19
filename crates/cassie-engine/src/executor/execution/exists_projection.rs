@@ -49,7 +49,7 @@ pub(super) fn contains_routine_subquery(
 pub(super) fn reserve_clone(
     value: &impl serde::Serialize,
     context: &ExistsResolutionContext<'_>,
-) -> Result<crate::runtime::QueryMemoryReservation, QueryError> {
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
     Ok(admission::reserve_clone(value, context.controls)?)
 }
 

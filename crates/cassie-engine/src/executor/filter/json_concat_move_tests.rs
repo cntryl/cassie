@@ -54,8 +54,8 @@ fn should_retain_typed_extraction_result_after_moving_source() {
     use crate::executor::filter::{
         evaluate_expr_value_with_context, EvalContext, EvaluationMemory,
     };
-    use crate::runtime::QueryExecutionControls;
     use crate::types::{DataType, Value};
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::{collections::HashMap, time::Instant};
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());

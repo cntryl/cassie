@@ -1,12 +1,14 @@
 //! Choose exact integer index bounds for the first relation in a join chain.
 
+use crate::catalog::CatalogQueryIndexes;
 use cassie_core::request::accounted::AccountedVec;
+use cassie_storage::adapter::QueryStorageRequest;
 
-use crate::app::CassieError;
 use crate::catalog::{IndexKind, IndexMeta};
 use crate::executor::execution::index_read::index_trailing_keys_not_null;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
 
 use super::{

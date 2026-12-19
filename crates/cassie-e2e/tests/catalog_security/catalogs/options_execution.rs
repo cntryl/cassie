@@ -1,9 +1,10 @@
 //! Logical option arrays, empty relational behavior and retained execution owners.
 use crate::support_options_execution::physical;
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 #[test]

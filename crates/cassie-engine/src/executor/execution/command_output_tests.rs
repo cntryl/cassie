@@ -2,10 +2,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{QueryStatement, SetStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::QueryError;
 

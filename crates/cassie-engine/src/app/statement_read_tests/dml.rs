@@ -85,7 +85,11 @@ fn should_share_insert_select_data_across_joined_sources() {
     let (hook, committed) = fixture.commit_between_sources(120);
 
     // Act
-    execute(&fixture.cassie, &reader, "INSERT INTO destination (a, b) SELECT l.n, r.n FROM source_left l JOIN source_right r ON l.id = r.id");
+    execute(
+        &fixture.cassie,
+        &reader,
+        "INSERT INTO destination (a, b) SELECT l.n, r.n FROM source_left l JOIN source_right r ON l.id = r.id",
+    );
     drop(hook);
     let copied = execute(&fixture.cassie, &reader, "SELECT a, b FROM destination");
     let fresh = execute(
@@ -190,7 +194,11 @@ fn should_validate_insert_select_foreign_keys_after_the_source_scope_ends() {
         &reader,
         "CREATE TABLE source_parents (id INT PRIMARY KEY)",
     );
-    execute(&fixture.cassie, &reader, "CREATE TABLE source_children (id INT PRIMARY KEY, parent_id INT REFERENCES source_parents(id))");
+    execute(
+        &fixture.cassie,
+        &reader,
+        "CREATE TABLE source_children (id INT PRIMARY KEY, parent_id INT REFERENCES source_parents(id))",
+    );
     execute(
         &fixture.cassie,
         &reader,
@@ -239,11 +247,11 @@ fn should_cancel_insert_select_without_retaining_source_owners() {
         &reader,
         "CREATE TABLE destination (a INT, b INT)",
     );
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let cancel = cancellation.clone();
     let mut limits = fixture.cassie.runtime.limits();
     limits.query_memory_budget_bytes = 64 * 1024;
-    let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+    let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
         cancellation,
@@ -258,7 +266,7 @@ fn should_cancel_insert_select_without_retaining_source_owners() {
     // Act
     let result = fixture.cassie.execute_sql_with_controls(&reader,
         "INSERT INTO destination (a, b) SELECT l.n, r.n FROM source_left l JOIN source_right r ON l.id = r.id",
-        vec![], crate::app::ExecutionMode::SimpleQuery, &controls,
+        vec![], cassie_runtime::cache::ExecutionMode::SimpleQuery, &controls,
     );
     drop(hook);
     let retained = controls.current_query_memory_bytes();
@@ -277,7 +285,7 @@ fn should_cancel_insert_select_without_retaining_source_owners() {
         "cancellation followed the first source read"
     );
     assert!(
-        matches!(result, Err(crate::app::CassieError::QueryCanceled)),
+        matches!(result, Err(cassie_runtime::CassieError::QueryCanceled)),
         "canceled DML source must return QueryCanceled"
     );
     assert_eq!(copied, Vec::<Vec<Value>>::new());

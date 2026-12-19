@@ -11,18 +11,18 @@ use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::operator::{Demand, Operator, Scan};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::sort;
 use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.

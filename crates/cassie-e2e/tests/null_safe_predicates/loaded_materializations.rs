@@ -1,5 +1,5 @@
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_loaded_materialized_projection_rebuild_definition() {

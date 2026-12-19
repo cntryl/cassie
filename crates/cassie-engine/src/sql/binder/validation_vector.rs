@@ -1,4 +1,5 @@
-use super::{CassieError, DataType, Expr, FunctionCall};
+use super::{DataType, Expr, FunctionCall};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate_vector_function_query(
     function: &FunctionCall,

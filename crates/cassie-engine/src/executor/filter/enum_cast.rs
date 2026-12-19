@@ -6,10 +6,10 @@
 //! is `42846`, as in PostgreSQL.
 
 use super::{cast_scalar, ScalarValue};
-use crate::app::CassieError;
 use crate::executor::QueryError;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, EnumInputError, EnumRef, EnumValue, Value};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 fn query_error(error: DiagnosticError) -> QueryError {
@@ -94,7 +94,7 @@ fn scalar_enum(value: &Value) -> ScalarValue {
 fn out_of_enum(
     source: &EnumValue,
     target: &DataType,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     match target {
         // Text and domains over it are handled by the generic cast.
@@ -116,7 +116,7 @@ fn out_of_enum(
 pub(super) fn cast_from_enum(
     value: &ScalarValue,
     target: &DataType,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     match value {
         ScalarValue::Typed(TypedValue::Enum(source)) => out_of_enum(source, target, controls),

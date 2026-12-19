@@ -1,7 +1,8 @@
 //! The per-statement temporal view of a session: zone, styles and clocks.
 use std::sync::Arc;
 
-use super::{CassieError, CassieSession, SessionTransactionStatus};
+use super::{CassieSession, SessionTransactionStatus};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 mod tests;
@@ -67,7 +68,7 @@ impl CassieSession {
     /// Installs this session's temporal view into a statement's controls.
     pub(crate) fn install_temporal_session(
         &self,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let (session, is_posix) = self.temporal_session_and_origin()?;
         controls.install_temporal_session(Arc::new(session), is_posix);

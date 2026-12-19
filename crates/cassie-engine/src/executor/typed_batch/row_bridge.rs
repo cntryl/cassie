@@ -3,9 +3,9 @@ use std::mem::size_of;
 
 use super::{check_controls, relational::native_type, QueryError, TypedBatch};
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 
 pub(crate) fn from_rows(
     controls: &QueryExecutionControls,

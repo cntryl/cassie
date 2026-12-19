@@ -8,6 +8,7 @@
 //! whether a protected row exists.
 
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::graph_functions::{descriptors_of, failure};
 use super::{EvalContext, QueryError, Value};
@@ -244,7 +245,7 @@ fn find_element(
     let controls = if let Some(controls) = context.controls.or(ambient.as_ref()) {
         controls
     } else {
-        fallback = crate::runtime::QueryExecutionControls::from_limits(
+        fallback = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             std::time::Instant::now(),
         );
@@ -307,7 +308,7 @@ fn key_index(
         .collect::<Vec<_>>();
     crate::catalog::graph_key_index::scalar_key_index(
         &catalog,
-        Some(session),
+        |index, catalog| session.transaction_index_visible(index, catalog),
         &resolved.table,
         &columns,
     )
@@ -329,7 +330,7 @@ fn scan_for_element(
     resolved: &ResolvedMapping,
     key: &[KeyPart],
     changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<serde_json::Value>, QueryError> {
     let mut found = None;
     midge.scan_rows_until::<QueryError, _>(
@@ -354,7 +355,7 @@ fn pending_element(
     changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
     resolved: &ResolvedMapping,
     key: &[KeyPart],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<serde_json::Value>, QueryError> {
     for change in changes.values() {
         controls.check_interruption()?;

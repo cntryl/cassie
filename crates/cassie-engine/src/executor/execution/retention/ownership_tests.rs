@@ -7,13 +7,11 @@ use std::time::{Duration, Instant};
 use super::ownership::RetentionOwner;
 use super::{
     alter_retention_policy, create_retention_policy, drop_retention_policy,
-    enforce_retention_policy, Cassie, HashMap, QueryError, QueryExecutionControls,
+    enforce_retention_policy, Cassie, HashMap, QueryError,
 };
-use crate::app::CassieError;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::runtime::test_sync::join_test_thread;
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, AlterRetentionPolicyStatement, CreateRetentionPolicyStatement,
     EnforceRetentionPolicyStatement, QueryStatement, RetentionEnforcementMode,
@@ -21,6 +19,9 @@ use crate::sql::ast::{
 use crate::sql::binder::bind_with_context;
 use crate::types::Value;
 use cassie_binder::BindingContext;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::StorageFamily;
 
@@ -880,7 +881,8 @@ fn should_reject_retention_duration_unit_overflow() {
     let duration = format!("{} hours", i64::MAX);
 
     // Act
-    let parsed = super::parse_duration(&duration);
+    let parsed = cassie_maintenance::retention::window::parse_duration(&duration)
+        .map_err(QueryError::General);
 
     // Assert
     assert!(matches!(parsed, Err(QueryError::General(_))));

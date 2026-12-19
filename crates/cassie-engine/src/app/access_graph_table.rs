@@ -1,8 +1,9 @@
 //! Authorization of `GRAPH_TABLE` sources (#1256).
 
-use super::{CassieError, CassieSession, RoleObjectPrivilege};
+use super::{CassieSession, RoleObjectPrivilege};
 use crate::sql::ast::GraphTable;
 use cassie_catalog::object_identity::quote_identifier;
+use cassie_runtime::CassieError;
 
 impl crate::app::Cassie {
     /// A graph grants nothing: reading it needs `SELECT` on every table the pattern can

@@ -2,9 +2,9 @@
 //!
 //! The settings are catalog metadata only; no stored row changes.
 use super::{Cassie, QueryError};
-use crate::app::CassieError;
 use crate::catalog::ColumnStorageSetting;
 use crate::sql::ast::AlterTableOperation;
+use cassie_runtime::CassieError;
 
 /// Runs the `ALTER COLUMN` operations that change one column's default or
 /// nullability flag, or its storage metadata.

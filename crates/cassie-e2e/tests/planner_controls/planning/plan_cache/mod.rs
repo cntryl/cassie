@@ -2,9 +2,9 @@ use crate::support_sql::use_local_storage;
 use cassie::app::Cassie;
 use cassie::catalog::canonical_relation_name;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::ExecutionMode;
 use cassie::sql::parse_statement;
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::cache::ExecutionMode;
 
 use super::support_metrics as support;
 use support::*;

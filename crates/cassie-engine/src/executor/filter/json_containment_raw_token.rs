@@ -2,24 +2,24 @@
 #[cfg(test)]
 use super::Progress;
 use super::{render::RenderError, scan_observing};
-use crate::app::CassieError;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_SCAN: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_COPY: std::cell::RefCell<Option<(crate::runtime::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_SCAN: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COPY: std::cell::RefCell<Option<(cassie_runtime::controls::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_scan_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_SCAN.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_copy_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
     number: usize,
 ) {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = Some((handle, number)));
@@ -47,7 +47,7 @@ pub(in crate::executor::filter) fn copy(
     let mut result = String::new();
     result
         .try_reserve_exact(source.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if result.capacity() > source.len() {
         return Err(CassieError::ResourceLimit(
             "raw containment token exceeds its admission".into(),

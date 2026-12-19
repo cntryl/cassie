@@ -152,6 +152,16 @@ pub fn pow10(exponent: u32) -> BigInt {
 }
 
 impl Numeric {
+    /// Heap bytes retained by the magnitude of a finite numeric value.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        if let Self::Finite { mantissa, .. } = self {
+            usize::try_from(mantissa.bits().div_ceil(8)).unwrap_or(usize::MAX)
+        } else {
+            0
+        }
+    }
+
     #[must_use]
     pub fn zero() -> Self {
         Self::Finite {

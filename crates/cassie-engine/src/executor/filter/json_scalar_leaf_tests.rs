@@ -1,8 +1,9 @@
 use super::{from_value, ScalarValue};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::{EvalContext, EvaluationMemory};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn controls(budget: usize) -> QueryExecutionControls {

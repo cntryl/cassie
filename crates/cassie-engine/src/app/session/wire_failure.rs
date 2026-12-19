@@ -83,8 +83,8 @@ impl FailureAuthority {
 impl CassieSession {
     pub(crate) fn with_schema_attachment_guard<T>(
         &self,
-        attach: impl FnOnce() -> Result<T, super::CassieError>,
-    ) -> Result<T, super::CassieError> {
+        attach: impl FnOnce() -> Result<T, cassie_runtime::CassieError>,
+    ) -> Result<T, cassie_runtime::CassieError> {
         if !self.owns_transaction_lifecycle {
             return attach();
         }
@@ -96,7 +96,7 @@ impl CassieSession {
     pub fn try_with_current_operation_owner<T>(
         &self,
         publish: impl FnOnce(super::FailureAuthorityIdentity) -> T,
-    ) -> Result<T, super::CassieError> {
+    ) -> Result<T, cassie_runtime::CassieError> {
         let transaction = self
             .transaction
             .try_lock()
@@ -115,9 +115,9 @@ impl CassieSession {
     pub(crate) fn with_row_admission_owner<T>(
         &self,
         expected: Option<super::FailureAuthorityIdentity>,
-        controls: &crate::runtime::QueryExecutionControls,
-        claim: impl FnOnce(super::FailureAuthorityIdentity) -> Result<T, super::CassieError>,
-    ) -> Result<T, super::CassieError> {
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+        claim: impl FnOnce(super::FailureAuthorityIdentity) -> Result<T, cassie_runtime::CassieError>,
+    ) -> Result<T, cassie_runtime::CassieError> {
         let transaction = loop {
             controls.check_interruption()?;
             if let Some(transaction) = self
@@ -169,7 +169,7 @@ impl CassieSession {
     pub(super) fn ensure_operation_current_locked(
         &self,
         transaction: &super::SessionTransactionState,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         self.ensure_given_operation_current_locked(transaction, None)
     }
 
@@ -177,7 +177,7 @@ impl CassieSession {
         &self,
         transaction: &super::SessionTransactionState,
         authority: Option<&FailureAuthority>,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         if !self.owns_transaction_lifecycle {
             return Ok(());
         }
@@ -206,7 +206,7 @@ impl CassieSession {
         &self,
         transaction: &super::SessionTransactionState,
         authority: Option<&FailureAuthority>,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         let Some(authority) = authority.or(self.operation_failure_authority.as_ref()) else {
             return Ok(());
         };
@@ -260,7 +260,7 @@ impl CassieSession {
     pub(crate) fn rollback_for_operation(
         &self,
         authority: Option<&FailureAuthority>,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         if let Some(authority) = authority.or(self.operation_failure_authority.as_ref()) {
             if !authority.rollback_if_current(self) {
                 return Err(super::sequence_effect::changed());
@@ -301,7 +301,7 @@ impl CassieSession {
     #[doc(hidden)]
     pub fn ensure_admitted_operation_owner(
         authority: &FailureAuthority,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         let root = authority
             .root
             .upgrade()

@@ -3,9 +3,9 @@
 //! Each element is stored as its record document; the fields and their types
 //! come from the column's descriptor. A document the descriptor does not
 //! accept is data corruption (`XX001`).
-use crate::app::CassieError;
 use crate::types::composite::CompositeRef;
 use crate::types::{DataType, SqlArray, Value};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 /// The record descriptor of an array-of-composite column, at any depth.

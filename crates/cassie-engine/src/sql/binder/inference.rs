@@ -6,11 +6,10 @@ pub(crate) use expressions::{
     data_type_for_parameter_oid, infer_expr_type, integer_literal_type, known_expr_type,
 };
 
-#[path = "inference_types.rs"]
-mod types;
-pub(crate) use types::common_case_type;
 #[path = "inference_projection.rs"]
 mod projection;
+#[path = "inference_types.rs"]
+mod types;
 use projection::projection_schema;
 #[path = "inference_aliases.rs"]
 mod aliases;
@@ -19,9 +18,10 @@ mod set;
 pub(super) use set::{common_set_numeric_type, resolve_set_types, resolved_set_type};
 
 use super::{
-    virtual_views, BinaryOp, CassieError, Catalog, CommonTableExpression, CteQuery, DataType, Expr,
-    FieldSchema, FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
+    virtual_views, BinaryOp, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FieldSchema,
+    FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 /// # Errors
 ///

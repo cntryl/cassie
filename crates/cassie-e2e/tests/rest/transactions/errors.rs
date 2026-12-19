@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use reqwest::{Client, StatusCode};
 
 async fn spawn_rest_server(

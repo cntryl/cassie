@@ -1,7 +1,9 @@
 use cassie::catalog::canonical_relation_name;
 use cassie::config::EmbeddingsRuntimeConfig;
 use cassie::types::{DataType, FieldSchema, Schema};
-use cassie::{app::CassieError, Cassie, CassieRuntimeConfig};
+use cassie::Cassie;
+use cassie::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use std::env;
 use std::path::PathBuf;
 

@@ -1,8 +1,6 @@
-use super::{
-    filter, HashSet, QueryError, QueryExecutionControls, TokenizedFulltextDocument,
-    TokenizedHybridDocument,
-};
-use crate::runtime::QueryMemoryReservation;
+use super::{filter, HashSet, QueryError, TokenizedFulltextDocument, TokenizedHybridDocument};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) trait PostingListDocument {
     fn doc_id(&self) -> &str;

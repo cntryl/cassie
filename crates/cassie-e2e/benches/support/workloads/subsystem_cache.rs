@@ -1,9 +1,10 @@
 //! Production cache benchmark fixtures and their managed setup payloads.
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey};
 use std::sync::Arc;
 use std::time::Instant;
 
 use cassie::config::{CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::runtime::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, RuntimeState};
+use cassie::runtime::RuntimeState;
 use cassie::types::Value;
 use cassie_runtime::QueryResult;
 

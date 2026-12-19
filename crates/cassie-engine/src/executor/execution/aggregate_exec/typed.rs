@@ -1,21 +1,22 @@
 //! Streaming numeric aggregate boundary over the common typed transport.
-use super::boolean::BooleanState;
+use super::boolean;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
     check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
 };
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedSet;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
+use cassie_executor::aggregate::boolean::BooleanState;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ pub(super) enum State {
 
 impl State {
     fn new(name: &str) -> Option<Self> {
-        if let Some(state) = BooleanState::new(name) {
+        if let Some(state) = boolean::state_for(name) {
             return Some(Self::Boolean(state));
         }
         if name.eq_ignore_ascii_case("count") {
@@ -133,9 +134,9 @@ impl State {
         match self {
             Self::Boolean(state) => Ok(state.finish()),
             Self::Count(count) => Ok(Value::Int64(count)),
-            Self::Sum { sum, seen: true } => sum.finish_value(),
+            Self::Sum { sum, seen: true } => sum.finish_value().map_err(QueryError::from),
             Self::Sum { seen: false, .. } | Self::Avg { count: 0, .. } => Ok(Value::Null),
-            Self::Avg { sum, count } => sum.finish_mean(count),
+            Self::Avg { sum, count } => sum.finish_mean(count).map_err(QueryError::from),
             Self::MinMax { selected, .. } => Ok(selected.unwrap_or(Value::Null)),
         }
     }
@@ -153,7 +154,7 @@ struct Spec {
 
 struct Distinct {
     keys: KeyedSet<SemanticKey>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 impl Distinct {
@@ -484,7 +485,7 @@ pub(in crate::executor::execution) fn try_execute(
     )?;
     check_controls(controls)?;
     if controls.max_result_rows == 0 {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "query result row limit exceeded".to_owned(),
         )
         .into());
@@ -496,7 +497,7 @@ pub(in crate::executor::execution) fn try_execute(
                 mul(prepared.specs.len(), size_of::<(String, Value)>())?,
             )?,
             add(
-                size_of::<crate::runtime::QueryMemoryReservation>(),
+                size_of::<cassie_runtime::controls::QueryMemoryReservation>(),
                 2 * size_of::<usize>(),
             )?,
         )?,
@@ -535,7 +536,7 @@ pub(in crate::executor::execution) fn try_execute(
 struct PreparedSpecs {
     specs: Vec<Spec>,
     fields: Vec<String>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 fn prepare_specs(
@@ -579,7 +580,7 @@ fn prepare_spec(
     schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<Option<Spec>, QueryError> {
     if !function.order_by.is_empty()
         || function.is_distinct() && !function.name.eq_ignore_ascii_case("count")
@@ -651,7 +652,7 @@ fn prepare_direct_field(
     state: &State,
     schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<Option<(usize, bool)>, QueryError> {
     let Ok(reference) = crate::sql::ColumnIdentifierPath::parse(field) else {
         return Ok(None);
@@ -687,7 +688,7 @@ fn prepare_expression(
     state: &State,
     schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Expr>, QueryError> {
     memory.try_grow(crate::sql::parse_analysis::expression_clone_bytes(

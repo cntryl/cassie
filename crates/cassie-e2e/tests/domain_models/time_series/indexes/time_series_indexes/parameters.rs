@@ -55,7 +55,7 @@ fn should_prune_parameterized_time_series_ranges() {
                 ],
             )
             .expect("parameterized range");
-        let cancellation = cassie::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         cancellation.cancel();
         let canceled = cassie.execute_sql_with_cancellation(
             &session,

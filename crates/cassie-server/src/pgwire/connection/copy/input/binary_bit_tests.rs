@@ -1,8 +1,9 @@
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn frame(length: i32, payload: &[u8]) -> Vec<u8> {
     let mut frame = length.to_be_bytes().to_vec();

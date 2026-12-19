@@ -3,9 +3,10 @@
 
 use crate::midge::fulltext::FulltextRequestReads;
 
-use super::{filter, Cassie, QueryError, QueryExecutionControls};
-use crate::runtime::QueryMemoryReservation;
+use super::{filter, Cassie, QueryError};
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_search::query::{CompiledQuery, SearchQueryInput, SearchSyntax};
 use cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet;
 
@@ -21,17 +22,17 @@ pub(super) enum PersistedSearchLoad {
     Exact(&'static str),
 }
 
-fn is_query_control_error(error: &crate::app::CassieError) -> bool {
+fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
     matches!(
         error,
-        crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded
-            | crate::app::CassieError::ResourceLimit(_)
+        cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded
+            | cassie_runtime::CassieError::ResourceLimit(_)
     )
 }
 
-fn persisted_fallback_reason(error: &crate::app::CassieError) -> &'static str {
+fn persisted_fallback_reason(error: &cassie_runtime::CassieError) -> &'static str {
     if error.to_string().contains("missing_candidate_row") {
         "missing_candidate_row"
     } else {
@@ -79,7 +80,7 @@ pub(super) fn load_persisted_search_candidates(
         }
         SearchSyntax::Query => {
             let compiled = CompiledQuery::compile(input, analyzer)
-                .map_err(crate::app::CassieError::from)
+                .map_err(cassie_runtime::CassieError::from)
                 .map_err(QueryError::from)?;
             match cassie.midge.fulltext_candidate_set_for_query_controlled(
                 collection, index_name, &compiled, controls,

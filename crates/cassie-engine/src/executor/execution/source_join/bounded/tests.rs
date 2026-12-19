@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::app::Cassie;
 use crate::catalog::{canonical_relation_name, CollectionCardinalityStats};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled, OperatorSwitchingEnabled};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     side_selection, try_execute_indexed_bounded_inner_join_with_context,

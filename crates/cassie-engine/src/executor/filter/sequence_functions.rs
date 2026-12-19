@@ -4,11 +4,11 @@
 //! search path, or an OID. Values persist atomically in storage; `currval`
 //! and `lastval` read the calling session's history, as in PostgreSQL.
 use super::{CassieSession, QueryError, Value};
-use crate::app::CassieError;
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::SequenceError;
 use crate::types::ObjectIdKind;
 use cassie_catalog::object_identity::quote_identifier;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(
     name: &str,

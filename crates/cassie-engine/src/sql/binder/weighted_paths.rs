@@ -1,9 +1,10 @@
 //! Binding of the `graph_weighted_paths` table function (#1258): its arity, argument
 //! expressions and result column types. Graph data is never read while binding.
 
-use super::{BindingContext, CassieError, Catalog, DataType, HashSet, QuerySource};
+use super::{BindingContext, Catalog, DataType, HashSet, QuerySource};
 use crate::sql::ast::{FunctionCall, TableFunctionForm};
 use crate::sql::functions::graph_weighted::{self, ARGUMENTS};
+use cassie_runtime::CassieError;
 
 /// Checks the call has all nine positional arguments the parser produces.
 pub(super) fn validate(

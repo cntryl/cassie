@@ -2,8 +2,8 @@
 
 use super::support_sql::{assert_explain_contains, explain_plan_text};
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 #[test]

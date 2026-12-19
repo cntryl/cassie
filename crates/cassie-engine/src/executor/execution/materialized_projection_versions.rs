@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use super::materialized_projection::{
     build_specific_version, empty_command, now_ms, persist_projection_metadata,
 };
-use super::{catalog, Cassie, FunctionMeta, QueryError, QueryExecutionControls};
+use super::{catalog, Cassie, FunctionMeta, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 pub(super) fn repair_materialized_projection_version(

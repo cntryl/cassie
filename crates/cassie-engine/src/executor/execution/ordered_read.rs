@@ -3,9 +3,11 @@ use super::{
     CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
     LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::accounted::{Accounted, AccountedVec};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, OrderedRowBound, RowDecode};
 
 #[cfg(test)]
@@ -74,7 +76,7 @@ fn execute_ordered_column_top_k_with_projection_probe(
     params: &[Value],
     plan: &LogicalPlan,
     controls: &QueryExecutionControls,
-    mut projection_probe: impl FnMut() -> Result<(), crate::app::CassieError>,
+    mut projection_probe: impl FnMut() -> Result<(), cassie_runtime::CassieError>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if let Some(collection) = crate::sql::physical_collection(&plan.source) {
         if cassie
@@ -125,7 +127,7 @@ fn execute_ordered_row_id_page_with_projection_probe(
     params: &[Value],
     plan: &LogicalPlan,
     controls: &QueryExecutionControls,
-    mut projection_probe: impl FnMut() -> Result<(), crate::app::CassieError>,
+    mut projection_probe: impl FnMut() -> Result<(), cassie_runtime::CassieError>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let Some(spec) = ordered_row_id_page_spec(plan, params) else {
         return Ok(None);
@@ -176,7 +178,7 @@ fn execute_ordered_row_id_page_with_projection_probe(
             continue;
         }
         if rows.len() >= controls.max_result_rows {
-            return Err(crate::app::CassieError::ResourceLimit(format!(
+            return Err(cassie_runtime::CassieError::ResourceLimit(format!(
                 "query result row limit exceeded: {} > {}",
                 rows.len().saturating_add(1),
                 controls.max_result_rows
@@ -201,7 +203,7 @@ fn execute_ordered_row_id_page_with_projection_probe(
                 schema.as_ref(),
                 controls,
             )
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
         })?;
     }
     check_timeout(controls)?;
@@ -310,7 +312,7 @@ fn ordered_projection_row(
         }
         bytes = add(
             bytes,
-            std::mem::size_of::<crate::runtime::QueryMemoryReservation>()
+            std::mem::size_of::<cassie_runtime::controls::QueryMemoryReservation>()
                 + 2 * std::mem::size_of::<usize>(),
         )?;
         let memory = controls.reserve_query_memory(bytes)?;
@@ -569,8 +571,8 @@ fn accounted_bound(
         .transpose()
 }
 
-fn ordered_accounting_overflow() -> crate::app::CassieError {
-    crate::app::CassieError::ResourceLimit("ordered query accounting overflow".to_owned())
+fn ordered_accounting_overflow() -> cassie_runtime::CassieError {
+    cassie_runtime::CassieError::ResourceLimit("ordered query accounting overflow".to_owned())
 }
 
 fn accounted_ordered_projection(
@@ -681,7 +683,7 @@ fn push_ordered_column_top_k(
                 .ok_or_else(ordered_accounting_overflow)?;
             heap_memory.try_grow(bytes)?;
             top.try_reserve_exact(additional).map_err(|error| {
-                crate::app::CassieError::ResourceLimit(format!(
+                cassie_runtime::CassieError::ResourceLimit(format!(
                     "unable to retain ordered column heap: {error}"
                 ))
             })?;

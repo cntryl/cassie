@@ -1,11 +1,11 @@
 use super::{
-    inference, Analyzer, CassieError, CommonTableExpression, CteQuery, CteScope, DataType, Expr,
-    OutputField, OutputFields, QuerySource, QueryStatement, SelectItem, SelectStatement,
-    SetOperator,
+    inference, Analyzer, CommonTableExpression, CteQuery, CteScope, DataType, Expr, OutputField,
+    OutputFields, QuerySource, QueryStatement, SelectItem, SelectStatement, SetOperator,
 };
 use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
+use cassie_runtime::CassieError;
 
 pub(super) struct SourceScope {
     pub(super) output: OutputFields,
@@ -141,7 +141,7 @@ impl Analyzer<'_> {
 
             QuerySource::Aliased { source, alias, .. } => {
                 let inner = self.source(source, ctes, outer_fields)?;
-                let qualifier = super::super::aliases::qualifier(alias);
+                let qualifier = cassie_binder::aliases::qualifier(alias);
                 let mut result = exported_scope(inner.output, std::slice::from_ref(&qualifier));
                 let lookup = inner
                     .lookup

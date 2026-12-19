@@ -2,8 +2,9 @@
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::Fields;
 
@@ -47,11 +48,11 @@ pub(super) fn sort_lexical<'a>(
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_LEXICAL_SORT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_LEXICAL_SORT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_lexical_sort_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_lexical_sort_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_LEXICAL_SORT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -78,11 +79,11 @@ fn sort_inner<'a>(
     let first_memory;
     let mut first;
     (first, first_memory) =
-        crate::runtime::owned_memory::try_reserve_vec(fields.entries.len(), &fields.memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(fields.entries.len(), &fields.memory)?;
     let second_memory;
     let mut second;
     (second, second_memory) =
-        crate::runtime::owned_memory::try_reserve_vec(fields.entries.len(), &fields.memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(fields.entries.len(), &fields.memory)?;
     for index in 0..fields.entries.len() {
         controls.check_interruption()?;
         first.push(index);

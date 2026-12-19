@@ -1,6 +1,6 @@
 use super::super::collection_json as aggregate_json;
 use super::*;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 #[test]
 fn should_retain_any_value_reservation_through_serial_output_aliases() {

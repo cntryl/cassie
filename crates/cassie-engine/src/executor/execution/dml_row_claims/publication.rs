@@ -1,19 +1,19 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
-use super::super::dml_referential_actions::row_wait::ReferenceProof;
 use crate::app::StatementReadScope;
-use crate::app::{
-    Cassie, CassieError, CassieSession, FailureAuthorityIdentity, TransactionErrorKind,
-};
+use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
 use crate::catalog::{Catalog, FieldConstraint, FunctionMeta};
 use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     ArraySubscript, DeleteStatement, Expr, MergeAction, MergeStatement, SelectItem, UpdateStatement,
 };
+use cassie_mutations::write::referential_row_wait::ReferenceProof;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -196,7 +196,7 @@ impl RowWaitContext<'_> {
             self.mutation.table(),
             self.mutation.deletes_rows(),
             self.mutation.updated_fields(),
-            self.functions,
+            |expression| expression_uses_live_catalog(expression, self.functions),
             controls,
         )
     }

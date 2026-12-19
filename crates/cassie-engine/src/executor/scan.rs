@@ -1,15 +1,17 @@
-use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
+use crate::app::{Cassie, CassieSession, SessionRowCursor};
 use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
-use crate::runtime::{
-    column_batch_metrics::ColumnBatchScanMetrics, QueryExecutionControls, QueryMemoryReservation,
-};
+use crate::runtime::column_batch_metrics::ColumnBatchScanMetrics;
 use crate::types::row_identity::{
     is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
 };
 use crate::types::{DataType, Value, Vector};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::RowFilter;
 use cassie_storage::adapter::{
     ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
@@ -18,25 +20,24 @@ use cassie_storage::adapter::{
 use std::collections::HashSet;
 use std::time::Duration;
 
-mod character_arrays;
+use cassie_executor::scan::character_arrays;
 #[doc(hidden)]
 pub mod composite_arrays;
 mod controlled_source;
+use cassie_executor::scan::enum_values;
+pub(crate) use character_arrays::{
+    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
+};
 pub(crate) use composite_arrays::element_descriptor as composite_array_descriptor;
 #[doc(hidden)]
 pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
-mod enum_values;
-pub(crate) use character_arrays::{
-    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
-};
 mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{
     full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
     own_proven_document, projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
-    ProvenLayout,
 };
 mod field_lookup;
 mod ordered_projection_accounting;
@@ -144,7 +145,7 @@ impl ProjectedScanStream<'_> {
         let Some(row) = batch.last() else {
             return Ok(None);
         };
-        let retained = crate::executor::retained_memory::add(
+        let retained = cassie_runtime::memory::retained::add(
             extra_bytes(row)?,
             std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
         )?;

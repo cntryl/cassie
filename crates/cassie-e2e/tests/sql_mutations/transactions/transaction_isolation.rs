@@ -1,8 +1,8 @@
 //! PostgreSQL 18.6 transaction isolation boundaries tracked by #819.
 
 use super::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_admit_selected_read_write_repeatable_read_forms() {
@@ -56,8 +56,8 @@ fn should_reject_read_write_mode_after_a_repeatable_snapshot() {
     // Assert
     assert!(matches!(
         failure.expect_err("mode fixed by snapshot"),
-        cassie::app::CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+        cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
             ..
         }
     ));
@@ -154,7 +154,7 @@ fn should_reject_set_repeatable_read_after_snapshot_capture() {
     assert!(matches!(
         error,
         CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+            kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
             ..
         }
     ));
@@ -186,7 +186,7 @@ fn should_reject_set_repeatable_read_after_savepoint_before_snapshot_capture() {
     assert!(matches!(
         error,
         CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+            kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
             ..
         }
     ));
@@ -268,8 +268,8 @@ fn should_keep_the_row_fence_after_repeatable_writes_are_tightened_to_read_only(
     // Assert
     assert!(matches!(
         failure.expect_err("mode tightening cannot remove FCW"),
-        cassie::app::CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::SerializationFailure,
+        cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             ..
         }
     ));
@@ -323,8 +323,8 @@ fn should_retain_write_authority_for_a_restorable_savepoint_mode() {
     assert_eq!(own.rows(), &[vec![cassie::types::Value::Int64(2)]]);
     assert!(matches!(
         failure.expect_err("capture retained its original FCW authority"),
-        cassie::app::CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::SerializationFailure,
+        cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             ..
         }
     ));
@@ -364,7 +364,7 @@ fn should_apply_set_transaction_mode_list_given_isolation_and_read_only() {
     assert!(matches!(
         write,
         Err(CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::ReadOnlyTransaction,
+            kind: cassie_runtime::error::TransactionErrorKind::ReadOnlyTransaction,
             ..
         })
     ));
@@ -419,7 +419,7 @@ fn should_reject_set_transaction_isolation_mode_after_a_query() {
     assert!(matches!(
         error,
         CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+            kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
             ..
         }
     ));

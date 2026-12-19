@@ -1,8 +1,9 @@
 //! Preserve positional CTE output aliases when replacing a reference.
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CommonTableExpression, QuerySource, SelectItem, SelectStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 pub(super) fn copy(
     cte: &CommonTableExpression,

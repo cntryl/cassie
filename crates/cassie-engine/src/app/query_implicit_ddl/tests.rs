@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::Instant;
 

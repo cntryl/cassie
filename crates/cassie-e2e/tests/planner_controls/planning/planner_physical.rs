@@ -1,7 +1,6 @@
 #![allow(unused_imports, dead_code)]
-use cassie::app::CassieError;
 use cassie::catalog::{Catalog, IndexKind, IndexMeta};
-use cassie::planner::{logical, optimizer, physical, physical::Operator};
+use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
     BinaryOp, Expr, InsertSource, JoinKind, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SortDirection,
@@ -9,6 +8,8 @@ use cassie::sql::ast::{
 use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
+use cassie_planner::physical::Operator;
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {
@@ -88,7 +89,7 @@ fn should_build_physical_operators_in_execution_order() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.operators.len(), 6);
@@ -136,7 +137,8 @@ fn should_keep_scan_operator_for_parallel_scan_candidates() {
         let logical = logical::plan(&bound).expect("logical plan");
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.operators.len(), 2);
@@ -165,7 +167,8 @@ fn should_keep_fixed_plan_adaptive_diagnostics_disabled() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(!physical_plan.adaptive_plan.enabled);
@@ -198,7 +201,8 @@ fn should_mark_literal_equality_filter_as_pushed_down() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan.read.predicate_pushdown);
@@ -226,7 +230,8 @@ fn should_mark_projected_scan_fields_for_projection_pruning() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(
@@ -256,7 +261,8 @@ fn should_mark_scan_limit_for_limit_pushdown() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.read.scan_limit, Some(25));
@@ -283,13 +289,20 @@ fn should_mark_order_limit_query_as_top_k() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan.top_k.enabled);
         assert_eq!(physical_plan.top_k.limit, Some(5));
-        assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Heap);
-        assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+        assert_eq!(
+            physical_plan.top_k.mode,
+            cassie_planner::physical::TopKMode::Heap
+        );
+        assert_eq!(
+            physical_plan.read.early_stop,
+            cassie_planner::physical::EarlyStopMode::None
+        );
     });
 }
 
@@ -314,7 +327,7 @@ fn should_plan_join_source_with_physical_join_operator() {
         logical::rewrite_reserved_id_references(&mut logical, &catalog);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.collection, "join");
@@ -359,27 +372,31 @@ fn should_mark_row_id_filter_as_point_lookup_access_path() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(
             physical_plan.read.access_path,
-            physical::ReadAccessPath::PointLookup
+            cassie_planner::physical::ReadAccessPath::PointLookup
         );
         assert_eq!(physical_plan.read.access_path_reason, "point-lookup-id");
         assert_eq!(physical_plan.read.fallback_reason, None);
         assert_eq!(
             physical_plan.read.pagination_strategy,
-            physical::PaginationStrategy::None
+            cassie_planner::physical::PaginationStrategy::None
         );
-        assert_eq!(physical_plan.top_k.mode, physical::TopKMode::None);
+        assert_eq!(
+            physical_plan.top_k.mode,
+            cassie_planner::physical::TopKMode::None
+        );
         assert_eq!(
             physical_plan.read.early_stop,
-            physical::EarlyStopMode::PointLookup
+            cassie_planner::physical::EarlyStopMode::PointLookup
         );
         assert_eq!(
             physical_plan.projection.shape,
-            physical::ProjectionShape::MaterializedProjection
+            cassie_planner::physical::ProjectionShape::MaterializedProjection
         );
     });
 }
@@ -405,22 +422,26 @@ fn should_mark_row_id_order_limit_as_storage_top_k() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(
             physical_plan.read.access_path,
-            physical::ReadAccessPath::CollectionScan
+            cassie_planner::physical::ReadAccessPath::CollectionScan
         );
         assert_eq!(physical_plan.read.access_path_reason, "row-key-top-k");
         assert_eq!(
             physical_plan.read.pagination_strategy,
-            physical::PaginationStrategy::Limit
+            cassie_planner::physical::PaginationStrategy::Limit
         );
-        assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Storage);
+        assert_eq!(
+            physical_plan.top_k.mode,
+            cassie_planner::physical::TopKMode::Storage
+        );
         assert_eq!(
             physical_plan.read.early_stop,
-            physical::EarlyStopMode::StorageTopK
+            cassie_planner::physical::EarlyStopMode::StorageTopK
         );
     });
 }
@@ -446,16 +467,16 @@ fn should_mark_row_id_cursor_as_keyset_pagination() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.read.access_path_reason, "row-key-keyset");
         assert_eq!(
             physical_plan.read.pagination_strategy,
-            physical::PaginationStrategy::Keyset
+            cassie_planner::physical::PaginationStrategy::Keyset
         );
-        assert_eq!(physical_plan.top_k.mode, physical::TopKMode::None);
-        assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::Keyset);
+        assert_eq!(physical_plan.top_k.mode, cassie_planner::physical::TopKMode::None);
+        assert_eq!(physical_plan.read.early_stop, cassie_planner::physical::EarlyStopMode::Keyset);
     });
 }
 
@@ -480,7 +501,8 @@ fn should_mark_row_id_offset_page_as_degraded_offset() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(
@@ -493,9 +515,12 @@ fn should_mark_row_id_offset_page_as_degraded_offset() {
         );
         assert_eq!(
             physical_plan.read.pagination_strategy,
-            physical::PaginationStrategy::DegradedOffset
+            cassie_planner::physical::PaginationStrategy::DegradedOffset
         );
-        assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+        assert_eq!(
+            physical_plan.read.early_stop,
+            cassie_planner::physical::EarlyStopMode::None
+        );
     });
 }
 
@@ -520,12 +545,13 @@ fn should_fallback_from_point_lookup_to_collection_scan_with_offset() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(
             physical_plan.read.access_path,
-            physical::ReadAccessPath::CollectionScan
+            cassie_planner::physical::ReadAccessPath::CollectionScan
         );
         assert_eq!(
             physical_plan.read.fallback_reason,
@@ -533,7 +559,7 @@ fn should_fallback_from_point_lookup_to_collection_scan_with_offset() {
         );
         assert_eq!(
             physical_plan.read.pagination_strategy,
-            physical::PaginationStrategy::Offset
+            cassie_planner::physical::PaginationStrategy::Offset
         );
     });
 }
@@ -588,14 +614,14 @@ fn should_mark_composite_equality_as_prefix_scan() {
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
         let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+            cassie_planner::physical::build_with_indexes::<_, _, cassie_catalog::CollectionSchema>(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
             physical_plan.read.selected_index.as_deref(),
             Some("planner_prefix_scan_tenant_status_idx")
         );
-        assert_eq!(physical_plan.read.access_path, physical::ReadAccessPath::PrefixScan);
+        assert_eq!(physical_plan.read.access_path, cassie_planner::physical::ReadAccessPath::PrefixScan);
         assert_eq!(physical_plan.read.access_path_reason, "scalar-index-prefix");
     });
 }
@@ -644,8 +670,11 @@ fn should_mark_range_filter_as_range_scan() {
         let indexes = catalog.list_indexes("planner_range_scan");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -654,7 +683,7 @@ fn should_mark_range_filter_as_range_scan() {
         );
         assert_eq!(
             physical_plan.read.access_path,
-            physical::ReadAccessPath::RangeScan
+            cassie_planner::physical::ReadAccessPath::RangeScan
         );
         assert_eq!(physical_plan.read.access_path_reason, "scalar-index-range");
     });
@@ -704,8 +733,11 @@ fn should_mark_order_limit_as_ordered_bounded_scan_when_index_matches() {
         let indexes = catalog.list_indexes("planner_ordered_bounded");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -714,9 +746,12 @@ fn should_mark_order_limit_as_ordered_bounded_scan_when_index_matches() {
         );
         assert_eq!(
             physical_plan.read.access_path,
-            physical::ReadAccessPath::OrderedBoundedScan
+            cassie_planner::physical::ReadAccessPath::OrderedBoundedScan
         );
-        assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Storage);
+        assert_eq!(
+            physical_plan.top_k.mode,
+            cassie_planner::physical::TopKMode::Storage
+        );
     });
 }
 
@@ -765,14 +800,14 @@ fn should_report_fallback_when_secondary_ordering_proof_is_missing() {
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
         let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+            cassie_planner::physical::build_with_indexes::<_, _, cassie_catalog::CollectionSchema>(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
             physical_plan.read.selected_index.as_deref(),
             Some("planner_ordering_fallback_title_idx")
         );
-        assert_eq!(physical_plan.read.access_path, physical::ReadAccessPath::CollectionScan);
+        assert_eq!(physical_plan.read.access_path, cassie_planner::physical::ReadAccessPath::CollectionScan);
         assert_eq!(
             physical_plan.read.fallback_reason.as_deref(),
             Some("index-order-proof-missing")
@@ -802,11 +837,11 @@ fn should_mark_exists_predicate_as_semi_join() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.join.strategy.as_deref(), Some("semi"));
-        assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::Exists);
+        assert_eq!(physical_plan.read.early_stop, cassie_planner::physical::EarlyStopMode::Exists);
     });
 }
 
@@ -832,11 +867,11 @@ fn should_mark_not_exists_predicate_as_anti_join() {
         let logical = optimizer::optimize(logical);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert_eq!(physical_plan.join.strategy.as_deref(), Some("anti"));
-        assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::Exists);
+        assert_eq!(physical_plan.read.early_stop, cassie_planner::physical::EarlyStopMode::Exists);
     });
 }
 
@@ -867,7 +902,7 @@ fn should_build_physical_operators_for_hybrid_search() {
         logical::rewrite_reserved_id_references(&mut logical, &catalog);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan

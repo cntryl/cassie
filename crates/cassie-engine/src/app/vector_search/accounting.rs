@@ -1,8 +1,9 @@
 use std::collections::BinaryHeap;
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 use super::{compare_scored_vector_candidates, ScoredVectorCandidate};
@@ -153,7 +154,7 @@ fn size_overflow() -> CassieError {
 }
 
 pub(super) fn json_bytes(value: &serde_json::Value) -> Result<usize, CassieError> {
-    crate::runtime::accounted::json::retained_bytes(value)
+    cassie_runtime::accounted::json::retained_bytes(value)
 }
 
 pub(super) fn type_name_bytes(data_type: &crate::types::DataType) -> Result<usize, CassieError> {

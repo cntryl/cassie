@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use crate::support_pgwire as wire;
 use crate::support_sql_fixture::sql_fixture_with_config;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 fn current_thread_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()

@@ -1,5 +1,6 @@
 //! Fitting sort run admission before any key or spill record is created.
 
+use crate::app::StatementReadControls;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -7,7 +8,8 @@ use cassie_core::request::RequestMemoryRefusal;
 
 use crate::app::StatementDataRead;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 thread_local! {
     static OWNER: Cell<Option<*const StatementDataRead>> = const { Cell::new(None) };
@@ -44,7 +46,7 @@ pub(super) fn reserve(
         .map(QueryMemoryReservation::from_core)
         .map_err(|refusal| match refusal {
             RequestMemoryRefusal::LocalLimit(error) => QueryError::SortRunWorkspaceRefused(error),
-            other => QueryError::from(crate::runtime::memory_budget_error(
+            other => QueryError::from(cassie_runtime::controls::memory_budget_error(
                 other.into_budget_error(),
             )),
         })

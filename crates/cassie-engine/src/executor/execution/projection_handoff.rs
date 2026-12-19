@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use super::dispatch::streamed_copy_state_bytes;
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
-use crate::executor::retained_memory::{add, grown_capacity, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::SelectItem;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 
 pub(super) struct ProjectionOutputMemory {
     memory: QueryMemoryReservation,
@@ -228,9 +229,9 @@ impl ProjectionOutputMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
     use crate::types::Value;
+    use cassie_runtime::CassieError;
     use std::time::Instant;
 
     #[test]

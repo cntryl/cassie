@@ -1,8 +1,9 @@
 //! Typed integer/BYTEA NULLs, stored columns, cache and query ownership.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_preserve_int2_encode_given_null_input_when_the_cast_is_evaluated() {
@@ -119,7 +120,10 @@ fn physical(
     let parsed = cassie::sql::parse_statement(sql).expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    std::sync::Arc::new(cassie::planner::physical::build(logical))
+    std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical))
 }
 
 #[test]

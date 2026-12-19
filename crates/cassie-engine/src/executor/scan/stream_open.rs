@@ -1,7 +1,8 @@
 use super::{
     controlled_storage_error, uses_controlled_row_scan, Cassie, CassieSession, ProjectedScanStream,
-    QueryExecutionControls, RowDecode,
+    RowDecode,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::RowTraversal;
 
 #[cfg(test)]

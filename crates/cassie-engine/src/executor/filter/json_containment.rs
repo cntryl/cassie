@@ -2,8 +2,8 @@
 use serde_json::value::RawValue;
 
 use super::{json_document, BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::extended::TypedOperator;
+use cassie_runtime::CassieError;
 
 #[path = "json_containment_walk.rs"]
 mod walk;
@@ -11,7 +11,7 @@ mod walk;
 pub(super) fn evaluate_nested(
     candidate: &str,
     required: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     after_scalar: &mut impl FnMut(bool),
 ) -> Result<bool, QueryError> {
     walk::evaluate_nested(candidate, required, controls, after_scalar)
@@ -36,7 +36,7 @@ pub(super) fn evaluate_with_controls(
     op: &BinaryOp,
     left: &ScalarValue,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     evaluate_observing(op, left, right, controls, |_| {})
 }
@@ -45,7 +45,7 @@ fn evaluate_observing(
     op: &BinaryOp,
     left: &ScalarValue,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     after_scalar: impl FnMut(bool),
 ) -> Result<ScalarValue, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {

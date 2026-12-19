@@ -3,7 +3,8 @@ use super::{
     Selector,
 };
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -251,7 +252,7 @@ fn should_release_decoded_with_output_owners_after_actual_copy_cancellation() {
         |progress| {
             if matches!(
                 progress,
-                crate::runtime::accounted::compact_json::Progress::Copy
+                cassie_runtime::accounted::compact_json::Progress::Copy
             ) {
                 copied += 1;
                 cancellation.cancel();

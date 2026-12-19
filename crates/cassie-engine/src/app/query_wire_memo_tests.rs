@@ -1,8 +1,8 @@
 use super::*;
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =

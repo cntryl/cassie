@@ -1,11 +1,11 @@
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{
-    ExecutionMode, ExecutionResultCacheKey, QueryExecutionControls, RuntimeState,
-};
+use crate::runtime::RuntimeState;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
@@ -153,14 +153,12 @@ fn should_release_cache_backing_capacity_after_invalidation() {
 
     // Act
     runtime.invalidate_execution_result_cache();
-    let cache = runtime.execution_result_cache.lock().expect("cache");
-    let capacities = (cache.entries.capacity(), cache.order.capacity());
-    drop(cache);
+    let retained = runtime.execution_result_cache_retained_bytes();
     let alias_still_admitted = producer.current_query_memory_bytes();
     drop(alias);
 
     // Assert
-    assert_eq!(capacities, (0, 0));
+    assert_eq!(retained, 0);
     assert!(alias_still_admitted > 640);
     assert_eq!(producer.current_query_memory_bytes(), 0);
 }
@@ -233,7 +231,7 @@ fn should_preserve_resident_key_leases_when_a_different_producer_replaces_the_pa
 }
 
 #[test]
-fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_fails() {
+fn should_preserve_existing_cache_owners_when_new_key_admission_fails() {
     // Arrange
     let producer = controls(1_048_576);
     let requester = controls(1_048_576);
@@ -251,24 +249,9 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
         .expect("requesting view");
     let mut new_key = key();
     new_key.sql_fingerprint = 1000;
-    let key_heap = new_key.user.capacity()
-        + new_key.database.as_ref().expect("database").capacity()
-        + new_key.search_path.capacity() * std::mem::size_of::<String>()
-        + new_key
-            .search_path
-            .iter()
-            .map(String::capacity)
-            .sum::<usize>();
-    let map_bytes = crate::executor::retained_memory::hash_table_bytes::<(
-        ExecutionResultCacheKey,
-        super::ExecutionResultCacheEntry,
-    )>(8)
-    .expect("map bound");
     let blocker = requester
-        .reserve_query_memory(
-            1_048_576 - requester.current_query_memory_bytes() - 2 * key_heap - map_bytes,
-        )
-        .expect("leave exactly keys plus first replacement container");
+        .reserve_query_memory(1_048_576 - requester.current_query_memory_bytes() - 1)
+        .expect("leave less than one key copy of request budget");
     let requester_before = requester.current_query_memory_bytes();
 
     // Act
@@ -276,15 +259,12 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
     let after = runtime.snapshot();
     let requester_after = requester.current_query_memory_bytes();
     let producer_after = producer.current_query_memory_bytes();
-    let cache = runtime.execution_result_cache.lock().expect("cache");
-    let capacities = (cache.entries.capacity(), cache.order.capacity());
+    let retained = runtime.execution_result_cache_retained_bytes();
     let original_keys = (0..4).all(|fingerprint| {
-        cache
-            .entries
-            .keys()
-            .any(|key| key.sql_fingerprint == fingerprint)
+        let mut existing = key();
+        existing.sql_fingerprint = fingerprint;
+        runtime.execution_result_cache_lookup(&existing).is_some()
     });
-    drop(cache);
     runtime.invalidate_execution_result_cache();
     drop(candidate);
     drop(blocker);
@@ -310,7 +290,11 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
             .get("memory_budget"),
         Some(&1)
     );
-    assert_eq!(capacities, (7, 4));
+    assert_eq!(
+        retained,
+        usize::try_from(before.execution_result_cache.accounted_retained_bytes)
+            .expect("retained bytes fit the local address space")
+    );
     assert!(original_keys);
     assert_eq!(producer_after, before_live);
     assert_eq!(requester_after, requester_before);
@@ -321,7 +305,7 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
 #[test]
 fn should_charge_only_shared_cache_view_headers_to_the_pool() {
     // Arrange
-    use crate::runtime::QueryMemoryReservation;
+    use cassie_runtime::controls::QueryMemoryReservation;
     use std::num::NonZeroUsize;
 
     let budget = 64 * 1024;

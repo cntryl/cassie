@@ -1,7 +1,7 @@
 //! Independent literals on real batch boundaries and source-owner partitions.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 

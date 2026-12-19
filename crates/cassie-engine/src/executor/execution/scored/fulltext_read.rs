@@ -8,9 +8,11 @@ use super::{
     HashMap, HashSet, Instant, PostingListDocument, QueryError, Value,
 };
 use crate::executor::scan;
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::{FulltextIndexOptions, QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::FulltextIndexOptions;
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_search::query::SearchQueryInput;
 
 #[path = "fulltext_read/accounting.rs"]
@@ -287,7 +289,7 @@ fn load_tokenized_read_documents(
                     .saturating_add(super::memory::tokenized_text_upper_bound(text, analyzer)),
             )?;
             search_documents.try_reserve_exact(1).map_err(|error| {
-                QueryError::from(crate::app::CassieError::ResourceLimit(format!(
+                QueryError::from(cassie_runtime::CassieError::ResourceLimit(format!(
                     "unable to retain filtered fulltext source: {error}"
                 )))
             })?;

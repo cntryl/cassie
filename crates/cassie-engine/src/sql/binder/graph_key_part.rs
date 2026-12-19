@@ -7,12 +7,13 @@
 //! argument's static type is known. The constructors are cast to their reserved
 //! type so the result column carries it on the wire.
 use super::coalesce_results::ResultTypes;
-use super::{CassieError, DataType, Expr, FunctionCall};
+use super::{DataType, Expr, FunctionCall};
 use crate::sql::ast::CastIdentity;
 use crate::sql::functions::graph_types::{
     EDGE_REF, EDGE_REF_TYPED, KEY_PART, KEY_PART_TAGGED, VERTEX_REF, VERTEX_REF_TYPED,
 };
 use crate::types::composite::CompositeRef;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 #[path = "graph_function_occurrences.rs"]

@@ -1,8 +1,9 @@
 //! Size and encoding helpers on real stored rows and reusable plans.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_parse_stored_sizes_given_decimal_text_when_rows_are_projected() {
@@ -117,7 +118,10 @@ fn physical(fixture: &SqlFixture) -> std::sync::Arc<cassie::planner::physical::P
         cassie::sql::parse_statement("SELECT pg_size_bytes($1::TEXT) AS output").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    std::sync::Arc::new(cassie::planner::physical::build(logical))
+    std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical))
 }
 
 #[test]

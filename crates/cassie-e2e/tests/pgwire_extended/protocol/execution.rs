@@ -17,7 +17,7 @@ use pgwire_support::{
 type WireFrame = (u8, Vec<u8>);
 type PgwireReader<'a> = tokio::io::BufReader<tokio::net::tcp::ReadHalf<'a>>;
 type PgwireWriter<'a> = tokio::net::tcp::WriteHalf<'a>;
-type PgwireServer = tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>;
+type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 
 fn password_frame(password: &str) -> Vec<u8> {
     pgwire_support::password_message(password)

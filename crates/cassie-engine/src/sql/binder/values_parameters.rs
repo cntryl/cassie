@@ -1,8 +1,8 @@
 //! Retain supplied parameter identities before ordinary source binding.
-use crate::app::CassieError;
 use crate::sql::ast::{
     CteQuery, Expr, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn bind(statement: &mut ParsedStatement, oids: &[i32]) -> Result<(), CassieError> {
     match &mut statement.statement {

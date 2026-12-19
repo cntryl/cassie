@@ -40,7 +40,7 @@ fn should_match_independent_relational_truth_tables() {
                 case.invariant
             );
             assert!(
-                matches!(actual, cassie::app::CassieError::Unsupported(_)),
+                matches!(actual, cassie_runtime::CassieError::Unsupported(_)),
                 "{}: selected unsupported error: {actual:?}",
                 case.invariant
             );
@@ -311,7 +311,7 @@ fn should_preserve_uncorrelated_output_folding() {
     ] {
         let error = result.expect_err("existing source-independent folding error");
         assert!(
-            matches!(error, cassie::app::CassieError::Execution(ref message) if message.contains("division by zero")),
+            matches!(error, cassie_runtime::CassieError::Execution(ref message) if message.contains("division by zero")),
             "{name}: {error:?}"
         );
     }
@@ -403,12 +403,12 @@ fn should_preserve_occurrence_scope_for_exists_output() {
     );
     let error = error.expect_err("uncorrelated sibling still folds on empty input");
     assert!(
-        matches!(error,cassie::app::CassieError::Execution(ref message) if message.contains("division by zero")),
+        matches!(error,cassie_runtime::CassieError::Execution(ref message) if message.contains("division by zero")),
         "{error:?}"
     );
     let invalid = invalid.expect_err("hidden inner collection is not an enclosing namespace");
     assert!(
-        matches!(invalid,cassie::app::CassieError::Planner(ref message) if message.contains("unknown relation qualifier 'r'")),
+        matches!(invalid,cassie_runtime::CassieError::Planner(ref message) if message.contains("unknown relation qualifier 'r'")),
         "{invalid:?}"
     );
 }
@@ -454,7 +454,7 @@ fn should_preserve_selected_exists_branch_errors() {
     for (sql, result) in cases.into_iter().zip(results) {
         let error = result.expect_err("selected correlated or eager uncorrelated error");
         assert!(
-            matches!(error, cassie::app::CassieError::Execution(ref message)
+            matches!(error, cassie_runtime::CassieError::Execution(ref message)
             if message.contains("division by zero")),
             "{sql}: {error:?}"
         );
@@ -636,7 +636,10 @@ fn should_preserve_supported_derived_projection_labels() {
     for (index, result) in results.into_iter().enumerate() {
         if index < 3 {
             assert!(
-                matches!(&result, Err(cassie::app::CassieError::UndefinedColumn(_))),
+                matches!(
+                    &result,
+                    Err(cassie_runtime::CassieError::UndefinedColumn(_))
+                ),
                 "unsupported qualified output label control{index}: got {result:?}"
             );
             continue;

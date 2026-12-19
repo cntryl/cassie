@@ -1,3 +1,4 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::accounting::{
@@ -5,11 +6,13 @@ use super::accounting::{
 };
 use super::result_cache::AdmittedVectorResultKey;
 use super::{
-    Arc, Cassie, CassieError, Embedding, NormalizedVectorCacheEntry, NormalizedVectorCacheKey,
+    Arc, Cassie, Embedding, NormalizedVectorCacheEntry, NormalizedVectorCacheKey,
     NormalizedVectorRecord, ProjectedVectorSearch, QueryEmbeddingCacheKey, VectorIndexRecord,
     VectorIndexType, VectorSearchResultCacheKey,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(super) fn cached_query_embedding_controlled(

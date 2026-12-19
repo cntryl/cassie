@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use serde::ser::SerializeStruct;
 
-use crate::app::{CassieError, QueryExplainOutput, QueryExplainPlan};
-use crate::runtime::accounted::json;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::app::{QueryExplainOutput, QueryExplainPlan};
 use crate::types::Value;
+use cassie_runtime::accounted::json;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 use super::{rest_json_conversion_error, RestColumnMeta};
@@ -232,7 +234,7 @@ fn conversion_bytes(
             let heap = match value {
                 Value::String(text) => text.len(),
                 Value::Vector(vector) => mul(vector.values.len(), size_of::<serde_json::Value>())?,
-                Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value)?,
+                Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 Value::Json(value) => json::retained_bytes(value)? - size_of::<serde_json::Value>(),
                 Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 0,
                 Value::Typed(typed) => typed.heap_bytes(),
@@ -317,11 +319,11 @@ fn check(controls: Option<&QueryExecutionControls>) -> Result<(), CassieError> {
 }
 
 fn add(left: usize, right: usize) -> Result<usize, CassieError> {
-    crate::executor::retained_memory::add(left, right)
+    cassie_runtime::memory::retained::add(left, right)
 }
 
 fn mul(left: usize, right: usize) -> Result<usize, CassieError> {
-    crate::executor::retained_memory::mul(left, right)
+    cassie_runtime::memory::retained::mul(left, right)
 }
 
 fn capacity_error() -> CassieError {

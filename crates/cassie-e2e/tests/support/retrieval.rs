@@ -65,7 +65,7 @@ pub fn create_index_with_metric(cassie: &Cassie, metric: &str, options: &str) {
             "CREATE INDEX docs_vector ON docs USING vector (embedding) WITH (source_field = content, metric = {metric}, {options})"
         ))
         .expect("compile fixture vector index");
-    let controls = cassie::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &cassie::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

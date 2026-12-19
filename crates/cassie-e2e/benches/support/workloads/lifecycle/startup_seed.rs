@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::{CollectionCardinalityStats, CollectionMeta, CollectionStorageMode};
-use cassie::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{
     NativePublicationControlScope, RowDecode, RowTraversal, StorageRequestContext,
 };

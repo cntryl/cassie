@@ -197,7 +197,7 @@ fn should_leave_pgwire_simple_query_result_for_the_ready_for_query_flush() {
         .enable_all()
         .build()
         .expect("runtime");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

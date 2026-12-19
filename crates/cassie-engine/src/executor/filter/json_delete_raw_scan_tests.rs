@@ -1,6 +1,7 @@
 use super::{scan, scan_observing, scan_prefix, Progress};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use serde_json::value::RawValue;
 use std::time::Instant;
 
@@ -140,7 +141,7 @@ fn should_honor_cancellation_before_empty_or_invalid_input() {
         assert!(matches!(
             result,
             Err(super::ScanError::Control(
-                crate::app::CassieError::QueryCanceled
+                cassie_runtime::CassieError::QueryCanceled
             ))
         ));
         assert_eq!(controls.current_query_memory_bytes(), 0);

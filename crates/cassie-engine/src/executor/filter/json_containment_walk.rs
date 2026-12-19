@@ -4,38 +4,43 @@ use std::collections::{btree_map, BTreeMap};
 
 use serde_json::value::RawValue;
 
-use super::{json_document, kind_text, CassieError, JsonKind, QueryError};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use super::{json_document, kind_text, JsonKind, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_PAIR: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_PAIR: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_pair_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_pair_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_PAIR.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
-#[path = "json_containment_number.rs"]
-mod numbers;
+use cassie_expressions::json::containment_number as numbers;
 #[cfg(test)]
 pub(super) use numbers::{cancel_after_number_compare_once, cancel_after_number_format_once};
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_STRING_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_AFTER_STRING_COMPARE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_STRING_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_STRING_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_string_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_string_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_STRING_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_string_compare_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_string_compare_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_STRING_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -91,7 +96,7 @@ impl Work<'_> {
     }
 
     fn pair(&self, candidate: &str, required: &str) -> Result<Pair, QueryError> {
-        let decode = crate::runtime::accounted::json::serialized_decode_bytes(add(
+        let decode = cassie_runtime::accounted::json::serialized_decode_bytes(add(
             candidate.len(),
             required.len(),
         )?)?;
@@ -129,7 +134,14 @@ impl Work<'_> {
             if kind_text(candidate.get()) == JsonKind::Number
                 && kind_text(required.get()) == JsonKind::Number
             {
-                return numbers::equal(candidate.get(), required.get(), controls);
+                return numbers::equal(candidate.get(), required.get(), controls).map_err(
+                    |error| match error {
+                        numbers::NumberError::Overflow => {
+                            QueryError::General("value overflows numeric format".into())
+                        }
+                        numbers::NumberError::Control(error) => error.into(),
+                    },
+                );
             }
             return Ok(candidate.get() == required.get());
         }
@@ -200,8 +212,8 @@ fn string_equal(
 fn decode_string(
     source: &str,
     controls: &QueryExecutionControls,
-) -> Result<crate::runtime::accounted::Accounted<String>, QueryError> {
-    use crate::runtime::accounted::json_arena::raw_decode;
+) -> Result<cassie_runtime::accounted::Accounted<String>, QueryError> {
+    use cassie_runtime::accounted::json_arena::raw_decode;
     #[cfg(not(test))]
     let decoded = raw_decode::decode(source, controls);
     #[cfg(test)]

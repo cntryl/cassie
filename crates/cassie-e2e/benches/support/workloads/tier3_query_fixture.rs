@@ -2,8 +2,9 @@ use std::future::{ready, Ready};
 use std::ops::Range;
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use serde_json::json;
 
 use super::context::{

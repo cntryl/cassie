@@ -1,8 +1,9 @@
 //! Selected SQL materialized-view rename lifecycle.
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const SETUP: &[&str] = &[
     "CREATE TABLE rename_source (value INT)",

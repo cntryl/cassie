@@ -8,9 +8,11 @@ use std::mem::size_of;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use super::{CassieError, CassieSession, SharedTransactionWrites, TransactionRowChange};
+use super::{CassieSession, SharedTransactionWrites, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct WriteMap<V> {
@@ -472,7 +474,7 @@ pub(super) fn reserve_default_clone(
     field: &str,
     default_value: &serde_json::Value,
 ) -> Result<QueryMemoryReservation, CassieError> {
-    use crate::runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
+    use cassie_runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
     let payload_bytes = retained_bytes(payload)?;
     let default_bytes = retained_bytes(default_value)?;
     let bytes = payload_bytes

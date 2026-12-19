@@ -14,20 +14,14 @@ pub(super) fn reject_second_conflict_update(
     conflict_id: &str,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<(), QueryError> {
-    if affected_row_ids.contains(conflict_id) {
-        return Err(QueryError::Cassie(
-            crate::app::CassieError::CardinalityViolation(
-                "ON CONFLICT DO UPDATE command cannot affect row a second time".to_string(),
-            ),
-        ));
-    }
-    Ok(())
+    cassie_mutations::reject_second_conflict_update(conflict_id, affected_row_ids)
+        .map_err(map_conflict_decision_error)
 }
 
 pub(super) fn resolve_autocommit_insert_conflict(
     context: &InsertExecutionContext<'_>,
     payload: &serde_json::Value,
-    original_error: crate::app::CassieError,
+    original_error: cassie_runtime::CassieError,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
     let on_conflict = context
@@ -35,44 +29,59 @@ pub(super) fn resolve_autocommit_insert_conflict(
         .on_conflict
         .as_ref()
         .expect("conflict clause checked by caller");
-    let Some(conflict_id) = find_insert_conflict_row_id(
+    let conflict_id = find_insert_conflict_row_id(
         context.cassie,
         context.session,
         context.statement,
         payload,
         context.schema,
         context.controls,
-    )?
-    else {
-        // Untargeted DO NOTHING skips a conflict on any unique key, including
-        // expression indexes whose conflicting row cannot be looked up here.
-        if on_conflict.target_fields.is_empty()
-            && matches!(
-                on_conflict.action,
-                crate::sql::ast::InsertConflictAction::DoNothing
-            )
-        {
-            return Ok(None);
-        }
-        // The violation is on a key other than the ON CONFLICT target, so it
-        // stands, and keeps its 23505 SQLSTATE.
-        return Err(QueryError::from(original_error));
-    };
-    match &on_conflict.action {
-        crate::sql::ast::InsertConflictAction::DoNothing => Ok(None),
-        crate::sql::ast::InsertConflictAction::DoUpdate {
-            assignments,
-            filter,
-            ..
-        } => {
-            reject_second_conflict_update(&conflict_id, affected_row_ids)?;
+    )?;
+    let decision = cassie_mutations::decide_insert_conflict(
+        Some(&on_conflict.action),
+        !on_conflict.target_fields.is_empty(),
+        conflict_id.as_deref(),
+        true,
+        affected_row_ids,
+    )
+    .map_err(map_conflict_decision_error)?;
+    match decision {
+        cassie_mutations::InsertConflictDecision::DoNothing => Ok(None),
+        cassie_mutations::InsertConflictDecision::DoUpdate(conflict_id) => {
+            let crate::sql::ast::InsertConflictAction::DoUpdate {
+                assignments,
+                filter,
+                ..
+            } = &on_conflict.action
+            else {
+                unreachable!("only DO UPDATE decisions carry a conflicting row")
+            };
             execute_insert_conflict_update(
                 context,
                 payload,
-                &conflict_id,
+                conflict_id,
                 assignments,
                 filter.as_ref(),
             )
+        }
+        cassie_mutations::InsertConflictDecision::PropagateUniqueViolation
+        | cassie_mutations::InsertConflictDecision::Insert => {
+            // The violation is on a key other than the ON CONFLICT target, so
+            // it stands, and keeps its 23505 SQLSTATE.
+            Err(QueryError::from(original_error))
+        }
+    }
+}
+
+fn map_conflict_decision_error(error: cassie_mutations::ConflictDecisionError) -> QueryError {
+    match error {
+        cassie_mutations::ConflictDecisionError::CardinalityViolation => {
+            QueryError::Cassie(cassie_runtime::CassieError::CardinalityViolation(
+                "ON CONFLICT DO UPDATE command cannot affect row a second time".to_string(),
+            ))
+        }
+        cassie_mutations::ConflictDecisionError::ConflictWithoutClause => {
+            QueryError::General("INSERT conflict detected without ON CONFLICT clause".to_string())
         }
     }
 }

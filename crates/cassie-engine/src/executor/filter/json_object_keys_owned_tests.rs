@@ -2,7 +2,8 @@
 use super::{evaluate, evaluate_with_owner, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -69,9 +70,9 @@ fn should_release_object_key_output_on_actual_copy_with_traversal_cancellation()
         );
         let owner = EvaluationMemory::new(&controls).expect("owner");
         if copy {
-            crate::runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
+            cassie_runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
         } else {
-            crate::runtime::accounted::json_arena::cancel_object_keys_visit_once(cancel.clone());
+            cassie_runtime::accounted::json_arena::cancel_object_keys_visit_once(cancel.clone());
         }
         // Act
         let result = run(
@@ -229,14 +230,14 @@ fn should_release_value_key_sort_with_output_after_actual_work_cancellation() {
         );
         let owner = EvaluationMemory::new(&controls).expect("owner");
         match stage {
-            0 => crate::runtime::accounted::json_arena::cancel_object_keys_sort_compare_once(
+            0 => cassie_runtime::accounted::json_arena::cancel_object_keys_sort_compare_once(
                 cancel.clone(),
             ),
-            1 => crate::runtime::accounted::json_arena::cancel_object_keys_sort_move_once(
+            1 => cassie_runtime::accounted::json_arena::cancel_object_keys_sort_move_once(
                 cancel.clone(),
             ),
             _ => {
-                crate::runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
+                cassie_runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
             }
         }
         let input = Value::Json(serde_json::json!({"long-a":1,"long-b":2,"long-c":3}));
@@ -320,7 +321,7 @@ fn should_count_selected_object_input_exactly_like_legacy_serde_writer() {
     // Act / Assert
     for value in cases {
         let expected =
-            crate::executor::retained_memory::serialized_json_bytes(&value).expect("legacy count");
+            cassie_runtime::memory::retained::serialized_json_bytes(&value).expect("legacy count");
         let actual = super::selected_object_key_size(&value, &controls).expect("checked count");
         // Assert
         assert_eq!(actual, expected);

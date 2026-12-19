@@ -1,8 +1,8 @@
 use super::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
 use cassie::types::{DataType, SqlArray};
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_copy_scalar_array_input_before_publication() {

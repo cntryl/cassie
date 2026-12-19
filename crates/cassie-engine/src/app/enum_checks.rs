@@ -4,10 +4,11 @@
 //! so equality is the generic document comparison. Ordering needs the column's
 //! descriptor: members compare by sort order, never by member id or label.
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::catalog::{ConstraintCheck, ConstraintOperator};
 use crate::types::{DataType, EnumRef, EnumValue};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
 fn enum_descriptor<'a>(schema: Option<&'a CollectionSchema>, field: &str) -> Option<&'a EnumRef> {
     schema?

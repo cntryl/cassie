@@ -259,7 +259,7 @@ impl Midge {
         }
         *visited = visited.wrapping_add(1);
         self.record_query_scan_entry();
-        if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+        if super::super::should_cancel_controlled_query_scan(controls) {
             return Err(Folded::Storage(CassieError::QueryCanceled));
         }
         Ok(if visit(index, key, raw_value).map_err(Folded::Visit)? {

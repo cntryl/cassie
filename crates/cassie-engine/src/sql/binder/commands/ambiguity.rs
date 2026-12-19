@@ -8,11 +8,12 @@
 //! FROM scope declares the referenced column.
 
 use super::super::{
-    CassieError, Catalog, CollectionSchema, Expr, HashSet, ParsedStatement, QuerySource,
-    QueryStatement, SelectItem,
+    Catalog, CollectionSchema, Expr, HashSet, ParsedStatement, QuerySource, QueryStatement,
+    SelectItem,
 };
 use crate::sql::ast::MutationSourceField;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::CassieError;
 
 /// Bare column names declared by both the target and a source relation.
 pub(super) fn ambiguous_columns(

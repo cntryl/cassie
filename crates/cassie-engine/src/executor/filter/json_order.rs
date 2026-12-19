@@ -41,7 +41,7 @@ pub(super) fn evaluate_controlled(
     left: &super::ScalarValue,
     op: crate::sql::ast::RowComparisonOp,
     right: &super::ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<super::ScalarValue, super::QueryError> {
     use super::ScalarValue;
     use crate::sql::ast::RowComparisonOp;
@@ -74,9 +74,9 @@ pub(super) fn evaluate_controlled(
 pub(super) fn compare_controlled(
     left: &str,
     right: &str,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<Option<Ordering>, crate::app::CassieError> {
-    crate::runtime::accounted::json_arena::compare_jsonb_candidate(left, right, controls)
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<Option<Ordering>, cassie_runtime::CassieError> {
+    cassie_runtime::accounted::json_arena::compare_jsonb_candidate(left, right, controls)
 }
 
 pub(super) fn compare(left: &str, right: &str) -> Option<Ordering> {
@@ -93,8 +93,8 @@ pub(super) fn compare(left: &str, right: &str) -> Option<Ordering> {
     values(left.get(), right.get())
 }
 
-fn parse(input: &str) -> Option<crate::runtime::accounted::Accounted<Value>> {
-    crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+fn parse(input: &str) -> Option<cassie_runtime::accounted::Accounted<Value>> {
+    cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         input.as_bytes(),
         None,
     )

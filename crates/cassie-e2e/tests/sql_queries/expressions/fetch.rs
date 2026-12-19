@@ -1,7 +1,8 @@
 use crate::support_fetch_sql::{fixture, physical};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_fetch_filtered_stored_rows_given_ordered_bounds_when_offset_precedes_fetch() {

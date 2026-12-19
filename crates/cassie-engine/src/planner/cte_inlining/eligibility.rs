@@ -1,9 +1,9 @@
 //! Native volatile and recursive CTEs retain sharing even with NOT MATERIALIZED.
-use crate::app::CassieError;
 use crate::catalog::{Catalog, Volatility};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::functions::{self, FunctionId, MathFunction};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(super) fn select(
     select: &SelectStatement,

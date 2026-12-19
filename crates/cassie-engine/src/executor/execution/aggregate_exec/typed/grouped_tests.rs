@@ -1,8 +1,8 @@
 //! The grouped kernel keeps live memory bounded by groups and honors controls.
 use super::grouped::DISPATCH;
 use super::*;
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 const GROUPS: usize = 8;
@@ -150,7 +150,7 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
         0..3 * crate::executor::batch::DEFAULT_BATCH_SIZE,
     );
     let plan = plan(&cassie, &session, SUMMARY);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         Instant::now(),
@@ -440,7 +440,7 @@ fn should_release_ordered_row_group_workers_when_canceled_after_a_wave() {
         &session,
         "SELECT g, SUM(v) FROM facts GROUP BY g ORDER BY g",
     );
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         Instant::now(),

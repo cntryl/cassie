@@ -1,7 +1,8 @@
 //! Test-first cases for the proposed controlled NUMERIC truncation kernel.
 use super::{truncate, truncate_observing, NumericPhase};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use crate::types::extended::numeric::{math, parse_text};
 use std::time::Instant;
 

@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use super::{check_timeout, retention, QueryError, QueryExecutionControls, RetainedRows};
+use super::{check_timeout, retention, QueryError, RetainedRows};
 use crate::executor::lineage_keys::{self, KeyType};
 use crate::sql::ast::{
     CteCycle, CteSearch, CteSearchOrder, Expr, ParsedStatement, QueryStatement, SelectItem,
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "search_cycle_tests.rs"]
@@ -241,7 +242,7 @@ pub(super) fn prune_cycle_rows(
             })
             .flatten()
             .ok_or_else(|| QueryError::General("recursive CTE lineage is invalid".into()))?;
-        let decoded = crate::runtime::accounted::json::serialized_decode_bytes(lineage_bytes)?;
+        let decoded = cassie_runtime::accounted::json::serialized_decode_bytes(lineage_bytes)?;
         scratch_bytes = scratch_bytes
             .checked_add(decoded)
             .ok_or_else(allocation_overflow)?;
@@ -339,7 +340,7 @@ fn reserve_expansion(
                     return Ok::<_, QueryError>(bytes);
                 };
                 bytes
-                    .checked_add(crate::runtime::accounted::json::serialized_decode_bytes(
+                    .checked_add(cassie_runtime::accounted::json::serialized_decode_bytes(
                         json.len(),
                     )?)
                     .ok_or_else(allocation_overflow)
@@ -365,7 +366,7 @@ fn shrink_expansion(rows: &mut RetainedRows) -> Result<(), QueryError> {
 }
 
 fn allocation_overflow() -> QueryError {
-    crate::app::CassieError::ResourceLimit("recursive CTE metadata size overflow".into()).into()
+    cassie_runtime::CassieError::ResourceLimit("recursive CTE metadata size overflow".into()).into()
 }
 
 fn key_values(row: &[(String, Value)], names: &[String]) -> Result<Vec<Value>, QueryError> {
@@ -555,7 +556,7 @@ fn cycle_values(cycle: &CteCycle) -> Result<(Value, Value), QueryError> {
         (DataType::Null, other) | (other, DataType::Null) => other,
         (mark, default) if mark == default => mark,
         (mark, default) => {
-            crate::sql::binder::common_case_type(mark, default).ok_or_else(|| {
+            cassie_binder::conditional::common_case_type(mark, default).ok_or_else(|| {
                 QueryError::General("incompatible CYCLE mark and default types".into())
             })?
         }

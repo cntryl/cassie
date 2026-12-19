@@ -222,7 +222,7 @@ fn decode_text(options: &str, payload: &[u8]) -> Vec<Vec<Option<String>>> {
     let from = parse_copy_request(&format!("COPY t FROM STDIN {options}"))
         .expect("valid COPY")
         .expect("COPY request");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -240,7 +240,7 @@ fn decode_csv(options: &str, payload: &[u8]) -> Vec<Vec<Option<String>>> {
     let from = parse_copy_request(&format!("COPY t FROM STDIN {options}"))
         .expect("valid COPY")
         .expect("COPY request");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

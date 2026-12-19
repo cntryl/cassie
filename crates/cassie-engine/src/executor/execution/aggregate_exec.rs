@@ -8,9 +8,9 @@ use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::filter;
 use crate::executor::semantic::SemanticKey;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, FunctionCall, SelectItem};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 
@@ -34,7 +34,9 @@ pub(super) fn window_row_entry_bytes(
 }
 
 #[cfg(test)]
-pub(super) fn cancel_next_window_row_count(cancel: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_next_window_row_count(
+    cancel: cassie_runtime::controls::QueryCancellationHandle,
+) {
     group_size::cancel_next_chunk(cancel);
 }
 
@@ -58,7 +60,6 @@ mod rewrite;
 mod state;
 #[path = "aggregate_exec/state_input.rs"]
 mod state_input;
-mod state_numeric;
 mod statistical;
 pub(super) mod subtotal;
 #[cfg(test)]
@@ -71,7 +72,6 @@ pub(super) use window::WindowFold;
 #[cfg(test)]
 pub(super) use window::{observe_window_work, WindowWork};
 
-use bitwise::BitwiseState;
 use collection_json::AggregateOutput;
 use group_keys::GroupValues;
 use group_memory::GroupMemory;
@@ -160,14 +160,14 @@ fn aggregate_query_batches_inner(
 
 #[cfg(test)]
 thread_local! {
-    static SERIAL_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static PARTIAL_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static SERIAL_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static PARTIAL_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 struct SerialGroup {
     values: GroupValues,
     rows: GroupRows,
-    _signature_memory: crate::runtime::QueryMemoryReservation,
+    _signature_memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 #[cfg(test)]
@@ -265,12 +265,12 @@ fn finish_grouped_output<G>(
     controls: &QueryExecutionControls,
     mut finish: impl FnMut(G) -> Result<BatchRow, QueryError>,
 ) -> Result<Vec<Batch>, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
 
     let count = add(groups.len(), usize::from(grand_total.is_some()))?;
     let admission = controls.reserve_query_memory(0)?;
-    let (out, slots) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
+    let (out, slots) = cassie_runtime::memory::owned::try_reserve_vec(count, &admission)?;
     let mut output = AggregateInput {
         rows: out,
         directory: slots,
@@ -321,7 +321,7 @@ const AGGREGATE_ROW_ORDER_FALLBACK: &str = "aggregate-state-requires-row-order";
 
 #[cfg(test)]
 thread_local! {
-    static MERGED_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static MERGED_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 // The map must retire before the reservations that cover its groups.
@@ -585,7 +585,7 @@ fn parallel_aggregation_eligibility(
         !matches!(
             spec.function.name.to_ascii_lowercase().as_str(),
             "count" | "sum" | "avg" | "min" | "max" | "any_value"
-        ) && boolean::BooleanState::new(&spec.function.name).is_none()
+        ) && boolean::state_for(&spec.function.name).is_none()
             && !crate::sql::functions::function(&spec.function.name).is_some_and(|metadata| {
                 crate::sql::functions::statistical::is_statistical_function(metadata.id)
             })
@@ -638,7 +638,7 @@ fn expr_supports_parallel_aggregation(
                     name.as_str(),
                     "count" | "sum" | "avg" | "min" | "max" | "any_value"
                 )
-                && boolean::BooleanState::new(&function.name).is_none()
+                && boolean::state_for(&function.name).is_none()
                 && !crate::sql::functions::function(&function.name).is_some_and(|metadata| {
                     crate::sql::functions::statistical::is_statistical_function(metadata.id)
                 })
@@ -759,14 +759,14 @@ fn evaluate_aggregate(
     }
     let is_string_aggregate = crate::sql::functions::function(&function.name)
         .is_some_and(|metadata| metadata.id == crate::sql::functions::FunctionId::StringAgg);
-    let is_bitwise_aggregate = BitwiseState::new(function).is_some();
+    let is_bitwise_aggregate = bitwise::state_for(function).is_some();
     let is_any_value_aggregate = crate::sql::functions::function(&function.name)
         .is_some_and(|metadata| metadata.id == crate::sql::functions::FunctionId::AnyValue);
     if matches!(name.as_str(), "count" | "sum" | "avg" | "min" | "max")
         || is_string_aggregate
         || is_bitwise_aggregate
         || is_any_value_aggregate
-        || boolean::BooleanState::new(&function.name).is_some()
+        || boolean::state_for(&function.name).is_some()
         || crate::sql::functions::function(&function.name).is_some_and(|metadata| {
             crate::sql::functions::regression::is_regression_function(metadata.id)
         })

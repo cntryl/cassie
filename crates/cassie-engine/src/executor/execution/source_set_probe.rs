@@ -1,5 +1,5 @@
 //! Synchronous cursor-boundary witnesses; reset even when a test unwinds.
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::cell::{Cell, RefCell};
 
 thread_local! {

@@ -1,9 +1,15 @@
 //! Scalar SQL functions independent of the executor's row representation.
 
 pub mod encoding;
+pub mod eval;
+pub mod functions;
 pub mod interval_template;
+pub mod json;
 pub mod json_unique_keys;
 pub mod like;
+pub mod math;
+pub mod regex;
+pub mod values;
 
 #[cfg(test)]
 mod tests {

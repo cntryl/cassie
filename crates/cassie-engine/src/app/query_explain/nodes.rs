@@ -1,5 +1,6 @@
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::planner::physical::PhysicalPlan;
+use cassie_runtime::CassieError;
 
 use super::allocation::PlanAllocation;
 use super::{QueryPlanMetric, QueryPlanNode};
@@ -214,7 +215,7 @@ fn top_k_node(
         status: allocation.text(
             if matches!(
                 physical.top_k.mode,
-                crate::planner::physical::TopKMode::Storage
+                cassie_planner::physical::TopKMode::Storage
             ) {
                 "optimized"
             } else {

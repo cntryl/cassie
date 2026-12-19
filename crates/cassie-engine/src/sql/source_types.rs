@@ -31,7 +31,7 @@ pub(crate) fn source_field_type_map_with_parameters(
             column_aliases,
         } => {
             let mut fields = FieldTypeMap::new();
-            let qualifier = binder::alias_row_qualifier(alias);
+            let qualifier = cassie_binder::aliases::qualifier(alias);
             let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
                 .map_or_else(|_| alias.clone(), |path| path.namespace_key());
             if let Ok((shape, identity)) = binder::wildcard_output_shape_with_parameters(

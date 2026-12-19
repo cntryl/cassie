@@ -19,9 +19,9 @@ use super::select;
 use super::store::Store;
 use super::walk::Walk;
 use super::{QueryError, SourceExecutionEnv};
-use crate::runtime::accounted::{Accounted, AccountedVec};
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
 
 /// The matches of a table: the selected paths of its only pattern, or the join of the
 /// selected paths of several.
@@ -217,8 +217,9 @@ fn join(
         let width = branch;
         let mut next = Vec::<usize>::new();
         for tuple in flat.chunks_exact(width) {
-            env.controls
-                .scored_candidate(crate::runtime::QueryScoringTestBoundary::GraphJoin)?;
+            env.controls.scored_candidate(
+                cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary::GraphJoin,
+            )?;
             env.controls.check_interruption()?;
             let key = shared
                 .iter()

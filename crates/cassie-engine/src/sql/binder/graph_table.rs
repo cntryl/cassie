@@ -6,12 +6,13 @@
 
 use super::graph_table_expr::{self as expr, Scope};
 use super::graph_table_scope::{self as scope, diagnostic, unsupported, Variable};
-use super::{BindingContext, CassieError, Catalog, DataType, HashSet, QuerySource};
+use super::{BindingContext, Catalog, DataType, HashSet, QuerySource};
 use crate::catalog::PropertyGraphMeta;
 use crate::sql::ast::{
     GraphPathMode, GraphQuantifier, GraphSelectorKind, GraphTable, GraphTableBinding,
     GraphVariableBinding, IdentifierPath, TableFunctionForm,
 };
+use cassie_runtime::CassieError;
 
 const UNDEFINED_OBJECT: &str = "42704";
 const INVALID_PARAMETER_VALUE: &str = "22023";

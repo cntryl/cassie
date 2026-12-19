@@ -1,10 +1,11 @@
 //! Production cache benchmark fixtures and their managed setup payloads.
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey};
 use std::sync::Arc;
 use std::time::Instant;
 
 use cassie_engine::config::{CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie_engine::planner::{logical, physical};
-use cassie_engine::runtime::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, RuntimeState};
+use cassie_engine::planner::logical;
+use cassie_engine::runtime::RuntimeState;
 use cassie_engine::types::Value;
 use cassie_runtime::QueryResult;
 
@@ -30,7 +31,10 @@ impl CacheFixture {
             .first()
             .expect("planning fixture has one statement");
         let logical_plan = logical::plan(statement).expect("benchmark SQL plans");
-        let plan = Arc::new(physical::build(logical_plan));
+        let plan = Arc::new(cassie_planner::physical::build::<
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical_plan));
         let plan_limits = CassieRuntimeLimits {
             plan_cache_entries: entries,
             execution_result_cache_enabled: ExecutionResultCacheEnabled::disabled(),

@@ -12,8 +12,8 @@ use super::{
     SuspendedPortalWriteRequest,
 };
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::{ColumnMeta, QueryResult};
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -118,7 +118,7 @@ fn should_retain_json_bind_memory_while_portal_execution_clones_parameters() {
     // Arrange
     let limits = CassieRuntimeLimits::default();
     let mut state = SessionState::new(&limits);
-    let parsed = crate::runtime::accounted::json_arena::parse_value(
+    let parsed = cassie_runtime::accounted::json_arena::parse_value(
         br#"{"$serde_json::private::Number":"ordinary"}"#,
         &state.portal_memory_controls,
     )
@@ -411,7 +411,7 @@ fn should_ignore_cancellation_from_a_prior_portal_execution_when_resuming() {
     runtime().block_on(suspend(&mut writer, &mut state, &portal, result(&producer)));
     let (portal, suspended) = take_portal_execution(&mut state, "retained").expect("resume");
     let mut suspended = suspended.expect("suspended result and frames");
-    let stale_cancellation = crate::runtime::QueryCancellationHandle::new();
+    let stale_cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     stale_cancellation.cancel();
     suspended.cancellation = Some(stale_cancellation);
     let mut config = crate::config::CassieRuntimeConfig::from_env().expect("configuration");
@@ -811,7 +811,7 @@ fn should_reject_frame_scratch_before_writing_any_result_bytes() {
     let error = error.expect_err("frame admission must fail before writing");
     assert!(matches!(
         crate::pgwire::connection::writers::query_memory_error(&error),
-        Some(crate::app::CassieError::ResourceLimit(_))
+        Some(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(writer.calls, 0);
     assert_eq!(during_fill, limits.query_memory_budget_bytes - retained);

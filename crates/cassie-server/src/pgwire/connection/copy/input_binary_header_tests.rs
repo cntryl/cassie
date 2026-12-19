@@ -1,6 +1,6 @@
 use super::input::parse_binary_payload_with_columns;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn message(payload: &[u8]) -> (String, String) {

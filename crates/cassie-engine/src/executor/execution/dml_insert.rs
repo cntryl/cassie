@@ -6,8 +6,10 @@ use super::{
     filter, inserted_row_to_batch_row, integral_json_number, json_to_value,
     value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
     DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QueryExecutionControls, QuerySource, Value,
+    QueryError, QuerySource, Value,
 };
+use cassie_mutations::InsertValue;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) use wait_inputs::{
     execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
@@ -171,7 +173,7 @@ fn execute_insert_payloads(
         .transpose()?;
     let mut projected_returning_rows = projection_schema
         .as_ref()
-        .map(|_| crate::runtime::accounted::AccountedVec::try_new(controls))
+        .map(|_| cassie_runtime::accounted::AccountedVec::try_new(controls))
         .transpose()?;
     let mut affected_row_ids = std::collections::HashSet::new();
     for payload in payloads {
@@ -243,18 +245,22 @@ fn prepare_insert_source_rows(
 ) -> Result<(Vec<FieldMeta>, source_owner::OwnedInsertSource), QueryError> {
     let mut source_rows =
         insert_source_rows(cassie, session, statement, params, user_functions, controls)?;
-    let source_width = source_rows
-        .rows()
-        .first()
-        .map_or_else(|| insert_source_width(statement, schema), Vec::len);
+    let source_width = source_rows.rows().first().map_or_else(
+        || cassie_mutations::insert_source::insert_source_width(statement, schema),
+        Vec::len,
+    );
     let target_fields = insert_target_fields(statement, schema, source_width)?;
-    validate_insert_source_rows(source_rows.rows(), target_fields.len())?;
+    cassie_mutations::insert_source::validate_insert_source_rows(
+        source_rows.rows(),
+        target_fields.len(),
+    )
+    .map_err(QueryError::General)?;
     let (target_fields, rows) = super::identity_insert::apply_identity_policy(
         cassie,
         statement,
         target_fields,
         source_rows.take_rows(),
-        |cell| matches!(cell, cells::InsertValue::Default),
+        |cell| matches!(cell, InsertValue::Default),
     )?;
     source_rows.replace_rows(rows);
     Ok((target_fields, source_rows))
@@ -278,7 +284,7 @@ fn attach_insert_returning_aliases(
 fn project_insert_returning_row(
     context: &DmlResultContext<'_>,
     projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<&mut crate::runtime::accounted::AccountedVec<BatchRow>>,
+    projected_rows: Option<&mut cassie_runtime::accounted::AccountedVec<BatchRow>>,
     returning_rows: &mut Vec<BatchRow>,
 ) -> Result<(), QueryError> {
     if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
@@ -295,7 +301,7 @@ fn project_insert_returning_row(
 fn finish_insert_returning(
     context: &DmlResultContext<'_>,
     projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<crate::runtime::accounted::AccountedVec<BatchRow>>,
+    projected_rows: Option<cassie_runtime::accounted::AccountedVec<BatchRow>>,
     affected_count: usize,
     returning_rows: Vec<BatchRow>,
 ) -> Result<QueryResult, QueryError> {
@@ -387,7 +393,7 @@ fn insert_source_rows(
                     QuerySource::Values { .. } => "values".into(),
                     QuerySource::Aliased { source, .. }
                     | QuerySource::TableSample { source, .. } => {
-                        crate::planner::logical::source_name(source)
+                        cassie_planner::logical::source_name(source)
                     }
                     QuerySource::Collection(name) => name.to_string(),
                     QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
@@ -434,25 +440,6 @@ fn insert_source_rows(
     }
 }
 
-fn insert_source_width(
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
-) -> usize {
-    match &statement.source {
-        InsertSource::Values(rows) => rows.first().map_or(0, Vec::len),
-        InsertSource::Select(select) => {
-            if matches!(
-                select.projection.as_slice(),
-                [crate::sql::ast::SelectItem::Wildcard]
-            ) {
-                schema.fields.len()
-            } else {
-                select.projection.len()
-            }
-        }
-    }
-}
-
 fn payload_from_insert_row(
     target_fields: &[FieldMeta],
     source_row: &[Value],
@@ -470,22 +457,6 @@ fn payload_from_insert_row(
         );
     }
     Ok(payload)
-}
-
-fn validate_insert_source_rows(
-    source_rows: &[Vec<cells::InsertValue>],
-    target_field_count: usize,
-) -> Result<(), QueryError> {
-    for row in source_rows {
-        if row.len() != target_field_count {
-            return Err(QueryError::General(format!(
-                "INSERT column/value counts mismatch: {} columns, {} values",
-                target_field_count,
-                row.len()
-            )));
-        }
-    }
-    Ok(())
 }
 
 struct InsertExecutionContext<'a> {
@@ -602,7 +573,7 @@ fn execute_insert_payload(
                 }
                 Ok(Some(row_id))
             }
-            Err(error @ crate::app::CassieError::UniqueViolation { .. })
+            Err(error @ cassie_runtime::CassieError::UniqueViolation { .. })
                 if context.statement.on_conflict.is_some()
                     && !context
                         .session

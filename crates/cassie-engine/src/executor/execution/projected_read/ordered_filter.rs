@@ -7,12 +7,13 @@ use super::{
     batch, filter, finish_projected_batches, materialized::finish_projected_top_k,
     projected_scan_limit, projected_scan_pushdown_filter, record_projected_source_scan, scan,
     selected_scalar_index_for_plan, sort, BatchRow, ExecutionBreakdownDurations, Instant,
-    ProjectedFilteredReadSpec, ProjectedReadFinalization, QueryError, QueryMemoryReservation,
+    ProjectedFilteredReadSpec, ProjectedReadFinalization, QueryError,
 };
 use crate::catalog::collections::CollectionStorageMode;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::RowTraversal;
 
 mod survivors;

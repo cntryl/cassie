@@ -1,8 +1,8 @@
 //! Production-entry mutation fixtures with literal PostgreSQL result oracles.
 use crate::support_sql_fixture::sql_fixture_with_config;
-use cassie::app::CassieError;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 #[path = "mixed_numeric_dml_cases.rs"]

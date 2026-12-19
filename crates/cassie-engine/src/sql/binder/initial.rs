@@ -2,8 +2,9 @@
 use super::{
     alias_admission, bind_boolean_parameters, bind_generated_source_inputs, bind_statement,
     bound_indexes, conditional_bindings, subquery_types, whole_row, BindingContext, BoundStatement,
-    CassieError, Catalog, CteScope, HashMap, ParsedStatement,
+    Catalog, CteScope, HashMap, ParsedStatement,
 };
+use cassie_runtime::CassieError;
 
 /// # Errors
 ///
@@ -27,7 +28,7 @@ pub(crate) fn bind_initial_with_controls(
     statement: ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<BoundStatement, CassieError> {
     bind_initial_with_declared_types(statement, catalog, context, controls, &[])
 }
@@ -36,7 +37,7 @@ pub(crate) fn bind_initial_with_declared_types(
     statement: ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     declared_oids: &[i32],
 ) -> Result<BoundStatement, CassieError> {
     alias_admission::validate(&statement, catalog, context, controls)?;

@@ -1,8 +1,8 @@
 //! Terminal storage recovery admission; cleanup never attempts publication.
 
-use super::{
-    Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement, TransactionAction,
-};
+use super::{Cassie, CassieSession, QueryStatement, TransactionAction};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 impl Cassie {

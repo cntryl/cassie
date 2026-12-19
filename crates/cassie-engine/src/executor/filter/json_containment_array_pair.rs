@@ -1,17 +1,18 @@
 //! Owned raw array sources and admitted child ranges for the containment walk.
 use super::render::{self, RenderError};
-use crate::app::CassieError;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::ops::Range;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_MOVE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_MOVE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_move_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_MOVE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
@@ -49,7 +50,7 @@ impl Directory {
             replacement
                 .ranges
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.ranges.capacity() > capacity {
                 return Err(overflow().into());
             }

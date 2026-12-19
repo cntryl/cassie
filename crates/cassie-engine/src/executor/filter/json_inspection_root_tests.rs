@@ -1,7 +1,8 @@
 //! Deferred controlled root-inspection probes.
 use super::{evaluate, Value};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -70,7 +71,7 @@ fn should_release_inspection_scratch_with_arena_after_actual_parse_cancellation(
         Instant::now(),
         cancel.clone(),
     );
-    crate::runtime::accounted::json_arena::cancel_existence_parse_once(cancel.clone());
+    cassie_runtime::accounted::json_arena::cancel_existence_parse_once(cancel.clone());
     // Act
     let result = run(
         "jsonb_typeof",

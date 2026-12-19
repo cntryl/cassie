@@ -40,16 +40,17 @@ use std::mem::size_of;
 
 use num_traits::ToPrimitive;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::filter;
-use crate::executor::retained_memory::{add, value_clone_bytes};
 use crate::executor::semantic::compare_values;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, FunctionCall, SortDirection};
 use crate::types::primitive_copy::{copy_primitive_array, PrimitiveCopyProgress};
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
+use cassie_runtime::CassieError;
 
 use super::collection_json::{
     null_array_output, percentile_string_output, primitive_array_output, string_array_output,
@@ -432,7 +433,7 @@ fn collect_fractions(
         Value::Array(values) => (values.elements().len(), true),
         _ => (1, false),
     };
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(length, input_memory)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, input_memory)?;
     let mut output = EvaluatedFractions {
         values,
         is_array,
@@ -544,7 +545,7 @@ fn percentile_array_values(
     is_continuous: bool,
 ) -> Result<AggregateOutput, QueryError> {
     let (reserved_results, mut memory) =
-        crate::runtime::owned_memory::try_reserve_vec(fractions.len(), retained)?;
+        cassie_runtime::memory::owned::try_reserve_vec(fractions.len(), retained)?;
     // Drop partial output before its reservation on cancellation or error.
     let mut results = reserved_results;
     for fraction in fractions {
@@ -861,7 +862,8 @@ mod tests {
     use std::time::Instant;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     use super::{collect_sorted_values_using, try_sort_by};
 

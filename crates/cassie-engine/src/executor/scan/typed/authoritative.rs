@@ -8,15 +8,16 @@
 
 use super::{
     controlled_storage_error, conversion, profile_batch, projected_field_value,
-    try_json_to_typed_value, Cassie, CassieSession, DataType, ProfileLanes, QueryError,
-    QueryExecutionControls, Value,
+    try_json_to_typed_value, Cassie, CassieSession, DataType, ProfileLanes, QueryError, Value,
 };
 use crate::app::StagedRowSet;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{Column, TypedBatch};
 use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
 use cassie_executor::column_vector_eligibility::type_eligibility;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{
     identity_lanes, ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReader,
     COLUMN_VECTOR_BATCH_ROWS,
@@ -243,7 +244,7 @@ impl AuthoritativeSource {
     fn push_persisted(
         &mut self,
         columns: &mut [Vec<Value>],
-        memory: &mut crate::runtime::QueryMemoryReservation,
+        memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     ) -> Result<usize, QueryError> {
         let Some((batch, row)) = self.current.as_ref() else {
             return Ok(0);
@@ -320,7 +321,7 @@ pub(super) fn lane_batch(
 
 fn push_staged(
     columns: &mut [Vec<Value>],
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     schema: &[(String, DataType)],
     id: &str,
     payload: &serde_json::Value,

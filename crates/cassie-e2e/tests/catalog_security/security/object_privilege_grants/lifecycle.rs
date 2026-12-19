@@ -1,7 +1,8 @@
 use super::{cassie, create_table_and_role, root_session};
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_object_grants_inside_explicit_transactions() {
@@ -31,7 +32,7 @@ fn should_reject_object_grants_inside_explicit_transactions() {
         matches!(
             result,
             Err(CassieError::Transaction {
-                kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+                kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
                 ..
             })
         ),

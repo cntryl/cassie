@@ -3,8 +3,8 @@
 //! constant LIMIT before planning it, unless aggregates, HAVING, window
 //! functions, set operations or OFFSET make those clauses observable.
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn zero_fixture(label: &str) -> SqlFixture {
     sql_fixture(

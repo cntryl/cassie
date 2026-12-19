@@ -1,9 +1,10 @@
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::temporal::calendar::END_TIMESTAMP;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn copy_payload(field: &[u8]) -> Vec<u8> {
     let mut payload = b"PGCOPY\n\xff\r\n\0".to_vec();

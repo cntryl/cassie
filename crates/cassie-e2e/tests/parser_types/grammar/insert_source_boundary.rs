@@ -1,6 +1,6 @@
-use cassie::app::CassieError;
 use cassie::sql::{parse_statement, SqlErrorKind};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const PREFIX_INSERT: &str =
     "INSERT INTO prefix_dst(flag) WITH c AS(SELECT true AS flag) SELECT flag FROM c RETURNING flag";

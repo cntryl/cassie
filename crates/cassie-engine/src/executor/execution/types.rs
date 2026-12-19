@@ -1,6 +1,8 @@
 use cassie_runtime::QueryResult;
 use std::time::Duration;
 
+pub use cassie_executor::error::QueryError;
+
 #[cfg(test)]
 #[path = "result_ownership_tests.rs"]
 mod result_ownership_tests;
@@ -71,35 +73,5 @@ mod tests {
         // Assert
         assert_eq!(micros, 1);
         assert_eq!(duration_micros(Duration::ZERO), 0);
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum QueryError {
-    #[error("value out of range: overflow")]
-    FloatPowerOverflow,
-
-    #[error("value out of range: underflow")]
-    FloatPowerUnderflow,
-
-    #[error("{0}")]
-    General(String),
-
-    #[error("query memory budget exceeded: {} > {}", .0.requested, .0.budget)]
-    SortRunWorkspaceRefused(cassie_core::request::MemoryBudgetError),
-
-    #[error(transparent)]
-    Cassie(#[from] crate::app::CassieError),
-}
-
-impl From<cassie_storage::StorageError> for QueryError {
-    fn from(error: cassie_storage::StorageError) -> Self {
-        Self::Cassie(error.into())
-    }
-}
-
-impl From<cassie_runtime::result::ResultRenderError> for QueryError {
-    fn from(error: cassie_runtime::result::ResultRenderError) -> Self {
-        Self::Cassie(error.into())
     }
 }

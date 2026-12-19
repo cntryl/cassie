@@ -1,7 +1,8 @@
 use serde_json::json;
 
-use super::{affected_groups, MAX_AFFECTED_GROUPS};
+use super::affected_groups;
 use crate::catalog::{RollupDefinition, RollupMeta};
+use cassie_maintenance::rollups::incremental::MAX_AFFECTED_GROUPS;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
 
 #[test]

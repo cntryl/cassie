@@ -1,11 +1,19 @@
 use super::query_explain::QueryExplainOutput;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 #[path = "query_explain_entry.rs"]
 mod query_explain_entry;
-use super::{
-    current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
-    CassieSession, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
-    QueryCancellationHandle, QueryExecutionControls, QueryStatement,
-};
+use super::current_time_millis;
+use super::query_cache;
+use super::Arc;
+use super::Cassie;
+use super::CassieSession;
+use super::Instant;
+use super::PlanCacheProvenance;
+use super::QueryStatement;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::unsupported_sql_error;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 // Discard compiled plans from earlier Boolean/conditional binding and literal-only pagination.
@@ -20,8 +28,8 @@ const PLAN_CACHE_COST_MODEL_VERSION: u32 = 38;
 pub(super) struct QueryCacheContext {
     pub(super) is_select: bool,
     pub(super) cache_key: Option<PlanCacheKey>,
-    pub(super) exec_cache_key: Option<crate::runtime::ExecutionResultCacheKey>,
-    _key_memory: Option<crate::runtime::QueryMemoryReservation>,
+    pub(super) exec_cache_key: Option<cassie_runtime::cache::ExecutionResultCacheKey>,
+    _key_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 pub(super) struct QueryFeedbackCapture {

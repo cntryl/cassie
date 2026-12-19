@@ -19,7 +19,7 @@ pub mod types;
 pub mod vector;
 
 pub use app::{
-    Cassie, CassieError, CassieRuntimeConfigState, CassieSession, DatabaseBackupStream,
-    DatabaseRestoreSession,
+    Cassie, CassieRuntimeConfigState, CassieSession, DatabaseBackupStream, DatabaseRestoreSession,
 };
+pub use cassie_runtime::CassieError;
 pub use config::CassieRuntimeConfig;

@@ -4,11 +4,11 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{BatchRow, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::executor::retained_memory::{
+use crate::sql::ast::FunctionCall;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{
     add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes,
 };
-use crate::runtime::QueryMemoryReservation;
-use crate::sql::ast::FunctionCall;
 
 #[cfg(test)]
 #[path = "source_set_probe.rs"]
@@ -66,7 +66,7 @@ impl Cursor {
                 Value::Array(array) => length = length.max(array.elements().len()),
                 Value::Null => {}
                 _ => {
-                    return Err(crate::app::CassieError::Execution(
+                    return Err(cassie_runtime::CassieError::Execution(
                         "function unnest(non-array) does not exist".into(),
                     )
                     .into())
@@ -129,7 +129,7 @@ impl Cursor {
         self.position += 1;
         if self.ordinal {
             let ordinal = i64::try_from(self.position).map_err(|_| {
-                crate::app::CassieError::ResourceLimit("UNNEST ordinality overflow".into())
+                cassie_runtime::CassieError::ResourceLimit("UNNEST ordinality overflow".into())
             })?;
             values.push((
                 crate::sql::table_sources::physical_name(self.arguments.len()),
@@ -166,7 +166,7 @@ pub(super) fn execute(
         };
         memory.try_grow(size_of::<BatchRow>())?;
         rows.try_reserve_exact(1).map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain UNNEST input: {error}"
             ))
         })?;

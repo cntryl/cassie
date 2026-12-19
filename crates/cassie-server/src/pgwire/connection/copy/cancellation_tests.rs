@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use super::{select_copy_read, CopyReadOutcome, FrontendMessage, HandshakeError};
@@ -390,7 +390,7 @@ fn should_return_a_ready_copy_message_when_not_cancelled() {
 
 struct PgwireCopyCancelHarness {
     cassie: std::sync::Arc<Cassie>,
-    server: tokio::task::JoinHandle<Result<(), crate::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
     server_addr: std::net::SocketAddr,
     process_id: i32,
     secret_key: i32,

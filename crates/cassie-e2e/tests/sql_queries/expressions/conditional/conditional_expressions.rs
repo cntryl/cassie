@@ -417,7 +417,7 @@ fn should_reject_excluded_conditional_argument_families_during_binding() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Unsupported(message)) if message.contains("selected conditional expression contract"))
+        matches!(result, Err(cassie_runtime::CassieError::Unsupported(message)) if message.contains("selected conditional expression contract"))
     );
 }
 
@@ -431,7 +431,7 @@ fn should_observe_cancellation_before_conditional_argument_errors() {
             "INSERT INTO records VALUES (0)",
         ],
     );
-    let cancellation = cassie::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
 
     // Act
@@ -445,7 +445,7 @@ fn should_observe_cancellation_before_conditional_argument_errors() {
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 
@@ -469,7 +469,7 @@ fn should_preserve_atomic_result_admission_for_conditional_queries() {
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(
         fixture.cassie.metrics()["query"]["current_accounted_memory_bytes"],
@@ -544,7 +544,7 @@ fn should_reject_invalid_conditional_arity_before_scanning_empty_input() {
     // Assert
     for result in results {
         assert!(
-            matches!(result, Err(cassie::app::CassieError::Planner(message)) if !message.contains("unsupported function"))
+            matches!(result, Err(cassie_runtime::CassieError::Planner(message)) if !message.contains("unsupported function"))
         );
     }
 }

@@ -9,9 +9,9 @@ use predicate_operands::{validate_like_expression, validate_truth_operand};
 
 use super::coalesce_results::ResultTypes;
 use super::{
-    BinaryOp, BindingContext, CassieError, Catalog, DataType, Expr, QuerySource, SelectItem,
-    SelectStatement,
+    BinaryOp, BindingContext, Catalog, DataType, Expr, QuerySource, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 #[path = "boolean_aggregates.rs"]
 mod boolean_aggregates;
@@ -873,8 +873,8 @@ fn coerce_numeric_pair(left: &mut Expr, right: &mut Expr, types: &ResultTypes, c
     }
     if NumericComparisonDomain::resolve(&left_type, &right_type) == NumericComparisonDomain::Float8
     {
-        *left = super::result_coercion::float(std::mem::replace(left, Expr::Null));
-        *right = super::result_coercion::float(std::mem::replace(right, Expr::Null));
+        *left = cassie_binder::conditional::float_carrier(std::mem::replace(left, Expr::Null));
+        *right = cassie_binder::conditional::float_carrier(std::mem::replace(right, Expr::Null));
     }
 }
 

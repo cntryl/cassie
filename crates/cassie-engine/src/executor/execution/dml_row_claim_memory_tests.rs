@@ -1,10 +1,11 @@
 use std::time::Instant;
 
-use super::{AdmittedJoin, BatchRow, QueryError, QueryExecutionControls, SourceRows};
-use crate::app::CassieError;
+use super::{AdmittedJoin, BatchRow, QueryError, SourceRows};
 use crate::config::CassieRuntimeLimits;
 use crate::sql::ast::MutationSourceField;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 const PAYLOAD_BYTES: usize = 512;
 

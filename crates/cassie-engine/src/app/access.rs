@@ -1,9 +1,10 @@
-use super::{CassieError, CassieSession, QueryStatement};
+use super::{CassieSession, QueryStatement};
 use crate::catalog::RoleObjectPrivilege;
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, IdentifierPath, MutationSource, QuerySource,
     ReturningAliases, SelectItem, SelectStatement, TableFunctionForm,
 };
+use cassie_runtime::CassieError;
 
 #[path = "access_routine_body.rs"]
 mod routine_body;

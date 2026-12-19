@@ -6,7 +6,7 @@
 //! not change execution: Cassie has no lock waits bounded by `lock_timeout`,
 //! no idle-session reaper, no XML type, no row-level security policies and a
 //! single table access method.
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 /// The largest millisecond value PostgreSQL accepts for a timeout setting.
 const MAX_TIMEOUT_MS: i64 = 2_147_483_647;
@@ -184,7 +184,7 @@ mod tests {
         // Act
         let outcomes = inputs.map(|value| {
             canonical("client_encoding", value).map(|result| {
-                result.map_err(|error| crate::app::CassieError::descriptor(&error).sql_state)
+                result.map_err(|error| cassie_runtime::CassieError::descriptor(&error).sql_state)
             })
         });
 

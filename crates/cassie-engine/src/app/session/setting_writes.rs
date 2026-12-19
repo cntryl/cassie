@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{CassieError, CassieSession, SessionTransactionState, SessionTransactionStatus};
+use super::{CassieSession, SessionTransactionState, SessionTransactionStatus};
+use cassie_runtime::CassieError;
 
 pub(super) type SessionWrites = BTreeMap<String, Option<String>>;
 

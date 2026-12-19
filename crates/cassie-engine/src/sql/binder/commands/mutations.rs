@@ -7,8 +7,7 @@
 
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
-    BindingContext, CassieError, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet,
-    SelectItem,
+    BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
@@ -16,6 +15,7 @@ use crate::sql::ast::{
     MERGE_ACTION_COLUMN,
 };
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 pub(in crate::sql::binder) fn bind_truncate(
     mut statement: TruncateStatement,

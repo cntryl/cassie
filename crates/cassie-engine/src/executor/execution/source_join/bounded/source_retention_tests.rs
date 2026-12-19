@@ -6,8 +6,8 @@ use crate::app::Cassie;
 use crate::catalog::canonical_relation_name;
 use crate::config::CassieRuntimeConfig;
 use crate::executor::batch::RowAccess;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{load_collection_rows, SourceExecutionEnv};
 

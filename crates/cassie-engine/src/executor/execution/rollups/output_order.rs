@@ -1,6 +1,9 @@
 use crate::catalog::RollupMeta;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, OrderExpr, SelectItem};
+use cassie_maintenance::rollups::output::{
+    order_output_column, projection_output_column, AggregateColumn, OrderExpression, ProjectionItem,
+};
 
 use super::super::source::{aggregate_signature, legacy_rollup_expression_key};
 
@@ -15,8 +18,22 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
         .map(|order| {
             let resolved = crate::executor::sort::alias_expr(&order.expr, &plan.projection)
                 .unwrap_or_else(|| order.expr.clone());
+            let expression = if legacy_rollup_expression_key(&resolved) == rollup.bucket_expr {
+                OrderExpression::Bucket
+            } else if let Expr::Function(function) = &resolved {
+                OrderExpression::Aggregate(aggregate_signature(function))
+            } else {
+                OrderExpression::Other
+            };
+            let aggregates = rollup.aggregates.iter().filter_map(|aggregate| {
+                Some(AggregateColumn {
+                    signature: super::matching::stored_aggregate_signature(aggregate)?,
+                    alias: &aggregate.alias,
+                })
+            });
+            let column = order_output_column(&rollup.bucket_expr, aggregates, &expression);
             OrderExpr {
-                expr: output_column(rollup, &resolved).unwrap_or(resolved),
+                expr: column.map_or(resolved, |name| Expr::Column(name.to_owned())),
                 direction: order.direction.clone(),
                 nulls: order.nulls,
             }
@@ -26,51 +43,35 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
 
 /// Maps each matched aggregate and the computed bucket to its stored column.
 pub(super) fn rollup_output_projection(rollup: &RollupMeta, plan: &LogicalPlan) -> Vec<SelectItem> {
-    let mut aggregates = rollup.aggregates.iter();
+    let mut aliases = rollup
+        .aggregates
+        .iter()
+        .map(|aggregate| aggregate.alias.as_str());
     plan.projection
         .iter()
         .map(|item| {
-            let source = match item {
+            let projection = match item {
                 SelectItem::Function { function, .. }
                     if crate::sql::functions::is_aggregate_function(&function.name) =>
                 {
-                    // Matching admitted the same aggregate identities in this order.
-                    aggregates.next().map(|aggregate| aggregate.alias.clone())
+                    ProjectionItem::Aggregate
                 }
-                SelectItem::Function { function, .. } => {
-                    bucket_column(rollup, &Expr::Function(Box::new(function.clone())))
+                SelectItem::Function { function, .. } => ProjectionItem::Bucket(
+                    legacy_rollup_expression_key(&Expr::Function(Box::new(function.clone()))),
+                ),
+                SelectItem::Expr { expr, .. } => {
+                    ProjectionItem::Bucket(legacy_rollup_expression_key(expr))
                 }
-                SelectItem::Expr { expr, .. } => bucket_column(rollup, expr),
-                _ => None,
+                _ => ProjectionItem::Other,
             };
-            source.map_or_else(
+            let column = projection_output_column(&rollup.bucket_expr, &mut aliases, &projection);
+            column.map_or_else(
                 || item.clone(),
                 |name| SelectItem::Column {
-                    name,
+                    name: name.to_owned(),
                     alias: Some(item.output_name()),
                 },
             )
         })
         .collect()
-}
-
-fn bucket_column(rollup: &RollupMeta, expr: &Expr) -> Option<String> {
-    (legacy_rollup_expression_key(expr) == rollup.bucket_expr).then(|| rollup.bucket_expr.clone())
-}
-
-fn output_column(rollup: &RollupMeta, expr: &Expr) -> Option<Expr> {
-    if let Some(bucket) = bucket_column(rollup, expr) {
-        return Some(Expr::Column(bucket));
-    }
-    let Expr::Function(function) = expr else {
-        return None;
-    };
-    let signature = aggregate_signature(function);
-    rollup
-        .aggregates
-        .iter()
-        .find(|aggregate| {
-            super::matching::stored_aggregate_signature(aggregate).as_ref() == Some(&signature)
-        })
-        .map(|aggregate| Expr::Column(aggregate.alias.clone()))
 }

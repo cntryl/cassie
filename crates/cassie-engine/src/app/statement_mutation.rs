@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::DocumentWriteBatchReport;
 
-use super::{Cassie, CassieError, CassieSession, StatementMutationBatch};
+use super::{Cassie, CassieSession, StatementMutationBatch};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "statement_mutation_tests.rs"]

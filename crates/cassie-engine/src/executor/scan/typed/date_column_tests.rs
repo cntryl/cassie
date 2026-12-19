@@ -2,9 +2,9 @@
 //! dictionary of the converted values, however many distinct dates it holds.
 use super::lanes::date_column;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::lanes::{LaneValidity, RawLanes};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {

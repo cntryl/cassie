@@ -6,11 +6,13 @@ use std::mem::size_of;
 use std::rc::Rc;
 use std::sync::Weak;
 
-use super::{Arc, CassieError, CassieSession, Mutex, SessionTransactionState};
+use super::{Arc, CassieSession, Mutex, SessionTransactionState};
 use crate::app::StatementDataRead;
 use crate::catalog::ControlledCatalogSnapshot;
-use crate::executor::retained_memory::add;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::Midge;
 
 #[derive(Debug)]
@@ -177,7 +179,7 @@ impl Drop for BoundReadScope {
 
 fn stale_bound_read() -> CassieError {
     CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message: "bound read view no longer belongs to the active transaction".to_owned(),
     }
 }

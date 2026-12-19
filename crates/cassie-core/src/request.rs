@@ -1,5 +1,8 @@
 pub mod accounted;
+pub mod control;
 pub mod text;
+
+pub use control::ExecutionControl;
 
 #[cfg(test)]
 mod tests;

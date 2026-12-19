@@ -1,7 +1,7 @@
 //! Unary operators must use the same checked semantics for stored rows.
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_negate_stored_int4_given_projection_when_rows_are_read() {

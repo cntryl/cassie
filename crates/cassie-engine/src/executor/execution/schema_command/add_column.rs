@@ -1,6 +1,7 @@
 use super::{catalog, refresh_table_cardinality_stats, Cassie, QueryError};
-use crate::app::{CassieError, CassieSession};
+use crate::app::CassieSession;
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 /// The column of an `ALTER TABLE ... ADD COLUMN`.
 pub(super) struct NewColumn<'a> {

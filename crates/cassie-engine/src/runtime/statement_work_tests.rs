@@ -1,7 +1,8 @@
+use crate::app::StatementReadControls;
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::StatementWorkCounts;
 
 fn controls() -> QueryExecutionControls {

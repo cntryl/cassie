@@ -8,4 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cassie-runtime.workspace = true
+cassie-core.workspace = true
 cassie-sql.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+

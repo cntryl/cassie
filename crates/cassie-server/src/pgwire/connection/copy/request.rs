@@ -1,4 +1,4 @@
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[path = "request/choices.rs"]
 mod choices;

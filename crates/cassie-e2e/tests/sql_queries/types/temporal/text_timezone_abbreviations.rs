@@ -1,5 +1,5 @@
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
 
@@ -133,7 +133,7 @@ fn should_reject_default_clt_before_a_complete_date() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22007"),
+        matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22007"),
         "PostgreSQL rejects a dynamic abbreviation before the complete date"
     );
 }
@@ -148,7 +148,7 @@ fn should_validate_the_date_before_resolving_default_clt() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008"),
+        matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008"),
         "invalid date diagnostics precede dynamic zone resolution"
     );
 }

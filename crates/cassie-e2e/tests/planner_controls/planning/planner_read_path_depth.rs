@@ -1,6 +1,7 @@
 #![allow(unused_imports, dead_code)]
 use cassie::catalog::{Catalog, FieldConstraint, IndexKind, IndexMeta};
 use cassie::planner::{logical, physical};
+
 use cassie::sql::ast::{Expr, QueryStatement};
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
@@ -91,7 +92,11 @@ fn build_plan(catalog: &Catalog, sql: &str, collection: &str) -> physical::Physi
         let indexes = catalog.list_indexes(collection);
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        physical::build_with_indexes_and_not_null_fields(
+        cassie_planner::physical::build_with_indexes_and_not_null_fields::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(
             logical,
             indexes.as_slice(),
             &catalog.not_null_fields(collection),
@@ -153,7 +158,7 @@ fn should_use_range_scan_when_mixed_order_prefix_is_equality_bound() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::RangeScan
+        cassie_planner::physical::ReadAccessPath::RangeScan
     );
     assert_eq!(physical_plan.read.access_path_reason, "scalar-index-range");
     assert_eq!(physical_plan.read.fallback_reason, None);
@@ -212,12 +217,18 @@ fn should_use_prefix_scan_when_mixed_order_suffix_needs_final_sort() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::PrefixScan
+        cassie_planner::physical::ReadAccessPath::PrefixScan
     );
     assert_eq!(physical_plan.read.access_path_reason, "scalar-index-prefix");
     assert_eq!(physical_plan.read.fallback_reason, None);
-    assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Heap);
-    assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+    assert_eq!(
+        physical_plan.top_k.mode,
+        cassie_planner::physical::TopKMode::Heap
+    );
+    assert_eq!(
+        physical_plan.read.early_stop,
+        cassie_planner::physical::EarlyStopMode::None
+    );
 }
 
 #[test]
@@ -268,10 +279,16 @@ fn should_use_prefix_scan_when_mixed_row_id_suffix_needs_final_sort() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::PrefixScan
+        cassie_planner::physical::ReadAccessPath::PrefixScan
     );
-    assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Heap);
-    assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+    assert_eq!(
+        physical_plan.top_k.mode,
+        cassie_planner::physical::TopKMode::Heap
+    );
+    assert_eq!(
+        physical_plan.read.early_stop,
+        cassie_planner::physical::EarlyStopMode::None
+    );
 }
 
 #[test]
@@ -316,11 +333,17 @@ fn should_use_nonselective_prefix_scan_when_mixed_row_id_suffix_needs_final_sort
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::PrefixScan
+        cassie_planner::physical::ReadAccessPath::PrefixScan
     );
     assert_eq!(physical_plan.read.fallback_reason, None);
-    assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Heap);
-    assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+    assert_eq!(
+        physical_plan.top_k.mode,
+        cassie_planner::physical::TopKMode::Heap
+    );
+    assert_eq!(
+        physical_plan.read.early_stop,
+        cassie_planner::physical::EarlyStopMode::None
+    );
 }
 
 #[test]
@@ -362,10 +385,16 @@ fn should_keep_collection_scan_for_noncovered_nonselective_mixed_row_id_suffix()
     assert_eq!(physical_plan.read.selected_index, None);
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::CollectionScan
+        cassie_planner::physical::ReadAccessPath::CollectionScan
     );
-    assert_eq!(physical_plan.top_k.mode, physical::TopKMode::Heap);
-    assert_eq!(physical_plan.read.early_stop, physical::EarlyStopMode::None);
+    assert_eq!(
+        physical_plan.top_k.mode,
+        cassie_planner::physical::TopKMode::Heap
+    );
+    assert_eq!(
+        physical_plan.read.early_stop,
+        cassie_planner::physical::EarlyStopMode::None
+    );
 }
 
 #[test]
@@ -413,7 +442,7 @@ fn should_lower_expression_equality_to_scalar_index_seek() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::IndexSeek
+        cassie_planner::physical::ReadAccessPath::IndexSeek
     );
     assert_eq!(physical_plan.read.access_path_reason, "scalar-index-seek");
     assert_eq!(physical_plan.read.fallback_reason, None);
@@ -465,7 +494,7 @@ fn should_lower_expression_range_to_scalar_index_range_scan() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::RangeScan
+        cassie_planner::physical::ReadAccessPath::RangeScan
     );
     assert_eq!(physical_plan.read.access_path_reason, "scalar-index-range");
     assert_eq!(physical_plan.read.fallback_reason, None);
@@ -517,7 +546,7 @@ fn should_lower_expression_order_limit_to_ordered_bounded_scan() {
     );
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::OrderedBoundedScan
+        cassie_planner::physical::ReadAccessPath::OrderedBoundedScan
     );
     assert_eq!(
         physical_plan.read.access_path_reason,
@@ -569,6 +598,6 @@ fn should_decline_expression_order_limit_when_expression_keys_can_be_null() {
     assert_eq!(physical_plan.read.selected_index, None);
     assert_eq!(
         physical_plan.read.access_path,
-        physical::ReadAccessPath::CollectionScan
+        cassie_planner::physical::ReadAccessPath::CollectionScan
     );
 }

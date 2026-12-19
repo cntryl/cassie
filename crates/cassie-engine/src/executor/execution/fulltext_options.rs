@@ -1,3 +1,5 @@
+use cassie_executor::retrieval::fulltext_float_option::{parse_float_option, FloatOptionError};
+
 use super::{
     catalog, AnalyzerConfig, Cassie, FulltextIndexOptions, FulltextIndexOptionsCacheKey, HashMap,
     HashSet, QueryError,
@@ -98,46 +100,21 @@ fn parse_index_float_option(
     min: f64,
     max: Option<f64>,
 ) -> Result<f64, QueryError> {
-    let value = value.unwrap_or("").trim();
-    if value.is_empty() {
-        return Ok(default);
-    }
-
-    let parsed = value.parse::<f64>().map_err(|_| {
+    parse_float_option(value, default, min, max).map_err(|error| {
+        let requirement = match error {
+            FloatOptionError::NotNumeric => "numeric".to_string(),
+            FloatOptionError::NotFinite => "finite".to_string(),
+            FloatOptionError::OutOfRange {
+                min,
+                max: Some(max),
+            } => format!("in [{min}, {max}]"),
+            FloatOptionError::OutOfRange { min, max: None } => format!("at least {min}"),
+        };
         QueryError::General(format!(
-            "fulltext index option '{key}' on '{field}' for collection '{}' must be numeric",
+            "fulltext index option '{key}' on '{field}' for collection '{}' must be {requirement}",
             index.collection
         ))
-    })?;
-
-    if !parsed.is_finite() {
-        return Err(QueryError::General(format!(
-            "fulltext index option '{key}' on '{field}' for collection '{}' must be finite",
-            index.collection
-        )));
-    }
-
-    let valid = if let Some(max) = max {
-        parsed >= min && parsed <= max
-    } else {
-        parsed >= min
-    };
-
-    if !valid {
-        if let Some(max) = max {
-            return Err(QueryError::General(format!(
-                "fulltext index option '{key}' on '{field}' for collection '{}' must be in [{min}, {max}]",
-                index.collection
-            )));
-        }
-
-        return Err(QueryError::General(format!(
-            "fulltext index option '{key}' on '{field}' for collection '{}' must be at least {min}",
-            index.collection
-        )));
-    }
-
-    Ok(parsed)
+    })
 }
 
 /// Returns the base collection whose columns `source` exposes unrenamed: the

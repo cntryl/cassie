@@ -20,7 +20,7 @@ use tracing::instrument::WithSubscriber as _;
 use zeroize::Zeroizing;
 
 use super::{stage_identity, ActiveIdentity, BlockingValidation, ServerTls, ValidatedIdentity};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PBKDF2_ITERATIONS: u32 = 1_000_000;

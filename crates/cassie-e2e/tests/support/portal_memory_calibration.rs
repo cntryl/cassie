@@ -138,7 +138,7 @@ impl Fixture {
 pub struct Client {
     reader: OwnedReadHalf,
     writer: OwnedWriteHalf,
-    server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
 }
 
 impl Client {

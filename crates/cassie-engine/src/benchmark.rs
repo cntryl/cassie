@@ -11,9 +11,9 @@ use crate::executor::batch::{flatten_batches, BatchRow};
 use crate::executor::sort::EvalInput;
 use crate::executor::{filter, projection, sort};
 use crate::midge::row_blob::{decode_row, encode_row, RowSchema};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr, OrderExpr, SelectItem, SortDirection};
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// Checks an index name through the same catalog path as controlled CREATE INDEX.
 ///
@@ -24,7 +24,7 @@ pub fn index_namespace_occupied(
     name: &str,
     database: &str,
     controls: &QueryExecutionControls,
-) -> Result<bool, crate::app::CassieError> {
+) -> Result<bool, cassie_runtime::CassieError> {
     catalog.index_relation_name_occupied(name, database, false, Some(controls))
 }
 

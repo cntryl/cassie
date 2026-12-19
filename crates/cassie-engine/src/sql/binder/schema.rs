@@ -2,11 +2,12 @@ use super::{
     bind_select, bm25, infer_select_schema_with_context, normalize_relation_name,
     resolve_relation_name, resolve_relation_path, resolve_schema_name, select_contains_parameters,
     virtual_views, AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation,
-    AlterSchemaStatement, AlterTableOperation, AlterTableStatement, BindingContext, CassieError,
-    Catalog, CatalogObjectKind, CollectionSchema, CreateViewStatement, DistanceMetric,
-    DropIndexStatement, DropSchemaStatement, DropViewStatement, Expr, HashSet, QueryStatement,
-    ReindexStatement, ReindexTarget, Schema,
+    AlterSchemaStatement, AlterTableOperation, AlterTableStatement, BindingContext, Catalog,
+    CollectionSchema, CreateViewStatement, DistanceMetric, DropIndexStatement, DropSchemaStatement,
+    DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement, ReindexTarget, Schema,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 #[path = "schema_create_schema.rs"]
 mod schema_create_schema;
@@ -171,7 +172,7 @@ pub(super) fn bind_create_index(
     statement: crate::sql::ast::CreateIndexStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<crate::sql::ast::CreateIndexStatement, CassieError> {
     schema_indexes::bind_create_index(statement, catalog, context, controls)
 }

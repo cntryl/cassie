@@ -16,7 +16,7 @@ fn run_sql(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     sql: &str,
-) -> Result<(), cassie::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     cassie.execute_sql(session, sql, vec![]).map(|_| ())
 }
 

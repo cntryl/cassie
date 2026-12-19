@@ -3,11 +3,12 @@ use crate::types::semantic_index::KeyedMap;
 use std::mem::size_of;
 
 use super::{check_controls, check_lane_controls, invalid, Column, QueryError, TypedBatch};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, hash_table_bytes, mul};
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, hash_table_bytes, mul};
 
 type Semantic = KeyedMap<SemanticValue, (usize, usize)>;
 /// Integer keys hash with a fast, per-process seeded hasher: `SipHash` cost a
@@ -454,7 +455,7 @@ fn gather_output(
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain typed hash join: {error}"))
+    cassie_runtime::CassieError::ResourceLimit(format!("unable to retain typed hash join: {error}"))
         .into()
 }
 

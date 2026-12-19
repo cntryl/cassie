@@ -1,7 +1,8 @@
 use super::{append_recursive_metadata, encode_lineage, lineage_column_name, Lineage};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{CteCycle, CteSearch, CteSearchOrder, Expr};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -46,8 +47,8 @@ fn should_stop_recursive_search_cycle_metadata_when_canceled() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(rows.rows, original_rows);
     drop(rows);

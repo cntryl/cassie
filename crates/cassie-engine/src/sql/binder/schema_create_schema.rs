@@ -1,6 +1,6 @@
-use crate::app::CassieError;
 use crate::catalog::{is_reserved_namespace, local_name, Catalog};
 use crate::sql::ast::CreateSchemaStatement;
+use cassie_runtime::CassieError;
 
 use super::{normalize_schema_name, BindingContext};
 

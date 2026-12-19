@@ -1,6 +1,7 @@
 //! Stream the proven source in result order, probing each unique dimension in SQL order.
 
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::{
     check_timeout, combine_rows, filter, project_source_row, BatchRow, JoinRetentionContext,
@@ -10,7 +11,7 @@ use crate::executor::execution::index_read::ordered_join::{
     prepare, OrderedJoin, Relation, STRATEGY,
 };
 use crate::executor::execution::{projected_read, LogicalPlan, PlanExecutionEnv};
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::statement::OrderedJoinCounts;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexScanRequest};
 use std::sync::Arc;
@@ -40,7 +41,7 @@ impl crate::app::Cassie {
             counts.order_rows += 1;
             if let Some(row) = probe(&env, &join, row, &mut stages, &mut counts)? {
                 if output.len() >= env.controls.max_result_rows {
-                    return Err(crate::app::CassieError::ResourceLimit(format!(
+                    return Err(cassie_runtime::CassieError::ResourceLimit(format!(
                         "query result row limit exceeded: {} > {}",
                         output.len().saturating_add(1),
                         env.controls.max_result_rows

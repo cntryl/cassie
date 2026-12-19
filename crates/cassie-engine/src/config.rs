@@ -750,3 +750,19 @@ fn parse_operator_switching_enabled_from(
 
 #[cfg(test)]
 mod tests;
+
+impl From<&CassieRuntimeLimits> for cassie_runtime::controls::ExecutionSettings {
+    /// Reads the ambient REST deadline of the calling worker, so convert when
+    /// the request's controls are created.
+    fn from(limits: &CassieRuntimeLimits) -> Self {
+        Self {
+            query_timeout_ms: limits.query_timeout_ms,
+            max_result_rows: limits.max_result_rows,
+            query_memory_budget_bytes: limits.query_memory_budget_bytes,
+            cte_recursion_depth: limits.cte_recursion_depth,
+            rest_deadline:
+                cassie_storage::adapter::NativePublicationControlScope::current_rest_deadline(),
+            builtin_array_element_oid: cassie_catalog::builtin_identity::builtin_array_element_oid,
+        }
+    }
+}

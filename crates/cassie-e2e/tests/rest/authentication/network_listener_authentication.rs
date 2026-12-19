@@ -25,7 +25,7 @@ async fn listener_startup_error(
     address: &str,
     cassie: Cassie,
     config: CassieRuntimeConfig,
-) -> cassie::app::CassieError {
+) -> cassie_runtime::CassieError {
     tokio::time::timeout(
         Duration::from_secs(2),
         cassie::pgwire::server::run(address.to_string(), Arc::new(cassie), config),

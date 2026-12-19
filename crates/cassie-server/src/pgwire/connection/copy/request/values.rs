@@ -2,7 +2,7 @@
 //! unquoted words, and PostgreSQL's boolean option values.
 
 use super::{diagnostic, CopyWireFormat};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 /// An option value reduced to its text. Unquoted words fold to lowercase the
 /// way unquoted identifiers do; quoted spellings keep their case.

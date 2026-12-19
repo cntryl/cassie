@@ -4,7 +4,8 @@ use super::conversion::{check_controls, InputBatch};
 use super::{controlled_storage_error, Cassie, SessionRowCursor};
 use crate::executor::batch::DEFAULT_BATCH_SIZE;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct ControlledInputs {
     pub(super) batches: Vec<InputBatch>,

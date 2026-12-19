@@ -1,7 +1,8 @@
 //! Bottom-up raw path deletion preserving child-before-parent formatting.
-use crate::app::CassieError;
-use crate::runtime::accounted::compact_json::OwnedJsonText;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::accounted::compact_json::OwnedJsonText;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::super::object::{self, Fields};
 use super::{array_count, array_scanner, render_frames, ArraySkip, Frame, KeySkip, RenderError};
@@ -18,7 +19,7 @@ enum Ancestor<'a> {
 enum PathView<'a> {
     Owned(&'a [Option<String>]),
     Native(&'a [crate::types::Value]),
-    Arena(&'a crate::runtime::accounted::json_arena::OwnedTextArray),
+    Arena(&'a cassie_runtime::accounted::json_arena::OwnedTextArray),
 }
 
 enum PathElement<'a> {
@@ -91,7 +92,7 @@ impl<'a> Ancestors<'a> {
             replacement
                 .values
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.values.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "JSON path stack exceeded its admission".into(),
@@ -163,7 +164,7 @@ pub(in crate::executor::filter) fn render_native_path<'a>(
 
 pub(in crate::executor::filter) fn render_arena_path<'a>(
     source: &'a str,
-    path: &'a crate::runtime::accounted::json_arena::OwnedTextArray,
+    path: &'a cassie_runtime::accounted::json_arena::OwnedTextArray,
     controls: &'a QueryExecutionControls,
 ) -> Result<OwnedJsonText, RenderError> {
     render_view(source, PathView::Arena(path), controls, || {})

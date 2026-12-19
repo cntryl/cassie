@@ -86,7 +86,7 @@ impl<'a> ControlledFilter<'a> {
         search_context: Option<&'a SearchContext>,
         user_functions: &'a HashMap<String, FunctionMeta>,
         session: Option<&'a CassieSession>,
-        controls: &'a crate::runtime::QueryExecutionControls,
+        controls: &'a cassie_runtime::controls::QueryExecutionControls,
     ) -> Self {
         Self {
             expression,
@@ -149,7 +149,7 @@ pub(crate) fn filter_batches_with_controls(
     search_context: Option<&SearchContext>,
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Vec<Batch>, QueryError> {
     let filter = ControlledFilter::new(
         expression,

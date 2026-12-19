@@ -1,9 +1,10 @@
 //! Cancellation at the traversal loop itself, and release of query memory after failures.
 
 use crate::world::{link, node, Link, Node, World};
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::time::Duration;
 
 const TRAVERSAL: &str = "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) \

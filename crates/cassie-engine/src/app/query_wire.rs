@@ -1,10 +1,12 @@
 //! The finite pgwire output profile over an already compiled logical plan.
 
 use super::query_wire_memo::memoized_wire_columns;
-use super::{Cassie, CassieError, CassieSession, QueryExecutionControls};
+use super::{Cassie, CassieSession};
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
 use crate::planner::physical::PhysicalPlan;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 
 impl Cassie {

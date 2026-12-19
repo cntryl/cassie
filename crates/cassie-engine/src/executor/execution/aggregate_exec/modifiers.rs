@@ -4,17 +4,18 @@ use crate::types::semantic_index::KeyedSet;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 use crate::executor::batch::BatchRow;
 use crate::executor::filter;
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes, value_clone_bytes};
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, FunctionCall, NullsOrder, SortDirection};
 use crate::types::composite::RecordKey;
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes, value_clone_bytes};
 
 use super::state::AggregateAccumulator;
 use super::{check_timeout, AggregateExecutionContext, QueryError};

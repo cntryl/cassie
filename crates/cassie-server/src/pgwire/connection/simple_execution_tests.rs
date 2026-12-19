@@ -1,6 +1,6 @@
 use super::result_pg_error;
-use crate::app::CassieError;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 use std::io;
 
 #[test]

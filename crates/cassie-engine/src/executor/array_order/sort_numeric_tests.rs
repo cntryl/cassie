@@ -1,8 +1,8 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::extended::{numeric, ExtendedType};
 use crate::types::typed::{TypedKey, TypedValue};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 

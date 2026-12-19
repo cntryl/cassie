@@ -5,8 +5,9 @@
 //! zero with or without an ANN index). Expected scores come from the documented contract in
 //! `docs/performance-contracts.md`, computed independently by the shared oracle.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_ranked_search::{
     assert_page_matches, create_vector_index_in_process, hybrid_scores, load_corpus_in_process,

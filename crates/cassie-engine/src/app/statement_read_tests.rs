@@ -1,6 +1,7 @@
 //! Deterministic statement Data visibility barriers; no public runtime hook.
 
 use super::{Cassie, CassieSession};
+use crate::app::StatementReadControls;
 use crate::types::Value;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -143,7 +144,7 @@ fn should_retain_statement_owner_charge_until_its_cursor_drops() {
         "CREATE TABLE owner_rows (id INT PRIMARY KEY, n INT)",
     );
     execute(&cassie, &session, "INSERT INTO owner_rows VALUES (1, 10)");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &cassie.runtime.limits(),
         std::time::Instant::now(),
     );
@@ -286,17 +287,21 @@ fn should_check_capture_controls_before_overlay_admission() {
         query_memory_budget_bytes: 0,
         ..Default::default()
     };
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
-    let canceled = crate::runtime::QueryExecutionControls::with_cancellation(
+    let canceled = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
         cancellation,
     );
-    let denied =
-        crate::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
-    let mut expired =
-        crate::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let denied = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
+    let mut expired = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
     expired.deadline = Some(
         std::time::Instant::now()
             .checked_sub(std::time::Duration::from_secs(1))
@@ -322,15 +327,15 @@ fn should_check_capture_controls_before_overlay_admission() {
     // Assert
     assert!(matches!(
         canceled_result,
-        Err(super::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert!(matches!(
         denied_result,
-        Err(super::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(matches!(
         expired_result,
-        Err(super::CassieError::DeadlineExceeded)
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     assert_eq!(canceled.current_query_memory_bytes(), 0);
     assert_eq!(denied.current_query_memory_bytes(), 0);
@@ -492,7 +497,7 @@ fn should_reuse_the_statement_view_for_raw_database_reads() {
         .midge
         .raw_scan_prefix_database(database, &[])
         .expect("initial Data");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &cassie.runtime.limits(),
         std::time::Instant::now(),
     );
@@ -705,7 +710,7 @@ fn should_reuse_supplied_statement_controls_in_direct_executor_reads() {
         crate::sql::parser::parse_statement("SELECT n FROM direct_view_rows").expect("parse");
     let bound = crate::sql::binder::bind(parsed, &cassie.catalog).expect("bind");
     let logical = crate::planner::logical::plan(&bound).expect("logical");
-    let physical = Arc::new(crate::planner::physical::build(logical));
+    let physical = Arc::new(cassie_planner::physical::build(logical));
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
     let owner = reader
         .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
@@ -738,7 +743,7 @@ fn direct_plan(cassie: &Cassie, sql: &str) -> Arc<crate::planner::physical::Phys
     let parsed = crate::sql::parser::parse_statement(sql).expect("parse direct query");
     let bound = crate::sql::binder::bind(parsed, &cassie.catalog).expect("bind direct query");
     let logical = crate::planner::logical::plan(&bound).expect("plan direct query");
-    Arc::new(crate::planner::physical::build(logical))
+    Arc::new(cassie_planner::physical::build(logical))
 }
 
 #[test]

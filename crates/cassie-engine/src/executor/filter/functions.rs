@@ -47,8 +47,6 @@ pub(super) mod math;
 #[path = "relation_definitions.rs"]
 mod relation_definitions;
 use relation_definitions::{evaluate_pg_get_indexdef, evaluate_pg_get_viewdef};
-#[path = "math_functions.rs"]
-mod math_functions;
 #[path = "math_random.rs"]
 mod math_random;
 #[path = "privilege_functions.rs"]
@@ -107,8 +105,9 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
     evaluate_pg_input_is_valid(name, args, controls).or_else(|| {
         crate::types::extended::operations::function(name, args)
             .map(|result| {
-                result
-                    .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)))
+                result.map_err(|error| {
+                    QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))
+                })
             })
             .or_else(|| toast_identity::evaluate(name, args))
             .or_else(|| catalog_introspection::evaluate(name, args))
@@ -152,14 +151,13 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 .or_else(|| bytea_functions::evaluate(local, function, row, args, controls))
                 .or_else(|| math_random::evaluate(local, args, session))
                 .or_else(|| {
-                    math_functions::evaluate(
+                    math::evaluate(
                         local,
                         args,
                         controls,
                         context.memory.or(context.deletion_memory),
                     )
                 })
-                .or_else(|| math::evaluate(local, args))
                 .or_else(|| catalog_sizes::evaluate(local, args))
                 .or_else(|| text_selection::evaluate(local, args))
                 .or_else(|| {
@@ -190,7 +188,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
 fn evaluate_pg_input_is_valid(
     name: &str,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<Value, QueryError>> {
     if !matches!(name, "pg_input_is_valid" | "pg_catalog.pg_input_is_valid") {
         return None;
@@ -204,10 +202,10 @@ fn evaluate_pg_input_is_valid(
         if let Some(result) = super::character_arrays::validate_input(input, &data_type, controls) {
             if let Err(
                 error @ QueryError::Cassie(
-                    crate::app::CassieError::ResourceLimit(_)
-                    | crate::app::CassieError::QueryCanceled
-                    | crate::app::CassieError::DeadlineExceeded
-                    | crate::app::CassieError::RestDeadlineExceeded,
+                    cassie_runtime::CassieError::ResourceLimit(_)
+                    | cassie_runtime::CassieError::QueryCanceled
+                    | cassie_runtime::CassieError::DeadlineExceeded
+                    | cassie_runtime::CassieError::RestDeadlineExceeded,
                 ),
             ) = result
             {
@@ -264,7 +262,7 @@ fn evaluate_system_function<R: RowAccess + ?Sized>(
                 match &args[0] {
                     Value::Null => Ok(Value::Null),
                     Value::String(input) => Ok(Value::Int64(encoding::char_to_encoding(input))),
-                    _ => Err(crate::app::CassieError::Execution(
+                    _ => Err(cassie_runtime::CassieError::Execution(
                         "function pg_char_to_encoding(bigint) does not exist".into(),
                     )
                     .into()),
@@ -486,9 +484,11 @@ fn evaluate_set_config(
 ) -> Result<Value, QueryError> {
     require_arg_count(name, args, 3)?;
     if parse_set_config_local(args.get(2))? {
-        return Err(QueryError::Cassie(crate::app::CassieError::Unsupported(
-            "transaction-local settings are not supported".to_string(),
-        )));
+        return Err(QueryError::Cassie(
+            cassie_runtime::CassieError::Unsupported(
+                "transaction-local settings are not supported".to_string(),
+            ),
+        ));
     }
     let session =
         session.ok_or_else(|| QueryError::General("set_config requires a session".to_string()))?;
@@ -498,7 +498,7 @@ fn evaluate_set_config(
 
 fn parse_set_config_local(value: Option<&Value>) -> Result<bool, QueryError> {
     let invalid = || {
-        QueryError::Cassie(crate::app::CassieError::InvalidParameterValue(
+        QueryError::Cassie(cassie_runtime::CassieError::InvalidParameterValue(
             "set_config is_local must be a boolean".to_string(),
         ))
     };
@@ -620,7 +620,9 @@ fn evaluate_vector_function(
     }
 }
 
-fn execution_controls(context: EvalContext<'_>) -> Option<&crate::runtime::QueryExecutionControls> {
+fn execution_controls(
+    context: EvalContext<'_>,
+) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
     context.controls.or_else(|| {
         context
             .session
@@ -631,7 +633,7 @@ fn execution_controls(context: EvalContext<'_>) -> Option<&crate::runtime::Query
 fn evaluate_cast_function(
     name: &str,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<Value, QueryError>> {
     (name == "cast").then(|| {
         require_arg_count("cast", args, 2)?;

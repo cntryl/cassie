@@ -1,6 +1,6 @@
 use super::{
     catalog, projected_read, BatchRow, Cassie, CassieSession, Expr, FunctionMeta, HashMap, HashSet,
-    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, SelectItem, Value,
+    LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
@@ -8,6 +8,8 @@ use crate::catalog::{
 };
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
 use crate::types::semantic::compare_values;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{
     ColumnBatchAggregateDecision, ColumnBatchAggregateSpec, ControlledColumnBatchSummaryDecision,
 };
@@ -455,7 +457,7 @@ fn avg_value(
         );
         return crate::types::extended::numeric::math::divide(&total, &count)
             .map(|mean| Some(Value::Typed(crate::types::typed::TypedValue::Numeric(mean))))
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)));
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)));
     }
     if !floating_summary_fold_is_exact(&summaries) {
         return Ok(None);

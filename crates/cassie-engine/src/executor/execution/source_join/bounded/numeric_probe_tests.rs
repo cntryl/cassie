@@ -3,13 +3,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::catalog::canonical_relation_name;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::executor::batch::flatten_batches;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::{bind, parse_statement, QuerySource, QueryStatement};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::super::{finish_retained_join, EquiJoinKeys};
 use super::super::{

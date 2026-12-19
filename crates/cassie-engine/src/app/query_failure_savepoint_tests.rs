@@ -1,8 +1,10 @@
 //! Authored, unrun probes for failure authority across savepoint recovery.
 
-use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
+use super::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -205,7 +207,7 @@ fn should_restore_authority_when_savepoint_cursor_pruning_is_canceled() {
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     session.begin_transaction(None).expect("begin");
-    let setup_controls = crate::runtime::QueryExecutionControls::from_limits(
+    let setup_controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

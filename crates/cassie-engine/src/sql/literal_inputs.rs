@@ -1,9 +1,9 @@
 //! Borrowed unknown-literal conversion checks at ordered binding boundaries.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CastIdentity, Expr};
 use crate::sql::parameters::ScalarLiteralDiagnostic;
 use crate::types::{DataType, IntegerWidth};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(crate) fn validate(
     expression: &Expr,
@@ -32,7 +32,7 @@ pub(crate) fn validate_with_controls(
             Err(ValidationError::Interrupted(error)) => Err(error),
             Err(ValidationError::Syntax) => match controls {
                 Some(controls) => Err(CassieError::OwnedNumericLiteral(
-                    crate::app::OwnedNumericLiteralError::syntax(input, controls)?,
+                    cassie_runtime::error::OwnedNumericLiteralError::syntax(input, controls)?,
                 )),
                 None => Err(CassieError::TypeInput(
                     crate::types::extended::TypeInputError::new(
@@ -43,7 +43,7 @@ pub(crate) fn validate_with_controls(
             },
             Err(ValidationError::Range) => match controls {
                 Some(controls) => Err(CassieError::OwnedNumericLiteral(
-                    crate::app::OwnedNumericLiteralError::range(controls)?,
+                    cassie_runtime::error::OwnedNumericLiteralError::range(controls)?,
                 )),
                 None => Err(CassieError::TypeInput(
                     crate::types::extended::TypeInputError::new(

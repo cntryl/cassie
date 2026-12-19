@@ -1,9 +1,10 @@
 //! Canonical Boolean literals in the existing simple comparison CHECK shape.
 
-use super::{AlterTableOperation, BindingContext, CassieError, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::sql::ast::FieldDefinition;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 use std::collections::HashSet;
 
 #[path = "schema_check_literals.rs"]

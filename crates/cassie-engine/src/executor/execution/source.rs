@@ -49,8 +49,9 @@ use super::{
     plan_execution_env_with_parameter_oids, projection, resolve_exists_expr, row_signature, scan,
     sort, virtual_views, window_exec, AnalyzerConfig, Batch, BatchRow, Cassie, CassieSession,
     CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet, Instant, JoinKind,
-    LogicalPlan, PlanExecutionEnv, QueryError, QueryExecutionControls, QuerySource, Value,
+    LogicalPlan, PlanExecutionEnv, QueryError, QuerySource, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 pub(super) use source_values::scratch_bytes as values_scratch_bytes;
 
 #[path = "source_join.rs"]
@@ -314,7 +315,7 @@ fn qualify_alias_source(
     } else {
         Ok(source_rows::qualify_batches(
             batches,
-            &crate::sql::binder::alias_row_qualifier(alias),
+            &cassie_binder::aliases::qualifier(alias),
         ))
     }
 }
@@ -376,8 +377,8 @@ fn execute_cte_source(
 ) -> SourceExecution {
     let _key_memory = env
         .controls
-        .reserve_query_memory(crate::executor::retained_memory::add(
-            crate::executor::retained_memory::mul(name.len(), 2)?,
+        .reserve_query_memory(cassie_runtime::memory::retained::add(
+            cassie_runtime::memory::retained::mul(name.len(), 2)?,
             2,
         )?)?;
     let qualifier = crate::sql::cte_identity::qualifier(name);

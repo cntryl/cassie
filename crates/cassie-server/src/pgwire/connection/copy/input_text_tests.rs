@@ -1,6 +1,6 @@
 use super::input::parse_text_payload;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 type Rows = Vec<Vec<Option<String>>>;
@@ -344,7 +344,7 @@ fn should_reject_invalid_text_copy_encoding_before_decoding_field_escapes() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::Diagnostic(ref error)) if error.sql_state == "22021"
+        Err(cassie_runtime::CassieError::Diagnostic(ref error)) if error.sql_state == "22021"
     ));
 }
 

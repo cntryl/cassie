@@ -138,7 +138,7 @@ fn should_reject_distinct_flatten_before_input_handoff_with_failed_controls() {
             query_memory_budget_bytes: 1,
             ..CassieRuntimeLimits::default()
         };
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &limits,
             Instant::now(),
@@ -194,8 +194,8 @@ fn should_admit_long_set_exported_names_before_rekeying_leased_rows() {
     );
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(
         crate::executor::typed_batch::relational_diagnostics::last_path(),
@@ -307,7 +307,7 @@ fn should_release_multiset_scratch_given_failed_controls_when_selection_is_admit
             query_memory_budget_bytes: 1,
             ..CassieRuntimeLimits::default()
         };
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &limits,
             Instant::now(),
@@ -326,12 +326,15 @@ fn should_release_multiset_scratch_given_failed_controls_when_selection_is_admit
         );
         // Assert
         let error = result
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
             .expect_err("admission");
         if canceled {
-            assert!(matches!(error, crate::app::CassieError::QueryCanceled));
+            assert!(matches!(error, cassie_runtime::CassieError::QueryCanceled));
         } else {
-            assert!(matches!(error, crate::app::CassieError::ResourceLimit(_)));
+            assert!(matches!(
+                error,
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ));
         }
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }

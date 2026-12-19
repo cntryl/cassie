@@ -45,7 +45,7 @@ impl CassieSession {
     pub(crate) fn attach_schema_context(
         &self,
         app: &super::Cassie,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         self.with_schema_attachment_guard(|| self.schema_context.replace_from(app))
     }
 

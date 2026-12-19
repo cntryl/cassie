@@ -7,7 +7,8 @@
 //! COMMIT takes the truncated tables' write gates with its other gates and
 //! returns `40001` when any truncated table's write generation moved.
 
-use super::{CassieError, TransactionErrorKind};
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::StorageOverlay;
 
 pub(super) struct TruncateFence {

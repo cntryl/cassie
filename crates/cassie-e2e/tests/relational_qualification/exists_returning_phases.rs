@@ -1,6 +1,6 @@
 //! Actual returned rows alone reach independent and correlated EXISTS scalars.
 use crate::support_returning_phases::{assert_original_rows, assert_result, seeded_fixture};
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_skip_dead_returning_case_branches_in_all_three_forms() {

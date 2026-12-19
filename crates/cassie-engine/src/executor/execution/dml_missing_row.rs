@@ -1,6 +1,7 @@
 //! Error for a row that a statement matched but is no longer current.
 use super::{CassieSession, QueryError};
-use crate::app::{CassieError, TransactionErrorKind};
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 /// A row matched through the statement view that is absent from current
 /// storage was removed by another committer. Under a retained REPEATABLE READ

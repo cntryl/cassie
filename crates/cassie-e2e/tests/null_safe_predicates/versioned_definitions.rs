@@ -1,6 +1,6 @@
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::StorageError;
 
 #[test]

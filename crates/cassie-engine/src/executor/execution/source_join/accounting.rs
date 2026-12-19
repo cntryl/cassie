@@ -1,15 +1,16 @@
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{
+use crate::executor::semantic::{SemanticKey, SemanticValue};
+use crate::sql::numeric_comparison::NumericComparisonDomain;
+use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::retained::{
     add, data_type_clone_bytes, grown_capacity, lookup_bytes, mul, serialized_json_bytes,
     value_clone_bytes,
 };
-use crate::executor::semantic::{SemanticKey, SemanticValue};
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use crate::sql::numeric_comparison::NumericComparisonDomain;
-use crate::types::{DataType, Value};
+use cassie_runtime::CassieError;
 
 use super::{check_timeout, BatchRow, QueryError};
 
@@ -236,7 +237,7 @@ pub(super) fn join_key_bytes_with_nulls(
         Value::Int64(_) if domain == NumericComparisonDomain::Float8 => 64,
         Value::Null | Value::Bool(_) | Value::Int64(_) => 0,
         Value::Typed(typed) => typed.heap_bytes().max(64),
-        Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value)?,
+        Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value)?,
     };
     add(size_of::<SemanticValue>(), heap)
 }

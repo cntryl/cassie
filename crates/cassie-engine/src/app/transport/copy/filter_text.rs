@@ -1,6 +1,7 @@
 //! Checked temporary strings for COPY WHERE expression rewriting.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(super) struct WhereText {
@@ -37,7 +38,7 @@ impl WhereText {
             let mut replacement = String::new();
             replacement
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "allocator exceeded admitted COPY WHERE capacity".into(),

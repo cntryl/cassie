@@ -120,7 +120,7 @@ fn staged_parent_change_commit(
     parent_changes: &[&str],
     concurrent_child: fn(&Cassie, &cassie::app::CassieSession) -> Result<(), String>,
 ) -> (
-    Result<String, cassie::app::CassieError>,
+    Result<String, cassie_runtime::CassieError>,
     usize,
     usize,
     String,
@@ -183,14 +183,14 @@ fn copy_child(cassie: &Cassie, session: &cassie::app::CassieSession) -> Result<(
 }
 
 fn assert_parent_change_rejected(
-    commit: &Result<String, cassie::app::CassieError>,
+    commit: &Result<String, cassie_runtime::CassieError>,
     parents: usize,
     children: usize,
 ) {
     assert!(
         matches!(
             commit,
-            Err(cassie::app::CassieError::ForeignKeyViolation { .. })
+            Err(cassie_runtime::CassieError::ForeignKeyViolation { .. })
         ),
         "commit orphaning a concurrent child was not rejected with 23503: {commit:?}"
     );
@@ -276,7 +276,7 @@ fn should_reject_a_copy_whose_middle_row_references_a_missing_parent() {
     assert!(
         matches!(
             result,
-            Err(cassie::app::CassieError::ForeignKeyViolation { .. })
+            Err(cassie_runtime::CassieError::ForeignKeyViolation { .. })
         ),
         "COPY with a missing parent was not rejected: {result:?}"
     );
@@ -321,7 +321,7 @@ fn should_reject_a_transactional_copy_commit_after_its_parent_is_deleted() {
     assert!(
         matches!(
             commit,
-            Err(cassie::app::CassieError::ForeignKeyViolation { .. })
+            Err(cassie_runtime::CassieError::ForeignKeyViolation { .. })
         ),
         "commit of an orphaned COPY row was not rejected: {:?}",
         commit.map(|result| result.command().to_owned())

@@ -1,9 +1,10 @@
 //! Native character-array casts preserve shape and admit element expansion.
 use super::{casts, scalar_from_value, DataType, EvaluationMemory, QueryError, ScalarValue};
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 pub(super) fn cast(
@@ -140,7 +141,7 @@ fn scratch_bytes(
         let text = match value {
             Value::String(text) => text.capacity(),
             Value::Typed(value) => cassie_runtime::native_result_text_bound(value, &session)?,
-            Value::Json(value) => crate::executor::retained_memory::serialized_json_bytes(value)?,
+            Value::Json(value) => cassie_runtime::memory::retained::serialized_json_bytes(value)?,
             Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 64,
             Value::Array(_) | Value::Vector(_) => {
                 return Err(CassieError::Unsupported(
@@ -260,7 +261,7 @@ fn resource(message: &str) -> QueryError {
 #[cfg(test)]
 thread_local! { static CONVERTED_ELEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
-thread_local! { static CANCEL_AFTER_ELEMENT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static CANCEL_AFTER_ELEMENT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
 #[path = "character_arrays_tests.rs"]
 mod tests;

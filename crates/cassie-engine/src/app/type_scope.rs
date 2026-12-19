@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::runtime::statement_cache::StatementContext;
 use crate::sql::ast::ParsedStatement;
 use crate::sql::{
@@ -10,6 +10,7 @@ use crate::sql::{
 };
 use crate::types::CompositeRef;
 use cassie_catalog::user_types::{resolve_user_type, UserType};
+use cassie_runtime::CassieError;
 
 /// A parse served from, or retained in, the statement cache; or one made
 /// under a transaction-local catalog, which the cache never holds.
@@ -154,16 +155,17 @@ impl Cassie {
             && !catalog.has_domain_types()
             && !catalog.has_enum_types()
         {
-            return Ok(parse_statement(sql)?);
+            return parse_statement(sql).map_err(|error| crate::app::sql_error(&error));
         }
         let resolver = self.composite_type_resolver(session);
         let domains = self.domain_type_resolver(session);
         let enums = self.enum_type_resolver(session);
-        Ok(with_enum_scope(enums, || {
+        with_enum_scope(enums, || {
             with_domain_scope(domains, || {
                 with_type_scope(resolver, || parse_statement(sql))
             })
-        })?)
+        })
+        .map_err(|error| crate::app::sql_error(&error))
     }
 
     /// Parses a data type name with `session`'s composite and domain type

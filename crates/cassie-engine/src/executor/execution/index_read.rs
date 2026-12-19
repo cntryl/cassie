@@ -7,12 +7,14 @@ pub(super) use super::scalar_index_constraints::{
 };
 use super::{
     batch, check_timeout, projected_read, scan, BatchRow, Cassie, CassieSession, Expr,
-    FunctionMeta, HashMap, LogicalPlan, PhysicalPlan, QueryError, QueryExecutionControls,
-    SelectItem, Value,
+    FunctionMeta, HashMap, LogicalPlan, PhysicalPlan, QueryError, SelectItem, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::IndexMeta;
-use crate::planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
 use crate::types::DataType;
+use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
 use std::collections::BTreeMap;
 
@@ -153,7 +155,7 @@ fn execute_scalar_spec(
 
     record_scalar_index_read_path(cassie, spec, visited);
 
-    let access_plan = crate::planner::physical::partial_index::access_plan(plan, &spec.index);
+    let access_plan = cassie_planner::physical::partial_index::access_plan(plan, &spec.index);
     let plan = access_plan.as_ref();
     let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
     let index_usage = if spec.covered && !wildcard_projection {
@@ -251,12 +253,13 @@ fn scalar_index_read_spec(
     } else {
         let cardinality_stats =
             std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-        let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-            plan.clone(),
-            &indexes,
-            &not_null_fields,
-            &cardinality_stats,
-        );
+        let physical: crate::planner::physical::PhysicalPlan =
+            cassie_planner::physical::build_with_indexes_and_not_null_fields(
+                plan.clone(),
+                &indexes,
+                &not_null_fields,
+                &cardinality_stats,
+            );
         let Some(index_name) = physical.read.selected_index else {
             return Ok(None);
         };
@@ -306,7 +309,7 @@ fn selected_scalar_spec(
     } else {
         Vec::new()
     };
-    let access_plan = crate::planner::physical::partial_index::access_plan(plan, &index);
+    let access_plan = cassie_planner::physical::partial_index::access_plan(plan, &index);
     let plan = access_plan.as_ref();
     if scalar_index_order_needs_sql_sort(cassie, &projected.collection, &index, &shape, plan) {
         if shape.path == ScalarIndexPlanPath::OrderedBoundedScan {
@@ -432,7 +435,7 @@ fn scalar_index_scan_request(
     cassie: &Cassie,
     collection: &str,
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     plan: &LogicalPlan,
     params: &[Value],
 ) -> Result<Option<(ScalarIndexScanRequest, ScalarIndexPredicateResolution)>, QueryError> {
@@ -492,7 +495,7 @@ fn scalar_index_requires_json_scan(
     cassie: &Cassie,
     collection: &str,
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     plan: &LogicalPlan,
 ) -> bool {
     let fields = index.normalized_fields();
@@ -522,7 +525,7 @@ fn scalar_index_requires_json_scan(
 
 fn range_constraint_for_shape<'a>(
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     field_constraints: &'a BTreeMap<String, ConcreteConstraint>,
     expression_constraints: &'a BTreeMap<String, ConcreteConstraint>,
 ) -> Option<&'a ConcreteConstraint> {
@@ -542,7 +545,7 @@ fn range_constraint_for_shape<'a>(
 
 fn scalar_index_bounds_are_exact(
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     field_constraints: &BTreeMap<String, ConcreteConstraint>,
     expression_constraints: &BTreeMap<String, ConcreteConstraint>,
 ) -> bool {
@@ -568,7 +571,7 @@ fn scalar_index_bounds_are_exact(
 
 fn constraint_position_is_represented(
     position: usize,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
 ) -> bool {
     position < shape.equality_prefix_len || shape.range_field_index == Some(position)
 }
@@ -635,7 +638,7 @@ fn collect_expression_columns(expr: &Expr, fields: &mut Vec<String>) {
 
 fn scalar_index_equality_prefix(
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     constraints: &BTreeMap<String, ConcreteConstraint>,
     expression_constraints: &BTreeMap<String, ConcreteConstraint>,
 ) -> Result<Vec<serde_json::Value>, QueryError> {
@@ -673,7 +676,7 @@ fn scalar_index_equality_prefix(
 
 fn storage_limit(
     plan: &LogicalPlan,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     bounds_are_exact: bool,
 ) -> Option<usize> {
     if (!plan.order.is_empty() && !shape.order_satisfied)
@@ -864,7 +867,7 @@ fn scalar_index_order_needs_sql_sort(
     cassie: &Cassie,
     collection: &str,
     index: &IndexMeta,
-    shape: &crate::planner::physical::ScalarIndexPlanShape,
+    shape: &cassie_planner::physical::ScalarIndexPlanShape,
     plan: &LogicalPlan,
 ) -> bool {
     if plan.order.is_empty() || !shape.order_satisfied {
@@ -876,7 +879,7 @@ fn scalar_index_order_needs_sql_sort(
         .skip(shape.equality_prefix_len)
         .take(shape.order_columns_used)
         .any(|field| {
-            !super::index_probe_canonicalization::index_key_order_is_sort_order(
+            !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
                 cassie
                     .catalog
                     .field_type(

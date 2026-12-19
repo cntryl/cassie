@@ -1,8 +1,8 @@
-use super::{
-    Cassie, CassieError, CassieSession, QueryStatement, TransactionAction, TransactionErrorKind,
-    TransactionStatement,
-};
+use super::{Cassie, CassieSession, QueryStatement, TransactionAction, TransactionStatement};
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
+use cassie_storage::adapter::QueryStorageRequest;
 
 #[path = "query_transactions/catalog_publication.rs"]
 mod catalog_publication;
@@ -10,36 +10,6 @@ mod catalog_publication;
 mod repeatable_write;
 #[path = "query_transactions/truncate.rs"]
 mod truncate;
-
-impl CassieError {
-    /// `PostgreSQL` 25P02 for work attempted inside a failed transaction block.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn failed_transaction() -> Self {
-        Self::Transaction {
-            kind: TransactionErrorKind::FailedTransaction,
-            message:
-                "current transaction is aborted, commands ignored until end of transaction block"
-                    .to_owned(),
-        }
-    }
-
-    /// `PostgreSQL` 25P01 for a savepoint control outside a transaction block.
-    pub(crate) fn savepoint_outside_transaction(command: &str) -> Self {
-        Self::Transaction {
-            kind: TransactionErrorKind::NoActiveTransaction,
-            message: format!("{command} can only be used in transaction blocks"),
-        }
-    }
-
-    /// `PostgreSQL` 3B001 for a savepoint name absent from the current block.
-    pub(crate) fn missing_savepoint(name: &str) -> Self {
-        Self::Transaction {
-            kind: TransactionErrorKind::InvalidSavepoint,
-            message: format!("savepoint \"{name}\" does not exist"),
-        }
-    }
-}
 
 impl Cassie {
     #[doc(hidden)]
@@ -66,7 +36,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         statement: &TransactionStatement,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<QueryResult, CassieError> {
         self.execute_transaction_statement_for_operation(session, statement, controls, None)
     }
@@ -75,7 +45,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         statement: &TransactionStatement,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         authority: Option<&super::FailureAuthority>,
     ) -> Result<QueryResult, CassieError> {
         // A COMMIT in progress owns the transaction until its native outcome is
@@ -177,7 +147,7 @@ impl Cassie {
     pub fn commit_transaction_with_controls(
         &self,
         session: &CassieSession,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         self.commit_transaction_using_catalog_guard(session, None, controls)
     }
@@ -186,7 +156,7 @@ impl Cassie {
         &'a self,
         session: &CassieSession,
         publication: parking_lot::RecursiveRwLockWriteGuard<'a, ()>,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         self.commit_transaction_using_catalog_guard(session, Some(publication), controls)
     }
@@ -195,7 +165,7 @@ impl Cassie {
         &'a self,
         session: &CassieSession,
         held_publication: Option<parking_lot::RecursiveRwLockWriteGuard<'a, ()>>,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let authority = session
             .operation_failure_authority()
@@ -235,7 +205,7 @@ impl Cassie {
         &'a self,
         session: &CassieSession,
         held_publication: Option<parking_lot::RecursiveRwLockWriteGuard<'a, ()>>,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let _entry_read_scope = crate::app::StatementReadScope::enter(None);
         let _entry_overlay_scope = super::SessionReadScope::enter(None);
@@ -353,7 +323,7 @@ impl Cassie {
         collections: &[String],
         repeatable_write: bool,
         referential: bool,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         publish: impl FnOnce() -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
         if repeatable_write {

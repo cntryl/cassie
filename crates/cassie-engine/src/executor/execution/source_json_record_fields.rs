@@ -5,9 +5,9 @@
 //! through the text input of the target type.
 use super::source_json_fragment::{Fragment, Kind};
 use super::{QueryError, Value};
-use crate::app::CassieError;
 use crate::types::typed::TypedValue;
 use crate::types::{CompositeRef, DataType, RecordValue, SqlArray};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {

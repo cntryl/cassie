@@ -2,8 +2,9 @@
 use std::sync::Arc;
 
 use crate::executor::batch::{BatchRow, OperatorMemory};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::QueryError;
 
@@ -42,13 +43,13 @@ fn retain_rows_observing(
     let first = rows.next();
     if rows.next().is_some() {
         return Err(QueryError::Cassie(
-            crate::app::CassieError::CardinalityViolation(
+            cassie_runtime::CassieError::CardinalityViolation(
                 "more than one row returned by a subquery used as an expression".into(),
             ),
         ));
     }
     let count = first.as_ref().map_or(width, |row| row.entries().len());
-    let memory = controls.reserve_query_memory(crate::executor::retained_memory::mul(
+    let memory = controls.reserve_query_memory(cassie_runtime::memory::retained::mul(
         count,
         std::mem::size_of::<Value>(),
     )?)?;
@@ -63,9 +64,9 @@ fn retain_rows_observing(
     result
         .values
         .try_reserve_exact(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     if result.values.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "DML subquery value directory exceeded its admission".into(),
         )
         .into());
@@ -84,7 +85,7 @@ fn retain_rows_observing(
         }
     }
     if result.values.len() != width {
-        return Err(QueryError::Cassie(crate::app::CassieError::Parse(
+        return Err(QueryError::Cassie(cassie_runtime::CassieError::Parse(
             "number of columns does not match number of values".into(),
         )));
     }

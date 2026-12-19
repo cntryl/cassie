@@ -1,8 +1,8 @@
 //! Table privilege checks shared by statement authorization and by functions
 //! that read a table on the caller's behalf.
 use super::CassieSession;
-use crate::app::CassieError;
 use crate::catalog::{RoleGrantTarget, RoleObjectPrivilege};
+use cassie_runtime::CassieError;
 
 /// Whether `session` holds `privilege` on `relation`: schema `USAGE` plus the
 /// table grant. Shared by statement authorization and by functions that read a

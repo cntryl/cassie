@@ -117,3 +117,21 @@ fn unconstrained(descriptor: &CompositeRef) -> CompositeRef {
         ..(**descriptor).clone()
     })
 }
+
+/// The schema of a built-in virtual catalog view from its column declarations.
+#[must_use]
+pub fn virtual_view_schema(collection: &str, fields: Vec<(String, DataType)>) -> CollectionSchema {
+    CollectionSchema {
+        collection: collection.to_string(),
+        fields: fields
+            .into_iter()
+            .map(|(name, data_type)| FieldMeta {
+                name,
+                data_type,
+                domain: None,
+                is_indexed: false,
+                boost: None,
+            })
+            .collect(),
+    }
+}

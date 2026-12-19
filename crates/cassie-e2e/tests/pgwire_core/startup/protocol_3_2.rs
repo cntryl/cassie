@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use cassie::runtime::pause_next_query_at_sleep_entry;
+use cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::startup_negotiation::Served;

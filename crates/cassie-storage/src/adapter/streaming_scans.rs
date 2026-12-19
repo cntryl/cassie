@@ -81,7 +81,7 @@ impl Midge {
         let key = Self::row_key(row_schema.relation_id, id);
         let raw = tx.get(&key).map_err(CassieError::from)?;
         self.record_query_scan_entry();
-        if super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+        if super::should_cancel_controlled_query_scan(controls) {
             return Err(CassieError::QueryCanceled);
         }
         check_controls(controls)?;
@@ -346,7 +346,7 @@ impl MidgeRowCursor {
                 }
             }
             midge.record_query_scan_entry();
-            if super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            if super::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
 

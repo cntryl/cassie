@@ -11,11 +11,11 @@ use super::source_json_fragment::{
 };
 use super::source_json_record_fields::{base_fields, field_values, not_an_object};
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::CassieError;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::sql::ast::{FunctionCall, TableFunctionForm};
 use crate::sql::table_sources::{self, RecordSource};
 use crate::types::DataType;
+use cassie_runtime::memory::retained::value_clone_bytes;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {
@@ -202,7 +202,7 @@ fn base_values(shape: &Shape) -> Vec<Value> {
 /// Admits row memory incrementally and builds rows with the call's column descriptors.
 struct RowBuilder<'a> {
     shape: &'a Shape,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     admitted: usize,
     used: usize,
     row_overhead: usize,

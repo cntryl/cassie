@@ -26,11 +26,12 @@ use super::weighted_args::{diagnostic, Way};
 use super::weighted_weight::{invalid_weight, weight};
 use super::{QueryError, SourceExecutionEnv};
 use crate::catalog::PropertyGraphMeta;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryMemoryReservation, QueryScoringTestBoundary};
 use crate::sql::ast::GraphEdgeDirection;
 use crate::types::extended::numeric::{math, Numeric};
 use crate::types::graph::{Direction, ElementKind, ElementRef, KeyPart, Path};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 /// Heap held by one `Numeric` beyond its inline size, as accounted.
 const NUMERIC_HEAP: usize = 64;

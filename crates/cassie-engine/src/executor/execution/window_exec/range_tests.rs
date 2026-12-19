@@ -1,8 +1,9 @@
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{QueryStatement, SelectItem, WindowFrameExclusion, WindowFrameUnit};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Instant;

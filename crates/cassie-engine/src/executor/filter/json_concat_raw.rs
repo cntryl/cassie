@@ -1,20 +1,20 @@
 //! Controlled top-level raw concatenation. The caller retains both sources.
 use std::cmp::Ordering;
 
-use crate::runtime::accounted::compact_json::{OwnedJsonText, Sink};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::accounted::compact_json::{OwnedJsonText, Sink};
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{object, render, scan};
 use render::RenderError;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_after_copy_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_AFTER_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }

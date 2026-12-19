@@ -58,7 +58,7 @@ fn should_report_explicit_float_variance_overflow_after_filter_selection() {
     // Assert
     for error in [grouped, window] {
         assert!(
-            matches!(error, cassie::app::CassieError::TypeInput(ref error) if error.sqlstate == "22003" && error.message == "value out of range: overflow")
+            matches!(error, cassie_runtime::CassieError::TypeInput(ref error) if error.sqlstate == "22003" && error.message == "value out of range: overflow")
         );
     }
     assert_eq!(filtered.rows(), &[vec![Value::Float64(0.0)]]);

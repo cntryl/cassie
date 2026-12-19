@@ -6,13 +6,16 @@
 //! exhausted, or the declared candidate cap is reached. The caller exact-reranks the eligible
 //! candidates from source rows and never trusts an underfilled window.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::HashSet;
 
 use super::super::QueryError;
 use super::{ANN_RERANK_OVERSAMPLE, INITIAL_WINDOW_FLOOR, INITIAL_WINDOW_PER_ROW};
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::embeddings::{DistanceMetric, VectorIndexRecord, VectorIndexType};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(in super::super) struct AnnRequest<'a> {
     pub(in super::super) cassie: &'a Cassie,

@@ -15,10 +15,11 @@ use super::operations::{
     prepared_date_literal, truth, Prepared,
 };
 use super::{Cell, QueryError, TypedBatch};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 mod vector;
 pub(super) use vector::{Chunk, CHUNK, NODE_BYTES};

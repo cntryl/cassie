@@ -1,12 +1,16 @@
 //! Interrupt the active join at an actual candidate boundary on this test thread.
+use crate::app::StatementReadControls;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use crate::app::{Cassie, CassieSession};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::tests::indexed_facts_fixture;
 
@@ -109,7 +113,7 @@ fn run_query(
     let parsed = crate::sql::parse_statement(sql).expect("parse");
     let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind");
     let logical = crate::planner::logical::plan(&bound).expect("plan");
-    let plan = Arc::new(crate::planner::physical::build(logical));
+    let plan = Arc::new(cassie_planner::physical::build(logical));
     FAILURES.with_borrow_mut(|failures| failures.extend(script));
     let result =
         crate::executor::run_with_session_controls(cassie, Some(session), &plan, vec![], controls);

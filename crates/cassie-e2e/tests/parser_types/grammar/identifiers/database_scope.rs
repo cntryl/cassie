@@ -1,10 +1,10 @@
-use cassie::app::CassieError;
 use cassie::catalog::{canonical_relation_name, canonical_schema_name, Catalog};
 use cassie::sql::ast::{QuerySource, QueryStatement};
 use cassie::sql::binder::bind_with_context;
 use cassie::sql::parse_statement;
 use cassie::types::{DataType, FieldSchema, Schema};
 use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_parse_create_plus_drop_database_statements() {

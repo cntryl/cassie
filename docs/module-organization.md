@@ -18,15 +18,15 @@ owning workspace packages.
 | [`cassie-search`](../crates/cassie-search/src/lib.rs) | Lexical analysis, tokenization, BM25 and inverted indexes |
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
-| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Request controls, statement counters, cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
-| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching and snapshot record accounting |
-| [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
-| [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
-| [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure over borrowed query syntax, including modifying and recursive CTEs |
-| [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed column scan eligibility, validity bitmaps and selected integer lane iteration |
-| [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity generation rules and removal of overridden input values |
-| [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Tokenization and rewriting of stored SQL during type and label changes |
-| [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Canonical SQL for durable rollup aggregates and predicates |
+| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Shared execution layer below every subsystem: the query error and its SQLSTATE mapping, query execution controls (deadlines, cancellation, memory admission, test boundaries), memory helpers, statement counters, cache keys, SQL result cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Stored metadata maps and their synchronization, lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
+| [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
+| [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
+| [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | Generic SQL AST-backed logical plan and command records, plan construction, CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
+| [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed row and column scan eligibility, proven-row layouts, direct value conversion, TABLESAMPLE selection, validity bitmaps and selected integer lane iteration |
+| [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity rules, typed payloads, EXCLUDED arguments and conflict decisions |
+| [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Constraint naming and lifecycle, foreign-key dependency and rewrite rules, and stored SQL rewrites |
+| [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Rollup SQL, stored output mapping, incremental refresh decisions, bounded group accounting, integer aggregation and retention scheduling |
 | [`cassie-engine`](../crates/cassie-engine/src/lib.rs) | Sessions, authorization, statement routing, transaction boundaries and publication, plus the remaining database-dependent implementations described below |
 | [`cassie-server`](../crates/cassie-server/src/lib.rs) | PostgreSQL wire transport, administrative REST and the cassie binary |
 | [`cassie-e2e`](../crates/cassie-e2e/Cargo.toml) | Integration suites and subsystem benchmarks |
@@ -34,15 +34,52 @@ owning workspace packages.
 ### Engine extraction boundaries
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
-walks transitive workspace dependencies for the nine extracted crates and
-storage. All ten must remain independent of the engine, server and integration
-harness. Storage must also remain independent of the nine subsystems.
-The binder can depend on the catalog for lookup scope. The catalog uses
-`cassie-sql` for index metadata and `cassie-vector` for retained vector index
-records. It must remain independent of `cassie-storage`. The runtime must
-remain independent of SQL, vector and storage crates. The engine, server and
-E2E fixture library depend directly on the catalog, runtime and storage crates.
+enforces the layering below. The eight subsystems, the runtime and storage
+must remain independent of the engine, server and integration harness.
+
+- **Shared layers.** `cassie-core` holds values and types. `cassie-sql` holds
+  syntax. `cassie-runtime` is the shared execution layer: it owns the query
+  error, diagnostics, execution controls, memory accounting and result
+  builders, and depends only on `cassie-core`. It must stay independent of SQL,
+  vector, search, embedding and storage crates. `cassie-storage` is the single
+  Midge adapter and stays below every subsystem.
+- **Read pipeline.** Each subsystem may depend only on the subsystems listed:
+
+  | Subsystem | May depend on |
+  |---|---|
+  | `cassie-catalog` | none |
+  | `cassie-expressions` | catalog |
+  | `cassie-binder` | catalog, expressions |
+  | `cassie-planner` | binder, catalog, expressions |
+  | `cassie-executor` | planner, expressions, catalog |
+
+  Value semantics and the built-in function registry belong to expressions, so
+  the binder, evaluator and executor share one definition.
+- **Effects beside the pipeline.** `cassie-mutations` and `cassie-maintenance`
+  may depend on catalog and expressions. `cassie-ddl` may depend on binder and
+  catalog. None of them depends on the executor: the engine supplies their
+  source rows through narrow inputs and keeps transactions and publication.
+- **Storage access.** Among the subsystems only the executor may reach
+  `cassie-storage`. The catalog uses `cassie-sql` for index metadata and
+  `cassie-vector` for retained vector index records.
+
+The engine, server and E2E fixture library depend directly on the catalog,
+runtime and storage crates.
 The E2E package enables storage test hooks only for development targets.
+
+The executor matches exact stored field names and maps them into schema order
+and returns unsupported carriers for general conversion. The engine opens
+native readers, admits memory and checks cancellation. It evaluates sample
+expressions and supplies the hash used for row and block selection.
+
+Maintenance selects the rollup refresh path and retention window from
+explicit inputs. The engine reads catalog and storage state, reserves memory,
+acquires write gates, performs native scans and publishes the resulting changes.
+
+The DDL and mutation crates use core values and SQL declarations directly.
+Neither depends on storage. The engine reads the live catalog, authorizes
+operations and publishes changes through Midge. It also owns SQL conversion,
+memory admission, conflict lookup and execution of the selected write.
 
 CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
 One additional ARM64 job exercises platform detection, storage compatibility
@@ -63,19 +100,51 @@ request must admit its view before a cache hit exposes the rows. Requests
 sharing a memory pool charge the payload once to the pool and separately
 against each request's own limit.
 
+The [result cache](../crates/cassie-runtime/src/cache/execution_result.rs)
+owns its keys, leases and eviction order. It checks current data and schema
+epochs under the cache lock. Shared memory pressure can reclaim the cache
+while another request admits a pinned result. The engine selects settings,
+installs the pressure callback, records metrics and retains physical plans.
+
+The [binder](../crates/cassie-binder/src/lib.rs) maps alias fields in source
+order and resolves local references before consulting outer scopes. Conditional
+coercion asks the engine for expression types only after selecting a supported
+function and checking for a previously installed COALESCE anchor. The engine
+still supplies catalog lookups, nested statement traversal and diagnostics.
+
 The engine passes a borrowed [lookup scope](../crates/cassie-catalog/src/lib.rs)
-from the binding context to object resolution. The engine checks schema access
-and supplies metadata from its maps. The catalog crate resolves
+from the binding context to object resolution. The engine checks schema access.
+The catalog crate owns every stored metadata map in
+[catalog state](../crates/cassie-catalog/src/state.rs): databases, relations,
+namespaces, schemas and projections, plus the
+[stored-object maps](../crates/cassie-catalog/src/state/objects.rs) for
+constraints, indexes, routines, types, views, roles, sequences, rollups,
+retention, vector indexes, statistics, reports, comments and grants. State
+decides which maps a snapshot detaches, forks or shares. The engine names maps
+when it scopes and publishes a transaction and keeps the publication guard. The catalog crate resolves
 [user-defined types](../crates/cassie-catalog/src/user_types.rs) across enums,
 composites, domains and table rows. It also measures retained heap capacity
 and checks exact equality of [snapshot records](../crates/cassie-catalog/src/snapshot.rs).
-The engine supplies interruption checks and measures attached SQL expressions.
+[Scoped map operations](../crates/cassie-catalog/src/snapshot/maps.rs)
+filter database names, compare definitions independently of live sequence
+cursors and measure deltas before copying. The engine admits the full delta,
+supplies interruption checks and measures attached SQL expressions.
 The catalog crate tracks
 [publication and binding revisions](../crates/cassie-catalog/src/revisions.rs)
 for each set of maps. A detached snapshot starts with an empty cache even if
 it shares the same binding revision. Maintenance alone preserves cached query indexes
 and non-null fields.
 
+[Scalar math](../crates/cassie-expressions/src/math.rs) selects overloads
+using the SQL registry. The engine admits the numeric power workspace, retains
+the result and maps errors to query diagnostics.
+
+The [join optimizer](../crates/cassie-planner/src/optimizer.rs) costs and
+orders eligible inner joins using supplied cardinality statistics. The engine
+provides bound qualifiers for crossing equalities and keeps the residual filter.
+The planner constructs generic logical plans from SQL statements. The engine
+specializes their AST attachment, maps planner errors to query diagnostics, and
+retains catalog-dependent reserved-identity rewrites.
 The planner walks generic SQL syntax using the caller's interruption checks
 and reservations. The returned CTE mask retains its charge. The engine supplies
 the bound plan fields and performs materialization. A captured read receives

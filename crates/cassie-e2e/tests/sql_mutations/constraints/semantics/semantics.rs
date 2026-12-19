@@ -40,7 +40,7 @@ fn should_keep_altered_primary_key_writable_given_a_differently_cased_column_nam
     assert!(
         matches!(
             duplicate_insert,
-            Err(cassie::app::CassieError::UniqueViolation { .. })
+            Err(cassie_runtime::CassieError::UniqueViolation { .. })
         ),
         "case-mismatched PRIMARY KEY did not reject a duplicate"
     );

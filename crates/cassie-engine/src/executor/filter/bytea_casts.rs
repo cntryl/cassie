@@ -20,7 +20,7 @@ pub(super) fn concatenate(
         .checked_add(right.len())
         .and_then(|length| length.checked_add(2))
         .ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
                 "BYTEA concatenation exceeds addressable memory".into(),
             ))
         })?;

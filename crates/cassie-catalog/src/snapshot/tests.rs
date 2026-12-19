@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use cassie_core::request::accounted::AccountingError;
 use cassie_vector::types::{DistanceMetric, HnswGraphNode, HnswGraphState};
 
-use super::{ExactMetadataEq, HeapBytes, SnapshotControls};
+use super::{
+    name_may_belong_to, sequence_definition_exact_eq, ExactMetadataEq, HeapBytes, SnapshotControls,
+    SnapshotReservation,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum TestError {
@@ -39,9 +42,37 @@ impl TestControls {
     }
 }
 
+/// Lease that admits every request, since these tests do not measure query memory.
+struct TestReservation;
+
+impl SnapshotReservation for TestReservation {
+    type Error = TestError;
+
+    fn try_grow(&mut self, _additional_bytes: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
 impl SnapshotControls for TestControls {
     type Error = TestError;
     type ExpressionAttachment = ();
+    type Reservation = TestReservation;
+
+    fn reserve(&self, _bytes: usize) -> Result<Self::Reservation, Self::Error> {
+        Ok(TestReservation)
+    }
+
+    fn snapshot_layout_overflow(&self) -> Self::Error {
+        TestError::Accounting
+    }
+
+    // Name parsing is not exercised by these heap and equality tests, so no name is admitted.
+    fn parse_name_parts(
+        &self,
+        _raw: &str,
+    ) -> Result<Option<cassie_core::catalog::controlled_name::Parts>, Self::Error> {
+        Ok(None)
+    }
 
     fn check_interruption(&self) -> Result<(), Self::Error> {
         let check = self.checks.get();
@@ -169,4 +200,49 @@ fn should_compare_float_identity_by_its_exact_bits() {
     assert!(same);
     assert!(!different);
     assert!(!signed_zero);
+}
+
+#[test]
+fn should_keep_quoted_unscoped_names_in_scope() {
+    // Arrange
+    let database = "Quoted.Database";
+    let quoted_relation = r#""Quoted.Database"."Quoted.Schema"."Quoted.Table""#;
+    let quoted_namespace = r#""Quoted.Database"."Quoted.Schema""#;
+    let other_database = r#""Other.Database"."Quoted.Schema"."Quoted.Table""#;
+    let unscoped_relation = "standalone_relation";
+    let unscoped_namespace = "standalone_namespace";
+
+    // Act
+    let includes_quoted_relation = name_may_belong_to(quoted_relation, database, false);
+    let includes_quoted_namespace = name_may_belong_to(quoted_namespace, database, true);
+    let includes_other_database = name_may_belong_to(other_database, database, false);
+    let includes_unscoped_relation = name_may_belong_to(unscoped_relation, database, false);
+    let includes_unscoped_namespace = name_may_belong_to(unscoped_namespace, database, true);
+
+    // Assert
+    assert!(includes_quoted_relation);
+    assert!(includes_quoted_namespace);
+    assert!(!includes_other_database);
+    assert!(includes_unscoped_relation);
+    assert!(includes_unscoped_namespace);
+}
+
+#[test]
+fn should_ignore_live_sequence_state_in_definition_equality() {
+    // Arrange
+    let definition = cassie_core::catalog::sequence::SequenceMeta::new(
+        "public.orders_id_seq",
+        cassie_core::types::DataType::BigInt,
+    );
+    let mut advanced = definition.clone();
+    advanced.current_value = 48;
+    advanced.is_called = true;
+    let controls = TestControls::running();
+
+    // Act
+    let equal = sequence_definition_exact_eq(&definition, &advanced, &controls)
+        .expect("compare unchanged sequence definition");
+
+    // Assert
+    assert!(equal);
 }

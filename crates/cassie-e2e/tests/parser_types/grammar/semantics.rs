@@ -319,7 +319,7 @@ fn should_preserve_quoted_schema_case_when_resolving_collations() {
     for error in errors {
         assert!(matches!(
             &error,
-            cassie::app::CassieError::Unsupported(message)
+            cassie_runtime::CassieError::Unsupported(message)
                 if message.contains("user-defined collations are not selected")
         ));
     }

@@ -1,9 +1,10 @@
 //! Scheduled retention driving and exact row accounting for the mixed workload.
 
 use super::{
-    model, Cassie, CassieError, CassieSession, Fixture, Instant, MaintenanceResult, Mutation,
-    Value, RETENTION_POLICY, TABLE,
+    model, Cassie, CassieSession, Fixture, Instant, MaintenanceResult, Mutation, Value,
+    RETENTION_POLICY, TABLE,
 };
+use cassie_runtime::CassieError;
 
 /// Retention state read from `pg_retention_policies`.
 struct RetentionProgress {

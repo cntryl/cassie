@@ -1,8 +1,9 @@
 //! Fixed-stack FLOAT8 output for admitted binary COPY fields.
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(super) fn decode(
     oid: i64,
@@ -35,7 +36,7 @@ pub(super) fn decode(
     let memory = controls.reserve_query_memory(formatted.len())?;
     let mut text = String::new();
     text.try_reserve_exact(formatted.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > formatted.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY float8 capacity".into(),

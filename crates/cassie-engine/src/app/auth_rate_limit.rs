@@ -3,7 +3,8 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{normalize_role_name, CassieError};
+use super::normalize_role_name;
+use cassie_runtime::CassieError;
 
 const IDLE_EVICTION_MILLIS: u64 = 15 * 60 * 1_000;
 const CREDIT_UNITS_PER_TOKEN: u128 = 60_000;

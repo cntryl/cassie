@@ -1,9 +1,8 @@
 use super::auth::hash_password;
-use super::{
-    normalize_role_name, Cassie, CassieError, CassieSession, CatalogObjectKind, NetworkRole,
-    RoleMeta,
-};
+use super::{normalize_role_name, Cassie, CassieSession, NetworkRole, RoleMeta};
 use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 use std::collections::{BTreeSet, HashSet};
 
 #[cfg(test)]
@@ -411,7 +410,7 @@ impl Cassie {
     ) -> Result<(), CassieError> {
         if actor.is_transaction_active() {
             return Err(CassieError::Transaction {
-                kind: super::TransactionErrorKind::ActiveTransaction,
+                kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
                 message: "GRANT and REVOKE object privileges are not supported inside an explicit transaction".to_owned(),
             });
         }

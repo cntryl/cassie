@@ -4,7 +4,7 @@
 
 use crate::sql::ast::FetchDirection;
 
-use super::SessionObjectError;
+use cassie_runtime::error::SessionObjectError;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct FetchPlan {

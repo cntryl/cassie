@@ -1,7 +1,8 @@
 //! Isolated test-only directory and consuming-iterator ownership experiment.
-use super::{BatchRow, QueryExecutionControls};
-use crate::app::CassieError;
-use crate::runtime::QueryMemoryReservation;
+use super::BatchRow;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[derive(Debug)]
 pub(super) struct OwnedRows {

@@ -1,7 +1,8 @@
 use super::{evaluate, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::{EvalContext, EvaluationMemory};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -268,10 +269,10 @@ fn should_grow_existing_tree_lease_to_the_retained_estimate_or_release_it() {
     let mut text = String::with_capacity(65_536);
     text.push('x');
     let json = serde_json::Value::String(text);
-    let expected = crate::runtime::accounted::json::retained_bytes(&json).expect("estimate");
+    let expected = cassie_runtime::accounted::json::retained_bytes(&json).expect("estimate");
     let probe = controls(10 * 1024 * 1024);
     let _ =
-        crate::runtime::accounted::json::tree_estimate::estimate(&json, &probe).expect("scratch");
+        cassie_runtime::accounted::json::tree_estimate::estimate(&json, &probe).expect("scratch");
     let scratch = probe.peak_query_memory_bytes();
     let budget = scratch + 1;
     // Assert
@@ -285,7 +286,7 @@ fn should_grow_existing_tree_lease_to_the_retained_estimate_or_release_it() {
         case_text.push('x');
         let case_json = serde_json::Value::String(case_text);
         let case_estimate =
-            crate::runtime::accounted::json::retained_bytes(&case_json).expect("estimate");
+            cassie_runtime::accounted::json::retained_bytes(&case_json).expect("estimate");
         let result = super::super::json_result_owner::retain_json_tree(
             Value::Json(case_json),
             Some(memory),
@@ -318,7 +319,7 @@ fn should_release_the_tree_with_workspace_after_actual_estimator_move_cancellati
     for _ in 0..16 {
         json = serde_json::Value::Array(vec![json]);
     }
-    crate::runtime::accounted::json::tree_estimate::cancel_move_once(cancel);
+    cassie_runtime::accounted::json::tree_estimate::cancel_move_once(cancel);
     // Act
     let result = super::super::json_result_owner::retain_json_tree(
         Value::Json(json),

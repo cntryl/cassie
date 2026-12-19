@@ -3,9 +3,10 @@
 //! Tables are created as `<name>_row` and `<name>_col`. Query templates name a
 //! table as `{name}` and the fixture substitutes the mode suffix.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 pub const ROW: &str = "row";
 pub const COL: &str = "col";

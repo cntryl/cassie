@@ -4,6 +4,7 @@ use super::*;
 use crate::catalog::canonical_relation_name;
 use crate::planner::{optimizer, physical};
 use crate::types::Value;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 
 const SQL: &str = "SELECT cache_cost_a.id FROM cache_cost_a JOIN cache_cost_c ON cache_cost_a.id=cache_cost_c.ak JOIN cache_cost_b ON cache_cost_b.id=cache_cost_c.bk ORDER BY cache_cost_a.id";
 
@@ -78,8 +79,9 @@ fn probe(layer: Layer) -> Evidence {
     let fresh = fresh_ndv_plan(&cassie, &session, &parsed, &controls);
     // An empty statistics map reproduces the prior lexical/cardinality choice.
     let legacy_logical = optimizer::optimize(fresh.logical.clone());
-    let legacy_order = optimizer::join_order(&legacy_logical.source);
-    let mut legacy = physical::build(legacy_logical);
+    let legacy_order = cassie_planner::optimizer::join_order(&legacy_logical.source);
+    let mut legacy: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build(legacy_logical);
     legacy
         .collection_schema
         .clone_from(&fresh.collection_schema);
@@ -124,7 +126,7 @@ fn probe(layer: Layer) -> Evidence {
     };
     let evidence = Evidence {
         legacy_order,
-        fresh_order: optimizer::join_order(&resolved.logical.source),
+        fresh_order: cassie_planner::optimizer::join_order(&resolved.logical.source),
         legacy_rows,
         rows,
         compile_misses: cassie.runtime.snapshot().plan_cache.misses - before,
@@ -145,7 +147,7 @@ fn fresh_ndv_plan(
         .compile_physical_plan(parsed.clone(), Some(session), Some(controls))
         .expect("compile source logical tree");
     assert_eq!(
-        optimizer::join_order(&fresh.logical.source),
+        cassie_planner::optimizer::join_order(&fresh.logical.source),
         ["cache_cost_a", "cache_cost_c", "cache_cost_b"],
         "prerequisite: fresh compilation selects the NDV order before the cache RED gate"
     );
@@ -175,7 +177,7 @@ fn seed_legacy_plan(
                 .plan_cache_lookup(old_key)
                 .expect("read seeded L1 plan");
             assert_eq!(
-                optimizer::join_order(&stored.plan.logical.source),
+                cassie_planner::optimizer::join_order(&stored.plan.logical.source),
                 ["cache_cost_a", "cache_cost_b", "cache_cost_c"]
             );
         }
@@ -197,7 +199,9 @@ fn seed_legacy_plan(
                 .expect("read prior artifact");
             assert!(stored.is_some());
             assert_eq!(
-                optimizer::join_order(&stored.expect("seeded L2 plan").logical.source),
+                cassie_planner::optimizer::join_order(
+                    &stored.expect("seeded L2 plan").logical.source,
+                ),
                 ["cache_cost_a", "cache_cost_b", "cache_cost_c"]
             );
         }

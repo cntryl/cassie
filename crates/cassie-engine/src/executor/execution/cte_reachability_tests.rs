@@ -1,9 +1,10 @@
 //! Admission and cancellation for dependency analysis, before CTE execution.
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{QueryStatement, SelectStatement};
 use cassie_planner::{used, SelectParts};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn select(sql: &str) -> SelectStatement {

@@ -1,8 +1,9 @@
 //! The `column_vector` EXPLAIN tokens (#1358).
 
 use super::allocation::PlanAllocation;
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 /// `column_vector=eligible|fallback|not_applicable column_vector_reason=<label>`.
 ///

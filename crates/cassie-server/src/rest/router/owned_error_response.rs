@@ -5,10 +5,12 @@ use std::mem::size_of;
 use bytes::Bytes;
 use hyper::{header::CONTENT_TYPE, Response, StatusCode};
 
-use crate::app::{CassieError, OwnedNumericLiteralError};
-use crate::executor::retained_memory::add;
 use crate::rest::body::{full_body, RestBody};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::error::OwnedNumericLiteralError;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "owned_error_response_tests.rs"]

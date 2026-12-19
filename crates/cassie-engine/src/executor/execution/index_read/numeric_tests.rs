@@ -1,7 +1,8 @@
-use super::{execute_scalar_index_read, Cassie, Expr, QueryExecutionControls};
+use super::{execute_scalar_index_read, Cassie, Expr};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::sql::ast::BinaryOp;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -52,7 +53,7 @@ fn should_decline_integer_index_for_manually_wrapped_float_comparison() {
         op: BinaryOp::Eq,
         right: Box::new(generated_float(Expr::IntegerLiteral(9_007_199_254_740_993))),
     });
-    let physical = crate::planner::physical::build_with_indexes(
+    let physical = cassie_planner::physical::build_with_indexes(
         logical.clone(),
         &[index],
         &HashMap::<String, crate::catalog::CollectionCardinalityStats>::new(),

@@ -14,7 +14,8 @@ fn should_keep_numeric_error_response_admitted_until_last_body_bytes_drop() {
         Instant::now(),
     );
     let input = format!("{}é!", "1".repeat(4095));
-    let source = crate::app::OwnedNumericLiteralError::syntax(&input, &controls).expect("source");
+    let source =
+        cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &controls).expect("source");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -75,11 +76,18 @@ fn should_return_admitted_numeric_error_from_admin_query_worker() {
                 "/api/v1/admin/query/execute",
                 Instant::now(),
                 "numeric_error_response_test",
-                (crate::runtime::QueryCancellationHandle::new(), true, None),
+                (
+                    cassie_runtime::controls::QueryCancellationHandle::new(),
+                    true,
+                    None,
+                ),
                 move |_, _| {
-                    Err(crate::app::CassieError::OwnedNumericLiteral(
-                        crate::app::OwnedNumericLiteralError::syntax("bad", &worker_controls)
-                            .expect("source"),
+                    Err(cassie_runtime::CassieError::OwnedNumericLiteral(
+                        cassie_runtime::error::OwnedNumericLiteralError::syntax(
+                            "bad",
+                            &worker_controls,
+                        )
+                        .expect("source"),
                     ))
                 },
             ),
@@ -114,12 +122,12 @@ fn should_keep_real_sql_numeric_error_admitted_through_rest_body_drop() {
             &session,
             "SELECT CAST('not_numeric' AS NUMERIC)",
             vec![],
-            crate::runtime::ExecutionMode::SimpleQuery,
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             &controls,
         )
         .expect_err("invalid NUMERIC literal");
     let diagnostic = match &error {
-        crate::app::CassieError::OwnedNumericLiteral(diagnostic) => diagnostic,
+        cassie_runtime::CassieError::OwnedNumericLiteral(diagnostic) => diagnostic,
         other => panic!("expected owned numeric diagnostic, got {other:?}"),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -209,11 +217,18 @@ fn should_preserve_legacy_admin_query_error_tuple() {
             "/api/v1/admin/query/execute",
             Instant::now(),
             "legacy_numeric_error_test",
-            (crate::runtime::QueryCancellationHandle::new(), false, None),
+            (
+                cassie_runtime::controls::QueryCancellationHandle::new(),
+                false,
+                None,
+            ),
             move |_, _| {
-                Err(crate::app::CassieError::OwnedNumericLiteral(
-                    crate::app::OwnedNumericLiteralError::syntax("bad", &worker_controls)
-                        .expect("source"),
+                Err(cassie_runtime::CassieError::OwnedNumericLiteral(
+                    cassie_runtime::error::OwnedNumericLiteralError::syntax(
+                        "bad",
+                        &worker_controls,
+                    )
+                    .expect("source"),
                 ))
             },
         ),
@@ -230,7 +245,7 @@ fn should_preserve_legacy_admin_query_error_tuple() {
 fn should_interrupt_numeric_error_encoding_during_actual_scan_with_output() {
     // Arrange
     for phase in [EncodingPhase::Scan, EncodingPhase::Emit] {
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),
             Instant::now(),
@@ -282,7 +297,8 @@ fn should_admit_numeric_error_with_response_overlap_at_exact_budget() {
         Instant::now(),
     );
     let input = "invalid".repeat(128);
-    let source = crate::app::OwnedNumericLiteralError::syntax(&input, &generous).expect("source");
+    let source =
+        cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &generous).expect("source");
     let response = numeric_error_response(&source).expect("measure");
     let peak = generous.peak_query_memory_bytes();
     drop(response);
@@ -298,10 +314,10 @@ fn should_admit_numeric_error_with_response_overlap_at_exact_budget() {
     };
     let exact = make_controls(peak);
     let below = make_controls(peak - 1);
-    let exact_source =
-        crate::app::OwnedNumericLiteralError::syntax(&input, &exact).expect("exact source");
-    let below_source =
-        crate::app::OwnedNumericLiteralError::syntax(&input, &below).expect("below source");
+    let exact_source = cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &exact)
+        .expect("exact source");
+    let below_source = cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &below)
+        .expect("below source");
 
     // Act
     let exact_response = numeric_error_response(&exact_source);

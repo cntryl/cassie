@@ -1,13 +1,13 @@
 //! Serialize schema setup from catalog staging through publication.
 
+use cassie_runtime::cache::ExecutionMode;
 use std::time::Duration;
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryStatement,
-    Value,
-};
+use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::catalog::IndexKind;
 use crate::sql::{ast::AlterTableOperation, ParsedStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 pub(super) fn serialized_wire_ddl(statement: &QueryStatement) -> bool {

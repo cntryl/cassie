@@ -1,10 +1,10 @@
 //! Reject selected math overloads PostgreSQL does not define.
 use super::super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::{CastIdentity, Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionId, MathFunction};
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 fn is_float(data_type: Option<&DataType>) -> bool {
     matches!(

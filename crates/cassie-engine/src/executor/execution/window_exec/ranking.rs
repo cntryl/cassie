@@ -2,10 +2,10 @@
 
 use num_traits::ToPrimitive;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::sql::ast::WindowFunctionCall;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 use super::{check_timeout, QueryError, WindowExecutionContext, WindowValuePosition};
 
@@ -69,7 +69,7 @@ pub(super) fn evaluate_partition(
                 context
                     .output_memory
                     .expect("scalar output owner")
-                    .grow(crate::executor::retained_memory::value_clone_bytes(&value)?)?;
+                    .grow(cassie_runtime::memory::retained::value_clone_bytes(&value)?)?;
             }
             values[index] = value;
         }

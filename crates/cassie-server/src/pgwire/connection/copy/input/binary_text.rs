@@ -1,7 +1,8 @@
 //! Direct admitted binary conversion for text-family and bytea fields.
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 fn invalid_text(bytes: &[u8], oid: i64, _column: usize) -> CassieError {
     let error = super::super::super::codecs::binary_to_value(bytes, oid)
@@ -63,7 +64,7 @@ pub(super) fn decode_observed(
     let mut output = String::new();
     output
         .try_reserve_exact(length)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > length {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY binary text capacity".into(),

@@ -1,6 +1,6 @@
 use super::role_grant_fixture;
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_filter_unqualified_regclass_by_schema_usage_separately_from_table_select() {

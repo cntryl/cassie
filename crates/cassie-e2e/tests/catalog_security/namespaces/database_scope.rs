@@ -1,6 +1,8 @@
 use super::support_sql as support;
-use cassie::app::{Cassie, CassieError, CatalogObjectKind};
+use cassie::app::Cassie;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 use support::*;
 
 fn seed_catalog_filtering_fixtures(

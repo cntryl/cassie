@@ -1,7 +1,7 @@
 //! Resolve concrete primitive prefix operators without guessing an integer width.
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, UnaryNumericOp};
 use crate::types::{DataType, IntegerWidth};
+use cassie_runtime::CassieError;
 #[path = "unary_math.rs"]
 mod math;
 

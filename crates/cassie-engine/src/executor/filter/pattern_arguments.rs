@@ -1,14 +1,16 @@
 //! Private ownership of pattern arguments across nested translation and matching.
 
-use super::pattern_memory::{reserve, PatternText};
-use super::{check_interruption, resource_limit, QueryError};
+use crate::executor::batch::RowAccess;
 use crate::executor::filter::{EvalContext, EvaluationMemory};
-use crate::{
-    executor::{batch::RowAccess, retained_memory::value_clone_bytes},
-    runtime::{QueryExecutionControls, QueryMemoryReservation},
-    sql::ast::{Expr, FunctionCall},
-    types::Value,
-};
+use crate::executor::QueryError;
+use crate::sql::ast::Expr;
+use crate::sql::ast::FunctionCall;
+use crate::types::Value;
+use cassie_expressions::regex::pattern_memory::{reserve, PatternText};
+use cassie_expressions::regex::{check_interruption, resource_limit};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::value_clone_bytes;
 use std::mem::size_of;
 
 pub(super) struct Arguments {
@@ -39,9 +41,7 @@ impl Arguments {
             ))
         })?;
         if values.capacity() > count || leases.capacity() > count {
-            return Err(resource_limit(
-                "pattern argument directory exceeded admission",
-            ));
+            return Err(resource_limit("pattern argument directory exceeded admission").into());
         }
         Ok(Self {
             values,
@@ -96,7 +96,10 @@ fn evaluate<R: RowAccess + ?Sized>(
             }) =>
         {
             let arguments = collect(helper, row, context, controls)?;
-            match super::similar_pattern::evaluate_owned(&arguments.values, controls)? {
+            match cassie_expressions::regex::similar_pattern::evaluate_owned(
+                &arguments.values,
+                controls,
+            )? {
                 Some(text) => Ok(owned_text(text)),
                 None => Ok(Argument {
                     value: Value::Null,
@@ -166,13 +169,25 @@ fn clone_value(
 #[cfg(test)]
 mod tests {
     use super::collect;
-    use crate::{
-        config::CassieRuntimeLimits,
-        executor::{batch::BatchRow, filter::EvalContext},
-        runtime::QueryExecutionControls,
-        sql::ast::{Expr, FunctionCall},
-        types::Value,
-    };
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::batch::BatchRow;
+    use crate::executor::filter::EvalContext;
+    use crate::sql::ast::Expr;
+    use crate::sql::ast::FunctionCall;
+    use crate::types::Value;
+    use cassie_runtime::controls::QueryExecutionControls;
+
+    fn regexp_like_for_test(
+        arguments: &[crate::types::Value],
+        controls: &QueryExecutionControls,
+    ) -> Result<crate::types::Value, cassie_runtime::CassieError> {
+        cassie_expressions::regex::evaluate(
+            cassie_sql::functions::FunctionId::RegexpLike,
+            arguments,
+            Some(controls),
+        )
+        .expect("regexp_like is a pattern function")
+    }
 
     #[test]
     fn should_skip_pattern_directories_for_canceled_zero_budget_requests() {
@@ -181,7 +196,7 @@ mod tests {
             query_memory_budget_bytes: 0,
             ..CassieRuntimeLimits::default()
         };
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &limits,
             std::time::Instant::now(),
@@ -217,7 +232,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(crate::executor::filter::QueryError::Cassie(
-                crate::app::CassieError::QueryCanceled
+                cassie_runtime::CassieError::QueryCanceled
             ))
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
@@ -261,7 +276,7 @@ mod tests {
         let arguments =
             collect(&outer, &row, context, Some(&controls)).expect("nested pattern arguments");
         let retained = controls.current_query_memory_bytes();
-        let matched = super::super::regexp_like(&arguments.values, Some(&controls))
+        let matched = regexp_like_for_test(&arguments.values, &controls)
             .expect("native match with retained argument owners");
         let after_match = controls.current_query_memory_bytes();
         drop(arguments);
@@ -330,7 +345,7 @@ mod tests {
                     assert!(matches!(
                         result,
                         Err(crate::executor::filter::QueryError::Cassie(
-                            crate::app::CassieError::ResourceLimit(_)
+                            cassie_runtime::CassieError::ResourceLimit(_)
                         ))
                     ));
                 }
@@ -374,8 +389,7 @@ mod tests {
         let arguments =
             collect(&function, &row, context, Some(&controls)).expect("generic pattern producer");
         let retained = controls.current_query_memory_bytes();
-        let matched =
-            super::super::regexp_like(&arguments.values, Some(&controls)).expect("native matching");
+        let matched = regexp_like_for_test(&arguments.values, &controls).expect("native matching");
         let after_match = controls.current_query_memory_bytes();
         drop(arguments);
         // Assert

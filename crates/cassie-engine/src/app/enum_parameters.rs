@@ -4,11 +4,11 @@
 //! The wire layers deliver a label (or an array of labels) as text. A
 //! parameter parses it against the current descriptor, which owns `22P02` for
 //! an unknown label and `55P04` for a label added in the open transaction.
-use super::CassieError;
 use crate::catalog::Catalog;
 use crate::types::enum_type::{EnumInputError, EnumValue};
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, EnumRef, SqlArray, Value};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 use cassie_runtime::EnumColumn;
 

@@ -1,16 +1,17 @@
 #![allow(unused_imports, dead_code)]
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{openai::OpenAiConfig, DistanceMetric, DEFAULT_EMBEDDING_MODEL};
 use cassie::executor;
 use cassie::planner::logical::LogicalPlan;
 use cassie::planner::physical::PhysicalPlan;
-use cassie::runtime::QueryExecutionControls;
 use cassie::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use cassie::sql::binder;
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -526,7 +527,10 @@ fn should_cleanup_parallel_aggregation_workers_on_timeout() {
         .expect("parse aggregate");
         let bound = binder::bind(parsed, &cassie.catalog).expect("bind aggregate");
         let logical = cassie::planner::logical::plan(&bound).expect("plan aggregate");
-        let physical = Arc::new(cassie::planner::physical::build(logical));
+        let physical = Arc::new(cassie_planner::physical::build::<
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical));
 
         // Act
         let result = executor::run_with_controls(&cassie, &physical, vec![], &controls);

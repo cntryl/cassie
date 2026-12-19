@@ -1,10 +1,10 @@
 //! Owned, interruptible flat PostgreSQL text-array operand; other shapes fall back.
-use crate::app::CassieError;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
-#[path = "json_delete_owned_dimension.rs"]
-mod dimension;
+use cassie_expressions::json::owned_dimension as dimension;
 
 #[cfg(test)]
 #[path = "json_delete_owned_path_tests.rs"]
@@ -61,7 +61,7 @@ impl TextBuffer {
             let mut replacement = String::new();
             replacement
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.capacity() > capacity {
                 return Err(overflow().into());
             }
@@ -126,7 +126,7 @@ impl OwnedPath {
             replacement
                 .values
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.values.capacity() > capacity {
                 return Err(overflow().into());
             }
@@ -280,7 +280,9 @@ fn parse_observing(
     mut observe: impl FnMut(Progress),
 ) -> Result<Option<OwnedPath>, QueryError> {
     controls.check_interruption()?;
-    if let Some((length, body)) = dimension::body(input, controls, &mut observe)? {
+    if let Some((length, body)) =
+        dimension::body(input, controls, &mut || observe(Progress::Dimension))?
+    {
         return match parse_flat_observing(body, controls, &mut observe) {
             Ok(Some(path)) if path.values.len() == length => Ok(Some(path)),
             Ok(_) | Err(QueryError::Cassie(CassieError::ArrayInput(_))) => Ok(None),

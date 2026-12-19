@@ -1,9 +1,10 @@
 //! Acknowledged COPY reports remain successful when finishing is unavailable.
 use super::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::DocumentWriteOp;
 
 fn fixture() -> (Cassie, crate::app::CassieSession, String) {

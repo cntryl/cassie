@@ -2,9 +2,10 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::super::{
     expected_type_tag, field_bit, Cursor, RowFieldMeta, FORMAT_VERSION, MAGIC, TYPE_JSON,
@@ -41,7 +42,7 @@ impl Buffer {
         result
             .values
             .try_reserve_exact(capacity)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if result.values.capacity() > capacity {
             return Err(overflow());
         }
@@ -59,7 +60,7 @@ pub(super) struct Directory<'a> {
 #[derive(Debug)]
 pub(super) enum HandoffError {
     Directory(CassieError),
-    Cell(crate::runtime::accounted::json_arena::PlainCellError),
+    Cell(cassie_runtime::accounted::json_arena::PlainCellError),
 }
 
 impl<'a> Directory<'a> {
@@ -222,7 +223,7 @@ impl<'a> Directory<'a> {
         &self,
         field: &RowFieldMeta,
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::runtime::accounted::json_arena::PlainCell>, HandoffError> {
+    ) -> Result<Option<cassie_runtime::accounted::json_arena::PlainCell>, HandoffError> {
         self.json_cell_observing(field, controls, || {})
     }
 
@@ -231,8 +232,8 @@ impl<'a> Directory<'a> {
         field: &RowFieldMeta,
         controls: &QueryExecutionControls,
         copied: impl FnMut(),
-    ) -> Result<Option<crate::runtime::accounted::json_arena::PlainCell>, HandoffError> {
-        use crate::runtime::accounted::json_arena::{PlainCell, PlainIdentity};
+    ) -> Result<Option<cassie_runtime::accounted::json_arena::PlainCell>, HandoffError> {
+        use cassie_runtime::accounted::json_arena::{PlainCell, PlainIdentity};
         let Some(bytes) = self
             .json_span(field, controls)
             .map_err(HandoffError::Directory)?

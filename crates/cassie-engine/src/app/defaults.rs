@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError, CassieSession, FieldConstraint};
+use super::{Cassie, CassieSession, FieldConstraint};
+use cassie_runtime::CassieError;
 
 pub(super) fn apply_default_values(
     app: &Cassie,

@@ -1,7 +1,7 @@
 //! PostgreSQL 18.6 formatted-input boundaries; typed TIME endpoints are separate.
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 

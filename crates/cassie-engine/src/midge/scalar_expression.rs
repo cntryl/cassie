@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use cassie_storage::row_blob::RowSchema;
 use cassie_storage::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator, StorageError};
 
-use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::filter;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::Midge;
 
 struct EngineScalarExpressionEvaluator<'a> {

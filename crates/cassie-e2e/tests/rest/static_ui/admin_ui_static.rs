@@ -65,7 +65,7 @@ async fn spawn_rest_server(
 ) -> (
     String,
     Arc<Shutdown>,
-    tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -85,7 +85,7 @@ async fn spawn_rest_server(
 
 async fn stop_rest_server(
     shutdown: Arc<Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
 ) {
     shutdown.request();
     let _ = server.await;
@@ -137,7 +137,7 @@ async fn spawn_tls_rest_server(
 ) -> (
     String,
     Arc<Shutdown>,
-    tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

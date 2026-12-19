@@ -344,9 +344,8 @@ fn should_keep_staged_payloads_on_the_ordinary_join_path() {
 
 #[test]
 fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
-    use cassie_storage::adapter::{
-        query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    };
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
 
     // Arrange
     let fx = Fixture::selected();
@@ -369,7 +368,10 @@ fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
     let retried_observation = get_observation();
 
     // Assert
-    assert!(matches!(failure, crate::app::CassieError::QueryCanceled));
+    assert!(matches!(
+        failure,
+        cassie_runtime::CassieError::QueryCanceled
+    ));
     assert_eq!(after, before);
     assert!(failed_observation.is_none());
     assert_eq!(retried.rows(), [row("first", "owner", 1)]);

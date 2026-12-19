@@ -1,12 +1,14 @@
 use super::embeddings::build_embedding_provider;
 use super::iam_roles::PgwireWorkloadSelectors;
 use super::{
-    Arc, AtomicBool, BTreeMap, Cassie, CassieError, CassieRuntimeConfig, Catalog, Instant, Midge,
-    Mutex, Ordering, Path, RuntimeState,
+    Arc, AtomicBool, BTreeMap, Cassie, CassieRuntimeConfig, Catalog, Instant, Midge, Mutex,
+    Ordering, Path, RuntimeState,
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
 use crate::config::CassieRuntimeConfigError;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::EnvironmentOpenFailure;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::num::NonZeroUsize;
 
 /// One server storage-open failure, before startup hydration.

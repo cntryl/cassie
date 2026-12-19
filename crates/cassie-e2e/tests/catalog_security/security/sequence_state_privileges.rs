@@ -1,7 +1,8 @@
 //! A role without sequence privileges cannot read or advance sequence state.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 pub(crate) fn fixture(extra_setup: &[&str]) -> (Cassie, CassieSession, CassieSession) {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");

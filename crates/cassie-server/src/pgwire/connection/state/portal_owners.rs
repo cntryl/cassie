@@ -1,8 +1,11 @@
 //! Accounted transaction-lifetime ownership for connection-local wire portals.
 
-use crate::app::{CassieError, FailureAuthorityIdentity};
+use crate::app::FailureAuthorityIdentity;
 use crate::pgwire::connection::trace_parent::RemoteParent;
-use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 struct PortalOwner {

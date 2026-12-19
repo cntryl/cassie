@@ -1,5 +1,5 @@
 //! Finite CBC1 dictionary corruption witnesses using the current decoder format.
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 use cassie_storage::column_batch_format_v1::{decode_column_chunk, decode_selected_column_chunk};
 use serde_json::{json, Value};
 

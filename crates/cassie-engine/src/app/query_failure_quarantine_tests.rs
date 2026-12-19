@@ -1,8 +1,9 @@
 //! Authored, unrun recovery-admission precedence witnesses.
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::sync::mpsc;
 use std::time::Duration;
 

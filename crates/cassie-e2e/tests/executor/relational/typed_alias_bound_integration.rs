@@ -20,7 +20,7 @@ fn should_deny_long_positional_prefix_output_backing() {
             // Assert
             assert!(matches!(
                 result,
-                Err(cassie::app::CassieError::ResourceLimit(_))
+                Err(cassie_runtime::CassieError::ResourceLimit(_))
             ));
             let error = bad.expect_err("binder alias arity retains priority");
             assert!(error.to_string().contains("more names than source columns"));

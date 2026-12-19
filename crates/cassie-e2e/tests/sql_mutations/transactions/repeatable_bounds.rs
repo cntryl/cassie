@@ -1,8 +1,10 @@
 //! Selected REPEATABLE READ first-committer-wins and retained-history resource bounds.
 
-use cassie::app::{Cassie, CassieError, CassieSession, TransactionErrorKind};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 

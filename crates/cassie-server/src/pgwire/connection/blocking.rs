@@ -1,4 +1,5 @@
-use super::{str, Arc, Cassie, CassieError};
+use super::{str, Arc, Cassie};
+use cassie_runtime::CassieError;
 #[cfg(debug_assertions)]
 use std::collections::HashMap;
 #[cfg(debug_assertions)]
@@ -21,7 +22,7 @@ pub(super) async fn prepare_pgwire_worker(
     cassie: &Cassie,
     session: &crate::app::CassieSession,
     statement: &crate::sql::ast::QueryStatement,
-    cancellation: &crate::runtime::QueryCancellationHandle,
+    cancellation: &cassie_runtime::controls::QueryCancellationHandle,
 ) -> Result<Option<crate::runtime::PgwireQueryAdmission>, CassieError> {
     let admission = cassie.prepare_pgwire_query_admission(session, statement, cancellation);
     tokio::select! {

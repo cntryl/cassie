@@ -1,8 +1,8 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::{DataType, SqlArray, Vector};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn row() -> BatchRow {

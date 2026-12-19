@@ -57,8 +57,8 @@ fn should_admit_rebuilt_rich_window_lookup_after_large_prior_alias() {
     // Assert
     assert!(
         matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ),
         "a rebuilt lookup must admit its copied long prior name"
     );

@@ -175,8 +175,8 @@ pub(super) fn plan_line(
     physical: &crate::planner::physical::PhysicalPlan,
     graph: &[String],
     runtime: (Option<&super::CassieSession>, &[crate::types::Value]),
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<PlanText, super::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<PlanText, cassie_runtime::CassieError> {
     PlanText::try_build(controls, |allocation| {
         text::plan_line(cassie, physical, graph, runtime, allocation)
     })
@@ -260,7 +260,7 @@ fn rollup_rewrite(
     cassie: &Cassie,
     physical: &crate::planner::physical::PhysicalPlan,
     allocation: &mut allocation::PlanAllocation<'_>,
-) -> Result<String, super::CassieError> {
+) -> Result<String, cassie_runtime::CassieError> {
     // Existing planner discovery is an input boundary; only the final owner copy is built here.
     let name = crate::executor::rollup_rewrite_name_for_plan(cassie, &physical.logical);
     allocation.text(name.as_deref().unwrap_or("none"))

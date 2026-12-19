@@ -107,7 +107,7 @@ fn should_detect_invalid_numeric_cast_before_nested_or_parameter_publication() {
 #[test]
 fn should_propagate_numeric_preflight_cancellation() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

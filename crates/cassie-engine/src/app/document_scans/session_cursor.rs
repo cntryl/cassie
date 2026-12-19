@@ -1,12 +1,14 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::runtime::accounted::{json, Accounted, AccountedVec};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::accounted::{json, Accounted, AccountedVec};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
 use super::super::vector_helpers::project_payload_fields;
-use super::super::{CassieError, CassieSession, TransactionRowChange};
+use super::super::{CassieSession, TransactionRowChange};
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 enum StagedProjection {
@@ -293,18 +295,21 @@ fn check_controls(controls: &QueryExecutionControls) -> Result<(), CassieError> 
 
 #[cfg(test)]
 mod tests {
+    use cassie_storage::adapter::QueryStorageRequest;
     use std::cell::Cell;
     use std::time::Instant;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryCancellationHandle;
     use crate::types::{DataType, FieldSchema, Schema};
-    use cassie_storage::adapter::query_scan_control_test_guard;
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::QueryCancellationHandle;
 
     use super::{
-        staged_document_retained_bytes, AccountedDocument, CassieError, CassieSession, DocumentRef,
-        Midge, QueryExecutionControls, RowDecode, SessionRowCursor, StagedProjection,
+        staged_document_retained_bytes, AccountedDocument, CassieSession, DocumentRef, Midge,
+        RowDecode, SessionRowCursor, StagedProjection,
     };
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     const TABLE: &str = "typed_session";
 

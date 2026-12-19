@@ -142,8 +142,8 @@ fn owned_rows(
     controls: &QueryExecutionControls,
 ) -> (
     Vec<BatchRow>,
-    Arc<crate::runtime::QueryMemoryReservation>,
-    Arc<crate::runtime::QueryMemoryReservation>,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
 ) {
     let source = Arc::new(controls.reserve_query_memory(70_000).expect("huge source"));
     let prior = Arc::new(controls.reserve_query_memory(128).expect("prior operator"));
@@ -209,8 +209,8 @@ fn should_retain_huge_distinct_on_owner_chain_until_winner_drops() {
         &denied,
     );
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(
         crate::executor::typed_batch::relational_diagnostics::last_path(),
@@ -303,7 +303,7 @@ fn should_control_distinct_on_without_operator_allocation() {
         query_memory_budget_bytes: 0,
         ..CassieRuntimeLimits::default()
     };
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls =
         QueryExecutionControls::with_cancellation(&limits, Instant::now(), cancellation.clone());
     // Act

@@ -2,7 +2,7 @@
 use serde_json::value::RawValue;
 
 use super::{json_document, QueryError, ScalarValue};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_concat_owned_tests.rs"]
@@ -68,7 +68,7 @@ pub(super) fn concatenate(
 pub(super) fn concatenate_controlled(
     left: &ScalarValue,
     right: &ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {

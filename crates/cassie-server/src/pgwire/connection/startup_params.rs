@@ -67,8 +67,8 @@ pub(super) fn replication_mode(
 pub(super) fn apply_startup_parameters(
     session: &crate::app::CassieSession,
     parameters: &HashMap<String, String>,
-) -> Result<(), crate::app::CassieError> {
-    let settings = startup_settings(parameters).map_err(crate::app::CassieError::Parse)?;
+) -> Result<(), cassie_runtime::CassieError> {
+    let settings = startup_settings(parameters).map_err(cassie_runtime::CassieError::Parse)?;
     for (key, value) in settings {
         session.set_startup_setting(&key, &value)?;
     }

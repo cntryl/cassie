@@ -1,23 +1,23 @@
 //! Checked root object containment; the caller retains both input strings.
 use super::{object, render::RenderError, scan};
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::cmp::Ordering;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_COMPARE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_sort_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     object::cancel_lexical_sort_once(handle);
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_compare_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }

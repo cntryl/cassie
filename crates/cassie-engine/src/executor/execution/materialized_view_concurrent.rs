@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::{catalog, Cassie, FunctionMeta, QueryError, QueryExecutionControls};
+use super::{catalog, Cassie, FunctionMeta, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 pub(crate) fn refresh_materialized_view_concurrently_external(
@@ -146,11 +147,13 @@ fn sql_materialized_view_metadata(
 }
 
 fn is_eligible_unique_index(index: &catalog::IndexMeta) -> bool {
-    index.unique
-        && index.kind == catalog::IndexKind::Scalar
-        && !index.fields.is_empty()
-        && index.expressions.is_empty()
-        && index.predicate.is_none()
+    cassie_maintenance::projections::index_eligibility::is_eligible_unique_index(
+        index.unique,
+        index.kind == catalog::IndexKind::Scalar,
+        index.fields.len(),
+        index.expressions.len(),
+        index.predicate.is_some(),
+    )
 }
 
 fn not_ready(message: String) -> QueryError {

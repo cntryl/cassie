@@ -1,11 +1,13 @@
 //! Terminal admission and local transaction cleanup after an unknown write.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use super::*;
 use crate::app::CassieSession;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =

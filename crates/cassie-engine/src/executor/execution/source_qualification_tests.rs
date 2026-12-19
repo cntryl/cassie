@@ -96,8 +96,8 @@ fn should_deny_derived_qualification_before_constructing_long_aliases() {
         // Assert
         assert!(
             matches!(
-                result.map_err(crate::app::CassieError::from),
-                Err(crate::app::CassieError::ResourceLimit(_))
+                result.map_err(cassie_runtime::CassieError::from),
+                Err(cassie_runtime::CassieError::ResourceLimit(_))
             ),
             "old roots cannot admit newly constructed aliases"
         );
@@ -126,7 +126,7 @@ fn should_bound_actual_non_power_of_two_alias_growth() {
     let names = entries.iter().map(|(name, _)| name.len()).sum::<usize>()
         + aliases.iter().map(|(name, _)| name.len()).sum::<usize>();
     let lookup =
-        crate::executor::retained_memory::lookup_bytes(entries.len() + aliases.len(), names)
+        cassie_runtime::memory::retained::lookup_bytes(entries.len() + aliases.len(), names)
             .expect("eager lookup authority");
     let minimum = aliases.capacity() * size_of::<(String, usize)>()
         + lookup
@@ -186,14 +186,14 @@ fn should_retain_cte_array_source_descriptor_replacement_until_output_drop() {
             .expect("shared descriptor");
         let root = batches[0][0].operator_memory().expect("descriptor root");
         let nodes = 2 * (std::mem::size_of_val(root.as_ref()) + 2 * size_of::<usize>());
-        let heap = crate::executor::retained_memory::data_type_clone_bytes(&types[0])
+        let heap = cassie_runtime::memory::retained::data_type_clone_bytes(&types[0])
             .expect("nested descriptor heap");
         let minimum = nodes
             + size_of::<Vec<crate::types::DataType>>()
             + 2 * size_of::<usize>()
             + types.capacity() * size_of::<crate::types::DataType>()
             + heap
-            + size_of::<crate::runtime::QueryMemoryReservation>()
+            + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
             + 2 * size_of::<usize>();
         assert!(
             controls.current_query_memory_bytes() - 65_536 >= minimum,
@@ -309,8 +309,8 @@ fn should_deny_known_cte_null_template_copy_without_partial_publication() {
         let result = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context);
         // Assert
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(context["c"].fields[0].name.len(), 4096);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -410,8 +410,8 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
         };
         let result = source_shape::null_row(&env, &source, &context);
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(denied.current_query_memory_bytes(), 0);
     });
@@ -543,8 +543,8 @@ fn should_deny_derived_lateral_cte_template_aliases_before_construction() {
             );
             // Assert
             let denied = matches!(
-                result.map_err(crate::app::CassieError::from),
-                Err(crate::app::CassieError::ResourceLimit(_))
+                result.map_err(cassie_runtime::CassieError::from),
+                Err(cassie_runtime::CassieError::ResourceLimit(_))
             );
             println!("derived alias admission lateral={lateral} denied={denied}");
             if !denied {

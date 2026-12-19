@@ -1,7 +1,7 @@
 //! Resolve one authenticated configuration for a Tier 4 fixture and its clients.
 
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::with_test_root_password;
 
 use super::context::{

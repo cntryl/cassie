@@ -162,7 +162,7 @@ fn should_reject_numeric_regression_input_outside_float8_range() {
         assert!(
             matches!(
                 result,
-                Err(cassie::app::CassieError::FloatInput(
+                Err(cassie_runtime::CassieError::FloatInput(
                     cassie::types::FloatInputError::Range
                 ))
             ),
@@ -239,7 +239,7 @@ fn should_reject_distinct_regression_aggregates() {
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::Unsupported(_))
+        Err(cassie_runtime::CassieError::Unsupported(_))
     ));
 }
 
@@ -257,7 +257,7 @@ fn should_reject_ordered_regression_aggregates() {
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::Unsupported(_))
+        Err(cassie_runtime::CassieError::Unsupported(_))
     ));
 }
 

@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::io;
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::CassieError;
 use cassie_runtime::{native_result_text_bound, ColumnMeta, QueryResult};
 
 use super::writers::{
@@ -76,7 +77,7 @@ impl PortalFrameOwners {
             let mut owned_name = String::new();
             owned_name
                 .try_reserve_exact(name.len())
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if owned_name.capacity() > name.len() {
                 return Err(CassieError::ResourceLimit(
                     "allocator exceeded admitted portal frame name".to_owned(),
@@ -86,7 +87,7 @@ impl PortalFrameOwners {
             if self.directory.is_none() {
                 self.directory = Some(controls.reserve_query_memory(0)?);
             }
-            crate::runtime::owned_memory::grow_vec(
+            cassie_runtime::memory::owned::grow_vec(
                 &mut self.owners,
                 1,
                 self.directory.as_mut().expect("initialized above"),
@@ -292,7 +293,7 @@ fn frame_buffer(capacity: usize) -> Result<Vec<u8>, CassieError> {
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(capacity)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if bytes.capacity() > capacity {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted pgwire frame capacity".to_owned(),
@@ -565,7 +566,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::retained_bytes(value)?,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
                 )?,
             )
         }
@@ -576,7 +577,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                    cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
                 )?,
             )
         }
@@ -771,7 +772,7 @@ fn array_element_bytes(value: &serde_json::Value, oid: i64) -> Result<CellBytes,
             encoded,
             scratch: add(
                 mul(encoded.max(8), 8)?,
-                crate::runtime::accounted::json::retained_bytes(value)?,
+                cassie_runtime::accounted::json::retained_bytes(value)?,
             )?,
         });
     }

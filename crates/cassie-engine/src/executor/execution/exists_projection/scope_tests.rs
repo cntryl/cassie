@@ -1,8 +1,8 @@
 //! Joined qualifier/name cross-product admission and denial cleanup.
 use super::*;
 use crate::executor::execution::{Cassie, CteContext};
-use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -80,9 +80,9 @@ fn should_release_denied_joined_qualifier_name_cross_product_scope() {
     // Assert
     assert!(matches!(
         rejected,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(
         tight.current_query_memory_bytes(),

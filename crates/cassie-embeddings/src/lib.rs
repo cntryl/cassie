@@ -6,6 +6,7 @@ pub mod ollama;
 pub mod openai;
 pub mod provider;
 mod response;
+mod runtime_error;
 pub mod tei;
 pub mod types;
 pub mod voyage;

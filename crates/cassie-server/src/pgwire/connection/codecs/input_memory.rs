@@ -1,10 +1,10 @@
 //! Allocation bounds from the binary parameter shape, before its codec runs.
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
 use crate::types::extended::ExtendedType;
 use crate::types::{ArrayDimension, Value};
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{
     binary_codec_for_oid, builtin_array_element_oid, BinaryCodecKind, OID_ARRAY_BASE,
@@ -39,7 +39,7 @@ pub(in crate::pgwire::connection) fn binary(
         BinaryCodecKind::Name => Ok(input.len().min(63)),
         BinaryCodecKind::Uuid => Ok(36),
         BinaryCodecKind::Jsonb => {
-            let parsed = crate::runtime::accounted::json::serialized_decode_bytes(input.len())?;
+            let parsed = cassie_runtime::accounted::json::serialized_decode_bytes(input.len())?;
             let rendered = input
                 .get(1..)
                 .and_then(|text| std::str::from_utf8(text).ok())
@@ -49,7 +49,7 @@ pub(in crate::pgwire::connection) fn binary(
         }
         BinaryCodecKind::Json | BinaryCodecKind::JsonPath => mul(
             2,
-            crate::runtime::accounted::json::serialized_decode_bytes(input.len())?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(input.len())?,
         ),
         BinaryCodecKind::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. }) => {
             Ok(input.len().saturating_sub(4))

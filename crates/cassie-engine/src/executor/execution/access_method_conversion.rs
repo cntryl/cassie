@@ -5,9 +5,9 @@
 //! bounded by the query memory budget, so an oversized table fails with
 //! `54000` before any authoritative changes are committed.
 use super::{Cassie, QueryError};
-use crate::app::CassieError;
 use crate::catalog::collections::CollectionStorageMode;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_storage::StorageError;
 
 pub(super) fn set_access_method(

@@ -1,5 +1,6 @@
 //! One bounded native ordered owner for the selected physical wire sort.
 
+use crate::app::StatementReadControls;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -8,18 +9,22 @@ use cassie_storage::native::{
 };
 use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::collections::CollectionStorageMode;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::projected_scan_stream_with_traversal;
 use crate::executor::sort::tie;
-use crate::planner::physical::{Operator, PhysicalPlan, ReadAccessPath};
-use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
+use crate::planner::physical::PhysicalPlan;
 use crate::sql::ast::{
     Expr, NullsOrder, OrderExpr, QuerySource, SelectItem, SortDirection, TransactionIsolation,
 };
 use crate::types::{DataType, Value};
+use cassie_planner::physical::{Operator, ReadAccessPath};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::RowTraversal;
@@ -174,7 +179,7 @@ impl SortedPortal {
         cassie: &Cassie,
         session: &CassieSession,
         (cancellation, active): (
-            &crate::runtime::QueryCancellationHandle,
+            &cassie_runtime::controls::QueryCancellationHandle,
             &QueryExecutionControls,
         ),
         rows: usize,
@@ -640,7 +645,7 @@ fn native_error(error: MidgeError, controls: &QueryExecutionControls) -> CassieE
         MidgeError::Aborted(_) => controls
             .check_interruption()
             .err()
-            .unwrap_or_else(|| CassieError::from(error)),
-        error => CassieError::from(error),
+            .unwrap_or_else(|| cassie_storage::runtime_error::midge_error(error)),
+        error => cassie_storage::runtime_error::midge_error(error),
     }
 }

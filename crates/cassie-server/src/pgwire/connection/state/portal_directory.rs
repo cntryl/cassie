@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, hash_table_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes};
+use cassie_runtime::CassieError;
 
 pub(super) struct PortalDirectory<T> {
     entries: HashMap<String, T>,

@@ -6,12 +6,12 @@ use crate::catalog::FunctionMeta;
 use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::filter;
 use crate::executor::semantic::{SemanticKey, SemanticValue};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     NullsOrder, SelectItem, SortDirection, WindowFrame, WindowFrameBound, WindowFrameExclusion,
     WindowFrameUnit, WindowFunctionCall,
 };
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{check_timeout, QueryError};
 
@@ -203,7 +203,7 @@ fn apply_single_window(
     };
     values_memory.try_grow(aggregate::metadata_bytes(rows, &data_type)?)?;
     values_memory.try_grow(
-        std::mem::size_of::<crate::runtime::QueryMemoryReservation>()
+        std::mem::size_of::<cassie_runtime::controls::QueryMemoryReservation>()
             + 2 * std::mem::size_of::<usize>(),
     )?;
     let values_memory = std::sync::Arc::new(values_memory);
@@ -231,7 +231,7 @@ fn batch_rows_bytes(
 }
 
 fn add_window_row_bytes(left: usize, right: usize) -> Result<usize, QueryError> {
-    crate::executor::retained_memory::add(left, right).map_err(Into::into)
+    cassie_runtime::memory::retained::add(left, right).map_err(Into::into)
 }
 
 fn validated_window_function_name(function: &WindowFunctionCall) -> Result<String, QueryError> {
@@ -282,9 +282,9 @@ fn evaluate_window_values(
     partitions: &mut WindowPartitions,
     linear: Option<linear_fold::Plan>,
     context: &WindowExecutionContext<'_>,
-) -> Result<(Vec<Value>, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<(Vec<Value>, cassie_runtime::controls::QueryMemoryReservation), QueryError> {
     let memory = filter::EvaluationMemory::new(context.controls)?;
-    memory.grow(crate::executor::retained_memory::mul(
+    memory.grow(cassie_runtime::memory::retained::mul(
         rows.len(),
         std::mem::size_of::<Value>(),
     )?)?;
@@ -471,7 +471,7 @@ fn framed_window_arg_value(
 
 struct FramePositions {
     positions: Vec<usize>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 impl std::ops::Deref for FramePositions {
@@ -510,10 +510,11 @@ fn frame_positions(
         .checked_sub(start)
         .and_then(|n| n.checked_add(1))
         .ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("window frame size overflow".into())
+            cassie_runtime::CassieError::ResourceLimit("window frame size overflow".into())
         })?;
     let admission = context.controls.reserve_query_memory(0)?;
-    let (mut positions, memory) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
+    let (mut positions, memory) =
+        cassie_runtime::memory::owned::try_reserve_vec(count, &admission)?;
     let current_key = window_peer_key(&rows[indices[position]], &function.order_by, context)?;
     for candidate in start..=end {
         context.controls.check_interruption()?;
@@ -540,7 +541,7 @@ fn frame_positions(
 
 struct PeerGroups {
     groups: Vec<(usize, usize)>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 impl std::ops::Deref for PeerGroups {
@@ -560,7 +561,7 @@ fn peer_groups(
     context.controls.check_interruption()?;
     let admission = context.controls.reserve_query_memory(0)?;
     let (mut groups, memory) =
-        crate::runtime::owned_memory::try_reserve_vec(indices.len(), &admission)?;
+        cassie_runtime::memory::owned::try_reserve_vec(indices.len(), &admission)?;
     let mut start = 0;
     for position in 1..indices.len() {
         context.controls.check_interruption()?;

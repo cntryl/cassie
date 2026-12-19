@@ -1,5 +1,6 @@
 //! Resolve the finite primitive equality signature before NULL evaluation.
-use super::{BinaryOp, CassieError, DataType, Expr, ResultTypes};
+use super::{BinaryOp, DataType, Expr, ResultTypes};
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(
     op: &BinaryOp,

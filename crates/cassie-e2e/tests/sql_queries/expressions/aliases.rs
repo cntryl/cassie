@@ -1,8 +1,8 @@
 use super::support_sql_fixture::sql_fixture;
-use cassie::planner::physical::ReadAccessPath;
-use cassie::runtime::ExecutionMode;
 use cassie::sql::{parse_statement, QuerySource};
 use cassie::types::Value;
+use cassie_planner::physical::ReadAccessPath;
+use cassie_runtime::cache::ExecutionMode;
 
 #[test]
 fn should_bind_ordinary_aliases_without_changing_underlying_columns() {
@@ -386,7 +386,7 @@ fn should_preserve_indexed_alias_pagination_context() {
     );
     assert!(matches!(
         denied,
-        Err(cassie::app::CassieError::InsufficientPrivilege)
+        Err(cassie_runtime::CassieError::InsufficientPrivilege)
     ));
     assert_eq!(fixture.rows("SELECT score FROM public.records").len(), 4);
 }

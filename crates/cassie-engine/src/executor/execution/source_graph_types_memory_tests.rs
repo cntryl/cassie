@@ -3,10 +3,10 @@
 use super::*;
 use crate::executor::execution::graph_memory_test_observer as observer;
 use crate::executor::execution::CteContext;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::types::graph::{Direction, ElementKind};
 use crate::types::SqlArray;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 

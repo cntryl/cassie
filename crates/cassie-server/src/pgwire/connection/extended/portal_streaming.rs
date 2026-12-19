@@ -1,3 +1,4 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::sync::Arc;
 
 use tokio::io::AsyncWrite;
@@ -9,8 +10,8 @@ use super::portal_state::{
     SuspendedPortalWriteRequest,
 };
 use super::{
-    describe_prepared, run_pgwire_blocking, Cassie, CassieSession, ExecutionMode,
-    ExtendedQueryError, PortalSuspended, PreparedStatement, SessionState,
+    describe_prepared, run_pgwire_blocking, Cassie, CassieSession, ExtendedQueryError,
+    PortalSuspended, PreparedStatement, SessionState,
 };
 use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
 
@@ -108,7 +109,7 @@ pub(super) struct StreamingPortalPageRequest<'a> {
     pub(super) prepared: &'a PreparedStatement,
     pub(super) max_rows: usize,
     pub(super) rows_emitted: usize,
-    pub(super) cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    pub(super) cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
 }
 
 pub(super) async fn execute_streaming_portal_page(

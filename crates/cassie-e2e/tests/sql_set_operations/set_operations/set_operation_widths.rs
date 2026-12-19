@@ -1,4 +1,4 @@
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
 

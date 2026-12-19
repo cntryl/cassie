@@ -1,7 +1,8 @@
 //! Direct admitted NAME COPY output preserving its native binary receive rules.
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(super) fn decode(
     oid: i64,
@@ -31,7 +32,7 @@ pub(super) fn decode(
     let mut output = String::new();
     output
         .try_reserve_exact(text.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > text.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY NAME capacity".into(),

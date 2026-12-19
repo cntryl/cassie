@@ -3,9 +3,10 @@ use super::{
     finish_projected_batches, ordered_filter, point_lookup_read_spec, projected_filtered_read_spec,
     scan_projected_read_batches, virtual_views, BatchRow, Cassie, CassieSession,
     ExecutionBreakdownDurations, FunctionMeta, HashMap, Instant, LogicalPlan,
-    ProjectedReadFinalization, QueryError, QueryExecutionControls, Value,
+    ProjectedReadFinalization, QueryError, Value,
 };
 use crate::executor::execution::time_series_read;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(in crate::executor::execution) fn execute_projected_filtered_read_with_breakdown(
     cassie: &Cassie,

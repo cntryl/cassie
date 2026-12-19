@@ -11,8 +11,10 @@ use super::{
     Value,
 };
 use crate::executor::batch::OperatorMemory;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_mutations::write::returning_types::returning_data_types;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::QueryResult;
 
 pub(super) struct ProjectionSchema {
@@ -184,7 +186,7 @@ fn prepare_row_types(
     controls.check_interruption()?;
     let mut bytes = size_of::<Vec<DataType>>() + 2 * size_of::<usize>();
     let maximum_type = schema.fields.iter().try_fold(0, |maximum, field| {
-        Ok::<_, crate::app::CassieError>(maximum.max(data_type_clone_bytes(&field.data_type)?))
+        Ok::<_, cassie_runtime::CassieError>(maximum.max(data_type_clone_bytes(&field.data_type)?))
     })?;
     bytes = add(
         bytes,
@@ -208,25 +210,12 @@ fn prepare_row_types(
     let metadata = Arc::new(controls.reserve_query_memory(bytes)?);
     #[cfg(test)]
     METADATA_OWNER.with(|slot| *slot.borrow_mut() = Some(Arc::downgrade(&metadata)));
-    let types = Arc::new(
-        row.entries()
-            .iter()
-            .map(|(name, _)| {
-                schema
-                    .fields
-                    .iter()
-                    .find(|field| field.name == *name)
-                    .or_else(|| {
-                        let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
-                        schema
-                            .fields
-                            .iter()
-                            .find(|field| reference.matches_field_name(&field.name))
-                    })
-                    .map_or(DataType::Null, |field| field.data_type.clone())
-            })
-            .collect(),
-    );
+    let types = Arc::new(returning_data_types(
+        row.entries().iter().map(|(name, _)| name.as_str()),
+        &schema.fields,
+        |field| field.name.as_str(),
+        |field| &field.data_type,
+    ));
     row.set_data_types(types);
     row.attach_operator_memory(controls, metadata)?;
     Ok(())
@@ -267,7 +256,7 @@ pub(super) fn finish(
 ) -> Result<QueryResult, QueryError> {
     let controls = context.controls;
     if rows.len() > controls.max_result_rows {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "query result row limit exceeded".to_owned(),
         )
         .into());
@@ -313,7 +302,7 @@ pub(super) fn finish(
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!(
+    cassie_runtime::CassieError::ResourceLimit(format!(
         "unable to materialize RETURNING result: {error}"
     ))
     .into()

@@ -1,11 +1,13 @@
 use super::command_output::empty as empty_command;
 use super::{catalog, virtual_views, Cassie, QueryError, QueryStatement};
-use crate::app::{CassieError, CassieSession, CatalogObjectKind};
-use crate::runtime::QueryExecutionControls;
+use crate::app::CassieSession;
 use crate::sql::ast::{
     AlterTableOperation, AlterTableStatement, CreateViewStatement, DropTableStatement,
     DropViewStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::QueryResult;
 
 #[cfg(test)]
@@ -322,8 +324,8 @@ fn drop_table_target(
         drop_stored_view(cassie, &view)?;
     }
     let collection = cassie.catalog.get_collection(table).ok_or_else(|| {
-        QueryError::Cassie(crate::app::CassieError::CatalogObjectNotFound {
-            kind: crate::app::CatalogObjectKind::Relation,
+        QueryError::Cassie(cassie_runtime::CassieError::CatalogObjectNotFound {
+            kind: cassie_runtime::CatalogObjectKind::Relation,
             name: table.to_owned(),
         })
     })?;
@@ -718,7 +720,7 @@ fn alter_table_drop_column(
         .collection_storage_id(table)
         .and_then(crate::catalog::object_identity::normal_oid)
         .ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::Unsupported(
+            QueryError::Cassie(cassie_runtime::CassieError::Unsupported(
                 "column comment cleanup requires a stable table catalog identity".to_owned(),
             ))
         })?;
@@ -728,7 +730,7 @@ fn alter_table_drop_column(
         .map_err(|error| QueryError::General(error.to_string()))?;
     if let Some(field_id) = dropped_field_id {
         let object_sub_id = i32::try_from(field_id).map_err(|_| {
-            QueryError::Cassie(crate::app::CassieError::Unsupported(
+            QueryError::Cassie(cassie_runtime::CassieError::Unsupported(
                 "column attribute number exceeds PostgreSQL int4".to_owned(),
             ))
         })?;

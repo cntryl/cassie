@@ -140,7 +140,7 @@ fn should_fall_back_completely_when_the_index_manifest_is_invalidated() {
 #[test]
 fn should_keep_snapshot_when_a_vector_is_replaced_before_rerank() {
     // Arrange
-    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     for (algorithm, options) in ALGORITHMS {
         for metric in [Metric::Cosine, Metric::Dot] {
             with_fixture("sql_ann_metric_replace_race", |cassie, session| {

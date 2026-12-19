@@ -5,7 +5,7 @@ use super::{
 
 pub(super) struct WindowPeerKey {
     key: SemanticKey,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 impl PartialEq for WindowPeerKey {
@@ -19,7 +19,7 @@ pub(super) fn window_peer_key(
     order_by: &[crate::sql::ast::OrderExpr],
     context: &WindowExecutionContext<'_>,
 ) -> Result<WindowPeerKey, QueryError> {
-    let bytes = crate::executor::retained_memory::mul(
+    let bytes = cassie_runtime::memory::retained::mul(
         order_by.len(),
         std::mem::size_of::<SemanticValue>(),
     )?;
@@ -31,7 +31,7 @@ pub(super) fn window_peer_key(
         if !part_memory.belongs_to(context.controls) {
             drop(value);
             drop(part_memory);
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "window key owner uses a different query tracker".into(),
             )
             .into());
@@ -55,7 +55,7 @@ pub(super) struct WindowSortPart {
 pub(super) struct WindowSortKey {
     pub(super) parts: Vec<WindowSortPart>,
     pub(super) tie_key: String,
-    pub(super) _memory: Option<crate::runtime::QueryMemoryReservation>,
+    pub(super) _memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 pub(super) fn window_sort_key(
@@ -63,7 +63,7 @@ pub(super) fn window_sort_key(
     order_by: &[crate::sql::ast::OrderExpr],
     context: &WindowExecutionContext<'_>,
 ) -> Result<WindowSortKey, QueryError> {
-    let bytes = crate::executor::retained_memory::mul(
+    let bytes = cassie_runtime::memory::retained::mul(
         order_by.len(),
         std::mem::size_of::<WindowSortPart>(),
     )?;
@@ -75,7 +75,7 @@ pub(super) fn window_sort_key(
         if !part_memory.belongs_to(context.controls) {
             drop(value);
             drop(part_memory);
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "window key owner uses a different query tracker".into(),
             )
             .into());
@@ -92,7 +92,7 @@ pub(super) fn window_sort_key(
     if !tie_memory.belongs_to(context.controls) {
         drop(tie_key);
         drop(tie_memory);
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "window tie owner uses a different query tracker".into(),
         )
         .into());
@@ -109,7 +109,13 @@ fn key_part(
     row: &BatchRow,
     order: &crate::sql::ast::OrderExpr,
     context: &WindowExecutionContext<'_>,
-) -> Result<(SemanticValue, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<
+    (
+        SemanticValue,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    QueryError,
+> {
     let value = super::evaluate_window_expr(row, &order.expr, context)?;
     let data_type =
         crate::executor::array_order::expression_type(row, &order.expr, context.user_functions);
@@ -160,9 +166,9 @@ fn key_part(
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {
     values
         .try_reserve_exact(count)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if values.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "window key directory exceeded its admission".into(),
         )
         .into());

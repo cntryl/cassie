@@ -1,6 +1,7 @@
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn payload(field: &[u8]) -> Vec<u8> {
@@ -48,7 +49,7 @@ fn should_parse_binary_json_as_ordinary_json_with_preserved_error_mapping() {
         br#"{"$serde_json::private::RawValue":null}"#,
         r#"{"é":1,"e\u0301":2,"":3,"🙂":4}"#.as_bytes(),
     ] {
-        let expected = crate::runtime::accounted::json_arena::parse_value(field, &controls)
+        let expected = cassie_runtime::accounted::json_arena::parse_value(field, &controls)
             .expect("ordinary JSON")
             .get()
             .to_string();

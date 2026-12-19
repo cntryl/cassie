@@ -2,9 +2,10 @@
 
 use super::{
     normalize_parameter_type_oids, parse_analysis, run_pgwire_blocking, store_prepared_statement,
-    unsupported_sql_error, write_parse_complete, Arc, AsyncWrite, Cassie, CassieError,
-    CassieSession, ExtendedQueryError, PreparedStatement, RuntimeState, SessionState,
+    unsupported_sql_error, write_parse_complete, Arc, AsyncWrite, Cassie, CassieSession,
+    ExtendedQueryError, PreparedStatement, RuntimeState, SessionState,
 };
+use cassie_runtime::CassieError;
 
 const MAX_PREPARED_STATEMENTS_PER_CONNECTION: usize = 1_024;
 
@@ -12,7 +13,7 @@ pub(super) struct ParseRequest {
     pub(super) name: String,
     pub(super) query: String,
     pub(super) parameter_type_oids: Vec<i32>,
-    pub(super) input_memory: Option<Arc<crate::runtime::QueryMemoryReservation>>,
+    pub(super) input_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
 }
 
 pub(super) async fn handle_parse(
@@ -173,8 +174,8 @@ fn retain_prepared(
     parameter_types: Vec<i32>,
     sql_fingerprint: u64,
 ) -> Result<PreparedStatement, ExtendedQueryError> {
-    use crate::executor::retained_memory::{add, mul};
-    use crate::runtime::QueryMemoryReservation;
+    use cassie_runtime::controls::QueryMemoryReservation;
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
 
     let controls = &state.portal_memory_controls;
@@ -218,7 +219,7 @@ fn validate_prepared_name(
     }
     if !name.is_empty() && session.has_sql_prepared(name) {
         return Err(ExtendedQueryError::cassie(&CassieError::from(
-            crate::app::SessionObjectError::duplicate_prepared(name),
+            cassie_runtime::error::SessionObjectError::duplicate_prepared(name),
         )));
     }
     if !state.prepared_statements.contains_key(name)
@@ -236,7 +237,7 @@ fn admit(
     session: &CassieSession,
     mut parsed: crate::sql::ParsedStatement,
     parameter_type_oids: &[i32],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(crate::sql::ParsedStatement, Vec<i32>), ExtendedQueryError> {
     let admitted =
         parse_analysis::admit(cassie, session, &mut parsed, parameter_type_oids, controls)?;

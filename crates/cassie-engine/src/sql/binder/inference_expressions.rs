@@ -1,8 +1,9 @@
 //! Scalar expression result types and parameter carrier identities.
 use super::{
-    arithmetic_type, common_case_type, infer_function_return_type, numeric, power_type,
-    schema_field_type, types, BinaryOp, DataType, Expr, HashMap, Schema,
+    arithmetic_type, infer_function_return_type, numeric, power_type, schema_field_type, types,
+    BinaryOp, DataType, Expr, HashMap, Schema,
 };
+use cassie_binder::conditional::common_case_type;
 
 fn infer_case_result_type(
     branches: &[(Expr, Expr)],

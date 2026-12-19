@@ -86,7 +86,13 @@ pub(super) fn plan_has_unresolved_exists(
 pub(super) fn resolve_plan_exists(
     context: &ExistsResolutionContext<'_>,
     plan: &LogicalPlan,
-) -> Result<(LogicalPlan, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<
+    (
+        LogicalPlan,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    QueryError,
+> {
     let memory = super::exists_projection::reserve_clone(plan, context)?;
     let mut plan = plan.clone();
     let mut scope = None;

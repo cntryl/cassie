@@ -5,10 +5,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
 use cassie::types::{Value, Vector};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 const DIMS: usize = 384;
 const K: usize = 20;

@@ -7,7 +7,7 @@ use super::{
     virtual_views_storage, virtual_views_timezones, DataType, INFORMATION_SCHEMA_TABLES,
 };
 
-pub(super) type SchemaFactory = fn() -> Vec<(String, DataType)>;
+pub(super) type SchemaFactory = cassie_catalog::virtual_views::SchemaFactory;
 
 pub(super) enum Descriptor {
     Factory(SchemaFactory),

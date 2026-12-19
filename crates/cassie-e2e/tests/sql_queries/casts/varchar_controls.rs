@@ -15,7 +15,7 @@ fn should_reject_ascii_given_a_varchar_column_when_assignment_exceeds_its_width(
     let error = result.expect_err("strict assignment");
     assert!(matches!(
         error,
-        cassie::app::CassieError::Diagnostic(ref diagnostic)
+        cassie_runtime::CassieError::Diagnostic(ref diagnostic)
             if diagnostic.sql_state == "22001"
                 && diagnostic.message == "value too long for type character varying(3)"
     ));
@@ -52,7 +52,7 @@ fn should_reject_unicode_given_a_varchar_column_when_assignment_exceeds_its_widt
     let error = result.expect_err("strict assignment");
     assert!(matches!(
         error,
-        cassie::app::CassieError::Diagnostic(ref diagnostic)
+        cassie_runtime::CassieError::Diagnostic(ref diagnostic)
             if diagnostic.sql_state == "22001"
                 && diagnostic.message == "value too long for type character varying(3)"
     ));
@@ -127,11 +127,16 @@ fn should_bound_output_given_a_large_varchar_typmod_when_input_is_short() {
         cassie::sql::parse_statement("SELECT $1::VARCHAR(100000) AS output").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    let plan = std::sync::Arc::new(cassie::planner::physical::build(logical));
+    let plan = std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical));
     let mut limits = cassie::config::CassieRuntimeConfig::default().limits;
     limits.query_memory_budget_bytes = 16384;
-    let controls =
-        cassie::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
     // Act
     let result = cassie::executor::run_with_controls(
         &fixture.cassie,

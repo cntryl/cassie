@@ -1,7 +1,7 @@
 //! Committed reservation probes and transaction overlays for #952.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn seeded(label: &str, index: Option<&str>) -> SqlFixture {
     let mut setup = vec!["CREATE TABLE issue952 (id INT4, code TEXT, active BOOLEAN, CONSTRAINT issue952_pk PRIMARY KEY (id))".to_owned()];

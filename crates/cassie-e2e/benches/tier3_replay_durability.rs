@@ -66,7 +66,7 @@ fn sql_transaction(
     mode: ReplayMode,
     batch: &ProjectionReplayBatch,
 ) -> (
-    Result<(), cassie::app::CassieError>,
+    Result<(), cassie_runtime::CassieError>,
     cassie_storage::adapter::NativeCommitObservation,
 ) {
     let run = |sql: &str| cassie.execute_sql(session, sql, vec![]).map(|_| ());

@@ -15,10 +15,12 @@ use std::sync::mpsc::Sender;
 #[cfg(test)]
 use std::sync::OnceLock;
 
-use crate::app::{Cassie, CassieError, CassieSession, TransactionErrorKind, TransactionRowChange};
+use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::{Catalog, FieldConstraint};
-use crate::runtime::QueryExecutionControls;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{exact_jsonb_index_key, Midge};
 
 #[cfg(test)]

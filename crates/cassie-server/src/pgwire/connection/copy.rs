@@ -3,12 +3,13 @@ use super::writers::write_command_complete;
 use super::{
     cassie_pg_error, read_frontend_message, run_pgwire_blocking, write_copy_data, write_copy_done,
     write_copy_in_response, write_copy_out_response, write_error_response, write_notice_response,
-    write_ready_for_query, Arc, AsyncWrite, Cassie, CassieError, CassieSession, FrontendMessage,
-    HandshakeError, PgWireError, PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
+    write_ready_for_query, Arc, AsyncWrite, Cassie, CassieSession, FrontendMessage, HandshakeError,
+    PgWireError, PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
 };
 use crate::shutdown::Shutdown;
 use crate::sql::ast::CopyStatement;
 use cassie_catalog::object_identity::quote_identifier;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 #[path = "copy/diagnostics.rs"]
@@ -158,7 +159,7 @@ pub(super) async fn try_handle_simple_copy_query(
     session: CassieSession,
     sql: &str,
     parameter_statuses: &mut HashMap<String, String>,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
     (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
@@ -240,7 +241,7 @@ async fn bind_copy_request(
     cassie: Arc<Cassie>,
     session: CassieSession,
     sql: &str,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<Option<BoundCopyRequest>, CassieError> {
     let sql = sql.to_string();
     let session_for_parse = session.clone();
@@ -265,7 +266,7 @@ fn bind_copy_from_stdin(
     cassie: &Cassie,
     session: &CassieSession,
     request: CopyRequest,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<BoundCopyRequest, CassieError> {
     let binding_sql = request
         .table_binding_sql()
@@ -364,7 +365,7 @@ async fn handle_simple_copy_to_stdout(
     request: CopyRequest,
     query_sql: String,
     parameter_statuses: &mut HashMap<String, String>,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let session_for_query = session.clone();
@@ -746,7 +747,7 @@ async fn finish_database_restore(
 async fn abort_database_restore(
     cassie: Arc<Cassie>,
     mut restore: crate::app::DatabaseRestoreSession,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_pgwire_blocking(cassie, "pgwire_database_restore_abort", move |_| {
         restore.abort()
     })
@@ -764,7 +765,7 @@ async fn handle_simple_copy_from_stdin(
     binding: CopyFromBinding,
     session: CassieSession,
     request: CopyRequest,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> bool {
@@ -806,7 +807,7 @@ async fn handle_simple_copy_from_stdin(
             Ok(FrontendMessage::CopyData(chunk)) => {
                 if cancellation
                     .as_ref()
-                    .is_some_and(crate::runtime::QueryCancellationHandle::is_canceled)
+                    .is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled)
                 {
                     break cassie_pg_error(&CassieError::QueryCanceled);
                 }
@@ -871,7 +872,7 @@ async fn write_copy_fail(
     write_half: &mut (impl AsyncWrite + Unpin),
     session: &CassieSession,
     message: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> bool {
     let error = match payload_owner::copy_fail_message(message, controls) {
         Ok((message, _error_memory)) => PgWireError::new(PgWireSeverity::Error, "57014", message),
@@ -902,7 +903,7 @@ async fn finish_simple_copy(
     session: CassieSession,
     request: CopyRequest,
     payload: CopyPayload,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> bool {
     let session_for_copy = session.clone();

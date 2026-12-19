@@ -1,7 +1,9 @@
 use super::auth::verify_password;
-use super::{current_time_millis, normalize_role_name, Cassie, CassieError, Instant, RoleMeta};
+use super::{current_time_millis, normalize_role_name, Cassie, Instant, RoleMeta};
 use crate::catalog::RoleGrantTarget;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::StorageError;
 use std::collections::BTreeSet;
 

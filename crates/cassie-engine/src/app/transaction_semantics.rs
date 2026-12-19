@@ -1,7 +1,9 @@
 use crate::catalog::{Catalog, IndexKind};
 use crate::sql::ast::{CreateIndexStatement, QueryStatement, StatementFamily};
 
-use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
+use super::{Cassie, CassieSession};
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 pub(crate) fn ensure_supported_transaction_semantics(
     cassie: &Cassie,

@@ -1,9 +1,9 @@
 //! Qualify the fixed BYTEA signatures while unknown literal origin is available.
 use super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::{CastIdentity, Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionInputSignature};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(function: &mut FunctionCall, types: &ResultTypes) -> Result<(), CassieError> {
     if types

@@ -1,16 +1,17 @@
 //! Preserve source parents while attaching an expanded output reservation.
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_ATTACH: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_ATTACH: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::executor::projection) fn cancel_after_output_attachment_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_AFTER_ATTACH.with(|slot| *slot.borrow_mut() = Some(handle));
 }

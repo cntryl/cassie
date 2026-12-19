@@ -1,9 +1,9 @@
 //! Allocate collision-free private row carriers before source references lower.
 use super::{
-    nested, qualifier, CassieError, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem,
-    SelectStatement,
+    nested, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem, SelectStatement,
 };
 use crate::sql::ast::{CteQuery, QueryStatement};
+use cassie_runtime::CassieError;
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> {
@@ -14,7 +14,7 @@ pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> 
     query_names(select, &mut occupied);
     if !declared
         .iter()
-        .any(|(_, alias)| occupied.contains(&qualifier(alias)))
+        .any(|(_, alias)| occupied.contains(&cassie_binder::aliases::qualifier(alias)))
     {
         return Ok(());
     }
@@ -29,13 +29,13 @@ pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> 
     }
     let mut allocated = HashMap::new();
     for (name, alias) in declared {
-        if !occupied.contains(&qualifier(&alias)) {
+        if !occupied.contains(&cassie_binder::aliases::qualifier(&alias)) {
             continue;
         }
         let mut counter = 0_usize;
         let carrier = loop {
             let candidate = format!("__cassie_bound_alias_{counter}");
-            let row_key = qualifier(&candidate);
+            let row_key = cassie_binder::aliases::qualifier(&candidate);
             if !occupied.contains(&candidate) && !occupied.contains(&row_key) {
                 occupied.insert(candidate.clone());
                 occupied.insert(row_key);
@@ -287,7 +287,7 @@ fn source_names(source: &QuerySource, names: &mut HashSet<String>) {
             if let Ok(path) = ColumnIdentifierPath::parse(alias) {
                 names.insert(path.declared_name());
             }
-            names.insert(qualifier(alias));
+            names.insert(cassie_binder::aliases::qualifier(alias));
             source_names(source, names);
         }
         QuerySource::TableSample {

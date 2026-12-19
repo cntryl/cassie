@@ -9,8 +9,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use super::{FilePaths, OpenedPair, PGWIRE_FILE_SETTINGS};
-use crate::app::CassieError;
 use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
+use cassie_runtime::CassieError;
 
 type Loader = fn(
     Option<&str>,

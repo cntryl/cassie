@@ -1,8 +1,8 @@
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::QueryCancellationHandle;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 use super::support_sql as support;
 use support::data_dir;
@@ -231,7 +231,7 @@ fn should_cancel_copy_after_the_first_row_is_staged() {
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(rows, [] as [std::vec::Vec<cassie::types::Value>; 0]);
     let _ = std::fs::remove_dir_all(path);

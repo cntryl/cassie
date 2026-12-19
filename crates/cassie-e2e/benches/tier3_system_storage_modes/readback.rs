@@ -1,8 +1,8 @@
 //! Authoritative data-only error readback. No SQL query, statistics refresh or
 //! storage write is performed after a COPY error.
 use super::{Db, FixtureKind};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;

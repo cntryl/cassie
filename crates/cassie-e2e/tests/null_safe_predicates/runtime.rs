@@ -125,7 +125,7 @@ fn should_preserve_null_safe_transaction_overlay_visibility() {
 fn should_preserve_null_safe_query_cancellation() {
     // Arrange
     let fixture = sql_fixture("null_safe_cancel", &[]);
-    let cancellation = cassie::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
     // Act
     let result = fixture.cassie.execute_sql_with_cancellation(
@@ -136,7 +136,7 @@ fn should_preserve_null_safe_query_cancellation() {
     );
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::QueryCanceled)),
+        matches!(result, Err(cassie_runtime::CassieError::QueryCanceled)),
         "should_preserve_null_safe_query_cancellation should report QueryCanceled"
     );
     let snapshot = fixture.cassie.metrics();
@@ -179,7 +179,7 @@ fn should_preserve_null_safe_scan_memory_denial() {
         .execute("SELECT id FROM budget_source WHERE payload IS DISTINCT FROM NULL ORDER BY id");
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::ResourceLimit(_))),
+        matches!(result, Err(cassie_runtime::CassieError::ResourceLimit(_))),
         "should_preserve_null_safe_scan_memory_denial should report ResourceLimit"
     );
     let snapshot = fixture.cassie.metrics();

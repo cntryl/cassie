@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
+use cassie_runtime::CassieError;
 
 use super::{
     batch, check_timeout, retention, Batch, BatchRow, JoinResult, QueryError, SourceExecution,
@@ -17,7 +17,7 @@ pub(super) fn finish_retained_join(
 ) -> SourceExecution {
     let input = joined.row_count();
     env.controls.with_explain_phase(
-        crate::runtime::ExplainPhase::JoinRetainOutput,
+        cassie_runtime::request::ExplainPhase::JoinRetainOutput,
         Some(input),
         || retain_output(env, joined),
     )

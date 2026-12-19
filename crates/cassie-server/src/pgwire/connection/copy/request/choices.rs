@@ -1,7 +1,7 @@
 //! Enumerated and numeric `COPY` option values with PostgreSQL's diagnostics.
 
 use super::{diagnostic, values, CopyHeader, CopyLogVerbosity, CopyOnError};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 fn parameter_required(name: &str) -> CassieError {
     diagnostic("42601", format!("{name} requires a parameter"))

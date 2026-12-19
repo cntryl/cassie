@@ -9,11 +9,12 @@ use super::inference::{
     infer_source_schema_with_outer,
 };
 use super::{
-    BindingContext, CassieError, Catalog, Expr, HashMap, ParsedStatement, QuerySource,
-    QueryStatement, Schema, SelectItem, SelectStatement,
+    BindingContext, Catalog, Expr, HashMap, ParsedStatement, QuerySource, QueryStatement, Schema,
+    SelectItem, SelectStatement,
 };
 use crate::sql::ast::{CteQuery, SubqueryExpr, SubqueryKind};
 use crate::sql::SubqueryExprWidthError;
+use cassie_runtime::CassieError;
 
 struct Scope<'a> {
     catalog: &'a Catalog,

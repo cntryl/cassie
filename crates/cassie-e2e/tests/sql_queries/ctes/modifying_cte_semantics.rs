@@ -1,8 +1,8 @@
 //! Data-modifying WITH queries run once and atomically (#823), after the
 //! PostgreSQL 18.6 oracle.
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 

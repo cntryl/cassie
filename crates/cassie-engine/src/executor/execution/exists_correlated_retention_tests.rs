@@ -26,7 +26,7 @@ fn should_retain_enclosing_row_owners_for_exists_scope() {
     );
     std::fs::create_dir(&directory.0).expect("private directory");
     let cassie = Cassie::new_with_data_dir(&directory.0).expect("fixture");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits {
             query_memory_budget_bytes: 4 * 1024 * 1024,
             ..crate::config::CassieRuntimeLimits::default()
@@ -127,8 +127,11 @@ fn limits(budget: usize) -> crate::config::CassieRuntimeLimits {
     }
 }
 fn input(
-    controls: &crate::runtime::QueryExecutionControls,
-) -> (BatchRow, Arc<crate::runtime::QueryMemoryReservation>) {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> (
+    BatchRow,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
+) {
     let row = BatchRow::with_aliases(
         vec![
             (
@@ -171,7 +174,7 @@ fn scoped(
     cassie: &Cassie,
     logical: &LogicalPlan,
     row: &BatchRow,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<BatchRow, QueryError> {
     let ctes = super::super::CteContext::new();
     let functions = std::collections::HashMap::new();
@@ -192,7 +195,7 @@ fn scoped(
 fn should_reject_scoped_copy_below_observed_admission_peak() {
     // Arrange
     with_fixture(|cassie, logical| {
-        let broad = crate::runtime::QueryExecutionControls::from_limits(
+        let broad = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &limits(4 * 1024 * 1024),
             Instant::now(),
         );
@@ -205,8 +208,10 @@ fn should_reject_scoped_copy_below_observed_admission_peak() {
         drop(row);
         drop(parent);
         assert_eq!(broad.current_query_memory_bytes(), 0);
-        let tight =
-            crate::runtime::QueryExecutionControls::from_limits(&limits(peak - 1), Instant::now());
+        let tight = cassie_runtime::controls::QueryExecutionControls::from_limits(
+            &limits(peak - 1),
+            Instant::now(),
+        );
         let (row, parent) = input(&tight);
 
         // Act
@@ -216,9 +221,9 @@ fn should_reject_scoped_copy_below_observed_admission_peak() {
         assert!(
             matches!(
                 rejected,
-                Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                    _
-                )))
+                Err(QueryError::Cassie(
+                    cassie_runtime::CassieError::ResourceLimit(_)
+                ))
             ),
             "{rejected:?}"
         );
@@ -240,8 +245,8 @@ fn should_reject_scoped_copy_below_observed_admission_peak() {
 fn should_cancel_scoped_copy_without_losing_input_ownership() {
     // Arrange
     with_fixture(|cassie, logical| {
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
-        let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
+        let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
             &limits(4 * 1024 * 1024),
             Instant::now(),
             cancellation.clone(),

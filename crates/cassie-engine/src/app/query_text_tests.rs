@@ -1,8 +1,10 @@
 //! Execution-local SQL text, admission and result ownership through the public query path.
 use super::query_test_fixture::{controls, Fixture};
-use super::{CassieError, ExecutionMode, QueryExecutionControls};
 use crate::config::CassieRuntimeLimits;
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 #[test]
@@ -110,7 +112,7 @@ fn should_release_statement_text_given_an_execution_error_when_query_unwinds() {
 fn should_leave_no_statement_text_given_precancellation_when_query_is_rejected() {
     // Arrange
     let fixture = Fixture::new();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

@@ -12,10 +12,10 @@
 //! is anything else; the interpreter then keeps the filter.
 
 use super::{check_lane_controls, QueryError, TypedBatch};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, Value};
 use cassie_executor::validity::Validity;
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// One leaf: lanes whose value lies in `low..=high`, or outside it when
 /// `negated`. An empty range (`low > high`) selects nothing unless negated.

@@ -2,8 +2,9 @@
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{evaluate_expr_value_with_context, EvalContext, EvaluationMemory};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn controls() -> QueryExecutionControls {
@@ -133,7 +134,7 @@ fn should_release_borrowed_source_after_actual_key_copy_cancellation() {
     let functions = HashMap::new();
     let expression =
         crate::sql::parser::parse_expression("json_object_keys(doc)").expect("expression");
-    crate::runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
+    cassie_runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
     // Act
     let result = evaluate_expr_value_with_context(
         &row,

@@ -3,7 +3,7 @@
 use super::{
     check_timeout, BatchRow, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value,
 };
-use crate::executor::retained_memory::{add, lookup_bytes, mul, value_clone_bytes};
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -13,11 +13,11 @@ mod json_delete_tests;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_VALUE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_VALUE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-fn cancel_after_value_once(handle: crate::runtime::QueryCancellationHandle) {
+fn cancel_after_value_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_VALUE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -32,7 +32,7 @@ pub(super) fn execute(
     let count = rows.len().min(row_budget.unwrap_or(rows.len()));
     let mut memory = env.controls.reserve_query_memory(add(
         size_of::<Vec<BatchRow>>()
-            + size_of::<crate::runtime::QueryMemoryReservation>()
+            + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
             + 2 * size_of::<usize>(),
         mul(count, size_of::<BatchRow>())?,
     )?)?;
@@ -90,7 +90,7 @@ fn semantic_types(
     rows: &[Vec<Expr>],
     count: usize,
     env: &SourceExecutionEnv<'_>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<Option<Arc<Vec<crate::types::DataType>>>, QueryError> {
     let needs_types = count > 0
         && rows.iter().flatten().any(|expr| {
@@ -159,13 +159,13 @@ pub(in crate::executor::execution) fn scratch_bytes(
             ..
         } => mul(
             usize::try_from(*length).map_err(|_| {
-                crate::app::CassieError::ResourceLimit("VALUES character width overflow".into())
+                cassie_runtime::CassieError::ResourceLimit("VALUES character width overflow".into())
             })?,
             4,
         )?,
         Expr::Function(_) => 64,
         Expr::Column(_) => {
-            return Err(crate::app::CassieError::Unsupported(
+            return Err(cassie_runtime::CassieError::Unsupported(
                 "columns in VALUES are not yet supported".into(),
             )
             .into());

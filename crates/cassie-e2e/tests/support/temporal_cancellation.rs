@@ -22,7 +22,8 @@ pub fn run_sleep_cancellation(sql: &str) -> (Frames, Frames) {
         let (mut reader, mut writer) = socket.into_split();
         let (process_id, secret_key) =
             wire::complete_startup_with_backend_key(&mut reader, &mut writer).await;
-        let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause_guard, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         wire::write_frames(&mut writer, vec![wire::simple_query_frame(sql)]).await;
         tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
             .await

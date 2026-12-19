@@ -1,8 +1,9 @@
 //! Immutable statement text belongs to one execution, never shared session state.
 use super::CassieSession;
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::Expr;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -19,7 +20,7 @@ impl CassieSession {
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
         controls.check_interruption()?;
-        crate::sql::parser::preflight_sql(sql)?;
+        crate::sql::parser::preflight_sql(sql).map_err(|error| crate::app::sql_error(&error))?;
         let memory = controls.reserve_query_memory(
             sql.len()
                 .checked_add(self.user.len())

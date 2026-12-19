@@ -14,7 +14,7 @@ use super::{
     FunctionMeta, LogicalPlan, QueryError, Value, VectorDistanceTopKSpec, VectorOrder,
 };
 use crate::embeddings::DistanceMetric;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// The row count the plan keeps after its offset, as a number of ranked candidates.
 pub(crate) struct ExactCandidateBounds {

@@ -1,8 +1,9 @@
 //! Authored, unrun regression for query admission versus owner capture.
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;

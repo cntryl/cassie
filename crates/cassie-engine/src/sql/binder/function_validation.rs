@@ -1,5 +1,6 @@
 //! Builtin and SQL routine validation before planning evaluates constants.
-use super::{CassieError, Catalog, FunctionCall};
+use super::{Catalog, FunctionCall};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate_function_calls(
     functions: Vec<FunctionCall>,

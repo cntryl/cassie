@@ -1,4 +1,5 @@
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::{
     json_search_term_stats_value, value_to_vector, vector_prefilter_supported, BatchRow, Cassie,
@@ -6,8 +7,10 @@ use super::{
     QueryError, TokenizedHybridDocument, Value,
 };
 use crate::executor::{batch, filter, scan};
-use crate::runtime::{HybridRetrievalDiagnostics, QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::HybridRetrievalDiagnostics;
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::RowDecode;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
@@ -372,7 +375,7 @@ fn controlled_vector_candidate_ids(
     spec: &HybridTopKSpec,
     limit: usize,
     controls: &QueryExecutionControls,
-) -> Result<Option<ControlledVectorCandidateIds>, crate::app::CassieError> {
+) -> Result<Option<ControlledVectorCandidateIds>, cassie_runtime::CassieError> {
     let Some(index) = cassie
         .midge
         .get_vector_index_definition(&spec.collection, &spec.vector_field)?
@@ -385,7 +388,7 @@ fn controlled_vector_candidate_ids(
     match index.metadata.index_type {
         crate::embeddings::VectorIndexType::Hnsw => {
             if index.metadata.hnsw.is_none() {
-                return Err(crate::app::CassieError::Execution(
+                return Err(cassie_runtime::CassieError::Execution(
                     "hnsw fallback:missing-options".to_string(),
                 ));
             }
@@ -402,7 +405,7 @@ fn controlled_vector_candidate_ids(
             };
             let (generation, candidates, _, ann_reads, candidate_memory) = batch.into_parts();
             if generation != cassie.midge.collection_generation(&spec.collection)? {
-                return Err(crate::app::CassieError::Execution(
+                return Err(cassie_runtime::CassieError::Execution(
                     "hnsw fallback:concurrent-source-change".to_string(),
                 ));
             }
@@ -429,7 +432,7 @@ fn controlled_ivfflat_candidate_ids(
     spec: &HybridTopKSpec,
     limit: usize,
     controls: &QueryExecutionControls,
-) -> Result<Option<ControlledVectorCandidateIds>, crate::app::CassieError> {
+) -> Result<Option<ControlledVectorCandidateIds>, cassie_runtime::CassieError> {
     let Some(training) = cassie.midge.get_ivfflat_training_manifest_controlled(
         &spec.collection,
         &spec.vector_field,
@@ -466,7 +469,7 @@ fn controlled_ivfflat_candidate_ids(
     if generation != batch_generation
         || generation != cassie.midge.collection_generation(&spec.collection)?
     {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "ivfflat fallback:concurrent-source-change".to_string(),
         ));
     }
@@ -518,7 +521,7 @@ fn rank_ivfflat_candidate_ids(
     query: &[f32],
     limit: usize,
     controls: &QueryExecutionControls,
-) -> Result<(BTreeSet<String>, QueryMemoryReservation), crate::app::CassieError> {
+) -> Result<(BTreeSet<String>, QueryMemoryReservation), cassie_runtime::CassieError> {
     let mut top = BinaryHeap::new();
     let mut memory = controls.reserve_query_memory(0)?;
     for record in records {
@@ -535,7 +538,7 @@ fn rank_ivfflat_candidate_ids(
             memory.try_grow(candidate.retained_bytes())?;
             if let Err(error) = top.try_reserve_exact(1) {
                 memory.shrink_to(previous);
-                return Err(crate::app::CassieError::ResourceLimit(format!(
+                return Err(cassie_runtime::CassieError::ResourceLimit(format!(
                     "unable to retain hybrid IVFFlat candidate: {error}"
                 )));
             }
@@ -588,15 +591,15 @@ fn ivfflat_candidate_distance(
 fn collect_candidate_ids_controlled(
     ids: impl Iterator<Item = String>,
     controls: &QueryExecutionControls,
-) -> Result<(BTreeSet<String>, QueryMemoryReservation), crate::app::CassieError> {
+) -> Result<(BTreeSet<String>, QueryMemoryReservation), cassie_runtime::CassieError> {
     let mut candidates = BTreeSet::new();
     let mut memory = controls.reserve_query_memory(0)?;
     for id in ids {
         if controls.is_canceled() {
-            return Err(crate::app::CassieError::QueryCanceled);
+            return Err(cassie_runtime::CassieError::QueryCanceled);
         }
         if controls.is_timed_out() {
-            return Err(crate::app::CassieError::DeadlineExceeded);
+            return Err(cassie_runtime::CassieError::DeadlineExceeded);
         }
         if candidates.contains(&id) {
             continue;
@@ -611,13 +614,13 @@ fn collect_candidate_ids_controlled(
     Ok((candidates, memory))
 }
 
-fn is_query_control_error(error: &crate::app::CassieError) -> bool {
+fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
     matches!(
         error,
-        crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded
-            | crate::app::CassieError::ResourceLimit(_)
+        cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded
+            | cassie_runtime::CassieError::ResourceLimit(_)
     )
 }
 

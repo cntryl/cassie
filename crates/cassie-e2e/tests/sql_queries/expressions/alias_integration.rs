@@ -95,7 +95,7 @@ fn should_preserve_typed_join_collection_identity_with_evaluated_alias_bounds() 
 #[test]
 fn should_preserve_indexed_reads_when_qualified_order_conflicts_with_an_output_label() {
     // Arrange
-    use cassie::planner::physical::ReadAccessPath;
+    use cassie_planner::physical::ReadAccessPath;
     let fixture = sql_fixture(
         "alias-order-index-identity",
         &[
@@ -146,7 +146,7 @@ fn should_preserve_indexed_reads_when_qualified_order_conflicts_with_an_output_l
 #[test]
 fn should_preserve_quoted_physical_fields_in_alias_indexed_projection() {
     // Arrange
-    use cassie::planner::physical::ReadAccessPath;
+    use cassie_planner::physical::ReadAccessPath;
     let fixture = sql_fixture(
         "alias-quoted-index-identity",
         &[

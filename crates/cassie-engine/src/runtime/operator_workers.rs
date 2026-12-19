@@ -1,22 +1,14 @@
-use super::{Arc, Ordering, RuntimeState};
+use super::{Arc, RuntimeState};
+use cassie_runtime::engine_support::WorkerLease;
 
-pub(crate) struct OperatorWorkerGuard {
-    runtime: Arc<RuntimeState>,
-    workers: u64,
-}
+/// Operator-worker capacity held by one parallel operator. The lease policy
+/// (limit and minimum grant) lives in the engine; the accounting is shared.
+pub(crate) struct OperatorWorkerGuard(WorkerLease);
 
 impl OperatorWorkerGuard {
     #[must_use]
     pub(crate) fn workers(&self) -> usize {
-        usize::try_from(self.workers).unwrap_or(usize::MAX)
-    }
-}
-
-impl Drop for OperatorWorkerGuard {
-    fn drop(&mut self) {
-        self.runtime
-            .active_operator_workers
-            .fetch_sub(self.workers, Ordering::AcqRel);
+        self.0.workers()
     }
 }
 
@@ -31,29 +23,8 @@ impl RuntimeState {
             .max(self.limits.parallel_scoring_workers)
             .max(self.limits.parallel_aggregation_workers)
             .max(1) as u64;
-        let requested = u64::try_from(requested).unwrap_or(u64::MAX).min(limit);
-        let mut active = self.active_operator_workers.load(Ordering::Acquire);
-        loop {
-            let available = limit.saturating_sub(active);
-            let workers = requested.min(available);
-            if workers < 2 {
-                return None;
-            }
-            match self.active_operator_workers.compare_exchange_weak(
-                active,
-                active + workers,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    return Some(OperatorWorkerGuard {
-                        runtime: Arc::clone(self),
-                        workers,
-                    });
-                }
-                Err(actual) => active = actual,
-            }
-        }
+        WorkerLease::try_acquire(&self.active_operator_workers, limit, requested, 2)
+            .map(OperatorWorkerGuard)
     }
 }
 

@@ -1,10 +1,9 @@
 //! Lower the JOIN USING name scope without discarding either physical input.
 
 use super::super::{inference, BindingContext, DataType, Expr, HashMap, QuerySource, Schema};
-use super::{
-    namespaces, CassieError, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement,
-};
+use super::{namespaces, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement};
 use crate::sql::ast::{BinaryOp, CastIdentity, JoinKind};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 #[derive(Clone)]
@@ -198,7 +197,7 @@ fn common_type(left: &DataType, right: &DataType, name: &str) -> Result<DataType
     if let Some((left, _)) = unbounded_string_type(left).zip(unbounded_string_type(right)) {
         return Ok(left);
     }
-    inference::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
+    cassie_binder::conditional::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
         DiagnosticError::new(
             "42804",
             format!(

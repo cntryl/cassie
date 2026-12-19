@@ -5,8 +5,9 @@
 //! when its `TRUNCATE` runs. COMMIT returns `40001` and publishes nothing when
 //! another writer committed to a truncated table after that point.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const TENANT: &str = "tenant_1921";
 

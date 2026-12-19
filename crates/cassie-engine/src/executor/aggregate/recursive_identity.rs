@@ -71,8 +71,7 @@ fn source_oid(
             generated_oid(cte, field)
         }
         QuerySource::Aliased { source, alias, .. }
-            if qualifier
-                .is_none_or(|owner| owner == crate::sql::binder::alias_row_qualifier(alias)) =>
+            if qualifier.is_none_or(|owner| owner == cassie_binder::aliases::qualifier(alias)) =>
         {
             source_oid(source, ctes, None, field)
         }
@@ -123,7 +122,7 @@ fn generated_oid(cte: &CommonTableExpression, field: &str) -> Option<i64> {
     let common = match (mark, default) {
         (DataType::Null, DataType::Null) => DataType::Text,
         (DataType::Null, other) | (other, DataType::Null) => other,
-        (mark, default) => crate::sql::binder::common_case_type(mark, default)?,
+        (mark, default) => cassie_binder::conditional::common_case_type(mark, default)?,
     };
     Some(common.type_oid())
 }

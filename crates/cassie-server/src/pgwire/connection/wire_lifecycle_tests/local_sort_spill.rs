@@ -146,7 +146,7 @@ struct Server {
     address: SocketAddr,
     password: String,
     shutdown: Arc<Shutdown>,
-    task: tokio::task::JoinHandle<Result<(), crate::app::CassieError>>,
+    task: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
     directory: Directory,
 }
 
@@ -181,7 +181,7 @@ impl Server {
         open: impl FnOnce(
             &std::path::Path,
             CassieRuntimeConfig,
-        ) -> Result<Cassie, crate::app::CassieError>,
+        ) -> Result<Cassie, cassie_runtime::CassieError>,
     ) -> Self {
         let directory = Directory(
             std::env::temp_dir().join(format!("cassie-local-sort-{}", uuid::Uuid::new_v4())),

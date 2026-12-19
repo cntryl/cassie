@@ -2,7 +2,8 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 
-use crate::app::{Cassie, CassieError, NetworkPrincipal};
+use crate::app::{Cassie, NetworkPrincipal};
+use cassie_runtime::CassieError;
 
 pub(crate) const SESSION_COOKIE: &str = "cassie_session";
 

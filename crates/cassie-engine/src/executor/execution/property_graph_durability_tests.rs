@@ -1,8 +1,9 @@
 //! Property graph definitions across transactions, restart and databases (#1255).
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::PropertyGraphMeta;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 const TABLES: [&str; 2] = [
     "CREATE TABLE people (id BIGINT PRIMARY KEY, name TEXT)",

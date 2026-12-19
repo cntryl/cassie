@@ -294,7 +294,7 @@ impl OrderedSource {
             };
             check_controls(controls)?;
             midge.record_query_scan_entry();
-            if crate::adapter::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            if crate::adapter::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
             self.last_key = Some(Accounted::try_new(controls.memory(), key.len(), || {

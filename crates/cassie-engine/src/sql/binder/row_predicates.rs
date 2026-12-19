@@ -1,8 +1,8 @@
 //! Qualify each row field independently before runtime short-circuiting.
 use super::super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, RowComparison};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(
     comparison: &mut RowComparison,

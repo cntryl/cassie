@@ -1,14 +1,13 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryExecutionControls;
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use super::candidate::{
-    candidate_sort_value, compare_sql_vector_candidates, vector_rows_from_ranked,
-    SqlVectorCandidate,
-};
+use super::candidate::{candidate_sort_value, vector_rows_from_ranked};
 use super::diagnostics::{
     record_hnsw_concurrent_source_change, source_generation_matches, wait_at_ann_rerank_boundary,
 };
@@ -101,7 +100,7 @@ pub(super) fn execute_hnsw_vector_top_k(
         cassie.runtime.record_hnsw_fallback("candidate-exhausted");
         return Ok(None);
     }
-    reranked.sort_by(compare_sql_vector_candidates);
+    reranked.sort_by(compare_ranked_candidates);
     let exact_reranks = reranked.len();
     let rows = vector_rows_from_ranked(reranked, spec);
     drop(rerank_memory);
@@ -152,8 +151,8 @@ fn rerank_hnsw_candidates(
     candidates: Vec<crate::vector::hnsw::HnswCandidate>,
 ) -> Result<
     Option<(
-        Vec<SqlVectorCandidate>,
-        crate::runtime::QueryMemoryReservation,
+        Vec<RankedCandidate>,
+        cassie_runtime::controls::QueryMemoryReservation,
     )>,
     QueryError,
 > {
@@ -182,7 +181,7 @@ fn rerank_hnsw_candidates(
             return Ok(None);
         }
         let score = spec.exact_distance(&vector);
-        reranked.try_push_with(candidate.id.len(), || SqlVectorCandidate {
+        reranked.try_push_with(candidate.id.len(), || RankedCandidate {
             sort_value: candidate_sort_value(&spec.direction, score),
             score,
             id: candidate.id,
@@ -194,7 +193,7 @@ fn rerank_hnsw_candidates(
 
 fn handle_hnsw_storage_error(
     cassie: &Cassie,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let message = error.to_string();
     if let Some(reason) = message

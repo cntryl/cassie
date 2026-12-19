@@ -5,8 +5,8 @@
 //! decodes, retained value bytes, and ownership validation reads.
 
 use super::{env, Env};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::ColumnFieldReadSnapshot;
 
 const ROWS: usize = 20;

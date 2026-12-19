@@ -1,7 +1,8 @@
 //! PostgreSQL 18 TABLESAMPLE contracts tracked by #800.
 
+use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
-use cassie::{app::CassieError, config::CassieRuntimeConfig};
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config, SqlFixture};
 
@@ -234,7 +235,7 @@ fn should_reject_negative_table_sample_rates() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Diagnostic(ref error)) if error.sql_state == "2202H"),
+        matches!(result, Err(cassie_runtime::CassieError::Diagnostic(ref error)) if error.sql_state == "2202H"),
         "negative sampling rate must use SQLSTATE 2202H: {result:?}"
     );
 }
@@ -249,7 +250,7 @@ fn should_reject_table_sample_rates_above_one_hundred_percent() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Diagnostic(ref error)) if error.sql_state == "2202H"),
+        matches!(result, Err(cassie_runtime::CassieError::Diagnostic(ref error)) if error.sql_state == "2202H"),
         "sampling rate above one hundred percent must use SQLSTATE 2202H: {result:?}"
     );
 }

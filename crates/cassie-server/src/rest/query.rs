@@ -1,6 +1,8 @@
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use crate::app::{Cassie, CassieSession};
 use crate::sql::ast::{ExtensionAction, QueryStatement, TransactionAction, TypeAction};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 
 mod catalog;
@@ -390,7 +392,7 @@ mod tests {
 
         // Act
         let outputs = shapes.map(|(row_count, column_count)| {
-            let controls = crate::runtime::QueryExecutionControls::from_limits(
+            let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
                 &crate::config::CassieRuntimeLimits::default(),
                 std::time::Instant::now(),
             );

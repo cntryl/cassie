@@ -1,7 +1,7 @@
 //! Formatted timestamp precision tracked by #815; native-oracle cases.
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 

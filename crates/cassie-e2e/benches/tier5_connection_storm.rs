@@ -218,7 +218,8 @@ impl Storm {
     async fn cancel_held_query(&self) {
         let client = &self.sessions[0].client;
         let cancel_token = client.cancel_token();
-        let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause, entered, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         let cancel = async {
             tokio::task::spawn_blocking(move || entered.recv_timeout(CANCEL_DEADLINE))
                 .await

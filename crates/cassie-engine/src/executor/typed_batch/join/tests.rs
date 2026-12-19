@@ -1,8 +1,8 @@
 use super::{HashJoin, HashJoinBuild};
 use crate::executor::typed_batch::TypedBatch;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_preserve_typed_join_row_semantics_in_capped_batches() {
@@ -319,8 +319,8 @@ fn should_admit_hash_chain_before_demanding_any_build_lane() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(!called.get());
     drop(occupied);
@@ -330,7 +330,7 @@ fn should_admit_hash_chain_before_demanding_any_build_lane() {
 fn should_release_native_hash_state_when_build_is_canceled() {
     // Arrange
     let limits = crate::config::CassieRuntimeLimits::default();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
@@ -358,8 +358,8 @@ fn should_release_native_hash_state_when_build_is_canceled() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
 }
@@ -368,7 +368,7 @@ fn should_release_native_hash_state_when_build_is_canceled() {
 fn should_release_match_maps_when_hot_key_expansion_is_canceled() {
     // Arrange
     let limits = crate::config::CassieRuntimeLimits::default();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
@@ -399,8 +399,8 @@ fn should_release_match_maps_when_hot_key_expansion_is_canceled() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(ticks.get(), 3);
     assert_eq!(controls.current_query_memory_bytes(), before);

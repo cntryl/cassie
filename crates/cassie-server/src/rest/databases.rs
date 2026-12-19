@@ -1,5 +1,6 @@
-use crate::app::{Cassie, CassieError, NetworkRole};
+use crate::app::{Cassie, NetworkRole};
 use crate::catalog::DatabaseMeta;
+use cassie_runtime::CassieError;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

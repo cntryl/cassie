@@ -1,8 +1,9 @@
 //! Embedded `PostgreSQL` 18 transaction-error identities and failed-block recovery.
 
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::{CassieError, TransactionErrorKind};
 use cassie::types::Value;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 

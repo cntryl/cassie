@@ -5,9 +5,10 @@
 //! a value the column can hold. A default the column could never accept is
 //! rejected here, before any metadata is written.
 
-use super::{AlterTableOperation, CassieError, CollectionSchema};
+use super::{AlterTableOperation, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_constraint_defaults(
     field: &str,

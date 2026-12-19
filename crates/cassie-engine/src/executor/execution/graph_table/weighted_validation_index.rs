@@ -1,14 +1,18 @@
 //! A snapshot-visible scalar index containing exactly the invalid integer weights.
 
+use crate::app::StatementReadControls;
+use crate::catalog::CatalogQueryIndexes;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::row_blob::RowSchema;
 
 use super::store::Reads;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
 use crate::catalog::{IndexKind, IndexMeta};
-use crate::executor::{retained_memory, scan};
+use crate::executor::scan;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_runtime::memory::retained as retained_memory;
 use cassie_storage::adapter::ScalarIndexScanRequest;
 
 pub(super) struct InvalidWeights {
@@ -172,7 +176,8 @@ mod tests {
 
     use super::{InvalidWeights, QueryError, SourceExecutionEnv};
     use crate::executor::execution::graph_memory_test_observer as observer;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_reject_interruption_before_choosing_weight_validation() {

@@ -5,14 +5,14 @@ use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntime
 use cassie::embeddings::{openai::OpenAiConfig, DistanceMetric, DEFAULT_EMBEDDING_MODEL};
 use cassie::executor;
 use cassie::planner::logical::LogicalPlan;
-use cassie::planner::physical::{
-    AdaptivePlanDiagnostics, OperatorFeedbackPlanDiagnostics, PhysicalAggregatePlan,
-    PhysicalJoinPlan, PhysicalPlan, PhysicalTopKPlan, PlanEstimates,
-};
 use cassie::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use cassie::sql::binder;
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_planner::physical::{
+    AdaptivePlanDiagnostics, OperatorFeedbackPlanDiagnostics, PhysicalAggregatePlan,
+    PhysicalJoinPlan, PhysicalPlan, PhysicalTopKPlan, PlanEstimates,
+};
 use cassie_storage::adapter::set_index_publication_failure_point;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -252,12 +252,12 @@ fn should_fail_unknown_function_during_execution() {
 
         let physical = PhysicalPlan {
             collection: logical.collection.clone(),
-            operators: vec![cassie::planner::physical::Operator::Project],
+            operators: vec![cassie_planner::physical::Operator::Project],
             estimates: PlanEstimates::default(),
             operator_feedback: OperatorFeedbackPlanDiagnostics::default(),
             adaptive_plan: AdaptivePlanDiagnostics::default(),
-            read: cassie::planner::physical::PhysicalReadPlan {
-                access_path: cassie::planner::physical::ReadAccessPath::CollectionScan,
+            read: cassie_planner::physical::PhysicalReadPlan {
+                access_path: cassie_planner::physical::ReadAccessPath::CollectionScan,
                 access_path_reason: "command-path".to_string(),
                 fallback_reason: Some("command".to_string()),
                 ..Default::default()
@@ -265,11 +265,11 @@ fn should_fail_unknown_function_during_execution() {
             top_k: PhysicalTopKPlan::default(),
             join: PhysicalJoinPlan::default(),
             aggregate: PhysicalAggregatePlan::default(),
-            projection: cassie::planner::physical::PhysicalProjectionPlan {
-                shape: cassie::planner::physical::ProjectionShape::Other,
+            projection: cassie_planner::physical::PhysicalProjectionPlan {
+                shape: cassie_planner::physical::ProjectionShape::Other,
             },
-            output_memo: cassie::planner::physical::PlanOutputMemo::default(),
-            wire_output_memo: cassie::planner::physical::PlanOutputMemo::default(),
+            output_memo: cassie_planner::physical::PlanOutputMemo::default(),
+            wire_output_memo: cassie_planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical,
         };

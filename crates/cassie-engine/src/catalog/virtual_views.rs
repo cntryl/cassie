@@ -6,7 +6,7 @@ use crate::catalog::{
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
 
-pub type VirtualRow = Vec<(String, Value)>;
+pub use cassie_catalog::virtual_views::VirtualRow;
 
 const INFORMATION_SCHEMA_TABLES: &[(&str, DataType)] = &[
     ("table_schema", DataType::Text),
@@ -60,43 +60,32 @@ pub(crate) fn format_stored_expression(expression: &str) -> String {
     virtual_views_pg::format_stored_expression(expression)
 }
 
-#[path = "virtual_views_consistency.rs"]
-mod virtual_views_consistency;
 #[path = "virtual_views_constraints.rs"]
 mod virtual_views_constraints;
-#[path = "virtual_views_dependencies.rs"]
-mod virtual_views_dependencies;
-#[path = "virtual_views_empty.rs"]
-mod virtual_views_empty;
-#[path = "virtual_views_extensions.rs"]
-mod virtual_views_extensions;
+use cassie_catalog::virtual_views::dependencies as virtual_views_dependencies;
+use cassie_catalog::virtual_views::empty as virtual_views_empty;
+use cassie_catalog::virtual_views::extensions as virtual_views_extensions;
 #[path = "virtual_views_pg.rs"]
 mod virtual_views_pg;
-#[path = "virtual_views_procedures.rs"]
-mod virtual_views_procedures;
-#[path = "virtual_views_projections.rs"]
-mod virtual_views_projections;
+use cassie_catalog::virtual_views::procedures as virtual_views_procedures;
+use cassie_catalog::virtual_views::projections as virtual_views_projections;
 #[path = "virtual_views_property_graphs.rs"]
 mod virtual_views_property_graphs;
+use cassie_catalog::virtual_views::relations as virtual_views_relations;
 #[doc(hidden)]
 pub(in crate::catalog) use virtual_views_property_graphs::may_read as rest_catalog_graph_table_readable;
 pub use virtual_views_property_graphs::visible_property_graphs;
-#[path = "virtual_views_relations.rs"]
-mod virtual_views_relations;
-#[path = "virtual_views_repair.rs"]
-mod virtual_views_repair;
 #[path = "virtual_views_schema.rs"]
 mod virtual_views_schema;
-#[path = "virtual_views_sequences.rs"]
-mod virtual_views_sequences;
+use cassie_catalog::virtual_views::sequences as virtual_views_sequences;
 #[path = "virtual_views_session_objects.rs"]
 mod virtual_views_session_objects;
-#[path = "virtual_views_shared_dependencies.rs"]
-mod virtual_views_shared_dependencies;
-#[path = "virtual_views_storage.rs"]
-mod virtual_views_storage;
-#[path = "virtual_views_timezones.rs"]
-mod virtual_views_timezones;
+use cassie_catalog::virtual_views::row::{
+    bool, bool_value, int, int_value, optional_i64, optional_string, string, text,
+};
+use cassie_catalog::virtual_views::shared_dependencies as virtual_views_shared_dependencies;
+use cassie_catalog::virtual_views::storage as virtual_views_storage;
+use cassie_catalog::virtual_views::timezones as virtual_views_timezones;
 
 #[cfg(test)]
 #[path = "virtual_views_schema_tests.rs"]
@@ -118,7 +107,7 @@ pub fn rows(
     midge: &Midge,
     name: &str,
     session: Option<&CassieSession>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     rows_for_database(
         catalog,
         midge,
@@ -134,7 +123,7 @@ pub(crate) fn rows_with_default_database(
     name: &str,
     session: Option<&CassieSession>,
     default_database: &str,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let current_database = Some(
         session
             .and_then(CassieSession::current_database)
@@ -149,7 +138,7 @@ fn rows_for_database(
     name: &str,
     session: Option<&CassieSession>,
     current_database: Option<&str>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let name = normalize_name(name);
     if name == "pg_catalog.pg_settings" {
         return Some(Ok(pg_settings_rows(session)));
@@ -309,7 +298,7 @@ fn pg_catalog_rows_for(
     midge: &Midge,
     name: &str,
     current_database: Option<&str>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     if name == "pg_catalog.pg_attribute" {
         return Some(
             virtual_views_pg::pg_attribute(catalog, midge, current_database)
@@ -643,37 +632,19 @@ fn database_row(database: DatabaseMeta) -> VirtualRow {
     ]
 }
 
-fn text(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Text)
-}
-
-fn int(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Int)
-}
-
-fn bool(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Boolean)
-}
-
 fn information_schema_tables(
     catalog: &Catalog,
     current_database: Option<&str>,
     session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
+    let readable = session_readable(catalog, current_database, session);
     let mut rows = catalog
         .list_collections_canonical()
         .into_iter()
         .filter(|collection| {
             current_database
                 .is_none_or(|database| relation_belongs_to_database(&collection.name, database))
-                && session.is_none_or(|session| {
-                    crate::app::relation_readable(
-                        catalog,
-                        current_database.unwrap_or("postgres"),
-                        session,
-                        &collection.name,
-                    )
-                })
+                && readable(&collection.name)
         })
         .map(|collection| {
             vec![
@@ -691,14 +662,7 @@ fn information_schema_tables(
             .filter(|view| {
                 current_database
                     .is_none_or(|database| relation_belongs_to_database(&view.name, database))
-                    && session.is_none_or(|session| {
-                        crate::app::relation_readable(
-                            catalog,
-                            current_database.unwrap_or("postgres"),
-                            session,
-                            &view.name,
-                        )
-                    })
+                    && readable(&view.name)
             })
             .map(|view| {
                 vec![
@@ -710,6 +674,70 @@ fn information_schema_tables(
     );
 
     rows.sort_by_key(row_sort_key);
+    rows
+}
+
+fn information_schema_views(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    session: Option<&CassieSession>,
+) -> Vec<VirtualRow> {
+    let readable = session_readable(catalog, current_database, session);
+    let mut rows = catalog
+        .list_views()
+        .into_iter()
+        .filter(|view| {
+            current_database
+                .is_none_or(|database| relation_belongs_to_database(&view.name, database))
+                && readable(&view.name)
+        })
+        .map(|view| {
+            vec![
+                string("table_schema", relation_schema_name(&view.name)),
+                string("table_name", local_name(&view.name)),
+                string("view_definition", view.query),
+            ]
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(row_sort_key);
+    rows
+}
+
+fn information_schema_schemata(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+) -> Vec<VirtualRow> {
+    let database = current_database.unwrap_or("postgres");
+    let mut rows = vec![
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "information_schema"),
+        ],
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "pg_catalog"),
+        ],
+        vec![
+            string("catalog_name", database),
+            string("schema_name", "public"),
+        ],
+    ];
+    rows.extend(
+        catalog
+            .list_namespaces()
+            .into_iter()
+            .filter(|namespace| {
+                current_database.is_none_or(|db| schema_belongs_to_database(&namespace.name, db))
+            })
+            .map(|namespace| {
+                vec![
+                    string("catalog_name", database),
+                    string("schema_name", local_name(&namespace.name)),
+                ]
+            }),
+    );
+    rows.sort_by_key(row_sort_key);
+    rows.dedup_by_key(|row| row_sort_key(row));
     rows
 }
 
@@ -921,76 +949,6 @@ fn datetime_precision(data_type: &DataType) -> Option<i64> {
     }
 }
 
-fn information_schema_views(
-    catalog: &Catalog,
-    current_database: Option<&str>,
-    session: Option<&CassieSession>,
-) -> Vec<VirtualRow> {
-    let mut rows = catalog
-        .list_views()
-        .into_iter()
-        .filter(|view| {
-            current_database
-                .is_none_or(|database| relation_belongs_to_database(&view.name, database))
-                && session.is_none_or(|session| {
-                    crate::app::relation_readable(
-                        catalog,
-                        current_database.unwrap_or("postgres"),
-                        session,
-                        &view.name,
-                    )
-                })
-        })
-        .map(|view| {
-            vec![
-                string("table_schema", relation_schema_name(&view.name)),
-                string("table_name", local_name(&view.name)),
-                string("view_definition", view.query),
-            ]
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by_key(row_sort_key);
-    rows
-}
-
-fn information_schema_schemata(
-    catalog: &Catalog,
-    current_database: Option<&str>,
-) -> Vec<VirtualRow> {
-    let database = current_database.unwrap_or("postgres");
-    let mut rows = vec![
-        vec![
-            string("catalog_name", database),
-            string("schema_name", "information_schema"),
-        ],
-        vec![
-            string("catalog_name", database),
-            string("schema_name", "pg_catalog"),
-        ],
-        vec![
-            string("catalog_name", database),
-            string("schema_name", "public"),
-        ],
-    ];
-    rows.extend(
-        catalog
-            .list_namespaces()
-            .into_iter()
-            .filter(|namespace| {
-                current_database.is_none_or(|db| schema_belongs_to_database(&namespace.name, db))
-            })
-            .map(|namespace| {
-                vec![
-                    string("catalog_name", database),
-                    string("schema_name", local_name(&namespace.name)),
-                ]
-            }),
-    );
-    rows.sort_by_key(row_sort_key);
-    rows.dedup_by_key(|row| row_sort_key(row));
-    rows
-}
-
 fn data_type_name(data_type: &DataType) -> String {
     match data_type {
         DataType::Null => "null".to_string(),
@@ -1032,28 +990,6 @@ fn data_type_name(data_type: &DataType) -> String {
     }
 }
 
-fn string(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_string(), Value::String(value.into()))
-}
-
-fn int_value<T>(name: &str, value: T) -> (String, Value)
-where
-    T: TryInto<i64>,
-{
-    (
-        name.to_string(),
-        Value::Int64(value.try_into().unwrap_or(i64::MAX)),
-    )
-}
-
-fn bool_value(name: &str, value: bool) -> (String, Value) {
-    (name.to_string(), Value::Bool(value))
-}
-
-fn optional_string(name: &str, value: Option<String>) -> (String, Value) {
-    (name.to_string(), value.map_or(Value::Null, Value::String))
-}
-
 fn optional_timestamp_value(name: &str, value: Option<i64>) -> (String, Value) {
     (
         name.to_string(),
@@ -1068,10 +1004,6 @@ fn optional_timestamp_value(name: &str, value: Option<i64>) -> (String, Value) {
                 })
         }),
     )
-}
-
-fn optional_i64(name: &str, value: Option<i64>) -> (String, Value) {
-    (name.to_string(), value.map_or(Value::Null, Value::Int64))
 }
 
 fn row_sort_key(row: &VirtualRow) -> String {
@@ -1089,4 +1021,23 @@ fn row_sort_key(row: &VirtualRow) -> String {
         })
         .collect::<Vec<_>>()
         .join("|")
+}
+
+/// Whether `session` may read a relation, for the `information_schema` filters.
+/// With no session every relation is visible.
+fn session_readable<'a>(
+    catalog: &'a Catalog,
+    current_database: Option<&'a str>,
+    session: Option<&'a CassieSession>,
+) -> impl Fn(&str) -> bool + 'a {
+    move |name| {
+        session.is_none_or(|session| {
+            crate::app::relation_readable(
+                catalog,
+                current_database.unwrap_or("postgres"),
+                session,
+                name,
+            )
+        })
+    }
 }

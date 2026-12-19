@@ -7,16 +7,18 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::catalog::FunctionMeta;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{IdentifierPath, InsertSource, InsertStatement};
 use crate::types::Value;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::memory::retained::{add, mul};
 
 use super::{
     rename_column_reference, rename_expression_column, rename_payload_field, replace_owned_name,
-    CassieError,
 };
+use cassie_runtime::CassieError;
 
 type Functions = std::collections::HashMap<String, FunctionMeta>;
 

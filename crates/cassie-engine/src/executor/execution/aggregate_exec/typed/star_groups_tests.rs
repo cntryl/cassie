@@ -425,7 +425,7 @@ fn should_group_many_keys_across_batches_like_one_pass() {
 #[test]
 fn should_stop_remembering_groups_past_the_batch_limit() {
     // Arrange
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

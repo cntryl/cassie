@@ -47,7 +47,7 @@ fn should_release_cte_source_construction_allowance_after_building_integer_rows(
             * size_of::<super::super::Batch>()
         + retention::fields_bytes(&relation.fields).expect("field backing")
         + retention::serialization_scratch(&relation.rows).expect("serializer scratch")
-        + size_of::<crate::runtime::QueryMemoryReservation>()
+        + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
         + 2 * size_of::<usize>();
     assert!(
         retained <= slots + actual_body + handoff_allowance,

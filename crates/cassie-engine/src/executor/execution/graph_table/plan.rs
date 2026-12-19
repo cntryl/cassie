@@ -86,8 +86,8 @@ pub(super) fn mappings_read(plans: &[Plan<'_>]) -> (Vec<usize>, Vec<usize>) {
     )
 }
 
-fn internal(message: &str) -> crate::app::CassieError {
-    crate::app::CassieError::Execution(message.to_owned())
+fn internal(message: &str) -> cassie_runtime::CassieError {
+    cassie_runtime::CassieError::Execution(message.to_owned())
 }
 
 /// The mappings carrying any requested label (all when none is requested), each once, with
@@ -186,7 +186,7 @@ impl<'a> Plan<'a> {
     pub(super) fn build_all(
         table: &'a GraphTable,
         graph: &PropertyGraphMeta,
-    ) -> Result<Vec<Self>, crate::app::CassieError> {
+    ) -> Result<Vec<Self>, cassie_runtime::CassieError> {
         table
             .patterns()
             .map(|pattern| Self::build_pattern(table, graph.clone(), pattern))
@@ -197,7 +197,7 @@ impl<'a> Plan<'a> {
         table: &'a GraphTable,
         graph: PropertyGraphMeta,
         pattern: &'a GraphPathPattern,
-    ) -> Result<Self, crate::app::CassieError> {
+    ) -> Result<Self, cassie_runtime::CassieError> {
         let binding = table
             .binding
             .as_ref()

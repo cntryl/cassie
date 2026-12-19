@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeLimits;
 use crate::planner::physical::PhysicalPlan;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::QueryExplainPlan;
 

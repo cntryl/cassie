@@ -62,7 +62,7 @@ fn should_reject_invalid_array_aggregate_input_shapes() {
         assert!(
             matches!(
                 error,
-                cassie::app::CassieError::Diagnostic(ref diagnostic)
+                cassie_runtime::CassieError::Diagnostic(ref diagnostic)
                     if diagnostic.sql_state == *expected_state
                         && diagnostic.message == *expected_message
             ),

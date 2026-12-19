@@ -2,12 +2,15 @@
 use super::{
     controlled_storage_error, conversion, field_data_type, is_identity_reference,
     is_row_identity_column, projected_field_value, try_json_to_typed_value, Cassie, CassieSession,
-    DataType, QueryError, QueryExecutionControls, QueryMemoryReservation, RowDecode,
-    SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
+    DataType, QueryError, RowDecode, SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
 use crate::types::lanes::RawLanes;
+use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 mod authoritative;
@@ -336,18 +339,9 @@ impl<'a> TypedScanStream<'a> {
 
     /// Whether every scanned column has a lane carrier.
     fn lanes_admitted(&self) -> bool {
-        self.schema.iter().all(|(name, data_type)| {
-            !is_row_identity_column(name)
-                && matches!(
-                    data_type,
-                    DataType::SmallInt
-                        | DataType::Int
-                        | DataType::BigInt
-                        | DataType::Boolean
-                        | DataType::Text
-                        | DataType::Date
-                )
-        })
+        self.schema
+            .iter()
+            .all(|(name, data_type)| row_lane_conversion(name, data_type).is_some())
     }
 
     /// The rows named by `ids`, in that order, as one batch. `None` declines
@@ -381,7 +375,7 @@ impl<'a> TypedScanStream<'a> {
         let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
         let mut columns = Vec::with_capacity(self.schema.len());
         let mut profile = ProfileLanes::default();
-        for ((_, data_type), &index) in self.schema.iter().zip(&slots) {
+        for ((name, data_type), &index) in self.schema.iter().zip(&slots) {
             let shared = slots.iter().filter(|&&slot| slot == index).count() > 1;
             let raw = if shared {
                 lanes[index].clone()
@@ -394,11 +388,19 @@ impl<'a> TypedScanStream<'a> {
                 RawLanes::I64 { .. } => profile.numeric = profile.numeric.saturating_add(rows),
                 _ => {}
             }
-            columns.push(if *data_type == DataType::Date {
-                profile.values = profile.values.saturating_add(rows);
-                lanes::date_column(self.controls, data_type, &raw)?
-            } else {
-                crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+            columns.push(match row_lane_conversion(name, data_type) {
+                Some(RowLaneConversion::Date) => {
+                    profile.values = profile.values.saturating_add(rows);
+                    lanes::date_column(self.controls, data_type, &raw)?
+                }
+                Some(RowLaneConversion::Native) => {
+                    crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+                }
+                None => {
+                    return Err(QueryError::General(
+                        "lane field has no typed row conversion".to_owned(),
+                    ));
+                }
             });
         }
         drop(lanes);
@@ -459,7 +461,7 @@ impl<'a> TypedScanStream<'a> {
                             // Admit the decoded carrier while the original source guard remains live.
                             let heap = match value {
                                 serde_json::Value::String(text) => text.len(),
-                                _ => crate::runtime::accounted::json::retained_bytes(value)?,
+                                _ => cassie_runtime::accounted::json::retained_bytes(value)?,
                             };
                             memory.try_grow(heap)?;
                             try_json_to_typed_value(value, data_type)
@@ -562,7 +564,7 @@ mod tests {
     #[test]
     fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {
         // Arrange
-        let _guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let cassie =
             Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
                 .expect("memory fixture");
@@ -634,7 +636,8 @@ mod tests {
     #[test]
     fn should_retain_validated_encoded_backing_after_advancing_the_scan() {
         // Arrange
-        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _scan_control_guard =
+            cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let path =
             std::env::temp_dir().join(format!("cassie-typed-encoded-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("Cassie");
@@ -715,7 +718,8 @@ mod tests {
     #[test]
     fn should_read_controlled_midge_documents_directly_into_typed_columns() {
         // Arrange
-        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _scan_control_guard =
+            cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let path = std::env::temp_dir().join(format!("cassie-typed-scan-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("cassie");
         let schema = Schema {

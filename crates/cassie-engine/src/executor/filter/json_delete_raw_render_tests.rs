@@ -4,7 +4,8 @@ use super::{
 };
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::{json_delete, ScalarValue};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(cancel: QueryCancellationHandle) -> QueryExecutionControls {

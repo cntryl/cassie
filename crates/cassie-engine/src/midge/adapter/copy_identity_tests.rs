@@ -6,7 +6,7 @@ use crate::app::{Cassie, CassieSession};
 use crate::app::{StatementDataRead, StatementReadScope};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::midge::row_blob::encode_row;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{Midge, StorageFamily};
 
 struct ReplacementFixture {

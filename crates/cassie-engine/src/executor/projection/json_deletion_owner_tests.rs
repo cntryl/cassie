@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn typed_json_row(value: serde_json::Value) -> BatchRow {
@@ -417,7 +417,7 @@ fn should_preserve_numeric_sibling_result_when_projecting_json_deletion() {
 #[test]
 fn should_release_a_produced_deletion_row_when_canceled_before_owner_attachment() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

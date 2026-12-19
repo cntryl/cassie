@@ -2,9 +2,11 @@
 //! `REFRESH ROLLUP`, `DROP ROLLUP` and `DROP RETENTION POLICY`.
 
 use super::{
-    parsed_statement, resolve_existing_name, BindingContext, CassieError, Catalog,
-    CatalogObjectKind, ParsedStatement, QueryStatement,
+    parsed_statement, resolve_existing_name, BindingContext, Catalog, ParsedStatement,
+    QueryStatement,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 pub(super) fn bind_refresh_rollup_statement(
     statement: crate::sql::ast::RefreshRollupStatement,

@@ -1,8 +1,8 @@
 //! BYTEA overload selection retains type identity across shared string carriers.
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config};
-use cassie::app::CassieError;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_resolve_bytea_unknown_inputs_given_direct_queries_when_concat_overloads_are_selected() {
@@ -126,7 +126,7 @@ fn should_reject_atomic_bytea_results_given_row_budget_when_concat_outputs_excee
 fn should_observe_cancellation_given_bytea_concat_when_execution_is_canceled_before_evaluation() {
     // Arrange
     let fixture = sql_fixture("bytea-concat-cancel", &[]);
-    let cancellation = cassie::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
     // Act
     let result = fixture.cassie.execute_sql_with_cancellation(

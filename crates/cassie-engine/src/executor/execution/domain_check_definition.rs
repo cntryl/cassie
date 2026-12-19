@@ -5,10 +5,10 @@
 //! leaving a domain no value can ever satisfy.
 
 use super::QueryError;
-use crate::app::CassieError;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::domain::DOMAIN_VALUE_COLUMN;
 use crate::types::{DataType, DomainCheck, Value};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 const UNKNOWN_FUNCTION_PREFIX: &str = "unsupported function '";

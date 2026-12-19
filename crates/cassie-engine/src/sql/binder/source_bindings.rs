@@ -1,7 +1,7 @@
 //! Bind generated-source and nested array input identities in the concrete OID pass.
 use super::coalesce_results::ResultTypes;
 use super::{
-    BindingContext, CassieError, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
+    BindingContext, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
 };
 use crate::sql::{
@@ -9,6 +9,7 @@ use crate::sql::{
     table_sources,
 };
 use crate::types::{DataType, Schema};
+use cassie_runtime::CassieError;
 
 pub(crate) fn coerce_statement(
     statement: &mut ParsedStatement,
@@ -445,9 +446,14 @@ fn typed_function_arguments(
                 continue;
             }
             if let Some(kind) = types.expression_type(argument) {
-                common = super::common_case_type(common, kind).ok_or_else(|| {
-                    cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
-                })?;
+                common = cassie_binder::conditional::common_case_type(common, kind).ok_or_else(
+                    || {
+                        cassie_runtime::DiagnosticError::new(
+                            "42804",
+                            "ARRAY types cannot be matched",
+                        )
+                    },
+                )?;
             }
         }
         if common == DataType::Null {

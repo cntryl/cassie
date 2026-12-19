@@ -10,7 +10,7 @@ use cassie::embeddings::{
     DistanceMetric, HnswIndexOptions, IvfFlatTrainingState, NormalizedVectorRecord,
 };
 use cassie::planner::logical::{self, LogicalPlan};
-use cassie::planner::physical::{self, PhysicalPlan};
+use cassie::planner::physical::PhysicalPlan;
 use cassie::search::inverted_index::InvertedIndex;
 use cassie::sql::ast::ParsedStatement;
 use cassie::sql::binder::{self, BoundStatement};
@@ -217,14 +217,14 @@ impl PhysicalPlanningFixture {
             .logical
             .iter()
             .cloned()
-            .map(physical::build)
+            .map(cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>)
             .collect::<Vec<_>>();
         std::hint::black_box(plans);
         fixture_count(self.logical.len())
     }
 
     fn sample_physical_plan(&self) -> PhysicalPlan {
-        physical::build(
+        cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(
             self.logical
                 .first()
                 .expect("planning fixture should contain a plan")

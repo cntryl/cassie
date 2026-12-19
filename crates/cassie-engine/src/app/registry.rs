@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError, VectorIndexRecord};
+use super::{Cassie, VectorIndexRecord};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub fn register_collection(&self, name: impl Into<String>, schema: crate::types::Schema) {

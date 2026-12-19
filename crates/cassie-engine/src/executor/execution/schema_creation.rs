@@ -1,10 +1,12 @@
 use super::{catalog, primary_key_indexes, Cassie, FieldSchema, QueryError, Schema};
-use crate::app::{CassieError, CatalogObjectKind};
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     DefaultSequenceOwnership, FieldConstraint, IndexKind, IndexMeta, NotNullOwnership,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CreateIndexStatement, CreateTableStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::QueryResult;
 use std::collections::HashSet;
 

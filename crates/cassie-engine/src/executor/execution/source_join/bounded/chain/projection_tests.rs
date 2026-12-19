@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use super::{require_field, scan, Chain, Demand, QueryError};
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::executor::execution::source::source_execution_env;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_borrow_only_canonical_qualified_identifiers() {
@@ -51,7 +52,7 @@ fn should_borrow_only_canonical_qualified_identifiers() {
 fn should_charge_parser_scratch_only_for_general_field_spellings() {
     // Arrange
     let (cassie, session) = fixture_with_access_method("heap");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &CassieRuntimeLimits {
             query_memory_budget_bytes: 8192,
             ..CassieRuntimeLimits::default()

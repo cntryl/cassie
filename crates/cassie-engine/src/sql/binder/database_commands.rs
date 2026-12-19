@@ -1,8 +1,10 @@
 //! Database DDL binding and normalized catalog identities.
 use super::{
-    normalize_database_name, parsed_statement, CassieError, Catalog, CatalogObjectKind,
-    CreateDatabaseStatement, DropDatabaseStatement, ParsedStatement, QueryStatement,
+    normalize_database_name, parsed_statement, Catalog, CreateDatabaseStatement,
+    DropDatabaseStatement, ParsedStatement, QueryStatement,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 pub(super) fn bind_create_database_statement(
     statement: CreateDatabaseStatement,

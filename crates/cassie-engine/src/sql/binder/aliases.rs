@@ -3,23 +3,10 @@
 //! Single-relation lowering preserves Collection access paths. Join wrappers
 //! retain the underlying source and supply distinct runtime row qualifiers.
 
-use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
-use crate::sql::ast::{RowComparison, RowComparisonOp};
+use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
-use std::fmt::Write;
-
-pub(crate) fn qualifier(alias: &str) -> String {
-    let name = ColumnIdentifierPath::parse(alias)
-        .map_or_else(|_| alias.to_string(), |path| path.declared_name());
-    let bytes = name
-        .as_bytes()
-        .iter()
-        .fold(String::new(), |mut bytes, byte| {
-            write!(bytes, "{byte:02x}").expect("formatting into a String cannot fail");
-            bytes
-        });
-    format!("__cassie_relation_alias_{bytes}")
-}
+use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
+use cassie_runtime::CassieError;
 
 /// Ordered visible-to-physical fields, including the existing implicit id.
 pub(super) fn columns(
@@ -57,25 +44,22 @@ pub(super) fn columns(
                 ));
             }
             let identity_alias = aliases.is_empty() && binding.has_implicit_identity();
-            return Ok(binding
-                .visible
-                .iter()
-                .zip(&binding.row_fields)
-                .enumerate()
-                .map(|(index, (name, row))| {
-                    (
-                        aliases.get(index).cloned().unwrap_or_else(|| {
-                            let visible = if identity_alias && name == "_id" {
-                                "id"
-                            } else {
-                                name
-                            };
-                            ColumnIdentifierPath::stored_field_key(visible)
-                        }),
-                        ColumnIdentifierPath::stored_field_key(&row.name),
-                    )
-                })
-                .collect());
+            return alias_semantics::ordered_fields(
+                binding
+                    .visible
+                    .iter()
+                    .zip(&binding.row_fields)
+                    .map(|(name, row)| {
+                        let visible = if identity_alias && name == "_id" {
+                            "id"
+                        } else {
+                            name.as_str()
+                        };
+                        (visible, row.name.as_str())
+                    }),
+                aliases,
+            )
+            .map_err(alias_resolution_error);
         }
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             return columns(source, aliases, catalog, scope);
@@ -95,36 +79,15 @@ pub(super) fn columns(
             ));
         }
     };
-    if aliases.len() > names.len() {
-        return Err(CassieError::Planner(
-            "relation alias list has more names than source columns".into(),
-        ));
-    }
-    Ok(names
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let visible = aliases
-                .get(index)
-                .cloned()
-                .unwrap_or_else(|| ColumnIdentifierPath::stored_field_key(&name));
-            let physical = if index == 0 && implicit_identity {
-                "_id".to_string()
-            } else {
-                ColumnIdentifierPath::stored_field_key(&name)
-            };
-            (visible, physical)
-        })
-        .collect())
-}
-
-struct Namespace {
-    name: String,
-    qualifier: String,
-    fields: Vec<(String, String)>,
-    reserved_identity: bool,
-    hidden: Vec<String>,
-    qualifier_only: bool,
+    let fields = names.iter().enumerate().map(|(index, name)| {
+        let physical = if index == 0 && implicit_identity {
+            "_id"
+        } else {
+            name.as_str()
+        };
+        (name.as_str(), physical)
+    });
+    alias_semantics::ordered_fields(fields, aliases).map_err(alias_resolution_error)
 }
 
 fn namespaces(
@@ -154,7 +117,7 @@ fn namespaces(
                     _ => Vec::new(),
                 },
                 name,
-                qualifier: qualifier(alias),
+                qualifier: alias_semantics::qualifier(alias),
                 fields: columns(source, column_aliases, catalog, scope)?,
                 reserved_identity: base_identity(source, catalog, scope),
             });
@@ -205,116 +168,23 @@ fn namespaces(
     Ok(())
 }
 
-fn ambiguous_field(namespace: &Namespace, field: &str) -> bool {
-    namespace
-        .fields
-        .iter()
-        .filter(|(visible, _)| visible == field)
-        .count()
-        > 1
-}
-
 fn reference(name: &str, namespaces: &[Namespace], single: bool) -> Result<String, CassieError> {
     if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
         return Ok(name.to_string());
     }
-    let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
-    let field = path.field_lookup_key();
-    if path.is_qualified() && path.namespace_qualifier().is_none() {
-        if single {
-            return Err(CassieError::Planner(format!(
-                "unknown relation qualifier in '{name}'"
-            )));
-        }
-        return Ok(name.to_string());
+    alias_semantics::resolve_reference(name, namespaces, single).map_err(alias_resolution_error)
+}
+
+fn alias_resolution_error(error: AliasResolutionError) -> CassieError {
+    match error {
+        AliasResolutionError::InvalidReference(message)
+        | AliasResolutionError::Planner(message) => CassieError::Planner(message),
+        AliasResolutionError::AmbiguousColumn(name) => CassieError::AmbiguousColumn(name),
+        AliasResolutionError::UndefinedColumn(name) => CassieError::UndefinedColumn(name),
+        AliasResolutionError::TooManyColumnAliases => CassieError::Planner(
+            "relation alias list has more names than source columns".to_owned(),
+        ),
     }
-    if let Some(qualifier) = path.namespace_qualifier() {
-        if namespaces
-            .iter()
-            .any(|namespace| namespace.qualifier == qualifier)
-        {
-            return Ok(name.to_string());
-        }
-        let Some(namespace) = namespaces
-            .iter()
-            .find(|namespace| namespace.name == qualifier)
-        else {
-            if single
-                && namespaces
-                    .iter()
-                    .any(|space| space.hidden.iter().any(|name| name == &qualifier))
-            {
-                return Err(CassieError::Planner(format!(
-                    "unknown relation qualifier '{qualifier}'"
-                )));
-            }
-            // Existing validation rejects hidden/unknown qualifiers and resolves
-            // catalog schema-qualified names by its existing authority.
-            return Ok(name.to_string());
-        };
-        if namespace.qualifier_only {
-            return Ok(format!("{}.{field}", namespace.qualifier));
-        }
-        if ambiguous_field(namespace, &field) {
-            return Err(CassieError::AmbiguousColumn(name.to_string()));
-        }
-        let physical = if field == "_id" && namespace.reserved_identity {
-            "_id"
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-                .ok_or_else(|| CassieError::UndefinedColumn(name.to_string()))?
-        };
-        return Ok(if single {
-            physical.to_string()
-        } else {
-            format!("{}.{}", namespace.qualifier, physical)
-        });
-    }
-    if namespaces.iter().any(|space| {
-        space
-            .fields
-            .iter()
-            .filter(|(visible, _)| *visible == field)
-            .count()
-            > 1
-    }) {
-        return Err(CassieError::AmbiguousColumn(name.to_string()));
-    }
-    let mut matches = namespaces.iter().filter_map(|namespace| {
-        let physical = if field == "_id" && namespace.reserved_identity {
-            Some("_id")
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-        }?;
-        Some((namespace, physical))
-    });
-    let Some((namespace, physical)) = matches.next() else {
-        if namespaces.iter().any(|space| {
-            space
-                .fields
-                .iter()
-                .any(|(visible, physical)| *physical == field && *visible != field)
-        }) {
-            return Err(CassieError::UndefinedColumn(name.to_string()));
-        }
-        return Ok(name.to_string());
-    };
-    if matches.next().is_some() {
-        return Err(CassieError::AmbiguousColumn(name.to_string()));
-    }
-    Ok(if single {
-        physical.to_string()
-    } else {
-        format!("{}.{}", namespace.qualifier, physical)
-    })
 }
 
 fn rewrite(expr: &mut Expr, spaces: &[Namespace], single: bool) -> Result<(), CassieError> {
@@ -330,23 +200,8 @@ fn reference_with_outer(
     if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
         return Ok(name.to_string());
     }
-    let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
-    if let Some(qualifier) = path.namespace_qualifier() {
-        let claimed_here = spaces
-            .iter()
-            .any(|space| space.name == qualifier || space.qualifier == qualifier);
-        if !claimed_here && lateral_fields.contains(&path.lookup_key()) {
-            return Ok(name.to_string());
-        }
-    }
-    match reference(name, spaces, single) {
-        Err(CassieError::UndefinedColumn(_))
-            if !path.is_qualified() && lateral_fields.contains(&path.lookup_key()) =>
-        {
-            Ok(name.to_string())
-        }
-        result => result,
-    }
+    alias_semantics::resolve_reference_with_outer(name, spaces, single, lateral_fields)
+        .map_err(alias_resolution_error)
 }
 
 fn rewrite_with_outer(
@@ -355,109 +210,17 @@ fn rewrite_with_outer(
     single: bool,
     lateral_fields: &std::collections::HashSet<String>,
 ) -> Result<(), CassieError> {
-    if let Expr::Exists(statement) = expr {
-        nested::rewrite(statement, spaces)?;
-        return Ok(());
-    }
-    if let Expr::Subquery(subquery) = expr {
-        nested::rewrite(&mut subquery.query, spaces)?;
-    }
-    if let Expr::Column(name) = expr {
-        if let Some(fields) = relation_row_fields(name, spaces, single, lateral_fields)? {
-            *expr = Expr::Function(Box::new(crate::sql::ast::FunctionCall {
-                name: "row".into(),
-                args: fields,
-                ..crate::sql::ast::FunctionCall::default()
-            }));
-            return Ok(());
-        }
-        *name = reference_with_outer(name, spaces, single, lateral_fields)?;
-        return Ok(());
-    }
-    if let Expr::RowCompare(comparison) = expr {
-        expand_row_fields(&mut comparison.left, spaces, single, lateral_fields)?;
-        expand_row_fields(&mut comparison.right, spaces, single, lateral_fields)?;
-        return Ok(());
-    }
-    if let Expr::Binary { left, op, right } = expr {
-        if let (Expr::Column(left_name), Expr::Column(right_name)) = (left.as_ref(), right.as_ref())
-        {
-            if let (Some(left_fields), Some(right_fields)) = (
-                relation_row_fields(left_name, spaces, single, lateral_fields)?,
-                relation_row_fields(right_name, spaces, single, lateral_fields)?,
-            ) {
-                if let Some(op) = RowComparisonOp::from_binary(op) {
-                    *expr = Expr::RowCompare(Box::new(RowComparison {
-                        left: left_fields,
-                        op,
-                        right: right_fields,
-                    }));
-                    return Ok(());
-                }
-            }
-        }
-    }
-    let mut failure = None;
-    *expr = expr.map_children(|child| {
-        let mut child = child.clone();
-        if let Err(error) = rewrite_with_outer(&mut child, spaces, single, lateral_fields) {
-            failure = Some(error);
-        }
-        child
-    });
-    failure.map_or(Ok(()), Err)
-}
-
-fn relation_row_fields(
-    name: &str,
-    spaces: &[Namespace],
-    single: bool,
-    lateral_fields: &std::collections::HashSet<String>,
-) -> Result<Option<Vec<Expr>>, CassieError> {
-    let Some(space) = spaces
-        .iter()
-        .find(|space| space.name == name || space.qualifier == name)
-    else {
-        return Ok(None);
-    };
-    let fields = space
-        .fields
-        .iter()
-        .map(|(visible, _)| {
-            let qualified = format!("{}.{visible}", space.name);
-            reference_with_outer(&qualified, spaces, single, lateral_fields).map(Expr::Column)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(fields))
-}
-
-fn expand_row_fields(
-    fields: &mut Vec<Expr>,
-    spaces: &[Namespace],
-    single: bool,
-    lateral_fields: &std::collections::HashSet<String>,
-) -> Result<(), CassieError> {
-    let mut expanded = Vec::with_capacity(fields.len());
-    for field in fields.drain(..) {
-        if let Expr::Column(name) = &field {
-            if let Some(relation) = name.strip_suffix(".*") {
-                let Some(row_fields) =
-                    relation_row_fields(relation, spaces, single, lateral_fields)?
-                else {
-                    return Err(CassieError::Planner(format!(
-                        "unknown relation qualifier '{relation}'"
-                    )));
-                };
-                expanded.extend(row_fields);
-                continue;
-            }
-        }
-        let mut field = field;
-        rewrite_with_outer(&mut field, spaces, single, lateral_fields)?;
-        expanded.push(field);
-    }
-    *fields = expanded;
-    Ok(())
+    let is_projection_slot =
+        |name: &str| crate::sql::projection_slot::ProjectionSlot::parse(name).is_some();
+    alias_semantics::rewrite_expression(
+        expr,
+        spaces,
+        single,
+        lateral_fields,
+        &is_projection_slot,
+        &mut nested::rewrite,
+        &alias_resolution_error,
+    )
 }
 
 pub(super) fn lower_join_on(

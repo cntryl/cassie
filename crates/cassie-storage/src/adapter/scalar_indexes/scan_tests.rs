@@ -11,10 +11,10 @@ use super::{
     ScalarIndexScanRequest,
 };
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
-};
+use crate::adapter::StorageFamily;
 use crate::catalog::IndexKind;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
 
 fn fixture() -> (Midge, IndexMeta) {
     let midge = Midge::new_in_memory("postgres").expect("memory fixture");

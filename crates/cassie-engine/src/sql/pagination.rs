@@ -1,9 +1,9 @@
 //! The selected integer-only LIMIT/OFFSET contract.
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr, ParsedStatement};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 mod admission;
 mod constants;
@@ -37,14 +37,14 @@ pub(crate) fn resolve_plan(
 ) -> Result<
     (
         crate::planner::logical::LogicalPlan,
-        crate::runtime::QueryMemoryReservation,
+        cassie_runtime::controls::QueryMemoryReservation,
     ),
     CassieError,
 > {
     use crate::sql::ast::{QueryStatement, SelectStatement};
     for bound in plan.limit.iter().chain(&plan.offset) {
         unary::validate(bound)?;
-        if !is_admitted(bound) {
+        if !cassie_planner::logical::is_admitted(bound) {
             return Err(type_error());
         }
     }
@@ -106,43 +106,6 @@ pub(crate) fn resolve_plan(
     ))
 }
 
-pub(crate) fn is_admitted(expr: &Expr) -> bool {
-    is_admitted_at_depth(expr, 0)
-}
-
-fn is_admitted_at_depth(expr: &Expr, depth: usize) -> bool {
-    // Match the existing SQL nesting envelope for direct constructed bounds.
-    if depth > 128 {
-        return false;
-    }
-    match expr {
-        Expr::IntegerLiteral(_) | Expr::Null | Expr::Param(_) => true,
-        // A scalar subquery bound runs once in the executor before planning.
-        Expr::Subquery(subquery) => {
-            matches!(subquery.kind, crate::sql::ast::SubqueryKind::Scalar)
-        }
-        Expr::UnaryNumeric { expr, .. } | Expr::IntegerNegate { expr, .. } => {
-            is_admitted_at_depth(expr, depth + 1)
-        }
-        Expr::Cast {
-            expr, data_type, ..
-        } => is_integer(data_type) && is_admitted_at_depth(expr, depth + 1),
-        Expr::Binary { left, op, right } => {
-            matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
-                && is_admitted_at_depth(left, depth + 1)
-                && is_admitted_at_depth(right, depth + 1)
-        }
-        _ => false,
-    }
-}
-
-fn is_integer(data_type: &DataType) -> bool {
-    matches!(
-        data_type,
-        DataType::SmallInt | DataType::Int | DataType::BigInt
-    )
-}
-
 pub(crate) fn has_parameters(expr: &Expr) -> bool {
     match expr {
         Expr::Param(_) => true,
@@ -157,13 +120,6 @@ pub(crate) fn has_parameters(expr: &Expr) -> bool {
 
 /// A conservative planning bound. Runtime execution normalizes parameter bounds
 /// first; Describe does not evaluate them or open a source.
-pub(crate) fn constant_bound(bound: Option<&Expr>) -> Option<i64> {
-    match bound? {
-        Expr::IntegerLiteral(value) if *value >= 0 => Some(*value),
-        _ => None,
-    }
-}
-
 /// # Errors
 /// Returns an error when query pagination violates the supported clause contract.
 pub fn validate_statement(
@@ -173,7 +129,7 @@ pub fn validate_statement(
     traversal::visit_statement(statement, &mut |bound, _| {
         if let Some(expr) = bound {
             unary::validate(expr)?;
-            if !is_admitted(expr) {
+            if !cassie_planner::logical::is_admitted(expr) {
                 return Err(type_error());
             }
             if let Some(oids) = parameter_oids {
@@ -268,6 +224,13 @@ fn type_error() -> CassieError {
 
 fn overflow() -> CassieError {
     CassieError::Execution(crate::executor::filter::BIGINT_OUT_OF_RANGE.into())
+}
+
+fn is_integer(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::SmallInt | DataType::Int | DataType::BigInt
+    )
 }
 
 fn checked_domain(value: i64, domain: &DataType) -> Result<i64, CassieError> {

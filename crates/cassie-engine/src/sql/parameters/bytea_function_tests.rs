@@ -1,9 +1,9 @@
 //! Admission and modifier rejection at the fixed BYTEA parameter boundary.
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::parameters::{checked_parse_parameter_types, ParameterAdmissionError};
 use crate::sql::parse_statement;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), std::time::Instant::now())

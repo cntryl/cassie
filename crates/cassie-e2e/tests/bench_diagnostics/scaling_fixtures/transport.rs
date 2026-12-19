@@ -2,10 +2,11 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
+use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::with_test_root_password;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use tokio::net::TcpListener;

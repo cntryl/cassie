@@ -647,7 +647,7 @@ fn should_restore_pgcrypto_view_dependency_identity_after_local_restart() {
     // Assert
     assert!(matches!(
         restrict_error,
-        cassie::app::CassieError::Diagnostic(error) if error.sql_state == "2BP01"
+        cassie_runtime::CassieError::Diagnostic(error) if error.sql_state == "2BP01"
     ));
     assert_eq!(view_count, cassie::types::Value::Int64(0));
 }

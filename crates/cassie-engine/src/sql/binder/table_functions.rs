@@ -1,9 +1,10 @@
 //! Binding and schemas for FROM table functions.
 use super::{
-    validate_expression, BindingContext, CassieError, Catalog, DataType, Expr, FunctionCall,
-    HashMap, HashSet, QuerySource, Schema,
+    validate_expression, BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet,
+    QuerySource, Schema,
 };
 use crate::sql::ast::TableFunctionForm;
+use cassie_runtime::CassieError;
 fn validate_series(
     function: &FunctionCall,
     lateral_fields: &HashSet<String>,

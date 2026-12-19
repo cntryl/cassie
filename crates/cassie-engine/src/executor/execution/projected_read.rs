@@ -1,11 +1,13 @@
 use super::{
     batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
     BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
-    HashMap, Instant, LogicalPlan, QueryError, QueryExecutionControls, SelectItem, Value,
+    HashMap, Instant, LogicalPlan, QueryError, SelectItem, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use crate::executor::retained_memory::{add, grown_capacity, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 use std::mem::size_of;
 
 mod breakdown;
@@ -216,7 +218,7 @@ pub(super) fn finalize_projected_filtered_read_with_index_usage(
     if let crate::sql::ast::QuerySource::Aliased { alias, .. } = &finalization.plan.source {
         // Physical reads use canonical stored field keys. Retain the source's
         // namespace as row aliases before evaluating qualified expressions.
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         for batch in &mut batches {
             *batch = std::mem::take(batch)
                 .into_iter()
@@ -515,12 +517,13 @@ fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalo
     let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     physical
         .read
@@ -540,12 +543,13 @@ fn selected_scalar_index_for_plan(
     }
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     indexes.iter().find(|index| index.name == selected).cloned()
 }

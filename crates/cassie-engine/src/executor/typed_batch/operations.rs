@@ -10,10 +10,11 @@ use super::{
 };
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
     projection
@@ -644,7 +645,7 @@ fn collect_date_literals(
                 text,
                 crate::types::extended::temporal::default_session(),
             )
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
             .map_err(QueryError::from)?;
             output.push((
                 std::ptr::from_ref(literal) as usize,

@@ -455,7 +455,7 @@ fn should_report_operator_switch_failure_without_claiming_success() {
         // Assert
         let error = result.expect_err("the replacement operator must exhaust the fixture budget");
         assert!(
-            matches!(error, cassie::app::CassieError::ResourceLimit(_)),
+            matches!(error, cassie_runtime::CassieError::ResourceLimit(_)),
             "replacement must fail at retained-state admission: {error:?}"
         );
         for path in [

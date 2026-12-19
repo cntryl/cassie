@@ -1,7 +1,7 @@
 //! Resolve text and BYTEA concatenation before their shared carriers are evaluated.
-use crate::app::CassieError;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn resolve(
     op: &mut BinaryOp,

@@ -1,8 +1,10 @@
 //! Type/source proof and query ownership through the actual embedded entry point.
 use super::query_test_fixture::{controls, Fixture};
-use super::{CassieError, ExecutionMode, QueryExecutionControls};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn fixture() -> Fixture {
@@ -141,7 +143,7 @@ fn should_retain_owned_size_results_given_clones_when_the_first_result_is_droppe
 fn should_release_size_context_given_precancellation_when_query_is_rejected() {
     // Arrange
     let fixture = fixture();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

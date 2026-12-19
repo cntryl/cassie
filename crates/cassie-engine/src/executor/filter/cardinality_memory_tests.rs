@@ -4,10 +4,11 @@ use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::types::typed::TypedValue;
 use crate::types::SqlArray;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::{size_of, size_of_val};
@@ -360,9 +361,9 @@ fn should_reject_unadmitted_native_input_before_copying_it() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(evidence.copies, 0);
     assert_eq!(evidence.dispatches, 0);
@@ -407,9 +408,9 @@ fn should_enforce_the_native_count_memory_boundary() {
         } else {
             assert!(matches!(
                 result,
-                Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                    _
-                )))
+                Err(QueryError::Cassie(
+                    cassie_runtime::CassieError::ResourceLimit(_)
+                ))
             ));
         }
     }
@@ -445,7 +446,9 @@ fn should_cancel_native_counting_before_copying_input() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(evidence.copies, 0);
     assert_eq!(evidence.dispatches, 0);

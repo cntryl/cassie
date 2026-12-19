@@ -1,6 +1,7 @@
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::planner::physical::PhysicalPlan;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::allocation::PlanAllocation;
 use super::owned::PlanData;

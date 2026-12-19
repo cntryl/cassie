@@ -296,6 +296,6 @@ fn should_preserve_implicit_identity_given_aliased_wildcard_ctes_when_columns_ar
     );
     assert!(matches!(
         hidden,
-        Err(cassie::app::CassieError::UndefinedColumn(_))
+        Err(cassie_runtime::CassieError::UndefinedColumn(_))
     ));
 }

@@ -7,8 +7,8 @@ use super::{Demand, Operator};
 use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::typed_batch::TypedBatch;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// A source that returns scripted batches and records each demand it receives.
 pub(crate) struct Scripted {

@@ -8,5 +8,18 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cassie-core.workspace = true
+cassie-runtime.workspace = true
+cassie-sql.workspace = true
+num-bigint.workspace = true
+num-integer.workspace = true
+fancy-regex.workspace = true
+regex-automata.workspace = true
+regex-syntax.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value", "arbitrary_precision"] }
+foldhash.workspace = true
+uuid.workspace = true
+
+[features]
+test-hooks = ["cassie-runtime/test-hooks"]

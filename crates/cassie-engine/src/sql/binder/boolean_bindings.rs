@@ -2,10 +2,11 @@
 
 use super::coalesce_results::ResultTypes;
 use super::{
-    boolean_contexts, BindingContext, CassieError, Catalog, Expr, ParsedStatement, QuerySource,
-    QueryStatement, SelectItem,
+    boolean_contexts, BindingContext, Catalog, Expr, ParsedStatement, QuerySource, QueryStatement,
+    SelectItem,
 };
 use crate::sql::ast::InsertConflictAction;
+use cassie_runtime::CassieError;
 
 pub(crate) fn bind_boolean_parameters(
     statement: &mut ParsedStatement,

@@ -52,8 +52,15 @@ pub(super) fn find_index(
     table: &str,
     columns: &[String],
 ) -> Option<KeyIndex> {
-    crate::catalog::graph_key_index::scalar_key_index(&cassie.catalog, session, table, columns)
-        .map(|(index, order)| KeyIndex { index, order })
+    crate::catalog::graph_key_index::scalar_key_index(
+        &cassie.catalog,
+        |index, catalog| {
+            session.is_none_or(|session| session.transaction_index_visible(index, catalog))
+        },
+        table,
+        columns,
+    )
+    .map(|(index, order)| KeyIndex { index, order })
 }
 
 /// Which endpoint columns of an edge mapping a lookup uses.

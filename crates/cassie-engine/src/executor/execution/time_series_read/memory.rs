@@ -1,8 +1,9 @@
-use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow, DEFAULT_BATCH_SIZE};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::DocumentRef;
 
 pub(super) struct AccountedTimeSeriesBatches {
@@ -192,8 +193,9 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
     use crate::executor::batch::BatchRow;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
     use crate::types::Value;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     use super::{finalize_batches, reserve_before_building};
 
@@ -218,7 +220,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(crate::app::CassieError::ResourceLimit(_))
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(build_calls.get(), 0);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -246,7 +248,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(crate::executor::QueryError::Cassie(
-                crate::app::CassieError::ResourceLimit(_)
+                cassie_runtime::CassieError::ResourceLimit(_)
             ))
         ));
         assert_eq!(controls.current_query_memory_bytes(), 0);

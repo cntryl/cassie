@@ -1,10 +1,12 @@
 //! Focused converted-query completion authority probes.
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::PublicationControlScope;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -385,9 +387,10 @@ fn should_keep_replacement_healthy_after_old_copy_predicate_is_canceled() {
     cassie
         .execute_sql(&session, "BEGIN", vec![])
         .expect("begin A");
-    let (_pause, entered, resume) = crate::runtime::pause_next_query_at_sleep_entry();
+    let (_pause, entered, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
     let cancellation = QueryCancellationHandle::new();
-    let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+    let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
         cancellation.clone(),
@@ -432,7 +435,7 @@ fn should_fail_current_transaction_after_copy_predicate_cancellation() {
         .execute_sql(&session, "BEGIN", vec![])
         .expect("begin");
     let cancellation = QueryCancellationHandle::new();
-    let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+    let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
         cancellation.clone(),

@@ -74,7 +74,10 @@ fn should_reject_unique_vector_index_before_publication() {
             )
             .expect_err("vector indexes do not enforce uniqueness");
         // Assert
-        assert!(matches!(unique, cassie::app::CassieError::Unsupported(_)));
+        assert!(matches!(
+            unique,
+            cassie_runtime::CassieError::Unsupported(_)
+        ));
         assert!(cassie
             .catalog
             .get_index("vector_index_unique_rows", "vector_index_unique_idx")
@@ -109,7 +112,10 @@ fn should_reject_partial_vector_index_before_publication() {
             .expect_err("vector indexes do not apply partial predicates");
 
         // Assert
-        assert!(matches!(partial, cassie::app::CassieError::Unsupported(_)));
+        assert!(matches!(
+            partial,
+            cassie_runtime::CassieError::Unsupported(_)
+        ));
         assert!(cassie
             .catalog
             .get_index("vector_index_partial_rows", "vector_index_partial_idx")

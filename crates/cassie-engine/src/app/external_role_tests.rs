@@ -1,5 +1,6 @@
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 fn fixture() -> Cassie {
     let config = CassieRuntimeConfig {

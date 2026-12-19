@@ -14,7 +14,7 @@ pub(super) fn evaluate_argument<R: RowAccess + ?Sized>(
     if !matches!(name, "nullif" | "greatest" | "least") {
         return None;
     }
-    let expr = crate::sql::binder::generated_float_coercion_operand(argument)?;
+    let expr = cassie_sql::definition_guard::original_operand(argument)?;
     Some(
         super::evaluate_expr_value_with_context(row, expr, context).and_then(|value| match value {
             Value::Int64(_) | Value::Float64(_) | Value::Null => Ok(promote(&value, true)),

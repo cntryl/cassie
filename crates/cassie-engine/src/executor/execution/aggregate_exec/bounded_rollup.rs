@@ -2,16 +2,16 @@
 
 use std::mem::size_of;
 
+use cassie_executor::aggregate::numeric::NumericSum;
+
 use super::{
     aggregate_specs,
     collection_json::{AggregateOutput, OutputRow},
-    finish_grouped_output, group_keys,
-    state_numeric::NumericSum,
-    AggregateAccumulator, AggregateExecutionContext, Batch, BatchRow, Entry, FunctionCall,
-    GroupValues, KeyedMap, QueryError, SemanticKey, Value,
+    finish_grouped_output, group_keys, AggregateAccumulator, AggregateExecutionContext, Batch,
+    BatchRow, Entry, FunctionCall, GroupValues, KeyedMap, QueryError, SemanticKey, Value,
 };
-use crate::executor::retained_memory::value_clone_bytes;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::value_clone_bytes;
 
 pub(in crate::executor::execution) struct IntegerRollupGroups<'context, 'data> {
     groups: KeyedMap<SemanticKey, IntegerRollupGroup>,
@@ -110,7 +110,7 @@ impl<'context, 'data> IntegerRollupGroups<'context, 'data> {
                 let value = state.finish()?;
                 let bytes = value_clone_bytes(&value)?;
                 if bytes > memory.bytes() {
-                    return Err(crate::app::CassieError::ResourceLimit(
+                    return Err(cassie_runtime::CassieError::ResourceLimit(
                         "integer rollup result exceeded its admission".into(),
                     )
                     .into());

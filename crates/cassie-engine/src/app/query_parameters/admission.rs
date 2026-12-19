@@ -1,12 +1,13 @@
 //! Shared checked SELECT semantics before execution, description and EXPLAIN shortcuts.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionInputScope;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::{
     checked_parameter_types_in_scope, AdmittedParameterTypes, ParameterAdmissionError,
     ParsedStatement, PrivateParameterTypeInput, QueryStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(in crate::app) struct BoundParameterTypes {
     effective: Vec<i32>,

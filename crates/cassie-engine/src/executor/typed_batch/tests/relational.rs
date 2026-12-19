@@ -1,7 +1,7 @@
 use super::super::TypedBatch;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -60,8 +60,8 @@ fn should_decline_distinct_key_state_without_releasing_source_leases() {
     let result = distinct_view(&batch, &controls, &[0]);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
     assert_eq!(batch.value(0, 1).expect("source intact"), Value::Int64(2));
@@ -147,8 +147,8 @@ fn should_admit_float_canonicalization_scratch_before_constructing_tuple_keys() 
     let result = super::super::relational::TupleKeys::new(&controls, &batch, &[0]);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
     drop(pressure);
@@ -179,8 +179,8 @@ fn should_deny_escaped_json_semantic_keys_before_serialized_key_construction() {
     let result = super::super::relational::TupleKeys::scalar_rows(&controls, &input);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
     assert_eq!(input[0].entries()[0].1, Value::Json(json));
@@ -213,13 +213,13 @@ fn set_selection_fixture(
     left: &TypedBatch,
     right: &TypedBatch,
     operator: crate::sql::ast::SetOperator,
-) -> Result<crate::runtime::accounted::Accounted<Vec<(bool, usize)>>, crate::executor::QueryError> {
+) -> Result<cassie_runtime::accounted::Accounted<Vec<(bool, usize)>>, crate::executor::QueryError> {
     super::super::check_controls(controls)?;
     if left.schema().len() != right.schema().len() {
         return Err(super::super::invalid("set input widths disagree"));
     }
     let width = left.schema().len();
-    let _column_memory = controls.reserve_query_memory(crate::executor::retained_memory::mul(
+    let _column_memory = controls.reserve_query_memory(cassie_runtime::memory::retained::mul(
         width,
         std::mem::size_of::<usize>(),
     )?)?;
@@ -259,8 +259,8 @@ fn should_admit_multiset_counts_given_retained_keys_when_output_alone_fits() {
     let result = set_positions(&controls, &left, &right, SetOperator::ExceptAll);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     let union = set_positions(&controls, &left, &right, SetOperator::UnionAll)
         .expect("output fits without counts");

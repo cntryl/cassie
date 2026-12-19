@@ -1,12 +1,14 @@
 //! A version gate bounds the input work of a payload join.
 
+use cassie_runtime::cache::ExecutionMode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::support_pgwire as wire;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 const BUDGET: usize = 384 * 1024;

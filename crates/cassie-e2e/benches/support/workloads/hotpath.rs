@@ -7,13 +7,14 @@ use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
+
 use cassie::rest::{documents, search};
-use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};

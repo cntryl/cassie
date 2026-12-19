@@ -2,10 +2,12 @@
 
 use time::OffsetDateTime;
 
-use super::{parse_timestamp, Cassie, QueryError, QueryExecutionControls, RetentionPolicyMeta};
+use super::{parse_timestamp, Cassie, QueryError, RetentionPolicyMeta};
 use crate::executor::{batch::BatchRow, scan::visit_complete_full_rows};
-use crate::runtime::{owned_memory, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
 
 pub(super) struct EligibleRows {
     pub(super) ids: Vec<String>,

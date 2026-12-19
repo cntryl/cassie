@@ -7,14 +7,14 @@ fn source_fields(
     env: &SourceExecutionEnv<'_>,
     source: &QuerySource,
     namespace: &std::collections::HashMap<String, Vec<crate::types::FieldSchema>>,
-) -> Result<Vec<crate::types::FieldSchema>, crate::app::CassieError> {
+) -> Result<Vec<crate::types::FieldSchema>, cassie_runtime::CassieError> {
     let copy;
     let _memory;
     let source = if has_local_ctes(source) {
         let bytes = crate::sql::parse_analysis::source_clone_bytes(source, env.controls)?;
         _memory = env
             .controls
-            .reserve_query_memory(crate::executor::retained_memory::mul(bytes, 2)?)?;
+            .reserve_query_memory(cassie_runtime::memory::retained::mul(bytes, 2)?)?;
         let mut pruned = source.clone();
         prune_source(&mut pruned, env.controls)?;
         copy = pruned;
@@ -43,8 +43,8 @@ fn has_local_ctes(source: &QuerySource) -> bool {
 
 fn prune_source(
     source: &mut QuerySource,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(), crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(), cassie_runtime::CassieError> {
     controls.check_interruption()?;
     match source {
         QuerySource::Subquery { select, .. } => prune_select(select, controls)?,
@@ -60,8 +60,8 @@ fn prune_source(
 
 fn prune_select(
     select: &mut crate::sql::ast::SelectStatement,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(), crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(), cassie_runtime::CassieError> {
     let live = cassie_planner::used(&cassie_planner::SelectParts::of(select), controls)?;
     let mut index = 0;
     select.ctes.retain(|_| {
@@ -101,9 +101,9 @@ pub(super) fn null_row(
         if left.operator_memory().is_some() || right.operator_memory().is_some() {
             let bytes = super::source_join::combined_row_bytes(&left, &right)?;
             let memory = std::sync::Arc::new(env.controls.reserve_query_memory(
-                crate::executor::retained_memory::add(
+                cassie_runtime::memory::retained::add(
                     bytes,
-                    std::mem::size_of::<crate::runtime::QueryMemoryReservation>()
+                    std::mem::size_of::<cassie_runtime::controls::QueryMemoryReservation>()
                         + 2 * std::mem::size_of::<usize>(),
                 )?,
             )?);
@@ -237,7 +237,7 @@ pub(super) fn attach_types(
         .flatten()
         .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
     let memory = if retained {
-        use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
+        use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
         use std::mem::size_of;
         let bytes = fields.iter().try_fold(
             add(
@@ -249,7 +249,8 @@ pub(super) fn attach_types(
         Some(std::sync::Arc::new(env.controls.reserve_query_memory(
             add(
                 bytes,
-                size_of::<crate::runtime::QueryMemoryReservation>() + 2 * size_of::<usize>(),
+                size_of::<cassie_runtime::controls::QueryMemoryReservation>()
+                    + 2 * size_of::<usize>(),
             )?,
         )?))
     } else {
@@ -259,7 +260,7 @@ pub(super) fn attach_types(
     // in-place collect, which can retain more type slots than the admitted length.
     let mut types = Vec::new();
     types.try_reserve_exact(fields.len()).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to retain source descriptors: {error}"
         ))
     })?;
@@ -280,7 +281,7 @@ pub(super) fn attach_types(
 
 fn source_qualifier(source: &QuerySource) -> Option<String> {
     match source {
-        QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
+        QuerySource::Aliased { alias, .. } => Some(cassie_binder::aliases::qualifier(alias)),
         QuerySource::TableSample { source, .. } => source_qualifier(source),
         QuerySource::Collection(name) => Some(name.to_string()),
         QuerySource::Cte(name) => Some(crate::sql::cte_identity::qualifier(name)),
@@ -305,7 +306,7 @@ fn aliased_cte_template(
     env: &SourceExecutionEnv<'_>,
     source: &QuerySource,
     fields: Vec<crate::types::FieldSchema>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     fallback_qualifier: &str,
 ) -> Result<BatchRow, QueryError> {
     if let QuerySource::Aliased { alias, .. } = source {
@@ -314,8 +315,8 @@ fn aliased_cte_template(
     } else {
         let _scratch = env
             .controls
-            .reserve_query_memory(crate::executor::retained_memory::add(
-                crate::executor::retained_memory::mul(fallback_qualifier.len(), 2)?,
+            .reserve_query_memory(cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::mul(fallback_qualifier.len(), 2)?,
                 2,
             )?)?;
         let qualifier = crate::sql::cte_identity::qualifier(fallback_qualifier);

@@ -1,6 +1,8 @@
 use crate::app::{Cassie, CassieSession};
+use crate::catalog::CatalogQueryIndexes;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;
+use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) const FORWARD: &str = "
     SELECT DISTINCT p.id, p.code
@@ -312,7 +314,7 @@ fn should_leave_sessionless_executor_calls_on_the_ordinary_join_path() {
     let parsed = crate::sql::parse_statement(FORWARD).expect("aliased join");
     let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind aliased join");
     let logical = crate::planner::logical::plan(&bound).expect("logical plan");
-    let plan = crate::planner::physical::build(logical);
+    let plan = cassie_planner::physical::build(logical);
 
     // Act
     let result = crate::executor::run(&cassie, plan, vec![]).expect("sessionless execution");

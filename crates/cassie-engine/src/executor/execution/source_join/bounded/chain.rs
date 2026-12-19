@@ -1,21 +1,24 @@
 //! Stream filtered, aliased inner joins through exact integer index prefixes.
 //! A probe may yield multiple rows. Only completed paths own output slots.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 use std::sync::Arc;
 
 use cassie_core::request::accounted::AccountedVec;
 
-use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::execution::plan_inspection::SearchFields;
-use crate::executor::retained_memory::add;
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
-use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use cassie_catalog::CollectionSchema;
+use cassie_executor::typed_read_policy::ProvenLayout;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::request::ExplainPhase;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
@@ -96,7 +99,7 @@ struct Relation<'a> {
     /// Opened on the first indexed read, after the projection is settled.
     point_reader: std::cell::OnceCell<RelationPointReader>,
     /// How the reader's proven whole rows map onto the schema, settled by the first one.
-    proven: std::cell::OnceCell<Option<scan::ProvenLayout>>,
+    proven: std::cell::OnceCell<Option<ProvenLayout>>,
 }
 
 impl<'a> Relation<'a> {
@@ -120,7 +123,7 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         Some(Self {
             collection,
             qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),
@@ -220,7 +223,7 @@ impl<'a> Relation<'a> {
         env: &SourceExecutionEnv<'_>,
         id: &str,
         values: Vec<cassie_storage::adapter::ProvenValue>,
-        layout: &scan::ProvenLayout,
+        layout: &ProvenLayout,
     ) -> Result<BatchRow, QueryError> {
         let (memory, row) =
             scan::own_proven_document(id, values, layout, &self.schema, env.controls)?;

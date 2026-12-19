@@ -66,7 +66,7 @@ fn should_preserve_expired_deadline_for_null_safe_predicates() {
             crate::app::Cassie::new_with_data_dir(directory.0.to_str().expect("UTF8 fixture path"))
                 .expect("constant query engine");
         let session = cassie.create_session("tester", None);
-        let mut controls = crate::runtime::QueryExecutionControls::from_limits(
+        let mut controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             std::time::Instant::now(),
         );
@@ -80,12 +80,12 @@ fn should_preserve_expired_deadline_for_null_safe_predicates() {
             &session,
             "SELECT NULL IS NOT DISTINCT FROM NULL AS same",
             vec![],
-            crate::runtime::ExecutionMode::SimpleQuery,
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             &controls,
         );
         // Assert
         assert!(
-            matches!(result, Err(crate::app::CassieError::DeadlineExceeded)),
+            matches!(result, Err(cassie_runtime::CassieError::DeadlineExceeded)),
             "should_preserve_expired_deadline_for_null_safe_predicates should report DeadlineExceeded"
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);

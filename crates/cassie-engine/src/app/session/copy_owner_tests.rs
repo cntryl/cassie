@@ -3,7 +3,8 @@
 use super::*;
 use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -513,7 +514,7 @@ fn should_admit_quote_heavy_copy_schema_canonicalization() {
 fn should_cancel_copy_owner_check_while_waiting_for_session_lock() {
     // Arrange
     let (cassie, session) = fixture();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -606,7 +607,7 @@ fn should_expire_copy_owner_check_while_waiting_for_session_lock() {
 fn should_cancel_copy_owner_check_after_acquiring_session_lock() {
     // Arrange
     let (cassie, session) = fixture();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -668,7 +669,7 @@ fn should_reject_copy_binding_when_savepoint_changes_between_owner_captures() {
 
     // Assert
     assert!(matches!(stale, Err(CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message,
     }) if message == "COPY owner no longer matches the active transaction"));
     assert!(fresh.is_ok());
@@ -691,7 +692,7 @@ fn should_reject_old_copy_owner_at_guarded_fork_after_savepoint_restore() {
 
     // Assert
     assert!(matches!(fork, Err(CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message,
     }) if message == "COPY owner no longer matches the active transaction"));
 }
@@ -716,7 +717,7 @@ fn should_preserve_failed_transaction_precedence_at_copy_fork() {
     assert!(matches!(
         fork,
         Err(CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::FailedTransaction,
+            kind: cassie_runtime::error::TransactionErrorKind::FailedTransaction,
             ..
         })
     ));
@@ -738,7 +739,7 @@ fn should_preserve_copy_owner_after_missing_savepoint() {
     assert!(matches!(
         restore,
         Err(CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::InvalidSavepoint,
+            kind: cassie_runtime::error::TransactionErrorKind::InvalidSavepoint,
             ..
         })
     ));
@@ -805,7 +806,7 @@ fn should_preserve_copy_owner_when_savepoint_pruning_is_canceled() {
     let owner = cassie
         .capture_copy_command_owner(&session, "public.copy_owner_fence", &normal)
         .expect("owner");
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -845,7 +846,7 @@ fn should_reject_copy_target_binding_after_savepoint_restore() {
 
     // Assert
     assert!(matches!(result, Err(CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message,
     }) if message == "COPY owner no longer matches the active transaction"));
 }
@@ -867,7 +868,7 @@ fn should_report_stale_copy_target_binding_for_current_failed_owner() {
 
     // Assert
     assert!(matches!(result, Err(CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message,
     }) if message == "COPY owner no longer matches the active transaction"));
 }

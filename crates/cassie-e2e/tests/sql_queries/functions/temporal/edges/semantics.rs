@@ -187,7 +187,7 @@ fn should_extract_every_supported_field_from_dates_beyond_timestamp_range() {
 
     // Assert
     assert!(
-        matches!(widened, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date out of range for timestamp")
+        matches!(widened, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date out of range for timestamp")
     );
     assert_eq!(
         nulls.expect("date nulls").rows(),
@@ -234,7 +234,7 @@ fn should_reject_time_fields_in_extract_from_infinite_dates() {
 
             // Assert
             assert!(
-                matches!(result, Err(cassie::app::CassieError::TypeInput(error))
+                matches!(result, Err(cassie_runtime::CassieError::TypeInput(error))
                 if error.sqlstate == "0A000"
                     && error.message == format!("unit \"{field}\" not supported for type date")),
                 "PostgreSQL 18.6 EXTRACT({field} FROM DATE '{date}')"
@@ -251,7 +251,7 @@ fn should_reject_time_fields_in_extract_from_infinite_dates() {
         &[vec![Value::Bool(true); 5]]
     );
     assert!(
-        matches!(timestamp, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "0A000" && error.message == "unit \"timezone\" not supported for type timestamp without time zone")
+        matches!(timestamp, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "0A000" && error.message == "unit \"timezone\" not supported for type timestamp without time zone")
     );
 }
 
@@ -373,7 +373,7 @@ fn should_reject_dates_outside_timestamp_range_when_formatting() {
     for (input, result, recovery) in rejected {
         let error = result.expect_err("DATE exceeds timestamp formatting range");
         assert!(
-            matches!(&error, cassie::app::CassieError::TypeInput(input_error) if input_error.sqlstate == "22008"),
+            matches!(&error, cassie_runtime::CassieError::TypeInput(input_error) if input_error.sqlstate == "22008"),
             "PostgreSQL 18.6 range error for {input}: {error:?}"
         );
         assert_eq!(
@@ -470,7 +470,7 @@ fn should_reject_unrecognized_truncation_units() {
 
             // Assert
             assert!(
-                matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22023"),
+                matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22023"),
                 "{unit}, {value}"
             );
         }
@@ -503,7 +503,7 @@ fn should_reject_unsupported_truncation_units_before_infinity_shortcut() {
 
             // Assert
             assert!(
-                matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
+                matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
                 "{unit}, {value}"
             );
         }
@@ -517,7 +517,7 @@ fn should_reject_unsupported_truncation_units_before_infinity_shortcut() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
             "week, {value}"
         );
     }
@@ -560,7 +560,7 @@ fn should_preserve_truncation_timezone_priority() {
         &[vec![Value::Bool(true)]]
     );
     assert!(
-        matches!(invalid_zone, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22023" && error.message == "time zone \"NoSuch/Zone\" not recognized")
+        matches!(invalid_zone, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22023" && error.message == "time zone \"NoSuch/Zone\" not recognized")
     );
 }
 
@@ -620,7 +620,7 @@ fn should_reject_unsupported_fields_on_infinite_intervals() {
 
                 // Assert
                 assert!(
-                    matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
+                    matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "0A000"),
                     "{sql}"
                 );
             }
@@ -755,7 +755,7 @@ fn should_reject_minimum_i32_year_in_temporal_constructors() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date field value out of range: -2147483648-01-01"),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date field value out of range: -2147483648-01-01"),
             "{expression}"
         );
         assert_eq!(
@@ -790,7 +790,7 @@ fn should_reject_timestamp_constructor_multiplication_overflow_after_time_valida
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == expected),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == expected),
             "{expression}"
         );
     }
@@ -813,7 +813,7 @@ fn should_reject_timestamptz_constructor_that_crosses_the_utc_upper_bound() {
         &[vec![Value::Bool(true)]]
     );
     assert!(
-        matches!(invalid, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "timestamp out of range")
+        matches!(invalid, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "timestamp out of range")
     );
 }
 
@@ -833,7 +833,7 @@ fn should_reject_timestamptz_constructor_that_crosses_the_utc_lower_bound() {
         &[vec![Value::Bool(true)]]
     );
     assert!(
-        matches!(invalid, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "timestamp out of range")
+        matches!(invalid, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "timestamp out of range")
     );
 }
 
@@ -853,10 +853,10 @@ fn should_preserve_constructor_field_priority_over_zone_resolution() {
 
     // Assert
     assert!(
-        matches!(invalid_time, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "time field value out of range: 25:00:00")
+        matches!(invalid_time, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "time field value out of range: 25:00:00")
     );
     assert!(
-        matches!(invalid_zone, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22023" && error.message == "time zone \"NoSuch/Zone\" not recognized")
+        matches!(invalid_zone, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22023" && error.message == "time zone \"NoSuch/Zone\" not recognized")
     );
 }
 
@@ -880,7 +880,7 @@ fn should_reject_out_of_range_make_interval_seconds() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == message),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == message),
             "{seconds}"
         );
         assert_eq!(
@@ -911,7 +911,7 @@ fn should_round_constructor_seconds_before_checking_their_range() {
     );
     for result in [negative, above, end] {
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008")
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008")
         );
     }
 }

@@ -1,7 +1,8 @@
 use super::{
     copy_source_rows, execute_plan, retention, retention_tests, seen, BatchRow, Cassie, CteContext,
-    CteRelation, HashMap, QueryError, QueryExecutionControls, RetainedRows, Value,
+    CteRelation, HashMap, QueryError, RetainedRows, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::{Duration, Instant};
 
 fn fixture(run: impl FnOnce(&Cassie)) {
@@ -83,8 +84,8 @@ fn should_preserve_fresh_cte_alias_capacity_at_old_new_admission() {
         assert_eq!(successful.current_query_memory_bytes(), 0);
         let (denied, parent, _, result) = run(peak - 1);
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(denied.current_query_memory_bytes(), parent.bytes());
         assert_eq!(rows[0][0].0, "o".repeat(old_len));
@@ -207,11 +208,11 @@ fn should_release_cte_copy_attempts_after_control_failure() {
     let result = relation.copy(&denied);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(denied.current_query_memory_bytes(), 0);
-    let handle = crate::runtime::QueryCancellationHandle::new();
+    let handle = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
@@ -221,8 +222,8 @@ fn should_release_cte_copy_attempts_after_control_failure() {
     assert!(matches!(
         relation
             .copy(&canceled)
-            .map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+            .map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(canceled.current_query_memory_bytes(), 0);
     let expired = QueryExecutionControls::from_limits(
@@ -237,8 +238,8 @@ fn should_release_cte_copy_attempts_after_control_failure() {
     assert!(matches!(
         relation
             .copy(&expired)
-            .map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::DeadlineExceeded)
+            .map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     assert_eq!(expired.current_query_memory_bytes(), 0);
 }
@@ -297,8 +298,8 @@ fn should_preserve_rich_source_copy_ownership_at_peak_budget_boundary() {
     assert_eq!(successful.current_query_memory_bytes(), 0);
     let (denied, original, original_charge, result) = run(peak - 1);
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(original.rows, rows);
     assert_eq!(denied.current_query_memory_bytes(), original_charge);
@@ -331,8 +332,8 @@ fn should_keep_original_context_on_deep_copy_budget_denial() {
     let result = context.copy(&controls);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(context["c"].rows[0][0].1, Value::String("x".repeat(4096)));
     drop(external);
@@ -350,8 +351,8 @@ fn should_release_recursive_growth_state_on_resource_denial() {
         let (output, context) = run_sql(cassie, "WITH RECURSIVE seq(n) AS (SELECT CAST(0 AS INT) UNION ALL SELECT CAST(n + 1 AS INT) FROM seq WHERE n < 10) SELECT n FROM seq", &controls);
         // Assert
         assert!(matches!(
-            output.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            output.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         drop(context);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -362,7 +363,7 @@ fn should_release_recursive_growth_state_on_resource_denial() {
 fn should_release_recursive_delta_copy_after_mid_copy_cancellation() {
     // Arrange
     fixture(|cassie| {
-        let handle = crate::runtime::QueryCancellationHandle::new();
+        let handle = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
@@ -376,8 +377,8 @@ fn should_release_recursive_delta_copy_after_mid_copy_cancellation() {
         let (output, context) = run_sql(cassie, "WITH RECURSIVE seq(n) AS (SELECT CAST(0 AS INT) UNION ALL SELECT CAST(n + 1 AS INT) FROM seq WHERE n < 3) SELECT n FROM seq", &controls);
         // Assert
         assert!(matches!(
-            output.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::QueryCanceled)
+            output.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::QueryCanceled)
         ));
         drop(context);
         assert_eq!(controls.current_query_memory_bytes(), 65_536);
@@ -408,8 +409,8 @@ fn should_deny_accumulated_recursive_growth_before_mutating_original_rows() {
     let result = original.append(&next.rows, &controls);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(original.rows.len(), 1);
     assert_eq!(original.rows[0][0].1, Value::String("x".repeat(4096)));
@@ -469,7 +470,7 @@ fn should_admit_actual_recursive_seen_key_table_capacities() {
 #[test]
 fn should_admit_non_power_of_two_accumulator_growth_with_partial_copy_cancellation() {
     // Arrange
-    let handle = crate::runtime::QueryCancellationHandle::new();
+    let handle = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
@@ -509,8 +510,8 @@ fn should_admit_non_power_of_two_accumulator_growth_with_partial_copy_cancellati
     retention_tests::arm_copy_cancellation(handle);
     let result = original.append(&delta.rows, &controls);
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(
         original.rows.len(),

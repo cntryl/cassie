@@ -43,7 +43,8 @@ fn assert_native_time_series_path(before: &serde_json::Value, after: &serde_json
 #[test]
 fn should_preserve_signed_zero_float_partition_rows() {
     // Arrange
-    let _suite_query_scan_guard = cassie_storage::adapter::query_scan_control_test_guard();
+    let _suite_query_scan_guard =
+        cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -89,7 +90,8 @@ fn should_preserve_signed_zero_float_partition_rows() {
 #[test]
 fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
     // Arrange
-    let _suite_query_scan_guard = cassie_storage::adapter::query_scan_control_test_guard();
+    let _suite_query_scan_guard =
+        cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

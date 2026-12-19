@@ -1,6 +1,6 @@
 pub mod aggregate;
 mod array_order;
-pub mod batch;
+pub use cassie_executor::batch;
 mod execution;
 mod lineage_keys;
 mod search_lineage;
@@ -21,8 +21,8 @@ pub(crate) fn delete_document_with_referential_actions(
     table: &str,
     row_id: &str,
     payload: &serde_json::Value,
-    cancellation: crate::runtime::QueryCancellationHandle,
-) -> Result<bool, crate::app::CassieError> {
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<bool, cassie_runtime::CassieError> {
     execution::delete_document_with_referential_actions(
         cassie,
         table,
@@ -37,8 +37,6 @@ pub(crate) mod numeric_controlled_text;
 mod operator;
 pub mod projection;
 mod projection_types;
-#[doc(hidden)]
-pub mod retained_memory;
 pub mod scan;
 pub(crate) mod semantic;
 pub mod sort;
@@ -170,9 +168,9 @@ pub fn set_materialized_projection_maintenance_failure_point(enabled: bool) {
 }
 
 pub(crate) fn check_materialized_projection_maintenance_failure_point(
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     if MATERIALIZED_PROJECTION_MAINTENANCE_FAILPOINT.replace(false) {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "injected test failure during materialized projection maintenance".to_string(),
         ));
     }
@@ -184,9 +182,10 @@ pub fn set_projection_activation_failure_point(enabled: bool) {
     PROJECTION_ACTIVATION_FAILPOINT.set(enabled);
 }
 
-pub(crate) fn check_projection_activation_failure_point() -> Result<(), crate::app::CassieError> {
+pub(crate) fn check_projection_activation_failure_point() -> Result<(), cassie_runtime::CassieError>
+{
     if PROJECTION_ACTIVATION_FAILPOINT.replace(false) {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "injected projection failure before activation publication".to_string(),
         ));
     }

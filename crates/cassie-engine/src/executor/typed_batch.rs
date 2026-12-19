@@ -4,14 +4,14 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::QueryError;
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_runtime::CassieError;
 
 mod bound;
-pub(crate) mod capability;
+pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
 
 mod integer_filter;
@@ -21,7 +21,7 @@ mod native_scalar;
 mod operations;
 pub(crate) use operations::ChunkVisit;
 pub(crate) mod relational;
-pub(crate) mod relational_diagnostics;
+pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
 pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]
@@ -294,7 +294,7 @@ impl TypedBatch {
 
 pub(super) fn admitted<T>(
     value: T,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
 ) -> Accounted<T> {
     Accounted::from_admitted(value, memory)
 }

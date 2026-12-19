@@ -122,7 +122,8 @@ async fn cancel_merge_and_read_recovery(session: MergeSession) -> MergeCancellat
         RETURNING target.id, target.value, \
             pg_sleep_for(INTERVAL '60 seconds') IS NOT NULL AS wait_complete \
         /* issue_823_merge_cancel_after_update */";
-    let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    let (_pause_guard, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
     wire::write_frames(&mut writer, vec![wire::simple_query_frame(sleeping_merge)]).await;
     tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
         .await

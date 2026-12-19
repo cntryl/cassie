@@ -5,10 +5,11 @@
 //! bound `Value::String` parameter must match the same rows, so each one
 //! whose type the statement implies is rewritten to the same canonical text.
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::catalog::Catalog;
 use crate::sql::ast::ParsedStatement;
 use crate::types::{DataType, Value};
+use cassie_runtime::CassieError;
 
 #[path = "query_parameters/admission.rs"]
 mod admission;
@@ -99,8 +100,8 @@ pub(super) fn effective_parameter_type_oids(params: &[Value], declared: &[i32]) 
     oids
 }
 
-pub(super) fn parameter_shape_for_oids(oids: &[i32]) -> Vec<crate::runtime::ParameterShape> {
-    use crate::runtime::ParameterShape;
+pub(super) fn parameter_shape_for_oids(oids: &[i32]) -> Vec<cassie_runtime::cache::ParameterShape> {
+    use cassie_runtime::cache::ParameterShape;
 
     oids.iter()
         .map(

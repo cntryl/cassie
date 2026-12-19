@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use super::*;
-use crate::{config::CassieRuntimeLimits, runtime::QueryExecutionControls};
+use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_preserve_sync_when_existing_input_uses_remaining_parse_or_bind_capacity() {

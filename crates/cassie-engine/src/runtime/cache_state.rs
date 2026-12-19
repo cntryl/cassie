@@ -1,13 +1,10 @@
-use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::planner::physical::PhysicalPlan;
+use cassie_runtime::cache::PlanCacheKey;
 
-use super::{
-    current_time_millis, touch, ExecutionResultCacheKey, L1PlanEntry, L1PlanHit, PlanCacheKey,
-    RuntimeState,
-};
+use super::{current_time_millis, touch, L1PlanEntry, L1PlanHit, RuntimeState};
 
 #[cfg(test)]
 #[path = "cache_ownership_tests.rs"]
@@ -15,23 +12,6 @@ mod ownership_tests;
 #[cfg(test)]
 #[path = "cache_state_tests.rs"]
 mod tests;
-
-#[derive(Debug, Default)]
-pub(super) struct ExecutionResultCacheState {
-    // Retire the deque's duplicate keys before entry-held key leases.
-    pub(super) order: VecDeque<ExecutionResultCacheKey>,
-    pub(super) entries: HashMap<ExecutionResultCacheKey, ExecutionResultCacheEntry>,
-    pub(super) bytes: usize,
-    pub(super) map_memory: Option<super::QueryMemoryReservation>,
-    pub(super) order_memory: Option<super::QueryMemoryReservation>,
-}
-
-#[derive(Debug)]
-pub(super) struct ExecutionResultCacheEntry {
-    pub(super) result: cassie_runtime::QueryResult,
-    pub(super) bytes: usize,
-    pub(super) key_memory: super::QueryMemoryReservation,
-}
 
 impl RuntimeState {
     /// # Panics

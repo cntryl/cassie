@@ -3,16 +3,15 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use num_traits::ToPrimitive;
-
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::executor::semantic::compare_values;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, NullsOrder, OrderExpr, SortDirection};
 use crate::sql::functions::FunctionId;
 use crate::types::Value;
+use cassie_executor::aggregate::hypothetical::{count_ranks, rank_result, HypotheticalRank};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::value_clone_bytes;
+use cassie_runtime::CassieError;
 
 use super::super::{check_timeout, AggregateExecutionContext, QueryError};
 use super::inputs::RetainedInputs;
@@ -24,13 +23,6 @@ type OrderedInputs = RetainedInputs<Vec<Value>>;
 pub(super) enum InputProgress {
     Direct,
     Ordered,
-}
-
-#[derive(Clone, Copy)]
-struct RankCounts {
-    less: usize,
-    less_or_equal: usize,
-    dense_less: usize,
 }
 
 pub(super) fn evaluate(
@@ -61,8 +53,14 @@ pub(super) fn evaluate_observed(
         &mut direct.retained,
         &mut observe_retained,
     )?;
-    let counts = rank_counts(&inputs.values, &direct.values, order_by, context)?;
-    rank_result(function, inputs.values.len(), counts)
+    let counts = count_ranks(
+        &inputs.values,
+        &direct.values,
+        |left, right| compare_rows(left, right, order_by),
+        || check_timeout(context.controls),
+    )?;
+    let kind = rank_kind(function);
+    Ok(rank_result(kind, inputs.values.len(), counts)?)
 }
 
 fn collect_direct_inputs(
@@ -204,66 +202,15 @@ fn collect_ordered_inputs(
     Ok(inputs)
 }
 
-fn rank_counts(
-    inputs: &[Vec<Value>],
-    direct: &[Value],
-    order_by: &[OrderExpr],
-    context: &AggregateExecutionContext<'_>,
-) -> Result<RankCounts, QueryError> {
-    let mut less = 0_usize;
-    let mut less_or_equal = 0_usize;
-    let mut dense_less = 0_usize;
-    let mut previous_lower: Option<&[Value]> = None;
-    for input in inputs {
-        check_timeout(context.controls)?;
-        match compare_rows(input, direct, order_by) {
-            Ordering::Less => {
-                less = checked_increment(less, "hypothetical rank")?;
-                if previous_lower.is_none_or(|previous| {
-                    compare_rows(previous, input, order_by) != Ordering::Equal
-                }) {
-                    dense_less = checked_increment(dense_less, "hypothetical dense rank")?;
-                }
-                previous_lower = Some(input);
-                less_or_equal = checked_increment(less_or_equal, "hypothetical cume_dist")?;
-            }
-            Ordering::Equal => {
-                less_or_equal = checked_increment(less_or_equal, "hypothetical cume_dist")?;
-            }
-            Ordering::Greater => {}
-        }
-    }
-    Ok(RankCounts {
-        less,
-        less_or_equal,
-        dense_less,
-    })
-}
-
-fn rank_result(
-    function: &FunctionCall,
-    input_count: usize,
-    counts: RankCounts,
-) -> Result<Value, QueryError> {
+fn rank_kind(function: &FunctionCall) -> HypotheticalRank {
     match crate::sql::functions::function(&function.name)
         .expect("hypothetical-set metadata is registered")
         .id
     {
-        FunctionId::Rank => Ok(Value::Int64(rank_value(counts.less)?)),
-        FunctionId::DenseRank => Ok(Value::Int64(rank_value(counts.dense_less)?)),
-        FunctionId::PercentRank => {
-            let value = if input_count == 0 {
-                0.0
-            } else {
-                ratio(counts.less, input_count)?
-            };
-            Ok(Value::Float64(value))
-        }
-        FunctionId::CumeDist => {
-            let denominator = checked_increment(input_count, "hypothetical cume_dist")?;
-            let numerator = checked_increment(counts.less_or_equal, "hypothetical cume_dist")?;
-            Ok(Value::Float64(ratio(numerator, denominator)?))
-        }
+        FunctionId::Rank => HypotheticalRank::Rank,
+        FunctionId::DenseRank => HypotheticalRank::DenseRank,
+        FunctionId::PercentRank => HypotheticalRank::PercentRank,
+        FunctionId::CumeDist => HypotheticalRank::CumeDist,
         _ => unreachable!("only hypothetical-set aggregates reach this evaluator"),
     }
 }
@@ -311,26 +258,4 @@ fn nulls_first(order: &OrderExpr) -> bool {
         Some(NullsOrder::Last) => false,
         None => matches!(order.direction, SortDirection::Desc),
     }
-}
-
-fn checked_increment(value: usize, description: &str) -> Result<usize, QueryError> {
-    value
-        .checked_add(1)
-        .ok_or_else(|| CassieError::ResourceLimit(format!("{description} overflow")).into())
-}
-
-fn rank_value(preceding_rows: usize) -> Result<i64, QueryError> {
-    i64::try_from(checked_increment(preceding_rows, "hypothetical rank")?)
-        .map_err(|_| CassieError::ResourceLimit("hypothetical rank exceeds BIGINT".into()).into())
-}
-
-fn ratio(numerator: usize, denominator: usize) -> Result<f64, QueryError> {
-    let numerator = numerator
-        .to_f64()
-        .ok_or_else(|| CassieError::ResourceLimit("hypothetical rank exceeds FLOAT8".into()))?;
-    let denominator = denominator
-        .to_f64()
-        .filter(|value| *value != 0.0)
-        .ok_or_else(|| CassieError::ResourceLimit("hypothetical rank exceeds FLOAT8".into()))?;
-    Ok(numerator / denominator)
 }

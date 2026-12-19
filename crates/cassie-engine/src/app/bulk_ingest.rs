@@ -1,11 +1,15 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, Uuid};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
@@ -86,7 +90,7 @@ struct CopyRowsContext<'a, 'guard, 'options> {
     options: CopyIngestOptions<'options>,
     owner: Option<&'a crate::app::CopyCommandOwner>,
     publication: Option<&'a parking_lot::RecursiveRwLockReadGuard<'guard, ()>>,
-    controls: &'a crate::runtime::QueryExecutionControls,
+    controls: &'a cassie_runtime::controls::QueryExecutionControls,
 }
 
 impl Cassie {
@@ -379,7 +383,7 @@ impl Cassie {
                     {
                         return Err(reject_limit_error(options.reject_limit));
                     }
-                    crate::runtime::owned_memory::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
+                    cassie_runtime::memory::owned::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
                     skipped.push(rejected);
                     continue;
                 }
@@ -590,18 +594,18 @@ fn copy_value_to_json(
     };
 
     if matches!(&field.data_type, DataType::Json | DataType::Jsonb) {
-        let parsed = crate::runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
+        let parsed = cassie_runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
             .map_err(|error| match error {
-                crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+                cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
                     let detail =
-                        crate::runtime::accounted::json_arena::syntax_error(value.as_bytes());
+                        cassie_runtime::accounted::json_arena::syntax_error(value.as_bytes());
                     cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("field '{}' expects JSON: {detail}", field.name),
                     )
                     .into()
                 }
-                crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+                cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
             })?;
         if field.data_type == DataType::Jsonb {
             crate::types::jsonb::format(parsed.get()).map_err(CassieError::TypeInput)?;
@@ -613,7 +617,7 @@ fn copy_value_to_json(
     let allocation = match &field.data_type {
         DataType::Vector(_) | DataType::Array(_) => {
             let bytes =
-                crate::runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
+                cassie_runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
             Some(controls.reserve_query_memory(bytes)?)
         }
         _ => None,
@@ -621,7 +625,7 @@ fn copy_value_to_json(
     let value = copy_non_json_value(value, field)?;
     let memory = allocation
         .map(|mut reservation| {
-            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
+            let retained = cassie_runtime::accounted::json::retained_bytes(&value)?;
             if retained > reservation.bytes() {
                 reservation.try_grow(retained - reservation.bytes())?;
             } else {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use cassie::app::CassieError;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use reqwest::StatusCode;
 use tokio::io::AsyncWriteExt;
 

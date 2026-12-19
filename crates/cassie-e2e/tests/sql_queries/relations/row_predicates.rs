@@ -200,7 +200,7 @@ fn should_release_row_admission_given_a_memory_limit_when_follow_up_queries_exec
     let recovery = fixture.execute("SELECT ROW(1) = ROW(1)");
     // Assert
     assert!(
-        matches!(rejected, Err(cassie::app::CassieError::ResourceLimit(_))),
+        matches!(rejected, Err(cassie_runtime::CassieError::ResourceLimit(_))),
         "{rejected:?}"
     );
     assert_eq!(before, after);
@@ -214,7 +214,7 @@ fn should_release_row_admission_given_a_memory_limit_when_follow_up_queries_exec
 fn should_recover_row_queries_given_prior_cancellation_when_the_same_instance_is_reused() {
     // Arrange
     let fixture = sql_fixture("row-cancel-recovery", &[]);
-    let cancellation = cassie::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
     // Act
     let rejected = fixture.cassie.execute_sql_with_cancellation(
@@ -226,7 +226,7 @@ fn should_recover_row_queries_given_prior_cancellation_when_the_same_instance_is
     let recovery = fixture.execute("SELECT ROW(1,2) < ROW(2,0)");
     // Assert
     assert!(
-        matches!(rejected, Err(cassie::app::CassieError::QueryCanceled)),
+        matches!(rejected, Err(cassie_runtime::CassieError::QueryCanceled)),
         "{rejected:?}"
     );
     assert_eq!(

@@ -6,13 +6,14 @@
 //! fields of a composite column or cast in the SELECT list. The pass rewrites
 //! those forms into ordinary `ROW(...)` casts and field selections before
 //! binding, so the rest of the engine only sees constructs it already handles.
-use super::{BindingContext, CassieError, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{BindingContext, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{
     CastIdentity, FunctionCall, ParsedStatement, QueryStatement, FIELD_ACCESS_ALL,
     FIELD_ACCESS_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
 use crate::types::composite::CompositeRef;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 #[path = "whole_row_derived.rs"]
 mod derived;

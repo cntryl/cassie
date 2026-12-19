@@ -2,9 +2,10 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::{Batch, BatchRow, Expr, QueryError, QueryExecutionControls};
-use crate::executor::retained_memory::{add, lookup_bytes, mul};
+use super::{Batch, BatchRow, Expr, QueryError};
 use crate::executor::typed_batch::{relational::TupleKeys, relational_diagnostics, row_bridge};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 pub(super) fn apply(
     batches: Vec<Batch>,
@@ -80,7 +81,7 @@ pub(super) fn apply(
 fn resolve_bytes(
     rows: &[BatchRow],
     expressions: &[Expr],
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     let scratch = expressions.iter().try_fold(0, |bytes, expr| {
         let Expr::Column(name) = expr else {
             unreachable!("direct expressions selected")

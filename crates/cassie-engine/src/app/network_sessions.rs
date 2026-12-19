@@ -8,8 +8,9 @@ use getrandom::fill;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::app::{AuthenticatedPrincipal, Cassie, CassieError, CassieSession, NetworkPrincipal};
+use crate::app::{AuthenticatedPrincipal, Cassie, CassieSession, NetworkPrincipal};
 use crate::catalog::{normalize_role_name, RoleMeta};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::StorageFamily;
 
 const SESSION_KEY_PREFIX: &[u8] = b"cassie.rest.session.";
@@ -134,7 +135,7 @@ fn issue_transaction(
     tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
     let revision = tx
         .get(SESSION_QUOTA_REVISION_KEY)
-        .map_err(CassieError::from)?
+        .map_err(cassie_storage::runtime_error::midge_error)?
         .map_or(Ok(0_u64), |value| {
             serde_json::from_slice(&value).map_err(|error| {
                 CassieError::Parse(format!("invalid REST quota revision: {error}"))
@@ -142,9 +143,9 @@ fn issue_transaction(
         })?;
     let entries = tx
         .scan(&Query::new().prefix(SESSION_KEY_PREFIX.to_vec().into()))
-        .map_err(CassieError::from)?
+        .map_err(cassie_storage::runtime_error::midge_error)?
         .try_collect()
-        .map_err(CassieError::from)?;
+        .map_err(cassie_storage::runtime_error::midge_error)?;
     let normalized_user = normalize_role_name(&role.name);
     let mut active = 0_usize;
     let mut active_for_user = 0_usize;
@@ -334,9 +335,10 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     use super::{authenticate, issue, issue_with_limits, revoke, session_key, SESSION_TTL_SECONDS};
-    use crate::app::{Cassie, CassieError};
+    use crate::app::Cassie;
     use crate::catalog::RoleMeta;
     use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
+    use cassie_runtime::CassieError;
 
     fn test_root_password() -> &'static str {
         static TEST_ROOT_PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();

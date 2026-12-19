@@ -1,9 +1,9 @@
 //! Exercises only the existing persisted field/operator/JSON-value CHECK shape.
 
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::catalog::{canonical_relation_name, ConstraintCheck};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn metadata_fixture(label: &str, setup: &[&str]) -> SqlFixture {
     let fixture = sql_fixture(label, &[]);

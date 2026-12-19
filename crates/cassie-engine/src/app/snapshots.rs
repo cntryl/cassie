@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{current_time_millis, Cassie, CassieError, Midge};
+use super::{current_time_millis, Cassie, Midge};
+use cassie_runtime::CassieError;
 
 const SNAPSHOT_FORMAT_VERSION: u16 = 1;
 const SNAPSHOT_MANIFEST_FILE: &str = "cassie-snapshot-manifest.json";

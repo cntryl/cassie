@@ -2,10 +2,11 @@ use std::collections::{BTreeSet, VecDeque};
 use std::future::{ready, Ready};
 use std::path::PathBuf;
 
-use cassie::app::{Cassie, CassieError, ProjectionReplayBatch, ProjectionReplayEvent};
+use cassie::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::catalog::ProjectionMeta;
 use cassie::runtime::ParallelAggregationSnapshot;
 use cassie::types::{Value, Vector};
+use cassie_runtime::CassieError;
 use serde_json::json;
 
 use super::context::{usize_mod_i64, BenchContext};

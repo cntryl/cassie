@@ -2,13 +2,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
 use cassie::embeddings::{DistanceMetric, HnswIndexOptions, NormalizedVectorRecord};
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
 use cassie::types::{Value, Vector};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 use super::support_sql as support;
 use support::*;

@@ -2,8 +2,8 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::execution::aggregate_exec::collection_json::OutputRow;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::{ArrayDimension, SqlArray};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

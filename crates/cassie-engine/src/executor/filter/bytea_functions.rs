@@ -13,7 +13,7 @@ pub(super) fn evaluate<R: super::RowAccess + ?Sized>(
     function: &super::FunctionCall,
     row: &R,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<Value, QueryError>> {
     if super::bytea_slices::is_overloaded(name)
         && function
@@ -37,7 +37,7 @@ fn run_digest<R: super::RowAccess + ?Sized>(
     function: &super::FunctionCall,
     row: &R,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     if args.iter().any(|value| matches!(value, Value::Null)) {
         return Ok(Value::Null);
@@ -79,9 +79,11 @@ fn run_digest<R: super::RowAccess + ?Sized>(
         ]
         .contains(&algorithm.as_str())
         {
-            return Err(QueryError::Cassie(crate::app::CassieError::Unsupported(
-                format!("pgcrypto digest algorithm '{algorithm}' is outside the selected profile"),
-            )));
+            return Err(QueryError::Cassie(
+                cassie_runtime::CassieError::Unsupported(format!(
+                    "pgcrypto digest algorithm '{algorithm}' is outside the selected profile"
+                )),
+            ));
         }
         return Err(invalid(format!("unknown digest algorithm '{algorithm}'")));
     }
@@ -125,7 +127,7 @@ fn expression_is_bytea<R: super::RowAccess + ?Sized>(expression: &super::Expr, r
 fn run(
     name: &str,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     if args.iter().any(|value| matches!(value, Value::Null)) {
         return Ok(Value::Null);
@@ -171,7 +173,7 @@ fn run(
                 .len()
                 .checked_mul(if bits { 8 } else { 1 })
                 .ok_or_else(|| {
-                    QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+                    QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
                         "BYTEA bit length overflow".into(),
                     ))
                 })?;
@@ -179,7 +181,7 @@ fn run(
                 .ok()
                 .filter(|index| *index < length)
                 .ok_or_else(|| {
-                    QueryError::Cassie(crate::app::CassieError::ByteaIndex {
+                    QueryError::Cassie(cassie_runtime::CassieError::ByteaIndex {
                         index,
                         maximum: i64::try_from(length).unwrap_or(i64::MAX) - 1,
                     })
@@ -213,7 +215,7 @@ fn run(
 }
 
 fn invalid(message: String) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::InvalidParameterValue(message))
+    QueryError::Cassie(cassie_runtime::CassieError::InvalidParameterValue(message))
 }
 
 fn carrier(bytes: &[u8], work: &Work<'_>) -> Result<String, QueryError> {

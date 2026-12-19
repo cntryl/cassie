@@ -7,7 +7,7 @@ use crate::types::{IntegerOperation, IntegerWidth};
 pub(super) fn cast(
     value: &ScalarValue,
     width: IntegerWidth,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let value = match value {
         ScalarValue::Int(value) => *value,
@@ -29,12 +29,14 @@ pub(super) fn cast(
             return bits
                 .to_integer(bits_width)
                 .map(ScalarValue::Int)
-                .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)));
+                .map_err(|error| {
+                    QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))
+                });
         }
         // `numeric` rounds half away from zero (`numeric_int8`).
         ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(numeric)) => numeric
             .to_i64_rounded()
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)))?
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?
             .ok_or_else(|| range(width))?,
         ScalarValue::Typed(typed) => {
             return match typed.as_f64() {
@@ -111,7 +113,7 @@ pub(super) fn input(input: &str, width: IntegerWidth) -> Result<ScalarValue, Que
 pub(super) fn controlled_input(
     input: &str,
     width: IntegerWidth,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let value = match integer::parse(input, width) {
         Ok(value) => return Ok(ScalarValue::Int(value)),
@@ -127,7 +129,7 @@ pub(super) fn controlled_input(
         IntegerInputError::Range => ScalarLiteralDiagnostic::Range(name),
     };
     let capacity = diagnostic.capacity(input).ok_or_else(|| {
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
             "integer diagnostic capacity overflow".into(),
         ))
     })?;
@@ -136,7 +138,7 @@ pub(super) fn controlled_input(
         .transpose()?;
     let mut message = String::new();
     message.try_reserve_exact(capacity).map_err(|error| {
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(format!(
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to allocate integer input diagnostic: {error}"
         )))
     })?;
@@ -211,9 +213,9 @@ mod review_tests {
     #[test]
     fn should_admit_runtime_integer_diagnostics_before_copying_input() {
         // Arrange
-        use crate::app::CassieError;
         use crate::config::CassieRuntimeLimits;
-        use crate::runtime::QueryExecutionControls;
+        use cassie_runtime::controls::QueryExecutionControls;
+        use cassie_runtime::CassieError;
         let input = "xxxxxxxxxxxxxxxx";
         let expected = "invalid input syntax for type integer: \"xxxxxxxxxxxxxxxx\"";
         let controls = |budget| {

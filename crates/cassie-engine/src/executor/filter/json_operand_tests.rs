@@ -1,7 +1,8 @@
 use super::OwnedOperand;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::{json_concat::as_json_document, ScalarValue};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -151,7 +152,7 @@ fn should_release_converted_operands_when_final_owner_is_foreign() {
     assert!(matches!(
         result,
         Err(crate::executor::QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(message)
+            cassie_runtime::CassieError::ResourceLimit(message)
         )) if message == "JSON deletion owner uses a different query tracker"
     ));
     assert!(run_controls.peak_query_memory_bytes() > 0);

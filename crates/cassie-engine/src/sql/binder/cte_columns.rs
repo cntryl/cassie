@@ -1,10 +1,9 @@
 //! Bind CTE declarations and expose their ordered row shape.
 
 use super::super::bind_recursive_cte_query;
-use super::{
-    BindingContext, CassieError, Catalog, CteQuery, CteScope, HashMap, HashSet, QuerySource,
-};
+use super::{BindingContext, Catalog, CteQuery, CteScope, HashMap, HashSet, QuerySource};
 use crate::sql::ast::CommonTableExpression;
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_declarations(
     ctes: Vec<CommonTableExpression>,

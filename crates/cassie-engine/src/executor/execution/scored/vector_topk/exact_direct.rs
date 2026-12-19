@@ -9,20 +9,8 @@ use super::exact::{filter_document, ExactVectorRequest, FilterContext, FilterOut
 use super::QueryError;
 use crate::app::Cassie;
 use crate::midge::row_blob::VectorColumn;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, MidgeRowCursor};
-
-const DIRECT_PAGE_BYTE_TARGET: usize = 1 << 20;
-const DIRECT_PAGE_ROWS_MAX: usize = 256;
-/// Per-row bookkeeping beyond the vector buffer.
-const DIRECT_ROW_OVERHEAD_BYTES: usize = 256;
-
-/// Rows per storage page so the in-flight `f32` buffers stay near the page byte target.
-pub(super) fn direct_page_rows(dimensions: usize) -> usize {
-    let row_bytes = dimensions
-        .saturating_mul(size_of::<f32>())
-        .saturating_add(DIRECT_ROW_OVERHEAD_BYTES);
-    (DIRECT_PAGE_BYTE_TARGET / row_bytes).clamp(1, DIRECT_PAGE_ROWS_MAX)
-}
 
 /// The cursor, vector column, ranker and scanned-row counter one direct scan advances.
 pub(super) struct DirectScan<'a, 'r> {

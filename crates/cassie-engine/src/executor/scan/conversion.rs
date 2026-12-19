@@ -3,17 +3,18 @@ use super::{
     projected_document_matches, projected_field_value, push_row_identity, typed_row, Cassie,
     CollectionSchema, ProjectedDocumentFilter,
 };
-use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{row_identity::is_identity_reference, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{AccountedDocument, DocumentRef};
 
 mod accounting;
 mod proven;
 pub(crate) use accounting::identifier_scratch_bytes;
-pub(crate) use proven::{own_proven_document, ProvenLayout};
+pub(crate) use proven::own_proven_document;
 
 pub(super) enum InputBatch {
     Accounted(Vec<AccountedDocument>),

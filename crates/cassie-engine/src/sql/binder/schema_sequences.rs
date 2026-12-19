@@ -1,8 +1,9 @@
 use super::{
-    normalize_relation_name, AlterSequenceStatement, AlterTableOperation, BindingContext,
-    CassieError, Catalog, CatalogObjectKind, CreateSequenceStatement, DropSequenceStatement,
-    HashSet,
+    normalize_relation_name, AlterSequenceStatement, AlterTableOperation, BindingContext, Catalog,
+    CreateSequenceStatement, DropSequenceStatement, HashSet,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 pub(super) fn bind_create_sequence(
     mut statement: CreateSequenceStatement,

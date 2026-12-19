@@ -1,8 +1,9 @@
 //! A clean parameterless admission is reused only in the same statement,
 //! user, database, search path and catalog revision, and never changes an outcome.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie_runtime::CassieError;
 
 const READ: &str = "SELECT title FROM admission_rows WHERE flag = 'maybe'";
 

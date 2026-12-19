@@ -418,7 +418,7 @@ fn should_resolve_bounded_array_lookup_signatures() {
         ]]
     );
     match &invalid {
-        cassie::app::CassieError::ObjectIdentifier(
+        cassie_runtime::CassieError::ObjectIdentifier(
             error @ cassie::types::ObjectIdentifierError::TypeNameSyntax(name),
         ) => {
             assert_eq!(name, "integer[\u{00a0}2]");

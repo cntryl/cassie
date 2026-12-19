@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::support_pgwire as wire;
 use crate::support_sql_fixture::sql_fixture_with_config;
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 

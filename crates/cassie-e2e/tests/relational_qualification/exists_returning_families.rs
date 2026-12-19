@@ -2,7 +2,7 @@
 use crate::support_returning_families::{
     assert_fresh_rows, assert_result, ids, inserted_rows, matched_rows, seeded, sql,
 };
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 const COLUMNS: &[(&str, bool)] = &[
     ("id", false),

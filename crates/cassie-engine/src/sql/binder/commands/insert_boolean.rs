@@ -2,11 +2,11 @@
 
 use super::super::{boolean_contexts, coalesce_results::ResultTypes};
 use super::{
-    BindingContext, CassieError, Catalog, CollectionSchema, DataType, Expr, HashMap, InsertSource,
-    SelectItem,
+    BindingContext, Catalog, CollectionSchema, DataType, Expr, HashMap, InsertSource, SelectItem,
 };
 use crate::sql::ast::{CommonTableExpression, InsertStatement, QuerySource, SelectStatement};
 use crate::types::Schema;
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     statement: &mut InsertStatement,

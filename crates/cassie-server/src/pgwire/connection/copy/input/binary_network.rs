@@ -1,8 +1,9 @@
 //! Fixed-stack MAC and `pg_lsn` output for admitted binary COPY fields.
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{typed::TypedValue, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 fn mac(bytes: &[u8], output: &mut [u8; 23]) -> usize {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -76,7 +77,7 @@ pub(super) fn decode(
     let memory = controls.reserve_query_memory(length)?;
     let mut text = String::new();
     text.try_reserve_exact(length)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > length {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY network capacity".into(),

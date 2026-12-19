@@ -1,10 +1,11 @@
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name,
     is_system_schema, parse_name, Catalog, ParsedName, DEFAULT_SCHEMA,
 };
 use crate::sql::ast::IdentifierPath;
 use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 pub(crate) fn effective_search_path(
     catalog: &Catalog,
     database: &str,
@@ -455,9 +456,9 @@ pub fn resolve_schema_name(
 #[cfg(test)]
 mod tests {
     use super::{resolve_relation_name, BindingContext};
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
     use crate::types::DataType;
+    use cassie_runtime::CassieError;
 
     fn catalog_with_collections(names: &[&str]) -> Catalog {
         let catalog = Catalog::new();

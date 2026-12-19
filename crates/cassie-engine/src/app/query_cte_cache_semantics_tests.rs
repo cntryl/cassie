@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::types::Value;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 
 const SQL: &str = "WITH \"Base\" AS (SELECT 77 AS x) SELECT x FROM \"Base\"";
 const LEGACY_SQL: &str = "WITH \"Base\" AS (SELECT 77 AS x) SELECT x FROM public.\"Base\"";

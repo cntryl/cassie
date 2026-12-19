@@ -2,12 +2,13 @@
 
 use super::portal_state::{write_fresh_result, FreshPortalWriteRequest};
 use super::{
-    sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession, ExecutionMode,
+    sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession,
     ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
-use crate::runtime::{
-    PgwireQueryCancellationGuard, QueryCancellationHandle, QueryExecutionControls,
-};
+use crate::runtime::PgwireQueryCancellationGuard;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) struct PreparedPortalRequest<'a> {
     pub(super) portal_name: &'a str,

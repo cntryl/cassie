@@ -5,9 +5,10 @@
 //! authority is shared by the session and every detached statement fork of the
 //! same transaction; a new transaction gets a fresh one.
 
-use super::{CassieError, CassieSession, SessionTransactionStatus};
-use crate::app::TransactionErrorKind;
+use super::{CassieSession, SessionTransactionStatus};
 use crate::sql::ast::QueryStatement;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use parking_lot::Mutex;
 
 /// The only name of the transaction-local projection write mode parameter.

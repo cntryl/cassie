@@ -1,9 +1,10 @@
 //! Admitted parameter error conversion.
-use super::{CassieError, ExtendedQueryError, PgWireError, PgWireSeverity};
+use super::{ExtendedQueryError, PgWireError, PgWireSeverity};
+use cassie_runtime::CassieError;
 impl ExtendedQueryError {
     pub(super) fn parameter_admission(
         error: crate::sql::ParameterAdmissionError,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Self {
         use crate::sql::ParameterAdmissionError;
 

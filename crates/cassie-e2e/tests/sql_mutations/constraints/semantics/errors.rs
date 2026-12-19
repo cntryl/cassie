@@ -324,7 +324,7 @@ fn should_reject_insert_when_unique_index_value_is_duplicate() {
         // Assert
         assert!(matches!(
             inserted,
-            Err(cassie::app::CassieError::UniqueViolation { constraint, .. })
+            Err(cassie_runtime::CassieError::UniqueViolation { constraint, .. })
                 if constraint == cassie::catalog::local_name(&index.name)
         ));
 
@@ -390,7 +390,7 @@ fn should_reject_update_when_unique_index_value_conflicts() {
         // Assert
         assert!(matches!(
             updated,
-            Err(cassie::app::CassieError::UniqueViolation { constraint, .. })
+            Err(cassie_runtime::CassieError::UniqueViolation { constraint, .. })
                 if constraint == cassie::catalog::local_name(&index.name)
         ));
 

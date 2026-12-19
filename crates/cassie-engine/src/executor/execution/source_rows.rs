@@ -35,16 +35,16 @@ use std::collections::HashMap;
 use crate::catalog::qualifier_variants;
 use crate::catalog::virtual_views;
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem, SelectSet, SetOperator};
 use crate::types::{DataType, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     batch, filter, row_signature, Batch, BatchRow, CassieSession, FunctionMeta, LogicalPlan,
     QueryError,
 };
 
-type SetMemory = Vec<crate::runtime::QueryMemoryReservation>;
+type SetMemory = Vec<cassie_runtime::controls::QueryMemoryReservation>;
 
 pub(super) fn schema_text_fields(schema: &Schema) -> Vec<String> {
     schema
@@ -71,7 +71,7 @@ pub(super) fn clone_outer_row(
     outer_row: &BatchRow,
     controls: &QueryExecutionControls,
 ) -> Result<BatchRow, QueryError> {
-    use crate::executor::retained_memory::add;
+    use cassie_runtime::memory::retained::add;
     use std::mem::size_of;
     super::super::check_timeout(controls)?;
     let bytes = add(
@@ -80,7 +80,7 @@ pub(super) fn clone_outer_row(
             outer_row.pending_lookup_bytes()?,
         )?,
         size_of::<BatchRow>()
-            + size_of::<crate::runtime::QueryMemoryReservation>()
+            + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
             + 4 * size_of::<usize>(),
     )?;
     let memory = std::sync::Arc::new(controls.reserve_query_memory(bytes)?);
@@ -540,8 +540,8 @@ fn sort_union_all_rows(
     right: Vec<BatchRow>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
     use crate::executor::semantic::SemanticValue;
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
     let count = add(left.len(), right.len())?;
     let mut bytes = mul(

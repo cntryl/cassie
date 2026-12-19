@@ -1,12 +1,13 @@
 //! `UPDATE ... FROM`, `DELETE ... USING`, tuple-subquery assignments and
 //! `RETURNING` row images bind against the target joined to its source.
 
-use super::super::{coalesce_results::ResultTypes, BindingContext, CassieError, Catalog, HashSet};
+use super::super::{coalesce_results::ResultTypes, BindingContext, Catalog, HashSet};
 use super::mutations::{
     bind_assignments, bind_mutation_source, bind_predicate, bind_returning, resolve_target,
     row_image_fields, target_qualifier, JoinedScope,
 };
 use crate::sql::ast::{DeleteStatement, Expr, IdentifierPath, QuerySource, UpdateStatement};
+use cassie_runtime::CassieError;
 
 #[must_use]
 pub(super) fn update_needs_joined_binding(statement: &UpdateStatement) -> bool {

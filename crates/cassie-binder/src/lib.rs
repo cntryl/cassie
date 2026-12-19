@@ -1,4 +1,8 @@
-//! SQL name resolution and session binding inputs.
+//! SQL name resolution, type selection and session binding inputs.
+
+pub mod aliases;
+pub mod conditional;
+
 use cassie_catalog::{normalize_search_path, LookupScope};
 use cassie_core::catalog::scope::DEFAULT_SCHEMA;
 

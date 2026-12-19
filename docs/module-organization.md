@@ -21,7 +21,7 @@ owning workspace packages.
 | [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Request controls, statement counters, cache keys, SQL result cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
 | [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
-| [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
+| [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
 | [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed column scan eligibility, validity bitmaps and selected integer lane iteration |
 | [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity generation rules and removal of overridden input values |
@@ -68,6 +68,12 @@ owns its keys, leases and eviction order. It checks current data and schema
 epochs under the cache lock. Shared memory pressure can reclaim the cache
 while another request admits a pinned result. The engine selects settings,
 installs the pressure callback, records metrics and retains physical plans.
+
+The [binder](../crates/cassie-binder/src/lib.rs) maps alias fields in source
+order and resolves local references before consulting outer scopes. Conditional
+coercion asks the engine for expression types only after selecting a supported
+function and checking for a previously installed COALESCE anchor. The engine
+still supplies catalog lookups, nested statement traversal and diagnostics.
 
 The engine passes a borrowed [lookup scope](../crates/cassie-catalog/src/lib.rs)
 from the binding context to object resolution. The engine checks schema access

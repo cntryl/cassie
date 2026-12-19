@@ -20,6 +20,8 @@ pub(crate) use graph_table::{
     property_types as graph_table_property_types, resolve_graph,
     tables_read as graph_table_tables_read,
 };
+mod coalesce_coercion;
+mod coalesce_results;
 #[path = "binder/grouped_projection.rs"]
 mod grouped_projection;
 mod grouping_indicator;
@@ -37,6 +39,8 @@ mod like_predicates;
 mod pagination_references;
 #[path = "binder/record_sources.rs"]
 mod record_sources;
+#[cfg(test)]
+mod result_coercion;
 #[path = "binder/string_operators.rs"]
 mod string_operators;
 mod symmetric_between;
@@ -48,12 +52,6 @@ pub(crate) mod unary_numeric;
 pub(crate) mod values;
 #[path = "binder/weighted_paths.rs"]
 mod weighted_paths;
-pub(crate) use coalesce_coercion::has_float_domain as coalesce_has_float_domain;
-mod coalesce_coercion;
-mod result_coercion;
-pub(crate) use result_coercion::case_operand as generated_float_coercion_case_operand;
-pub(crate) use result_coercion::original_operand as generated_float_coercion_operand;
-mod coalesce_results;
 pub(crate) use coalesce_results::validate_plan as validate_coalesce_plan;
 #[path = "binder/boolean_parameters.rs"]
 mod boolean_parameters;
@@ -142,17 +140,14 @@ pub(crate) use numeric_outputs::infer_plan_output_contract;
 mod alias_admission;
 #[path = "binder/aliases.rs"]
 mod aliases;
-#[path = "binder/json_predicates.rs"]
-mod json_predicates;
-#[path = "binder/own_qualifier.rs"]
-mod own_qualifier;
-#[path = "binder/whole_row.rs"]
-mod whole_row;
-pub(crate) use aliases::qualifier as alias_row_qualifier;
 #[path = "binder/cte_bodies.rs"]
 pub(crate) mod cte_bodies;
+#[path = "binder/json_predicates.rs"]
+mod json_predicates;
 #[path = "binder/nested_qualifiers.rs"]
 mod nested_qualifiers;
+#[path = "binder/own_qualifier.rs"]
+mod own_qualifier;
 #[path = "binder/projections.rs"]
 mod projections;
 #[path = "binder/recursive.rs"]
@@ -166,6 +161,8 @@ mod schema;
 mod schema_sequences;
 #[path = "binder/vector_dependencies.rs"]
 mod vector_dependencies;
+#[path = "binder/whole_row.rs"]
+mod whole_row;
 pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_extension};
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
@@ -203,7 +200,6 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-pub(crate) use inference::common_case_type;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
 #[doc(hidden)]

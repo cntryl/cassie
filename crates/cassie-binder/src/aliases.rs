@@ -3,6 +3,7 @@
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::hash::BuildHasher;
 
 mod rewrite;
 
@@ -41,6 +42,9 @@ pub enum AliasResolutionError {
 }
 
 /// Encodes an alias as the existing internal row qualifier.
+///
+/// # Panics
+/// Panics if formatting a byte into a string fails.
 #[must_use]
 pub fn qualifier(alias: &str) -> String {
     let name = ColumnIdentifierPath::parse(alias)
@@ -65,25 +69,22 @@ pub fn qualifier(alias: &str) -> String {
 ///
 /// Returns [`AliasResolutionError::TooManyColumnAliases`] when aliases outnumber
 /// source fields.
-#[must_use]
-pub fn ordered_fields(
-    fields: impl IntoIterator<Item = (String, String)>,
+pub fn ordered_fields<'a>(
+    fields: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
     aliases: &[String],
 ) -> Result<Vec<(String, String)>, AliasResolutionError> {
-    let fields = fields.into_iter().collect::<Vec<_>>();
     if aliases.len() > fields.len() {
         return Err(AliasResolutionError::TooManyColumnAliases);
     }
     Ok(fields
-        .into_iter()
         .enumerate()
         .map(|(index, (visible, physical))| {
             (
                 aliases
                     .get(index)
                     .cloned()
-                    .unwrap_or_else(|| ColumnIdentifierPath::stored_field_key(&visible)),
-                ColumnIdentifierPath::stored_field_key(&physical),
+                    .unwrap_or_else(|| ColumnIdentifierPath::stored_field_key(visible)),
+                ColumnIdentifierPath::stored_field_key(physical),
             )
         })
         .collect())
@@ -99,7 +100,6 @@ pub fn ordered_fields(
 ///
 /// Returns a typed resolution error for malformed, ambiguous, hidden, or undefined
 /// references, and preserves the planner diagnostic for a hidden relation qualifier.
-#[must_use]
 pub fn resolve_reference(
     name: &str,
     namespaces: &[Namespace],
@@ -210,12 +210,11 @@ pub fn resolve_reference(
 ///
 /// Returns the same typed resolution errors as [`resolve_reference`] when no outer
 /// field claims the unresolved reference.
-#[must_use]
 pub fn resolve_reference_with_outer(
     name: &str,
     namespaces: &[Namespace],
     single: bool,
-    outer_fields: &HashSet<String>,
+    outer_fields: &HashSet<String, impl BuildHasher>,
 ) -> Result<String, AliasResolutionError> {
     let path = ColumnIdentifierPath::parse(name).map_err(AliasResolutionError::InvalidReference)?;
     if let Some(qualifier) = path.namespace_qualifier() {
@@ -342,14 +341,11 @@ mod tests {
     #[test]
     fn should_apply_partial_column_aliases_in_source_order() {
         // Arrange
-        let fields = vec![
-            ("first_name".to_owned(), "first_name".to_owned()),
-            ("last_name".to_owned(), "last_name".to_owned()),
-        ];
+        let fields = [("first_name", "first_name"), ("last_name", "last_name")];
         let aliases = ["given_name".to_owned()];
 
         // Act
-        let result = super::ordered_fields(fields, &aliases);
+        let result = super::ordered_fields(fields.into_iter(), &aliases);
 
         // Assert
         assert_eq!(
@@ -364,11 +360,11 @@ mod tests {
     #[test]
     fn should_reject_excess_column_aliases() {
         // Arrange
-        let fields = vec![("only_field".to_owned(), "physical_field".to_owned())];
+        let fields = [("only_field", "physical_field")];
         let aliases = ["first".to_owned(), "second".to_owned()];
 
         // Act
-        let result = super::ordered_fields(fields, &aliases);
+        let result = super::ordered_fields(fields.into_iter(), &aliases);
 
         // Assert
         assert_eq!(result, Err(AliasResolutionError::TooManyColumnAliases));

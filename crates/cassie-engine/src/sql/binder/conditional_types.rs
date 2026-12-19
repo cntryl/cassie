@@ -2,9 +2,7 @@
 use super::coalesce_results::ResultTypes;
 use super::{CassieError, DataType, Expr, FunctionCall, SelectItem};
 
-pub(super) fn is_conditional(name: &str) -> bool {
-    cassie_binder::conditional::is_conditional(name)
-}
+use cassie_binder::conditional::is_conditional;
 
 pub(super) fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, CassieError> {
     cassie_binder::conditional::result_type(name, arguments).map_err(to_cassie_error)
@@ -117,15 +115,9 @@ pub(super) fn coerce_expression(expr: &mut Expr, types: &ResultTypes) {
 }
 
 pub(super) fn coerce_function(function: &mut FunctionCall, types: &ResultTypes) {
-    if !is_conditional(&function.name) {
-        return;
-    }
-    let argument_types = function
-        .args
-        .iter()
-        .map(|argument| types.expression_type(argument))
-        .collect::<Vec<_>>();
-    cassie_binder::conditional::coerce_function(function, &argument_types);
+    cassie_binder::conditional::coerce_function(function, |argument| {
+        types.expression_type(argument)
+    });
 }
 
 pub(super) fn coerce_item(item: &mut SelectItem, types: &ResultTypes) {

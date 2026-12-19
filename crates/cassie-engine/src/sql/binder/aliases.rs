@@ -15,12 +15,7 @@ pub(super) fn columns(
     scope: &CteScope<'_>,
 ) -> Result<Vec<(String, String)>, CassieError> {
     let (names, implicit_identity) = match source {
-        QuerySource::Values { rows } => (
-            super::values::names(rows)
-                .map(|name| (name.clone(), name))
-                .collect(),
-            false,
-        ),
+        QuerySource::Values { rows } => (super::values::names(rows).collect(), false),
 
         QuerySource::Collection(name) => {
             let schema = super::inference::relation_output_schema(catalog, name)?;
@@ -33,7 +28,7 @@ pub(super) fn columns(
                 schema
                     .fields
                     .into_iter()
-                    .map(|field| (field.name.clone(), field.name))
+                    .map(|field| field.name)
                     .collect::<Vec<_>>(),
                 implicit,
             )
@@ -57,9 +52,9 @@ pub(super) fn columns(
                         let visible = if identity_alias && name == "_id" {
                             "id"
                         } else {
-                            name
+                            name.as_str()
                         };
-                        (visible.to_owned(), row.name.clone())
+                        (visible, row.name.as_str())
                     }),
                 aliases,
             )
@@ -68,17 +63,11 @@ pub(super) fn columns(
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             return columns(source, aliases, catalog, scope);
         }
-        QuerySource::Subquery { select, .. } => (
-            subquery_names(select, catalog, scope)?
-                .into_iter()
-                .map(|name| (name.clone(), name))
-                .collect(),
-            false,
-        ),
+        QuerySource::Subquery { select, .. } => (subquery_names(select, catalog, scope)?, false),
         QuerySource::TableFunction { .. } => (
             super::select::table_function_columns(source)
                 .into_iter()
-                .map(|(name, _)| (name.clone(), name))
+                .map(|(name, _)| name)
                 .collect(),
             false,
         ),
@@ -89,17 +78,14 @@ pub(super) fn columns(
             ));
         }
     };
-    let fields = names
-        .into_iter()
-        .enumerate()
-        .map(|(index, (visible, physical))| {
-            let physical = if index == 0 && implicit_identity {
-                "_id".to_owned()
-            } else {
-                physical
-            };
-            (visible, physical)
-        });
+    let fields = names.iter().enumerate().map(|(index, name)| {
+        let physical = if index == 0 && implicit_identity {
+            "_id"
+        } else {
+            name.as_str()
+        };
+        (name.as_str(), physical)
+    });
     alias_semantics::ordered_fields(fields, aliases).map_err(alias_resolution_error)
 }
 
@@ -225,17 +211,13 @@ fn rewrite_with_outer(
 ) -> Result<(), CassieError> {
     let is_projection_slot =
         |name: &str| crate::sql::projection_slot::ProjectionSlot::parse(name).is_some();
-    let mut rewrite_nested = |statement: &mut crate::sql::ast::ParsedStatement,
-                              outer: &[Namespace]| {
-        nested::rewrite(statement, outer)
-    };
     alias_semantics::rewrite_expression(
         expr,
         spaces,
         single,
         lateral_fields,
         &is_projection_slot,
-        &mut rewrite_nested,
+        &mut nested::rewrite,
         &alias_resolution_error,
     )
 }

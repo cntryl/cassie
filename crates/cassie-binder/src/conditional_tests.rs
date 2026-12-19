@@ -3,8 +3,8 @@ use cassie_sql::ast::{CastIdentity, Expr, FunctionCall};
 use cassie_sql::definition_guard::{case_operand, original_operand};
 
 use super::{
-    coerce_coalesce, coerce_function, common_case_type, float_carrier, has_float_domain, result_type,
-    ConditionalTypeError,
+    coerce_coalesce, coerce_function, common_case_type, float_carrier, has_float_domain,
+    result_type, ConditionalTypeError,
 };
 
 #[test]
@@ -111,7 +111,10 @@ fn should_preserve_float_carrier_case_provenance() {
         generated_case,
         Some(Expr::Column(name)) if name == "amount"
     ));
-    assert_eq!(branch_count, 0, "the CASE wrapper has no conditional branch");
+    assert_eq!(
+        branch_count, 0,
+        "the CASE wrapper has no conditional branch"
+    );
     assert!(matches!(
         repeated_original,
         Some(Expr::Column(name)) if name == "amount"
@@ -179,7 +182,6 @@ fn should_cast_coalesce_integer_for_numeric_domain() {
     ));
 }
 
-
 #[test]
 fn should_skip_type_lookup_for_ineligible_coercions() {
     // Arrange
@@ -202,7 +204,10 @@ fn should_skip_type_lookup_for_ineligible_coercions() {
 
     // Assert
     assert_eq!(lookups, 0);
-    assert!(matches!(function.args.as_slice(), [Expr::IntegerLiteral(7)]));
+    assert!(matches!(
+        function.args.as_slice(),
+        [Expr::IntegerLiteral(7)]
+    ));
 }
 
 #[test]

@@ -359,7 +359,7 @@ impl ResultTypes {
     pub(super) fn expression(&self, expr: &Expr) -> Result<(), CassieError> {
         expr.try_visit_children(|child| self.expression(child))?;
         if let Expr::Function(function) = expr {
-            if super::conditional_types::is_conditional(&function.name) {
+            if cassie_binder::conditional::is_conditional(&function.name) {
                 let argument_types = function
                     .args
                     .iter()
@@ -739,7 +739,7 @@ fn expression_contains_coalesce(expr: &Expr) -> bool {
             return true;
         }
     }
-    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || super::conditional_types::is_conditional(&function.name))
+    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || cassie_binder::conditional::is_conditional(&function.name))
         || expr.any_child(expression_contains_coalesce)
 }
 
@@ -747,7 +747,7 @@ fn item_contains_coalesce(item: &SelectItem) -> bool {
     match item {
         SelectItem::Function { function, .. } => {
             function.name.eq_ignore_ascii_case("coalesce")
-                || super::conditional_types::is_conditional(&function.name)
+                || cassie_binder::conditional::is_conditional(&function.name)
                 || function.expressions().any(expression_contains_coalesce)
         }
         SelectItem::Expr { expr, .. } => expression_contains_coalesce(expr),

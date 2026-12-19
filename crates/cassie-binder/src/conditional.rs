@@ -105,7 +105,7 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
                 function: name.to_owned(),
             });
         }
-        common = common_case_type(common.clone(), (*argument).clone())
+        common = common_case_type(common.clone(), argument.clone())
             .ok_or_else(|| incompatible_types(name, &common, argument))?;
     }
     let result = if name.eq_ignore_ascii_case("nullif") && common != DataType::Float {
@@ -124,17 +124,19 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
     })
 }
 
-/// Normalizes conditional function arguments to the selected FLOAT domain.
+/// Infers argument types only for conditional functions and normalizes the
+/// selected floating-point domain with a single pass over the inferred types.
 pub fn coerce_function<A: Clone>(
     function: &mut FunctionCall<A>,
-    argument_types: &[Option<DataType>],
+    mut expression_type: impl FnMut(&Expr<A>) -> Option<DataType>,
 ) {
     if !is_conditional(&function.name) {
         return;
     }
-    let types = argument_types
+    let types = function
+        .args
         .iter()
-        .map(|data_type| data_type.as_ref().cloned().unwrap_or(DataType::Null))
+        .map(|argument| expression_type(argument).unwrap_or(DataType::Null))
         .collect::<Vec<_>>();
     if result_type(&function.name, &types).ok() != Some(DataType::Float) {
         return;
@@ -146,11 +148,12 @@ pub fn coerce_function<A: Clone>(
     }
 }
 
-/// Normalizes COALESCE arguments while retaining their resolved result domain.
+/// Normalizes COALESCE arguments after domain resolution. An existing lazy
+/// anchor bypasses inference, and incompatible arguments stop the type fold.
 pub fn coerce_coalesce<A>(
     function: &mut FunctionCall<A>,
-    argument_types: &[Option<DataType>],
     resolved_domains: bool,
+    mut expression_type: impl FnMut(&Expr<A>) -> Option<DataType>,
 ) {
     if !resolved_domains
         || !function.name.eq_ignore_ascii_case("coalesce")
@@ -158,19 +161,18 @@ pub fn coerce_coalesce<A>(
     {
         return;
     }
-    let result = argument_types
+    let result = function
+        .args
         .iter()
-        .flatten()
-        .try_fold(DataType::Null, |common, argument| {
-            common_case_type(common, (*argument).clone())
-        });
+        .filter_map(&mut expression_type)
+        .try_fold(DataType::Null, common_case_type);
     if result == Some(DataType::Float) {
         function.args.push(float_carrier(Expr::Null));
     }
     if let Some(numeric @ DataType::Extended(ExtendedType::Numeric(_))) = result {
-        for (argument, data_type) in function.args.iter_mut().zip(argument_types) {
+        for argument in &mut function.args {
             if matches!(
-                data_type,
+                expression_type(argument),
                 Some(DataType::SmallInt | DataType::Int | DataType::BigInt)
             ) {
                 *argument = Expr::Cast {

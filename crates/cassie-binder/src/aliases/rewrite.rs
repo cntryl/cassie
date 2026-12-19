@@ -1,8 +1,7 @@
 use super::{resolve_reference_with_outer, AliasResolutionError, Namespace};
-use cassie_sql::ast::{
-    BinaryOp, Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp,
-};
+use cassie_sql::ast::{Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp};
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 /// Rewrites row and column references while leaving nested-query ownership to the caller.
 ///
@@ -18,7 +17,7 @@ pub fn rewrite_expression<A, E, IsProjectionSlot, RewriteNested, ConvertError>(
     expr: &mut Expr<A>,
     namespaces: &[Namespace],
     single: bool,
-    outer_fields: &HashSet<String>,
+    outer_fields: &HashSet<String, impl BuildHasher>,
     is_projection_slot: &IsProjectionSlot,
     rewrite_nested: &mut RewriteNested,
     convert_error: &ConvertError,
@@ -135,7 +134,7 @@ fn relation_row_fields<A, E, IsProjectionSlot, ConvertError>(
     name: &str,
     namespaces: &[Namespace],
     single: bool,
-    outer_fields: &HashSet<String>,
+    outer_fields: &HashSet<String, impl BuildHasher>,
     is_projection_slot: &IsProjectionSlot,
     convert_error: &ConvertError,
 ) -> Result<Option<Vec<Expr<A>>>, E>
@@ -170,7 +169,7 @@ fn expand_row_fields<A, E, IsProjectionSlot, RewriteNested, ConvertError>(
     fields: &mut Vec<Expr<A>>,
     namespaces: &[Namespace],
     single: bool,
-    outer_fields: &HashSet<String>,
+    outer_fields: &HashSet<String, impl BuildHasher>,
     is_projection_slot: &IsProjectionSlot,
     rewrite_nested: &mut RewriteNested,
     convert_error: &ConvertError,

@@ -410,7 +410,7 @@ fn should_compare_nested_float_metadata_by_its_exact_bits() {
 
 #[test]
 fn should_preserve_exact_float_identity_without_allocating_comparison_state() {
-    use super::exact_eq::ExactMetadataEq;
+    use cassie_catalog::snapshot::ExactMetadataEq;
 
     // Arrange
     let nan = f64::from_bits(0x7ff8_0000_0000_0011);

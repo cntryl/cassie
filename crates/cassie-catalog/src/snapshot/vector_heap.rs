@@ -1,17 +1,17 @@
 //! Exhaustive owned-field accounting for retained catalog metadata.
 
-use super::heap::HeapBytes;
+use super::HeapBytes;
 
-unit_enum_heap!(crate::embeddings::types::DistanceMetric { Cosine, L2, Dot });
+unit_enum_heap!(cassie_vector::types::DistanceMetric { Cosine, L2, Dot });
 
-metadata_heap!(crate::embeddings::types::HnswGraphNode {
+metadata_heap!(cassie_vector::types::HnswGraphNode {
     id,
     vector,
     magnitude,
     layers,
 });
 
-metadata_heap!(crate::embeddings::types::HnswGraphState {
+metadata_heap!(cassie_vector::types::HnswGraphState {
     version,
     source_fingerprint,
     row_count,
@@ -22,14 +22,14 @@ metadata_heap!(crate::embeddings::types::HnswGraphState {
     nodes,
 });
 
-metadata_heap!(crate::embeddings::types::HnswIndexOptions {
+metadata_heap!(cassie_vector::types::HnswIndexOptions {
     version,
     m,
     ef_construction,
     ef_search,
 });
 
-metadata_heap!(crate::embeddings::types::IvfFlatIndexOptions {
+metadata_heap!(cassie_vector::types::IvfFlatIndexOptions {
     version,
     lists,
     probes,
@@ -37,7 +37,7 @@ metadata_heap!(crate::embeddings::types::IvfFlatIndexOptions {
     training_seed,
 });
 
-metadata_heap!(crate::embeddings::types::IvfFlatTrainingState {
+metadata_heap!(cassie_vector::types::IvfFlatTrainingState {
     version,
     source_fingerprint,
     trained,
@@ -52,7 +52,7 @@ metadata_heap!(crate::embeddings::types::IvfFlatTrainingState {
     list_bounds,
 });
 
-metadata_heap!(crate::embeddings::types::VectorIndexMetadata {
+metadata_heap!(cassie_vector::types::VectorIndexMetadata {
     provider,
     model,
     dimensions,
@@ -64,14 +64,14 @@ metadata_heap!(crate::embeddings::types::VectorIndexMetadata {
     ivfflat_training,
 });
 
-metadata_heap!(crate::embeddings::types::VectorIndexRecord {
+metadata_heap!(cassie_vector::types::VectorIndexRecord {
     collection,
     field,
     source_field,
     metadata,
 });
 
-unit_enum_heap!(crate::embeddings::types::VectorIndexType {
+unit_enum_heap!(cassie_vector::types::VectorIndexType {
     BruteForce,
     Hnsw,
     IvfFlat

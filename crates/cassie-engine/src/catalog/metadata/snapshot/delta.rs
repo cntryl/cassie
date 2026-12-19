@@ -5,12 +5,11 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
-use super::exact_eq::ExactMetadataEq;
-use super::heap::HeapBytes;
 use super::{CaptureBoundary, Catalog, CatalogReadGuards, ControlledCatalogSnapshot};
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, hash_table_bytes};
 use crate::runtime::QueryExecutionControls;
+use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes};
 
 // This is the publication set of Catalog::publish_transaction_snapshot. All
 // other maps inherit the supplied view, including live authorization metadata.
@@ -156,7 +155,7 @@ impl Catalog {
     }
 }
 
-fn selected_value<'a, V: ExactMetadataEq>(
+fn selected_value<'a, V: ExactMetadataEq<QueryExecutionControls>>(
     initial: Option<&'a V>,
     base: Option<&V>,
     staged: Option<&'a V>,
@@ -171,7 +170,7 @@ fn selected_value<'a, V: ExactMetadataEq>(
     }
 }
 
-fn visit_delta<V: ExactMetadataEq>(
+fn visit_delta<V: ExactMetadataEq<QueryExecutionControls>>(
     initial: &HashMap<String, V>,
     base: &HashMap<String, V>,
     staged: &HashMap<String, V>,
@@ -196,7 +195,9 @@ fn visit_delta<V: ExactMetadataEq>(
     Ok(())
 }
 
-pub(super) fn delta_map_bytes<V: HeapBytes + ExactMetadataEq>(
+pub(super) fn delta_map_bytes<
+    V: HeapBytes<QueryExecutionControls> + ExactMetadataEq<QueryExecutionControls>,
+>(
     initial: &HashMap<String, V>,
     base: &HashMap<String, V>,
     staged: &HashMap<String, V>,
@@ -215,7 +216,7 @@ pub(super) fn delta_map_bytes<V: HeapBytes + ExactMetadataEq>(
     add(hash_table_bytes::<(String, V)>(entries)?, backing)
 }
 
-pub(super) fn clone_delta_map<V: Clone + ExactMetadataEq>(
+pub(super) fn clone_delta_map<V: Clone + ExactMetadataEq<QueryExecutionControls>>(
     initial: &HashMap<String, V>,
     base: &HashMap<String, V>,
     staged: &HashMap<String, V>,

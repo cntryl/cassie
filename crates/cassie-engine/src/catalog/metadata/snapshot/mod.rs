@@ -11,19 +11,32 @@ use parking_lot::{RwLock, RwLockReadGuard};
 use crate::app::CassieError;
 use crate::executor::retained_memory::add;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes, SnapshotControls};
 
 use super::{Catalog, CatalogRevisions};
 
-mod heap;
-use heap::HeapBytes;
 mod database_scope;
 mod ddl_rebase;
 mod delta;
-mod exact_eq;
 mod projection_staleness;
 mod row_wait;
 use delta::{clone_delta_map, delta_map_bytes, is_transaction_map};
-use exact_eq::ExactMetadataEq;
+
+impl SnapshotControls for QueryExecutionControls {
+    type Error = CassieError;
+    type ExpressionAttachment = crate::sql::SubqueryOutcome;
+
+    fn check_interruption(&self) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_interruption(self)
+    }
+
+    fn expression_clone_bytes(
+        &self,
+        expression: &cassie_sql::ast::Expr<Self::ExpressionAttachment>,
+    ) -> Result<usize, Self::Error> {
+        crate::sql::parse_analysis::expression_clone_bytes(expression, 0, self)
+    }
+}
 
 fn sequence_definition_exact_eq(
     left: &crate::catalog::SequenceMeta,
@@ -65,74 +78,6 @@ fn sequence_definitions_exact_eq(
     controls.check_interruption()?;
     Ok(true)
 }
-
-// Exhaustive destructuring makes an added owned metadata field a compilation
-// error until its retained backing is explicitly included in the admission.
-macro_rules! metadata_heap {
-    ($kind:path { $($field:ident),* $(,)? }) => {
-        impl HeapBytes for $kind {
-            fn heap_bytes(
-                &self,
-                controls: &crate::runtime::QueryExecutionControls,
-            ) -> Result<usize, crate::app::CassieError> {
-                controls.check_interruption()?;
-                let Self { $($field),* } = self;
-                let mut bytes = 0;
-                $(bytes = crate::executor::retained_memory::add(
-                    bytes, $field.heap_bytes(controls)?,
-                )?;)*
-                Ok(bytes)
-            }
-        }
-        impl crate::catalog::metadata::snapshot::exact_eq::ExactMetadataEq for $kind {
-            fn exact_eq(
-                &self,
-                other: &Self,
-                controls: &crate::runtime::QueryExecutionControls,
-            ) -> Result<bool, crate::app::CassieError> {
-                controls.check_interruption()?;
-                $(if !crate::catalog::metadata::snapshot::exact_eq::ExactMetadataEq::exact_eq(
-                    &self.$field, &other.$field, controls,
-                )? { return Ok(false); })*
-                Ok(true)
-            }
-        }
-    };
-}
-
-macro_rules! unit_enum_heap {
-    ($kind:path { $($variant:ident),* $(,)? }) => {
-        impl HeapBytes for $kind {
-            fn heap_bytes(
-                &self,
-                controls: &crate::runtime::QueryExecutionControls,
-            ) -> Result<usize, crate::app::CassieError> {
-                controls.check_interruption()?;
-                match self { $(Self::$variant)|* => Ok(0) }
-            }
-        }
-        impl crate::catalog::metadata::snapshot::exact_eq::ExactMetadataEq for $kind {
-            fn exact_eq(
-                &self,
-                other: &Self,
-                controls: &crate::runtime::QueryExecutionControls,
-            ) -> Result<bool, crate::app::CassieError> {
-                controls.check_interruption()?;
-                Ok(std::mem::discriminant(self) == std::mem::discriminant(other))
-            }
-        }
-    };
-}
-
-mod metadata_heap;
-mod vector_heap;
-
-metadata_heap!(crate::types::Schema { fields });
-metadata_heap!(crate::types::FieldSchema {
-    name,
-    data_type,
-    nullable
-});
 
 pub(crate) struct ControlledCatalogSnapshot {
     catalog: Catalog,

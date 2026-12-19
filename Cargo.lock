@@ -1021,6 +1021,7 @@ version = "0.1.0"
 dependencies = [
  "cassie-core",
  "cassie-sql",
+ "serde_json",
 ]
 
 [[package]]

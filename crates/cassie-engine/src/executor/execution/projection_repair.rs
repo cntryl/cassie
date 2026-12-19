@@ -7,6 +7,10 @@ use crate::sql::ast::{
     ProjectionDiffTarget, ProjectionRepairScope, ProjectionVerificationMode,
     RepairProjectionStatement, VerifyProjectionStatement,
 };
+use cassie_maintenance::projections::repair_plan::{
+    self, IntegrityFacts, ProjectionFacts, RepairPlan,
+};
+use cassie_maintenance::projections::verification::VersionFacts;
 use cassie_runtime::QueryResult;
 
 pub(crate) fn repair_projection_column_definitions() -> [(&'static str, DataType); 11] {
@@ -23,24 +27,6 @@ pub(crate) fn repair_projection_column_definitions() -> [(&'static str, DataType
         ("affected_objects", DataType::Text),
         ("last_error", DataType::Text),
     ]
-}
-
-#[derive(Debug, Clone)]
-struct RepairPlan {
-    projection_name: String,
-    target_collection: String,
-    version_id: Option<String>,
-    scope: ProjectionRepairScope,
-    action: String,
-    executable: bool,
-    affected_objects: Vec<String>,
-    source_report_state: String,
-    source_mismatch_count: u64,
-    source_missing_count: u64,
-    source_stale_count: u64,
-    verification_required: String,
-    post_verification_state: String,
-    last_error: Option<String>,
 }
 
 pub(super) fn plan_repair_projection(
@@ -141,81 +127,38 @@ fn build_repair_plan(
     scope: ProjectionRepairScope,
 ) -> Result<RepairPlan, QueryError> {
     let metadata = projection_metadata(cassie, &target.name)?;
-    let integrity = metadata.integrity.clone();
-    if integrity.completed_ms.is_none() && integrity.mode.is_empty() {
-        return Err(QueryError::General(format!(
-            "repair planning for '{}' requires a prior VERIFY PROJECTION report",
-            target.name
-        )));
-    }
-    let target_collection = integrity
-        .target
-        .clone()
-        .or_else(|| active_target_collection(&metadata, target.version_id.as_deref()))
-        .unwrap_or_else(|| target.name.clone());
-    let version_id = target.version_id.clone().or(integrity.version_id.clone());
-    let source_report_state = integrity.state.as_str().to_string();
-    let affected_objects = vec![
-        format!("mismatch_count={}", integrity.mismatch_count),
-        format!("missing_count={}", integrity.missing_count),
-        format!("stale_count={}", integrity.stale_count),
-    ];
-    let action = action_for_scope(scope).to_string();
-    let executable = match scope {
-        ProjectionRepairScope::Row | ProjectionRepairScope::Range => integrity.repairable,
-        ProjectionRepairScope::Index => {
-            integrity.repairable
-                && integrity.mode == ProjectionVerificationMode::IndexesOnly.as_str()
-        }
-        ProjectionRepairScope::ProjectionVersion => {
-            version_id.as_deref().is_some_and(|version_id| {
-                metadata.kind == catalog::ProjectionKind::Materialized
-                    && target.version_id.as_deref() == Some(version_id)
-                    && integrity.version_id.as_deref() == Some(version_id)
-                    && integrity.repairable
-                    && integrity.mode == ProjectionVerificationMode::Full.as_str()
-                    && metadata.versions.iter().any(|version| {
-                        version.version_id == version_id
-                            && integrity.target.as_deref()
-                                == Some(version.output_collection.as_str())
-                    })
-            })
-        }
-        ProjectionRepairScope::FullRebuild => {
-            metadata.kind == catalog::ProjectionKind::Materialized
-                && integrity.repairable
-                && integrity.mode == ProjectionVerificationMode::Full.as_str()
-                && metadata.active_version.as_deref() == version_id.as_deref()
-        }
+    let versions = metadata
+        .versions
+        .iter()
+        .map(|version| VersionFacts {
+            version_id: &version.version_id,
+            output_collection: &version.output_collection,
+        })
+        .collect::<Vec<_>>();
+    let projection = ProjectionFacts {
+        collection: &metadata.collection,
+        materialized: metadata.kind == catalog::ProjectionKind::Materialized,
+        active_version: metadata.active_version.as_deref(),
+        versions: &versions,
+        materialized_output: metadata
+            .materialized
+            .as_ref()
+            .map(|materialized| materialized.output_collection.as_str()),
     };
-
-    if matches!(
-        scope,
-        ProjectionRepairScope::Row | ProjectionRepairScope::Range
-    ) && !integrity.repairable
-    {
-        return Err(QueryError::General(format!(
-            "latest integrity report for '{}' has no repairable row or range findings",
-            target.name
-        )));
-    }
-
-    Ok(RepairPlan {
-        projection_name: target.name.clone(),
-        target_collection,
-        version_id,
-        scope,
-        action,
-        executable,
-        affected_objects,
-        source_report_state,
-        source_mismatch_count: integrity.mismatch_count,
-        source_missing_count: integrity.missing_count,
-        source_stale_count: integrity.stale_count,
-        verification_required: verification_command(target),
-        post_verification_state: "not_run".to_string(),
-        last_error: None,
-    })
+    let integrity = &metadata.integrity;
+    let facts = IntegrityFacts {
+        has_verification_record: integrity.completed_ms.is_some() || !integrity.mode.is_empty(),
+        mode: &integrity.mode,
+        target: integrity.target.as_deref(),
+        version_id: integrity.version_id.as_deref(),
+        state: integrity.state.as_str(),
+        repairable: integrity.repairable,
+        mismatch_count: integrity.mismatch_count,
+        missing_count: integrity.missing_count,
+        stale_count: integrity.stale_count,
+    };
+    repair_plan::build_repair_plan(&projection, &facts, target, scope)
+        .map_err(|error| QueryError::General(error.to_string()))
 }
 
 fn execute_repair_action(
@@ -385,47 +328,6 @@ fn projection_metadata(cassie: &Cassie, name: &str) -> Result<catalog::Projectio
         .ok_or_else(|| {
             QueryError::General(format!("projection or collection '{name}' does not exist"))
         })
-}
-
-fn active_target_collection(
-    metadata: &catalog::ProjectionMeta,
-    version_id: Option<&str>,
-) -> Option<String> {
-    if metadata.kind != catalog::ProjectionKind::Materialized {
-        return Some(metadata.collection.clone());
-    }
-    let version_id = version_id.or(metadata.active_version.as_deref());
-    if let Some(version_id) = version_id {
-        return metadata
-            .versions
-            .iter()
-            .find(|version| version.version_id == version_id)
-            .map(|version| version.output_collection.clone());
-    }
-    metadata
-        .materialized
-        .as_ref()
-        .map(|materialized| materialized.output_collection.clone())
-}
-
-fn action_for_scope(scope: ProjectionRepairScope) -> &'static str {
-    match scope {
-        ProjectionRepairScope::Row | ProjectionRepairScope::Range => "rebuild_projection_hashes",
-        ProjectionRepairScope::Index => "rebuild_index_entries",
-        ProjectionRepairScope::ProjectionVersion => "refresh_projection_version",
-        ProjectionRepairScope::FullRebuild => "refresh_materialized_projection",
-    }
-}
-
-fn verification_command(target: &ProjectionDiffTarget) -> String {
-    if let Some(version_id) = target.version_id.as_ref() {
-        format!(
-            "VERIFY PROJECTION {} VERSION {} MODE full",
-            target.name, version_id
-        )
-    } else {
-        format!("VERIFY PROJECTION {} MODE full", target.name)
-    }
 }
 
 fn repair_result(

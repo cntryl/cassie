@@ -42,24 +42,24 @@ impl<'a> LookupScope<'a> {
     #[must_use]
     pub fn relation_search_order(self) -> Vec<&'a str> {
         let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        if let Some(schema) = self.implicit_catalog() {
-            order.push(schema);
+        if !self
+            .search_path
+            .iter()
+            .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA))
+        {
+            order.push(PG_CATALOG_SCHEMA);
         }
         order.extend(self.search_path.iter().map(String::as_str));
         order
     }
 
-    #[inline]
-    fn implicit_catalog(self) -> Option<&'a str> {
+    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
         let explicit = self
             .search_path
             .iter()
             .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA));
-        (!explicit).then_some(PG_CATALOG_SCHEMA)
-    }
-
-    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
-        self.implicit_catalog()
+        (!explicit)
+            .then_some(PG_CATALOG_SCHEMA)
             .into_iter()
             .chain(self.search_path.iter().map(String::as_str))
     }

@@ -751,6 +751,8 @@ fn is_integer(data_type: &DataType) -> bool {
     )
 }
 
+/// Returns the display name of a query source used for plan diagnostics.
+#[must_use]
 pub fn source_name<A>(source: &QuerySource<A>) -> String {
     match source {
         QuerySource::Values { .. } => "values".into(),

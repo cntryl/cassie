@@ -11,9 +11,19 @@ pub fn top_k(
     }
     let compare =
         |a: &(String, f64), b: &(String, f64)| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0));
+    // Stable sort exploits existing runs. Sample only the first 16 items
+    // and always include the unsampled suffix in the chosen algorithm.
+    let starts_ordered = || {
+        let mut descents = scored
+            .windows(2)
+            .take(15)
+            .map(|pair| compare(&pair[0], &pair[1]).is_gt());
+        let descending = descents.next().unwrap_or(false);
+        descents.all(|step| step == descending)
+    };
     if k == 0 {
         scored.clear();
-    } else if k < scored.len() / 2 {
+    } else if k < scored.len() / 2 && !starts_ordered() {
         // Use the same ID tie-breaker at the boundary as in the returned order.
         scored.select_nth_unstable_by(k, compare);
         scored.truncate(k);
@@ -28,6 +38,33 @@ pub fn top_k(
 #[cfg(test)]
 mod tests {
     use super::top_k;
+
+    #[test]
+    fn should_include_better_suffix_hits_after_an_ordered_prefix() {
+        // Arrange
+        let ascending = (0_u16..16)
+            .map(|index| (format!("doc-{index:02}"), vec![f32::from(index / 2) + 1.0]))
+            .collect::<Vec<_>>();
+        let descending = ascending.iter().rev().cloned().collect();
+        let expected = [("a", -1.0_f64), ("z", -1.0), ("neg", -0.0), ("pos", 0.0)];
+        for mut candidates in [ascending, descending] {
+            candidates.extend([
+                ("pos".into(), vec![0.0]),
+                ("z".into(), vec![-1.0]),
+                ("other".into(), vec![3.0]),
+                ("neg".into(), vec![-0.0]),
+                ("a".into(), vec![-1.0]),
+            ]);
+            // Act
+            let hits = top_k(&[], candidates, expected.len(), |_, v| f64::from(v[0]));
+            // Assert
+            assert_eq!(hits.len(), expected.len());
+            for ((id, score), (want_id, want_score)) in hits.iter().zip(expected) {
+                assert_eq!(id, want_id);
+                assert_eq!(score.to_bits(), want_score.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn should_match_full_score_order_at_each_top_k_boundary() {

@@ -92,10 +92,7 @@ pub fn is_conditional(name: &str) -> bool {
 ///
 /// Returns the policy failure for invalid arity, unsupported inputs, or
 /// incompatible types. The engine owns conversion into Cassie's SQL errors.
-pub fn result_type(
-    name: &str,
-    arguments: &[DataType],
-) -> Result<DataType, ConditionalTypeError> {
+pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, ConditionalTypeError> {
     if (name.eq_ignore_ascii_case("nullif") && arguments.len() != 2) || arguments.is_empty() {
         return Err(ConditionalTypeError::InvalidArgumentCount {
             function: name.to_owned(),
@@ -108,9 +105,8 @@ pub fn result_type(
                 function: name.to_owned(),
             });
         }
-        common = common_case_type(common.clone(), argument.clone()).ok_or_else(|| {
-            incompatible_types(name, &common, argument)
-        })?;
+        common = common_case_type(common.clone(), (*argument).clone())
+            .ok_or_else(|| incompatible_types(name, &common, argument))?;
     }
     let result = if name.eq_ignore_ascii_case("nullif") && common != DataType::Float {
         arguments
@@ -138,7 +134,7 @@ pub fn coerce_function<A: Clone>(
     }
     let types = argument_types
         .iter()
-        .map(|data_type| data_type.clone().unwrap_or(DataType::Null))
+        .map(|data_type| data_type.as_ref().cloned().unwrap_or(DataType::Null))
         .collect::<Vec<_>>();
     if result_type(&function.name, &types).ok() != Some(DataType::Float) {
         return;
@@ -166,7 +162,7 @@ pub fn coerce_coalesce<A>(
         .iter()
         .flatten()
         .try_fold(DataType::Null, |common, argument| {
-            common_case_type(common.clone(), argument.clone())
+            common_case_type(common, (*argument).clone())
         });
     if result == Some(DataType::Float) {
         function.args.push(float_carrier(Expr::Null));

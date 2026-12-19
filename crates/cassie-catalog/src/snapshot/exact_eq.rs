@@ -1,7 +1,7 @@
 //! Allocation-free catalog-record identity, independent of container capacity.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash};
 
 use cassie_core::types::DataType;
 
@@ -137,8 +137,12 @@ impl<C: SnapshotControls, T: ExactMetadataEq<C>> ExactMetadataEq<C> for Vec<T> {
     }
 }
 
-impl<C: SnapshotControls, K: Eq + Hash + ExactMetadataEq<C>, V: ExactMetadataEq<C>>
-    ExactMetadataEq<C> for HashMap<K, V>
+impl<
+        C: SnapshotControls,
+        K: Eq + Hash + ExactMetadataEq<C>,
+        V: ExactMetadataEq<C>,
+        S: BuildHasher,
+    > ExactMetadataEq<C> for HashMap<K, V, S>
 {
     fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;

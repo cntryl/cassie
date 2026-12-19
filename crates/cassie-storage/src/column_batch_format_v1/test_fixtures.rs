@@ -3,6 +3,7 @@
 use super::{encode_plain_column_chunk, Codec, LogicalType};
 
 /// Builds a valid non-Plain Boolean chunk for source fallback tests.
+#[must_use]
 #[doc(hidden)]
 pub fn nonplain_boolean_chunk_for_test(codec: Codec) -> Vec<u8> {
     let mut bytes = encode_plain_column_chunk(

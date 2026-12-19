@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::mem::size_of;
 
 use cassie_core::request::accounted::retained::{add, hash_table_bytes, mul};
@@ -76,7 +77,9 @@ impl<C: SnapshotControls, T: HeapBytes<C>> HeapBytes<C> for Vec<T> {
     }
 }
 
-impl<C: SnapshotControls, K: HeapBytes<C>, V: HeapBytes<C>> HeapBytes<C> for HashMap<K, V> {
+impl<C: SnapshotControls, K: HeapBytes<C>, V: HeapBytes<C>, S: BuildHasher> HeapBytes<C>
+    for HashMap<K, V, S>
+{
     fn heap_bytes(&self, controls: &C) -> Result<usize, C::Error> {
         controls.check_interruption()?;
         self.iter().try_fold(

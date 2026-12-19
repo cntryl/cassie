@@ -65,6 +65,30 @@ fn should_depend_directly_on_subsystem_owners() {
 }
 
 #[test]
+fn should_declare_direct_dependencies_for_sql_semantics() {
+    // Arrange
+    let packages = workspace_packages();
+    let required = [
+        ("cassie-expressions", "cassie-core"),
+        ("cassie-expressions", "cassie-sql"),
+        ("cassie-planner", "cassie-core"),
+        ("cassie-planner", "cassie-sql"),
+        ("cassie-e2e", "cassie-planner"),
+    ];
+
+    for (consumer, owner) in required {
+        // Act
+        let direct = packages[consumer]
+            .dependencies
+            .iter()
+            .any(|dep| dep.kind.is_none() && dep.name == owner);
+
+        // Assert
+        assert!(direct, "{consumer} must depend directly on {owner}");
+    }
+}
+
+#[test]
 fn should_keep_subsystems_independent_of_engine() {
     // Arrange
     let packages = workspace_packages();

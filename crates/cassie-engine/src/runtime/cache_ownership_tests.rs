@@ -291,7 +291,8 @@ fn should_preserve_existing_cache_owners_when_new_key_admission_fails() {
     );
     assert_eq!(
         retained,
-        before.execution_result_cache.accounted_retained_bytes as usize
+        usize::try_from(before.execution_result_cache.accounted_retained_bytes)
+            .expect("retained bytes fit the local address space")
     );
     assert!(original_keys);
     assert_eq!(producer_after, before_live);

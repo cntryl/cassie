@@ -113,20 +113,25 @@ fn should_evict_the_least_recently_used_result_key_after_a_hit() {
     let oldest = key(1);
     let refreshed = key(2);
     let newest = key(3);
-    cache.store(&oldest, result(&controls, "oldest"), settings, || 1, || 1);
-    cache.store(
+    let first = cache.store(&oldest, result(&controls, "oldest"), settings, || 1, || 1);
+    assert_eq!(first.bypass_reason(), None);
+    assert_eq!(first.evictions(), 0);
+    let second = cache.store(
         &refreshed,
         result(&controls, "refreshed"),
         settings,
         || 1,
         || 1,
     );
+    assert_eq!(second.bypass_reason(), None);
+    assert_eq!(second.evictions(), 0);
 
     // Act
     assert!(cache.lookup(&oldest).is_some());
     let outcome = cache.store(&newest, result(&controls, "newest"), settings, || 1, || 1);
 
     // Assert
+    assert_eq!(outcome.bypass_reason(), None);
     assert_eq!(outcome.evictions(), 1);
     assert!(cache.lookup(&oldest).is_some());
     assert!(cache.lookup(&refreshed).is_none());
@@ -142,7 +147,7 @@ fn should_reclaim_cache_ownership_before_reacquiring_after_shared_pressure() {
     let requester = TestControls::new(RequestMemory::with_shared_budget(65_536, &shared));
     let cache = Arc::new(ExecutionResultCache::default());
     let key = key(1);
-    cache.store(
+    let initial = cache.store(
         &key,
         result(&producer, &"owned".repeat(64)),
         CacheSettings {
@@ -153,6 +158,8 @@ fn should_reclaim_cache_ownership_before_reacquiring_after_shared_pressure() {
         || 1,
         || 1,
     );
+    assert_eq!(initial.bypass_reason(), None);
+    assert_eq!(initial.evictions(), 0);
     let reclaimed = Arc::new(AtomicBool::new(false));
     let cache_for_reclaimer = Arc::clone(&cache);
     let reclaimed_by_callback = Arc::clone(&reclaimed);
@@ -254,13 +261,15 @@ fn should_leave_resident_keys_unchanged_when_order_growth_is_denied() {
         max_bytes: 1_000_000,
     };
     for fingerprint in 0..4 {
-        cache.store(
+        let inserted = cache.store(
             &key(fingerprint),
             shared_result.clone(),
             settings,
             || 1,
             || 1,
         );
+        assert_eq!(inserted.bypass_reason(), None);
+        assert_eq!(inserted.evictions(), 0);
     }
     let before = (cache.size(), cache.retained_bytes());
     let producer_before = producer.memory.current_bytes();

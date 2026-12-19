@@ -59,13 +59,43 @@ fn should_choose_float_power_when_float_input_selects_that_overload() {
 
     // Assert
     assert!(!numeric_kernel_called);
-    assert!(matches!(result, Some(Ok(Value::Float64(value))) if value == 8.0));
+    assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits()));
+}
+
+#[test]
+fn should_use_float_power_when_real_is_mixed_with_numeric() {
+    // Arrange
+    let args = [
+        Value::Typed(TypedValue::Real(2.0)),
+        Value::Typed(TypedValue::Numeric(Numeric::from_i64(3))),
+    ];
+
+    // Act
+    let result = evaluate_without_numeric_power("power", &args);
+
+    // Assert
+    assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits()));
+}
+
+#[test]
+fn should_short_circuit_null_power_before_conversion_or_admission() {
+    // Arrange
+    let numeric = [Value::Typed(TypedValue::Numeric(Numeric::from_i64(2))), Value::Null];
+    let floating = [Value::Null, Value::String("invalid float".to_owned())];
+
+    // Act
+    let exact = evaluate_without_numeric_power("power", &numeric);
+    let approximate = evaluate_without_numeric_power("power", &floating);
+
+    // Assert
+    assert!(matches!(exact, Some(Ok(Value::Null))));
+    assert!(matches!(approximate, Some(Ok(Value::Null))));
 }
 
 #[test]
 fn should_preserve_exact_degree_trigonometric_results() {
     // Arrange
-    let cases = [
+    let cases: [(&str, f64, f64); 4] = [
         ("sind", 30.0, 0.5),
         ("sind", 90.0, 1.0),
         ("cosd", 60.0, 0.5),
@@ -78,7 +108,7 @@ fn should_preserve_exact_degree_trigonometric_results() {
 
     // Assert
     for ((_, _, expected), result) in cases.into_iter().zip(results) {
-        assert!(matches!(result, Some(Ok(Value::Float64(value))) if value == expected));
+        assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == expected.to_bits()));
     }
 }
 

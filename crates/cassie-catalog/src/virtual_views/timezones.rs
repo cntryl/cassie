@@ -1,11 +1,12 @@
 //! `pg_timezone_names`: the bundled IANA zones with their current offsets.
 use super::VirtualRow;
-use crate::types::extended::temporal::calendar::USECS_PER_SEC;
-use crate::types::extended::temporal::{session::current_timestamp, zone, Interval};
-use crate::types::typed::TypedValue;
-use crate::types::{DataType, Value};
+use cassie_core::types::extended::temporal::calendar::USECS_PER_SEC;
+use cassie_core::types::extended::temporal::{session::current_timestamp, zone, Interval};
+use cassie_core::types::typed::TypedValue;
+use cassie_core::types::{DataType, Value};
 
-pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::SchemaFactory> {
+/// The column layout of `pg_catalog.pg_timezone_names`, if it is that relation.
+pub fn schema_factory(name: &str) -> Option<super::SchemaFactory> {
     if name == "pg_catalog.pg_timezone_names" {
         Some(|| {
             vec![
@@ -13,7 +14,7 @@ pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::
                 ("abbrev".to_string(), DataType::Text),
                 (
                     "utc_offset".to_string(),
-                    DataType::Extended(crate::types::extended::ExtendedType::Interval {
+                    DataType::Extended(cassie_core::types::extended::ExtendedType::Interval {
                         typmod: -1,
                     }),
                 ),
@@ -25,7 +26,8 @@ pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::
     }
 }
 
-pub(super) fn rows(name: &str) -> Option<Vec<VirtualRow>> {
+/// The rows of `pg_catalog.pg_timezone_names` at the current instant.
+pub fn rows(name: &str) -> Option<Vec<VirtualRow>> {
     if name != "pg_catalog.pg_timezone_names" {
         return None;
     }

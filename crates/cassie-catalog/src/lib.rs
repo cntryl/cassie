@@ -8,6 +8,7 @@ mod schemas;
 pub mod snapshot;
 pub mod state;
 pub mod user_types;
+pub mod virtual_views;
 pub use revisions::CatalogRevisions;
 pub use schemas::{CollectionSchema, FieldMeta};
 #[cfg(test)]

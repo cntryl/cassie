@@ -6,7 +6,7 @@ use crate::catalog::{
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
 
-pub type VirtualRow = Vec<(String, Value)>;
+pub use cassie_catalog::virtual_views::VirtualRow;
 
 const INFORMATION_SCHEMA_TABLES: &[(&str, DataType)] = &[
     ("table_schema", DataType::Text),
@@ -66,8 +66,7 @@ mod virtual_views_consistency;
 mod virtual_views_constraints;
 #[path = "virtual_views_dependencies.rs"]
 mod virtual_views_dependencies;
-#[path = "virtual_views_empty.rs"]
-mod virtual_views_empty;
+use cassie_catalog::virtual_views::empty as virtual_views_empty;
 #[path = "virtual_views_extensions.rs"]
 mod virtual_views_extensions;
 #[path = "virtual_views_pg.rs"]
@@ -95,8 +94,7 @@ mod virtual_views_session_objects;
 mod virtual_views_shared_dependencies;
 #[path = "virtual_views_storage.rs"]
 mod virtual_views_storage;
-#[path = "virtual_views_timezones.rs"]
-mod virtual_views_timezones;
+use cassie_catalog::virtual_views::timezones as virtual_views_timezones;
 
 #[cfg(test)]
 #[path = "virtual_views_schema_tests.rs"]

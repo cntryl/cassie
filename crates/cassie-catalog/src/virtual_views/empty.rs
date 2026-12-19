@@ -1,10 +1,12 @@
 //! Column-name shapes for object families absent from the current catalog.
 //! These are existing logical carriers, not a claim of native catalog-domain ABI.
-use crate::types::DataType;
+use cassie_core::types::{DataType, ObjectIdKind};
 
-pub(super) type Fields = &'static [(&'static str, u32)];
+/// Column layout of a registry relation: name and type OID pairs.
+pub type Fields = &'static [(&'static str, u32)];
 
-pub(super) fn build_fields(fields: Fields) -> Vec<(String, DataType)> {
+/// Builds the owned column list for a registry relation.
+pub fn build_fields(fields: Fields) -> Vec<(String, DataType)> {
     fields
         .iter()
         .map(|(name, oid)| ((*name).to_owned(), carrier(name, *oid)))
@@ -283,13 +285,15 @@ const REGISTRIES: &[(&str, Fields)] = &[
     ),
 ];
 
-pub(super) fn fields(name: &str) -> Option<Fields> {
+/// The column layout of a registry relation, if it is one.
+pub fn fields(name: &str) -> Option<Fields> {
     REGISTRIES
         .iter()
         .find_map(|(relation, fields)| (*relation == name).then_some(*fields))
 }
 
-pub(super) fn rows(name: &str) -> Option<Vec<super::VirtualRow>> {
+/// The rows of a registry relation, which are always empty.
+pub fn rows(name: &str) -> Option<Vec<super::VirtualRow>> {
     fields(name).map(|_| Vec::new())
 }
 
@@ -298,14 +302,14 @@ fn carrier(name: &str, oid: u32) -> DataType {
         16 => DataType::Boolean,
         17 => DataType::Bytea,
         20 => DataType::BigInt,
-        26 => DataType::ObjectId(crate::types::ObjectIdKind::Oid),
+        26 => DataType::ObjectId(ObjectIdKind::Oid),
         21 => DataType::SmallInt,
         23 => DataType::Int,
         700 | 701 => DataType::Float,
         22 if name == "prattrs" => DataType::Array(Box::new(DataType::SmallInt)),
         1002 | 1009 => DataType::Array(Box::new(DataType::Text)),
         1028 => DataType::Array(Box::new(DataType::ObjectId(
-            crate::types::ObjectIdKind::Oid,
+            ObjectIdKind::Oid,
         ))),
         1005 => DataType::Array(Box::new(DataType::SmallInt)),
         // Opaque catalog identities have no admitted value here because these

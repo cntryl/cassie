@@ -42,17 +42,23 @@ impl<'a> LookupScope<'a> {
     #[must_use]
     pub fn relation_search_order(self) -> Vec<&'a str> {
         let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        order.extend(self.relation_search_iter());
+        if let Some(schema) = self.implicit_catalog() {
+            order.push(schema);
+        }
+        order.extend(self.search_path.iter().map(String::as_str));
         order
     }
 
-    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
+    fn implicit_catalog(self) -> Option<&'a str> {
         let explicit = self
             .search_path
             .iter()
             .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA));
-        (!explicit)
-            .then_some(PG_CATALOG_SCHEMA)
+        (!explicit).then_some(PG_CATALOG_SCHEMA)
+    }
+
+    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
+        self.implicit_catalog()
             .into_iter()
             .chain(self.search_path.iter().map(String::as_str))
     }
@@ -89,11 +95,20 @@ mod tests {
         let empty = LookupScope {
             search_path: &[],
             ..scope
-        }
-        .relation_search_order();
+        };
+        let implicit = LookupScope {
+            search_path: &path[..1],
+            ..scope
+        };
+        let empty_order = empty.relation_search_order();
+        let implicit_order = implicit.relation_search_order();
         // Assert
         assert_eq!(explicit, ["app", "PG_Catalog", "app", "pg_catalog"]);
-        assert_eq!(empty, ["pg_catalog"]);
+        assert_eq!(empty_order, ["pg_catalog"]);
+        assert_eq!(implicit_order, ["pg_catalog", "app"]);
+        assert!(scope.relation_search_iter().eq(explicit));
+        assert!(empty.relation_search_iter().eq(empty_order));
+        assert!(implicit.relation_search_iter().eq(implicit_order));
     }
 
     #[test]

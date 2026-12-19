@@ -50,10 +50,7 @@ pub fn stable_group_row_id(
     bucket_seconds: i64,
     partition: &str,
 ) -> Result<String, String> {
-    let bucket = time::OffsetDateTime::from_unix_timestamp(bucket_seconds)
-        .map_err(|error| error.to_string())?
-        .format(&time::format_description::well_known::Rfc3339)
-        .map_err(|error| error.to_string())?;
+    let bucket = bucket_timestamp(bucket_seconds)?;
     let mut payload = serde_json::Map::new();
     payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
     let Some(group_key) = meta.group_keys.first() else {
@@ -64,4 +61,16 @@ pub fn stable_group_row_id(
         serde_json::Value::String(partition.to_owned()),
     );
     stable_row_id(meta, &serde_json::Value::Object(payload))
+}
+
+/// Formats a daily or hourly bucket start (Unix seconds) as RFC 3339 UTC text.
+///
+/// # Errors
+///
+/// Returns a message when the seconds are outside the timestamp range.
+pub fn bucket_timestamp(bucket_seconds: i64) -> Result<String, String> {
+    time::OffsetDateTime::from_unix_timestamp(bucket_seconds)
+        .map_err(|error| error.to_string())?
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|error| error.to_string())
 }

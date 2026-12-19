@@ -6,8 +6,9 @@ use crate::catalog::{IndexKind, RollupMeta, RollupState};
 use crate::runtime::RollupGroupSnapshot;
 use crate::sql::ast::Expr;
 use crate::types::{temporal::parse_timestamp_utc, DataType};
+use cassie_maintenance::rollups::group_payload;
 use cassie_maintenance::rollups::incremental::{
-    self as maintenance, AggregateAccumulator, AggregateField, AggregateInput, AggregateKind,
+    self as maintenance, AggregateField, AggregateKind,
     AggregateSpec, FallbackReason, GroupChange, GroupKey, RefreshCheck, StoredAggregate,
 };
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
@@ -516,56 +517,8 @@ fn aggregate_group_payload(
     documents: &[DocumentRef],
     aggregates: &[AggregateSpec],
 ) -> Result<serde_json::Value, QueryError> {
-    let bucket = time::OffsetDateTime::from_unix_timestamp(group.bucket_seconds)
-        .map_err(|error| QueryError::General(error.to_string()))?
-        .format(&time::format_description::well_known::Rfc3339)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let mut payload = serde_json::Map::new();
-    payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    payload.insert(
-        meta.group_keys[0].clone(),
-        serde_json::Value::String(group.partition.clone()),
-    );
-    let count = i64::try_from(documents.len())
-        .map_err(|_| QueryError::General("rollup count exceeds int8".to_string()))?;
-    let mut values = AggregateAccumulator::new(aggregates, count);
-    for (index, aggregate) in aggregates.iter().enumerate() {
-        let field = match &aggregate.kind {
-            AggregateKind::Count => continue,
-            AggregateKind::Sum(field) | AggregateKind::Min(field) | AggregateKind::Max(field) => {
-                field
-            }
-        };
-        let inputs = documents
-            .iter()
-            .map(|document| match document.payload.get(field) {
-                None | Some(serde_json::Value::Null) => AggregateInput::Null,
-                Some(raw) => raw
-                    .as_i64()
-                    .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
-            });
-        values.observe(index, inputs).map_err(|error| match error {
-            maintenance::AggregateError::NonIntegerSource => QueryError::General(format!(
-                "incremental rollup source field '{field}' is not an integer"
-            )),
-            maintenance::AggregateError::SumOverflow => {
-                QueryError::General("rollup SUM overflow".to_string())
-            }
-            maintenance::AggregateError::InvalidAggregateIndex
-            | maintenance::AggregateError::CountValueObserved => QueryError::General(
-                "incremental rollup aggregate input does not match its definition".to_owned(),
-            ),
-        })?;
-    }
-    for aggregate in values.finish() {
-        payload.insert(
-            aggregate.alias,
-            aggregate.value.map_or(serde_json::Value::Null, |number| {
-                serde_json::Value::Number(number.into())
-            }),
-        );
-    }
-    Ok(serde_json::Value::Object(payload))
+    group_payload::aggregate_group_payload(meta, group, documents, |document| &document.payload, aggregates)
+        .map_err(QueryError::General)
 }
 
 fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {

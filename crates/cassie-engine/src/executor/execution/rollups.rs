@@ -35,7 +35,7 @@ mod matching;
 #[path = "rollups/output_order.rs"]
 mod output_order;
 use cassie_maintenance::rollup_expression;
-use cassie_maintenance::rollups::{definition, row_identity};
+use cassie_maintenance::rollups::{aggregate_type, definition, row_identity};
 use matching::{eligible_plan_shape, matching_rollup};
 #[path = "rollup_payload.rs"]
 mod rollup_payload;
@@ -573,19 +573,7 @@ fn aggregate_data_type(
     let argument_type = function.args.first().and_then(|expression| {
         crate::sql::binder::infer_expr_type(expression, &source_schema, user_functions, &[])
     });
-    match function.name.to_ascii_lowercase().as_str() {
-        "count" => DataType::BigInt,
-        // SUM widens every integer input to int8, exactly as the query path
-        // types it (`FunctionReturnType::SumArgument`), so a bucket total
-        // that exceeds the source column's range still fits.
-        "sum" => match argument_type {
-            Some(DataType::SmallInt | DataType::Int | DataType::BigInt) => DataType::BigInt,
-            Some(_) | None => DataType::Float,
-        },
-        "avg" => DataType::Float,
-        "min" | "max" => argument_type.unwrap_or(DataType::Text),
-        _ => DataType::Text,
-    }
+    aggregate_type::aggregate_result_type(&function.name, argument_type)
 }
 
 fn create_rollup_collection(cassie: &Cassie, meta: &RollupMeta) -> Result<(), QueryError> {

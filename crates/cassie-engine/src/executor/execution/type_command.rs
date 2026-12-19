@@ -303,11 +303,12 @@ fn drop_types(
                 enums.push(enum_type);
                 continue;
             }
-            if let Some(row_type) =
-                cassie
-                    .catalog
-                    .resolve_relation_row_type(database, search_order, raw)
-            {
+            if let Some(row_type) = cassie_catalog::user_types::resolve_relation_row_type(
+                &cassie.catalog,
+                database,
+                search_order,
+                raw,
+            ) {
                 return Err(row_type_requires_table(&row_type.name));
             }
             if if_exists {

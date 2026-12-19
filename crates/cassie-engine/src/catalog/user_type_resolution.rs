@@ -1,132 +1,66 @@
-//! One search-path walk for every user-defined type family (#818, #827, #828).
+//! Engine-owned storage reads for shared user type lookup.
 //!
-//! A type name is unique within a schema across enum, composite, domain and
-//! table row types, so an unqualified name denotes whichever of them the
-//! first schema on the search path holds, as PostgreSQL's `TypenameGetTypid`
-//! does. Resolving each family with its own walk would instead let a
-//! composite in a later schema shadow a domain or enum in an earlier one.
-use super::{
-    canonical_relation_name, local_name, parse_name, Catalog, CompositeTypeMeta, DomainTypeMeta,
-    EnumTypeMeta, ParsedName, DEFAULT_SCHEMA,
-};
-use crate::types::composite::CompositeRef;
+//! The common search, array and descriptor rules live in
+//! `cassie_catalog::user_types`; this adapter reads Cassie's concrete maps.
+
+use super::{local_name, Catalog, DomainTypeMeta, EnumTypeMeta};
 use crate::types::DataType;
+use cassie_catalog::user_types::UserTypeLookup;
+use cassie_catalog::CollectionSchema;
+use cassie_core::catalog::composite_type::CompositeTypeMeta;
+use cassie_core::catalog::storage_metadata::CollectionMeta;
 
-/// The user-defined type a name denotes.
-#[derive(Clone)]
-pub enum UserType {
-    Enum(EnumTypeMeta),
-    Composite(CompositeTypeMeta),
-    Domain(DomainTypeMeta),
-    /// The row type every table owns.
-    RowType(CompositeRef),
-}
-
-impl UserType {
-    /// `pg_type.oid` of the type.
-    #[must_use]
-    pub fn type_oid(&self) -> u32 {
-        match self {
-            Self::Enum(metadata) => metadata.type_oid(),
-            Self::Composite(metadata) => metadata.type_oid(),
-            Self::Domain(metadata) => metadata.type_oid(),
-            Self::RowType(descriptor) => descriptor.oid,
-        }
+impl UserTypeLookup for Catalog {
+    fn enum_type(&self, canonical_name: &str) -> Option<EnumTypeMeta> {
+        self.get_enum_type(canonical_name)
     }
 
-    /// `pg_type.oid` of the type's `_name` array type.
-    #[must_use]
-    pub fn array_oid(&self) -> u32 {
-        match self {
-            Self::Enum(metadata) => metadata.array_oid(),
-            Self::Composite(metadata) => metadata.array_oid(),
-            Self::Domain(metadata) => metadata.array_oid(),
-            Self::RowType(descriptor) => descriptor.array_oid,
-        }
+    fn composite_type(&self, canonical_name: &str) -> Option<CompositeTypeMeta> {
+        self.get_composite_type(canonical_name)
     }
 
-    /// The schema-local name the type is stored under.
-    #[must_use]
-    pub fn local_name(&self) -> String {
-        match self {
-            Self::Enum(metadata) => metadata.local_name(),
-            Self::Composite(metadata) => metadata.local_name(),
-            Self::Domain(metadata) => metadata.local_name(),
-            Self::RowType(descriptor) => descriptor.name.clone(),
-        }
-    }
-}
-
-impl Catalog {
-    /// The user-defined type named `name` in `schema` of `database`.
-    #[must_use]
-    pub fn user_type_in_schema(
-        &self,
-        database: &str,
-        schema: &str,
-        name: &str,
-    ) -> Option<UserType> {
-        let canonical = canonical_relation_name(database, schema, name);
-        self.get_enum_type(&canonical)
-            .map(UserType::Enum)
-            .or_else(|| self.get_composite_type(&canonical).map(UserType::Composite))
-            .or_else(|| self.get_domain_type(&canonical).map(UserType::Domain))
-            .or_else(|| self.relation_row_type(&canonical).map(UserType::RowType))
+    fn domain_type(&self, canonical_name: &str) -> Option<DomainTypeMeta> {
+        self.get_domain_type(canonical_name)
     }
 
-    /// The first schema of `search_order` that holds a user-defined type named
-    /// `name`, with that type.
-    #[must_use]
-    pub fn first_user_type_on_path<'path>(
-        &self,
-        database: &str,
-        search_order: &[&'path str],
-        name: &str,
-    ) -> Option<(&'path str, UserType)> {
-        search_order.iter().find_map(|schema| {
-            self.user_type_in_schema(database, schema, name)
-                .map(|found| (*schema, found))
-        })
+    fn domain_type_by_oid(&self, oid: u32) -> Option<DomainTypeMeta> {
+        self.get_domain_type_by_oid(oid)
     }
 
-    /// Resolves a type name the way PostgreSQL resolves one: an unqualified
-    /// name denotes the type in the first schema of `search_order` holding any
-    /// user-defined type of that name; a qualified name is exact.
-    #[must_use]
-    pub fn resolve_user_type(
-        &self,
-        database: &str,
-        search_order: &[&str],
-        raw: &str,
-    ) -> Option<UserType> {
-        match parse_name(raw).ok()? {
-            ParsedName::Unqualified(name) => self
-                .first_user_type_on_path(database, search_order, &name)
-                .map(|(_, found)| found)
-                // An unscoped catalog stores tables under their bare names.
-                .or_else(|| {
-                    self.resolve_relation_row_type(database, &[], raw)
-                        .map(UserType::RowType)
-                }),
-            ParsedName::SchemaQualified { schema, name } => self
-                .user_type_in_schema(database, &schema, &name)
-                .or_else(|| {
-                    self.resolve_relation_row_type(database, &[], raw)
-                        .map(UserType::RowType)
-                })
-                // An unscoped catalog stores `public` tables under their bare names.
-                .or_else(|| {
-                    (schema == DEFAULT_SCHEMA)
-                        .then(|| self.resolve_relation_row_type(database, &[], &name))
-                        .flatten()
-                        .map(UserType::RowType)
-                }),
-            ParsedName::DatabaseQualified {
-                database,
-                schema,
-                name,
-            } => self.user_type_in_schema(&database, &schema, &name),
-        }
+    fn domain_type_by_array_oid(&self, oid: u32) -> Option<DomainTypeMeta> {
+        self.get_domain_type_by_array_oid(oid)
+    }
+
+    fn enum_type_by_oid(&self, oid: u32) -> Option<EnumTypeMeta> {
+        self.get_enum_type_by_oid(oid)
+    }
+
+    fn enum_type_by_array_oid(&self, oid: u32) -> Option<EnumTypeMeta> {
+        self.get_enum_type_by_array_oid(oid)
+    }
+
+    fn composite_type_by_oid(&self, oid: u32) -> Option<CompositeTypeMeta> {
+        self.get_composite_type_by_oid(oid)
+    }
+
+    fn composite_type_by_array_oid(&self, oid: u32) -> Option<CompositeTypeMeta> {
+        self.get_composite_type_by_array_oid(oid)
+    }
+
+    fn collection(&self, canonical_name: &str) -> Option<CollectionMeta> {
+        self.get_collection(canonical_name)
+    }
+
+    fn collection_schema(&self, collection: &str) -> Option<CollectionSchema> {
+        self.get_schema(collection)
+    }
+
+    fn collections_canonical(&self) -> Vec<CollectionMeta> {
+        self.list_collections_canonical()
+    }
+
+    fn database_catalog_is_empty(&self) -> bool {
+        self.list_databases().is_empty()
     }
 }
 

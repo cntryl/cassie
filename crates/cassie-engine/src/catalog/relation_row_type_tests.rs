@@ -1,6 +1,8 @@
 use super::*;
-use crate::catalog::CollectionMeta;
+use crate::catalog::{CollectionMeta, DomainTypeMeta, DOMAIN_TYPE_FORMAT_VERSION};
+use crate::types::composite::CompositeRef;
 use crate::types::DataType;
+use cassie_catalog::user_types::UserType;
 
 fn catalog_with_tables(tables: &[(&str, u64)]) -> Catalog {
     let catalog = Catalog::new();
@@ -31,9 +33,9 @@ fn should_derive_the_row_type_fields_from_the_table_columns() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Assert
     let names = descriptor
@@ -51,9 +53,9 @@ fn should_use_the_persisted_allocator_identities_for_the_row_type() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Assert
     assert_eq!(
@@ -72,12 +74,12 @@ fn should_give_different_tables_different_row_type_oids() {
     let catalog = catalog_with_tables(&[("items", 10), ("orders", 20)]);
 
     // Act
-    let items = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("items");
-    let orders = catalog
-        .relation_row_type("cassie.public.orders")
-        .expect("orders");
+    let items =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("items");
+    let orders =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.orders", true)
+            .expect("orders");
 
     // Assert
     assert_ne!(items.oid, orders.oid);
@@ -89,9 +91,9 @@ fn should_keep_row_type_oids_out_of_the_hashed_relation_range() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Assert
     assert!(descriptor.oid < 0x8000_0000);
@@ -102,12 +104,12 @@ fn should_keep_row_type_oids_out_of_the_hashed_relation_range() {
 fn should_find_a_row_type_by_oid() {
     // Arrange
     let catalog = catalog_with_table(7);
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Act
-    let by_type = catalog.relation_row_type_by_oid(descriptor.oid);
+    let by_type = cassie_catalog::user_types::relation_row_type_by_oid(&catalog, descriptor.oid);
 
     // Assert
     assert_eq!(by_type.map(|found| found.2), Some(false));
@@ -117,12 +119,13 @@ fn should_find_a_row_type_by_oid() {
 fn should_find_the_array_row_type_by_oid() {
     // Arrange
     let catalog = catalog_with_table(7);
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Act
-    let by_array = catalog.relation_row_type_by_oid(descriptor.array_oid);
+    let by_array =
+        cassie_catalog::user_types::relation_row_type_by_oid(&catalog, descriptor.array_oid);
 
     // Assert
     assert_eq!(by_array.map(|found| found.2), Some(true));
@@ -135,9 +138,9 @@ fn should_follow_the_recorded_revision_of_the_row_type() {
     catalog.set_row_type_revision("cassie.public.items", 5);
 
     // Act
-    let descriptor = catalog
-        .relation_row_type("cassie.public.items")
-        .expect("row type");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
 
     // Assert
     assert_eq!(descriptor.revision, 5);
@@ -149,7 +152,12 @@ fn should_resolve_a_table_name_through_the_search_order() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let resolved = catalog.resolve_relation_row_type("cassie", &["public"], "items");
+    let resolved = cassie_catalog::user_types::resolve_relation_row_type(
+        &catalog,
+        "cassie",
+        &["public"],
+        "items",
+    );
 
     // Assert
     assert!(resolved.is_some());
@@ -161,7 +169,12 @@ fn should_not_resolve_a_missing_table_as_a_row_type() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let resolved = catalog.resolve_relation_row_type("cassie", &["public"], "nothing");
+    let resolved = cassie_catalog::user_types::resolve_relation_row_type(
+        &catalog,
+        "cassie",
+        &["public"],
+        "nothing",
+    );
 
     // Assert
     assert!(resolved.is_none());
@@ -177,10 +190,70 @@ fn should_not_derive_a_row_type_for_a_table_without_allocated_identities() {
     );
 
     // Act
-    let descriptor = catalog.relation_row_type("cassie.public.items");
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true);
 
     // Assert
     assert!(descriptor.is_none());
+}
+
+#[test]
+fn should_resolve_an_unscoped_public_row_type_without_a_database_catalog() {
+    // Arrange
+    let catalog = Catalog::new();
+    register_table(&catalog, "items", 7);
+
+    // Act
+    let resolved =
+        cassie_catalog::user_types::resolve_user_type(&catalog, "cassie", &[], "public.items");
+
+    // Assert
+    assert!(matches!(resolved, Some(UserType::RowType(_))));
+}
+
+#[test]
+fn should_build_row_type_fields_from_live_domain_descriptors() {
+    // Arrange
+    let catalog = Catalog::new();
+    let domain = DomainTypeMeta {
+        format_version: DOMAIN_TYPE_FORMAT_VERSION,
+        database: "cassie".to_owned(),
+        name: "cassie.public.label_domain".to_owned(),
+        object_id: 70,
+        array_object_id: 71,
+        owner_oid: 10,
+        revision: 1,
+        base: DataType::Text,
+        not_null: false,
+        default: None,
+        checks: Vec::new(),
+    };
+    catalog.register_domain_type(domain.clone());
+    let mut table = CollectionMeta::new("cassie.public.items", None);
+    table.storage_id = 7;
+    table.row_type_object_id = 8;
+    table.row_array_object_id = 9;
+    catalog.register_collection_meta_with_constraints(
+        table,
+        vec![("label".to_owned(), DataType::Domain(domain.descriptor()))],
+        Vec::new(),
+    );
+    let mut updated_domain = domain;
+    updated_domain.revision = 2;
+    updated_domain.not_null = true;
+    catalog.register_domain_type(updated_domain);
+
+    // Act
+    let descriptor =
+        cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+            .expect("row type");
+
+    // Assert
+    let DataType::Domain(field_domain) = &descriptor.fields[0].data_type else {
+        panic!("row field should retain the live domain descriptor");
+    };
+    assert_eq!(field_domain.revision, 2);
+    assert!(field_domain.not_null);
 }
 
 fn register_table(catalog: &Catalog, canonical: &str, storage_id: u64) {
@@ -203,7 +276,7 @@ fn should_list_one_row_type_per_table_when_two_schemas_share_a_table_name() {
     register_table(&catalog, "cassie.s1.t1", 20);
 
     // Act
-    let listed = catalog.list_relation_row_types(Some("cassie"));
+    let listed = cassie_catalog::user_types::list_relation_row_types(&catalog, Some("cassie"));
 
     // Assert
     let identities = listed
@@ -235,8 +308,8 @@ fn should_list_only_the_row_types_of_the_requested_database() {
     register_table(&catalog, "otherdb.public.elsewhere", 20);
 
     // Act
-    let current = catalog.list_relation_row_types(Some("cassie"));
-    let other = catalog.list_relation_row_types(Some("otherdb"));
+    let current = cassie_catalog::user_types::list_relation_row_types(&catalog, Some("cassie"));
+    let other = cassie_catalog::user_types::list_relation_row_types(&catalog, Some("otherdb"));
 
     // Assert
     let tables = |listed: &[(String, u64, CompositeRef)]| {

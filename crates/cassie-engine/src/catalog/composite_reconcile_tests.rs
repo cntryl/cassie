@@ -85,8 +85,7 @@ fn should_replace_a_stale_embedded_table_row_type_with_the_derived_one() {
     // Arrange
     let before = Catalog::new();
     table_with_columns(&before, "name");
-    let stale = before
-        .relation_row_type("cassie.public.t")
+    let stale = cassie_catalog::user_types::relation_row_type(&before, "cassie.public.t", true)
         .expect("row type");
     let catalog = Catalog::new();
     table_with_columns(&catalog, "label");
@@ -94,8 +93,7 @@ fn should_replace_a_stale_embedded_table_row_type_with_the_derived_one() {
         "cassie.public.u",
         vec![("x".to_string(), DataType::Composite(stale))],
     );
-    let derived = catalog
-        .relation_row_type("cassie.public.t")
+    let derived = cassie_catalog::user_types::relation_row_type(&catalog, "cassie.public.t", true)
         .expect("row type");
 
     // Act

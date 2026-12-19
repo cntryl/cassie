@@ -166,7 +166,9 @@ impl Cassie {
             let crate::types::DataType::Composite(embedded) = &field.data_type else {
                 continue;
             };
-            let Some((_, live, false)) = self.catalog.relation_row_type_by_oid(embedded.oid) else {
+            let Some((_, live, false)) =
+                cassie_catalog::user_types::relation_row_type_by_oid(&self.catalog, embedded.oid)
+            else {
                 continue;
             };
             if live.fields.iter().all(|f| f.data_type.domain().is_none()) {

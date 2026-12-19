@@ -16,10 +16,11 @@ use std::rc::Rc;
 
 use super::parser::{parse_statement, with_domain_scope, with_enum_scope, with_type_scope};
 use super::{DomainResolver, EnumResolver, SqlError, TypeResolver};
-use crate::catalog::{Catalog, UserType};
+use crate::catalog::Catalog;
 use crate::sql::ast::ParsedStatement;
 use crate::types::{CompositeRef, DomainRef, EnumRef};
 use cassie_binder::BindingContext;
+use cassie_catalog::user_types::{resolve_user_type, UserType};
 
 fn search_order(context: LookupScope<'_>) -> Vec<String> {
     context
@@ -35,7 +36,7 @@ fn type_resolver(catalog: &Catalog, context: LookupScope<'_>) -> TypeResolver {
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<CompositeRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
-        match catalog.resolve_user_type(&database, &order, raw)? {
+        match resolve_user_type(&catalog, &database, &order, raw)? {
             UserType::Composite(metadata) => Some(metadata.descriptor()),
             UserType::RowType(descriptor) => Some(descriptor),
             UserType::Enum(_) | UserType::Domain(_) => None,
@@ -49,7 +50,7 @@ fn domain_resolver(catalog: &Catalog, context: LookupScope<'_>) -> DomainResolve
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<DomainRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
-        match catalog.resolve_user_type(&database, &order, raw)? {
+        match resolve_user_type(&catalog, &database, &order, raw)? {
             UserType::Domain(metadata) => Some(metadata.descriptor()),
             _ => None,
         }
@@ -62,7 +63,7 @@ fn enum_resolver(catalog: &Catalog, context: LookupScope<'_>) -> EnumResolver {
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<EnumRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
-        match catalog.resolve_user_type(&database, &order, raw)? {
+        match resolve_user_type(&catalog, &database, &order, raw)? {
             UserType::Enum(metadata) => Some(metadata.descriptor()),
             _ => None,
         }

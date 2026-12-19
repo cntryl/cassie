@@ -1,6 +1,16 @@
 use super::super::*;
 use super::controlled_directory::{Directory, Progress};
 use crate::config::CassieRuntimeLimits;
+use crate::types::{DataType, FieldSchema, Schema};
+
+/// Legacy-equivalent JSON field decoder: a framed JSON field decodes its whole payload.
+fn decode_directory_value(
+    type_tag: u8,
+    bytes: &[u8],
+) -> Result<serde_json::Value, crate::app::CassieError> {
+    debug_assert_eq!(type_tag, TYPE_JSON);
+    decode_engine_json(bytes)
+}
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use std::time::Instant;
 
@@ -29,7 +39,7 @@ fn row(entries: &[(u32, u8, u32, u32)], payload: &[u8]) -> Vec<u8> {
 }
 
 fn parse_error(row: &[u8]) -> Option<String> {
-    match RowDirectory::parse(row) {
+    match cassie_storage::row_blob::RowBlobRecord::parse(row) {
         Ok(_) => None,
         Err(error) => Some(error.to_string()),
     }
@@ -140,10 +150,7 @@ fn should_match_legacy_json_span_results_for_unusual_field_encodings() {
         let actual = directory.json_span(field, &controls).expect("field");
         (actual == expected, actual.map(<[u8]>::to_vec))
     });
-    let expected = match RowDirectory::parse(&wrong_tag)
-        .expect("legacy")
-        .decode(field)
-    {
+    let expected = match decode_row(&schema, &wrong_tag) {
         Ok(_) => panic!("accepted tag"),
         Err(error) => error.to_string(),
     };

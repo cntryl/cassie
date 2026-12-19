@@ -1,7 +1,11 @@
-use super::*;
-use crate::midge::row_blob::encoding::encode_value;
-use crate::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
-use crate::types::{DataType, EnumMember, EnumRef};
+use super::decode::{check_column, decode_array, decode_enum, write_varint};
+use super::encode::{encode_enum, encode_value};
+use super::test_support::{corruption_sql_state, decode_framed_enum, decode_json};
+use super::Cursor;
+use super::TYPE_NULL;
+use crate::StorageCodecError;
+use cassie_core::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
+use cassie_core::types::{DataType, EnumMember, EnumRef, EnumType};
 
 fn mood_type() -> EnumType {
     EnumType {
@@ -29,7 +33,7 @@ fn stored(member_id: u64) -> serde_json::Value {
 
 fn framed(payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    super::super::write_varint(u64::try_from(payload.len()).expect("length"), &mut out);
+    write_varint(u64::try_from(payload.len()).expect("length"), &mut out);
     out.extend_from_slice(payload);
     out
 }
@@ -62,7 +66,7 @@ fn should_round_trip_a_scalar_to_the_stored_json_form() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_enum(&mut Cursor::new(&bytes)).expect("decode enum");
+    let decoded = decode_enum::<StorageCodecError>(&mut Cursor::new(&bytes)).expect("decode enum");
 
     // Assert
     assert_eq!(decoded, stored(7_002));
@@ -77,7 +81,7 @@ fn should_use_the_outer_null_marker_for_an_enum_null() {
     let (tag, payload) = encode_value(&data_type, &serde_json::Value::Null).expect("encode NULL");
 
     // Assert
-    assert_eq!(tag, super::super::TYPE_NULL);
+    assert_eq!(tag, TYPE_NULL);
     assert_eq!(payload, Vec::<u8>::new());
 }
 
@@ -103,7 +107,7 @@ fn should_reject_every_truncation_of_an_enum_payload() {
 
     // Act
     let failures = (0..payload.len())
-        .filter(|end| decode_payload(&payload[..*end]).is_err())
+        .filter(|end| decode_framed_enum(&payload[..*end]).is_err())
         .count();
 
     // Assert
@@ -121,8 +125,8 @@ fn should_reject_a_malformed_payload() {
     trailing.push(0);
 
     // Act
-    let version = decode_payload(&wrong_version);
-    let extra = decode_payload(&trailing);
+    let version = decode_framed_enum(&wrong_version);
+    let extra = decode_framed_enum(&trailing);
 
     // Assert
     assert!(version.is_err());
@@ -135,13 +139,13 @@ fn should_report_corruption_for_a_stored_member_the_column_type_lacks() {
     let data_type = DataType::Enum(EnumRef::new(mood_type()));
 
     // Act
-    let known = check_column(&data_type, &stored(7_002));
-    let unknown = check_column(&data_type, &stored(8_000));
+    let known = check_column::<StorageCodecError>(&data_type, &stored(7_002));
+    let unknown = check_column::<StorageCodecError>(&data_type, &stored(8_000));
 
     // Assert
     assert!(known.is_ok());
     let error = unknown.expect_err("unknown member id is corruption");
-    assert_eq!(error.sql_state(), "XX001");
+    assert_eq!(corruption_sql_state(&error), "XX001");
 }
 
 #[test]
@@ -182,14 +186,14 @@ fn should_round_trip_an_enum_array_while_detecting_unknown_elements() {
     let bytes = payload;
 
     // Act
-    let decoded = super::super::decode_array(&mut Cursor::new(&bytes), None).expect("decode");
-    let checked = check_column(&data_type, &decoded);
+    let decoded = decode_array(&mut Cursor::new(&bytes), &decode_json).expect("decode");
+    let checked = check_column::<StorageCodecError>(&data_type, &decoded);
     let mut corrupted = bytes.clone();
     // Byte 24 is the low byte of the first element's member id.
     corrupted[24] = 0x7F;
     let corrupted_decoded =
-        super::super::decode_array(&mut Cursor::new(&corrupted), None).expect("decode");
-    let corrupted_check = check_column(&data_type, &corrupted_decoded);
+        decode_array(&mut Cursor::new(&corrupted), &decode_json).expect("decode");
+    let corrupted_check = check_column::<StorageCodecError>(&data_type, &corrupted_decoded);
 
     // Assert
     assert!(checked.is_ok());

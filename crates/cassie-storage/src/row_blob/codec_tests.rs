@@ -1,4 +1,12 @@
+use super::decode::decode_value;
 use super::*;
+use std::collections::HashSet;
+
+use cassie_core::types::{ArrayDimension, DataType, FieldSchema, Schema, SqlArray, Value};
+
+use super::test_support::{
+    decode_json, decode_projected_row, decode_projected_row_matching, decode_row, error_text,
+};
 
 #[test]
 fn should_preserve_existing_row_blob_bytes_after_storage_placement() {
@@ -110,9 +118,9 @@ fn should_project_exact_case_from_persisted_row_metadata() {
         serde_json::from_slice(&serialized_schema).expect("reopen persisted row schema");
     let row = encode_row(&reopened_schema, &serde_json::json!({"Email": "e@x"}))
         .expect("encode persisted row");
-    let projection = HashSet::from([crate::sql::ColumnIdentifierPath::reference_field_key(
-        "\"Email\"",
-    )]);
+    let projection = HashSet::from([
+        cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key("\"Email\""),
+    ]);
 
     // Act
     let projected = decode_projected_row(&reopened_schema, &row, &projection)
@@ -374,7 +382,7 @@ fn should_reject_crb1_array_null_with_nonzero_payload_length() {
     let mut cursor = Cursor::new(&encoded_array);
 
     // Act
-    let result = decode_value(TYPE_ARRAY, &mut cursor, None);
+    let result = decode_value(TYPE_ARRAY, &mut cursor, &decode_json);
 
     // Assert
     assert!(result.is_err());
@@ -478,11 +486,10 @@ fn should_decode_projected_row_with_exact_delimited_field_name() {
             },
         ],
     });
-    let projection = [crate::sql::ColumnIdentifierPath::reference_field_key(
-        "\"Title\"",
-    )]
-    .into_iter()
-    .collect::<HashSet<_>>();
+    let projection =
+        [cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key("\"Title\"")]
+            .into_iter()
+            .collect::<HashSet<_>>();
     let encoded = encode_row(
         &schema,
         &serde_json::json!({
@@ -643,7 +650,7 @@ fn should_roundtrip_extended_scalar_types() {
     for index in 0..field_count {
         let field_id = cursor.read_varint().unwrap();
         let tag = cursor.read_u8().unwrap();
-        let value = decode_value(tag, &mut cursor, None);
+        let value = decode_value(tag, &mut cursor, &decode_json);
         assert!(
             value.is_ok(),
             "field {index} id={field_id} tag={tag}: {value:?}"
@@ -844,8 +851,9 @@ fn should_reject_overlapping_row_blob_directory_entries() {
     // Assert
     let error = decoded.expect_err("overlapping directory entries must be rejected");
     assert!(
-        error.to_string().contains("partition the payload"),
-        "unexpected error: {error}"
+        error_text(&error).contains("partition the payload"),
+        "unexpected error: {}",
+        error_text(&error)
     );
 }
 
@@ -873,8 +881,9 @@ fn should_reject_a_row_blob_type_tag_that_contradicts_the_schema() {
     // Assert
     let error = decoded.expect_err("a tag contradicting the schema must be rejected");
     assert!(
-        error.to_string().contains("type tag"),
-        "unexpected error: {error}"
+        error_text(&error).contains("type tag"),
+        "unexpected error: {}",
+        error_text(&error)
     );
 }
 
@@ -901,7 +910,8 @@ fn should_reject_a_row_blob_field_payload_that_decodes_short() {
     // Assert
     let error = decoded.expect_err("a partially consumed field payload must be rejected");
     assert!(
-        error.to_string().contains("unconsumed bytes"),
-        "unexpected error: {error}"
+        error_text(&error).contains("unconsumed bytes"),
+        "unexpected error: {}",
+        error_text(&error)
     );
 }

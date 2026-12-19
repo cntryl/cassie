@@ -1,5 +1,11 @@
-use super::*;
-use crate::types::DataType;
+use super::decode::{decode_domain, write_varint};
+use super::{TYPE_DOMAIN, TYPE_I64, TYPE_NULL};
+
+const DOMAIN_PAYLOAD_VERSION: u8 = 1;
+use super::encode::encode_domain;
+use super::test_support::decode_json;
+use super::Cursor;
+use cassie_core::types::{DataType, DomainType};
 
 fn posint() -> DomainType {
     DomainType {
@@ -47,7 +53,7 @@ fn should_round_trip_a_domain_value_as_its_base_value() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_domain(&mut Cursor::new(&bytes), None).expect("decode");
+    let decoded = decode_domain(&mut Cursor::new(&bytes), &decode_json).expect("decode");
 
     // Assert
     assert_eq!(decoded, serde_json::json!(42));
@@ -62,7 +68,7 @@ fn should_reject_a_domain_payload_with_an_unknown_version() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_domain(&mut Cursor::new(&bytes), None);
+    let decoded = decode_domain(&mut Cursor::new(&bytes), &decode_json);
 
     // Assert
     assert!(decoded.is_err(), "unknown payload versions fail closed");
@@ -78,7 +84,7 @@ fn should_reject_a_domain_payload_that_wraps_a_null_base_value() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_domain(&mut Cursor::new(&bytes), None);
+    let decoded = decode_domain(&mut Cursor::new(&bytes), &decode_json);
 
     // Assert
     assert!(decoded.is_err(), "a NULL base would bypass NOT NULL");

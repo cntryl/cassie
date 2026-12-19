@@ -683,8 +683,8 @@ mod decode;
 pub use decode::{
     decode_compact_field_value, decode_compact_scalar, decode_projected_row,
     decode_projected_row_matching, decode_projected_row_with_aliases, decode_row,
-    encode_compact_sql_null, split_vector_row, CompactScalar, PackedVector, RowBlobDecodeError,
-    RowDecodePlan, VectorColumn, VectorRowParts,
+    encode_compact_sql_null, expected_type_tag, split_vector_row, CompactScalar, PackedVector,
+    RowBlobDecodeError, RowDecodePlan, VectorColumn, VectorRowParts,
 };
 pub use encode::{canonical_bytea_text, encode_compact_value};
 
@@ -695,3 +695,16 @@ mod tests;
 #[cfg(test)]
 #[path = "row_blob_record_tests.rs"]
 mod record_tests;
+
+#[cfg(test)]
+mod codec_tests;
+#[cfg(test)]
+mod composite_tests;
+#[cfg(test)]
+mod domain_tests;
+#[cfg(test)]
+mod enum_value_tests;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod vector_field_tests;

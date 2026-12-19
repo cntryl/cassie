@@ -244,7 +244,8 @@ fn field_matches_name(
             && !active.contains(requested))
 }
 
-fn expected_type_tag(data_type: &DataType) -> u8 {
+/// Returns the single type tag that the codec writes for a declared field type.
+pub fn expected_type_tag(data_type: &DataType) -> u8 {
     match data_type {
         DataType::Null => TYPE_NULL,
         DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::ObjectId(_) => TYPE_I64,
@@ -270,7 +271,7 @@ fn expected_type_tag(data_type: &DataType) -> u8 {
     }
 }
 
-fn decode_payload<E>(
+pub(crate) fn decode_payload<E>(
     tag: u8,
     bytes: &[u8],
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
@@ -304,7 +305,7 @@ fn decode_payload<E>(
     Ok(value)
 }
 
-fn decode_value<E>(
+pub(crate) fn decode_value<E>(
     tag: u8,
     cursor: &mut Cursor<'_>,
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
@@ -353,7 +354,7 @@ fn decode_value<E>(
     }
 }
 
-fn decode_array<E>(
+pub(crate) fn decode_array<E>(
     cursor: &mut Cursor<'_>,
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
 ) -> Result<serde_json::Value, RowBlobDecodeError<E>> {
@@ -414,7 +415,7 @@ fn decode_array<E>(
         .map_err(|error| invalid(error).into())
 }
 
-fn decode_array_extended(cursor: &mut Cursor<'_>) -> Result<Value, StorageCodecError> {
+pub(crate) fn decode_array_extended(cursor: &mut Cursor<'_>) -> Result<Value, StorageCodecError> {
     let bytes = cursor.read_len_prefixed()?;
     let (oid, payload) = bytes
         .split_first_chunk::<4>()
@@ -426,7 +427,7 @@ fn decode_array_extended(cursor: &mut Cursor<'_>) -> Result<Value, StorageCodecE
         .map_err(|error| invalid(error.clone()))
 }
 
-fn value_from_decoded_tag<E>(
+pub(crate) fn value_from_decoded_tag<E>(
     tag: u8,
     value: serde_json::Value,
 ) -> Result<Value, RowBlobDecodeError<E>> {
@@ -455,7 +456,7 @@ fn value_from_decoded_tag<E>(
     .ok_or_else(|| invalid(format!("invalid array element for type tag {tag}")).into())
 }
 
-fn decode_composite<E>(
+pub(crate) fn decode_composite<E>(
     cursor: &mut Cursor<'_>,
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
     depth: usize,
@@ -513,7 +514,7 @@ fn decode_composite<E>(
     ))
 }
 
-fn decode_domain<E>(
+pub(crate) fn decode_domain<E>(
     cursor: &mut Cursor<'_>,
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
 ) -> Result<serde_json::Value, RowBlobDecodeError<E>> {
@@ -536,7 +537,9 @@ fn decode_domain<E>(
     Ok(value)
 }
 
-fn decode_enum<E>(cursor: &mut Cursor<'_>) -> Result<serde_json::Value, RowBlobDecodeError<E>> {
+pub(crate) fn decode_enum<E>(
+    cursor: &mut Cursor<'_>,
+) -> Result<serde_json::Value, RowBlobDecodeError<E>> {
     let bytes = cursor.read_len_prefixed()?;
     let mut payload = Cursor::new(&bytes);
     let version = payload.read_u8()?;
@@ -603,7 +606,7 @@ fn corrupt<E>(message: String) -> RowBlobDecodeError<E> {
     }
 }
 
-fn check_column<E>(
+pub(crate) fn check_column<E>(
     data_type: &DataType,
     value: &serde_json::Value,
 ) -> Result<(), RowBlobDecodeError<E>> {
@@ -635,7 +638,7 @@ fn check_column<E>(
     }
 }
 
-fn check_enum<E>(
+pub(crate) fn check_enum<E>(
     descriptor: &cassie_core::types::EnumType,
     value: &serde_json::Value,
 ) -> Result<(), RowBlobDecodeError<E>> {
@@ -652,7 +655,7 @@ fn check_enum<E>(
     }
 }
 
-fn check_composite<E>(
+pub(crate) fn check_composite<E>(
     descriptor: &cassie_core::types::composite::CompositeType,
     value: &serde_json::Value,
 ) -> Result<(), RowBlobDecodeError<E>> {
@@ -920,7 +923,7 @@ pub(super) fn encode_bytea(bytes: &[u8]) -> String {
     encoded
 }
 
-fn write_varint(mut value: u64, out: &mut Vec<u8>) {
+pub(crate) fn write_varint(mut value: u64, out: &mut Vec<u8>) {
     while value >= 0x80 {
         let byte = u8::try_from(value & 0x7f).expect("masked to 7 bits");
         out.push(byte | 0x80);

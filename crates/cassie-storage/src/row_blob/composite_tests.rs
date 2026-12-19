@@ -1,6 +1,14 @@
+use super::decode::{decode_composite, write_varint};
+use super::{TYPE_COMPOSITE, TYPE_JSON};
+
+const COMPOSITE_PAYLOAD_VERSION: u8 = 1;
+/// Mirrors the nesting limit enforced by the composite decoder.
+const MAX_COMPOSITE_DEPTH: usize = 32;
+use super::encode::{encode_composite, encode_value};
+use super::test_support::{decode_framed_composite, decode_json};
 use super::*;
-use crate::types::composite::{CompositeField, CompositeType, RECORD_STORAGE_KEY};
-use crate::types::{CompositeRef, DataType};
+use cassie_core::types::composite::{CompositeField, CompositeType, RECORD_STORAGE_KEY};
+use cassie_core::types::{CompositeRef, DataType};
 
 fn pair_type() -> CompositeType {
     CompositeType {
@@ -74,7 +82,8 @@ fn should_round_trip_a_record_with_a_null_field() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_composite(&mut Cursor::new(&bytes), None).expect("decode record");
+    let decoded =
+        decode_composite(&mut Cursor::new(&bytes), &decode_json, 0).expect("decode record");
 
     // Assert
     assert_eq!(decoded, value);
@@ -125,7 +134,8 @@ fn should_round_trip_a_nested_record() {
     let bytes = framed(&payload);
 
     // Act
-    let decoded = decode_composite(&mut Cursor::new(&bytes), None).expect("decode nested");
+    let decoded =
+        decode_composite(&mut Cursor::new(&bytes), &decode_json, 0).expect("decode nested");
 
     // Assert
     assert_eq!(
@@ -178,8 +188,8 @@ fn should_pad_a_record_staged_before_the_type_gained_an_attribute() {
 
     // Act
     let (_, payload) = encode_composite(&descriptor, &staged).expect("encode staged record");
-    let decoded =
-        decode_composite(&mut Cursor::new(&framed(&payload)), None).expect("decode record");
+    let decoded = decode_composite(&mut Cursor::new(&framed(&payload)), &decode_json, 0)
+        .expect("decode record");
 
     // Assert
     assert_eq!(
@@ -203,7 +213,7 @@ fn should_reject_every_truncation_of_a_composite_payload() {
 
     // Act
     let failures = (0..payload.len())
-        .filter(|end| decode_payload(&payload[..*end], None, 0).is_err())
+        .filter(|end| decode_framed_composite(&payload[..*end]).is_err())
         .count();
 
     // Assert
@@ -222,7 +232,7 @@ fn should_reject_an_unknown_payload_version() {
     payload[0] = 2;
 
     // Act
-    let result = decode_payload(&payload, None, 0);
+    let result = decode_framed_composite(&payload);
 
     // Assert
     assert!(result.is_err());
@@ -240,7 +250,7 @@ fn should_reject_trailing_bytes_after_the_last_field() {
     payload.push(0);
 
     // Act
-    let result = decode_payload(&payload, None, 0);
+    let result = decode_framed_composite(&payload);
 
     // Assert
     assert!(result.is_err());
@@ -255,7 +265,7 @@ fn should_reject_a_field_count_larger_than_the_payload() {
     payload.extend_from_slice(&u32::MAX.to_be_bytes());
 
     // Act
-    let result = decode_payload(&payload, None, 0);
+    let result = decode_framed_composite(&payload);
 
     // Assert
     assert!(result.is_err());
@@ -279,7 +289,7 @@ fn should_reject_payloads_nested_beyond_the_depth_limit() {
     }
 
     // Act
-    let result = decode_payload(&payload, None, 0);
+    let result = decode_framed_composite(&payload);
 
     // Assert
     assert!(result.is_err());
@@ -288,8 +298,8 @@ fn should_reject_payloads_nested_beyond_the_depth_limit() {
 #[test]
 fn should_encode_json_document_null_with_its_own_record_tag() {
     // Arrange
-    use crate::types::composite::record_to_storage_json;
-    use crate::types::{RecordValue, Value};
+    use cassie_core::types::composite::record_to_storage_json;
+    use cassie_core::types::{RecordValue, Value};
 
     let mut descriptor = pair_type();
     for field in &mut descriptor.fields {
@@ -309,22 +319,13 @@ fn should_encode_json_document_null_with_its_own_record_tag() {
     // Act
     let (_, payload) = encode_composite(&descriptor, &value).expect("encode record");
     let (_, legacy_payload) = encode_composite(&descriptor, &legacy).expect("encode legacy record");
-    let decoded = decode_payload(&payload, None, 0).expect("decode record");
-    let legacy_decoded = decode_payload(&legacy_payload, None, 0).expect("decode legacy record");
+    let decoded = decode_framed_composite(&payload).expect("decode record");
+    let legacy_decoded = decode_framed_composite(&legacy_payload).expect("decode legacy record");
 
     // Assert
     assert_eq!(
         &payload[17..],
-        &[
-            super::super::TYPE_JSON,
-            4,
-            b'n',
-            b'u',
-            b'l',
-            b'l',
-            TYPE_NULL,
-            0
-        ]
+        &[TYPE_JSON, 4, b'n', b'u', b'l', b'l', TYPE_NULL, 0]
     );
     assert_eq!(&legacy_payload[17..], &[TYPE_NULL, 0, TYPE_NULL, 0]);
     assert_eq!(decoded, value);

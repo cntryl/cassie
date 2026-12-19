@@ -7,7 +7,8 @@ use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
-    check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
+    capability::{self, Capability},
+    check_controls, check_lane_controls, Cell, TypedBatch,
 };
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
@@ -19,6 +20,7 @@ use crate::types::{DataType, Value};
 use std::mem::size_of;
 use std::sync::Arc;
 
+mod expression_reuse;
 mod group_key;
 mod grouped;
 mod having;
@@ -28,6 +30,8 @@ mod star;
 mod star_groups;
 mod vector_waves;
 mod workers;
+
+use expression_reuse::{ExpressionReuse, ReuseContext};
 
 pub(in crate::executor::execution) use star::try_execute as try_execute_star;
 pub(in crate::executor::execution) use star_groups::try_execute as try_execute_star_groups;
@@ -195,6 +199,13 @@ fn invalid_input() -> QueryError {
     QueryError::General("invalid typed aggregate numeric input".to_owned())
 }
 
+fn query_memory_refusal(error: &QueryError) -> bool {
+    matches!(
+        error,
+        QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))
+    )
+}
+
 fn consume(
     state: &mut State,
     column: Option<usize>,
@@ -211,57 +222,232 @@ fn consume(
     Ok(())
 }
 
-fn consume_spec(
-    spec: &mut Spec,
+fn prepare_filter_input(
+    spec: &Spec,
     batch: &TypedBatch,
     params: &[Value],
     controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
-    let filtered;
-    let input = if let Some(filter) = spec.filter.as_ref() {
-        filtered = predicate::filter_batch(batch, filter, params, controls)?;
-        &filtered
-    } else {
-        batch
+    reuse: &mut Option<&mut ExpressionReuse>,
+) -> Result<Option<TypedBatch>, QueryError> {
+    let Some(filter) = spec.filter.as_ref() else {
+        return Ok(None);
     };
-    if let Some(expression) = spec.expression.as_ref() {
-        if spec.distinct.is_none()
-            && !controls.pauses_aggregate_input()
-            && consume_expression_chunks(&mut spec.state, input, expression, params, controls)?
+    if capability::expression(filter, batch.schema(), params) != Capability::NativeTyped {
+        if let Some(reuse) = reuse.as_mut() {
+            reuse.disable();
+        }
+    }
+    match predicate::filter_batch(batch, filter, params, controls) {
+        Ok(filtered) => Ok(Some(filtered)),
+        Err(error)
+            if query_memory_refusal(&error)
+                && reuse.as_deref().is_some_and(ExpressionReuse::is_enabled) =>
         {
-            return check_controls(controls);
-        }
-        let (state, distinct) = (&mut spec.state, &mut spec.distinct);
-        let native = input.visit_native(controls, expression, params, |lane, cell| {
-            check_lane_controls(controls, lane)?;
-            if let Some(distinct) = distinct.as_mut() {
-                if !distinct.insert(cell, controls)? {
-                    return Ok(());
-                }
+            if let Some(reuse) = reuse.as_mut() {
+                reuse.disable();
             }
-            state.update(cell)?;
+            Ok(Some(predicate::filter_batch(
+                batch, filter, params, controls,
+            )?))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn expression_reuse_id(
+    spec: &Spec,
+    input: &TypedBatch,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse: &mut Option<&mut ExpressionReuse>,
+) -> Option<usize> {
+    if spec.distinct.is_some() || controls.pauses_aggregate_input() {
+        return None;
+    }
+    let expression = spec.expression.as_ref()?;
+    let reuse = reuse.as_mut()?;
+    if let Ok(id) = reuse.id_for(input, expression, params) {
+        id
+    } else {
+        reuse.disable();
+        None
+    }
+}
+
+fn consume_covered_expression(
+    state: &mut State,
+    distinct: &mut Option<Distinct>,
+    input: &TypedBatch,
+    controls: &QueryExecutionControls,
+    reuse: &mut Option<&mut ExpressionReuse>,
+    reuse_id: usize,
+) -> Result<bool, QueryError> {
+    let covered = match reuse.as_deref() {
+        Some(reuse) => reuse.covers(reuse_id, input, controls)?,
+        None => false,
+    };
+    if !covered {
+        return Ok(false);
+    }
+    let retains_row_input = matches!(state, State::Boolean(_) | State::MinMax { .. });
+    if expression_reuse::consume_cached(
+        reuse.as_deref().expect("shared expression cache"),
+        reuse_id,
+        input,
+        state,
+        controls,
+    )? {
+        #[cfg(test)]
+        if let Some(reuse) = reuse.as_mut() {
+            for _ in 0..input.len() {
+                reuse.note_memo_hit();
+            }
+        }
+        return check_controls(controls).map(|()| true);
+    }
+    let reuse = reuse.as_mut().expect("shared expression cache");
+    for lane in 0..input.len() {
+        check_lane_controls(controls, lane)?;
+        let position = input.position(lane)?;
+        let cell = reuse
+            .value(reuse_id, position)
+            .expect("covered source position");
+        if let Some(distinct) = distinct.as_mut() {
+            if !distinct.insert(cell, controls)? {
+                continue;
+            }
+        }
+        #[cfg(test)]
+        reuse.note_memo_hit();
+        state.update(cell)?;
+        if retains_row_input {
             controls.aggregate_input_retained()?;
-            check_lane_controls(controls, lane.saturating_add(1))
-        })?;
-        if native {
-            return check_controls(controls);
+        }
+        check_lane_controls(controls, lane.saturating_add(1))?;
+    }
+    check_controls(controls).map(|()| true)
+}
+
+struct NativeAggregateState<'a> {
+    state: &'a mut State,
+    distinct: &'a mut Option<Distinct>,
+}
+
+fn consume_native_expression(
+    native: &mut NativeAggregateState<'_>,
+    input: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    context: &mut ReuseContext<'_>,
+) -> Result<bool, QueryError> {
+    let (native_result, callbacks_started) = expression_reuse::visit_native_expression(
+        &mut *native.state,
+        &mut *native.distinct,
+        input,
+        expression,
+        params,
+        controls,
+        context,
+    );
+    match native_result {
+        Err(error)
+            if context
+                .reuse
+                .as_deref()
+                .is_some_and(ExpressionReuse::is_enabled)
+                && !callbacks_started
+                && query_memory_refusal(&error) =>
+        {
+            context.disable();
+            let mut retry = ReuseContext::new(None, None);
+            Ok(expression_reuse::visit_native_expression(
+                &mut *native.state,
+                &mut *native.distinct,
+                input,
+                expression,
+                params,
+                controls,
+                &mut retry,
+            )
+            .0?)
+        }
+        Err(error) => Err(error),
+        Ok(native) => Ok(native),
+    }
+}
+
+fn consume_expression(
+    spec: &mut Spec,
+    input: &TypedBatch,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse: &mut Option<&mut ExpressionReuse>,
+) -> Result<bool, QueryError> {
+    let Some(expression) = spec.expression.as_ref() else {
+        return Ok(false);
+    };
+    let reuse_id = expression_reuse_id(spec, input, params, controls, reuse);
+    if let Some(reuse_id) = reuse_id {
+        let covered = {
+            let (state, distinct) = (&mut spec.state, &mut spec.distinct);
+            consume_covered_expression(state, distinct, input, controls, reuse, reuse_id)?
+        };
+        if covered {
+            return Ok(true);
         }
     }
-    if spec.distinct.is_none()
-        && spec.expression.is_none()
-        && !controls.pauses_aggregate_input()
-        && consume_integer_lanes(spec, input, controls)?
-    {
-        return check_controls(controls);
+    if spec.distinct.is_none() && !controls.pauses_aggregate_input() {
+        let context = ReuseContext::new(reuse_id, reuse.as_deref_mut());
+        if expression_reuse::consume_expression_chunks(
+            &mut spec.state,
+            input,
+            expression,
+            params,
+            controls,
+            context,
+        )? {
+            return check_controls(controls).map(|()| true);
+        }
     }
+    let native_reuse_id = if reuse.as_deref().is_some_and(|reuse| !reuse.is_enabled()) {
+        None
+    } else {
+        reuse_id
+    };
+    let mut context = ReuseContext::new(native_reuse_id, reuse.as_deref_mut());
+    consume_native_expression(
+        &mut NativeAggregateState {
+            state: &mut spec.state,
+            distinct: &mut spec.distinct,
+        },
+        input,
+        expression,
+        params,
+        controls,
+        &mut context,
+    )
+}
+
+fn consume_projected(
+    spec: &mut Spec,
+    input: &TypedBatch,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse: &mut Option<&mut ExpressionReuse>,
+) -> Result<(), QueryError> {
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
+        if let Some(reuse) = reuse.as_mut() {
+            reuse.disable();
+        }
+        let projection = [SelectItem::Expr {
+            expr: expression.clone(),
+            alias: None,
+        }];
         projected = input.project(
             controls,
-            &[SelectItem::Expr {
-                expr: expression.clone(),
-                alias: None,
-            }],
+            &projection,
             params,
             &std::collections::HashMap::new(),
             None,
@@ -282,61 +468,34 @@ fn consume_spec(
         controls.aggregate_input_retained()?;
         check_lane_controls(controls, lane.saturating_add(1))?;
     }
-    check_controls(controls)?;
-    Ok(())
+    check_controls(controls)
 }
 
-/// Folds a COUNT, SUM or AVG of an expression, a chunk of lanes at a time
-/// where its shape allows. `false` leaves the state untouched for the
-/// non-native paths.
-fn consume_expression_chunks(
-    state: &mut State,
+fn consume_spec(
+    spec: &mut Spec,
     batch: &TypedBatch,
-    expression: &Expr,
     params: &[Value],
     controls: &QueryExecutionControls,
-) -> Result<bool, QueryError> {
-    if matches!(state, State::Boolean(_) | State::MinMax { .. }) {
-        return Ok(false);
-    }
-    batch.visit_integer_chunks(controls, expression, params, |visit| match visit {
-        ChunkVisit::Chunk { values, valid } => match &mut *state {
-            State::Count(count) => {
-                let valid = i64::try_from(valid.iter().filter(|valid| **valid).count())
-                    .map_err(|_| count_overflow())?;
-                *count = count.checked_add(valid).ok_or_else(count_overflow)?;
-                Ok(())
-            }
-            State::Sum { sum, seen } => {
-                for (value, valid) in values.iter().zip(valid) {
-                    if *valid {
-                        sum.add_int(*value);
-                        *seen = true;
-                    }
-                }
-                Ok(())
-            }
-            State::Avg { sum, count } => {
-                let mut valid_count = 0_usize;
-                for (value, valid) in values.iter().zip(valid) {
-                    if *valid {
-                        sum.add_int(*value);
-                        valid_count += 1;
-                    }
-                }
-                *count = count.checked_add(valid_count).ok_or_else(count_overflow)?;
-                Ok(())
-            }
-            State::Boolean(_) | State::MinMax { .. } => Err(QueryError::General(
-                "chunked aggregate state is not an integer fold".to_owned(),
-            )),
-        },
-        ChunkVisit::Lane(lane, cell) => {
-            check_lane_controls(controls, lane)?;
-            state.update(cell)?;
-            check_lane_controls(controls, lane.saturating_add(1))
+    mut reuse: Option<&mut ExpressionReuse>,
+) -> Result<(), QueryError> {
+    if spec.distinct.is_some() {
+        if let Some(reuse) = reuse.as_mut() {
+            reuse.disable();
         }
-    })
+    }
+    let filtered = prepare_filter_input(spec, batch, params, controls, &mut reuse)?;
+    let input = filtered.as_ref().unwrap_or(batch);
+    if consume_expression(spec, input, params, controls, &mut reuse)? {
+        return check_controls(controls);
+    }
+    if spec.distinct.is_none()
+        && spec.expression.is_none()
+        && !controls.pauses_aggregate_input()
+        && consume_integer_lanes(spec, input, controls)?
+    {
+        return check_controls(controls);
+    }
+    consume_projected(spec, input, params, controls, &mut reuse)
 }
 
 /// Folds a COUNT, SUM or AVG of stored integers without per-lane cell
@@ -841,3 +1000,6 @@ mod null_safe_tests;
 
 #[cfg(test)]
 mod vector_tests;
+
+#[cfg(test)]
+mod subexpression_tests;

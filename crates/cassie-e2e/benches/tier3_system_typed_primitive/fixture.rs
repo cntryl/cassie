@@ -19,14 +19,22 @@ pub struct Case {
     pub not_false: bool,
     pub authority: &'static str,
     pub derived_index: bool,
+    pub shape: Shape,
 }
-pub const CASES: [Case; 6] = [
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Existing,
+    Repeated,
+    UniqueControl,
+}
+pub const CASES: [Case; 8] = [
     Case {
         name: "row_true",
         table: "primitive_row",
         not_false: false,
         authority: "row",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "column_true",
@@ -34,6 +42,7 @@ pub const CASES: [Case; 6] = [
         not_false: false,
         authority: "column",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "indexed_true",
@@ -41,6 +50,7 @@ pub const CASES: [Case; 6] = [
         not_false: false,
         authority: "row",
         derived_index: true,
+        shape: Shape::Existing,
     },
     Case {
         name: "row_not_false",
@@ -48,6 +58,7 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "row",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "column_not_false",
@@ -55,6 +66,7 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "column",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "indexed_not_false",
@@ -62,29 +74,133 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "row",
         derived_index: true,
+        shape: Shape::Existing,
+    },
+    Case {
+        name: "reuse_repeated_case",
+        table: "primitive_row",
+        not_false: false,
+        authority: "row",
+        derived_index: false,
+        shape: Shape::Repeated,
+    },
+    Case {
+        name: "reuse_unique_control",
+        table: "primitive_row",
+        not_false: false,
+        authority: "row",
+        derived_index: false,
+        shape: Shape::UniqueControl,
     },
 ];
 impl Case {
     pub fn sql(self) -> String {
-        format!(
-            "SELECT SUM(n),COUNT(n),COUNT(*) FROM {} WHERE b IS {} AND n>=0",
-            self.table,
-            if self.not_false { "NOT FALSE" } else { "TRUE" }
-        )
+        match self.shape {
+            Shape::Existing => format!(
+                "SELECT SUM(n),COUNT(n),COUNT(*) FROM {} WHERE b IS {} AND n>=0",
+                self.table,
+                if self.not_false { "NOT FALSE" } else { "TRUE" }
+            ),
+            Shape::Repeated => format!(
+                "SELECT SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END), \
+                 SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END), \
+                 SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END) FROM {}",
+                self.table
+            ),
+            Shape::UniqueControl => format!(
+                "SELECT SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 1 END), \
+                 SUM(CASE WHEN b THEN n ELSE 2 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 3 END), \
+                 SUM(CASE WHEN b THEN n ELSE 4 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 5 END) FROM {}",
+                self.table
+            ),
+        }
     }
     pub fn expected(self) -> Vec<Vec<Value>> {
         // Independent exhaustive arithmetic oracle for the declared 100k formula,
         // checked separately from CSV generation (assembler's Python receipt).
-        let (sum, count): (i128, i64) = if self.not_false {
-            (54_043_195_543_578_022, 30_288)
-        } else {
-            (27_021_597_771_773_687, 15_121)
-        };
-        vec![vec![
-            Value::Int64(i64::try_from(sum).expect("fixture SUM fits BIGINT")),
-            Value::Int64(count),
-            Value::Int64(count),
-        ]]
+        match self.shape {
+            Shape::Existing => {
+                let (sum, count): (i128, i64) = if self.not_false {
+                    (54_043_195_543_578_022, 30_288)
+                } else {
+                    (27_021_597_771_773_687, 15_121)
+                };
+                vec![vec![
+                    Value::Int64(i64::try_from(sum).expect("fixture SUM fits BIGINT")),
+                    Value::Int64(count),
+                    Value::Int64(count),
+                ]]
+            }
+            Shape::Repeated => {
+                let mut sum = 0_i128;
+                let mut count = 0_i64;
+                for id in 0..ROWS {
+                    if id % 3 == 0 {
+                        if let Some(n) = integer(id) {
+                            sum += i128::from(n);
+                            count += 1;
+                        }
+                    } else {
+                        count += 1;
+                    }
+                }
+                vec![vec![
+                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
+                    Value::Int64(count),
+                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
+                    Value::Int64(count),
+                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
+                    Value::Int64(count),
+                ]]
+            }
+            Shape::UniqueControl => {
+                let mut sum_first = 0_i128;
+                let mut count_second = 0_i64;
+                let mut sum_third = 0_i128;
+                let mut count_fourth = 0_i64;
+                let mut sum_fifth = 0_i128;
+                let mut count_sixth = 0_i64;
+                for id in 0..ROWS {
+                    let selected = id % 3 == 0;
+                    if selected {
+                        if let Some(n) = integer(id) {
+                            sum_first += i128::from(n);
+                            count_second += 1;
+                            sum_third += i128::from(n);
+                            count_fourth += 1;
+                            sum_fifth += i128::from(n);
+                            count_sixth += 1;
+                        }
+                    } else {
+                        count_second += 1;
+                        sum_third += 2;
+                        count_fourth += 1;
+                        sum_fifth += 4;
+                        count_sixth += 1;
+                    }
+                }
+                vec![vec![
+                    Value::Int64(i64::try_from(sum_first).expect("control SUM fits BIGINT")),
+                    Value::Int64(count_second),
+                    Value::Int64(i64::try_from(sum_third).expect("control SUM fits BIGINT")),
+                    Value::Int64(count_fourth),
+                    Value::Int64(i64::try_from(sum_fifth).expect("control SUM fits BIGINT")),
+                    Value::Int64(count_sixth),
+                ]]
+            }
+        }
+    }
+    pub fn expected_column_oids(self) -> Vec<i64> {
+        match self.shape {
+            Shape::Existing => vec![1700, 20, 20],
+            Shape::Repeated | Shape::UniqueControl => vec![1700, 20, 1700, 20, 1700, 20],
+        }
     }
 }
 fn integer(id: usize) -> Option<i64> {
@@ -159,12 +275,12 @@ impl Db {
             .execute_sql(&self.session, sql, vec![])
             .unwrap_or_else(|error| panic!("primitive SQL failed: {sql}: {error}"))
     }
-    pub fn checked(&self, sql: &str, expected: &[Vec<Value>]) {
+    pub fn checked(&self, sql: &str, expected: &[Vec<Value>], oids: &[i64]) {
         let result = self.query(sql);
         assert_eq!(result.rows(), expected);
-        assert_eq!(result.columns().len(), 3);
-        for (column, oid) in result.columns().iter().zip([1700, 20, 20]) {
-            assert_eq!(column.type_oid, oid);
+        assert_eq!(result.columns().len(), expected.first().map_or(0, Vec::len));
+        for (column, oid) in result.columns().iter().zip(oids) {
+            assert_eq!(column.type_oid, *oid);
         }
     }
 }

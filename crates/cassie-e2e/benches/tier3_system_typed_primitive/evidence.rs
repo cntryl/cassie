@@ -203,7 +203,7 @@ pub fn observe(db: &Db, case: Case, explain: &str) -> Value {
                     .iter()
                     .map(|column| column.type_oid)
                     .collect::<Vec<_>>()
-                    == [1700, 20, 20];
+                    == case.expected_column_oids();
                 (
                     true,
                     exact,

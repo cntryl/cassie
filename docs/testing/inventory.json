@@ -184,10 +184,10 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1939,
-    "rust_files": 1908,
-    "rust_test_declarations": 12238,
-    "registered_rust_instances": 12265,
+    "files": 1943,
+    "rust_files": 1912,
+    "rust_test_declarations": 12276,
+    "registered_rust_instances": 12303,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -23951,6 +23951,99 @@
         "category": "catalogs/ddl",
         "directory": "tests/catalog_security/catalogs/ddl",
         "file": "tests/catalog_security/catalogs/ddl/concurrent_drop_cleanup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/databases/database_churn_memory.rs::should_keep_repeated_database_churn_below_the_memory_mode_write_limit",
+      "name": "should_keep_repeated_database_churn_below_the_memory_mode_write_limit",
+      "current_file": "tests/catalog_security/databases/database_churn_memory.rs",
+      "line": 81,
+      "end_line": 91,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "database_churn_memory::should_keep_repeated_database_churn_below_the_memory_mode_write_limit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/database_churn_memory.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/databases/database_churn_memory.rs::should_keep_repeated_used_database_churn_below_the_memory_mode_write_limit",
+      "name": "should_keep_repeated_used_database_churn_below_the_memory_mode_write_limit",
+      "current_file": "tests/catalog_security/databases/database_churn_memory.rs",
+      "line": 94,
+      "end_line": 104,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "database_churn_memory::should_keep_repeated_used_database_churn_below_the_memory_mode_write_limit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/database_churn_memory.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/databases/database_churn_memory.rs::should_leave_no_plan_cache_entries_in_memory_mode_temp_storage",
+      "name": "should_leave_no_plan_cache_entries_in_memory_mode_temp_storage",
+      "current_file": "tests/catalog_security/databases/database_churn_memory.rs",
+      "line": 107,
+      "end_line": 129,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "database_churn_memory::should_leave_no_plan_cache_entries_in_memory_mode_temp_storage"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/database_churn_memory.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -50893,6 +50986,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/workspace.rs::should_keep_subsystems_independent_of_engine",
+      "name": "should_keep_subsystems_independent_of_engine",
+      "current_file": "tests/compatibility/workspace.rs",
+      "line": 26,
+      "end_line": 90,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "workspace::should_keep_subsystems_independent_of_engine"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "clients",
+        "directory": "tests/compatibility/clients",
+        "file": "tests/compatibility/clients/workspace.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -100995,8 +101119,8 @@
       "id": "tests/parser_types/grammar/identifiers/database_scope.rs::should_parse_create_plus_drop_database_statements",
       "name": "should_parse_create_plus_drop_database_statements",
       "current_file": "tests/parser_types/grammar/identifiers/database_scope.rs",
-      "line": 9,
-      "end_line": 24,
+      "line": 10,
+      "end_line": 25,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -101026,8 +101150,8 @@
       "id": "tests/parser_types/grammar/identifiers/database_scope.rs::should_bind_unqualified_names_through_search_path",
       "name": "should_bind_unqualified_names_through_search_path",
       "current_file": "tests/parser_types/grammar/identifiers/database_scope.rs",
-      "line": 27,
-      "end_line": 71,
+      "line": 28,
+      "end_line": 72,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -101057,8 +101181,8 @@
       "id": "tests/parser_types/grammar/identifiers/database_scope.rs::should_reject_cross_database_relation_references",
       "name": "should_reject_cross_database_relation_references",
       "current_file": "tests/parser_types/grammar/identifiers/database_scope.rs",
-      "line": 74,
-      "end_line": 90,
+      "line": 75,
+      "end_line": 91,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290522,8 +290646,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_restore_transactional_catalog_at_savepoint_rollback",
       "name": "should_restore_transactional_catalog_at_savepoint_rollback",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 42,
-      "end_line": 75,
+      "line": 48,
+      "end_line": 81,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290553,8 +290677,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_restore_dropped_table_after_transaction_rollback",
       "name": "should_restore_dropped_table_after_transaction_rollback",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 78,
-      "end_line": 101,
+      "line": 84,
+      "end_line": 107,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290584,8 +290708,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_commit_table_drop_after_staging_a_row_write",
       "name": "should_commit_table_drop_after_staging_a_row_write",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 104,
-      "end_line": 129,
+      "line": 110,
+      "end_line": 135,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290615,8 +290739,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_publish_a_staged_row_after_transactional_table_rename",
       "name": "should_publish_a_staged_row_after_transactional_table_rename",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 132,
-      "end_line": 163,
+      "line": 138,
+      "end_line": 169,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290646,8 +290770,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_publish_a_staged_row_after_transactional_schema_rename",
       "name": "should_publish_a_staged_row_after_transactional_schema_rename",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 166,
-      "end_line": 205,
+      "line": 172,
+      "end_line": 211,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290677,8 +290801,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_publish_a_view_after_transactional_schema_rename",
       "name": "should_publish_a_view_after_transactional_schema_rename",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 208,
-      "end_line": 242,
+      "line": 214,
+      "end_line": 248,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290708,8 +290832,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_preserve_staged_values_after_transactional_column_rename",
       "name": "should_preserve_staged_values_after_transactional_column_rename",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 245,
-      "end_line": 270,
+      "line": 251,
+      "end_line": 276,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290739,8 +290863,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_resolve_staged_conflict_after_transactional_target_column_rename",
       "name": "should_resolve_staged_conflict_after_transactional_target_column_rename",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 273,
-      "end_line": 306,
+      "line": 279,
+      "end_line": 312,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290770,8 +290894,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_rollback_materialized_view_publication_with_transaction",
       "name": "should_rollback_materialized_view_publication_with_transaction",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 309,
-      "end_line": 356,
+      "line": 315,
+      "end_line": 362,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290801,8 +290925,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_publish_materialized_view_after_commit",
       "name": "should_publish_materialized_view_after_commit",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 359,
-      "end_line": 405,
+      "line": 365,
+      "end_line": 411,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290832,8 +290956,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_remove_failed_materialized_view_creation",
       "name": "should_remove_failed_materialized_view_creation",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 408,
-      "end_line": 430,
+      "line": 414,
+      "end_line": 436,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290863,8 +290987,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_rollback_materialized_view_refresh",
       "name": "should_rollback_materialized_view_refresh",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 433,
-      "end_line": 504,
+      "line": 439,
+      "end_line": 510,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290894,8 +291018,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_follow_transactional_visibility_for_materialized_view_drop",
       "name": "should_follow_transactional_visibility_for_materialized_view_drop",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 507,
-      "end_line": 561,
+      "line": 513,
+      "end_line": 567,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290925,8 +291049,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_reject_view_commands_for_materialized_projection",
       "name": "should_reject_view_commands_for_materialized_projection",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 564,
-      "end_line": 602,
+      "line": 570,
+      "end_line": 608,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290956,8 +291080,8 @@
       "id": "tests/sql_mutations/transactions/transactional_ddl.rs::should_report_unpopulated_view_scan_inside_transaction",
       "name": "should_report_unpopulated_view_scan_inside_transaction",
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
-      "line": 605,
-      "end_line": 651,
+      "line": 611,
+      "end_line": 657,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -290981,6 +291105,1060 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_commit_after_a_concurrent_autocommit_insert_in_the_default_database",
+      "name": "should_reject_commit_after_a_concurrent_autocommit_insert_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 101,
+      "end_line": 110,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_commit_after_a_concurrent_autocommit_insert_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_commit_after_a_concurrent_autocommit_insert_in_a_second_database",
+      "name": "should_reject_commit_after_a_concurrent_autocommit_insert_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 113,
+      "end_line": 122,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_commit_after_a_concurrent_autocommit_insert_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_commit_after_a_concurrent_transaction_commits_an_insert",
+      "name": "should_reject_commit_after_a_concurrent_transaction_commits_an_insert",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 125,
+      "end_line": 140,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_commit_after_a_concurrent_transaction_commits_an_insert"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_repeatable_read_commit_after_a_concurrent_insert",
+      "name": "should_reject_repeatable_read_commit_after_a_concurrent_insert",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 143,
+      "end_line": 161,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_repeatable_read_commit_after_a_concurrent_insert"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_cascade_commit_after_a_concurrent_insert_into_the_referencing_table",
+      "name": "should_reject_cascade_commit_after_a_concurrent_insert_into_the_referencing_table",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 164,
+      "end_line": 180,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_cascade_commit_after_a_concurrent_insert_into_the_referencing_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_truncate_a_row_committed_before_the_truncate_ran",
+      "name": "should_truncate_a_row_committed_before_the_truncate_ran",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 183,
+      "end_line": 200,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_truncate_a_row_committed_before_the_truncate_ran"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_after_a_repeated_truncate_observed_the_concurrent_row",
+      "name": "should_commit_after_a_repeated_truncate_observed_the_concurrent_row",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 203,
+      "end_line": 219,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_after_a_repeated_truncate_observed_the_concurrent_row"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_when_the_truncate_was_rolled_back_to_a_savepoint",
+      "name": "should_commit_when_the_truncate_was_rolled_back_to_a_savepoint",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 222,
+      "end_line": 241,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_when_the_truncate_was_rolled_back_to_a_savepoint"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_keep_the_other_database_unaffected_by_its_own_writes",
+      "name": "should_keep_the_other_database_unaffected_by_its_own_writes",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 244,
+      "end_line": 260,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_keep_the_other_database_unaffected_by_its_own_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_a_truncate_of_a_table_created_in_the_same_transaction",
+      "name": "should_commit_a_truncate_of_a_table_created_in_the_same_transaction",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 263,
+      "end_line": 279,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_a_truncate_of_a_table_created_in_the_same_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_a_truncate_followed_by_a_rename",
+      "name": "should_commit_a_truncate_followed_by_a_rename",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 282,
+      "end_line": 296,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_a_truncate_followed_by_a_rename"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_a_truncate_after_unrelated_concurrent_ddl",
+      "name": "should_commit_a_truncate_after_unrelated_concurrent_ddl",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 299,
+      "end_line": 314,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_a_truncate_after_unrelated_concurrent_ddl"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_fence_a_quoted_mixed_case_table_by_its_exact_name",
+      "name": "should_fence_a_quoted_mixed_case_table_by_its_exact_name",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 317,
+      "end_line": 343,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_fence_a_quoted_mixed_case_table_by_its_exact_name"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_commit_for_a_column_table_after_a_concurrent_insert",
+      "name": "should_reject_commit_for_a_column_table_after_a_concurrent_insert",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 346,
+      "end_line": 367,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_commit_for_a_column_table_after_a_concurrent_insert"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_a_dropped_truncated_table_after_a_concurrent_insert",
+      "name": "should_reject_a_dropped_truncated_table_after_a_concurrent_insert",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 370,
+      "end_line": 386,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_a_dropped_truncated_table_after_a_concurrent_insert"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_an_altered_truncated_table_after_a_concurrent_alter",
+      "name": "should_reject_an_altered_truncated_table_after_a_concurrent_alter",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 389,
+      "end_line": 409,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_an_altered_truncated_table_after_a_concurrent_alter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_commit_a_truncated_table_recreated_in_the_same_transaction",
+      "name": "should_commit_a_truncated_table_recreated_in_the_same_transaction",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 412,
+      "end_line": 432,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_commit_a_truncated_table_recreated_in_the_same_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_concurrency.rs::should_reject_commit_after_a_concurrent_autocommit_copy",
+      "name": "should_reject_commit_after_a_concurrent_autocommit_copy",
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "line": 435,
+      "end_line": 457,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_concurrency::should_reject_commit_after_a_concurrent_autocommit_copy"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_lone_transactional_truncate_in_the_default_database",
+      "name": "should_commit_a_lone_transactional_truncate_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 199,
+      "end_line": 208,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_lone_transactional_truncate_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_lone_transactional_truncate_in_a_second_database",
+      "name": "should_commit_a_lone_transactional_truncate_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 211,
+      "end_line": 220,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_lone_transactional_truncate_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_transactional_truncate_with_another_write_in_the_default_database",
+      "name": "should_commit_a_transactional_truncate_with_another_write_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 223,
+      "end_line": 232,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_transactional_truncate_with_another_write_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_transactional_truncate_with_another_write_in_a_second_database",
+      "name": "should_commit_a_transactional_truncate_with_another_write_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 235,
+      "end_line": 244,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_transactional_truncate_with_another_write_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_the_default_database",
+      "name": "should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 247,
+      "end_line": 256,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_a_second_database",
+      "name": "should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 259,
+      "end_line": 268,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_keep_a_truncate_when_conflict_resolution_leaves_no_insert_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_the_default_database",
+      "name": "should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 271,
+      "end_line": 281,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_a_second_database",
+      "name": "should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 284,
+      "end_line": 293,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_keep_a_truncate_when_conflict_resolution_leaves_one_insert_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_restore_truncated_rows_on_rollback_in_a_second_database",
+      "name": "should_restore_truncated_rows_on_rollback_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 296,
+      "end_line": 314,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_restore_truncated_rows_on_rollback_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_restore_truncated_rows_on_savepoint_rollback_in_a_second_database",
+      "name": "should_restore_truncated_rows_on_savepoint_rollback_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 317,
+      "end_line": 337,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_restore_truncated_rows_on_savepoint_rollback_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_publish_neither_the_truncate_nor_the_write_after_a_failed_statement",
+      "name": "should_publish_neither_the_truncate_nor_the_write_after_a_failed_statement",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 340,
+      "end_line": 367,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_publish_neither_the_truncate_nor_the_write_after_a_failed_statement"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_restart_identity_with_another_write_in_a_second_database",
+      "name": "should_restart_identity_with_another_write_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 370,
+      "end_line": 417,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_restart_identity_with_another_write_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_truncate_followed_by_drop_table_in_the_default_database",
+      "name": "should_commit_a_truncate_followed_by_drop_table_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 484,
+      "end_line": 487,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_truncate_followed_by_drop_table_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_truncate_followed_by_drop_table_in_a_second_database",
+      "name": "should_commit_a_truncate_followed_by_drop_table_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 490,
+      "end_line": 493,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_truncate_followed_by_drop_table_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_truncate_followed_by_add_column_in_the_default_database",
+      "name": "should_commit_a_truncate_followed_by_add_column_in_the_default_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 496,
+      "end_line": 499,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_truncate_followed_by_add_column_in_the_default_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/truncate_publication.rs::should_commit_a_truncate_followed_by_add_column_in_a_second_database",
+      "name": "should_commit_a_truncate_followed_by_add_column_in_a_second_database",
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "line": 502,
+      "end_line": 505,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::truncate_publication::should_commit_a_truncate_followed_by_add_column_in_a_second_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/truncate_publication.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -380147,7 +381325,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 98,
-      "sha256": "6f183fc8b840449c85db9b7cd5e0cd58e999fa28c3bd9b495876c0b1a764ae1d",
+      "sha256": "022e373f5edb3671ef61c3c8e189e6b962b318b3622967b1c518b3ea8fa564e5",
       "test_declarations": 1,
       "registered_suites": [
         "analytics"
@@ -380372,7 +381550,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 124,
-      "sha256": "96fd801941efad7d3b9cc52a121fd671fa7e3af0384c6722f3962463309f7ea3",
+      "sha256": "1487d83a7f9b03fd96af90e16eb8a25efb36efdb35c142b40d67c9e2bb78611e",
       "test_declarations": 1,
       "registered_suites": [
         "analytics"
@@ -381467,7 +382645,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 269,
-      "sha256": "292c7f8256f3d7ef9a7817100c6d8ebb3a57ee333c864890ee859ac9affaccfd",
+      "sha256": "9db90459d9081e234018c2fb615820bcabb6e006f3885ea4cf3cd8f17c178fb4",
       "test_declarations": 9,
       "registered_suites": [
         "catalog_security"
@@ -381950,6 +383128,21 @@
       ],
       "destinations": [
         "tests/catalog_security/catalogs/ddl/concurrent_drop_cleanup.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/catalog_security/databases/database_churn_memory.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 129,
+      "sha256": "0eed1bf49694c3344529ba76c6134a9fb53a6b21925f50f5195bc80004a10d5f",
+      "test_declarations": 3,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/ddl/database_churn_memory.rs"
       ],
       "line_limit": 1000
     },
@@ -382440,8 +383633,8 @@
       "current_file": "tests/catalog_security.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 203,
-      "sha256": "f8a4c2daf7e8c9427bc061602e1ddc6efc870f51c3d0918ac121680e14bd996f",
+      "lines": 206,
+      "sha256": "47f9d4f4bbbe4b26a82b50ecea460c780a7521248af223a3a3c371edfd6a5cbd",
       "test_declarations": 0,
       "registered_suites": [
         "catalog_security"
@@ -385047,11 +386240,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/compatibility/workspace.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 90,
+      "sha256": "78cefd5d0b8352e882e43255b4bd96a9c10404eeccebeca8267a2242d4905762",
+      "test_declarations": 1,
+      "registered_suites": [
+        "compatibility"
+      ],
+      "destinations": [
+        "tests/compatibility/clients/workspace.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/compatibility.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 36,
-      "sha256": "c9b36ec7e414fa1f715db0cde01077467adeaaf6a9869606e18bfbcf69b6c7fd",
+      "lines": 39,
+      "sha256": "c24a772d56d0264ed45bf2ce1e26e1785f874c710130708ffc5e987f3a18f763",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility"
@@ -388578,7 +389786,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 460,
-      "sha256": "c08c79660b402f0e8a97056212ca12cf7d95129c507853514aa2b0c11070635c",
+      "sha256": "93373005aec88b4ff0572192e1f74513368683b0b457ba0b2294201c13a2d2d7",
       "test_declarations": 5,
       "registered_suites": [
         "metrics"
@@ -388593,7 +389801,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 722,
-      "sha256": "496b7e3381a5637178b5bfa8a0735ad2c060d02f3afe9af5046272e6803585e1",
+      "sha256": "034bb79b418d7d6d95886767175550539704669a02b22ce1940f5938e093b30b",
       "test_declarations": 6,
       "registered_suites": [
         "metrics"
@@ -389073,8 +390281,8 @@
       "current_file": "tests/parser_types/grammar/identifiers/database_scope.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 90,
-      "sha256": "5f3fd132fca3497faf57c9846ee372c14cb60d00a136a157a91d65c72429dd62",
+      "lines": 91,
+      "sha256": "058ae5f1b16392f57d51211f47f661a9f3a6bba1eb2c64a440572897965ee3dc",
       "test_declarations": 3,
       "registered_suites": [
         "parser_types"
@@ -398762,7 +399970,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 578,
-      "sha256": "66789768e722a55c1a6db351875d9bd5aba6a25edcfb925d4e1a7b18173aa960",
+      "sha256": "bff126ebef594fd5d8d3d9d23180f805787bd45b8c34b6e77cf7d146e5a02c9f",
       "test_declarations": 8,
       "registered_suites": [
         "planner_controls"
@@ -400593,7 +401801,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 106,
-      "sha256": "460e99759d22dbdd0ffd83bf19225e09d5ff677e4e731ab48e6d68d90f8f506b",
+      "sha256": "6906edf2fc03b6ceba6f492b144631fa8ba3e4d8c49c55358fe9495c41641cee",
       "test_declarations": 1,
       "registered_suites": [
         "sql_mutations"
@@ -402122,14 +403330,44 @@
       "current_file": "tests/sql_mutations/transactions/transactional_ddl.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 651,
-      "sha256": "0289f56eab36cbbbbfd3150847a7f6a00f1c33e073fdf66d0d203ac47303e403",
+      "lines": 657,
+      "sha256": "2bd108a59b411fb1d65c4078befa45796af32172a0ef631e67c333fe097eca46",
       "test_declarations": 15,
       "registered_suites": [
         "sql_mutations"
       ],
       "destinations": [
         "tests/sql_mutations/transactions/transactional_ddl.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sql_mutations/transactions/truncate_concurrency.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 457,
+      "sha256": "fb2ae4cdc4cd5c441a76f079a338be35297a5be8c402c38b90162e0ee2dcfbe4",
+      "test_declarations": 18,
+      "registered_suites": [
+        "sql_mutations"
+      ],
+      "destinations": [
+        "tests/sql_mutations/transactions/truncate_concurrency.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sql_mutations/transactions/truncate_publication.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 505,
+      "sha256": "fd6d8eb968078e54c7ebf46344459199b530c0b1804b3782e7339015893d7c4a",
+      "test_declarations": 16,
+      "registered_suites": [
+        "sql_mutations"
+      ],
+      "destinations": [
+        "tests/sql_mutations/transactions/truncate_publication.rs"
       ],
       "line_limit": 1000
     },
@@ -407463,8 +408701,8 @@
       "current_file": "tests/support/relational_qualification/returning_phases.rs",
       "role": "shared_support",
       "action": "keep",
-      "lines": 82,
-      "sha256": "71bb88a3038bfc3ad1c19a5bfb4830ce1d091d17daa2b8204f9cbaeb0e1fd7d9",
+      "lines": 83,
+      "sha256": "76047c48ce65ac17a35bd2720b31ca473f9b6f768f022570c5913875574fd277",
       "test_declarations": 0,
       "registered_suites": [
         "relational_qualification"
@@ -407691,8 +408929,8 @@
       "current_file": "tests/support/sql.rs",
       "role": "shared_support",
       "action": "keep",
-      "lines": 242,
-      "sha256": "ff9bd66cc84479450ca06d1a9fd11587736318c9978a0bc7d3f071d67a9e30aa",
+      "lines": 253,
+      "sha256": "634eb5e3726d7c81b410fc6aa30d98c200cdf4e201d59604a3a913fbc88ba644",
       "test_declarations": 0,
       "registered_suites": [
         "cassie_test_support"
@@ -408864,7 +410102,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 374,
-      "sha256": "2ef43c30cf157fc3aa8cc40052c76bb9923487e148c0768af2e8185f2695a558",
+      "sha256": "b28c87739dde27c915d1289379d9cc86d63b3990b9fcf8f9634a71afc367ffeb",
       "test_declarations": 10,
       "registered_suites": [
         "vector_embeddings"

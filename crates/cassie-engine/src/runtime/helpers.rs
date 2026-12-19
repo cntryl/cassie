@@ -1,9 +1,6 @@
-use cassie_runtime::cache::PlanCacheKey;
-
 use super::{
     observation_is_outlier, recompute_feedback_confidence, stable_fingerprint, CassieError,
-    Duration, RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeFeedbackRecord,
-    RuntimeFeedbackState, VecDeque,
+    RuntimeFeedbackObservation, RuntimeFeedbackRecord, RuntimeFeedbackState,
 };
 
 #[must_use]
@@ -68,45 +65,6 @@ pub fn error_class(error: &CassieError) -> &'static str {
         CassieError::StorageMissingFamily(_) => "storage_missing_family",
         CassieError::StorageRetryable(_) => "storage_retryable",
     }
-}
-
-pub(super) fn status_class(status: u16) -> String {
-    let class = status / 100;
-    format!("{class}xx")
-}
-
-pub(super) fn duration_ms(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-pub(super) fn adjust_signed(value: &mut u64, delta: isize) {
-    if delta.is_negative() {
-        *value = value.saturating_sub(u64::try_from(delta.unsigned_abs()).unwrap_or(u64::MAX));
-    } else {
-        *value = value.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX));
-    }
-}
-
-pub(super) fn current_time_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| {
-            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-pub(super) fn touch(order: &mut VecDeque<PlanCacheKey>, key: &PlanCacheKey) {
-    if let Some(position) = order.iter().position(|entry| entry == key) {
-        order.remove(position);
-    }
-    order.push_back(key.clone());
-}
-
-pub(super) fn touch_feedback(order: &mut VecDeque<RuntimeFeedbackKey>, key: &RuntimeFeedbackKey) {
-    if let Some(position) = order.iter().position(|entry| entry == key) {
-        order.remove(position);
-    }
-    order.push_back(key.clone());
 }
 
 pub(super) fn apply_feedback_observation(

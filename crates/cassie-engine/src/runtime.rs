@@ -77,9 +77,7 @@ mod helpers;
 mod hybrid_metrics;
 #[path = "runtime/join_metrics.rs"]
 mod join_metrics;
-#[path = "runtime/metric_helpers.rs"]
-mod metric_helpers;
-use metric_helpers::{
+use cassie_runtime::engine_support::{
     increment_boundary_counter, increment_boundary_latency, increment_bounded_metric,
     REST_METRIC_OVERFLOW_LABEL,
 };
@@ -132,6 +130,9 @@ pub(crate) use cassie_storage::operation_stats::ProjectionWriteStats;
 pub(crate) use cassie_storage::runtime_feedback::{stable_fingerprint, RuntimeFeedbackMutation};
 pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRecord};
 
+use cassie_runtime::engine_support::{
+    adjust_signed, current_time_millis, duration_ms, status_class, touch,
+};
 pub use controls::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{
@@ -140,10 +141,7 @@ pub(crate) use feedback::{
     OPERATOR_FEEDBACK_CONFIDENCE_FLOOR_BPS, OPERATOR_FEEDBACK_MIN_STABLE_SAMPLES,
 };
 pub use fulltext::{FulltextIndexOptions, FulltextIndexOptionsCacheKey};
-use helpers::{
-    adjust_signed, apply_feedback_observation, current_time_millis, duration_ms,
-    prune_feedback_by_age, status_class, touch, touch_feedback,
-};
+use helpers::{apply_feedback_observation, prune_feedback_by_age};
 pub use helpers::{error_class, sql_fingerprint};
 pub(crate) use hybrid_metrics::HybridRetrievalDiagnostics;
 pub(crate) use join_metrics::VectorizedJoinInputRows;
@@ -238,7 +236,7 @@ pub struct RuntimeState {
     index_feedback_epoch: AtomicU64,
     active_query_permits: AtomicU64,
     query_permit_released: tokio::sync::Notify,
-    active_operator_workers: AtomicU64,
+    active_operator_workers: Arc<AtomicU64>,
     password_auth_workers: Arc<tokio::sync::Semaphore>,
     rest_blocking_workers: Arc<tokio::sync::Semaphore>,
     pgwire_sort_spill_owners: Option<Arc<tokio::sync::Semaphore>>,
@@ -290,7 +288,7 @@ impl RuntimeState {
             index_feedback_epoch: AtomicU64::new(0),
             active_query_permits: AtomicU64::new(0),
             query_permit_released: tokio::sync::Notify::new(),
-            active_operator_workers: AtomicU64::new(0),
+            active_operator_workers: Arc::new(AtomicU64::new(0)),
             password_auth_workers,
             rest_blocking_workers,
             pgwire_sort_spill_owners,

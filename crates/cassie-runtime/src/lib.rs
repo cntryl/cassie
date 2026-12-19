@@ -3,6 +3,7 @@ pub mod cache;
 mod column;
 pub mod controls;
 mod diagnostic;
+pub mod engine_support;
 pub mod request;
 pub mod result;
 pub use column::{ColumnMeta, EnumColumn};

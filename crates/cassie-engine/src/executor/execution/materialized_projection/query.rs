@@ -1,9 +1,12 @@
 use super::{
-    catalog, virtual_views, Cassie, Expr, FunctionCall, FunctionMeta, HashMap, ProjectionBuildPlan,
-    QueryError, QuerySource, QueryStatement, SelectItem,
+    catalog, virtual_views, Cassie, FunctionMeta, HashMap, ProjectionBuildPlan, QueryError,
+    QueryStatement,
 };
 use crate::app::CassieSession;
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
+use cassie_maintenance::projections::references::{
+    functions_in_select, source_collections as collect_source_collections,
+};
 use std::collections::BTreeMap;
 
 pub(super) fn capture_source_generations(
@@ -174,100 +177,4 @@ pub(super) fn reject_nondeterministic_select(
         }
     }
     Ok(())
-}
-
-fn collect_source_collections(source: &QuerySource) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_source_collections_into(source, &mut out);
-    out.sort();
-    out.dedup();
-    out
-}
-
-fn collect_source_collections_into(source: &QuerySource, out: &mut Vec<String>) {
-    match source {
-        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-            collect_source_collections_into(source, out);
-        }
-        QuerySource::Collection(name) => out.push(name.to_string()),
-        QuerySource::Subquery { select, .. } => {
-            collect_source_collections_into(&select.source, out);
-        }
-        QuerySource::Join { left, right, .. } => {
-            collect_source_collections_into(left, out);
-            collect_source_collections_into(right, out);
-        }
-        QuerySource::Cte(_)
-        | QuerySource::TableFunction { .. }
-        | QuerySource::Values { .. }
-        | QuerySource::SingleRow => {}
-    }
-}
-
-fn functions_in_select(select: &crate::sql::ast::SelectStatement) -> Vec<String> {
-    let mut out = Vec::new();
-    for item in &select.projection {
-        collect_functions_in_select_item(item, &mut out);
-    }
-    if let Some(filter) = &select.filter {
-        collect_functions_in_expr(filter, &mut out);
-    }
-    for expr in &select.group_by {
-        collect_functions_in_expr(expr, &mut out);
-    }
-    if let Some(having) = &select.having {
-        collect_functions_in_expr(having, &mut out);
-    }
-    for order in &select.order {
-        collect_functions_in_expr(&order.expr, &mut out);
-    }
-    if let Some(set) = &select.set {
-        out.extend(functions_in_select(&set.right));
-    }
-    out
-}
-
-fn collect_functions_in_select_item(item: &SelectItem, out: &mut Vec<String>) {
-    match item {
-        SelectItem::Function { function, .. } => collect_functions_in_call(function, out),
-        SelectItem::Expr { expr, .. } => collect_functions_in_expr(expr, out),
-        SelectItem::WindowFunction { function, .. } => {
-            out.push(function.name.clone());
-            for arg in function.args.iter().chain(function.filter.as_deref()) {
-                collect_functions_in_expr(arg, out);
-            }
-            for expr in &function.partition_by {
-                collect_functions_in_expr(expr, out);
-            }
-            for order in &function.order_by {
-                collect_functions_in_expr(&order.expr, out);
-            }
-        }
-        SelectItem::Wildcard | SelectItem::Column { .. } => {}
-    }
-}
-
-fn collect_functions_in_expr(expr: &Expr, out: &mut Vec<String>) {
-    match expr {
-        Expr::Function(function) => collect_functions_in_call(function, out),
-        Expr::Exists(statement) => {
-            if let QueryStatement::Select(select) = &statement.statement {
-                out.extend(functions_in_select(select));
-            }
-        }
-        Expr::Subquery(subquery) => {
-            if let QueryStatement::Select(select) = &subquery.query.statement {
-                out.extend(functions_in_select(select));
-            }
-            expr.for_each_child(|child| collect_functions_in_expr(child, out));
-        }
-        _ => expr.for_each_child(|child| collect_functions_in_expr(child, out)),
-    }
-}
-
-fn collect_functions_in_call(function: &FunctionCall, out: &mut Vec<String>) {
-    out.push(function.name.clone());
-    for arg in function.expressions() {
-        collect_functions_in_expr(arg, out);
-    }
 }

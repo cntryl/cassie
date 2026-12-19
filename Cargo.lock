@@ -1034,9 +1034,11 @@ dependencies = [
 name = "cassie-maintenance"
 version = "0.1.0"
 dependencies = [
+ "cassie-catalog",
  "cassie-core",
  "cassie-sql",
  "serde_json",
+ "time",
 ]
 
 [[package]]

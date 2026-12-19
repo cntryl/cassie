@@ -1,5 +1,7 @@
 //! Pure policy decisions for retention ownership and scheduled enforcement.
 
+pub mod window;
+
 const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 /// The schedule state relevant to retention policy transitions.

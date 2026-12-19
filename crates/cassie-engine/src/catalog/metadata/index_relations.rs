@@ -137,13 +137,15 @@ impl Catalog {
     }
 
     pub(crate) fn legacy_index_oid_for_registration(&self, metadata: &IndexMeta) -> u32 {
-        let indexes = self.indexes.read();
+        let indexes = self.state.objects().indexes.read();
         let key = Self::index_key(&metadata.collection, &metadata.name);
         Self::resolve_index_oid(&indexes, &key, metadata)
     }
 
     pub(crate) fn registered_index_oids(&self) -> HashSet<u32> {
-        self.indexes
+        self.state
+            .objects()
+            .indexes
             .read()
             .values()
             .filter_map(IndexMeta::catalog_oid)
@@ -151,7 +153,7 @@ impl Catalog {
     }
 
     pub fn register_index(&self, mut metadata: IndexMeta) {
-        let mut indexes = self.indexes.write();
+        let mut indexes = self.state.objects().indexes.write();
         let key = Self::index_key(&metadata.collection, &metadata.name);
         if metadata.catalog_oid().is_none() {
             let oid = Self::resolve_index_oid(&indexes, &key, &metadata);
@@ -165,7 +167,7 @@ impl Catalog {
         let collection = self
             .materialized_view_output_collection(collection)
             .unwrap_or_else(|| collection.to_string());
-        let mut indexes = self.indexes.write();
+        let mut indexes = self.state.objects().indexes.write();
         let key = Self::index_key(&collection, name);
         let removed = if indexes.remove(&key).is_none() {
             let matching_key = indexes
@@ -204,7 +206,7 @@ impl Catalog {
         let lookup_collection = self
             .materialized_view_output_collection(collection)
             .unwrap_or_else(|| collection.to_string());
-        let indexes = self.indexes.read();
+        let indexes = self.state.objects().indexes.read();
         indexes
             .get(&Self::index_key(&lookup_collection, name))
             .cloned()
@@ -248,7 +250,7 @@ impl Catalog {
         if collection_id(self) != Some(current_relation) {
             return false;
         }
-        self.indexes.read().values().any(|stored| {
+        self.state.objects().indexes.read().values().any(|stored| {
             name_matches(&stored.collection, &index.collection)
                 && name_matches(&stored.name, &index.name)
                 && stored.read_definition_matches(index)
@@ -271,6 +273,8 @@ impl Catalog {
             .materialized_view_output_collection(collection)
             .unwrap_or_else(|| collection.to_string());
         let mut out = self
+            .state
+            .objects()
             .indexes
             .read()
             .values()
@@ -283,7 +287,14 @@ impl Catalog {
 
     #[must_use]
     pub fn all_indexes_snapshot(&self) -> Vec<IndexMeta> {
-        let mut out = self.indexes.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .indexes
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         sort_indexes(&mut out);
         out.dedup();
         out

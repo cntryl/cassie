@@ -3,14 +3,18 @@ pub use cassie_core::catalog::property_graph::*;
 
 impl Catalog {
     pub fn register_property_graph(&self, metadata: PropertyGraphMeta) {
-        self.property_graphs
+        self.state
+            .objects()
+            .property_graphs
             .write()
             .insert(metadata.name.to_ascii_lowercase(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_property_graph(&self, name: &str) {
-        self.property_graphs
+        self.state
+            .objects()
+            .property_graphs
             .write()
             .remove(&name.to_ascii_lowercase());
         self.bump_version();
@@ -19,7 +23,9 @@ impl Catalog {
     /// The graph stored under exactly this canonical name.
     #[must_use]
     pub fn get_property_graph(&self, canonical: &str) -> Option<PropertyGraphMeta> {
-        self.property_graphs
+        self.state
+            .objects()
+            .property_graphs
             .read()
             .get(&canonical.to_ascii_lowercase())
             .cloned()
@@ -28,6 +34,8 @@ impl Catalog {
     #[must_use]
     pub fn list_property_graphs(&self) -> Vec<PropertyGraphMeta> {
         let mut out = self
+            .state
+            .objects()
             .property_graphs
             .read()
             .values()

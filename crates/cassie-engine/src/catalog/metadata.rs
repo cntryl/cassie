@@ -1,16 +1,9 @@
-use std::collections::HashMap;
 use std::sync::Arc;
-
-use parking_lot::RwLock;
 
 use crate::app::CassieError;
 use crate::catalog::{
     local_name, name_matches, parse_name, CollectionCardinalityStats, CollectionMeta,
-    CollectionStorageMode, CompositeTypeMeta, DomainTypeMeta, ExtensionMeta, FieldConstraint,
-    FunctionMeta, IndexKind, IndexMeta, MaintenanceDebtMeta, ObjectCommentMeta,
-    OperationalAssignmentMeta, ProcedureMeta, ProjectionComparisonReportMeta,
-    ProjectionConsistencyReportMeta, ProjectionMeta, ProjectionRepairReportMeta,
-    RetentionPolicyMeta, RoleMeta, RoleObjectGrantMeta, RollupMeta, SequenceMeta, ViewMeta,
+    CollectionStorageMode, FieldConstraint, IndexKind, IndexMeta, ProjectionMeta,
 };
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
@@ -39,33 +32,7 @@ pub use function_inputs::FunctionInputScope;
 
 #[derive(Debug, Clone)]
 pub struct Catalog {
-    pub(super) state: CatalogState,
-    pub(super) constraints: Arc<RwLock<HashMap<String, Vec<FieldConstraint>>>>,
-    pub(super) indexes: Arc<RwLock<HashMap<String, IndexMeta>>>,
-    pub(super) property_graphs:
-        Arc<RwLock<HashMap<String, super::property_graphs::PropertyGraphMeta>>>,
-    pub(super) functions: Arc<RwLock<HashMap<String, FunctionMeta>>>,
-    pub(super) procedures: Arc<RwLock<HashMap<String, ProcedureMeta>>>,
-    pub(super) extensions: Arc<RwLock<HashMap<String, ExtensionMeta>>>,
-    pub(super) composite_types: Arc<RwLock<HashMap<String, CompositeTypeMeta>>>,
-    pub(super) domain_types: Arc<RwLock<HashMap<String, DomainTypeMeta>>>,
-    pub(super) enum_types: Arc<RwLock<HashMap<String, super::EnumTypeMeta>>>,
-    pub(super) views: Arc<RwLock<HashMap<String, ViewMeta>>>,
-    pub(super) roles: Arc<RwLock<HashMap<String, RoleMeta>>>,
-    pub(super) sequences: Arc<RwLock<HashMap<String, SequenceMeta>>>,
-    pub(super) rollups: Arc<RwLock<HashMap<String, RollupMeta>>>,
-    pub(super) retention_policies: Arc<RwLock<HashMap<String, RetentionPolicyMeta>>>,
-    pub(super) vector_indexes: Arc<RwLock<HashMap<String, VectorIndexRecord>>>,
-    pub(super) cardinality: Arc<RwLock<HashMap<String, CollectionCardinalityStats>>>,
-    pub(super) projection_comparison_reports:
-        Arc<RwLock<HashMap<String, ProjectionComparisonReportMeta>>>,
-    pub(super) projection_consistency_reports:
-        Arc<RwLock<HashMap<String, ProjectionConsistencyReportMeta>>>,
-    pub(super) projection_repair_reports: Arc<RwLock<HashMap<String, ProjectionRepairReportMeta>>>,
-    pub(super) operational_assignments: Arc<RwLock<HashMap<String, OperationalAssignmentMeta>>>,
-    pub(super) maintenance_debts: Arc<RwLock<HashMap<String, MaintenanceDebtMeta>>>,
-    pub(super) object_comments: Arc<RwLock<HashMap<String, ObjectCommentMeta>>>,
-    pub(super) role_object_grants: Arc<RwLock<HashMap<String, RoleObjectGrantMeta>>>,
+    pub(super) state: CatalogState<crate::sql::SubqueryOutcome>,
 }
 
 #[cfg(test)]
@@ -110,29 +77,6 @@ impl Catalog {
     pub fn new() -> Self {
         Self {
             state: CatalogState::new(),
-            constraints: Arc::new(RwLock::new(HashMap::new())),
-            indexes: Arc::new(RwLock::new(HashMap::new())),
-            property_graphs: Arc::new(RwLock::new(HashMap::new())),
-            functions: Arc::new(RwLock::new(HashMap::new())),
-            procedures: Arc::new(RwLock::new(HashMap::new())),
-            extensions: Arc::new(RwLock::new(HashMap::new())),
-            composite_types: Arc::new(RwLock::new(HashMap::new())),
-            domain_types: Arc::new(RwLock::new(HashMap::new())),
-            enum_types: Arc::new(RwLock::new(HashMap::new())),
-            views: Arc::new(RwLock::new(HashMap::new())),
-            roles: Arc::new(RwLock::new(HashMap::new())),
-            sequences: Self::sequence_store(),
-            rollups: Arc::new(RwLock::new(HashMap::new())),
-            retention_policies: Arc::new(RwLock::new(HashMap::new())),
-            vector_indexes: Arc::new(RwLock::new(HashMap::new())),
-            cardinality: Arc::new(RwLock::new(HashMap::new())),
-            projection_comparison_reports: Arc::new(RwLock::new(HashMap::new())),
-            projection_consistency_reports: Arc::new(RwLock::new(HashMap::new())),
-            projection_repair_reports: Arc::new(RwLock::new(HashMap::new())),
-            operational_assignments: Arc::new(RwLock::new(HashMap::new())),
-            maintenance_debts: Arc::new(RwLock::new(HashMap::new())),
-            object_comments: Arc::new(RwLock::new(HashMap::new())),
-            role_object_grants: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -168,23 +112,37 @@ impl Catalog {
         (*self.state.collections().write()).clone_from(&snapshot.state.collections().read());
         (*self.state.namespaces().write()).clone_from(&snapshot.state.namespaces().read());
         (*self.state.schemas().write()).clone_from(&snapshot.state.schemas().read());
-        (*self.constraints.write()).clone_from(&snapshot.constraints.read());
-        (*self.indexes.write()).clone_from(&snapshot.indexes.read());
-        (*self.property_graphs.write()).clone_from(&snapshot.property_graphs.read());
-        (*self.views.write()).clone_from(&snapshot.views.read());
-        (*self.extensions.write()).clone_from(&snapshot.extensions.read());
-        (*self.composite_types.write()).clone_from(&snapshot.composite_types.read());
-        (*self.domain_types.write()).clone_from(&snapshot.domain_types.read());
-        (*self.enum_types.write()).clone_from(&snapshot.enum_types.read());
+        (*self.state.objects().constraints.write())
+            .clone_from(&snapshot.state.objects().constraints.read());
+        (*self.state.objects().indexes.write())
+            .clone_from(&snapshot.state.objects().indexes.read());
+        (*self.state.objects().property_graphs.write())
+            .clone_from(&snapshot.state.objects().property_graphs.read());
+        (*self.state.objects().views.write()).clone_from(&snapshot.state.objects().views.read());
+        (*self.state.objects().extensions.write())
+            .clone_from(&snapshot.state.objects().extensions.read());
+        (*self.state.objects().composite_types.write())
+            .clone_from(&snapshot.state.objects().composite_types.read());
+        (*self.state.objects().domain_types.write())
+            .clone_from(&snapshot.state.objects().domain_types.read());
+        (*self.state.objects().enum_types.write())
+            .clone_from(&snapshot.state.objects().enum_types.read());
         self.clear_uncommitted_enum_labels();
-        (*self.sequences.write()).clone_from(&snapshot.sequences.read());
-        (*self.rollups.write()).clone_from(&snapshot.rollups.read());
-        (*self.retention_policies.write()).clone_from(&snapshot.retention_policies.read());
-        (*self.vector_indexes.write()).clone_from(&snapshot.vector_indexes.read());
+        (*self.state.objects().sequences.write())
+            .clone_from(&snapshot.state.objects().sequences.read());
+        (*self.state.objects().rollups.write())
+            .clone_from(&snapshot.state.objects().rollups.read());
+        (*self.state.objects().retention_policies.write())
+            .clone_from(&snapshot.state.objects().retention_policies.read());
+        (*self.state.objects().vector_indexes.write())
+            .clone_from(&snapshot.state.objects().vector_indexes.read());
         (*self.state.projections().write()).clone_from(&snapshot.state.projections().read());
-        (*self.cardinality.write()).clone_from(&snapshot.cardinality.read());
-        (*self.object_comments.write()).clone_from(&snapshot.object_comments.read());
-        (*self.role_object_grants.write()).clone_from(&snapshot.role_object_grants.read());
+        (*self.state.objects().cardinality.write())
+            .clone_from(&snapshot.state.objects().cardinality.read());
+        (*self.state.objects().object_comments.write())
+            .clone_from(&snapshot.state.objects().object_comments.read());
+        (*self.state.objects().role_object_grants.write())
+            .clone_from(&snapshot.state.objects().role_object_grants.read());
         self.bump_version();
     }
 
@@ -234,9 +192,13 @@ impl Catalog {
             .into_iter()
             .filter(Self::is_constraint_populated)
             .collect::<Vec<_>>();
-        self.constraints.write().insert(name.clone(), normalized);
+        self.state
+            .objects()
+            .constraints
+            .write()
+            .insert(name.clone(), normalized);
         self.register_projection_metadata(ProjectionMeta::new(&name, 1));
-        self.cardinality.write().insert(
+        self.state.objects().cardinality.write().insert(
             name.clone(),
             CollectionCardinalityStats {
                 hydrated: false,
@@ -306,6 +268,8 @@ impl Catalog {
             return Some(base);
         }
         let has_column_index = self
+            .state
+            .objects()
             .indexes
             .read()
             .values()
@@ -354,29 +318,41 @@ impl Catalog {
         self.state.namespaces().write().clear();
         self.state.schemas().write().clear();
         self.state.projections().write().clear();
-        self.constraints.write().clear();
-        self.functions.write().clear();
-        self.procedures.write().clear();
-        self.extensions.write().clear();
-        self.composite_types.write().clear();
-        self.domain_types.write().clear();
-        self.enum_types.write().clear();
-        self.views.write().clear();
-        self.roles.write().clear();
-        self.sequences.write().clear();
-        self.rollups.write().clear();
-        self.retention_policies.write().clear();
-        self.indexes.write().clear();
-        self.property_graphs.write().clear();
-        self.vector_indexes.write().clear();
-        self.cardinality.write().clear();
-        self.projection_comparison_reports.write().clear();
-        self.projection_consistency_reports.write().clear();
-        self.projection_repair_reports.write().clear();
-        self.operational_assignments.write().clear();
-        self.maintenance_debts.write().clear();
-        self.object_comments.write().clear();
-        self.role_object_grants.write().clear();
+        self.state.objects().constraints.write().clear();
+        self.state.objects().functions.write().clear();
+        self.state.objects().procedures.write().clear();
+        self.state.objects().extensions.write().clear();
+        self.state.objects().composite_types.write().clear();
+        self.state.objects().domain_types.write().clear();
+        self.state.objects().enum_types.write().clear();
+        self.state.objects().views.write().clear();
+        self.state.objects().roles.write().clear();
+        self.state.objects().sequences.write().clear();
+        self.state.objects().rollups.write().clear();
+        self.state.objects().retention_policies.write().clear();
+        self.state.objects().indexes.write().clear();
+        self.state.objects().property_graphs.write().clear();
+        self.state.objects().vector_indexes.write().clear();
+        self.state.objects().cardinality.write().clear();
+        self.state
+            .objects()
+            .projection_comparison_reports
+            .write()
+            .clear();
+        self.state
+            .objects()
+            .projection_consistency_reports
+            .write()
+            .clear();
+        self.state
+            .objects()
+            .projection_repair_reports
+            .write()
+            .clear();
+        self.state.objects().operational_assignments.write().clear();
+        self.state.objects().maintenance_debts.write().clear();
+        self.state.objects().object_comments.write().clear();
+        self.state.objects().role_object_grants.write().clear();
         self.bump_version();
     }
 
@@ -395,27 +371,41 @@ impl Catalog {
             .is_some();
         self.state.schemas().write().remove(collection);
         self.state.projections().write().remove(collection);
-        self.constraints.write().remove(collection);
-        self.indexes
+        self.state.objects().constraints.write().remove(collection);
+        self.state
+            .objects()
+            .indexes
             .write()
             .retain(|_, index| index.collection != collection);
-        self.vector_indexes
+        self.state
+            .objects()
+            .vector_indexes
             .write()
             .retain(|_, record| record.collection != collection);
-        self.cardinality.write().remove(collection);
-        self.rollups
+        self.state.objects().cardinality.write().remove(collection);
+        self.state
+            .objects()
+            .rollups
             .write()
             .retain(|_, rollup| rollup.source_collection != collection);
-        self.retention_policies
+        self.state
+            .objects()
+            .retention_policies
             .write()
             .retain(|_, policy| policy.collection != collection);
-        self.projection_comparison_reports
+        self.state
+            .objects()
+            .projection_comparison_reports
             .write()
             .retain(|_, report| report.target != collection);
-        self.projection_consistency_reports
+        self.state
+            .objects()
+            .projection_consistency_reports
             .write()
             .retain(|_, report| report.projection_id != collection);
-        self.projection_repair_reports
+        self.state
+            .objects()
+            .projection_repair_reports
             .write()
             .retain(|_, report| report.projection_name != collection);
         self.bump_version();
@@ -428,7 +418,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_constraints(&self, collection: &str) -> Vec<FieldConstraint> {
-        let constraints = self.constraints.read();
+        let constraints = self.state.objects().constraints.read();
         constraints
             .get(collection)
             .cloned()
@@ -443,7 +433,9 @@ impl Catalog {
 
     #[must_use]
     pub fn get_constraint(&self, collection: &str, field: &str) -> Option<FieldConstraint> {
-        self.constraints
+        self.state
+            .objects()
+            .constraints
             .read()
             .get(collection)
             .and_then(|constraints| {
@@ -480,7 +472,9 @@ impl Catalog {
             .into_iter()
             .filter(Self::is_constraint_populated)
             .collect::<Vec<_>>();
-        self.constraints
+        self.state
+            .objects()
+            .constraints
             .write()
             .insert(collection.to_string(), normalized);
         self.bump_version();
@@ -500,7 +494,7 @@ impl Catalog {
         field: &str,
         constraint: Option<FieldConstraint>,
     ) {
-        let mut constraints = self.constraints.write();
+        let mut constraints = self.state.objects().constraints.write();
         let Some(entries) = constraints.get_mut(collection) else {
             return;
         };
@@ -537,7 +531,7 @@ impl Catalog {
         }
         drop(schemas);
 
-        let views = self.views.read();
+        let views = self.state.objects().views.read();
         views
             .get(collection)
             .or_else(|| {
@@ -615,7 +609,7 @@ impl Catalog {
         };
 
         schema.fields.retain(|field| field.name != name);
-        self.indexes.write().retain(|_, index| {
+        self.state.objects().indexes.write().retain(|_, index| {
             index.collection != collection
                 || index.kind != IndexKind::Column
                 || !index
@@ -623,13 +617,17 @@ impl Catalog {
                     .iter()
                     .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, name))
         });
-        self.retention_policies.write().retain(|_, policy| {
-            policy.collection != collection
-                || !crate::sql::ColumnIdentifierPath::same_stored_field(
-                    &policy.timestamp_field,
-                    name,
-                )
-        });
+        self.state
+            .objects()
+            .retention_policies
+            .write()
+            .retain(|_, policy| {
+                policy.collection != collection
+                    || !crate::sql::ColumnIdentifierPath::same_stored_field(
+                        &policy.timestamp_field,
+                        name,
+                    )
+            });
         self.bump_version();
     }
 
@@ -671,16 +669,18 @@ impl Catalog {
         }
 
         let normalized_constraints = {
-            let mut constraints = self.constraints.write();
+            let mut constraints = self.state.objects().constraints.write();
             constraints.remove(current_name).unwrap_or_default()
         };
         if !normalized_constraints.is_empty() {
-            self.constraints
+            self.state
+                .objects()
+                .constraints
                 .write()
                 .insert(next_name.to_string(), normalized_constraints);
         }
 
-        let mut indexes = self.indexes.write();
+        let mut indexes = self.state.objects().indexes.write();
         let existing_indexes = indexes
             .iter()
             .filter(|(_, index)| index.collection == current_name)
@@ -699,7 +699,7 @@ impl Catalog {
             indexes.insert(Self::index_key(&index.collection, &index.name), index);
         }
 
-        let mut vector_indexes = self.vector_indexes.write();
+        let mut vector_indexes = self.state.objects().vector_indexes.write();
         let keys: Vec<(String, String)> = vector_indexes
             .iter()
             .filter(|(_, record)| record.collection == current_name)
@@ -714,18 +714,18 @@ impl Catalog {
             }
         }
 
-        let mut cardinality = self.cardinality.write();
+        let mut cardinality = self.state.objects().cardinality.write();
         if let Some(stats) = cardinality.remove(current_name) {
             cardinality.insert(next_name.to_string(), stats);
         }
 
-        let mut rollups = self.rollups.write();
+        let mut rollups = self.state.objects().rollups.write();
         for rollup in rollups.values_mut() {
             if rollup.source_collection == current_name {
                 rollup.source_collection = next_name.to_string();
             }
         }
-        let mut retention_policies = self.retention_policies.write();
+        let mut retention_policies = self.state.objects().retention_policies.write();
         for policy in retention_policies.values_mut() {
             if policy.collection == current_name {
                 policy.collection = next_name.to_string();
@@ -748,7 +748,7 @@ impl Catalog {
         };
         field.name = next_name.to_string();
 
-        let mut constraints = self.constraints.write();
+        let mut constraints = self.state.objects().constraints.write();
         if let Some(entries) = constraints.get_mut(collection) {
             for constraint in entries {
                 if crate::sql::ColumnIdentifierPath::same_stored_field(
@@ -763,7 +763,7 @@ impl Catalog {
             }
         }
 
-        let mut indexes = self.indexes.write();
+        let mut indexes = self.state.objects().indexes.write();
         for index in indexes
             .values_mut()
             .filter(|index| index.collection == collection)
@@ -771,7 +771,7 @@ impl Catalog {
             let _ = index.rename_field(current_name, next_name);
         }
 
-        let mut vector_indexes = self.vector_indexes.write();
+        let mut vector_indexes = self.state.objects().vector_indexes.write();
         let keys = vector_indexes
             .iter()
             .filter(|(_, record)| record.collection == collection)
@@ -803,7 +803,7 @@ impl Catalog {
             vector_indexes.insert(next_key, record);
         }
 
-        let mut retention_policies = self.retention_policies.write();
+        let mut retention_policies = self.state.objects().retention_policies.write();
         for policy in retention_policies
             .values_mut()
             .filter(|policy| policy.collection == collection)
@@ -835,6 +835,8 @@ impl Catalog {
         }
 
         if self
+            .state
+            .objects()
             .views
             .read()
             .keys()
@@ -847,14 +849,14 @@ impl Catalog {
     }
 
     pub fn register_vector_index(&self, record: VectorIndexRecord) {
-        let mut indexes = self.vector_indexes.write();
+        let mut indexes = self.state.objects().vector_indexes.write();
         let key = Self::vector_index_key(&record.collection, &record.field);
         indexes.insert(key, record);
         self.bump_version();
     }
 
     pub fn unregister_vector_index(&self, collection: &str, field: &str) {
-        let mut indexes = self.vector_indexes.write();
+        let mut indexes = self.state.objects().vector_indexes.write();
         let key = Self::vector_index_key(collection, field);
         if indexes.remove(&key).is_none() {
             let matching_key = indexes
@@ -876,7 +878,7 @@ impl Catalog {
         collection: &str,
         vector_field: &str,
     ) -> Option<VectorIndexRecord> {
-        let indexes = self.vector_indexes.read();
+        let indexes = self.state.objects().vector_indexes.read();
         let record = indexes
             .get(&Self::vector_index_key(collection, vector_field))
             .cloned()
@@ -906,7 +908,7 @@ impl Catalog {
 
     #[must_use]
     pub fn list_vector_indexes(&self, collection: &str) -> Vec<VectorIndexRecord> {
-        let indexes = self.vector_indexes.read();
+        let indexes = self.state.objects().vector_indexes.read();
         indexes
             .values()
             .filter(|record| name_matches(&record.collection, collection))
@@ -915,7 +917,7 @@ impl Catalog {
     }
 
     pub fn clear_vector_indexes(&self, collection: &str) {
-        let mut indexes = self.vector_indexes.write();
+        let mut indexes = self.state.objects().vector_indexes.write();
         indexes.retain(|_, value| !name_matches(&value.collection, collection));
         self.bump_version();
     }

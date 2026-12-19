@@ -6,7 +6,7 @@ use crate::catalog::{name_matches, CollectionCardinalityStats};
 impl Catalog {
     #[must_use]
     pub fn get_cardinality_stats(&self, collection: &str) -> Option<CollectionCardinalityStats> {
-        let cardinality = self.cardinality.read();
+        let cardinality = self.state.objects().cardinality.read();
         cardinality.get(collection).cloned().or_else(|| {
             cardinality
                 .iter()
@@ -17,18 +17,20 @@ impl Catalog {
 
     #[must_use]
     pub fn cardinality_snapshot(&self) -> HashMap<String, CollectionCardinalityStats> {
-        self.cardinality.read().clone()
+        self.state.objects().cardinality.read().clone()
     }
 
     pub fn set_cardinality_stats(&self, collection: &str, stats: CollectionCardinalityStats) {
-        self.cardinality
+        self.state
+            .objects()
+            .cardinality
             .write()
             .insert(collection.to_string(), stats);
         self.bump_maintenance_version();
     }
 
     pub fn clear_cardinality_stats(&self, collection: &str) {
-        let mut cardinality = self.cardinality.write();
+        let mut cardinality = self.state.objects().cardinality.write();
         if cardinality.remove(collection).is_none() {
             let matching_key = cardinality
                 .keys()
@@ -47,7 +49,7 @@ impl Catalog {
         if delta == 0 {
             return;
         }
-        let mut cardinality = self.cardinality.write();
+        let mut cardinality = self.state.objects().cardinality.write();
         let stored = if cardinality.contains_key(collection) {
             Some(collection.to_string())
         } else {
@@ -68,7 +70,7 @@ impl Catalog {
     }
 
     pub fn set_index_cardinality(&self, collection: &str, key: String, cardinality: u64) {
-        let mut cardinality_map = self.cardinality.write();
+        let mut cardinality_map = self.state.objects().cardinality.write();
         let stats = cardinality_map
             .entry(collection.to_string())
             .or_insert_with(|| CollectionCardinalityStats {
@@ -80,7 +82,7 @@ impl Catalog {
     }
 
     pub fn remove_index_cardinality(&self, collection: &str, key: &str) {
-        let mut cardinality = self.cardinality.write();
+        let mut cardinality = self.state.objects().cardinality.write();
         let stored_key = if cardinality.contains_key(collection) {
             Some(collection.to_string())
         } else {
@@ -104,7 +106,7 @@ impl Catalog {
         mut stats: CollectionCardinalityStats,
     ) {
         stats.hydrated = true;
-        let mut cardinality = self.cardinality.write();
+        let mut cardinality = self.state.objects().cardinality.write();
         cardinality.retain(|stored, _| !name_matches(collection, stored));
         cardinality.insert(collection.to_string(), stats);
         self.bump_maintenance_version();

@@ -155,7 +155,7 @@ impl Catalog {
             return retain_schema_clone(schema, controls);
         }
         drop(schemas);
-        let views = self.views.read();
+        let views = self.state.objects().views.read();
         let Some(view) = views.get(collection).or_else(|| {
             views
                 .iter()

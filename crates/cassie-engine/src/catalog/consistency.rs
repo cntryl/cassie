@@ -8,7 +8,9 @@ pub use cassie_core::catalog::projection_reports::{
 
 impl Catalog {
     pub fn register_projection_comparison_report(&self, report: ProjectionComparisonReportMeta) {
-        self.projection_comparison_reports
+        self.state
+            .objects()
+            .projection_comparison_reports
             .write()
             .insert(report.report_id.clone(), report);
         self.bump_version();
@@ -17,6 +19,8 @@ impl Catalog {
     #[must_use]
     pub fn list_projection_comparison_reports(&self) -> Vec<ProjectionComparisonReportMeta> {
         let mut out = self
+            .state
+            .objects()
             .projection_comparison_reports
             .read()
             .values()
@@ -33,7 +37,9 @@ impl Catalog {
         projection: &str,
         version_id: &str,
     ) -> Vec<String> {
-        self.projection_comparison_reports
+        self.state
+            .objects()
+            .projection_comparison_reports
             .read()
             .values()
             .filter(|report| {
@@ -48,6 +54,8 @@ impl Catalog {
     #[must_use]
     pub fn projection_comparison_report_ids(&self, projection: &str) -> Vec<String> {
         let mut ids = self
+            .state
+            .objects()
             .projection_comparison_reports
             .read()
             .values()
@@ -60,7 +68,7 @@ impl Catalog {
 
     /// Removes comparison reports by id from the catalog.
     pub fn unregister_projection_comparison_reports(&self, report_ids: &[String]) {
-        let mut reports = self.projection_comparison_reports.write();
+        let mut reports = self.state.objects().projection_comparison_reports.write();
         let removed = report_ids
             .iter()
             .filter(|id| reports.remove(id.as_str()).is_some())
@@ -72,7 +80,9 @@ impl Catalog {
     }
 
     pub fn register_projection_consistency_report(&self, report: ProjectionConsistencyReportMeta) {
-        self.projection_consistency_reports
+        self.state
+            .objects()
+            .projection_consistency_reports
             .write()
             .insert(report.report_id.clone(), report);
         self.bump_version();
@@ -81,6 +91,8 @@ impl Catalog {
     #[must_use]
     pub fn list_projection_consistency_reports(&self) -> Vec<ProjectionConsistencyReportMeta> {
         let mut out = self
+            .state
+            .objects()
             .projection_consistency_reports
             .read()
             .values()

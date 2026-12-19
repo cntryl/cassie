@@ -4,8 +4,6 @@ use std::cmp::Ordering;
 use std::mem::size_of;
 use std::time::Duration;
 
-use parking_lot::{RwLock, RwLockReadGuard};
-
 use crate::app::CassieError;
 use crate::catalog::{
     canonical_schema_name, name_matches, parse_name, FunctionArgMeta, FunctionMeta, ParsedName,
@@ -54,7 +52,7 @@ impl Catalog {
                 _memory: None,
             },
         };
-        let functions = read_catalog(&self.functions, controls)?;
+        let functions = read_catalog_map(&self.state.objects().functions, controls)?;
         let mut selected: Option<(&FunctionMeta, (u8, usize))> = None;
         for function in functions.values() {
             check(controls)?;
@@ -86,7 +84,7 @@ impl Catalog {
         inspect: impl FnOnce(Option<&[FunctionArgMeta]>) -> R,
     ) -> Result<R, CassieError> {
         check(controls)?;
-        let procedures = read_catalog(&self.procedures, controls)?;
+        let procedures = read_catalog_map(&self.state.objects().procedures, controls)?;
         let mut matching = None;
         let mut exact = None;
         for procedure in procedures.values() {
@@ -293,22 +291,6 @@ fn reserve_scratch(
 
 fn check(controls: Option<&QueryExecutionControls>) -> Result<(), CassieError> {
     controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
-}
-
-fn read_catalog<'a, T>(
-    catalog: &'a RwLock<T>,
-    controls: Option<&QueryExecutionControls>,
-) -> Result<RwLockReadGuard<'a, T>, CassieError> {
-    if controls.is_none() {
-        return Ok(catalog.read());
-    }
-    loop {
-        check(controls)?;
-        if let Some(guard) = catalog.try_read_for(Duration::from_millis(1)) {
-            check(controls)?;
-            return Ok(guard);
-        }
-    }
 }
 
 fn read_catalog_map<'a, T>(

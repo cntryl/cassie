@@ -131,26 +131,6 @@ fn name_match(
     Ok((false, matches(true)?))
 }
 
-fn read<'a, T>(
-    lock: &'a parking_lot::RwLock<T>,
-    controls: Option<&QueryExecutionControls>,
-    after_wait: &mut impl FnMut(),
-    after_acquire: &mut impl FnMut(),
-) -> Result<parking_lot::RwLockReadGuard<'a, T>, CassieError> {
-    let Some(controls) = controls else {
-        return Ok(lock.read());
-    };
-    loop {
-        controls.check_interruption()?;
-        if let Some(guard) = lock.try_read_for(std::time::Duration::from_millis(2)) {
-            after_acquire();
-            controls.check_interruption()?;
-            return Ok(guard);
-        }
-        after_wait();
-    }
-}
-
 fn read_catalog_map<'a, T>(
     map: &'a CatalogMap<T>,
     controls: Option<&QueryExecutionControls>,
@@ -221,7 +201,12 @@ impl Catalog {
         }
         drop(collection_guard);
         let mut indexes = snapshot::Snapshot::new(controls)?;
-        let index_guard = read(&self.indexes, controls, &mut after_wait, &mut after_acquire)?;
+        let index_guard = read_catalog_map(
+            &self.state.objects().indexes,
+            controls,
+            &mut after_wait,
+            &mut after_acquire,
+        )?;
         for index in index_guard.values() {
             indexes.push_index(&index.collection, &index.name, controls)?;
         }
@@ -262,24 +247,24 @@ impl Catalog {
         }
         drop(materialized);
         drop(projections);
-        let views = read(&self.views, controls, &mut after_wait, &mut after_acquire)?;
-        for view in views.values() {
-            let candidate = Parts::parse(&view.name, controls)?;
-            let (db, schema, name) = candidate.components(target_database);
-            record(db, schema, name)?;
-        }
-        drop(views);
-        let sequences = read(
-            &self.sequences,
+        let mut waits = (&mut after_wait, &mut after_acquire);
+        let objects = self.state.objects();
+        record_names(
+            &objects.views,
+            |view| &view.name,
+            target_database,
             controls,
-            &mut after_wait,
-            &mut after_acquire,
+            &mut waits,
+            &mut record,
         )?;
-        for sequence in sequences.values() {
-            let candidate = Parts::parse(&sequence.name, controls)?;
-            let (db, schema, name) = candidate.components(target_database);
-            record(db, schema, name)?;
-        }
+        record_names(
+            &objects.sequences,
+            |sequence| &sequence.name,
+            target_database,
+            controls,
+            &mut waits,
+            &mut record,
+        )?;
         if exact || (ambiguous && generated) {
             return Ok(true);
         }
@@ -291,6 +276,24 @@ impl Catalog {
         }
         Ok(false)
     }
+}
+
+/// Records each stored name in `map` while holding only that map's guard.
+fn record_names<T>(
+    map: &CatalogMap<T>,
+    name_of: impl Fn(&T) -> &str,
+    target_database: &str,
+    controls: Option<&QueryExecutionControls>,
+    (after_wait, after_acquire): &mut (&mut impl FnMut(), &mut impl FnMut()),
+    record: &mut impl FnMut(&str, &str, &str) -> Result<(), CassieError>,
+) -> Result<(), CassieError> {
+    let entries = read_catalog_map(map, controls, after_wait, after_acquire)?;
+    for entry in entries.values() {
+        let candidate = Parts::parse(name_of(entry), controls)?;
+        let (db, schema, name) = candidate.components(target_database);
+        record(db, schema, name)?;
+    }
+    Ok(())
 }
 
 /// Resolves the relation that owns an index name, or `None` when the index

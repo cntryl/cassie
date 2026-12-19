@@ -37,14 +37,14 @@ impl Catalog {
 
     pub fn register_maintenance_debt(&self, metadata: MaintenanceDebtMeta) {
         let key = format!("{}\0{}", metadata.collection, metadata.artifact);
-        let mut debts = self.maintenance_debts.write();
+        let mut debts = self.state.objects().maintenance_debts.write();
         let debt = debts.entry(key).insert_entry(metadata);
         self.bump_maintenance_debt_version(&debt.get().artifact);
     }
 
     pub fn unregister_maintenance_debt(&self, collection: &str, artifact: &str) {
         let key = format!("{collection}\0{artifact}");
-        let mut debts = self.maintenance_debts.write();
+        let mut debts = self.state.objects().maintenance_debts.write();
         debts.remove(&key);
         self.bump_maintenance_debt_version(artifact);
     }
@@ -62,12 +62,18 @@ impl Catalog {
     #[must_use]
     pub fn has_maintenance_debt(&self, collection: &str, artifact: &str) -> bool {
         let key = format!("{collection}\0{artifact}");
-        self.maintenance_debts.read().contains_key(&key)
+        self.state
+            .objects()
+            .maintenance_debts
+            .read()
+            .contains_key(&key)
     }
 
     #[must_use]
     pub fn list_maintenance_debts(&self) -> Vec<MaintenanceDebtMeta> {
         let mut out = self
+            .state
+            .objects()
             .maintenance_debts
             .read()
             .values()
@@ -252,19 +258,23 @@ impl Catalog {
     }
 
     pub fn register_function(&self, metadata: FunctionMeta) {
-        let mut functions = self.functions.write();
+        let mut functions = self.state.objects().functions.write();
         functions.insert(metadata.name.to_ascii_lowercase(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_function(&self, name: &str) {
-        self.functions.write().remove(&name.to_ascii_lowercase());
+        self.state
+            .objects()
+            .functions
+            .write()
+            .remove(&name.to_ascii_lowercase());
         self.bump_version();
     }
 
     #[must_use]
     pub(crate) fn function_volatility(&self, name: &str) -> Option<crate::catalog::Volatility> {
-        let functions = self.functions.read();
+        let functions = self.state.objects().functions.read();
         let mut matching = functions
             .values()
             .filter(|function| name_matches(&function.name, name));
@@ -277,7 +287,7 @@ impl Catalog {
     #[must_use]
     pub fn get_function(&self, name: &str) -> Option<FunctionMeta> {
         let key = name.to_ascii_lowercase();
-        let functions = self.functions.read();
+        let functions = self.state.objects().functions.read();
         functions.get(&key).cloned().or_else(|| {
             functions
                 .values()
@@ -288,25 +298,32 @@ impl Catalog {
 
     #[must_use]
     pub fn list_functions(&self) -> Vec<FunctionMeta> {
-        let mut out = self.functions.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .functions
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|function| function.name.to_ascii_lowercase());
         out
     }
 
     pub fn register_view(&self, metadata: ViewMeta) {
-        let mut views = self.views.write();
+        let mut views = self.state.objects().views.write();
         views.insert(metadata.name.clone(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_view(&self, name: &str) {
-        self.views.write().remove(name);
+        self.state.objects().views.write().remove(name);
         self.bump_version();
     }
 
     #[must_use]
     pub fn get_view(&self, name: &str) -> Option<ViewMeta> {
-        let views = self.views.read();
+        let views = self.state.objects().views.read();
         views.get(name).cloned().or_else(|| {
             views
                 .iter()
@@ -317,19 +334,32 @@ impl Catalog {
 
     #[must_use]
     pub fn list_views(&self) -> Vec<ViewMeta> {
-        let mut out = self.views.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .views
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|view| view.name.to_ascii_lowercase());
         out
     }
 
     pub fn register_extension(&self, metadata: ExtensionMeta) {
         let key = extension_catalog_key(&metadata.database, &metadata.name);
-        self.extensions.write().insert(key, metadata);
+        self.state
+            .objects()
+            .extensions
+            .write()
+            .insert(key, metadata);
         self.bump_version();
     }
 
     pub fn unregister_extension(&self, database: &str, name: &str) {
-        self.extensions
+        self.state
+            .objects()
+            .extensions
             .write()
             .remove(&extension_catalog_key(database, name));
         self.bump_version();
@@ -337,7 +367,9 @@ impl Catalog {
 
     #[must_use]
     pub fn get_extension(&self, database: &str, name: &str) -> Option<ExtensionMeta> {
-        self.extensions
+        self.state
+            .objects()
+            .extensions
             .read()
             .get(&extension_catalog_key(database, name))
             .cloned()
@@ -347,6 +379,8 @@ impl Catalog {
     pub fn list_extensions_for_database(&self, database: &str) -> Vec<ExtensionMeta> {
         let database = database.to_ascii_lowercase();
         let mut extensions = self
+            .state
+            .objects()
             .extensions
             .read()
             .values()
@@ -359,7 +393,14 @@ impl Catalog {
 
     #[must_use]
     pub fn list_extensions(&self) -> Vec<ExtensionMeta> {
-        let mut extensions = self.extensions.read().values().cloned().collect::<Vec<_>>();
+        let mut extensions = self
+            .state
+            .objects()
+            .extensions
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         extensions.sort_by_key(|extension| {
             (
                 extension.database.to_ascii_lowercase(),
@@ -409,20 +450,24 @@ impl Catalog {
     }
 
     pub fn register_procedure(&self, metadata: ProcedureMeta) {
-        let mut procedures = self.procedures.write();
+        let mut procedures = self.state.objects().procedures.write();
         procedures.insert(metadata.name.to_ascii_lowercase(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_procedure(&self, name: &str) {
-        self.procedures.write().remove(&name.to_ascii_lowercase());
+        self.state
+            .objects()
+            .procedures
+            .write()
+            .remove(&name.to_ascii_lowercase());
         self.bump_version();
     }
 
     #[must_use]
     pub fn get_procedure(&self, name: &str) -> Option<ProcedureMeta> {
         let key = name.to_ascii_lowercase();
-        let procedures = self.procedures.read();
+        let procedures = self.state.objects().procedures.read();
         procedures.get(&key).cloned().or_else(|| {
             procedures
                 .values()
@@ -433,48 +478,77 @@ impl Catalog {
 
     #[must_use]
     pub fn list_procedures(&self) -> Vec<ProcedureMeta> {
-        let mut out = self.procedures.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .procedures
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|procedure| procedure.name.to_ascii_lowercase());
         out
     }
 
     pub fn register_role(&self, metadata: RoleMeta) {
-        let mut roles = self.roles.write();
+        let mut roles = self.state.objects().roles.write();
         roles.insert(normalize_role_name(&metadata.name), metadata);
         self.bump_version();
     }
 
     pub fn unregister_role(&self, name: &str) {
-        self.roles.write().remove(&normalize_role_name(name));
+        self.state
+            .objects()
+            .roles
+            .write()
+            .remove(&normalize_role_name(name));
         self.bump_version();
     }
 
     #[must_use]
     pub fn get_role(&self, name: &str) -> Option<RoleMeta> {
-        self.roles.read().get(&normalize_role_name(name)).cloned()
+        self.state
+            .objects()
+            .roles
+            .read()
+            .get(&normalize_role_name(name))
+            .cloned()
     }
 
     #[must_use]
     pub fn list_roles(&self) -> Vec<RoleMeta> {
-        let mut out = self.roles.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .roles
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|role| role.name.to_ascii_lowercase());
         out
     }
 
     pub fn register_role_object_grant(&self, grant: RoleObjectGrantMeta) {
-        self.role_object_grants
+        self.state
+            .objects()
+            .role_object_grants
             .write()
             .insert(grant.catalog_key(), grant);
         self.bump_version();
     }
 
     pub fn unregister_role_object_grant(&self, grant: &RoleObjectGrantMeta) {
-        self.role_object_grants.write().remove(&grant.catalog_key());
+        self.state
+            .objects()
+            .role_object_grants
+            .write()
+            .remove(&grant.catalog_key());
         self.bump_version();
     }
 
     pub fn unregister_role_object_grants_for_role(&self, role_id: u64) {
-        let mut grants = self.role_object_grants.write();
+        let mut grants = self.state.objects().role_object_grants.write();
         let previous_len = grants.len();
         grants.retain(|_, grant| grant.role_id != role_id);
         if grants.len() != previous_len {
@@ -483,7 +557,7 @@ impl Catalog {
     }
 
     pub fn unregister_role_object_grants_for_database(&self, database_family: &str) {
-        let mut grants = self.role_object_grants.write();
+        let mut grants = self.state.objects().role_object_grants.write();
         let previous_len = grants.len();
         grants.retain(|_, grant| grant.database_family != database_family);
         if grants.len() != previous_len {
@@ -492,7 +566,7 @@ impl Catalog {
     }
 
     pub fn unregister_role_object_grants_for_target(&self, target: &RoleGrantTarget) {
-        let mut grants = self.role_object_grants.write();
+        let mut grants = self.state.objects().role_object_grants.write();
         let previous_len = grants.len();
         grants.retain(|_, grant| &grant.target != target);
         if grants.len() != previous_len {
@@ -513,7 +587,9 @@ impl Catalog {
             target: target.clone(),
             privileges: BTreeSet::default(),
         };
-        self.role_object_grants
+        self.state
+            .objects()
+            .role_object_grants
             .read()
             .get(&probe.catalog_key())
             .cloned()
@@ -522,6 +598,8 @@ impl Catalog {
     #[must_use]
     pub fn list_role_object_grants(&self) -> Vec<RoleObjectGrantMeta> {
         let mut out = self
+            .state
+            .objects()
             .role_object_grants
             .read()
             .values()
@@ -532,21 +610,27 @@ impl Catalog {
     }
 
     pub fn register_rollup(&self, metadata: RollupMeta) {
-        self.rollups
+        self.state
+            .objects()
+            .rollups
             .write()
             .insert(metadata.name.to_ascii_lowercase(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_rollup(&self, name: &str) {
-        self.rollups.write().remove(&name.to_ascii_lowercase());
+        self.state
+            .objects()
+            .rollups
+            .write()
+            .remove(&name.to_ascii_lowercase());
         self.bump_version();
     }
 
     #[must_use]
     pub fn get_rollup(&self, name: &str) -> Option<RollupMeta> {
         let key = name.to_ascii_lowercase();
-        let rollups = self.rollups.read();
+        let rollups = self.state.objects().rollups.read();
         rollups.get(&key).cloned().or_else(|| {
             rollups
                 .values()
@@ -557,7 +641,14 @@ impl Catalog {
 
     #[must_use]
     pub fn list_rollups(&self) -> Vec<RollupMeta> {
-        let mut out = self.rollups.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .rollups
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|rollup| rollup.name.to_ascii_lowercase());
         out
     }
@@ -565,6 +656,8 @@ impl Catalog {
     #[must_use]
     pub fn list_rollups_for_source(&self, source_collection: &str) -> Vec<RollupMeta> {
         let mut out = self
+            .state
+            .objects()
             .rollups
             .read()
             .values()
@@ -576,14 +669,18 @@ impl Catalog {
     }
 
     pub fn register_retention_policy(&self, metadata: RetentionPolicyMeta) {
-        self.retention_policies
+        self.state
+            .objects()
+            .retention_policies
             .write()
             .insert(metadata.name.to_ascii_lowercase(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_retention_policy(&self, name: &str) {
-        self.retention_policies
+        self.state
+            .objects()
+            .retention_policies
             .write()
             .remove(&name.to_ascii_lowercase());
         self.bump_version();
@@ -592,7 +689,7 @@ impl Catalog {
     #[must_use]
     pub fn get_retention_policy(&self, name: &str) -> Option<RetentionPolicyMeta> {
         let key = name.to_ascii_lowercase();
-        let policies = self.retention_policies.read();
+        let policies = self.state.objects().retention_policies.read();
         policies.get(&key).cloned().or_else(|| {
             policies
                 .values()
@@ -604,6 +701,8 @@ impl Catalog {
     #[must_use]
     pub fn list_retention_policies(&self) -> Vec<RetentionPolicyMeta> {
         let mut out = self
+            .state
+            .objects()
             .retention_policies
             .read()
             .values()

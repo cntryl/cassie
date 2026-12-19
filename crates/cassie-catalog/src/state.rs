@@ -1,12 +1,14 @@
 //! Typed in-memory catalog state shared with the engine's transaction coordinator.
 
 mod map;
+mod objects;
 mod stored_names;
 
 #[cfg(test)]
 mod tests;
 
 pub use map::{CatalogMap, CatalogMapReadGuard, CatalogMapWeak, CatalogMapWriteGuard};
+pub use objects::CatalogObjectMaps;
 pub use stored_names::{matching_names, stored_name};
 
 use std::collections::HashMap;
@@ -25,22 +27,23 @@ use crate::{CatalogRevisions, CollectionSchema};
 /// synchronization, and the revisions used by derived catalog metadata.
 #[doc(hidden)]
 #[derive(Debug, Clone)]
-pub struct CatalogState {
+pub struct CatalogState<A = ()> {
     databases: CatalogMap<DatabaseMeta>,
     collections: CatalogMap<CollectionMeta>,
     namespaces: CatalogMap<NamespaceMeta>,
     schemas: CatalogMap<CollectionSchema>,
     projections: CatalogMap<ProjectionMeta>,
+    objects: CatalogObjectMaps<A>,
     revisions: Arc<CatalogRevisions>,
 }
 
-impl Default for CatalogState {
+impl<A: Clone> Default for CatalogState<A> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl CatalogState {
+impl<A: Clone> CatalogState<A> {
     /// Creates an empty catalog state with an independent revision owner.
     #[must_use]
     pub fn new() -> Self {
@@ -50,6 +53,7 @@ impl CatalogState {
             namespaces: CatalogMap::new(),
             schemas: CatalogMap::new(),
             projections: CatalogMap::new(),
+            objects: CatalogObjectMaps::default(),
             revisions: Arc::new(CatalogRevisions::default()),
         }
     }
@@ -71,6 +75,7 @@ impl CatalogState {
             namespaces: CatalogMap::from_map(namespaces),
             schemas: CatalogMap::from_map(schemas),
             projections: CatalogMap::from_map(projections),
+            objects: CatalogObjectMaps::default(),
             revisions,
         }
     }
@@ -183,6 +188,7 @@ impl CatalogState {
             namespaces: self.namespaces.clone(),
             schemas: self.schemas.clone(),
             projections: self.projections.clone(),
+            objects: self.objects.clone(),
             revisions: self.detached_revisions_at(version),
         }
     }
@@ -196,11 +202,14 @@ impl CatalogState {
             namespaces: self.namespaces.detached_clone(),
             schemas: self.schemas.detached_clone(),
             projections: self.projections.detached_clone(),
+            objects: self.objects.detached_clone(),
             revisions: self.detached_revisions_at(version),
         }
     }
 
-    /// Returns a table snapshot that shares read-only metadata and forks writable maps.
+    /// Returns a table snapshot that shares read-only metadata and forks the maps
+    /// a guarded table statement writes: relations, schemas, projections,
+    /// constraints, cardinality, indexes and sequences.
     #[must_use]
     pub fn fork_guarded_table_snapshot(&self, version: u64) -> Self {
         Self {
@@ -209,6 +218,13 @@ impl CatalogState {
             namespaces: self.namespaces.clone(),
             schemas: self.schemas.detached_clone(),
             projections: self.projections.detached_clone(),
+            objects: CatalogObjectMaps {
+                constraints: self.objects.constraints.detached_clone(),
+                cardinality: self.objects.cardinality.detached_clone(),
+                indexes: self.objects.indexes.detached_clone(),
+                sequences: self.objects.sequences.detached_clone(),
+                ..self.objects.clone()
+            },
             revisions: self.detached_revisions_at(version),
         }
     }
@@ -236,6 +252,17 @@ impl CatalogState {
     /// Replaces the projection map owned by this state value.
     pub fn replace_projection_map(&mut self, projections: HashMap<String, ProjectionMeta>) {
         self.projections = CatalogMap::from_map(projections);
+    }
+
+    /// Returns the stored-object maps for reading and writing their entries.
+    #[must_use]
+    pub fn objects(&self) -> &CatalogObjectMaps<A> {
+        &self.objects
+    }
+
+    /// Returns the stored-object maps so a snapshot can replace whole maps.
+    pub fn objects_mut(&mut self) -> &mut CatalogObjectMaps<A> {
+        &mut self.objects
     }
 
     /// Reports whether this and another state value share their schema backing.

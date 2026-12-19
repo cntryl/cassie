@@ -3,14 +3,20 @@ use crate::catalog::{ObjectCommentAddress, ObjectCommentMeta};
 
 impl Catalog {
     pub fn register_object_comment(&self, metadata: ObjectCommentMeta) {
-        self.object_comments
+        self.state
+            .objects()
+            .object_comments
             .write()
             .insert(metadata.address.key(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_object_comment(&self, address: &ObjectCommentAddress) {
-        self.object_comments.write().remove(&address.key());
+        self.state
+            .objects()
+            .object_comments
+            .write()
+            .remove(&address.key());
         self.bump_version();
     }
 
@@ -28,7 +34,9 @@ impl Catalog {
             object_oid,
             object_sub_id,
         };
-        self.object_comments
+        self.state
+            .objects()
+            .object_comments
             .read()
             .get(&address.key())
             .map(|metadata| metadata.description.clone())
@@ -37,7 +45,7 @@ impl Catalog {
     #[must_use]
     pub fn object_comment_by_oid(&self, database: &str, object_oid: u32) -> Option<String> {
         let database = database.to_ascii_lowercase();
-        let comments = self.object_comments.read();
+        let comments = self.state.objects().object_comments.read();
         comments
             .values()
             .filter(|metadata| {
@@ -67,6 +75,8 @@ impl Catalog {
         mut include: impl FnMut(&ObjectCommentMeta) -> bool,
     ) -> Vec<ObjectCommentMeta> {
         let mut comments = self
+            .state
+            .objects()
             .object_comments
             .read()
             .values()
@@ -85,17 +95,23 @@ impl Catalog {
 
     pub(crate) fn unregister_relation_comments(&self, database: &str, object_oid: u32) {
         let database = database.to_ascii_lowercase();
-        self.object_comments.write().retain(|_, metadata| {
-            !(metadata.address.database.eq_ignore_ascii_case(&database)
-                && metadata.address.class_oid == 1259
-                && metadata.address.object_oid == object_oid)
-        });
+        self.state
+            .objects()
+            .object_comments
+            .write()
+            .retain(|_, metadata| {
+                !(metadata.address.database.eq_ignore_ascii_case(&database)
+                    && metadata.address.class_oid == 1259
+                    && metadata.address.object_oid == object_oid)
+            });
         self.bump_version();
     }
 
     pub(crate) fn unregister_object_comments_for_database(&self, database: &str) {
         let database = database.to_ascii_lowercase();
-        self.object_comments
+        self.state
+            .objects()
+            .object_comments
             .write()
             .retain(|_, metadata| !metadata.address.database.eq_ignore_ascii_case(&database));
         self.bump_version();

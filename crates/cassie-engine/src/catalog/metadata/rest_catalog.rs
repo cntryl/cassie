@@ -3,8 +3,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use parking_lot::{RwLock, RwLockReadGuard};
-
 use crate::app::{relation_readable, Cassie, CassieError, CassieSession};
 use crate::catalog::controlled_name::{name_matches_controlled, parse_parts};
 use crate::catalog::{
@@ -64,12 +62,12 @@ impl Catalog {
         mut visit: impl FnMut(RestCatalogSource<'_>) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         self.visit_rest_catalog_relations(database, session, controls, &mut visit)?;
-        for function in read(&self.functions, controls)?.values() {
+        for function in read_catalog_map(&self.state.objects().functions, controls)?.values() {
             if in_database(&function.name, database, controls)? {
                 visit(RestCatalogSource::Function(function))?;
             }
         }
-        for procedure in read(&self.procedures, controls)?.values() {
+        for procedure in read_catalog_map(&self.state.objects().procedures, controls)?.values() {
             if in_database(&procedure.name, database, controls)? {
                 visit(RestCatalogSource::Procedure(procedure))?;
             }
@@ -101,7 +99,7 @@ impl Catalog {
         }
         drop(table_names);
         let view_names = {
-            let views = read(&self.views, controls)?;
+            let views = read_catalog_map(&self.state.objects().views, controls)?;
             names(
                 views.values().map(|view| view.name.as_str()),
                 database,
@@ -111,7 +109,7 @@ impl Catalog {
         for name in &view_names.names {
             controls.check_interruption()?;
             if session.is_none_or(|session| relation_readable(self, database, session, name)) {
-                let views = read(&self.views, controls)?;
+                let views = read_catalog_map(&self.state.objects().views, controls)?;
                 if let Some(view) = views.get(name) {
                     visit(RestCatalogSource::View(view))?;
                 }
@@ -128,7 +126,7 @@ impl Catalog {
     ) -> Result<(), CassieError> {
         let (schemas, constraints) = loop {
             let schemas = read_catalog_map(self.state.schemas(), controls)?;
-            if let Some(constraints) = self.constraints.try_read() {
+            if let Some(constraints) = self.state.objects().constraints.try_read() {
                 break (schemas, constraints);
             }
             // Catalog writers can take these maps in a different order.
@@ -164,7 +162,7 @@ impl Catalog {
                 .transpose()?
         };
         let collection = output.as_ref().map_or(name, |(name, _)| name.as_str());
-        let indexes = read(&self.indexes, controls)?;
+        let indexes = read_catalog_map(&self.state.objects().indexes, controls)?;
         for index in indexes.values() {
             controls.check_interruption()?;
             if in_database(&index.collection, database, controls)?
@@ -184,12 +182,12 @@ impl Catalog {
         mut visit: impl FnMut(RestCatalogSource<'_>) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let graph_names = {
-            let graphs = read(&self.property_graphs, controls)?;
+            let graphs = read_catalog_map(&self.state.objects().property_graphs, controls)?;
             names(graphs.keys().map(String::as_str), database, controls)?
         };
         for name in &graph_names.names {
             let tables = {
-                let graphs = read(&self.property_graphs, controls)?;
+                let graphs = read_catalog_map(&self.state.objects().property_graphs, controls)?;
                 let Some(graph) = graphs.get(name) else {
                     continue;
                 };
@@ -209,25 +207,13 @@ impl Catalog {
                     self, session, table,
                 )
             }) {
-                let graphs = read(&self.property_graphs, controls)?;
+                let graphs = read_catalog_map(&self.state.objects().property_graphs, controls)?;
                 if let Some(graph) = graphs.get(name) {
                     visit(RestCatalogSource::PropertyGraph(graph))?;
                 }
             }
         }
         Ok(())
-    }
-}
-
-fn read<'a, T>(
-    lock: &'a RwLock<T>,
-    controls: &QueryExecutionControls,
-) -> Result<RwLockReadGuard<'a, T>, CassieError> {
-    loop {
-        controls.check_interruption()?;
-        if let Some(guard) = lock.try_read_for(Duration::from_millis(2)) {
-            return Ok(guard);
-        }
     }
 }
 

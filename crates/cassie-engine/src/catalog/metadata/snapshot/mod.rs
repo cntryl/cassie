@@ -1,11 +1,8 @@
 //! Retained SQL catalog rows and their transaction-owned query-memory lease.
 
 use std::alloc::Layout;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
-
-use parking_lot::{RwLock, RwLockReadGuard};
 
 use crate::app::CassieError;
 use crate::catalog::{CollectionMeta, DatabaseMeta, NamespaceMeta, ProjectionMeta};
@@ -15,7 +12,7 @@ use cassie_catalog::snapshot::{
     clone_delta_map, clone_map, delta_map_bytes, sequence_definitions_exact_eq, ExactMetadataEq,
     HeapBytes, SnapshotControls,
 };
-use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard, CatalogState};
+use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard, CatalogObjectMaps, CatalogState};
 use cassie_catalog::CollectionSchema;
 
 use super::{Catalog, CatalogRevisions};
@@ -86,51 +83,8 @@ impl Catalog {
     }
 
     pub(crate) fn detached_transaction_snapshot_at(&self, version: u64) -> Self {
-        let databases = self.state.database_map().cloned_entries();
-        let collections = self.state.collections().cloned_entries();
-        let namespaces = self.state.namespaces().cloned_entries();
-        let schemas = self.state.schemas().cloned_entries();
-        let projections = self.state.projections().cloned_entries();
         Self {
-            state: CatalogState::from_snapshot_maps(
-                self.detached_revisions_at(version),
-                databases,
-                collections,
-                namespaces,
-                schemas,
-                projections,
-            ),
-            constraints: Arc::new(RwLock::new(self.constraints.read().clone())),
-            indexes: Arc::new(RwLock::new(self.indexes.read().clone())),
-            property_graphs: Arc::new(RwLock::new(self.property_graphs.read().clone())),
-            functions: Arc::new(RwLock::new(self.functions.read().clone())),
-            procedures: Arc::new(RwLock::new(self.procedures.read().clone())),
-            extensions: Arc::new(RwLock::new(self.extensions.read().clone())),
-            composite_types: Arc::new(RwLock::new(self.composite_types.read().clone())),
-            domain_types: Arc::new(RwLock::new(self.domain_types.read().clone())),
-            enum_types: Arc::new(RwLock::new(self.enum_types.read().clone())),
-            views: Arc::new(RwLock::new(self.views.read().clone())),
-            roles: Arc::new(RwLock::new(self.roles.read().clone())),
-            sequences: Arc::new(RwLock::new(self.sequences.read().clone())),
-            rollups: Arc::new(RwLock::new(self.rollups.read().clone())),
-            retention_policies: Arc::new(RwLock::new(self.retention_policies.read().clone())),
-            vector_indexes: Arc::new(RwLock::new(self.vector_indexes.read().clone())),
-            cardinality: Arc::new(RwLock::new(self.cardinality.read().clone())),
-            projection_comparison_reports: Arc::new(RwLock::new(
-                self.projection_comparison_reports.read().clone(),
-            )),
-            projection_consistency_reports: Arc::new(RwLock::new(
-                self.projection_consistency_reports.read().clone(),
-            )),
-            projection_repair_reports: Arc::new(RwLock::new(
-                self.projection_repair_reports.read().clone(),
-            )),
-            operational_assignments: Arc::new(RwLock::new(
-                self.operational_assignments.read().clone(),
-            )),
-            maintenance_debts: Arc::new(RwLock::new(self.maintenance_debts.read().clone())),
-            object_comments: Arc::new(RwLock::new(self.object_comments.read().clone())),
-            role_object_grants: Arc::new(RwLock::new(self.role_object_grants.read().clone())),
+            state: self.state.detached_at(version),
         }
     }
 
@@ -195,7 +149,7 @@ macro_rules! catalog_maps {
             namespaces: CatalogMapReadGuard<'a, NamespaceMeta>,
             schemas: CatalogMapReadGuard<'a, CollectionSchema>,
             projections: CatalogMapReadGuard<'a, ProjectionMeta>,
-            $($field: RwLockReadGuard<'a, HashMap<String, $value>>),*
+            $($field: CatalogMapReadGuard<'a, $value>),*
         }
 
         impl<'a> CatalogReadGuards<'a> {
@@ -206,7 +160,7 @@ macro_rules! catalog_maps {
                     namespaces: catalog.state.namespaces().try_read()?,
                     schemas: catalog.state.schemas().try_read()?,
                     projections: catalog.state.projections().try_read()?,
-                    $($field: catalog.$field.try_read()?),*
+                    $($field: catalog.state.objects().$field.try_read()?),*
                 })
             }
 
@@ -226,7 +180,7 @@ macro_rules! catalog_maps {
                 bytes = add(bytes, catalog_map_arc_bytes::<ProjectionMeta>()?)?;
                 bytes = add(bytes, self.projections.heap_bytes(controls)?)?;
                 $(
-                    bytes = add(bytes, arc_bytes::<RwLock<HashMap<String, $value>>>()?)?;
+                    bytes = add(bytes, catalog_map_arc_bytes::<$value>()?)?;
                     bytes = add(bytes, self.$field.heap_bytes(controls)?)?;
                 )*
                 Ok(bytes)
@@ -263,24 +217,26 @@ macro_rules! catalog_maps {
                     controls,
                     || observer(CaptureBoundary::MapCloned),
                 )?;
-                Ok(Catalog {
-                    state: CatalogState::from_snapshot_maps(
-                        revisions,
-                        databases,
-                        collections,
-                        namespaces,
-                        schemas,
-                        projections,
-                    ),
+                let mut state = CatalogState::from_snapshot_maps(
+                    revisions,
+                    databases,
+                    collections,
+                    namespaces,
+                    schemas,
+                    projections,
+                );
+                // Fields evaluate in declaration order, preserving the capture order.
+                *state.objects_mut() = CatalogObjectMaps {
                     $($field: {
                         let cloned = clone_map(
                             &self.$field,
                             controls,
                             || observer(CaptureBoundary::MapCloned),
                         )?;
-                        Arc::new(RwLock::new(cloned))
+                        CatalogMap::from_map(cloned)
                     }),*
-                })
+                };
+                Ok(Catalog { state })
             }
 
             fn delta_retained_bytes(
@@ -321,7 +277,7 @@ macro_rules! catalog_maps {
                     )?,
                 )?;
                 $(
-                    bytes = add(bytes, arc_bytes::<RwLock<HashMap<String, $value>>>()?)?;
+                    bytes = add(bytes, catalog_map_arc_bytes::<$value>()?)?;
                     bytes = add(bytes, if is_transaction_map(stringify!($field)) {
                         delta_map_bytes(&self.$field, &base.$field, &staged.$field, controls)?
                     } else {
@@ -372,31 +328,33 @@ macro_rules! catalog_maps {
                     controls,
                     || observer(CaptureBoundary::MapCloned),
                 )?;
-                Ok(Catalog {
-                    state: CatalogState::from_snapshot_maps(
-                        revisions,
-                        databases,
-                        collections,
-                        namespaces,
-                        schemas,
-                        projections,
-                    ),
+                let mut state = CatalogState::from_snapshot_maps(
+                    revisions,
+                    databases,
+                    collections,
+                    namespaces,
+                    schemas,
+                    projections,
+                );
+                // Fields evaluate in declaration order, preserving the capture order.
+                *state.objects_mut() = CatalogObjectMaps {
                     $($field: if is_transaction_map(stringify!($field)) {
-                        Arc::new(RwLock::new(clone_delta_map(
+                        CatalogMap::from_map(clone_delta_map(
                             &self.$field,
                             &base.$field,
                             &staged.$field,
                             controls,
                             || observer(CaptureBoundary::MapCloned),
-                        )?))
+                        )?)
                     } else {
-                        Arc::new(RwLock::new(clone_map(
+                        CatalogMap::from_map(clone_map(
                             &self.$field,
                             controls,
                             || observer(CaptureBoundary::MapCloned),
-                        )?))
+                        )?)
                     }),*
-                })
+                };
+                Ok(Catalog { state })
             }
 
             fn matches_transaction_maps(
@@ -438,7 +396,7 @@ macro_rules! catalog_maps {
 }
 
 catalog_maps! {
-    constraints: Vec<crate::catalog::FieldConstraint>,
+constraints: Vec<crate::catalog::FieldConstraint>,
     indexes: crate::catalog::IndexMeta,
     property_graphs: crate::catalog::PropertyGraphMeta,
     functions: crate::catalog::FunctionMeta,

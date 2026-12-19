@@ -246,7 +246,7 @@ fn should_cancel_parameter_inference_while_the_function_catalog_is_locked() {
     );
     let worker_catalog = catalog.clone();
     let worker_controls = controls.clone();
-    let writer = catalog.functions.write();
+    let writer = catalog.state.objects().functions.write();
     let (completed, completion) = mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
         let search_path = vec!["public".to_owned()];

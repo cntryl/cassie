@@ -19,7 +19,7 @@ owning workspace packages.
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
 | [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Request controls, statement counters, cache keys, SQL result cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
-| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Stored metadata maps and their synchronization, lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | Generic SQL AST-backed logical plan and command records, plan construction, CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
@@ -90,8 +90,15 @@ function and checking for a previously installed COALESCE anchor. The engine
 still supplies catalog lookups, nested statement traversal and diagnostics.
 
 The engine passes a borrowed [lookup scope](../crates/cassie-catalog/src/lib.rs)
-from the binding context to object resolution. The engine checks schema access
-and supplies metadata from its maps. The catalog crate resolves
+from the binding context to object resolution. The engine checks schema access.
+The catalog crate owns every stored metadata map in
+[catalog state](../crates/cassie-catalog/src/state.rs): databases, relations,
+namespaces, schemas and projections, plus the
+[stored-object maps](../crates/cassie-catalog/src/state/objects.rs) for
+constraints, indexes, routines, types, views, roles, sequences, rollups,
+retention, vector indexes, statistics, reports, comments and grants. State
+decides which maps a snapshot detaches, forks or shares. The engine names maps
+when it scopes and publishes a transaction and keeps the publication guard. The catalog crate resolves
 [user-defined types](../crates/cassie-catalog/src/user_types.rs) across enums,
 composites, domains and table rows. It also measures retained heap capacity
 and checks exact equality of [snapshot records](../crates/cassie-catalog/src/snapshot.rs).

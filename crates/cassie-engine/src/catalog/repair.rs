@@ -4,7 +4,9 @@ pub use cassie_core::catalog::projection_reports::ProjectionRepairReportMeta;
 
 impl Catalog {
     pub fn register_projection_repair_report(&self, report: ProjectionRepairReportMeta) {
-        self.projection_repair_reports
+        self.state
+            .objects()
+            .projection_repair_reports
             .write()
             .insert(report.report_id.clone(), report);
         self.bump_version();
@@ -17,7 +19,9 @@ impl Catalog {
         projection: &str,
         version_id: &str,
     ) -> Vec<String> {
-        self.projection_repair_reports
+        self.state
+            .objects()
+            .projection_repair_reports
             .read()
             .values()
             .filter(|report| {
@@ -32,6 +36,8 @@ impl Catalog {
     #[must_use]
     pub fn projection_repair_report_ids(&self, projection: &str) -> Vec<String> {
         let mut ids = self
+            .state
+            .objects()
             .projection_repair_reports
             .read()
             .values()
@@ -44,7 +50,7 @@ impl Catalog {
 
     /// Removes repair reports by id from the catalog.
     pub fn unregister_projection_repair_reports(&self, report_ids: &[String]) {
-        let mut reports = self.projection_repair_reports.write();
+        let mut reports = self.state.objects().projection_repair_reports.write();
         let removed = report_ids
             .iter()
             .filter(|id| reports.remove(id.as_str()).is_some())
@@ -58,6 +64,8 @@ impl Catalog {
     #[must_use]
     pub fn list_projection_repair_reports(&self) -> Vec<ProjectionRepairReportMeta> {
         let mut out = self
+            .state
+            .objects()
             .projection_repair_reports
             .read()
             .values()

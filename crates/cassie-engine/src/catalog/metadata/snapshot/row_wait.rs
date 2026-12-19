@@ -1,6 +1,5 @@
 //! Controlled retention and equality for a row waiter's target constraints.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use super::{CassieError, Catalog, ExactMetadataEq, HeapBytes};
@@ -40,7 +39,10 @@ impl Catalog {
     }
 
     pub(crate) fn shares_row_constraint_store(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.constraints, &other.constraints)
+        self.state
+            .objects()
+            .constraints
+            .shares_backing_with(&other.state.objects().constraints)
     }
 
     pub(crate) fn retain_row_constraints(
@@ -83,7 +85,12 @@ impl Catalog {
     ) -> Result<T, CassieError> {
         let constraints = loop {
             controls.check_interruption()?;
-            if let Some(constraints) = self.constraints.try_read_for(Duration::from_millis(2)) {
+            if let Some(constraints) = self
+                .state
+                .objects()
+                .constraints
+                .try_read_for(Duration::from_millis(2))
+            {
                 break constraints;
             }
         };

@@ -1,7 +1,3 @@
-use parking_lot::RwLock;
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use crate::catalog::{name_matches, Catalog};
 
 pub use super::sequence_state::{
@@ -11,13 +7,10 @@ pub use cassie_core::catalog::declarations::SequencePersistence;
 pub use cassie_core::catalog::sequence::{SequenceMeta, SequenceOwner};
 
 impl Catalog {
-    #[must_use]
-    pub fn sequence_store() -> Arc<RwLock<HashMap<String, SequenceMeta>>> {
-        Arc::new(RwLock::new(HashMap::new()))
-    }
-
     pub fn register_sequence(&self, metadata: SequenceMeta) {
-        self.sequences
+        self.state
+            .objects()
+            .sequences
             .write()
             .insert(metadata.name.clone(), metadata);
         self.bump_version();
@@ -27,7 +20,7 @@ impl Catalog {
     /// changing its structural catalog version.
     pub(crate) fn update_sequence_cursor(&self, metadata: &SequenceMeta) {
         let key = &metadata.name;
-        let mut sequences = self.sequences.write();
+        let mut sequences = self.state.objects().sequences.write();
         // Storage publishes the canonical (database-qualified) name, while the
         // catalog may hold the same sequence under its shorter registered name.
         let target = if sequences.contains_key(key) {
@@ -55,8 +48,8 @@ impl Catalog {
     /// owning transaction advanced or restarted itself. A transaction overlay
     /// would otherwise replay an older cursor over newer published advances.
     pub(crate) fn refresh_published_sequence_cursors(&self, published: &Self, staged: &[u64]) {
-        let live = published.sequences.read();
-        let mut sequences = self.sequences.write();
+        let live = published.state.objects().sequences.read();
+        let mut sequences = self.state.objects().sequences.write();
         for current in sequences.values_mut() {
             if staged.contains(&current.object_id) {
                 continue;
@@ -72,7 +65,7 @@ impl Catalog {
     }
 
     pub fn unregister_sequence(&self, name: &str) {
-        let mut sequences = self.sequences.write();
+        let mut sequences = self.state.objects().sequences.write();
         if sequences.remove(name).is_none() {
             let matching_key = sequences
                 .iter()
@@ -87,7 +80,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_sequence(&self, name: &str) -> Option<SequenceMeta> {
-        let sequences = self.sequences.read();
+        let sequences = self.state.objects().sequences.read();
         sequences.get(name).cloned().or_else(|| {
             sequences
                 .values()
@@ -103,7 +96,14 @@ impl Catalog {
 
     #[must_use]
     pub fn list_sequences(&self) -> Vec<SequenceMeta> {
-        let mut out = self.sequences.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .sequences
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by(|left, right| left.name.cmp(&right.name));
         out
     }

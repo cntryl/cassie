@@ -81,14 +81,16 @@ pub fn data_type_depends_on_enum(data_type: &DataType, oid: u32) -> bool {
 
 impl Catalog {
     pub fn register_enum_type(&self, metadata: EnumTypeMeta) {
-        self.enum_types
+        self.state
+            .objects()
+            .enum_types
             .write()
             .insert(metadata.name.clone(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_enum_type(&self, name: &str) {
-        let mut types = self.enum_types.write();
+        let mut types = self.state.objects().enum_types.write();
         let key = name.to_owned();
         if types.remove(&key).is_none() {
             let matching = types
@@ -105,7 +107,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_enum_type(&self, name: &str) -> Option<EnumTypeMeta> {
-        let types = self.enum_types.read();
+        let types = self.state.objects().enum_types.read();
         types.get(name).cloned().or_else(|| {
             types
                 .values()
@@ -116,7 +118,7 @@ impl Catalog {
 
     #[must_use]
     pub fn has_enum_types(&self) -> bool {
-        !self.enum_types.read().is_empty()
+        !self.state.objects().enum_types.read().is_empty()
     }
 
     #[must_use]
@@ -127,7 +129,9 @@ impl Catalog {
     /// The type whose `pg_type.oid` is `oid`.
     #[must_use]
     pub fn get_enum_type_by_oid(&self, oid: u32) -> Option<EnumTypeMeta> {
-        self.enum_types
+        self.state
+            .objects()
+            .enum_types
             .read()
             .values()
             .find(|metadata| metadata.type_oid() == oid)
@@ -137,7 +141,9 @@ impl Catalog {
     /// The type whose array type has `pg_type.oid` `oid`.
     #[must_use]
     pub fn get_enum_type_by_array_oid(&self, oid: u32) -> Option<EnumTypeMeta> {
-        self.enum_types
+        self.state
+            .objects()
+            .enum_types
             .read()
             .values()
             .find(|metadata| metadata.array_oid() == oid)
@@ -146,7 +152,14 @@ impl Catalog {
 
     #[must_use]
     pub fn list_enum_types(&self) -> Vec<EnumTypeMeta> {
-        let mut out = self.enum_types.read().values().cloned().collect::<Vec<_>>();
+        let mut out = self
+            .state
+            .objects()
+            .enum_types
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|metadata| metadata.name.to_ascii_lowercase());
         out
     }
@@ -201,7 +214,9 @@ impl Catalog {
     /// are canonical) as the relation `name` has its local name. A table, view
     /// or materialized view row type would collide with it (`42710`).
     pub(super) fn enum_owns_relation_name(&self, name: &str) -> bool {
-        self.enum_types
+        self.state
+            .objects()
+            .enum_types
             .read()
             .values()
             .any(|metadata| same_stored_relation(&metadata.name, name))
@@ -262,7 +277,9 @@ impl Catalog {
 
     /// Removes every enum type of `database` from the catalog (database drop).
     pub fn unregister_enum_types_for_database(&self, database: &str) {
-        self.enum_types
+        self.state
+            .objects()
+            .enum_types
             .write()
             .retain(|_, metadata| !metadata.database.eq_ignore_ascii_case(database));
         self.bump_version();
@@ -288,7 +305,7 @@ impl Catalog {
     /// (`55P04` only guards the open transaction).
     pub fn clear_uncommitted_enum_labels(&self) {
         {
-            let mut types = self.enum_types.write();
+            let mut types = self.state.objects().enum_types.write();
             for metadata in types.values_mut() {
                 for member in &mut metadata.members {
                     member.uncommitted = false;

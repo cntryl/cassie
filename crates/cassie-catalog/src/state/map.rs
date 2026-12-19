@@ -29,7 +29,10 @@ impl<T> Default for CatalogMap<T> {
 
 impl<T: fmt::Debug> fmt::Debug for CatalogMap<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_map().entries(self.read().iter()).finish()
+        match self.entries.try_read() {
+            Some(entries) => formatter.debug_map().entries(entries.iter()).finish(),
+            None => formatter.write_str("<locked>"),
+        }
     }
 }
 

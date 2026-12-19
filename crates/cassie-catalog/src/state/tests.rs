@@ -10,7 +10,7 @@ use crate::CollectionSchema;
 #[test]
 fn should_detach_database_and_schema_maps_with_independent_revisions() {
     // Arrange
-    let state = CatalogState::new();
+    let state = CatalogState::<()>::new();
     let database =
         DatabaseMeta::with_physical_family("orders", Some("primary".to_owned()), "midge-family-7");
     state.register_database(database.clone());
@@ -59,7 +59,7 @@ fn should_preserve_exact_stored_identity_and_reject_ambiguous_matches() {
 #[test]
 fn should_detach_portable_relation_namespace_and_projection_maps() {
     // Arrange
-    let state = CatalogState::new();
+    let state = CatalogState::<()>::new();
     state.collections().write().insert(
         "orders.public.items".to_owned(),
         CollectionMeta::new("orders.public.items", Some("items".to_owned())),

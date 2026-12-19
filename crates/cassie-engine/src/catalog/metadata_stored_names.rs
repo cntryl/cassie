@@ -15,7 +15,7 @@ impl Catalog {
     #[must_use]
     pub fn stored_relation_name(&self, name: &str) -> Option<String> {
         self.stored_collection_name(name)
-            .or_else(|| stored_name(&self.views.read(), name, |_| true))
+            .or_else(|| stored_name(&self.state.objects().views.read(), name, |_| true))
             .or_else(|| {
                 stored_name(&self.state.projections().read(), name, |projection| {
                     projection.kind == ProjectionKind::Materialized
@@ -33,7 +33,11 @@ impl Catalog {
             return collections;
         }
         let mut matches = collections;
-        matches.extend(matching_names(&self.views.read(), name, |_| true));
+        matches.extend(matching_names(
+            &self.state.objects().views.read(),
+            name,
+            |_| true,
+        ));
         matches.extend(matching_names(
             &self.state.projections().read(),
             name,

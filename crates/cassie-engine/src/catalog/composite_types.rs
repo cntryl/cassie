@@ -7,14 +7,16 @@ pub use cassie_core::catalog::composite_type::{
 };
 impl Catalog {
     pub fn register_composite_type(&self, metadata: CompositeTypeMeta) {
-        self.composite_types
+        self.state
+            .objects()
+            .composite_types
             .write()
             .insert(metadata.name.clone(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_composite_type(&self, name: &str) {
-        let mut types = self.composite_types.write();
+        let mut types = self.state.objects().composite_types.write();
         let key = name.to_owned();
         if types.remove(&key).is_none() {
             let matching = types
@@ -31,7 +33,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_composite_type(&self, name: &str) -> Option<CompositeTypeMeta> {
-        let types = self.composite_types.read();
+        let types = self.state.objects().composite_types.read();
         types.get(name).cloned().or_else(|| {
             types
                 .values()
@@ -42,7 +44,7 @@ impl Catalog {
 
     #[must_use]
     pub fn has_composite_types(&self) -> bool {
-        !self.composite_types.read().is_empty()
+        !self.state.objects().composite_types.read().is_empty()
     }
 
     /// A composite type owns a `pg_class` row, so creating a view, sequence,
@@ -72,7 +74,9 @@ impl Catalog {
     /// The type whose `pg_type.oid` is `oid`.
     #[must_use]
     pub fn get_composite_type_by_oid(&self, oid: u32) -> Option<CompositeTypeMeta> {
-        self.composite_types
+        self.state
+            .objects()
+            .composite_types
             .read()
             .values()
             .find(|metadata| metadata.type_oid() == oid)
@@ -82,7 +86,9 @@ impl Catalog {
     /// The type whose array type has `pg_type.oid` `oid`.
     #[must_use]
     pub fn get_composite_type_by_array_oid(&self, oid: u32) -> Option<CompositeTypeMeta> {
-        self.composite_types
+        self.state
+            .objects()
+            .composite_types
             .read()
             .values()
             .find(|metadata| metadata.array_oid() == oid)
@@ -92,6 +98,8 @@ impl Catalog {
     #[must_use]
     pub fn list_composite_types(&self) -> Vec<CompositeTypeMeta> {
         let mut out = self
+            .state
+            .objects()
             .composite_types
             .read()
             .values()
@@ -148,7 +156,7 @@ impl Catalog {
     #[must_use]
     pub fn composite_type_dependents_with_owner(&self, oid: u32) -> Vec<(String, String)> {
         let mut dependents = Vec::new();
-        for metadata in self.composite_types.read().values() {
+        for metadata in self.state.objects().composite_types.read().values() {
             if metadata.type_oid() == oid {
                 continue;
             }
@@ -187,7 +195,9 @@ impl Catalog {
 
     /// Removes every type of `database` from the catalog (database drop).
     pub fn unregister_composite_types_for_database(&self, database: &str) {
-        self.composite_types
+        self.state
+            .objects()
+            .composite_types
             .write()
             .retain(|_, metadata| !metadata.database.eq_ignore_ascii_case(database));
         self.bump_version();

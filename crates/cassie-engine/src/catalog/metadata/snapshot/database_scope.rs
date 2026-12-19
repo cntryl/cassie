@@ -140,10 +140,9 @@ impl Catalog {
                 ));
             };
             ($field:ident, $include:expr $(, $equal:path)?) => {
-                snapshot.$field = std::sync::Arc::new(parking_lot::RwLock::new(filtered_map(
-                    &self.$field.read(),
-                    $include,
-                )));
+                snapshot.state.objects_mut().$field = cassie_catalog::state::CatalogMap::from_map(
+                    filtered_map(&self.state.objects().$field.read(), $include),
+                );
             };
         }
         let database = owner.name.as_str();
@@ -166,17 +165,7 @@ impl Catalog {
     pub(crate) fn fork_guarded_table_snapshot(&self) -> Self {
         let mut snapshot = self.clone();
         snapshot.state = self.state.fork_guarded_table_snapshot(self.version());
-        macro_rules! fork {
-            ($field:ident) => {
-                snapshot.$field =
-                    std::sync::Arc::new(parking_lot::RwLock::new(self.$field.read().clone()));
-            };
-        }
         // Every map modified by this statement is already scoped in the base.
-        fork!(constraints);
-        fork!(cardinality);
-        fork!(indexes);
-        fork!(sequences);
         snapshot
     }
 
@@ -206,7 +195,11 @@ impl Catalog {
                 );
             };
             ($field:ident, $include:expr $(, $equal:path)?) => {
-                replace_map(&mut self.$field.write(), &staged.$field.read(), $include);
+                replace_map(
+                    &mut self.state.objects().$field.write(),
+                    &staged.state.objects().$field.read(),
+                    $include,
+                );
             };
         }
         table_maps!(publish, owner.name.as_str());
@@ -249,7 +242,11 @@ impl Catalog {
                 );
             };
             ($field:ident, $include:expr $(, $equal:path)?) => {
-                replace_map(&mut self.$field.write(), &staged.$field.read(), $include);
+                replace_map(
+                    &mut self.state.objects().$field.write(),
+                    &staged.state.objects().$field.read(),
+                    $include,
+                );
             };
         }
         transaction_maps!(publish, owner.name.as_str(), owner.physical_family.as_str());

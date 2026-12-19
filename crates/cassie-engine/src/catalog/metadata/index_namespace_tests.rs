@@ -133,7 +133,7 @@ fn should_interrupt_while_waiting_for_a_catalog_guard() {
 #[test]
 fn should_release_an_acquired_guard_when_cancelled_at_the_acquisition_boundary() {
     // Arrange
-    let lock = parking_lot::RwLock::new(());
+    let map = cassie_catalog::state::CatalogMap::<()>::new();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
@@ -142,13 +142,13 @@ fn should_release_an_acquired_guard_when_cancelled_at_the_acquisition_boundary()
     );
 
     // Act
-    let result = super::read(&lock, Some(&controls), &mut || {}, &mut || {
+    let result = super::read_catalog_map(&map, Some(&controls), &mut || {}, &mut || {
         cancellation.cancel();
     });
 
     // Assert
     assert!(matches!(result, Err(CassieError::QueryCanceled)));
-    assert!(lock.try_write().is_some());
+    assert!(map.try_write().is_some());
 }
 
 #[test]

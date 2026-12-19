@@ -170,7 +170,7 @@ fn should_retire_partial_catalog_snapshot_ownership_when_capture_is_canceled() {
 fn should_check_cancellation_while_waiting_for_catalog_read_guards() {
     // Arrange
     let source = catalog();
-    let locked = source.roles.write();
+    let locked = source.state.objects().roles.write();
     let cancellation = QueryCancellationHandle::new();
     let earlier_guards_released = Cell::new(false);
     let controls = QueryExecutionControls::with_cancellation(
@@ -257,6 +257,8 @@ fn should_admit_nested_vector_backing_without_sparse_root_capacity() {
     };
     let serialized = serde_json::to_vec(&record).expect("fixture JSON");
     source
+        .state
+        .objects()
         .vector_indexes
         .write()
         .insert("fixture".to_owned(), record);
@@ -304,7 +306,12 @@ fn should_sanitize_catalog_snapshot_debug_output() {
     let secret = "secret-hash-sentinel";
     let mut role = RoleMeta::login("reader", secret.to_owned());
     role.database_grants = Some(BTreeSet::from(["example".to_owned()]));
-    source.roles.write().insert("reader".to_owned(), role);
+    source
+        .state
+        .objects()
+        .roles
+        .write()
+        .insert("reader".to_owned(), role);
     let controls = controls(usize::MAX);
     let snapshot = source.snapshot_with_controls(&controls).expect("snapshot");
 

@@ -9,14 +9,16 @@ pub use cassie_core::catalog::domain_type::{
 
 impl Catalog {
     pub fn register_domain_type(&self, metadata: DomainTypeMeta) {
-        self.domain_types
+        self.state
+            .objects()
+            .domain_types
             .write()
             .insert(metadata.name.clone(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_domain_type(&self, name: &str) {
-        let mut types = self.domain_types.write();
+        let mut types = self.state.objects().domain_types.write();
         let key = name.to_owned();
         if types.remove(&key).is_none() {
             let matching = types
@@ -33,7 +35,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_domain_type(&self, name: &str) -> Option<DomainTypeMeta> {
-        let types = self.domain_types.read();
+        let types = self.state.objects().domain_types.read();
         types.get(name).cloned().or_else(|| {
             types
                 .values()
@@ -44,7 +46,7 @@ impl Catalog {
 
     #[must_use]
     pub fn has_domain_types(&self) -> bool {
-        !self.domain_types.read().is_empty()
+        !self.state.objects().domain_types.read().is_empty()
     }
 
     #[must_use]
@@ -55,7 +57,9 @@ impl Catalog {
     /// The domain whose `pg_type.oid` is `oid`.
     #[must_use]
     pub fn get_domain_type_by_oid(&self, oid: u32) -> Option<DomainTypeMeta> {
-        self.domain_types
+        self.state
+            .objects()
+            .domain_types
             .read()
             .values()
             .find(|metadata| metadata.type_oid() == oid)
@@ -65,7 +69,9 @@ impl Catalog {
     /// The domain whose array type has `pg_type.oid` `oid`.
     #[must_use]
     pub fn get_domain_type_by_array_oid(&self, oid: u32) -> Option<DomainTypeMeta> {
-        self.domain_types
+        self.state
+            .objects()
+            .domain_types
             .read()
             .values()
             .find(|metadata| metadata.array_oid() == oid)
@@ -75,6 +81,8 @@ impl Catalog {
     #[must_use]
     pub fn list_domain_types(&self) -> Vec<DomainTypeMeta> {
         let mut out = self
+            .state
+            .objects()
             .domain_types
             .read()
             .values()
@@ -121,7 +129,9 @@ impl Catalog {
     /// [`Self::domain_type_exists`] this never matches a same-named domain of
     /// another schema through a bare, unscoped relation name.
     fn domain_owns_relation_name(&self, name: &str) -> bool {
-        self.domain_types
+        self.state
+            .objects()
+            .domain_types
             .read()
             .values()
             .any(|metadata| same_stored_relation(&metadata.name, name))
@@ -270,7 +280,9 @@ impl Catalog {
 
     /// Removes every domain of `database` from the catalog (database drop).
     pub fn unregister_domain_types_for_database(&self, database: &str) {
-        self.domain_types
+        self.state
+            .objects()
+            .domain_types
             .write()
             .retain(|_, metadata| !metadata.database.eq_ignore_ascii_case(database));
         self.bump_version();

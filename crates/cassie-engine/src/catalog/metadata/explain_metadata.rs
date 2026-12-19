@@ -13,7 +13,7 @@ impl Catalog {
         name: &str,
         use_metadata: impl FnOnce(Option<&IndexMeta>) -> R,
     ) -> R {
-        let indexes = self.indexes.read();
+        let indexes = self.state.objects().indexes.read();
         // Same exact composite key preference as get_index, without a temporary key String.
         let metadata = indexes
             .iter()

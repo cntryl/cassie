@@ -34,8 +34,9 @@ owning workspace packages.
 ### Engine extraction boundaries
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
-walks transitive workspace dependencies for the nine extracted crates. They
-must remain independent of the engine, server and integration harness.
+walks transitive workspace dependencies for the nine extracted crates and
+storage. All ten must remain independent of the engine, server and integration
+harness. Storage must also remain independent of the nine subsystems.
 The binder can depend on the catalog for lookup scope. The catalog uses
 `cassie-sql` for index metadata and `cassie-vector` for retained vector index
 records. It must remain independent of `cassie-storage`. The runtime must

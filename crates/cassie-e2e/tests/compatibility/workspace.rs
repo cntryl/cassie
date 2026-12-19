@@ -82,7 +82,7 @@ fn should_keep_subsystems_independent_of_engine() {
     ];
 
     // Act
-    for subsystem in subsystems {
+    for subsystem in subsystems.into_iter().chain(["cassie-storage"]) {
         let mut pending = vec![subsystem];
         let mut seen = HashSet::new();
         while let Some(name) = pending.pop() {
@@ -98,15 +98,15 @@ fn should_keep_subsystems_independent_of_engine() {
         }
 
         // Assert
+        let extra_forbidden: &[&str] = match subsystem {
+            "cassie-catalog" => &["cassie-storage"],
+            "cassie-runtime" => &["cassie-storage", "cassie-sql", "cassie-vector"],
+            _ => &[],
+        };
         for forbidden in ["cassie-engine", "cassie", "cassie-e2e"]
             .into_iter()
             .chain(subsystems)
-            .chain((subsystem == "cassie-catalog").then_some("cassie-storage"))
-            .chain(
-                ["cassie-storage", "cassie-sql", "cassie-vector"]
-                    .into_iter()
-                    .filter(|_| subsystem == "cassie-runtime"),
-            )
+            .chain(extra_forbidden.iter().copied())
         {
             if forbidden == subsystem
                 || (subsystem, forbidden) == ("cassie-binder", "cassie-catalog")

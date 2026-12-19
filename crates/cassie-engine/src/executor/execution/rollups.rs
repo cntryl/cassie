@@ -35,6 +35,7 @@ mod matching;
 #[path = "rollups/output_order.rs"]
 mod output_order;
 use cassie_maintenance::rollup_expression;
+use cassie_maintenance::rollups::{definition, row_identity};
 use matching::{eligible_plan_shape, matching_rollup};
 #[path = "rollup_payload.rs"]
 mod rollup_payload;
@@ -255,28 +256,11 @@ fn publish_rollup_rows_gated(
 }
 
 fn ensure_current_rollup_format(meta: &RollupMeta) -> Result<(), QueryError> {
-    if meta.version != RollupMeta::CURRENT_VERSION {
-        return Err(QueryError::General(format!(
-            "rollup '{}' uses unsupported definition version {}; drop and recreate it",
-            meta.name, meta.version
-        )));
-    }
-    Ok(())
+    definition::ensure_current_format(meta).map_err(QueryError::General)
 }
 
 fn same_rollup_definition(left: &RollupMeta, right: &RollupMeta) -> bool {
-    left.name == right.name
-        && left.source_collection == right.source_collection
-        && left.output_collection == right.output_collection
-        && left.timestamp_field == right.timestamp_field
-        && left.bucket_width == right.bucket_width
-        && left.origin == right.origin
-        && left.bucket_expr == right.bucket_expr
-        && left.group_keys == right.group_keys
-        && left.aggregates == right.aggregates
-        && left.filter_expr == right.filter_expr
-        && left.version == right.version
-        && left.output_key_format == right.output_key_format
+    definition::same_definition(left, right)
 }
 
 pub(super) fn drop_rollup(
@@ -904,32 +888,7 @@ fn stable_rollup_row_id(
     meta: &RollupMeta,
     payload: &serde_json::Value,
 ) -> Result<String, QueryError> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut identity = Vec::with_capacity(meta.group_keys.len().saturating_add(1));
-    identity.push(
-        payload
-            .get(&meta.bucket_expr)
-            .ok_or_else(|| QueryError::General("rollup row is missing its bucket".to_string()))?,
-    );
-    for key in &meta.group_keys {
-        identity.push(payload.get(key).ok_or_else(|| {
-            QueryError::General(format!("rollup row is missing group key '{key}'"))
-        })?);
-    }
-    let encoded =
-        serde_json::to_vec(&identity).map_err(|error| QueryError::General(error.to_string()))?;
-    let id_capacity = encoded
-        .len()
-        .checked_mul(2)
-        .and_then(|bytes| bytes.checked_add("rollup-key-".len()))
-        .ok_or_else(|| QueryError::General("rollup row key size overflow".to_string()))?;
-    let mut id = String::with_capacity(id_capacity);
-    id.push_str("rollup-key-");
-    for byte in encoded {
-        id.push(HEX[usize::from(byte >> 4)] as char);
-        id.push(HEX[usize::from(byte & 0x0f)] as char);
-    }
-    Ok(id)
+    row_identity::stable_row_id(meta, payload).map_err(QueryError::General)
 }
 
 fn stable_group_row_id(
@@ -937,22 +896,7 @@ fn stable_group_row_id(
     bucket_seconds: i64,
     partition: &str,
 ) -> Result<String, QueryError> {
-    let bucket = time::OffsetDateTime::from_unix_timestamp(bucket_seconds)
-        .map_err(|error| QueryError::General(error.to_string()))?
-        .format(&time::format_description::well_known::Rfc3339)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let mut payload = serde_json::Map::new();
-    payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    let Some(group_key) = meta.group_keys.first() else {
-        return Err(QueryError::General(
-            "incremental rollup has no group key".to_string(),
-        ));
-    };
-    payload.insert(
-        group_key.clone(),
-        serde_json::Value::String(partition.to_owned()),
-    );
-    stable_rollup_row_id(meta, &serde_json::Value::Object(payload))
+    row_identity::stable_group_row_id(meta, bucket_seconds, partition).map_err(QueryError::General)
 }
 
 fn value_to_json(value: Value) -> Result<serde_json::Value, QueryError> {

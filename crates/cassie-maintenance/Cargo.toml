@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cassie-catalog.workspace = true
 cassie-core.workspace = true
 time.workspace = true
 cassie-sql.workspace = true

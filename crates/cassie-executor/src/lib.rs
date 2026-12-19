@@ -1,8 +1,8 @@
 //! Typed row conversion, sample selection and selection-aware column access.
 pub mod column_vector_eligibility;
-pub mod scan;
 pub mod join;
 pub mod retrieval;
+pub mod scan;
 pub mod table_sample_policy;
 pub mod typed_read_policy;
 pub mod validity;

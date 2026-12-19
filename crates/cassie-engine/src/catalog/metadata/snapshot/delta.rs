@@ -2,36 +2,10 @@
 
 use std::sync::Arc;
 
-use super::{CaptureBoundary, Catalog, CatalogReadGuards, ControlledCatalogSnapshot};
+use super::{CaptureBoundary, Catalog, ControlledCatalogSnapshot};
 use crate::app::CassieError;
 use crate::runtime::QueryExecutionControls;
-
-// This is the publication set of Catalog::publish_transaction_snapshot. All
-// other maps inherit the supplied view, including live authorization metadata.
-pub(super) fn is_transaction_map(name: &str) -> bool {
-    matches!(
-        name,
-        "collections"
-            | "namespaces"
-            | "schemas"
-            | "constraints"
-            | "indexes"
-            | "property_graphs"
-            | "views"
-            | "extensions"
-            | "composite_types"
-            | "domain_types"
-            | "enum_types"
-            | "sequences"
-            | "rollups"
-            | "retention_policies"
-            | "vector_indexes"
-            | "projections"
-            | "cardinality"
-            | "object_comments"
-            | "role_object_grants"
-    )
-}
+use cassie_catalog::state::capture;
 
 impl Catalog {
     /// Inputs are stable under the caller's publication/session ownership.
@@ -50,33 +24,20 @@ impl Catalog {
         base: &Self,
         overlay: &Self,
         controls: &QueryExecutionControls,
-        mut observer: impl FnMut(CaptureBoundary),
+        observer: impl FnMut(CaptureBoundary),
     ) -> Result<Arc<ControlledCatalogSnapshot>, CassieError> {
-        let (initial, base, staged) = loop {
-            controls.check_interruption()?;
-            if let (Some(initial), Some(base), Some(staged)) = (
-                CatalogReadGuards::try_from(self),
-                CatalogReadGuards::try_from(base),
-                CatalogReadGuards::try_from(overlay),
-            ) {
-                break (initial, base, staged);
-            }
-            observer(CaptureBoundary::WaitingForLocks);
-            controls.check_interruption()?;
-            std::thread::yield_now();
-        };
-        let bytes = initial.delta_retained_bytes(&base, &staged, controls)?;
-        let memory = controls.reserve_query_memory(bytes)?;
-        observer(CaptureBoundary::BeforeClone);
-        controls.check_interruption()?;
-        let catalog = initial.clone_catalog_delta(
-            &base,
-            &staged,
-            overlay.detached_revisions_at(overlay.version()),
+        let (state, memory) = capture::capture_delta_snapshot(
+            &self.state,
+            &base.state,
+            &overlay.state,
             controls,
-            &mut observer,
+            super::arc_bytes::<ControlledCatalogSnapshot>,
+            observer,
         )?;
-        let owner = Arc::new(ControlledCatalogSnapshot { catalog, memory });
+        let owner = Arc::new(ControlledCatalogSnapshot {
+            catalog: Self { state },
+            memory,
+        });
         controls.check_interruption()?;
         Ok(owner)
     }
@@ -90,18 +51,13 @@ impl Catalog {
         check_shared_dependencies: bool,
         controls: &QueryExecutionControls,
     ) -> Result<bool, CassieError> {
-        self.compare_transaction_metadata(
-            other,
+        capture::matches_database_transaction_metadata(
+            &self.state,
+            &other.state,
+            database,
+            check_shared_dependencies,
             controls,
             |_| {},
-            |initial, current| {
-                initial.matches_database_transaction_maps(
-                    current,
-                    database,
-                    check_shared_dependencies,
-                    controls,
-                )
-            },
         )
     }
 
@@ -119,33 +75,6 @@ impl Catalog {
         controls: &QueryExecutionControls,
         observer: impl FnMut(CaptureBoundary),
     ) -> Result<bool, CassieError> {
-        self.compare_transaction_metadata(other, controls, observer, |initial, current| {
-            initial.matches_transaction_maps(current, controls)
-        })
-    }
-
-    fn compare_transaction_metadata(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-        mut observer: impl FnMut(CaptureBoundary),
-        compare: impl FnOnce(
-            &CatalogReadGuards<'_>,
-            &CatalogReadGuards<'_>,
-        ) -> Result<bool, CassieError>,
-    ) -> Result<bool, CassieError> {
-        let (initial, current) = loop {
-            controls.check_interruption()?;
-            if let (Some(initial), Some(current)) = (
-                CatalogReadGuards::try_from(self),
-                CatalogReadGuards::try_from(other),
-            ) {
-                break (initial, current);
-            }
-            observer(CaptureBoundary::WaitingForLocks);
-            controls.check_interruption()?;
-            std::thread::yield_now();
-        };
-        compare(&initial, &current)
+        capture::matches_transaction_metadata(&self.state, &other.state, controls, observer)
     }
 }

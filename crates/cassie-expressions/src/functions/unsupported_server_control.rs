@@ -1,6 +1,8 @@
 //! Explicit rejection policy for PostgreSQL server control and signaling.
 
-pub(crate) fn is_server_control_helper(name: &str) -> bool {
+/// Reports whether a name is a server-control helper function.
+#[must_use]
+pub fn is_server_control_helper(name: &str) -> bool {
     let name = name
         .strip_prefix("pg_catalog.")
         .unwrap_or(name)
@@ -14,8 +16,10 @@ pub(crate) fn is_server_control_helper(name: &str) -> bool {
     )
 }
 
-pub(crate) fn rejection() -> crate::CassieError {
-    crate::CassieError::Unsupported(
+/// Returns the unsupported-feature error for server-control helpers.
+#[must_use]
+pub fn rejection() -> cassie_runtime::CassieError {
+    cassie_runtime::CassieError::Unsupported(
         "PostgreSQL server signaling and control operations are not supported".into(),
     )
 }

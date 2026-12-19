@@ -4,7 +4,7 @@ use super::{
     aggregate_accepts_input, function, input_signature, registry, FunctionArity, FunctionId,
     FunctionInputSignature, FunctionReturnType,
 };
-use crate::types::DataType;
+use cassie_core::types::DataType;
 
 #[test]
 fn should_register_two_float8_regression_aggregate_signatures() {
@@ -32,7 +32,7 @@ fn should_register_two_float8_regression_aggregate_signatures() {
         assert!(registered.is_aggregate);
         assert_eq!(registered.id, expected);
         assert_eq!(registered.arity, FunctionArity::Exact(2));
-        assert!(crate::sql::functions::regression::is_regression_function(
+        assert!(crate::functions::regression::is_regression_function(
             registered.id
         ));
         let expected_return = if expected == FunctionId::RegrCount {
@@ -72,7 +72,7 @@ fn should_register_named_statistical_aggregate_input_signatures() {
         // Assert
         assert!(registered.is_aggregate);
         assert_eq!(registered.id, expected);
-        assert!(crate::sql::functions::statistical::is_statistical_function(
+        assert!(crate::functions::statistical::is_statistical_function(
             registered.id
         ));
         assert!(matches!(

@@ -1,10 +1,12 @@
 //! Qualified input rules are separate from the public return metadata.
 
 use super::{json::JsonFunction, FunctionId};
-use crate::types::extended::ExtendedType;
-use crate::types::DataType;
+use cassie_core::types::extended::ExtendedType;
+use cassie_core::types::DataType;
 
-pub(crate) fn aggregate_accepts_input(id: FunctionId, data_type: &DataType) -> bool {
+/// Reports whether an aggregate accepts an input of the given type.
+#[must_use]
+pub fn aggregate_accepts_input(id: FunctionId, data_type: &DataType) -> bool {
     if super::temporal::aggregate_input(id, data_type) {
         return true;
     }
@@ -78,7 +80,9 @@ pub(crate) fn aggregate_accepts_input(id: FunctionId, data_type: &DataType) -> b
     }
 }
 
-pub(crate) fn has_distinct_equality(data_type: &DataType) -> bool {
+/// Reports whether a type supports DISTINCT equality in aggregates.
+#[must_use]
+pub fn has_distinct_equality(data_type: &DataType) -> bool {
     match data_type {
         DataType::Json => false,
         DataType::Array(element) => has_distinct_equality(element),
@@ -87,7 +91,7 @@ pub(crate) fn has_distinct_equality(data_type: &DataType) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum FunctionInputSignature {
+pub enum FunctionInputSignature {
     Text,
     Boolean,
     AnyElement,
@@ -103,7 +107,7 @@ pub(crate) enum FunctionInputSignature {
 }
 
 impl FunctionInputSignature {
-    pub(crate) fn argument_oid(self, index: usize) -> Option<i32> {
+    pub fn argument_oid(self, index: usize) -> Option<i32> {
         match self {
             Self::Positional(oids) => oids.get(index).copied(),
             Self::VariadicTail { first, tail } => Some(if index == 0 { first } else { tail }),
@@ -112,10 +116,12 @@ impl FunctionInputSignature {
     }
 }
 
-pub(crate) const fn catalog_oid_input(id: FunctionId) -> Option<crate::types::ObjectIdKind> {
+/// Returns the catalog OID kind an input function expects, if any.
+#[must_use]
+pub const fn catalog_oid_input(id: FunctionId) -> Option<cassie_core::types::ObjectIdKind> {
     match id {
-        FunctionId::PgGetStatisticsObjDefColumns => Some(crate::types::ObjectIdKind::Oid),
-        FunctionId::PgRelationIsPublishable => Some(crate::types::ObjectIdKind::RegClass),
+        FunctionId::PgGetStatisticsObjDefColumns => Some(cassie_core::types::ObjectIdKind::Oid),
+        FunctionId::PgRelationIsPublishable => Some(cassie_core::types::ObjectIdKind::RegClass),
         _ => None,
     }
 }
@@ -136,7 +142,9 @@ const fn json_input_signature(kind: JsonFunction) -> Option<FunctionInputSignatu
     }
 }
 
-pub(crate) const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
+/// Returns the declared input signature of a built-in function, if any.
+#[must_use]
+pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
     match id {
         FunctionId::Json(kind) => json_input_signature(kind),
         FunctionId::AnyValue => Some(FunctionInputSignature::AnyElement),
@@ -232,7 +240,7 @@ pub(crate) const fn input_signature(id: FunctionId) -> Option<FunctionInputSigna
 #[cfg(test)]
 mod tests {
     use super::{input_signature, FunctionInputSignature};
-    use crate::sql::functions::FunctionId;
+    use crate::functions::FunctionId;
 
     fn positional(id: FunctionId) -> &'static [i32] {
         match input_signature(id) {

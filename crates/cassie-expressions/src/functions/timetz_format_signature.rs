@@ -1,12 +1,12 @@
 //! Narrow, source-proven missing `to_char(TIMETZ, unknown)` signatures.
 
-use crate::sql::ast::{Expr, FunctionCall};
-use crate::types::extended::ExtendedType;
-use crate::types::DataType;
+use cassie_core::types::extended::ExtendedType;
+use cassie_core::types::DataType;
+use cassie_sql::ast::{Expr, FunctionCall};
 
 /// Returns the qualification when this exact argument shape is selected.
-pub(crate) fn candidate(
-    function: &FunctionCall,
+pub fn candidate<A>(
+    function: &FunctionCall<A>,
     original_wire_timetz: impl FnOnce(usize) -> bool,
 ) -> Option<bool> {
     if function.has_modifiers() {

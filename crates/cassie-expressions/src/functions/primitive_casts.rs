@@ -1,13 +1,16 @@
 //! Function notation for selected native type names, independent of overload binding.
-use crate::sql::ast::{AggregateQuantifier, Expr, FunctionCall};
-use crate::types::DataType;
+use cassie_core::types::DataType;
+use cassie_sql::ast::{AggregateQuantifier, Expr, FunctionCall};
 
-pub(crate) struct PrimitiveCast {
-    pub(crate) name: &'static str,
-    pub(crate) data_type: DataType,
+/// A primitive cast target selected from a function call.
+pub struct PrimitiveCast {
+    pub name: &'static str,
+    pub data_type: DataType,
 }
 
-pub(crate) fn candidate(function: &FunctionCall) -> Option<PrimitiveCast> {
+/// Returns the primitive cast target a function call names, if any.
+#[must_use]
+pub fn candidate<A>(function: &FunctionCall<A>) -> Option<PrimitiveCast> {
     if function.args.len() != 1
         || function.quantifier != AggregateQuantifier::Default
         || function.filter.is_some()
@@ -52,6 +55,8 @@ fn target(name: &str) -> Option<PrimitiveCast> {
         })
 }
 
-pub(crate) fn unknown_literal(expression: &Expr) -> bool {
+/// Reports whether an expression is an untyped string literal or NULL.
+#[must_use]
+pub fn unknown_literal<A>(expression: &Expr<A>) -> bool {
     matches!(expression, Expr::StringLiteral(_) | Expr::Null)
 }

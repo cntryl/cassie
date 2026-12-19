@@ -1,22 +1,25 @@
 //! Static argument identity for selected uncompressed PostgreSQL datum sizes.
-use crate::sql::ast::{CastIdentity, Expr};
-use crate::types::DataType;
+use cassie_core::types::DataType;
 use cassie_runtime::CassieError;
+use cassie_sql::ast::{CastIdentity, Expr};
 
 #[derive(Clone, Copy)]
-pub(crate) enum DatumSizeKind {
+pub enum DatumSizeKind {
     Fixed(usize),
     Unknown,
     Text,
     Bytea,
 }
 
-pub(crate) fn is_column_size(name: &str) -> bool {
+/// Reports whether a function name is a column-size helper.
+#[must_use]
+pub fn is_column_size(name: &str) -> bool {
     name.eq_ignore_ascii_case("pg_column_size")
         || name.eq_ignore_ascii_case("pg_catalog.pg_column_size")
 }
 
-pub(crate) fn datum_size_kind(expression: &Expr) -> Result<DatumSizeKind, CassieError> {
+/// Classifies the datum-size layout of a size-function argument.
+pub fn datum_size_kind<A>(expression: &Expr<A>) -> Result<DatumSizeKind, CassieError> {
     // These casts lack the selected datum layout or can expand before the
     // observer. Reject them before constant planning or argument evaluation.
     if expression.any_descendant_or_self(&mut |expr| {
@@ -62,7 +65,7 @@ fn pending() -> CassieError {
     CassieError::Unsupported("pg_column_size argument identity/layout remains pending under #793/#817; selected primitive casts and materialized text/bytea inputs are required".into())
 }
 
-fn materialized(expression: &Expr) -> bool {
+fn materialized<A>(expression: &Expr<A>) -> bool {
     match expression {
         Expr::StringLiteral(_) | Expr::Param(_) | Expr::Null => true,
         Expr::Cast {

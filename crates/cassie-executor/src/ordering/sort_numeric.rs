@@ -64,7 +64,9 @@ pub fn build_observing<J, A, R, C: SortKeyControls>(
     let output_bytes = mul(output_words, std::mem::size_of::<u32>())?;
     let scratch = controls.reserve_query_memory(mul(count, std::mem::size_of::<u32>())?)?;
     let mut digits = Vec::new();
-    digits.try_reserve_exact(count).map_err(SortKeyError::Allocation)?;
+    digits
+        .try_reserve_exact(count)
+        .map_err(SortKeyError::Allocation)?;
     if digits.capacity() > count {
         return Err(SortKeyError::ResourceLimit(
             "numeric sort workspace exceeded its admission".into(),

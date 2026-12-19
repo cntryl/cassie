@@ -1,13 +1,12 @@
 use std::time::Instant;
 
-use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::runtime::accounted::AccountedVec;
 use crate::runtime::QueryExecutionControls;
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 
-use super::candidate::{
-    candidate_sort_value, vector_rows_from_ranked};
+use super::candidate::{candidate_sort_value, vector_rows_from_ranked};
 use super::diagnostics::{
     record_hnsw_concurrent_source_change, source_generation_matches, wait_at_ann_rerank_boundary,
 };
@@ -149,13 +148,7 @@ fn rerank_hnsw_candidates(
     generation: u64,
     stored_vector_field: &str,
     candidates: Vec<crate::vector::hnsw::HnswCandidate>,
-) -> Result<
-    Option<(
-        Vec<RankedCandidate>,
-        crate::runtime::QueryMemoryReservation,
-    )>,
-    QueryError,
-> {
+) -> Result<Option<(Vec<RankedCandidate>, crate::runtime::QueryMemoryReservation)>, QueryError> {
     let mut reranked = AccountedVec::try_new(controls)?;
     for candidate in candidates {
         super::super::super::check_timeout(controls)?;

@@ -1,8 +1,8 @@
-use cassie_executor::retrieval::ranked_candidate::{push_top_k, RankedCandidate};
 use super::{
     AnalyzerConfig, BatchRow, BinaryHeap, FulltextIndexOptions, HybridTopKSpec, QueryError,
     QueryExecutionControls, TokenizedFulltextDocument, TokenizedHybridDocument, Value,
 };
+use cassie_executor::retrieval::ranked_candidate::{push_top_k, RankedCandidate};
 
 type Reservation = crate::runtime::QueryMemoryReservation;
 

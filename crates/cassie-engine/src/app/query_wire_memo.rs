@@ -6,7 +6,7 @@
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::planner::logical::LogicalPlan;
-use crate::planner::physical::PlanOutputMemo;
+use cassie_planner::physical::PlanOutputMemo;
 use cassie_runtime::ColumnMeta;
 use std::sync::Arc;
 

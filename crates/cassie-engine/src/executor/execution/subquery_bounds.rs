@@ -44,13 +44,13 @@ fn bound(
 fn bound_error(error: BoundError) -> QueryError {
     match error {
         BoundError::NotBigint(clause) => type_error(clause.name()),
-        BoundError::Negative(clause) => crate::app::CassieError::Diagnostic(Box::new(
-            cassie_runtime::DiagnosticError::new(
+        BoundError::Negative(clause) => {
+            crate::app::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
                 clause.negative_sqlstate(),
                 format!("{} must not be negative", clause.name()),
-            ),
-        ))
-        .into(),
+            )))
+            .into()
+        }
     }
 }
 

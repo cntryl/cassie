@@ -112,9 +112,9 @@ pub(super) fn probe_comparison_is_exact(
         Some(crate::types::DataType::Extended(crate::types::extended::ExtendedType::Real)) => {
             crate::types::extended::index_key::real_probe_index_carrier(value).is_some()
         }
-        Some(data_type) => cassie_ddl::lifecycle::index_key_order::key_order_matches_value_order(
-            &data_type,
-        ),
+        Some(data_type) => {
+            cassie_ddl::lifecycle::index_key_order::key_order_matches_value_order(&data_type)
+        }
         // A name `field_type` cannot resolve (a dotted quoted column) keeps its
         // legacy exact probe; `probe_field_type` resolves the types that need keys.
         None => true,

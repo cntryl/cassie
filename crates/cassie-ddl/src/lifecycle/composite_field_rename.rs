@@ -106,18 +106,13 @@ pub fn names_other_reference(
 /// Whether `sql` selects `attribute` from a composite value: `(expr).attribute`
 /// or a dotted reference whose qualifier is not a base table of the view.
 #[must_use]
-pub fn selects_attribute(
-    sql: &str,
-    attribute: &str,
-    plain_qualifiers: &BTreeSet<String>,
-) -> bool {
+pub fn selects_attribute(sql: &str, attribute: &str, plain_qualifiers: &BTreeSet<String>) -> bool {
     let tokens = tokenize(sql);
     (0..tokens.len()).any(|index| {
         tokens[index].is_punct(sql, b')')
             && field_after_parenthesis(sql, &tokens, index, attribute).is_some()
     }) || names_other_reference(sql, &tokens, attribute, plain_qualifiers)
 }
-
 
 #[cfg(test)]
 #[path = "composite_field_rename_tests.rs"]

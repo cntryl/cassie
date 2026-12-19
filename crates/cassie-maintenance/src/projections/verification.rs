@@ -59,14 +59,20 @@ impl std::fmt::Display for VerificationTargetError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::VersionMissing { version_id } => {
-                write!(formatter, "projection version '{version_id}' does not exist")
+                write!(
+                    formatter,
+                    "projection version '{version_id}' does not exist"
+                )
             }
             Self::OutputCollectionMissing { name } => write!(
                 formatter,
                 "materialized projection '{name}' is missing output collection"
             ),
             Self::NotFound { name } => {
-                write!(formatter, "projection or collection '{name}' does not exist")
+                write!(
+                    formatter,
+                    "projection or collection '{name}' does not exist"
+                )
             }
         }
     }
@@ -158,9 +164,8 @@ mod tests {
         };
 
         // Act
-        let target =
-            resolve_verification_target("orders_view", None, Some(projection), || false)
-                .expect("resolve target");
+        let target = resolve_verification_target("orders_view", None, Some(projection), || false)
+            .expect("resolve target");
 
         // Assert
         assert_eq!(target.metadata_key, "orders_view");
@@ -179,16 +184,12 @@ mod tests {
         };
 
         // Act
-        let error = resolve_verification_target("orders_view", Some("v9"), Some(projection), || {
-            false
-        })
-        .expect_err("unknown version");
+        let error =
+            resolve_verification_target("orders_view", Some("v9"), Some(projection), || false)
+                .expect_err("unknown version");
 
         // Assert
-        assert_eq!(
-            error.to_string(),
-            "projection version 'v9' does not exist"
-        );
+        assert_eq!(error.to_string(), "projection version 'v9' does not exist");
     }
 
     #[test]
@@ -220,8 +221,8 @@ mod tests {
         let exists = || false;
 
         // Act
-        let error = resolve_verification_target("missing", None, None, exists)
-            .expect_err("missing name");
+        let error =
+            resolve_verification_target("missing", None, None, exists).expect_err("missing name");
 
         // Assert
         assert_eq!(
@@ -233,9 +234,21 @@ mod tests {
     #[test]
     fn should_select_components_for_each_mode() {
         // Arrange / Act / Assert
-        assert_eq!(mode_components(ProjectionVerificationMode::MetadataOnly), (true, false, false));
-        assert_eq!(mode_components(ProjectionVerificationMode::HashesOnly), (false, true, false));
-        assert_eq!(mode_components(ProjectionVerificationMode::IndexesOnly), (false, false, true));
-        assert_eq!(mode_components(ProjectionVerificationMode::Full), (true, true, true));
+        assert_eq!(
+            mode_components(ProjectionVerificationMode::MetadataOnly),
+            (true, false, false)
+        );
+        assert_eq!(
+            mode_components(ProjectionVerificationMode::HashesOnly),
+            (false, true, false)
+        );
+        assert_eq!(
+            mode_components(ProjectionVerificationMode::IndexesOnly),
+            (false, false, true)
+        );
+        assert_eq!(
+            mode_components(ProjectionVerificationMode::Full),
+            (true, true, true)
+        );
     }
 }

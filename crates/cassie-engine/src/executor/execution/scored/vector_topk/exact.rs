@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use cassie_executor::retrieval::vector_page_rows::{direct_page_rows, exact_page_rows};
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_executor::retrieval::vector_page_rows::{direct_page_rows, exact_page_rows};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
@@ -10,8 +10,7 @@ use crate::runtime::{QueryExecutionControls, QueryScoringTestBoundary};
 use crate::sql::ast::Expr;
 use crate::types::Value;
 
-use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
+use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::{
     adaptive_candidate_decision, record_adaptive_candidate_decision, vector_from_json,
     VectorDistanceTopKSpec,

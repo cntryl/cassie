@@ -1,7 +1,6 @@
 //! Discover staged composite probes without allocating their predicate values.
 
 use super::{eligible_composite_index, DmlRowRequest, Expr};
-use cassie_mutations::write::equality::equality_parts;
 use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};
@@ -9,6 +8,7 @@ use crate::runtime::{accounted::AccountedVec, QueryExecutionControls, QueryMemor
 use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::{row_identity::is_row_identity_column, DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_mutations::write::equality::equality_parts;
 
 pub(super) struct Prefix<'a> {
     pub(super) index: IndexMeta,

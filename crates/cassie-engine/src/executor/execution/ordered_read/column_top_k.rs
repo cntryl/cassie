@@ -1,6 +1,6 @@
-use cassie_executor::scan::order::carrier_order_is_value_order;
 use crate::app::{CassieError, SessionRowCursor};
 use crate::runtime::accounted::AccountedVec;
+use cassie_executor::scan::order::carrier_order_is_value_order;
 
 use super::{
     accounted_ordered_projection, batch, check_timeout, compare_ordered_column_candidates,

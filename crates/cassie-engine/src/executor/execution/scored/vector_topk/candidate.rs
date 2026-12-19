@@ -42,10 +42,7 @@ impl AccountedVectorTopK {
             .peek()
             .is_some_and(|worst| candidate.is_better_than(worst))
         {
-            let previous_bytes = self
-                .top
-                .peek()
-                .map_or(0, candidate_retained_bytes);
+            let previous_bytes = self.top.peek().map_or(0, candidate_retained_bytes);
             let next_bytes = candidate_retained_bytes(&candidate);
             if next_bytes > previous_bytes {
                 self.memory.try_grow(next_bytes - previous_bytes)?;

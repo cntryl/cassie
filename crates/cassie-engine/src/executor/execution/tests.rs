@@ -29,7 +29,7 @@ fn should_route_scalar_physical_read_paths_directly_to_scalar_index_executor() {
          WHERE status = 'approved' AND score >= 10 \
          ORDER BY status DESC, score ASC LIMIT 50",
     );
-    let physical = crate::planner::physical::build_with_indexes(
+    let physical = cassie_planner::physical::build_with_indexes(
         logical,
         &[scalar_index(
             "bench_documents",
@@ -40,7 +40,7 @@ fn should_route_scalar_physical_read_paths_directly_to_scalar_index_executor() {
     );
     assert_eq!(
         physical.read.access_path,
-        crate::planner::physical::ReadAccessPath::RangeScan
+        cassie_planner::physical::ReadAccessPath::RangeScan
     );
 
     // Act
@@ -281,7 +281,7 @@ fn should_report_execution_breakdown_for_projected_filtered_read() {
         .expect("put document");
 
     let logical = plan_for_sql("SELECT id, title FROM breakdown_documents WHERE title = 'alpha'");
-    let physical = crate::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build(logical);
 
     // Act
     let output =
@@ -336,7 +336,7 @@ fn should_report_execution_breakdown_for_point_lookup_read() {
         .expect("put document");
 
     let logical = plan_for_sql("SELECT id, title FROM point_lookup_documents WHERE id = 'doc-1'");
-    let physical = crate::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build(logical);
 
     // Act
     let output =

@@ -80,7 +80,8 @@ fn probe(layer: Layer) -> Evidence {
     // An empty statistics map reproduces the prior lexical/cardinality choice.
     let legacy_logical = optimizer::optimize(fresh.logical.clone());
     let legacy_order = cassie_planner::optimizer::join_order(&legacy_logical.source);
-    let mut legacy = physical::build(legacy_logical);
+    let mut legacy: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build(legacy_logical);
     legacy
         .collection_schema
         .clone_from(&fresh.collection_schema);

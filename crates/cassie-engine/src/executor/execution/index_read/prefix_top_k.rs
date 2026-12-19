@@ -11,10 +11,10 @@ use crate::executor::execution::projected_read::{
 };
 use crate::executor::retained_memory::add;
 use crate::executor::{scan, sort, QueryError};
-use crate::planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use cassie_planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
 
 pub(super) fn try_execute(
     finalization: ProjectedReadFinalization<'_>,

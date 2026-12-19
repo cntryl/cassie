@@ -49,7 +49,7 @@ fn legacy_plan(
         }
     }
     assert_eq!(removed, 1, "fixture reproduces the pre-marker compiled AST");
-    Arc::new(crate::planner::physical::build(logical))
+    Arc::<crate::planner::physical::PhysicalPlan>::new(cassie_planner::physical::build(logical))
 }
 fn probe(layer: Layer) -> Evidence {
     let path = std::env::temp_dir().join(format!("cassie-semantic-cache-{}", uuid::Uuid::new_v4()));

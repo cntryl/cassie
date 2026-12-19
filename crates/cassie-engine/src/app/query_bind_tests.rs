@@ -66,7 +66,9 @@ fn probe(persisted: bool) -> Evidence {
             *expr = without_integer_signature(expr);
         }
     }
-    let legacy = Arc::new(crate::planner::physical::build(logical));
+    let legacy = Arc::<crate::planner::physical::PhysicalPlan>::new(
+        cassie_planner::physical::build(logical),
+    );
     let legacy_rows = cassie
         .execute_physical_statement(&session, &legacy, Vec::new(), &controls)
         .expect("old int8 behavior")

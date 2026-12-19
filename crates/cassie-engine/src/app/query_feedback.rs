@@ -95,15 +95,15 @@ impl Cassie {
 
         for (operator, family) in [
             (
-                crate::planner::physical::Operator::VectorSearch,
+                cassie_planner::physical::Operator::VectorSearch,
                 "vector_search",
             ),
             (
-                crate::planner::physical::Operator::FullTextSearch,
+                cassie_planner::physical::Operator::FullTextSearch,
                 "fulltext_search",
             ),
-            (crate::planner::physical::Operator::Join, "join"),
-            (crate::planner::physical::Operator::Aggregate, "aggregate"),
+            (cassie_planner::physical::Operator::Join, "join"),
+            (cassie_planner::physical::Operator::Aggregate, "aggregate"),
         ] {
             if physical.operators.contains(&operator) {
                 keys.push(crate::runtime::normalized_feedback_key(
@@ -179,7 +179,7 @@ impl Cassie {
         search_path: Vec<String>,
         collection: &str,
         logical: &crate::planner::logical::LogicalPlan,
-        candidate: &crate::planner::physical::ReadOperatorCandidate,
+        candidate: &cassie_planner::physical::ReadOperatorCandidate,
     ) -> (RuntimeFeedbackKey, crate::runtime::OperatorFeedbackEstimate) {
         let key = crate::runtime::normalized_feedback_key(
             database.map(str::to_string),
@@ -205,10 +205,10 @@ impl Cassie {
         search_path: &[String],
         collection: &str,
         logical: &crate::planner::logical::LogicalPlan,
-        selection: &crate::planner::physical::ReadOperatorSelection,
+        selection: &cassie_planner::physical::ReadOperatorSelection,
     ) -> (
         Option<String>,
-        crate::planner::physical::OperatorFeedbackPlanDiagnostics,
+        cassie_planner::physical::OperatorFeedbackPlanDiagnostics,
     ) {
         let Some(base_candidate) = selection
             .candidates
@@ -218,7 +218,7 @@ impl Cassie {
         else {
             return (
                 selection.base_selected_index.clone(),
-                crate::planner::physical::OperatorFeedbackPlanDiagnostics::default(),
+                cassie_planner::physical::OperatorFeedbackPlanDiagnostics::default(),
             );
         };
 
@@ -257,7 +257,7 @@ impl Cassie {
         }
 
         let diagnostics = if chosen_estimate.state == "used" {
-            crate::planner::physical::OperatorFeedbackPlanDiagnostics {
+            cassie_planner::physical::OperatorFeedbackPlanDiagnostics {
                 state: "used".to_string(),
                 reason: chosen_estimate.reason.to_string(),
                 base_candidate: base_candidate.label.clone(),
@@ -270,7 +270,7 @@ impl Cassie {
                 outlier_samples: chosen_estimate.outlier_samples,
             }
         } else {
-            crate::planner::physical::OperatorFeedbackPlanDiagnostics {
+            cassie_planner::physical::OperatorFeedbackPlanDiagnostics {
                 state: "ignored".to_string(),
                 reason: base_estimate.reason.to_string(),
                 base_candidate: base_candidate.label.clone(),
@@ -358,7 +358,7 @@ impl Cassie {
             bound.indexes.push(index);
         }
         let not_null_fields = self.catalog.not_null_fields(&optimized.collection);
-        let selection = crate::planner::physical::read_operator_selection(
+        let selection = cassie_planner::physical::read_operator_selection(
             &optimized,
             bound.indexes.as_slice(),
             &not_null_fields,
@@ -372,23 +372,29 @@ impl Cassie {
             &selection,
         );
         let limits = self.runtime.limits();
+        let adaptive_limits = cassie_planner::physical::AdaptiveExecutionLimits {
+            enabled: limits.adaptive_execution_enabled,
+            min_cost_savings_bps: limits.adaptive_min_cost_savings_bps,
+            min_confidence_bps: limits.adaptive_min_confidence_bps,
+        };
         let (selected_index, adaptive_plan) =
-            crate::planner::physical::select_adaptive_read_operator(
+            cassie_planner::physical::select_adaptive_read_operator(
                 &selection,
                 operator_selected_index,
                 &operator_feedback,
-                &limits,
+                adaptive_limits,
             );
 
-        let mut physical = crate::planner::physical::build_with_selection(
-            optimized,
-            bound.indexes.as_slice(),
-            &not_null_fields,
-            &cardinality_stats,
-            selected_index,
-            operator_feedback,
-            adaptive_plan,
-        );
+        let mut physical: crate::planner::physical::PhysicalPlan =
+            cassie_planner::physical::build_with_selection(
+                optimized,
+                bound.indexes.as_slice(),
+                &not_null_fields,
+                &cardinality_stats,
+                selected_index,
+                operator_feedback,
+                adaptive_plan,
+            );
         if let Some(index) = ordered_join {
             apply_ordered_join(&mut physical, index);
         }
@@ -425,7 +431,7 @@ impl Cassie {
             crate::planner::constant_sources::inline(&mut logical_plan, &controls)?;
         let logical =
             crate::planner::optimizer::optimize_with_stats(logical_plan, &cardinality_stats);
-        let selection = crate::planner::physical::read_operator_selection(
+        let selection = cassie_planner::physical::read_operator_selection(
             &logical,
             bound.indexes.as_slice(),
             &self.catalog.not_null_fields(&logical.collection),
@@ -489,16 +495,16 @@ fn apply_ordered_join(physical: &mut crate::planner::physical::PhysicalPlan, ind
     physical.join.sort_required = false;
     physical.join.fallback_reason = None;
     physical.join.vectorized.candidate = false;
-    physical.read.access_path = crate::planner::physical::ReadAccessPath::OrderedBoundedScan;
-    physical.read.early_stop = crate::planner::physical::EarlyStopMode::JoinedLimit;
+    physical.read.access_path = cassie_planner::physical::ReadAccessPath::OrderedBoundedScan;
+    physical.read.early_stop = cassie_planner::physical::EarlyStopMode::JoinedLimit;
     physical.read.fallback_reason = None;
     physical.read.access_path_reason = "ordered-source-unique-probes".into();
     physical.read.selected_index = Some(index);
     physical.read.covered_index = true;
-    physical.top_k.mode = crate::planner::physical::TopKMode::Storage;
+    physical.top_k.mode = cassie_planner::physical::TopKMode::Storage;
     physical
         .operators
-        .retain(|op| !matches!(op, crate::planner::physical::Operator::Sort));
+        .retain(|op| !matches!(op, cassie_planner::physical::Operator::Sort));
 }
 
 #[cfg(test)]

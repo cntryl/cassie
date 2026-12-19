@@ -172,9 +172,10 @@ pub(super) fn prune_feedback_by_age(
 #[cfg(test)]
 mod tests {
     use crate::planner::logical::LogicalPlan;
-    use crate::planner::physical::{Operator, PhysicalPlan};
+    use crate::planner::physical::PhysicalPlan;
     use crate::runtime::RuntimeState;
     use crate::sql::ast::QuerySource;
+    use cassie_planner::physical::Operator;
     use cassie_runtime::cache::{ExecutionMode, ParameterShape, PlanCacheKey};
     use std::sync::Arc;
 
@@ -182,22 +183,22 @@ mod tests {
         PhysicalPlan {
             collection: "bench_documents".to_string(),
             operators: vec![Operator::Scan, Operator::Filter, Operator::Project],
-            estimates: crate::planner::physical::PlanEstimates::default(),
-            operator_feedback: crate::planner::physical::OperatorFeedbackPlanDiagnostics::default(),
-            adaptive_plan: crate::planner::physical::AdaptivePlanDiagnostics::default(),
-            read: crate::planner::physical::PhysicalReadPlan {
-                access_path: crate::planner::physical::ReadAccessPath::CollectionScan,
+            estimates: cassie_planner::physical::PlanEstimates::default(),
+            operator_feedback: cassie_planner::physical::OperatorFeedbackPlanDiagnostics::default(),
+            adaptive_plan: cassie_planner::physical::AdaptivePlanDiagnostics::default(),
+            read: cassie_planner::physical::PhysicalReadPlan {
+                access_path: cassie_planner::physical::ReadAccessPath::CollectionScan,
                 access_path_reason: "sample-plan".to_string(),
-                ..crate::planner::physical::PhysicalReadPlan::default()
+                ..cassie_planner::physical::PhysicalReadPlan::default()
             },
-            top_k: crate::planner::physical::PhysicalTopKPlan::default(),
-            join: crate::planner::physical::PhysicalJoinPlan::default(),
-            aggregate: crate::planner::physical::PhysicalAggregatePlan::default(),
-            projection: crate::planner::physical::PhysicalProjectionPlan {
-                shape: crate::planner::physical::ProjectionShape::Collection,
+            top_k: cassie_planner::physical::PhysicalTopKPlan::default(),
+            join: cassie_planner::physical::PhysicalJoinPlan::default(),
+            aggregate: cassie_planner::physical::PhysicalAggregatePlan::default(),
+            projection: cassie_planner::physical::PhysicalProjectionPlan {
+                shape: cassie_planner::physical::ProjectionShape::Collection,
             },
-            output_memo: crate::planner::physical::PlanOutputMemo::default(),
-            wire_output_memo: crate::planner::physical::PlanOutputMemo::default(),
+            output_memo: cassie_planner::physical::PlanOutputMemo::default(),
+            wire_output_memo: cassie_planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical: LogicalPlan {
                 command: None,

@@ -8,13 +8,13 @@
 //! otherwise break it.
 
 use super::{Cassie, CassieSession};
-use cassie_ddl::lifecycle::enum_descriptor_reference::mentions_enum;
 use crate::app::CassieError;
 use crate::catalog::enum_types::EnumDependent;
 use crate::catalog::{EnumTypeMeta, ViewMeta};
 use cassie_ddl::enum_view_text::{
     followed_by_cast_to, quote_identifier, quote_literal, replace_ranges, tokens, Token, TokenKind,
 };
+use cassie_ddl::lifecycle::enum_descriptor_reference::mentions_enum;
 
 /// A label no enum has, substituted for a literal to learn whether the binder
 /// reads that literal as input of the enum.

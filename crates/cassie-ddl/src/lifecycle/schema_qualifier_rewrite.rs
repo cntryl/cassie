@@ -89,14 +89,7 @@ pub fn rewrite_schema_qualifiers(
                 }
             });
             if !matches
-                || !qualifies_object(
-                    raw,
-                    &tokens,
-                    &chain.parts,
-                    schema_part,
-                    relations,
-                    &folded,
-                )
+                || !qualifies_object(raw, &tokens, &chain.parts, schema_part, relations, &folded)
             {
                 continue;
             }

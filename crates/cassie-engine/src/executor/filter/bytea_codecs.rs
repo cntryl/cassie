@@ -6,9 +6,9 @@ use cassie_expressions::eval::bytea_codec::{self, CodecError};
 /// Maps a codec failure to the engine diagnostic it has always produced.
 fn into_query(error: CodecError<QueryError>) -> QueryError {
     match error {
-        CodecError::Invalid(message) => QueryError::Cassie(
-            crate::app::CassieError::InvalidParameterValue(message),
-        ),
+        CodecError::Invalid(message) => {
+            QueryError::Cassie(crate::app::CassieError::InvalidParameterValue(message))
+        }
         CodecError::Bytea(error) => QueryError::Cassie(error.into()),
         CodecError::Check(error) => error,
     }

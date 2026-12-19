@@ -109,7 +109,7 @@ fn run_query(
     let parsed = crate::sql::parse_statement(sql).expect("parse");
     let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind");
     let logical = crate::planner::logical::plan(&bound).expect("plan");
-    let plan = Arc::new(crate::planner::physical::build(logical));
+    let plan = Arc::new(cassie_planner::physical::build(logical));
     FAILURES.with_borrow_mut(|failures| failures.extend(script));
     let result =
         crate::executor::run_with_session_controls(cassie, Some(session), &plan, vec![], controls);

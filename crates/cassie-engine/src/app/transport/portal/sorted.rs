@@ -14,12 +14,13 @@ use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::projected_scan_stream_with_traversal;
 use crate::executor::sort::tie;
-use crate::planner::physical::{Operator, PhysicalPlan, ReadAccessPath};
+use crate::planner::physical::PhysicalPlan;
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{
     Expr, NullsOrder, OrderExpr, QuerySource, SelectItem, SortDirection, TransactionIsolation,
 };
 use crate::types::{DataType, Value};
+use cassie_planner::physical::{Operator, ReadAccessPath};
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::RowTraversal;

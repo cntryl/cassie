@@ -15,14 +15,14 @@ use super::type_command::{
 use super::type_publish::{publish_change, Altered};
 use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::composite_alter::TypeAlterError;
-use cassie_catalog::object_identity::quote_identifier;
-use cassie_ddl::lifecycle::composite_field_rename::rename_field_selections;
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, local_name,
     CompositeTypeMeta, ViewMeta, DEFAULT_SCHEMA,
 };
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{DomainAlteration, TypeAlteration};
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_ddl::lifecycle::composite_field_rename::rename_field_selections;
 use cassie_runtime::QueryResult;
 
 /// The session context a type name resolves in.
@@ -207,13 +207,8 @@ fn renamed_attribute_views(
     for mut view in dependents {
         let view_name = local_name(&view.name);
         let qualifiers = plain_qualifiers(cassie, &view);
-        let renamed = rename_field_selections(
-            &view.query,
-            from,
-            to,
-            &qualifiers,
-            &quote_identifier,
-        );
+        let renamed =
+            rename_field_selections(&view.query, from, to, &qualifiers, &quote_identifier);
         let Some(query) = renamed.query.filter(|_| !renamed.ambiguous) else {
             return Err(diagnostic(
                 "0A000",

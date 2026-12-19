@@ -16,12 +16,12 @@ use super::{
     CollectionSchema, Expr, QueryError, QueryExecutionControls, Value,
 };
 use crate::app::{StagedWriteSnapshot, TransactionRowChange};
-use cassie_mutations::write::equality::{collect_conjuncts, column_equality};
 use crate::catalog::{collections::CollectionStorageMode, IndexMeta};
 use crate::runtime::accounted::{json, AccountedVec};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
+use cassie_mutations::write::equality::{collect_conjuncts, column_equality};
 
 #[path = "dml_keyed_rows/staged_prefix.rs"]
 mod staged_prefix;

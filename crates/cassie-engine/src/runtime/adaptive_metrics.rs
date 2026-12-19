@@ -37,7 +37,7 @@ impl RuntimeState {
     /// Panics if an internal invariant required by this operation is violated.
     pub fn record_adaptive_plan_decision(
         &self,
-        diagnostics: &crate::planner::physical::AdaptivePlanDiagnostics,
+        diagnostics: &cassie_planner::physical::AdaptivePlanDiagnostics,
     ) {
         if diagnostics.decision_point.is_empty() || diagnostics.decision_point == "none" {
             return;

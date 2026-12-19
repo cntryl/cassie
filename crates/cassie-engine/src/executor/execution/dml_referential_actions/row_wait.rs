@@ -45,7 +45,9 @@ impl Probe {
     fn child_action(&self, constraint: &FieldConstraint) -> Option<Action> {
         let foreign_action = match self.action {
             Action::Delete => ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()),
-            Action::Update(_) => ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
+            Action::Update(_) => {
+                ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref())
+            }
         };
         match (&self.action, foreign_action) {
             (Action::Delete, ForeignKeyAction::Cascade) => Some(Action::Delete),

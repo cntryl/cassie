@@ -803,7 +803,7 @@ fn phase03_diagnostics(
         || physical
             .operators
             .iter()
-            .any(|operator| matches!(operator, crate::planner::physical::Operator::VectorSearch));
+            .any(|operator| matches!(operator, cassie_planner::physical::Operator::VectorSearch));
     let analytical_projection = cassie
         .catalog
         .with_analytical_projection_name(&physical.collection, |name| {
@@ -868,15 +868,15 @@ impl MixedExecutionInputs {
             operators: MixedOperatorUse {
                 fulltext: DiagnosticFlag::from_bool(has_operator(
                     physical,
-                    &crate::planner::physical::Operator::FullTextSearch,
+                    &cassie_planner::physical::Operator::FullTextSearch,
                 )),
                 vector: DiagnosticFlag::from_bool(has_operator(
                     physical,
-                    &crate::planner::physical::Operator::VectorSearch,
+                    &cassie_planner::physical::Operator::VectorSearch,
                 )),
                 aggregate: DiagnosticFlag::from_bool(has_operator(
                     physical,
-                    &crate::planner::physical::Operator::Aggregate,
+                    &cassie_planner::physical::Operator::Aggregate,
                 )),
             },
             clauses: MixedClauseUse {
@@ -898,7 +898,7 @@ impl MixedExecutionInputs {
 
 fn has_operator(
     physical: &crate::planner::physical::PhysicalPlan,
-    target: &crate::planner::physical::Operator,
+    target: &cassie_planner::physical::Operator,
 ) -> bool {
     physical.operators.contains(target)
 }

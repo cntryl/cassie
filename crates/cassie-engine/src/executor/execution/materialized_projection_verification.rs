@@ -145,8 +145,10 @@ fn resolve_verification_target(
             })
             .collect::<Vec<_>>()
     });
-    let facts = projection.as_ref().zip(versions.as_ref()).map(|(projection, versions)| {
-        ProjectionFacts {
+    let facts = projection
+        .as_ref()
+        .zip(versions.as_ref())
+        .map(|(projection, versions)| ProjectionFacts {
             collection: &projection.collection,
             active_version: projection.active_version.as_deref(),
             versions,
@@ -154,8 +156,7 @@ fn resolve_verification_target(
                 .materialized
                 .as_ref()
                 .map(|materialized| materialized.output_collection.as_str()),
-        }
-    });
+        });
     resolve_verification_target_facts(
         &statement.name,
         statement.version_id.as_deref(),

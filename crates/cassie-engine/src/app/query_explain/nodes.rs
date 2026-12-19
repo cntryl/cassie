@@ -214,7 +214,7 @@ fn top_k_node(
         status: allocation.text(
             if matches!(
                 physical.top_k.mode,
-                crate::planner::physical::TopKMode::Storage
+                cassie_planner::physical::TopKMode::Storage
             ) {
                 "optimized"
             } else {

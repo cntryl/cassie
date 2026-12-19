@@ -183,8 +183,7 @@ pub fn encode<E>(
     if !format.eq_ignore_ascii_case("base64") {
         return Err(encoding_error(format));
     }
-    let mut output =
-        String::with_capacity(base64_capacity(bytes.len()).unwrap_or_default());
+    let mut output = String::with_capacity(base64_capacity(bytes.len()).unwrap_or_default());
     let mut line = 0;
     for chunk in bytes.chunks(3) {
         check().map_err(CodecError::Check)?;

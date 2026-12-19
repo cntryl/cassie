@@ -705,7 +705,7 @@ fn should_reuse_supplied_statement_controls_in_direct_executor_reads() {
         crate::sql::parser::parse_statement("SELECT n FROM direct_view_rows").expect("parse");
     let bound = crate::sql::binder::bind(parsed, &cassie.catalog).expect("bind");
     let logical = crate::planner::logical::plan(&bound).expect("logical");
-    let physical = Arc::new(crate::planner::physical::build(logical));
+    let physical = Arc::new(cassie_planner::physical::build(logical));
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
     let owner = reader
         .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
@@ -738,7 +738,7 @@ fn direct_plan(cassie: &Cassie, sql: &str) -> Arc<crate::planner::physical::Phys
     let parsed = crate::sql::parser::parse_statement(sql).expect("parse direct query");
     let bound = crate::sql::binder::bind(parsed, &cassie.catalog).expect("bind direct query");
     let logical = crate::planner::logical::plan(&bound).expect("plan direct query");
-    Arc::new(crate::planner::physical::build(logical))
+    Arc::new(cassie_planner::physical::build(logical))
 }
 
 #[test]

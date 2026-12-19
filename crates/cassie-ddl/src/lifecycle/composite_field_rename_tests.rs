@@ -4,7 +4,10 @@ use super::{rename_field_selections, FieldRename};
 
 /// Quotes only names that are not lower-case identifiers, for the tests.
 fn quote(name: &str) -> String {
-    if name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_') {
+    if name
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+    {
         name.to_owned()
     } else {
         format!("\"{}\"", name.replace('"', "\"\""))

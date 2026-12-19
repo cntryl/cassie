@@ -515,12 +515,13 @@ fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalo
     let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     physical
         .read
@@ -540,12 +541,13 @@ fn selected_scalar_index_for_plan(
     }
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     indexes.iter().find(|index| index.name == selected).cloned()
 }

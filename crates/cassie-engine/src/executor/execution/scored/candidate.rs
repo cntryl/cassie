@@ -61,9 +61,7 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{
-        scored_candidates_to_rows, BinaryHeap, QueryExecutionControls, RankedCandidate,
-    };
+    use super::{scored_candidates_to_rows, BinaryHeap, QueryExecutionControls, RankedCandidate};
 
     #[test]
     fn should_reject_scored_rows_before_output_construction_given_a_late_stage_budget() {

@@ -6,8 +6,8 @@
 //! a subquery that uses one keeps every clause.
 
 use super::{Expr, LogicalPlan, SelectItem};
-use cassie_executor::join::semi::{ExistsTargetFacts, LimitShape};
 use crate::sql::ast::{OrderExpr, SelectStatement};
+use cassie_executor::join::semi::{ExistsTargetFacts, LimitShape};
 
 /// The clauses that decide whether an `EXISTS` subquery's target is relevant.
 pub(super) struct ExistsClauses<'a> {

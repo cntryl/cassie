@@ -3,12 +3,12 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use cassie_executor::scan::char_array_width::character_array_width;
 use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
+use cassie_executor::scan::char_array_width::character_array_width;
 
 fn plan(text: &str, width: u32) -> Result<crate::types::char_text::CharacterPlan, CassieError> {
     crate::types::char_text::conversion_plan(text, Some(width), true, false)

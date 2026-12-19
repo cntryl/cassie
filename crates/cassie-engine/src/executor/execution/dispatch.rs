@@ -249,7 +249,7 @@ fn execute_plan_with_physical(
                     .map_err(QueryError::from)?;
             let indexes = env.cassie.catalog.list_query_indexes(&resolved.collection);
             let not_null = env.cassie.catalog.not_null_fields(&resolved.collection);
-            resolved_physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
+            resolved_physical = cassie_planner::physical::build_with_indexes_and_not_null_fields(
                 resolved,
                 &indexes,
                 &not_null,
@@ -395,10 +395,10 @@ pub(super) fn preferred_access_path_route(
     let physical = physical?;
     physical.read.selected_index.as_ref()?;
     match physical.read.access_path {
-        crate::planner::physical::ReadAccessPath::IndexSeek
-        | crate::planner::physical::ReadAccessPath::PrefixScan
-        | crate::planner::physical::ReadAccessPath::RangeScan
-        | crate::planner::physical::ReadAccessPath::OrderedBoundedScan => {
+        cassie_planner::physical::ReadAccessPath::IndexSeek
+        | cassie_planner::physical::ReadAccessPath::PrefixScan
+        | cassie_planner::physical::ReadAccessPath::RangeScan
+        | cassie_planner::physical::ReadAccessPath::OrderedBoundedScan => {
             Some(AccessPathRoute::ScalarIndex)
         }
         _ => None,

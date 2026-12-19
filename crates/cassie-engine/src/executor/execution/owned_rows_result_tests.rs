@@ -19,7 +19,7 @@ fn plan(cassie: &Cassie, suffix: &str) -> PhysicalPlan {
     ))
     .expect("SQL");
     let logical = build_logical_plan_in_session(cassie, None, &statement).expect("logical");
-    crate::planner::physical::build(logical)
+    cassie_planner::physical::build(logical)
 }
 fn physical_rows(
     cassie: &Cassie,
@@ -177,7 +177,7 @@ fn should_keep_distinct_selected_output_owned_with_leave_empty_or_set_outputs_le
     ] {
         let statement = crate::sql::parse_statement(sql).expect("SQL");
         let logical = build_logical_plan_in_session(&cassie, None, &statement).expect("logical");
-        let plan = crate::planner::physical::build(logical);
+        let plan = cassie_planner::physical::build(logical);
         // Act
         let rows = physical_rows(&cassie, &plan, &controls).expect("rows");
         // Assert

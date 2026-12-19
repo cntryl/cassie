@@ -30,37 +30,37 @@ pub fn hash_metadata_matches(
     expected: &ExpectedHashMetadata<'_>,
     compatibility_status: &mut String,
 ) -> bool {
-    field_matches(manifest, "algorithm", expected.algorithm, compatibility_status)
-        && field_matches(
-            manifest,
-            "digest_length",
-            &expected.digest_length.to_string(),
-            compatibility_status,
-        )
-        && field_matches(
-            manifest,
-            "canonical_encoder_version",
-            &expected.canonical_encoder_version.to_string(),
-            compatibility_status,
-        )
-        && field_matches(
-            manifest,
-            "row_hash_version",
-            &expected.row_hash_version.to_string(),
-            compatibility_status,
-        )
-        && field_matches(
-            manifest,
-            "range_hash_version",
-            &expected.range_hash_version.to_string(),
-            compatibility_status,
-        )
-        && field_matches(
-            manifest,
-            "root_hash_version",
-            &expected.root_hash_version.to_string(),
-            compatibility_status,
-        )
+    field_matches(
+        manifest,
+        "algorithm",
+        expected.algorithm,
+        compatibility_status,
+    ) && field_matches(
+        manifest,
+        "digest_length",
+        &expected.digest_length.to_string(),
+        compatibility_status,
+    ) && field_matches(
+        manifest,
+        "canonical_encoder_version",
+        &expected.canonical_encoder_version.to_string(),
+        compatibility_status,
+    ) && field_matches(
+        manifest,
+        "row_hash_version",
+        &expected.row_hash_version.to_string(),
+        compatibility_status,
+    ) && field_matches(
+        manifest,
+        "range_hash_version",
+        &expected.range_hash_version.to_string(),
+        compatibility_status,
+    ) && field_matches(
+        manifest,
+        "root_hash_version",
+        &expected.root_hash_version.to_string(),
+        compatibility_status,
+    )
 }
 
 fn field_matches(

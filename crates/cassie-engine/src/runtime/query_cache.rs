@@ -346,7 +346,7 @@ mod tests {
     }
 
     fn physical_plan() -> PhysicalPlan {
-        crate::planner::physical::build(LogicalPlan {
+        cassie_planner::physical::build(LogicalPlan {
             command: None,
             source: QuerySource::SingleRow,
             collection: String::new(),

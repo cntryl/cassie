@@ -6,8 +6,8 @@
 //! returns an underfilled result: it degrades to the exact subset, or to the full exact scan with
 //! a labelled reason. Selection rules live in `docs/vector-filtered-search-contract.md`.
 
-use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 
 use std::collections::BinaryHeap;
 use std::time::Instant;
@@ -20,8 +20,7 @@ use super::super::vector_filtered::{
     eligible_subset, select_strategy, usable_ann_index, AnnQueryShape, EligibleSubset,
     FilteredSelection,
 };
-use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
+use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::source_generation_matches;
 use super::exact::validate_exact_vector;
 use super::{

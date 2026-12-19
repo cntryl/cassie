@@ -11,9 +11,9 @@ use super::{
     Value,
 };
 use crate::executor::batch::OperatorMemory;
-use cassie_mutations::write::returning_types::returning_data_types;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_mutations::write::returning_types::returning_data_types;
 use cassie_runtime::QueryResult;
 
 pub(super) struct ProjectionSchema {

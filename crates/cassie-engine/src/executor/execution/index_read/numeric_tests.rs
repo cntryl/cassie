@@ -52,7 +52,7 @@ fn should_decline_integer_index_for_manually_wrapped_float_comparison() {
         op: BinaryOp::Eq,
         right: Box::new(generated_float(Expr::IntegerLiteral(9_007_199_254_740_993))),
     });
-    let physical = crate::planner::physical::build_with_indexes(
+    let physical = cassie_planner::physical::build_with_indexes(
         logical.clone(),
         &[index],
         &HashMap::<String, crate::catalog::CollectionCardinalityStats>::new(),

@@ -1,14 +1,13 @@
 //! `to_number(text, text)`: reads a number through a numeric template.
-use super::QueryError;
-use crate::types::extended::numeric::Numeric;
-use crate::types::extended::TypeInputError;
+use cassie_core::types::extended::numeric::Numeric;
+use cassie_core::types::extended::TypeInputError;
 
-fn invalid(message: String) -> QueryError {
-    super::temporal::type_error(TypeInputError::new("22P02", message))
+fn invalid(message: String) -> TypeInputError {
+    TypeInputError::new("22P02", message)
 }
 
 /// Roman numerals (`RN`) up to 3999.
-fn roman(input: &str) -> Result<i64, QueryError> {
+fn roman(input: &str) -> Result<i64, TypeInputError> {
     let text = input.trim().to_ascii_uppercase();
     let value = |c: char| match c {
         'I' => Some(1),
@@ -43,7 +42,12 @@ fn roman(input: &str) -> Result<i64, QueryError> {
 /// `to_number`: digits, one decimal point (`.`/`D` in the template) and a
 /// sign (`-`, or `(...)` with `PR`) are read; grouping and fill characters
 /// are skipped.
-pub(super) fn to_number(input: &str, template: &str) -> Result<Numeric, QueryError> {
+/// Reads `input` through the `to_number` template.
+///
+/// # Errors
+///
+/// Returns SQLSTATE 22P02 when the input does not match the template.
+pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError> {
     let upper = template.to_ascii_uppercase();
     if upper.contains("RN") {
         return roman(input).map(Numeric::from_i64);

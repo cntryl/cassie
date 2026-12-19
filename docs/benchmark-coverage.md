@@ -11,7 +11,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | Order | Crate | Review state |
 | --- | --- | --- |
 | 1 | cassie-core | Reviewed, accepted for the next crate |
-| 2 | cassie-runtime | In progress |
+| 2 | cassie-runtime | Measured and awaiting review |
 | 3–5 | cassie-sql, cassie-vector, cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
@@ -217,9 +217,10 @@ checkpoint implementation.
 Paths in the first column are under `crates/cassie-runtime/src`.
 Paths in the second column identify the production callers. The expanded
 workloads use the existing runtime Tier 1 and Tier 2 targets. Result construction
-and JSON batches vary 8, 128 and 1,024 inputs. The cases and their independent checks ran under the default profile on
-both comparison trees. Benchmark totals and outcomes are in the runtime
-measurement record.
+and JSON batches vary 8, 128 and 1,024 inputs. The cases and their independent
+checks ran under the default profile on both comparison trees. The
+[runtime measurement record](evidence/runtime-2026-12-19/README.md) gives
+the benchmark counts, full paired outcomes and final optimization decision.
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -227,7 +228,8 @@ measurement record.
 | Value rendering bounds, `result/rendering` | `result::try_push_values`, server result framing | `runtime_native_{numeric,timestamp,real}_bound` | `runtime_{typed_numeric,typed_temporal,complex_result,typed_denied}` | Typed projection | Narrow and wide plain, native numeric, temporal and binary metadata. Expected text including timezone and failure before allocation | Measured | Formatting kernels under `TypedValue` belong to core. Runtime owns bounds and publication |
 | Result row ownership, cloning, metadata and growth, `result`, `column` | engine/executor/execution/result, app/transport/portal, runtime/execution_result_cache | `runtime_clone_result`, `runtime_column_{text,enum_array}` | `runtime_plain_{mixed,wide}`, `runtime_exposure_{shared,foreign}`, `runtime_{rebuild_result,complex_result}` | Generated LIMIT, retained projection, typed projection | Small and large sets, NULLs, wide rows, exact budgets, same tracker and cross-pool, retained peak and complete release | Measured | Actual portal scheduling and framing live outside runtime |
 | Parameter shape and value fingerprint, `cache/identity` | engine/app/query_cache_keys and plan lookup | `runtime_parameter_shape`, `runtime_hash_*`, `runtime_plan_key_hash` | Existing engine cache owner | — | Primitive values, long text, nested arrays and JSON, stable semantic keys, exact parameter shapes. Engine Tier 2 uses prebuilt keys | Measured | SQL fingerprints, authorization and search path policies belong to the engine |
-| Result residency, recency, eviction, invalidation and pressure, `cache/execution_result` | engine/runtime/execution_result_cache, execution-controls reclaim | `runtime_cache_{hit,miss,recent,oldest}` | `runtime_cache_{lru,reclaim,capacity}`, engine result-hit control | — | Different recency positions, reused payloads, staleness and separate structural ownership. Compare hit/miss counters, result answers, readiness and live charge | Measured | Tier 3 keeps result caching disabled. Concurrent fills own same-key replacement because ordinary hits return before store. Engine plan-cache recency is tracked in #1873 |
+| Result residency, recency, eviction, invalidation and pressure, `cache/execution_result` | engine/runtime/execution_result_cache, execution-controls reclaim | `runtime_cache_{hit,miss,recent,oldest}` | `runtime_cache_{lru,reclaim,capacity}`, engine result-hit control | — | Different recency positions, reused payloads, staleness and separate structural ownership. Compare hit/miss counters, result answers, readiness and live charge | Verified recency optimization | Tier 3 keeps result caching disabled. Concurrent fills own same-key replacement because ordinary hits return before store. Engine plan-cache recency is tracked in #1873 |
+| Deduplicate result backing when reporting cache footprint, `cache/execution_result::retained_bytes` | engine/runtime/snapshot_metrics | — | Ownership oracle in cache cases | — | Shared and separately admitted backing, key memory and directory capacity | Excluded | Only the engine metrics snapshot calls it in production. The cache workloads check its totals outside timed lookup and store |
 | Cancellation, resource and deadline conversion, `controls/execution*`, `request/control_state`, `request/lane_checks` | engine/app/query_lifecycle, executor batch scans and pgwire delegates | `runtime_lane_*`, `runtime_rest_deadline`, `runtime_query_{reserve,refusal}` | `runtime_result_canceled`, `runtime_typed_denied` | Retained projection and typed projection | Ready, canceled, expired query and expired REST controls. Check exact errors and any partial bytes. Core owns timer retirement | Measured | Scheduling and notification latency belong to integration |
 | Statement-local proofs, counters, read binding and phase diagnostics, `statement`, `controls/statement*`, `request/{partial_explain,memory_observation,temporal_slot}` | engine source joins, ordered scans, query lifecycle and EXPLAIN | `runtime_statement_read`, `runtime_storage_counter` | `runtime_{statement_snapshot,explain_denied}`, engine statement pipeline | Checked EXPLAIN evidence | Ordered joins, read snapshots, memory refusal and temporal context. Compare independent counters and exact reporting | Measured | Snapshot creation depends on storage and engine. Timezone logic belongs to core |
 | Worker admission and counters, `engine_support` | engine runtime shared permits and metrics | `runtime_worker_{acquire,denied}`, `runtime_storage_counter` | `runtime_{statement_snapshot,metric_overflow}` | — | Acquire and deny permits at bounded worker occupancy, existing/new labels and saturation. Check exact capacity and release | Measured | Concurrent worker throughput and REST scraping belong to later tiers |
@@ -274,8 +276,8 @@ No query executes in those cases. The existing
 orchestration in its production engine caller.
 
 Jev selected the runtime-only restore for the comparator and direct cache
-state operations alongside the sole existing cache-enabled engine case. The baseline
-survey will rank the measured costs before a new runtime change is selected.
+state operations alongside the sole existing cache-enabled engine case.
+The baseline survey established the targets below before the cache change.
 
 ### Runtime optimization targets
 
@@ -286,12 +288,12 @@ with 1,024 entries. These inputs expose a forward scan in
 `cache/execution_result::touch` before it removes a key and appends that same
 key to the recency queue. A key already at the back needs neither operation.
 
-| Workload | Target against the checkpoint |
-| --- | --- |
-| Recent hit with 128 resident entries | At least 30% lower median latency |
-| Existing engine result-cache hit with 1,024 resident entries | At least 50% lower median latency |
-| Mixed cache lifecycle with 122 repeated hits and 6 older hits | Aim for 10% lower median latency per batch |
-| Oldest hit, miss, capacity and reclaim | Preserve eviction order and tracked ownership. Investigate median or p95 regressions above 5% on a fresh matched path |
+| Workload | Target against the checkpoint | Final result against the original implementation |
+| --- | --- | --- |
+| Recent hit with 128 resident entries | At least 30% lower median latency | 66.61% lower |
+| Existing engine result-cache hit with 1,024 resident entries | At least 50% lower median latency | 94.68% lower |
+| Mixed cache lifecycle with 122 repeated hits and 6 older hits | Aim for 10% lower median latency per batch | 14.85% lower |
+| Oldest hit, miss, capacity and reclaim | Preserve eviction order and tracked ownership. Investigate median or p95 regressions above 5% on a fresh matched path | Eviction and ownership checks passed. Largest slowdown was 1.25% at p95 for reclaim |
 
 Require at least five faster pairs of six and a median improvement above
 both 5% and twice the median absolute deviation for a claimed gain. Keep
@@ -312,5 +314,5 @@ embedded median changes stayed below 1%.
 Restore the original rendering admission. The accepted core implementation
 already admits zero bytes without updating the counters. Preserve one
 interruption check per plain value, a zero-size lease, and refusal before
-allocating native type renderings. Recheck the cache optimization against
-the original runtime with that restoration applied.
+allocating native type renderings. The final six pairs compare the retained
+cache shortcut against the original runtime with that restoration applied.

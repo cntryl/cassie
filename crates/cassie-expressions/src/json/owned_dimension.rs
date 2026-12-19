@@ -1,7 +1,6 @@
 //! Checked recognition of the single explicit dimension supported by owned paths.
-use super::Progress;
-use crate::executor::QueryError;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 struct Cursor<'a, 'b, F> {
     input: &'a str,
@@ -9,21 +8,21 @@ struct Cursor<'a, 'b, F> {
     controls: &'a QueryExecutionControls,
     observe: &'b mut F,
 }
-impl<F: FnMut(Progress)> Cursor<'_, '_, F> {
+impl<F: FnMut()> Cursor<'_, '_, F> {
     fn peek(&self) -> Option<char> {
         self.input[self.position..].chars().next()
     }
-    fn next(&mut self) -> Result<Option<char>, QueryError> {
+    fn next(&mut self) -> Result<Option<char>, CassieError> {
         self.controls.check_interruption()?;
         let value = self.peek();
         if let Some(value) = value {
             self.position += value.len_utf8();
-            (self.observe)(Progress::Dimension);
+            (self.observe)();
             self.controls.check_interruption()?;
         }
         Ok(value)
     }
-    fn whitespace(&mut self, ascii: bool) -> Result<(), QueryError> {
+    fn whitespace(&mut self, ascii: bool) -> Result<(), CassieError> {
         while self.peek().is_some_and(|value| {
             if ascii {
                 value.is_ascii_whitespace()
@@ -35,7 +34,7 @@ impl<F: FnMut(Progress)> Cursor<'_, '_, F> {
         }
         Ok(())
     }
-    fn bound(&mut self, delimiter: char) -> Result<Option<i32>, QueryError> {
+    fn bound(&mut self, delimiter: char) -> Result<Option<i32>, CassieError> {
         self.whitespace(false)?;
         let negative = match self.peek() {
             Some('-') => {
@@ -67,11 +66,19 @@ impl<F: FnMut(Progress)> Cursor<'_, '_, F> {
     }
 }
 
-pub(super) fn body<'a, F: FnMut(Progress)>(
+/// Recognizes an explicit single dimension such as `[1:3]=` at the start of an owned path.
+///
+/// `observe` runs once per consumed character. Returns the element count and the remaining
+/// input when the shape matches; `None` leaves the path for the legacy parser.
+///
+/// # Errors
+///
+/// Returns a cancellation or resource error raised while scanning the dimension.
+pub fn body<'a, F: FnMut()>(
     input: &'a str,
     controls: &'a QueryExecutionControls,
     observe: &mut F,
-) -> Result<Option<(usize, &'a str)>, QueryError> {
+) -> Result<Option<(usize, &'a str)>, CassieError> {
     let mut cursor = Cursor {
         input,
         position: 0,
@@ -90,7 +97,9 @@ pub(super) fn body<'a, F: FnMut(Progress)>(
         return Ok(None);
     };
     let length = i64::from(upper) - i64::from(lower) + 1;
-    if length < 1 || crate::types::array_bounds::check_dimension_bounds(lower, length).is_err() {
+    if length < 1
+        || cassie_core::types::array_bounds::check_dimension_bounds(lower, length).is_err()
+    {
         // PostgreSQL rejects these; the legacy parser reports the exact error.
         return Ok(None);
     }

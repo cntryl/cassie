@@ -1,26 +1,32 @@
 //! Finite TEXT[] traversal shared by JSONB mutation functions.
-use crate::executor::QueryError;
-use crate::types::extended::TypeInputError;
+use cassie_core::types::extended::TypeInputError;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use serde_json::Value;
 
 #[derive(Clone, Copy)]
-pub(super) enum Mode {
+pub enum Mode {
     Set(bool),
     Insert(bool),
     Delete,
 }
 
-pub(super) fn apply(
+/// Applies a `TEXT[]` path mutation to a JSON document.
+///
+/// # Errors
+///
+/// Returns the path, parameter or cancellation error raised while walking the document.
+pub fn apply(
     document: &mut Value,
     path: &[Value],
     replacement: Option<Value>,
     mode: Mode,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(), QueryError> {
+) -> Result<(), CassieError> {
     if !matches!(document, Value::Array(_) | Value::Object(_)) {
-        return Err(CassieError::InvalidParameterValue("cannot set path in scalar".into()).into());
+        return Err(CassieError::InvalidParameterValue(
+            "cannot set path in scalar".into(),
+        ));
     }
     let empty = match document {
         Value::Array(values) => values.is_empty(),
@@ -40,7 +46,7 @@ fn walk(
     mode: Mode,
     level: usize,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(), QueryError> {
+) -> Result<(), CassieError> {
     if let Some(controls) = controls {
         controls.check_interruption()?;
     }
@@ -64,8 +70,7 @@ fn walk(
                         if fields.contains_key(key) {
                             return Err(CassieError::InvalidParameterValue(
                                 "cannot replace existing key".into(),
-                            )
-                            .into());
+                            ));
                         }
                         fields.insert(key.to_owned(), replacement.expect("insert replacement"));
                     }
@@ -128,7 +133,7 @@ fn array_final(values: &mut Vec<Value>, position: i64, replacement: Option<Value
     }
 }
 
-fn array_index(key: &str, level: usize) -> Result<i32, QueryError> {
+fn array_index(key: &str, level: usize) -> Result<i32, CassieError> {
     key.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))
         .parse::<i32>()
         .map_err(|_| {
@@ -139,6 +144,5 @@ fn array_index(key: &str, level: usize) -> Result<i32, QueryError> {
                     level + 1
                 ),
             ))
-            .into()
         })
 }

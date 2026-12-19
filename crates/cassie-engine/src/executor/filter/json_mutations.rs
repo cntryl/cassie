@@ -7,8 +7,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
 
-#[path = "json_mutation_paths.rs"]
-mod paths;
+use cassie_expressions::json::mutation_paths as paths;
 
 pub(super) fn evaluate(
     name: &str,

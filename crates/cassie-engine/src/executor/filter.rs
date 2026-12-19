@@ -987,8 +987,7 @@ fn bool_to_predicate(value: bool) -> PredicateResult {
 #[path = "filter/tests.rs"]
 mod tests;
 
-#[path = "filter/json_equality.rs"]
-mod json_equality;
+pub(crate) use cassie_expressions::json::equality as json_equality;
 
 #[cfg(test)]
 #[path = "filter/null_safe_tests.rs"]

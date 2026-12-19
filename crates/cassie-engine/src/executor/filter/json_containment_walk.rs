@@ -20,8 +20,7 @@ pub(super) fn cancel_after_pair_once(handle: cassie_runtime::controls::QueryCanc
     CANCEL_AFTER_PAIR.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
-#[path = "json_containment_number.rs"]
-mod numbers;
+use cassie_expressions::json::containment_number as numbers;
 #[cfg(test)]
 pub(super) use numbers::{cancel_after_number_compare_once, cancel_after_number_format_once};
 
@@ -135,7 +134,8 @@ impl Work<'_> {
             if kind_text(candidate.get()) == JsonKind::Number
                 && kind_text(required.get()) == JsonKind::Number
             {
-                return numbers::equal(candidate.get(), required.get(), controls);
+                return numbers::equal(candidate.get(), required.get(), controls)
+                    .map_err(QueryError::from);
             }
             return Ok(candidate.get() == required.get());
         }

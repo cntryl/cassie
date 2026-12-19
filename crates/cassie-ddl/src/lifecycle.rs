@@ -2,6 +2,7 @@
 
 pub mod composite_field_rename;
 pub mod enum_descriptor_reference;
+pub mod domain_constraints;
 pub mod enum_labels;
 pub mod field_constraint_set;
 pub mod index_key_order;

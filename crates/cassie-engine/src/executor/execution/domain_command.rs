@@ -12,6 +12,7 @@ use crate::sql::ast::{
 };
 use crate::types::domain::{DOMAIN_VALUE_COLUMN, MAX_DOMAIN_CHECKS};
 use crate::types::{DataType, DomainCheck, DomainDefault};
+use cassie_ddl::lifecycle::domain_constraints;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
@@ -423,10 +424,7 @@ fn reject_row_type_containers(cassie: &Cassie, meta: &DomainTypeMeta) -> Result<
 }
 
 fn missing_constraint(domain: &str, name: &str) -> QueryError {
-    diagnostic(
-        "42704",
-        format!("constraint \"{name}\" of domain \"{domain}\" does not exist"),
-    )
+    QueryError::Cassie(domain_constraints::missing_constraint(domain, name))
 }
 
 /// The result of applying one `ALTER DOMAIN` operation.
@@ -487,18 +485,7 @@ fn validate_constraint(
 }
 
 fn rename_constraint(updated: &mut DomainTypeMeta, from: &str, to: &str) -> Result<(), QueryError> {
-    let local = updated.local_name();
-    if updated.checks.iter().any(|check| check.name == to) {
-        return Err(diagnostic(
-            "42710",
-            format!("constraint \"{to}\" for domain \"{local}\" already exists"),
-        ));
-    }
-    let Some(check) = updated.checks.iter_mut().find(|check| check.name == from) else {
-        return Err(missing_constraint(&local, from));
-    };
-    to.clone_into(&mut check.name);
-    Ok(())
+    domain_constraints::rename_constraint(updated, from, to).map_err(QueryError::Cassie)
 }
 
 fn rename_domain(
@@ -573,7 +560,6 @@ fn apply_alteration(
     database: &str,
     alteration: &DomainAlteration,
 ) -> Result<Altered, QueryError> {
-    let local = meta.local_name();
     let mut updated = meta.clone();
     match alteration {
         DomainAlteration::SetDefault(definition) => {
@@ -594,13 +580,10 @@ fn apply_alteration(
             add_check(cassie, session, &mut updated, check, *not_valid)?;
         }
         DomainAlteration::DropConstraint { name, if_exists } => {
-            let position = updated.checks.iter().position(|check| check.name == *name);
-            match position {
-                Some(position) => {
-                    updated.checks.remove(position);
-                }
-                None if *if_exists => return Ok(Altered::Unchanged),
-                None => return Err(missing_constraint(&local, name)),
+            if !domain_constraints::drop_constraint(&mut updated, name, *if_exists)
+                .map_err(QueryError::Cassie)?
+            {
+                return Ok(Altered::Unchanged);
             }
         }
         DomainAlteration::ValidateConstraint { name } => {

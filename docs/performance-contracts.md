@@ -812,6 +812,11 @@ concurrently against both a request budget and a shared budget. Its preflight
 checks the exact peaks, refusal at the boundary and full release in both
 trackers. Tier 1 measures a single reserve and release at a time.
 
+The Tier 2 core and runtime benchmarks use a fresh request tracker after
+preflight. After each timed batch, record the tracker's peak bytes across
+repetitions of the same workload. This high-water mark is independent of
+the completed operation count. Do not sum it or divide it by the batch size.
+
 Keep Cargo target names stable. A material change to the timed operation or
 unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,
 where each relevant embedded access path exercises its contributing crates

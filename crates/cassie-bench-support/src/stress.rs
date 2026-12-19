@@ -40,6 +40,8 @@ mod stress_relative_gates;
 use stress_relative_gates::{validate_relative_p95_gates, RelativeP95Gate};
 #[path = "stress_batch.rs"]
 mod stress_batch;
+#[path = "stress_tracked_batch.rs"]
+mod stress_tracked_batch;
 #[path = "stress_interleaved.rs"]
 pub mod stress_interleaved;
 #[path = "stress_soak.rs"]

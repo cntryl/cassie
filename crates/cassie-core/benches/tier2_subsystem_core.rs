@@ -26,7 +26,7 @@ fn main() {
         let shared = RequestMemory::new(BUDGET);
         let memory = RequestMemory::with_shared_budget(BUDGET + 1, &shared);
         let mut leases = Vec::with_capacity(LEASES);
-        runner.measure_counted_batch(
+        runner.measure_counted_batch_with_peak(
             case.metadata(
                 "setup_time_ns",
                 setup_started.elapsed().as_nanos().max(1).to_string(),
@@ -39,7 +39,10 @@ fn main() {
                 leases.clear();
                 1
             },
+            || memory.peak_bytes(),
         );
+        assert_eq!(memory.peak_bytes(), BUDGET);
+        assert_eq!(shared.peak_bytes(), BUDGET);
         assert_eq!(memory.current_bytes(), 0);
         assert_eq!(shared.current_bytes(), 0);
     }

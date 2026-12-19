@@ -3,16 +3,16 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::executor::batch::BatchRow;
-use crate::types::{DataType, Value};
-use cassie_executor::scan::char_array_width::character_array_width;
+use crate::batch::BatchRow;
+use crate::scan::char_array_width::character_array_width;
+use cassie_core::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
 
-fn plan(text: &str, width: u32) -> Result<crate::types::char_text::CharacterPlan, CassieError> {
-    crate::types::char_text::conversion_plan(text, Some(width), true, false)
+fn plan(text: &str, width: u32) -> Result<cassie_core::types::char_text::CharacterPlan, CassieError> {
+    cassie_core::types::char_text::conversion_plan(text, Some(width), true, false)
         .map_err(CassieError::TypeInput)
 }
 
@@ -74,7 +74,11 @@ fn string_padding_bytes(text: &str, width: u32) -> Result<usize, CassieError> {
 
 /// The caller owns the original carrier and keeps this lease until the native
 /// destination has admitted its own copy. Admit every replacement before growth.
-pub(crate) fn hydrate_value(
+/// Hydrates one logical CHAR-array value in place under `memory`.
+///
+/// # Errors
+/// Returns the admission, cancellation, or decoding error for the value.
+pub fn hydrate_value(
     value: &mut Value,
     kind: &DataType,
     controls: &QueryExecutionControls,
@@ -85,7 +89,11 @@ pub(crate) fn hydrate_value(
     hydrate(value, kind, controls)
 }
 
-pub(crate) fn hydrate_row(
+/// Hydrates the CHAR-array columns of one row under its retained query memory.
+///
+/// # Errors
+/// Returns the admission, cancellation, or decoding error for the row.
+pub fn hydrate_row(
     mut row: BatchRow,
     controls: &QueryExecutionControls,
 ) -> Result<BatchRow, CassieError> {
@@ -131,7 +139,7 @@ fn hydrate(
         #[cfg(test)]
         DECODED.with(|count| count.set(count.get() + 1));
         let array =
-            crate::types::SqlArray::from_storage_json(document).map_err(CassieError::ArrayInput)?;
+            cassie_core::types::SqlArray::from_storage_json(document).map_err(CassieError::ArrayInput)?;
         *value = Value::Array(array);
     }
     let Value::Array(array) = value else {

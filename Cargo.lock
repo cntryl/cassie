@@ -1004,6 +1004,7 @@ name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-expressions",
  "cassie-runtime",
  "cassie-sql",
  "cassie-storage",
@@ -1011,6 +1012,7 @@ dependencies = [
  "num-traits",
  "serde_json",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

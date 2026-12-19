@@ -11,7 +11,7 @@ use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::CassieError;
 
 mod bound;
-pub(crate) mod capability;
+pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
 
 mod integer_filter;
@@ -21,7 +21,7 @@ mod native_scalar;
 mod operations;
 pub(crate) use operations::ChunkVisit;
 pub(crate) mod relational;
-pub(crate) mod relational_diagnostics;
+pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
 pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]

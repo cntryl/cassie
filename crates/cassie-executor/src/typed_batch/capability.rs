@@ -1,16 +1,19 @@
 //! One operation/type decision shared by planning eligibility and runtime dispatch.
-use crate::sql::ast::{BinaryOp, Expr};
-use crate::types::{DataType, Value};
+use cassie_core::types::{temporal, DataType, IntegerWidth, Value};
+use cassie_expressions::values::extended::ExtendedType;
+use cassie_sql::ast::{BinaryOp, Expr};
 
+/// Which runtime path a typed operation may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Capability {
+pub enum Capability {
     NativeTyped,
     BoundedScalarExpression,
     ExistingUnsupported,
 }
 
 /// The finite typed hash join key domain uses shared numeric equality.
-pub(crate) fn join_keys(left: &DataType, right: &DataType) -> Capability {
+#[must_use]
+pub fn join_keys(left: &DataType, right: &DataType) -> Capability {
     let numeric = |data_type: &DataType| {
         matches!(
             data_type,
@@ -31,8 +34,10 @@ pub(crate) fn join_keys(left: &DataType, right: &DataType) -> Capability {
     }
 }
 
-pub(crate) fn expression(
-    expr: &Expr,
+/// The runtime path a predicate or projection expression may take.
+#[must_use]
+pub fn expression<A>(
+    expr: &Expr<A>,
     schema: &[(String, DataType)],
     params: &[Value],
 ) -> Capability {
@@ -136,11 +141,11 @@ pub(crate) fn expression(
     }
 }
 
-fn reads_column(expr: &Expr) -> bool {
+fn reads_column<A>(expr: &Expr<A>) -> bool {
     expr.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(_)))
 }
 
-fn integer_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn integer_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Null)
@@ -148,13 +153,13 @@ fn integer_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
 }
 
 /// Only TEXT columns and literals: other string types carry their own equality.
-fn text_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn text_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
     matches!(expr, Expr::StringLiteral(_))
         || matches!(expr, Expr::Column(_))
             && operand_type(expr, schema, params) == Some(DataType::Text)
 }
 
-fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> Option<DataType> {
+fn operand_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> Option<DataType> {
     match expr {
         Expr::Column(name) => schema
             .iter()
@@ -164,7 +169,7 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
         Expr::Binary {
             op: BinaryOp::Integer { width, .. },
             ..
-        } => Some(super::native_scalar::integer_width_type(*width)),
+        } => Some(integer_width_type(*width)),
         Expr::Case {
             operand: None,
             branches,
@@ -209,7 +214,7 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
     }
 }
 
-fn numeric_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn numeric_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(
@@ -222,9 +227,9 @@ fn numeric_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
     )
 }
 
-fn date_comparison(
-    left: &Expr,
-    right: &Expr,
+fn date_comparison<A>(
+    left: &Expr<A>,
+    right: &Expr<A>,
     schema: &[(String, DataType)],
     params: &[Value],
 ) -> bool {
@@ -243,15 +248,17 @@ fn date_comparison(
         return true;
     }
     date_literal_pair(left, right, schema).is_some_and(|(_, text)| {
-        crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
+        temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
     })
 }
 
-pub(crate) fn date_literal_pair<'a>(
-    left: &'a Expr,
-    right: &'a Expr,
+/// The date literal and its text when one side of a comparison is a date literal.
+#[must_use]
+pub fn date_literal_pair<'a, A>(
+    left: &'a Expr<A>,
+    right: &'a Expr<A>,
     schema: &[(String, DataType)],
-) -> Option<(&'a Expr, &'a str)> {
+) -> Option<(&'a Expr<A>, &'a str)> {
     // The binder canonicalizes only a direct DATE-column/string-literal pair.
     // `date_comparison` admits the pair only when that canonical form is stable.
     // A typed `DATE '...'` literal is the same constant, resolved once per batch.
@@ -265,7 +272,7 @@ pub(crate) fn date_literal_pair<'a>(
     literal_date_text(literal).map(|text| (literal, text))
 }
 
-fn literal_date_text(expr: &Expr) -> Option<&str> {
+fn literal_date_text<A>(expr: &Expr<A>) -> Option<&str> {
     match expr {
         Expr::StringLiteral(text) => Some(text),
         Expr::Cast {
@@ -278,10 +285,10 @@ fn literal_date_text(expr: &Expr) -> Option<&str> {
     }
 }
 
-fn date_cast_comparison(left: &Expr, right: &Expr, schema: &[(String, DataType)]) -> bool {
+fn date_cast_comparison<A>(left: &Expr<A>, right: &Expr<A>, schema: &[(String, DataType)]) -> bool {
     date_literal_pair(left, right, schema).is_some_and(|(literal, text)| {
         matches!(literal, Expr::Cast { .. })
-            && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
+            && temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
     })
 }
 
@@ -302,11 +309,11 @@ const fn is_comparison(op: &BinaryOp) -> bool {
 fn is_date_type(data_type: &DataType) -> bool {
     matches!(
         data_type,
-        DataType::Date | DataType::Extended(crate::types::extended::ExtendedType::Date)
+        DataType::Date | DataType::Extended(ExtendedType::Date)
     )
 }
 
-fn date_column(expr: &Expr, schema: &[(String, DataType)]) -> bool {
+fn date_column<A>(expr: &Expr<A>, schema: &[(String, DataType)]) -> bool {
     let Expr::Column(name) = expr else {
         return false;
     };
@@ -315,9 +322,17 @@ fn date_column(expr: &Expr, schema: &[(String, DataType)]) -> bool {
         .any(|(column, data_type)| column == name && matches!(data_type, DataType::Date))
 }
 
-fn boolean_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn boolean_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(DataType::Boolean | DataType::Null)
     )
+}
+
+const fn integer_width_type(width: IntegerWidth) -> DataType {
+    match width {
+        IntegerWidth::I16 => DataType::SmallInt,
+        IntegerWidth::I32 => DataType::Int,
+        IntegerWidth::I64 => DataType::BigInt,
+    }
 }

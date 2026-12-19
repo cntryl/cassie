@@ -3,13 +3,14 @@
 //! A stored enum is `{"$cassie_enum_v1": member_id}`; the label and the order
 //! come from the column's descriptor. A member id the descriptor does not know
 //! is data corruption (`XX001`).
-use crate::types::typed::TypedValue;
-use crate::types::{DataType, EnumRef, EnumValue, SqlArray, Value};
+use cassie_core::types::typed::TypedValue;
+use cassie_core::types::{DataType, EnumRef, EnumValue, SqlArray, Value};
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 /// Whether `data_type` is an enum or an array of enums.
-pub(super) const fn is_enum_column(data_type: &DataType) -> bool {
+#[must_use]
+pub const fn is_enum_column(data_type: &DataType) -> bool {
     match data_type {
         DataType::Enum(_) => true,
         DataType::Array(element) => matches!(**element, DataType::Enum(_)),
@@ -61,7 +62,7 @@ fn array(descriptor: &EnumRef, document: &serde_json::Value) -> Result<Value, Ca
 ///
 /// # Errors
 /// Returns `XX001` when the document contradicts the column's descriptor.
-pub(super) fn from_storage(
+pub fn from_storage(
     value: &serde_json::Value,
     data_type: &DataType,
 ) -> Result<Value, CassieError> {

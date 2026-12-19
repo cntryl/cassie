@@ -742,11 +742,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.storage.indexed_lookup.1k",
+        "perf.storage.prepared_index_lookup.1k",
         "core_read",
         "indexed_lookup",
         "tier2_subsystem_storage",
-        "indexed_lookup",
+        "prepared_index_lookup",
         "1k",
         1_024,
         Tier2,
@@ -758,11 +758,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.storage.committed_write_batch.1k",
+        "perf.storage.prepared_write_batch.1k",
         "write_path",
         "committed_write_batch",
         "tier2_subsystem_storage",
-        "committed_write_batch",
+        "prepared_write_batch",
         "1k",
         1_024,
         Tier2,
@@ -838,17 +838,17 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.executor.integer_lane_visit.128",
+        "perf.executor.selected_integer_sum.256",
         "core_read",
-        "executor",
+        "selected_aggregate",
         "tier2_subsystem_executor_crate",
-        "integer_lane_visit",
-        "128",
-        128,
+        "selected_integer_sum",
+        "256",
+        256,
         Tier2,
         Counted,
         Subsystem,
-        "row",
+        "batch",
         Disabled,
         None,
         None

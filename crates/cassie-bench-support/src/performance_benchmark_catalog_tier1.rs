@@ -182,11 +182,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.kernel.row_key",
+        "perf.kernel.prebuilt_id_key_round_trip",
         "core_read",
         "key_encoding",
         "tier1_hotpath_keys",
-        "key_encode_decode",
+        "prebuilt_id_key_round_trip",
         "micro",
         0,
         Tier1,
@@ -550,11 +550,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.executor.validity_bitmap_build",
+        "perf.executor.pack_validity_bitmap",
         "core_read",
         "validity",
         "tier1_hotpath_executor",
-        "validity_bitmap_build",
+        "pack_validity_bitmap",
         "micro",
         0,
         Tier1,

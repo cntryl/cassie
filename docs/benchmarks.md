@@ -145,6 +145,8 @@ catalogs list the corresponding scenario IDs.
 | Binder | `expression_parse_rebind`, `statement_parse_rebind` | `common_case_type`, `resolve_aliased_columns` |
 | Maintenance | `retention_due_window`, `retention_due_batch` | `retention_schedule_states`, `retention_window_plan` |
 | Mutations | `insert_conflict_decision`, `insert_payload_batch` | `insert_conflict_targets`, `insert_payload_rows` |
+| Storage | `key_encode_decode`, `indexed_lookup`, `committed_write_batch` | `prebuilt_id_key_round_trip`, `prepared_index_lookup`, `prepared_write_batch` |
+| Executor | `validity_bitmap_build`, `integer_lane_visit` | `pack_validity_bitmap`, `selected_integer_sum` |
 
 The additional SQL kernel `dollar_quoted_content` isolates matching delimiters.
 The planner takes one parsed three-relation join and hydrated statistics as
@@ -157,6 +159,15 @@ For mutations, discard the old `insert_payload_batch` row rates. The owner
 counted the 128 fields of a single payload as 128 rows. Each invocation of
 `insert_payload_rows` builds 128 independent three-field payloads and counts
 only completed rows. A sample with 32 invocations therefore covers 4,096 rows.
+
+The storage lookup visits all 1,024 prepared keys and counts each lookup.
+The write workload counts one buffered transaction that overwrites 1,024
+prepared entries. Both use Midge in memory mode.
+
+For the executor, one Tier 1 operation packs 2,048 validity flags. One
+Tier 2 batch sums 85 non-null integers from 128 selected lanes of a 256-lane
+input. The engine's `tier2_subsystem_executor` separately measures filters,
+projections and top-k selection.
 
 The search and vector owners preflight known results before timing tokenization,
 BM25, posting merges, distances and candidate or probe selection. For full

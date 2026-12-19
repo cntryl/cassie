@@ -1000,6 +1000,7 @@ name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "num-traits",
 ]
 
 [[package]]

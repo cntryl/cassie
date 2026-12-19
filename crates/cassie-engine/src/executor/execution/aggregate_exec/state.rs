@@ -11,7 +11,8 @@ use super::bitwise;
 use super::boolean;
 use cassie_executor::aggregate::bitwise::BitwiseState;
 use cassie_executor::aggregate::boolean::BooleanState;
-use super::regression::RegressionAccumulator;
+use super::regression;
+use cassie_executor::aggregate::regression::RegressionAccumulator;
 use super::retained_change::{value_retained_bytes, RetainedChange};
 use cassie_executor::aggregate::numeric::integer_overflow;
 pub(super) use cassie_executor::aggregate::numeric::{AvgSum, NumericSum};
@@ -239,7 +240,7 @@ impl AggregateAccumulator {
         function: &FunctionCall,
         arguments: &[crate::sql::ast::Expr],
     ) -> Self {
-        if let Some(state) = RegressionAccumulator::new(function) {
+        if let Some(state) = regression::accumulator_for(function) {
             return Self::Regression(state);
         }
         if let Some(state) = statistical::accumulator_for(function, arguments) {

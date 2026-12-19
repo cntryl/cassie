@@ -8,6 +8,7 @@ pub mod boolean;
 pub mod error;
 pub mod interval;
 pub mod numeric;
+pub mod regression;
 pub mod statistical;
 
 pub use error::AggregateError;

@@ -1,11 +1,55 @@
 use cassie::catalog::ColumnBatchMetadata;
-use cassie::midge::adapter::{
-    column_chunk_codec_for_test, decode_column_batch_manifest_for_test,
-    decode_column_chunk_for_test, decode_row_id_chunk_for_test,
-    decode_selected_column_chunk_for_test, encode_column_batch_manifest_for_test,
-    encode_column_chunk_for_test, encode_plain_column_chunk_for_test, encode_row_id_chunk_for_test,
+use cassie_storage::column_batch_format_v1::{
+    self as codec, decode_column_batch_manifest_for_test, encode_column_batch_manifest_for_test,
+    Codec, LogicalType,
 };
+use cassie_storage::StorageCodecError;
 use sha2::{Digest, Sha256};
+
+fn encode_column_chunk_for_test(
+    logical_type: &str,
+    values: &[serde_json::Value],
+) -> Result<Vec<u8>, StorageCodecError> {
+    let logical_type = LogicalType::from_name(logical_type)?;
+    codec::encode_column_chunk(logical_type, values).map(|encoded| encoded.bytes)
+}
+
+fn encode_for_column_chunk_for_test(
+    values: &[serde_json::Value],
+) -> Result<Vec<u8>, StorageCodecError> {
+    codec::encode_for_column_chunk(values).map(|encoded| encoded.bytes)
+}
+
+fn encode_plain_column_chunk_for_test(
+    logical_type: &str,
+    values: &[serde_json::Value],
+) -> Result<Vec<u8>, StorageCodecError> {
+    let logical_type = LogicalType::from_name(logical_type)?;
+    codec::encode_plain_column_chunk(logical_type, values).map(|encoded| encoded.bytes)
+}
+
+fn decode_column_chunk_for_test(bytes: &[u8]) -> Result<Vec<serde_json::Value>, StorageCodecError> {
+    codec::decode_column_chunk(bytes).map(|decoded| decoded.values)
+}
+
+fn decode_selected_column_chunk_for_test(
+    bytes: &[u8],
+    selection: &[bool],
+) -> Result<Vec<serde_json::Value>, StorageCodecError> {
+    codec::decode_selected_column_chunk(bytes, selection).map(|decoded| decoded.values)
+}
+
+fn column_chunk_codec_for_test(bytes: &[u8]) -> Result<&'static str, StorageCodecError> {
+    codec::decode_column_chunk(bytes).map(|decoded| decoded.codec.name())
+}
+
+fn encode_row_id_chunk_for_test(row_ids: &[String]) -> Result<Vec<u8>, StorageCodecError> {
+    codec::encode_row_ids(row_ids)
+}
+
+fn decode_row_id_chunk_for_test(bytes: &[u8]) -> Result<Vec<String>, StorageCodecError> {
+    codec::decode_row_ids(bytes)
+}
 
 fn encode(logical_type: &str, values: &[serde_json::Value]) -> Vec<u8> {
     encode_column_chunk_for_test(logical_type, values).expect("encode column chunk")
@@ -122,8 +166,7 @@ fn should_roundtrip_zero_width_frame_of_reference_blocks() {
     let values = (0..256).map(|_| serde_json::json!(42)).collect::<Vec<_>>();
 
     // Act
-    let encoded = cassie::midge::adapter::encode_for_column_chunk_for_test(&values)
-        .expect("encode forced FOR chunk");
+    let encoded = encode_for_column_chunk_for_test(&values).expect("encode forced FOR chunk");
     let decoded = decode_column_chunk_for_test(&encoded).expect("decode zero-width FOR");
 
     // Assert

@@ -1,10 +1,10 @@
 use cassie::app::{Cassie, CassieSession};
 use cassie::catalog::ColumnBatchMetadata;
-use cassie::midge::adapter::{
-    decode_column_batch_manifest_for_test, encode_column_batch_manifest_for_test,
-    set_column_batch_maintenance_failure_point, StorageFamily,
-};
 use cassie::types::Value;
+use cassie_storage::adapter::{set_column_batch_maintenance_failure_point, StorageFamily};
+use cassie_storage::column_batch_format_v1::{
+    decode_column_batch_manifest_for_test, encode_column_batch_manifest_for_test,
+};
 use cntryl_midge::{TransactionMode, WriteOptions};
 use sha2::{Digest, Sha256};
 

@@ -1,6 +1,7 @@
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::{decode_column_chunk_for_test, StorageFamily};
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
+use cassie_storage::column_batch_format_v1::decode_column_chunk;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
@@ -58,8 +59,8 @@ fn corrupted_isolation_fixture() -> EncodedScanFixture {
         .into_iter()
         .find(|(_, value)| {
             value.starts_with(b"CBC1")
-                && decode_column_chunk_for_test(value).is_ok_and(|values| {
-                    values.iter().all(|value| {
+                && decode_column_chunk(value).is_ok_and(|decoded| {
+                    decoded.values.iter().all(|value| {
                         value
                             .as_str()
                             .is_some_and(|value| value.starts_with("poison-"))

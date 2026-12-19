@@ -1,5 +1,4 @@
 use super::ReadOperatorSelection;
-use crate::config::CassieRuntimeLimits;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -30,11 +29,22 @@ pub struct AdaptivePlanDiagnostics {
     pub diagnostic: String,
 }
 
-pub(crate) fn select_adaptive_read_operator(
+/// Adaptive read-operator switching inputs supplied by the engine's runtime limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdaptiveExecutionLimits {
+    /// Whether runtime operator feedback may change the selected read operator.
+    pub enabled: bool,
+    /// Minimum estimated cost saving, in basis points, required before switching.
+    pub min_cost_savings_bps: usize,
+    /// Minimum feedback confidence, in basis points, required before switching.
+    pub min_confidence_bps: u16,
+}
+
+pub fn select_adaptive_read_operator(
     selection: &ReadOperatorSelection,
     operator_selected_index: Option<String>,
     operator_feedback: &OperatorFeedbackPlanDiagnostics,
-    limits: &CassieRuntimeLimits,
+    limits: AdaptiveExecutionLimits,
 ) -> (Option<String>, AdaptivePlanDiagnostics) {
     let candidates = selection
         .candidates
@@ -50,7 +60,7 @@ pub(crate) fn select_adaptive_read_operator(
         return (
             operator_selected_index,
             AdaptivePlanDiagnostics {
-                enabled: limits.adaptive_execution_enabled,
+                enabled: limits.enabled,
                 decision_point: "none".to_string(),
                 candidates,
                 base_alternative: "none".to_string(),
@@ -69,10 +79,10 @@ pub(crate) fn select_adaptive_read_operator(
         .iter()
         .find(|candidate| candidate.selected_index == operator_selected_index)
         .unwrap_or(base_candidate);
-    let threshold_bps = limits.adaptive_min_cost_savings_bps.min(10_000);
+    let threshold_bps = limits.min_cost_savings_bps.min(10_000);
     let guard = format!("operator_feedback_cost_savings_bps>={threshold_bps}");
     let mut diagnostics = AdaptivePlanDiagnostics {
-        enabled: limits.adaptive_execution_enabled,
+        enabled: limits.enabled,
         decision_point: "read_operator".to_string(),
         candidates,
         base_alternative: base_candidate.label.clone(),
@@ -84,7 +94,7 @@ pub(crate) fn select_adaptive_read_operator(
         diagnostic: "access_path".to_string(),
     };
 
-    if !limits.adaptive_execution_enabled {
+    if !limits.enabled {
         diagnostics
             .selected_alternative
             .clone_from(&base_candidate.label);
@@ -107,7 +117,7 @@ pub(crate) fn select_adaptive_read_operator(
         return (base_candidate.selected_index.clone(), diagnostics);
     }
 
-    let confidence_threshold_bps = limits.adaptive_min_confidence_bps.min(10_000);
+    let confidence_threshold_bps = limits.min_confidence_bps.min(10_000);
     if operator_feedback.confidence_bps < confidence_threshold_bps {
         diagnostics.guard = format!(
             "operator_feedback_confidence_bps:{}>={confidence_threshold_bps}",

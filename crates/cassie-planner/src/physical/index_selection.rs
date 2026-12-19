@@ -2,11 +2,11 @@ use super::{
     scalar_index_plan_shape, time_series, BTreeSet, CollectionCardinalityStats, IndexKind,
     IndexMeta, LogicalPlan, PlanEstimates, ScalarIndexPlanPath,
 };
-use crate::catalog::name_matches;
+use cassie_core::catalog::scope::name_matches;
 use std::hash::BuildHasher;
 
 #[derive(Debug, Clone)]
-pub(crate) struct ReadOperatorCandidate {
+pub struct ReadOperatorCandidate {
     pub label: String,
     pub selected_index: Option<String>,
     pub operator_family: &'static str,
@@ -17,13 +17,13 @@ pub(crate) struct ReadOperatorCandidate {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ReadOperatorSelection {
+pub struct ReadOperatorSelection {
     pub base_selected_index: Option<String>,
     pub candidates: Vec<ReadOperatorCandidate>,
 }
 
-pub(crate) fn read_operator_selection<S: BuildHasher>(
-    plan: &LogicalPlan,
+pub fn read_operator_selection<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     indexes: &[IndexMeta],
     not_null_fields: &BTreeSet<String>,
     cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
@@ -82,13 +82,13 @@ pub(crate) fn read_operator_selection<S: BuildHasher>(
     }
 }
 
-pub(crate) fn base_selected_index<S: BuildHasher>(
-    plan: &LogicalPlan,
+pub fn base_selected_index<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     indexes: &[IndexMeta],
     not_null_fields: &BTreeSet<String>,
     cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
 ) -> Option<String> {
-    let collection = crate::sql::physical_collection(&plan.source)?;
+    let collection = super::source_identity::physical_collection(&plan.source)?;
     let equality_fields = plan
         .filter
         .as_ref()
@@ -116,13 +116,13 @@ pub(crate) fn base_selected_index<S: BuildHasher>(
     })
 }
 
-fn scalar_candidates<S: BuildHasher>(
-    plan: &LogicalPlan,
+fn scalar_candidates<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     indexes: &[IndexMeta],
     not_null_fields: &BTreeSet<String>,
     cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
 ) -> Vec<IndexMeta> {
-    let Some(collection) = crate::sql::physical_collection(&plan.source) else {
+    let Some(collection) = super::source_identity::physical_collection(&plan.source) else {
         return Vec::new();
     };
     let equality_fields = plan
@@ -163,8 +163,8 @@ fn scalar_candidates<S: BuildHasher>(
     scalar
 }
 
-fn scalar_index_matches_plan(
-    plan: &LogicalPlan,
+fn scalar_index_matches_plan<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     index: &IndexMeta,
     not_null_fields: &BTreeSet<String>,
     equality_fields: &BTreeSet<String>,
@@ -172,7 +172,9 @@ fn scalar_index_matches_plan(
 ) -> bool {
     if index.expressions.is_empty() {
         let field_match = index.normalized_fields().iter().all(|field| {
-            equality_fields.contains(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
+            equality_fields.contains(
+                &cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field),
+            )
         });
         return scalar_index_plan_shape(plan, index, not_null_fields).is_some()
             || field_match
@@ -184,7 +186,8 @@ fn scalar_index_matches_plan(
     }
 
     let field_match = index.normalized_fields().iter().all(|field| {
-        equality_fields.contains(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
+        equality_fields
+            .contains(&cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field))
     });
     let expression_match = index
         .normalized_expressions()
@@ -194,8 +197,8 @@ fn scalar_index_matches_plan(
         || (field_match && expression_match)
 }
 
-fn compare_scalar_index_candidates<S: BuildHasher>(
-    plan: &LogicalPlan,
+fn compare_scalar_index_candidates<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     collection: &str,
     left: &IndexMeta,
     right: &IndexMeta,

@@ -1,9 +1,9 @@
 use super::{BTreeSet, BinaryOp, Expr, IndexKind, IndexMeta};
-use crate::catalog::name_matches;
+use cassie_core::catalog::scope::name_matches;
 
-pub(super) fn selected_time_series_index(
+pub(super) fn selected_time_series_index<A: Clone + std::fmt::Debug>(
     collection: &str,
-    filter: &Expr,
+    filter: &Expr<A>,
     indexes: &[IndexMeta],
 ) -> Option<String> {
     let range_fields = range_filter_fields(filter);
@@ -17,19 +17,24 @@ pub(super) fn selected_time_series_index(
         })
         .find(|index| {
             index.normalized_fields().first().is_some_and(|field| {
-                range_fields.contains(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
+                range_fields.contains(
+                    &cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field),
+                )
             })
         })
         .map(|index| index.name.clone())
 }
 
-fn range_filter_fields(expr: &Expr) -> BTreeSet<String> {
+fn range_filter_fields<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> BTreeSet<String> {
     let mut fields = BTreeSet::new();
     collect_range_filter_fields(expr, &mut fields);
     fields
 }
 
-fn collect_range_filter_fields(expr: &Expr, fields: &mut BTreeSet<String>) {
+fn collect_range_filter_fields<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
+    fields: &mut BTreeSet<String>,
+) {
     match expr {
         Expr::Binary {
             left,
@@ -45,15 +50,21 @@ fn collect_range_filter_fields(expr: &Expr, fields: &mut BTreeSet<String>) {
             right,
         } => {
             if let Expr::Column(name) = left.as_ref() {
-                fields.insert(crate::sql::ColumnIdentifierPath::reference_field_key(name));
+                fields.insert(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(name),
+                );
             }
             if let Expr::Column(name) = right.as_ref() {
-                fields.insert(crate::sql::ColumnIdentifierPath::reference_field_key(name));
+                fields.insert(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(name),
+                );
             }
         }
         Expr::Between { expr, .. } => {
             if let Expr::Column(name) = expr.as_ref() {
-                fields.insert(crate::sql::ColumnIdentifierPath::reference_field_key(name));
+                fields.insert(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(name),
+                );
             }
         }
         _ => {}

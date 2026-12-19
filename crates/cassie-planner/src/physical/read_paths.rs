@@ -5,8 +5,8 @@ use super::{
     ScalarIndexPlanShape, SelectItem, TopKMode,
 };
 
-pub(super) fn determine_read_access_path(
-    plan: &LogicalPlan,
+pub(super) fn determine_read_access_path<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     indexes: &[IndexMeta],
     not_null_fields: &BTreeSet<String>,
     selected_index: Option<&str>,
@@ -19,7 +19,7 @@ pub(super) fn determine_read_access_path(
         QuerySource::TableFunction { .. } => true,
         QuerySource::Aliased { source, .. } => match source.as_ref() {
             QuerySource::TableFunction { function, .. } => {
-                crate::sql::table_sources::is_generated(&function.name)
+                cassie_sql::registry::table_sources::is_generated(&function.name)
             }
             _ => false,
         },
@@ -45,15 +45,15 @@ pub(super) fn determine_read_access_path(
         };
     }
 
-    if crate::sql::physical_collection(&plan.source).is_some() {
+    if super::source_identity::physical_collection(&plan.source).is_some() {
         return ReadAccessPath::CollectionScan;
     }
 
     ReadAccessPath::Unknown
 }
 
-pub(super) fn determine_pagination_strategy(
-    plan: &LogicalPlan,
+pub(super) fn determine_pagination_strategy<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     access_path: &ReadAccessPath,
 ) -> PaginationStrategy {
     let offset = plan.offset_value().unwrap_or(0);
@@ -86,7 +86,10 @@ pub(super) fn determine_pagination_strategy(
     }
 }
 
-pub(super) fn determine_top_k_mode(plan: &LogicalPlan, access_path: &ReadAccessPath) -> TopKMode {
+pub(super) fn determine_top_k_mode<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    access_path: &ReadAccessPath,
+) -> TopKMode {
     if !is_heap_top_k_candidate(plan) {
         return TopKMode::None;
     }
@@ -103,8 +106,8 @@ pub(super) fn determine_top_k_mode(plan: &LogicalPlan, access_path: &ReadAccessP
     TopKMode::Heap
 }
 
-pub(super) fn determine_early_stop(
-    plan: &LogicalPlan,
+pub(super) fn determine_early_stop<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     access_path: &ReadAccessPath,
     pagination_strategy: &PaginationStrategy,
     top_k_mode: &TopKMode,
@@ -159,7 +162,9 @@ pub(super) fn determine_early_stop(
     EarlyStopMode::None
 }
 
-pub(super) fn determine_projection_shape(plan: &LogicalPlan) -> ProjectionShape {
+pub(super) fn determine_projection_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+) -> ProjectionShape {
     if source_contains_join(&plan.source) {
         return ProjectionShape::RuntimeJoinDegraded;
     }
@@ -174,7 +179,10 @@ pub(super) fn determine_projection_shape(plan: &LogicalPlan) -> ProjectionShape 
     ProjectionShape::Other
 }
 
-pub(super) fn read_access_path_reason(plan: &LogicalPlan, access_path: &ReadAccessPath) -> String {
+pub(super) fn read_access_path_reason<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    access_path: &ReadAccessPath,
+) -> String {
     match access_path {
         ReadAccessPath::Unknown => {
             if plan.command.is_some() {
@@ -204,8 +212,8 @@ pub(super) fn read_access_path_reason(plan: &LogicalPlan, access_path: &ReadAcce
     }
 }
 
-pub(super) fn read_access_path_fallback_reason(
-    plan: &LogicalPlan,
+pub(super) fn read_access_path_fallback_reason<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     access_path: &ReadAccessPath,
     selected_index: Option<&str>,
 ) -> Option<String> {
@@ -231,10 +239,10 @@ pub(super) fn read_access_path_fallback_reason(
     }
 }
 
-fn supports_scan_limit_early_stop(plan: &LogicalPlan) -> bool {
+fn supports_scan_limit_early_stop<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     if plan.filter.is_some()
         || !plan.order.is_empty()
-        || crate::sql::physical_collection(&plan.source).is_none()
+        || super::source_identity::physical_collection(&plan.source).is_none()
         || !is_row_projection(plan)
     {
         return false;
@@ -243,7 +251,7 @@ fn supports_scan_limit_early_stop(plan: &LogicalPlan) -> bool {
     scan_limit(plan, &projected_scan_fields(plan).unwrap_or_default()).is_some()
 }
 
-fn is_row_projection(plan: &LogicalPlan) -> bool {
+fn is_row_projection<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     !plan.projection.is_empty()
         && plan
             .projection
@@ -251,13 +259,13 @@ fn is_row_projection(plan: &LogicalPlan) -> bool {
             .all(|item| matches!(item, SelectItem::Column { .. }))
 }
 
-fn is_row_id_lookup_query(plan: &LogicalPlan) -> bool {
+fn is_row_id_lookup_query<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     if plan.distinct
         || !plan.distinct_on.is_empty()
         || !plan.group_by.is_empty()
         || plan.having.is_some()
         || plan.set.is_some()
-        || crate::sql::physical_collection(&plan.source).is_none()
+        || super::source_identity::physical_collection(&plan.source).is_none()
     {
         return false;
     }
@@ -271,13 +279,13 @@ fn is_row_id_lookup_query(plan: &LogicalPlan) -> bool {
         && plan.offset_value().is_none_or(|offset| offset <= 0)
 }
 
-fn is_row_id_ordering(plan: &LogicalPlan) -> bool {
+fn is_row_id_ordering<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     plan.order.len() == 1
         && plan.order[0].nulls.is_none()
         && matches!(&plan.order[0].expr, Expr::Column(column) if is_row_id_column(column))
 }
 
-fn is_row_id_range_filter(expr: &Expr) -> bool {
+fn is_row_id_range_filter<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     let Expr::Binary { left, op, right } = expr else {
         return false;
     };
@@ -297,7 +305,7 @@ fn is_row_id_range_filter(expr: &Expr) -> bool {
     )
 }
 
-fn is_row_id_ordered_page_candidate(plan: &LogicalPlan) -> bool {
+fn is_row_id_ordered_page_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     if plan.command.is_some()
         || !plan.ctes.is_empty()
         || plan.distinct
@@ -305,7 +313,7 @@ fn is_row_id_ordered_page_candidate(plan: &LogicalPlan) -> bool {
         || !plan.group_by.is_empty()
         || plan.having.is_some()
         || plan.set.is_some()
-        || crate::sql::physical_collection(&plan.source).is_none()
+        || super::source_identity::physical_collection(&plan.source).is_none()
         || !is_row_projection(plan)
         || !is_row_id_ordering(plan)
         || plan.limit_value().is_none()
@@ -319,19 +327,19 @@ fn is_row_id_ordered_page_candidate(plan: &LogicalPlan) -> bool {
     }
 }
 
-fn is_row_id_keyset_candidate(plan: &LogicalPlan) -> bool {
+fn is_row_id_keyset_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     is_row_id_ordered_page_candidate(plan)
         && plan.filter.as_ref().is_some_and(is_row_id_range_filter)
         && plan.offset_value().is_none_or(|offset| offset <= 0)
 }
 
-fn is_row_id_storage_top_k_candidate(plan: &LogicalPlan) -> bool {
+fn is_row_id_storage_top_k_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     is_row_id_ordered_page_candidate(plan)
         && plan.filter.is_none()
         && plan.offset_value().is_none_or(|offset| offset <= 0)
 }
 
-fn is_id_point_lookup_filter(expr: &Expr) -> bool {
+fn is_id_point_lookup_filter<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     let Expr::Binary {
         left,
         op: BinaryOp::Eq,
@@ -361,11 +369,11 @@ fn is_id_point_lookup_filter(expr: &Expr) -> bool {
     )
 }
 
-fn is_heap_top_k_candidate(plan: &LogicalPlan) -> bool {
+fn is_heap_top_k_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     !plan.order.is_empty() && plan.limit_value().is_some() && plan.set.is_none()
 }
 
-fn is_storage_top_k_candidate(plan: &LogicalPlan) -> bool {
+fn is_storage_top_k_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     is_heap_top_k_candidate(plan)
         && plan.filter.is_none()
         && plan.offset_value().is_none_or(|offset| offset <= 0)

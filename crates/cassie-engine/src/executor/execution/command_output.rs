@@ -2,10 +2,10 @@
 use std::fmt::{self, Write};
 use std::mem::size_of;
 
-use super::{DataType, QueryError, QueryExecutionControls, QueryResult, Value};
+use super::{DataType, QueryError, QueryExecutionControls, Value};
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::accounted::Accounted;
-use cassie_runtime::ColumnMeta;
+use cassie_runtime::{ColumnMeta, QueryResult, QueryResultBuilder};
 
 pub(super) enum Cell<'a> {
     Text(&'a str),
@@ -35,7 +35,7 @@ pub(super) fn counted(
 }
 
 pub(super) fn set_counted(
-    result: &mut super::QueryResultBuilder<'_>,
+    result: &mut QueryResultBuilder<'_, QueryExecutionControls>,
     command: &str,
     count: impl fmt::Display,
 ) -> Result<(), QueryError> {
@@ -53,7 +53,7 @@ pub(super) fn columns<'a>(
     command: &str,
     columns: &[(&str, DataType)],
     controls: &'a QueryExecutionControls,
-) -> Result<super::QueryResultBuilder<'a>, QueryError> {
+) -> Result<QueryResultBuilder<'a, QueryExecutionControls>, QueryError> {
     let mut result = QueryResult::try_builder(controls)?;
     result.try_set_command(command)?;
     for (name, data_type) in columns {
@@ -70,7 +70,7 @@ pub(super) fn columns<'a>(
 }
 
 pub(super) fn push_row(
-    result: &mut super::QueryResultBuilder<'_>,
+    result: &mut QueryResultBuilder<'_, QueryExecutionControls>,
     cells: &[Cell<'_>],
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {

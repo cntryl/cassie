@@ -9,14 +9,14 @@ pub(crate) use partial_explain::ExplainPhase;
 
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
-    DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
-    RequestMemoryReservation,
+    DeadlineOrigin, Interruption, InterruptionError, MemoryBudgetError, RequestCancellation,
+    RequestMemory, RequestMemoryReservation,
 };
 
 #[derive(Debug, Clone)]
 pub struct QueryCancellationHandle(
     RequestCancellation,
-    Option<Arc<crate::midge::adapter::QueryScanControlScope>>,
+    Option<Arc<cassie_storage::adapter::QueryScanControlScope>>,
     Option<Arc<super::QueryTestPause>>,
     Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
 );
@@ -25,7 +25,7 @@ impl Default for QueryCancellationHandle {
     fn default() -> Self {
         Self(
             RequestCancellation::new(),
-            crate::midge::adapter::current_query_scan_control_scope(),
+            cassie_storage::adapter::current_query_scan_control_scope(),
             super::sleep_test_pause::take_next_query_pause()
                 .or_else(super::regex_test_pause::take_next_query_pause),
             None,
@@ -186,7 +186,7 @@ pub struct QueryExecutionControls {
     cancellation: QueryCancellationHandle,
     relational_cte_boundary: bool,
     request: RequestControlState,
-    statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
+    statement_read: Option<Arc<crate::app::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
     temporal: Arc<parking_lot::RwLock<cassie_runtime::request::TemporalSlot>>,
 }
@@ -285,6 +285,12 @@ impl QueryMemoryReservation {
             "cannot grow a query memory reservation by shrinking it"
         );
         self.core.shrink_to(retained_bytes);
+    }
+}
+
+impl From<RequestMemoryReservation> for QueryMemoryReservation {
+    fn from(core: RequestMemoryReservation) -> Self {
+        Self::from_core(core)
     }
 }
 
@@ -467,7 +473,7 @@ impl QueryExecutionControls {
     }
     pub(crate) fn with_statement_read(
         &self,
-        owner: Option<Arc<crate::midge::adapter::StatementDataRead>>,
+        owner: Option<Arc<crate::app::StatementDataRead>>,
     ) -> Self {
         Self {
             statement_read: owner,
@@ -477,7 +483,7 @@ impl QueryExecutionControls {
         }
     }
 
-    pub(crate) fn statement_read(&self) -> Option<&Arc<crate::midge::adapter::StatementDataRead>> {
+    pub(crate) fn statement_read(&self) -> Option<&Arc<crate::app::StatementDataRead>> {
         self.statement_read.as_ref()
     }
 
@@ -514,7 +520,7 @@ impl QueryExecutionControls {
                 .or(Some(started_at))
         };
         let rest_deadline =
-            crate::midge::adapter::NativePublicationControlScope::current_rest_deadline();
+            cassie_storage::adapter::NativePublicationControlScope::current_rest_deadline();
 
         Self {
             statement_read: None,
@@ -588,7 +594,7 @@ impl QueryExecutionControls {
 
     pub(crate) fn query_scan_control_scope(
         &self,
-    ) -> Option<&crate::midge::adapter::QueryScanControlScope> {
+    ) -> Option<&cassie_storage::adapter::QueryScanControlScope> {
         self.cancellation.1.as_deref()
     }
 
@@ -639,6 +645,47 @@ impl QueryExecutionControls {
     }
 }
 
+impl cassie_runtime::result::ResultControls for QueryExecutionControls {
+    type Error = CassieError;
+
+    fn check_interruption(&self) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_interruption(self)
+    }
+
+    fn check_interruption_at(&self, lane: usize) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_interruption_at(self, lane)
+    }
+
+    fn check_canceled(&self) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_canceled(self)
+    }
+
+    fn request_memory(&self) -> &RequestMemory {
+        QueryExecutionControls::request_memory(self)
+    }
+
+    fn temporal_session(
+        &self,
+    ) -> Option<Arc<cassie_core::types::extended::temporal::TemporalSession>> {
+        QueryExecutionControls::temporal_session(self)
+    }
+
+    fn builtin_array_element_oid(&self, array_oid: u32) -> Option<u32> {
+        cassie_catalog::builtin_identity::builtin_array_element_oid(array_oid)
+    }
+}
+
+impl From<cassie_runtime::result::ResultRenderError> for CassieError {
+    fn from(error: cassie_runtime::result::ResultRenderError) -> Self {
+        match error {
+            cassie_runtime::result::ResultRenderError::Accounting(error) => error.into(),
+            cassie_runtime::result::ResultRenderError::ResourceLimit(message) => {
+                Self::ResourceLimit(message)
+            }
+        }
+    }
+}
+
 fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
     CassieError::ResourceLimit(format!(
         "query memory budget exceeded: {requested} > {budget}"
@@ -647,6 +694,12 @@ fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
 
 pub(crate) fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
     memory_limit_error(error.budget, error.requested)
+}
+
+impl From<MemoryBudgetError> for CassieError {
+    fn from(error: MemoryBudgetError) -> Self {
+        memory_budget_error(error)
+    }
 }
 
 #[cfg(test)]
@@ -794,7 +847,7 @@ mod tests {
         let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
         let tracker = controls.request.memory().downgrade();
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_row(&[crate::types::Value::String("retained output".repeat(32))])
             .expect("row");
@@ -823,7 +876,7 @@ mod tests {
         // Arrange
         let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_row(&[crate::types::Value::String("output".to_owned())])
             .expect("row");
@@ -863,7 +916,7 @@ mod tests {
             cancellation.clone(),
         );
         let tracker = controls.request.memory().downgrade();
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_column(&cassie_runtime::ColumnMeta::text("owned"))
             .expect("metadata");

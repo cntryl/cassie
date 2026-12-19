@@ -9,15 +9,12 @@ pub(crate) use execution::column_vector_top_k_candidate;
 pub(crate) use execution::explain_graph_sources;
 #[cfg(test)]
 pub(crate) use execution::install_checkpoint_ddl_stage_hook;
-#[doc(hidden)]
-pub use execution::native_result_text_bound;
 pub(crate) use execution::plan_needs_statement_data;
 pub(crate) use execution::plan_uses_clock_dependent_builtin_including_views;
 pub(crate) use execution::plan_uses_virtual_catalog_including_views;
 pub(crate) use execution::plan_uses_volatile_builtin_including_views;
 pub(crate) use execution::refresh_materialized_view_concurrently_external;
 pub(crate) use execution::{check_bound_plan_constants, check_plan_constants};
-pub use execution::{OwnedQueryRows, QueryResultBuilder};
 
 pub(crate) fn delete_document_with_referential_actions(
     cassie: &crate::app::Cassie,
@@ -209,7 +206,7 @@ pub(crate) use execution::{
 pub(crate) use execution::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 pub use execution::{
     run, run_with_controls, run_with_execution_breakdown, ExecutionBreakdownMicros,
-    ExecutionBreakdownOutput, QueryError, QueryResult,
+    ExecutionBreakdownOutput, QueryError,
 };
 pub(crate) use execution::{vector_prefilter_fallback_reason, vector_prefilter_supported};
 

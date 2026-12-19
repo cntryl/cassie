@@ -8,13 +8,13 @@ use tokio::io::AsyncWrite;
 
 use super::{
     take_portal_execution, write_materialized_result, write_suspended_result,
-    MaterializedPortalWriteRequest, Portal, PortalExecution, QueryResult, SessionState,
+    MaterializedPortalWriteRequest, Portal, PortalExecution, SessionState,
     SuspendedPortalWriteRequest,
 };
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
-use cassie_runtime::ColumnMeta;
+use cassie_runtime::{ColumnMeta, QueryResult};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()

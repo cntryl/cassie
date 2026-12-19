@@ -4,8 +4,7 @@ use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
 
-use super::QueryResult;
-use cassie_runtime::ColumnMeta;
+use cassie_runtime::{ColumnMeta, QueryResult};
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
@@ -411,4 +410,21 @@ fn should_keep_object_identifier_oids_when_only_column_metadata_is_rebuilt() {
     // Assert
     assert_eq!(rebuilt.object_oid(0, 0), Some(16_385));
     assert_eq!(replaced_rows.object_oid(0, 0), None);
+}
+
+#[test]
+fn should_expose_the_request_lease_as_result_admission() {
+    // Arrange
+    let controls = controls(1_048_576);
+    let result = result(&controls);
+
+    // Act
+    let admission: &cassie_core::request::RequestMemoryReservation = result.admission();
+    let admitted_bytes = admission.bytes();
+    let belongs_to_request = admission.belongs_to(controls.request_memory());
+
+    // Assert
+    assert!(admitted_bytes > 0);
+    assert!(belongs_to_request);
+    assert_eq!(admitted_bytes, controls.current_query_memory_bytes());
 }

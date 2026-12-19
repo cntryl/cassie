@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::executor::QueryResult;
+use cassie_runtime::QueryResult;
 
 use super::cache_state::{ExecutionResultCacheEntry, ExecutionResultCacheState};
+use super::controls::memory_budget_error;
 use super::owned_memory::allocation_error;
 use super::{
     ExecutionResultCacheKey, QueryExecutionControls, QueryMemoryReservation, RuntimeState,
@@ -148,7 +149,12 @@ impl RuntimeState {
         } else {
             let admission = result.admission();
             let prepared = key_clone_bytes(key)
-                .and_then(|bytes| admission.try_sibling(mul(bytes, 2)?))
+                .and_then(|bytes| {
+                    admission
+                        .try_sibling(mul(bytes, 2)?)
+                        .map(QueryMemoryReservation::from)
+                        .map_err(memory_budget_error)
+                })
                 .and_then(|memory| {
                     prepare_capacity(&mut cache, admission)?;
                     Ok(memory)
@@ -278,7 +284,7 @@ fn key_clone_bytes(key: &ExecutionResultCacheKey) -> Result<usize, CassieError> 
 
 fn prepare_capacity(
     cache: &mut ExecutionResultCacheState,
-    admission: &QueryMemoryReservation,
+    admission: &cassie_core::request::RequestMemoryReservation,
 ) -> Result<(), CassieError> {
     let needed = add(cache.entries.len(), 1)?;
     if needed <= cache.entries.capacity() && needed <= cache.order.capacity() {
@@ -289,9 +295,14 @@ fn prepare_capacity(
     })?;
     let map_bytes =
         hash_table_bytes::<(ExecutionResultCacheKey, ExecutionResultCacheEntry)>(capacity)?;
-    let map_memory = admission.try_sibling(map_bytes)?;
-    let order_memory =
-        admission.try_sibling(mul(capacity, size_of::<ExecutionResultCacheKey>())?)?;
+    let map_memory = admission
+        .try_sibling(map_bytes)
+        .map(QueryMemoryReservation::from)
+        .map_err(memory_budget_error)?;
+    let order_memory = admission
+        .try_sibling(mul(capacity, size_of::<ExecutionResultCacheKey>())?)
+        .map(QueryMemoryReservation::from)
+        .map_err(memory_budget_error)?;
     let mut entries = HashMap::new();
     let mut order = VecDeque::new();
     entries

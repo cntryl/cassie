@@ -1,5 +1,4 @@
-pub use super::query_result::QueryResult;
-
+use cassie_runtime::QueryResult;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -95,6 +94,12 @@ pub enum QueryError {
 
 impl From<cassie_storage::StorageError> for QueryError {
     fn from(error: cassie_storage::StorageError) -> Self {
+        Self::Cassie(error.into())
+    }
+}
+
+impl From<cassie_runtime::result::ResultRenderError> for QueryError {
+    fn from(error: cassie_runtime::result::ResultRenderError) -> Self {
         Self::Cassie(error.into())
     }
 }

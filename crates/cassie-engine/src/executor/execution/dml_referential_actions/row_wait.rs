@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::size_of;
 
-use super::{foreign_key_action, ForeignKeyAction, QueryExecutionControls};
+use cassie_mutations::write::referential_action::ForeignKeyAction;
+
+use super::QueryExecutionControls;
 use crate::app::CassieError;
 use crate::catalog::{Catalog, CollectionStorageMode, FieldConstraint, FunctionMeta};
 use crate::executor::filter::catalog_dependencies::expression_uses_live_catalog;
@@ -42,8 +44,8 @@ impl Probe {
 
     fn child_action(&self, constraint: &FieldConstraint) -> Option<Action> {
         let foreign_action = match self.action {
-            Action::Delete => foreign_key_action(constraint.foreign_key_on_delete.as_deref()),
-            Action::Update(_) => foreign_key_action(constraint.foreign_key_on_update.as_deref()),
+            Action::Delete => ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()),
+            Action::Update(_) => ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
         };
         match (&self.action, foreign_action) {
             (Action::Delete, ForeignKeyAction::Cascade) => Some(Action::Delete),

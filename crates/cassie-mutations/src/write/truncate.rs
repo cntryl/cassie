@@ -20,10 +20,10 @@ pub struct UnlistedReference {
 /// # Errors
 /// Returns [`UnlistedReference`] when a referencing table is not listed and
 /// `cascade` is false.
-pub fn expand_truncated_tables(
-    listed: &[String],
+pub fn expand_truncated_tables<T>(
+    listed: &[T],
     cascade: bool,
-    mut canonical: impl FnMut(&str) -> String,
+    mut canonical: impl FnMut(&T) -> String,
     mut referencing: impl FnMut(&str) -> Vec<String>,
 ) -> Result<Vec<String>, UnlistedReference> {
     let mut tables = Vec::<String>::new();
@@ -63,17 +63,13 @@ pub fn expand_truncated_tables(
 mod tests {
     use super::*;
 
-    fn identity(name: &str) -> String {
-        name.to_string()
-    }
-
     #[test]
     fn should_deduplicate_listed_tables_case_insensitively() {
         // Arrange
         let listed = vec!["Orders".to_string(), "orders".to_string()];
 
         // Act
-        let tables = expand_truncated_tables(&listed, false, identity, |_| Vec::new());
+        let tables = expand_truncated_tables(&listed, false, |name| name.clone(), |_| Vec::new());
 
         // Assert
         assert_eq!(tables, Ok(vec!["Orders".to_string()]));
@@ -92,7 +88,7 @@ mod tests {
         };
 
         // Act
-        let tables = expand_truncated_tables(&listed, true, identity, referencing);
+        let tables = expand_truncated_tables(&listed, true, |name| name.clone(), referencing);
 
         // Assert
         assert_eq!(
@@ -114,7 +110,7 @@ mod tests {
         };
 
         // Act
-        let result = expand_truncated_tables(&listed, false, identity, referencing);
+        let result = expand_truncated_tables(&listed, false, |name| name.clone(), referencing);
 
         // Assert
         assert_eq!(

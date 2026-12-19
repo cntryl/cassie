@@ -3,7 +3,7 @@
 use cassie_sql::ast::{BinaryOp, Expr};
 
 /// Flatten a conjunction (`a AND b AND ...`) into its leaf predicates, in order.
-pub fn collect_conjuncts<'a>(expr: &'a Expr, conjuncts: &mut Vec<&'a Expr>) {
+pub fn collect_conjuncts<'a, A>(expr: &'a Expr<A>, conjuncts: &mut Vec<&'a Expr<A>>) {
     if let Expr::Binary {
         left,
         op: BinaryOp::And,
@@ -19,7 +19,7 @@ pub fn collect_conjuncts<'a>(expr: &'a Expr, conjuncts: &mut Vec<&'a Expr>) {
 
 /// Borrow the column name and the other operand of `column = value` in either order.
 #[must_use]
-pub fn equality_parts(expr: &Expr) -> Option<(&str, &Expr)> {
+pub fn equality_parts<A>(expr: &Expr<A>) -> Option<(&str, &Expr<A>)> {
     let Expr::Binary {
         left,
         op: BinaryOp::Eq,
@@ -41,9 +41,9 @@ pub fn equality_parts(expr: &Expr) -> Option<(&str, &Expr)> {
 /// `literal_value` evaluates the non-column operand to its JSON value, or
 /// `None` when the operand is not a constant the caller can resolve.
 #[must_use]
-pub fn column_equality<'a>(
-    expr: &'a Expr,
-    literal_value: impl FnOnce(&Expr) -> Option<serde_json::Value>,
+pub fn column_equality<'a, A>(
+    expr: &'a Expr<A>,
+    literal_value: impl FnOnce(&Expr<A>) -> Option<serde_json::Value>,
 ) -> Option<(&'a str, serde_json::Value)> {
     let (field, literal) = equality_parts(expr)?;
     let value = literal_value(literal)?;

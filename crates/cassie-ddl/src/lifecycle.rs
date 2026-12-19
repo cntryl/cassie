@@ -3,4 +3,5 @@
 pub mod composite_field_rename;
 pub mod enum_descriptor_reference;
 pub mod index_key_order;
+pub mod property_graph_dependents;
 pub mod schema_qualifier_rewrite;

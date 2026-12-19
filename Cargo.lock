@@ -868,6 +868,7 @@ name = "cassie-ddl"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-runtime",
  "cassie-sql",
  "serde_json",
 ]

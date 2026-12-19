@@ -1023,6 +1023,7 @@ dependencies = [
  "num-integer",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -1,19 +1,19 @@
 //! Query-controlled value parsing that depends on Cassie runtime ownership.
 
-use crate::types::extended::temporal::{self, TemporalSession};
-use crate::types::extended::{ExtendedType, TypeInputError};
-use crate::types::{TypedValue, Value};
+use cassie_core::types::extended::temporal::{self, TemporalSession};
+use cassie_core::types::extended::{ExtendedType, TypeInputError};
+use cassie_core::types::{TypedValue, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 #[path = "controlled_temporal.rs"]
-pub(crate) mod controlled_temporal;
+pub mod controlled_temporal;
 
 /// Parses a typed value while charging temporal scratch to the query.
 ///
 /// # Errors
 /// Returns a type-input error or a query control/resource error.
-pub(crate) fn parse_text_with_controls(
+pub fn parse_text_with_controls(
     kind: ExtendedType,
     text: &str,
     session: &TemporalSession,
@@ -30,7 +30,7 @@ pub(crate) fn parse_text_with_controls(
 ///
 /// # Errors
 /// Returns a type-input error or a query control/resource error.
-pub(crate) fn cast_from_with_controls(
+pub fn cast_from_with_controls(
     kind: ExtendedType,
     value: &Value,
     session: &TemporalSession,

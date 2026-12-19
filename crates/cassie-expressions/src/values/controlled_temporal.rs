@@ -1,15 +1,15 @@
 //! Query-owned text input for temporal SQL casts and wire parameters.
 
-use crate::types::extended::temporal::tokens::{self, TokenizeError};
-use crate::types::extended::temporal::{self, TemporalSession};
-use crate::types::extended::{ExtendedType, TypeInputError};
-use crate::types::typed::TypedValue;
+use cassie_core::types::extended::temporal::tokens::{self, TokenizeError};
+use cassie_core::types::extended::temporal::{self, TemporalSession};
+use cassie_core::types::extended::{ExtendedType, TypeInputError};
+use cassie_core::types::typed::TypedValue;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 /// Parses temporal SQL text while accounting for tokenizer storage and
 /// propagating the query's interruption signal through token and zone scans.
-pub(crate) fn parse_text(
+pub fn parse_text(
     kind: ExtendedType,
     text: &str,
     session: &TemporalSession,
@@ -141,10 +141,10 @@ fn parse_date(text: &str, decoded: &temporal::decode::Decoded) -> Result<i32, Ty
 #[cfg(test)]
 mod tests {
     use super::parse_text;
-    use crate::config::CassieRuntimeLimits;
-    use crate::types::extended::temporal::{self, TemporalSession};
-    use crate::types::extended::ExtendedType;
-    use crate::types::typed::TypedValue;
+    use cassie_runtime::controls::ExecutionSettings;
+    use cassie_core::types::extended::temporal::{self, TemporalSession};
+    use cassie_core::types::extended::ExtendedType;
+    use cassie_core::types::typed::TypedValue;
     use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::controls::QueryExecutionControls;
     use cassie_runtime::CassieError;
@@ -153,9 +153,9 @@ mod tests {
 
     fn controls(budget: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            &ExecutionSettings {
                 query_memory_budget_bytes: budget,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             },
             std::time::Instant::now(),
         )
@@ -197,7 +197,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             std::time::Instant::now(),
             cancellation.clone(),
         );

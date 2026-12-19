@@ -6,7 +6,7 @@ pub use cassie_core::types::extended::{
 };
 
 #[doc(hidden)]
-pub use crate::types::context::parameter_from_text_with_controls as temporal_parameter_from_text_with_controls;
+pub use crate::values::context::parameter_from_text_with_controls as temporal_parameter_from_text_with_controls;
 
 pub use cassie_core::types::extended::{
     convert_temporal, temporal_column_value, temporal_date_column_value, temporal_display_name,

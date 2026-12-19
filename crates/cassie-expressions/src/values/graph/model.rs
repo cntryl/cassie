@@ -2,9 +2,9 @@
 //! build their record values.
 use uuid::Uuid;
 
-use crate::types::composite::{CompositeRef, RecordValue};
-use crate::types::typed::TypedValue;
-use crate::types::{SqlArray, Value};
+use cassie_core::types::composite::{CompositeRef, RecordValue};
+use cassie_core::types::typed::TypedValue;
+use cassie_core::types::{SqlArray, Value};
 
 /// One typed key component. Variant order is the contract's type order:
 /// smallint, integer, bigint, text, uuid.

@@ -1,16 +1,16 @@
 //! Checked primitive SQL Array copy and raw-shape preservation.
 use super::primitive_copy::{copy_primitive_array, PrimitiveCopyProgress};
-use super::*;
-use crate::config::CassieRuntimeLimits;
+use cassie_core::types::{ArrayDimension, SqlArray, Value};
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
+        &ExecutionSettings {
             query_memory_budget_bytes: budget,
-            ..CassieRuntimeLimits::default()
+            ..ExecutionSettings::default()
         },
         Instant::now(),
     )
@@ -97,7 +97,7 @@ fn should_leave_nonprimitive_array_families_on_the_existing_path() {
         SqlArray::from_elements(vec![Value::String("x".into())]).expect("string"),
         SqlArray::from_elements(vec![Value::Array(SqlArray::empty())]).expect("nested"),
         SqlArray::from_elements(vec![Value::Json(serde_json::json!({"a": 1}))]).expect("json"),
-        SqlArray::from_elements(vec![Value::Typed(crate::types::typed::TypedValue::Date(0))])
+        SqlArray::from_elements(vec![Value::Typed(cassie_core::types::typed::TypedValue::Date(0))])
             .expect("typed"),
     ];
 
@@ -126,7 +126,7 @@ fn should_cancel_during_actual_dimension_with_element_copy() {
     for cancel_dimension in [true, false] {
         let cancel = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancel.clone(),
         );
@@ -184,7 +184,7 @@ fn should_cancel_during_eligibility_before_later_nonprimitive_fallback() {
         .expect("array");
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

@@ -7,23 +7,23 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
 
-use super::{ArrayDimension, SqlArray, Value};
+use cassie_core::types::{ArrayDimension, SqlArray, Value};
 
 #[derive(Clone, Copy)]
-pub(crate) enum PrimitiveCopyProgress {
+pub enum PrimitiveCopyProgress {
     Eligibility,
     Dimension,
     Element,
 }
 
 /// The array allocation must be destroyed before its reservation.
-pub(crate) struct OwnedPrimitiveArray {
+pub struct OwnedPrimitiveArray {
     value: SqlArray,
     memory: QueryMemoryReservation,
 }
 
 impl OwnedPrimitiveArray {
-    pub(crate) fn into_parts(self) -> (SqlArray, QueryMemoryReservation) {
+    pub fn into_parts(self) -> (SqlArray, QueryMemoryReservation) {
         (self.value, self.memory)
     }
 }
@@ -36,7 +36,7 @@ struct PendingArray {
 
 /// Copy only fixed-size primitive carriers, preserving the exact source shape.
 /// Values outside this family are left to the caller's existing fallback.
-pub(crate) fn copy_primitive_array(
+pub fn copy_primitive_array(
     array: &SqlArray,
     source: &QueryMemoryReservation,
     controls: &QueryExecutionControls,

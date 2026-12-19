@@ -5,9 +5,9 @@ use uuid::Uuid;
 
 use super::model::{Direction, ElementKind, ElementRef, KeyPart, Path};
 use super::{GraphTypeKind, GRAPH_SCHEMA};
-use crate::types::composite::RecordValue;
-use crate::types::typed::TypedValue;
-use crate::types::Value;
+use cassie_core::types::composite::RecordValue;
+use cassie_core::types::typed::TypedValue;
+use cassie_core::types::Value;
 
 /// A well-formed value that violates a reserved-type invariant (`22023`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +98,7 @@ fn small_tag(kind: GraphTypeKind, value: &Value, field: &str) -> Checked<i16> {
 
 fn parse_uuid(kind: GraphTypeKind, value: &Value, field: &str) -> Checked<Uuid> {
     match value {
-        Value::String(text) => crate::types::uuid_text::parse(text),
+        Value::String(text) => cassie_core::types::uuid_text::parse(text),
         _ => None,
     }
     .ok_or_else(|| GraphTypeError::new(kind, format!("field {field} must be a uuid")))

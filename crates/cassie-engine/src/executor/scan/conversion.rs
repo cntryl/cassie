@@ -13,7 +13,7 @@ use cassie_storage::adapter::{AccountedDocument, DocumentRef};
 mod accounting;
 mod proven;
 pub(crate) use accounting::identifier_scratch_bytes;
-pub(crate) use proven::{own_proven_document, ProvenLayout};
+pub(crate) use proven::own_proven_document;
 
 pub(super) enum InputBatch {
     Accounted(Vec<AccountedDocument>),

@@ -27,9 +27,11 @@ fn should_decline_proven_fields_that_need_typed_fallback() {
 
     // Act
     let layout = ProvenLayout::resolve(&stored, [("payload", &json)].into_iter());
+    let different_case = ProvenLayout::resolve(&stored, [("Payload", &DataType::Text)].into_iter());
 
     // Assert
     assert!(layout.is_none());
+    assert!(different_case.is_none());
 }
 
 #[test]
@@ -76,6 +78,8 @@ fn should_convert_only_proven_values_that_match_their_typed_carrier() {
     let converted_integer = direct_proven_value(ProvenValue::Integer(41), &integer);
     let converted_text = direct_proven_value(ProvenValue::Text("label".to_owned()), &text);
     let date_fallback = direct_proven_value(ProvenValue::Text("2026-12-18".to_owned()), &date);
+    let wrong_carrier = direct_proven_value(ProvenValue::Integer(41), &text);
+    let boolean = direct_proven_value(ProvenValue::Boolean(true), &DataType::Boolean);
     let null = direct_proven_value(ProvenValue::Null, &DataType::Jsonb);
 
     // Assert
@@ -85,5 +89,7 @@ fn should_convert_only_proven_values_that_match_their_typed_carrier() {
         date_fallback,
         Err(ProvenValue::Text("2026-12-18".to_owned()))
     );
+    assert_eq!(wrong_carrier, Err(ProvenValue::Integer(41)));
+    assert_eq!(boolean, Ok(Value::Bool(true)));
     assert_eq!(null, Ok(Value::Null));
 }

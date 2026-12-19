@@ -16,6 +16,7 @@ use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use cassie_catalog::CollectionSchema;
+use cassie_executor::typed_read_policy::ProvenLayout;
 use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
@@ -96,7 +97,7 @@ struct Relation<'a> {
     /// Opened on the first indexed read, after the projection is settled.
     point_reader: std::cell::OnceCell<RelationPointReader>,
     /// How the reader's proven whole rows map onto the schema, settled by the first one.
-    proven: std::cell::OnceCell<Option<scan::ProvenLayout>>,
+    proven: std::cell::OnceCell<Option<ProvenLayout>>,
 }
 
 impl<'a> Relation<'a> {
@@ -220,7 +221,7 @@ impl<'a> Relation<'a> {
         env: &SourceExecutionEnv<'_>,
         id: &str,
         values: Vec<cassie_storage::adapter::ProvenValue>,
-        layout: &scan::ProvenLayout,
+        layout: &ProvenLayout,
     ) -> Result<BatchRow, QueryError> {
         let (memory, row) =
             scan::own_proven_document(id, values, layout, &self.schema, env.controls)?;

@@ -50,9 +50,7 @@ impl ProvenLayout {
         }
         let lanes = schema_fields
             .map(|(name, data_type)| {
-                if is_row_identity_column(name) || !is_proven_layout_type(data_type) {
-                    return None;
-                }
+                row_lane_conversion(name, data_type)?;
                 stored_names.iter().position(|stored| stored == name)
             })
             .collect::<Option<Vec<_>>>()?;
@@ -84,9 +82,9 @@ pub enum ProvenValue {
 
 /// Converts a proven scalar when its carrier is identical to the typed value.
 ///
-/// On a carrier/type mismatch the original value is returned for the engine's
-/// general stored-value conversion path.
-#[must_use]
+/// # Errors
+/// Returns the original value on a carrier or type mismatch so the caller
+/// can apply the general stored-value conversion.
 pub fn direct_proven_value(value: ProvenValue, data_type: &DataType) -> Result<Value, ProvenValue> {
     match (value, data_type) {
         (ProvenValue::Null, _) => Ok(Value::Null),
@@ -97,18 +95,6 @@ pub fn direct_proven_value(value: ProvenValue, data_type: &DataType) -> Result<V
         (ProvenValue::Text(value), DataType::Text) => Ok(Value::String(value)),
         (value, _) => Err(value),
     }
-}
-
-fn is_proven_layout_type(data_type: &DataType) -> bool {
-    matches!(
-        data_type,
-        DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Boolean
-            | DataType::Text
-            | DataType::Date
-    )
 }
 
 #[cfg(test)]

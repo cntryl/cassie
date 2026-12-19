@@ -1,5 +1,7 @@
-//! Selection-aware access to typed integer columns.
+//! Typed row conversion, sample selection and selection-aware column access.
 pub mod column_vector_eligibility;
+pub mod table_sample_policy;
+pub mod typed_read_policy;
 pub mod validity;
 use validity::Validity;
 #[cfg(test)]

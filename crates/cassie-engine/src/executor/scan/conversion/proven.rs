@@ -10,13 +10,11 @@ use crate::executor::QueryError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_executor::typed_read_policy::{direct_proven_value, ProvenLayout, ProvenValue};
 use cassie_storage::adapter::ProvenValue as StorageProvenValue;
 
 use super::accounting::{proven_full_row_bytes, proven_identifier_scratch};
 use super::check_controls;
-
-pub(crate) use cassie_executor::typed_read_policy::ProvenLayout;
-use cassie_executor::typed_read_policy::{direct_proven_value, ProvenValue};
 
 /// What [`super::own_full_document`] returns for the document `{names: values}`.
 ///

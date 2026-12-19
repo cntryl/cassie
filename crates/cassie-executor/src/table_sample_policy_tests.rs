@@ -16,8 +16,8 @@ fn percentage(value: f64) -> SamplePercentage {
 #[test]
 fn should_round_percentage_to_float4_before_checking_its_range() {
     // Arrange
-    let accepted_after_rounding = 100.0000001_f64;
-    let rejected_after_rounding = 100.00001_f64;
+    let accepted_after_rounding = 100.000_000_1_f64;
+    let rejected_after_rounding = 100.000_01_f64;
 
     // Act
     let full = SamplePercentage::new(accepted_after_rounding);
@@ -29,17 +29,21 @@ fn should_round_percentage_to_float4_before_checking_its_range() {
 }
 
 #[test]
-fn should_skip_hashing_at_zero_and_full_sampling_rates() {
+fn should_skip_hashing_at_sampling_endpoints() {
     // Arrange
     let none = TableSamplePolicy::new(SampleMethod::Bernoulli, percentage(0.0), 1.25);
+    let negative_zero = TableSamplePolicy::new(SampleMethod::System, percentage(-0.0), 1.25);
     let all = TableSamplePolicy::new(SampleMethod::System, percentage(100.0), 1.25);
 
     // Act
     let none_selected = none.selects(ordinal(1), rows_per_block(), |_| panic!("no hash"));
+    let negative_selected =
+        negative_zero.selects(ordinal(1), rows_per_block(), |_| panic!("no hash"));
     let all_selected = all.selects(ordinal(1), rows_per_block(), |_| panic!("no hash"));
 
     // Assert
     assert!(!none_selected);
+    assert!(!negative_selected);
     assert!(all_selected);
 }
 

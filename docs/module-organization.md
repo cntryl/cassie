@@ -23,7 +23,7 @@ owning workspace packages.
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
-| [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed column scan eligibility, validity bitmaps and selected integer lane iteration |
+| [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed row and column scan eligibility, proven-row layouts, direct value conversion, TABLESAMPLE selection, validity bitmaps and selected integer lane iteration |
 | [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity rules, typed payloads, EXCLUDED arguments and conflict decisions |
 | [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Constraint naming and lifecycle, foreign-key dependency and rewrite rules, and stored SQL rewrites |
 | [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Canonical SQL for durable rollup aggregates and predicates |
@@ -43,6 +43,11 @@ records. It must remain independent of `cassie-storage`. The runtime must
 remain independent of SQL, vector and storage crates. The engine, server and
 E2E fixture library depend directly on the catalog, runtime and storage crates.
 The E2E package enables storage test hooks only for development targets.
+
+The executor matches exact stored field names and maps them into schema order
+and returns unsupported carriers for general conversion. The engine opens
+native readers, admits memory and checks cancellation. It evaluates sample
+expressions and supplies the hash used for row and block selection.
 
 The DDL and mutation crates use core values and SQL declarations directly.
 Neither depends on storage. The engine reads the live catalog, authorizes

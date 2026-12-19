@@ -1,6 +1,6 @@
 //! Typed selection policy for the SQL TABLESAMPLE methods.
 
-use std::mem::size_of;
+use std::mem::{size_of, size_of_val};
 use std::num::NonZeroU32;
 
 /// The sampling method selected by SQL.
@@ -15,7 +15,7 @@ pub enum SampleMethod {
 /// A sampling percentage could not be represented as a valid `float4` rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SamplePolicyError {
-    /// The rounded percentage is not finite or outside the inclusive range 0..=100.
+    /// The rounded percentage is non-finite or outside the inclusive range `0..=100`.
     InvalidPercentage,
 }
 
@@ -32,7 +32,6 @@ impl SamplePercentage {
     /// # Errors
     /// Returns [`SamplePolicyError::InvalidPercentage`] for a non-finite rate
     /// or a rounded percentage outside `0..=100`.
-    #[must_use]
     pub fn new(value: f64) -> Result<Self, SamplePolicyError> {
         let value = value
             .to_string()
@@ -80,10 +79,10 @@ impl TableSamplePolicy {
         rows_per_block: NonZeroU32,
         mut hash: impl FnMut(&[u8]) -> u32,
     ) -> bool {
-        if self.percentage.value == 0.0 {
+        if self.percentage.value.abs().to_bits() == 0.0_f64.to_bits() {
             return false;
         }
-        if self.percentage.value == 100.0 {
+        if self.percentage.value.to_bits() == 100.0_f64.to_bits() {
             return true;
         }
         let seed = sample_seed(self.seed, &mut hash);
@@ -114,7 +113,7 @@ fn hash_words(words: &[u32], hash: &mut impl FnMut(&[u8]) -> u32) -> u32 {
         let start = index * size_of::<u32>();
         bytes[start..start + size_of::<u32>()].copy_from_slice(&word.to_le_bytes());
     }
-    hash(&bytes[..words.len() * size_of::<u32>()])
+    hash(&bytes[..size_of_val(words)])
 }
 
 #[cfg(test)]

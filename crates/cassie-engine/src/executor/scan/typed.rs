@@ -8,6 +8,7 @@ use super::{
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
 use crate::types::lanes::RawLanes;
+use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
 use std::mem::size_of;
 
 mod authoritative;
@@ -336,18 +337,9 @@ impl<'a> TypedScanStream<'a> {
 
     /// Whether every scanned column has a lane carrier.
     fn lanes_admitted(&self) -> bool {
-        self.schema.iter().all(|(name, data_type)| {
-            !is_row_identity_column(name)
-                && matches!(
-                    data_type,
-                    DataType::SmallInt
-                        | DataType::Int
-                        | DataType::BigInt
-                        | DataType::Boolean
-                        | DataType::Text
-                        | DataType::Date
-                )
-        })
+        self.schema
+            .iter()
+            .all(|(name, data_type)| row_lane_conversion(name, data_type).is_some())
     }
 
     /// The rows named by `ids`, in that order, as one batch. `None` declines
@@ -381,7 +373,7 @@ impl<'a> TypedScanStream<'a> {
         let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
         let mut columns = Vec::with_capacity(self.schema.len());
         let mut profile = ProfileLanes::default();
-        for ((_, data_type), &index) in self.schema.iter().zip(&slots) {
+        for ((name, data_type), &index) in self.schema.iter().zip(&slots) {
             let shared = slots.iter().filter(|&&slot| slot == index).count() > 1;
             let raw = if shared {
                 lanes[index].clone()
@@ -394,11 +386,19 @@ impl<'a> TypedScanStream<'a> {
                 RawLanes::I64 { .. } => profile.numeric = profile.numeric.saturating_add(rows),
                 _ => {}
             }
-            columns.push(if *data_type == DataType::Date {
-                profile.values = profile.values.saturating_add(rows);
-                lanes::date_column(self.controls, data_type, &raw)?
-            } else {
-                crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+            columns.push(match row_lane_conversion(name, data_type) {
+                Some(RowLaneConversion::Date) => {
+                    profile.values = profile.values.saturating_add(rows);
+                    lanes::date_column(self.controls, data_type, &raw)?
+                }
+                Some(RowLaneConversion::Native) => {
+                    crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+                }
+                None => {
+                    return Err(QueryError::General(
+                        "lane field has no typed row conversion".to_owned(),
+                    ));
+                }
             });
         }
         drop(lanes);

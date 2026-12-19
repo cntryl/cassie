@@ -40,8 +40,9 @@ harness. Storage must also remain independent of the nine subsystems.
 The binder can depend on the catalog for lookup scope. The catalog uses
 `cassie-sql` for index metadata and `cassie-vector` for retained vector index
 records. It must remain independent of `cassie-storage`. The runtime must
-remain independent of SQL, vector and storage crates. The engine and server
-depend directly on the catalog, runtime and storage crates.
+remain independent of SQL, vector and storage crates. The engine, server and
+E2E fixture library depend directly on the catalog, runtime and storage crates.
+The E2E package enables storage test hooks only for development targets.
 
 CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
 One additional ARM64 job exercises platform detection, storage compatibility

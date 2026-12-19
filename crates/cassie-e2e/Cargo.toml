@@ -25,6 +25,7 @@ path = "tests/support/pgwire_helpers/lib.rs"
 cassie-binder.workspace = true
 cassie-catalog.workspace = true
 cassie-runtime.workspace = true
+cassie-storage.workspace = true
 cassie = { path = "../cassie-server" }
 num-traits.workspace = true
 num-bigint.workspace = true

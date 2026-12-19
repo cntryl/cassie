@@ -6,6 +6,7 @@
 pub mod bitwise;
 pub mod boolean;
 pub mod error;
+pub mod hypothetical;
 pub mod interval;
 pub mod numeric;
 pub mod regression;

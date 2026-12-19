@@ -53,6 +53,9 @@ impl RegressionAccumulator {
         }
     }
 
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn update(
         &mut self,
         function: &str,
@@ -118,6 +121,9 @@ impl RegressionAccumulator {
         Ok(())
     }
 
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn merge(&mut self, other: &Self) -> Result<(), AggregateError> {
         if other.count == 0 {
             return Ok(());
@@ -160,6 +166,7 @@ impl RegressionAccumulator {
         Ok(())
     }
 
+    #[must_use]
     pub fn finish(self) -> Value {
         if matches!(self.kind, RegressionKind::Count) {
             return Value::Int64(self.count);
@@ -189,11 +196,13 @@ impl RegressionAccumulator {
         result.map_or(Value::Null, Value::Float64)
     }
 
+    #[must_use]
     pub const fn retained_heap_bytes() -> usize {
         0
     }
 
     /// Floating regression states stay serial so their row order is retained.
+    #[must_use]
     pub const fn requires_row_order() -> bool {
         true
     }

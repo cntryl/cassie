@@ -82,6 +82,9 @@ impl StatisticalAccumulator {
         }
     }
 
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn update(&mut self, function: &str, value: &Value) -> Result<(), AggregateError> {
         if let Moments::PgFloat { cast, state } = &mut self.moments {
             let value = match (*cast, value) {
@@ -170,6 +173,9 @@ impl StatisticalAccumulator {
         };
     }
 
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn merge(&mut self, other: &Self) -> Result<(), AggregateError> {
         if self.result_family == Some(ResultFamily::Float)
             || other.result_family == Some(ResultFamily::Float)
@@ -204,6 +210,9 @@ impl StatisticalAccumulator {
         Ok(())
     }
 
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn finish(self) -> Result<Value, AggregateError> {
         let value = match self.moments {
             Moments::Empty => return Ok(Value::Null),
@@ -233,6 +242,7 @@ impl StatisticalAccumulator {
         Ok(value)
     }
 
+    #[must_use]
     pub fn requires_row_order(&self) -> bool {
         matches!(self.moments, Moments::Float(_) | Moments::PgFloat { .. })
     }
@@ -240,6 +250,9 @@ impl StatisticalAccumulator {
     /// Conservative transition/finalization workspace, including decimal
     /// alignment, coefficient products, division formatting and sqrt temporaries.
     /// The bound counts coefficient bits as bytes before applying its multiplier.
+    ///
+    /// # Errors
+    /// Returns the accumulator error when the transition cannot be represented.
     pub fn working_bytes(&self, input: Option<&Value>) -> Result<usize, AggregateError> {
                 let mut units = 128;
         if let Moments::Exact(state) = &self.moments {
@@ -257,6 +270,7 @@ impl StatisticalAccumulator {
         Ok(mul(units, 64)?)
     }
 
+    #[must_use]
     pub fn retained_heap_bytes(&self) -> usize {
         match &self.moments {
             Moments::Exact(state) => numeric_heap_bytes(&state.sum)

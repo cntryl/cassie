@@ -1,15 +1,16 @@
 //! Shared dependencies backed by Cassie's recorded database CONNECT grants.
 
-use crate::catalog::object_identity::catalog_role_oid;
 use crate::catalog::Catalog;
-use crate::types::{DataType, ObjectIdKind, Value};
+use crate::object_identity::catalog_role_oid;
+use cassie_core::types::{DataType, ObjectIdKind};
 
+use super::row::{int_value, oid_value, string_value};
 use super::VirtualRow;
 
 const PG_AUTHID_OID: i64 = 1260;
 const PG_DATABASE_OID: i64 = 1262;
 
-pub(super) fn schema() -> Vec<(String, DataType)> {
+pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("dbid"),
         oid("classid"),
@@ -21,7 +22,7 @@ pub(super) fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(super) fn rows(catalog: &Catalog) -> Vec<VirtualRow> {
+pub fn rows(catalog: &Catalog) -> Vec<VirtualRow> {
     let databases = catalog.list_databases();
     let mut rows = Vec::new();
 
@@ -46,7 +47,7 @@ pub(super) fn rows(catalog: &Catalog) -> Vec<VirtualRow> {
                 oid_value("classid", PG_DATABASE_OID),
                 oid_value(
                     "objid",
-                    super::virtual_views_pg::database_oid(&database.name),
+                    crate::virtual_views::pg::database_oid(&database.name),
                 ),
                 int_value("objsubid", 0),
                 oid_value("refclassid", PG_AUTHID_OID),
@@ -65,16 +66,4 @@ fn oid(name: &str) -> (String, DataType) {
 
 fn int(name: &str) -> (String, DataType) {
     (name.to_owned(), DataType::Int)
-}
-
-fn oid_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_owned(), Value::Int64(value))
-}
-
-fn int_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_owned(), Value::Int64(value))
-}
-
-fn string_value(name: &str, value: &str) -> (String, Value) {
-    (name.to_owned(), Value::String(value.to_owned()))
 }

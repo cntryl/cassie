@@ -1,7 +1,7 @@
-use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, FunctionArgMeta, FunctionMeta, ProcedureMeta, Volatility};
-use crate::types::{DataType, ObjectIdKind};
-use cassie_catalog::LookupScope;
+use crate::object_identity::ObjectScope;
+use crate::LookupScope;
+use cassie_core::types::{DataType, ObjectIdKind};
 
 const DATABASE: &str = "routine_identity_test";
 

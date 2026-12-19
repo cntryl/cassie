@@ -1,9 +1,9 @@
 //! `regtype` input and output for user-defined types.
 
 use super::ObjectScope;
-use crate::types::ObjectIdentifierError;
-use cassie_catalog::object_identity::strip_array_dimensions;
+use crate::object_identity::strip_array_dimensions;
 use cassie_core::catalog::identifier::qualified_name;
+use cassie_core::types::ObjectIdentifierError;
 
 impl ObjectScope<'_> {
     /// A user type named by `text`, including its scalar or array OID.
@@ -31,7 +31,7 @@ impl ObjectScope<'_> {
             }
         };
         let search_order = self.scope.relation_search_order();
-        Ok(cassie_catalog::user_types::resolve_user_type_identifier(
+        Ok(crate::user_types::resolve_user_type_identifier(
             self.catalog,
             self.scope.database,
             &search_order,
@@ -44,12 +44,7 @@ impl ObjectScope<'_> {
     /// `regtype` output for a user type, qualified when `search_path` hides it.
     pub(super) fn user_type_label(&self, oid: u32) -> Option<String> {
         let search_order = self.scope.relation_search_order();
-        cassie_catalog::user_types::user_type_label(
-            self.catalog,
-            self.scope.database,
-            &search_order,
-            oid,
-        )
+        crate::user_types::user_type_label(self.catalog, self.scope.database, &search_order, oid)
     }
 }
 

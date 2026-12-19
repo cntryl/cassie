@@ -1,11 +1,12 @@
-use crate::types::DataType;
+use cassie_core::types::DataType;
 
-use super::{bool_value, int_value, string, VirtualRow};
+use crate::virtual_views::row::{bool_value, int_value, string};
+use crate::virtual_views::VirtualRow;
 
-pub(super) const DEFAULT_COLLATION_OID: i64 = 100;
+pub const DEFAULT_COLLATION_OID: i64 = 100;
 const C_COLLATION_OID: i64 = 950;
 
-pub(in crate::catalog::virtual_views) fn schema() -> Vec<(String, DataType)> {
+pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         text("collname"),
@@ -14,7 +15,7 @@ pub(in crate::catalog::virtual_views) fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
-pub(in crate::catalog::virtual_views) fn rows() -> Vec<VirtualRow> {
+pub fn rows() -> Vec<VirtualRow> {
     [
         ("default", DEFAULT_COLLATION_OID, "d"),
         ("C", C_COLLATION_OID, "c"),
@@ -32,7 +33,7 @@ pub(in crate::catalog::virtual_views) fn rows() -> Vec<VirtualRow> {
     .collect()
 }
 
-pub(super) fn type_oid(data_type: &DataType) -> i64 {
+pub fn type_oid(data_type: &DataType) -> i64 {
     match data_type {
         DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } => DEFAULT_COLLATION_OID,
         DataType::Name => C_COLLATION_OID,
@@ -44,7 +45,7 @@ pub(super) fn type_oid(data_type: &DataType) -> i64 {
 fn oid(name: &str) -> (String, DataType) {
     (
         name.to_owned(),
-        DataType::ObjectId(crate::types::ObjectIdKind::Oid),
+        DataType::ObjectId(cassie_core::types::ObjectIdKind::Oid),
     )
 }
 

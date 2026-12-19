@@ -5,8 +5,8 @@
 
 pub use cassie_sql::ast::*;
 
-pub use cassie_catalog::subquery_outcome::{SubqueryExprWidthError, SubqueryRows};
 pub use cassie_catalog::subquery_outcome::SubqueryOutcome;
+pub use cassie_catalog::subquery_outcome::{SubqueryExprWidthError, SubqueryRows};
 
 pub type AlterTableOperation = cassie_sql::ast::AlterTableOperation<SubqueryOutcome>;
 pub type AlterTableStatement = cassie_sql::ast::AlterTableStatement<SubqueryOutcome>;

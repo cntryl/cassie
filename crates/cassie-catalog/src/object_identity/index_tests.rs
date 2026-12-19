@@ -3,8 +3,8 @@ use crate::catalog::{
     canonical_relation_name, Catalog, ExtensionMeta, IndexKind, IndexMeta,
     VectorAnnCatalogIdentityIds, VectorCatalogIdentitySet, VectorDistanceOperatorIds,
 };
-use crate::types::ObjectIdKind;
-use cassie_catalog::LookupScope;
+use crate::LookupScope;
+use cassie_core::types::ObjectIdKind;
 
 fn index(kind: IndexKind, name: &str) -> IndexMeta {
     IndexMeta {

@@ -1,5 +1,5 @@
-use super::Catalog;
-use crate::types::{DataType, Value};
+use crate::catalog::Catalog;
+use cassie_core::types::{DataType, Value};
 
 pub type VirtualRow = Vec<(String, Value)>;
 

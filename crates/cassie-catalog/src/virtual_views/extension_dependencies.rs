@@ -5,18 +5,19 @@
 //! `pg_depend.objid` always joins its catalog row. Nothing is emitted for an
 //! extension that is not installed in the requested database.
 
-use crate::catalog::object_identity::{normal_oid, stored_namespace_oid};
 use crate::catalog::{Catalog, ExtensionMeta};
-use crate::types::Value;
+use crate::object_identity::{normal_oid, stored_namespace_oid};
+use cassie_core::types::Value;
 
-use super::{int_value, oid_value, string_value, VirtualRow};
+use super::row::{int_value, oid_value, string_value};
+use super::VirtualRow;
 
 const PG_TYPE_OID: i64 = 1247;
 const PG_PROC_OID: i64 = 1255;
 const PG_OPERATOR_OID: i64 = 2617;
 const PG_EXTENSION_OID: i64 = 3079;
 
-pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let extensions = current_database.map_or_else(
         || catalog.list_extensions(),
         |database| catalog.list_extensions_for_database(database),

@@ -2,11 +2,11 @@ use crate::catalog::{
     canonical_schema_name, Catalog, RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege,
     SchemaId,
 };
-use crate::types::Value;
-use cassie_catalog::object_identity::quote_identifier;
+use crate::object_identity::quote_identifier;
+use cassie_core::types::Value;
 use std::collections::HashMap;
 
-pub(super) fn schema_acl(catalog: &Catalog, current_database: Option<&str>, schema: &str) -> Value {
+pub fn schema_acl(catalog: &Catalog, current_database: Option<&str>, schema: &str) -> Value {
     let Some(database_name) = current_database else {
         return Value::Null;
     };
@@ -28,7 +28,7 @@ pub(super) fn schema_acl(catalog: &Catalog, current_database: Option<&str>, sche
     )
 }
 
-pub(super) fn table_acl(
+pub fn table_acl(
     catalog: &Catalog,
     current_database: Option<&str>,
     relation: &str,

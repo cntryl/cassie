@@ -1,8 +1,8 @@
-use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, EnumTypeMeta, ENUM_TYPE_FORMAT_VERSION};
-use crate::types::enum_type::EnumMember;
-use crate::types::ObjectIdKind;
-use cassie_catalog::LookupScope;
+use crate::object_identity::ObjectScope;
+use crate::LookupScope;
+use cassie_core::types::enum_type::EnumMember;
+use cassie_core::types::ObjectIdKind;
 
 const DATABASE: &str = "enum_identity_test";
 

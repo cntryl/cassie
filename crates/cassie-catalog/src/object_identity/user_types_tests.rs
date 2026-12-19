@@ -1,12 +1,12 @@
-use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
     Catalog, CollectionMeta, CompositeTypeMeta, EnumTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION,
     ENUM_TYPE_FORMAT_VERSION,
 };
-use crate::types::composite::CompositeField;
-use crate::types::enum_type::EnumMember;
-use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
-use cassie_catalog::LookupScope;
+use crate::object_identity::ObjectScope;
+use crate::LookupScope;
+use cassie_core::types::composite::CompositeField;
+use cassie_core::types::enum_type::EnumMember;
+use cassie_core::types::{DataType, ObjectIdKind, ObjectIdentifierError};
 
 const DATABASE: &str = "user_type_identity_test";
 
@@ -205,7 +205,7 @@ fn should_not_label_a_foreign_database_row_type_as_a_current_regtype() {
     );
     let search_path = path(&["public"]);
     let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
-    let foreign_oid = crate::catalog::object_identity::normal_oid(81_001).unwrap();
+    let foreign_oid = crate::object_identity::normal_oid(81_001).unwrap();
 
     // Act
     let label = scope.label(ObjectIdKind::RegType, foreign_oid);

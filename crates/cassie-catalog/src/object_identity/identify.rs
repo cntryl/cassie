@@ -5,9 +5,9 @@
 //! routines, extensions and roles. A class outside that set is an error; an
 //! object that does not exist yields PostgreSQL's all-`NULL` shape.
 use super::{catalog_index_oid, ObjectScope, RelationIdentity};
-use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
-use cassie_catalog::builtin_identity::{builtin_identities, BuiltinTypeRow};
-use cassie_catalog::object_identity::quote_identifier;
+use crate::builtin_identity::{builtin_identities, BuiltinTypeRow};
+use crate::object_identity::quote_identifier;
+use cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID;
 
 const RELATION_CLASS: u32 = 1259;
 const TYPE_CLASS: u32 = 1247;
@@ -146,7 +146,7 @@ impl ObjectScope<'_> {
 
     /// A known user table can participate in a PostgreSQL publication. Named
     /// views, indexes and built-in relations do not have that relation kind.
-    pub(crate) fn relation_is_publishable(&self, oid: u32) -> Option<bool> {
+    pub fn relation_is_publishable(&self, oid: u32) -> Option<bool> {
         let relation = self.relation_by_oid(oid)?;
         Some(
             oid >= FIRST_NORMAL_OBJECT_ID
@@ -307,7 +307,7 @@ impl ObjectScope<'_> {
             });
         }
         let (schema, name, is_array) =
-            cassie_catalog::user_types::user_type_parts(self.catalog, self.scope.database, oid)?;
+            crate::user_types::user_type_parts(self.catalog, self.scope.database, oid)?;
         let qualified = format!("{}.{}", quote_identifier(&schema), quote_identifier(&name));
         Some(if is_array {
             TypeIdentity {
@@ -327,7 +327,7 @@ impl ObjectScope<'_> {
 
 /// The `pg_attribute.attname` PostgreSQL gives the dropped column `attnum`.
 #[must_use]
-pub(crate) fn dropped_column_name(attnum: i32) -> String {
+pub fn dropped_column_name(attnum: i32) -> String {
     format!("........pg.dropped.{attnum}........")
 }
 

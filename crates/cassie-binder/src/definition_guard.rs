@@ -105,8 +105,7 @@ mod tests {
 
         // Act
         for sql in cases {
-            let expression =
-                crate::parser::parse_expression(sql).expect("function clause syntax");
+            let expression = crate::parser::parse_expression(sql).expect("function clause syntax");
             let error = super::expression(&expression)
                 .expect_err("scalar modifiers cannot enter persisted definitions");
 

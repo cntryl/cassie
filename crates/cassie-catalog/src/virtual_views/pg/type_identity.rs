@@ -1,8 +1,8 @@
 //! Classification of existing builtin and private catalog types.
-use crate::types::DataType;
-use cassie_catalog::builtin_identity::BuiltinTypeRow;
+use crate::builtin_identity::BuiltinTypeRow;
+use cassie_core::types::DataType;
 
-pub(super) fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
+pub fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     if let Some(metadata) = builtin {
         return metadata.typtype.to_string();
     }
@@ -17,7 +17,7 @@ pub(super) fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> St
     }
 }
 
-pub(super) fn category(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
+pub fn category(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     if let Some(metadata) = builtin {
         return metadata.category.to_string();
     }

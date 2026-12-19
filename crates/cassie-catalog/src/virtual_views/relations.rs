@@ -3,9 +3,9 @@ use super::VirtualRow;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, SequenceMeta,
 };
-use crate::types::{DataType, Value};
+use cassie_core::types::{DataType, Value};
 
-pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::SchemaFactory> {
+pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
     match name {
         "pg_catalog.pg_tables" => Some(|| {
             vec![
@@ -55,8 +55,8 @@ pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::
         }),
         "pg_catalog.pg_sequence" => Some(|| {
             vec![
-                oid("seqrelid", crate::types::ObjectIdKind::Oid),
-                oid("seqtypid", crate::types::ObjectIdKind::Oid),
+                oid("seqrelid", cassie_core::types::ObjectIdKind::Oid),
+                oid("seqtypid", cassie_core::types::ObjectIdKind::Oid),
                 bigint("seqstart"),
                 bigint("seqincrement"),
                 bigint("seqmax"),
@@ -69,11 +69,7 @@ pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::
     }
 }
 
-pub(super) fn rows(
-    catalog: &Catalog,
-    name: &str,
-    database: Option<&str>,
-) -> Option<Vec<VirtualRow>> {
+pub fn rows(catalog: &Catalog, name: &str, database: Option<&str>) -> Option<Vec<VirtualRow>> {
     let mut rows = match name {
         "pg_catalog.pg_tables" => {
             catalog
@@ -126,11 +122,8 @@ pub(super) fn rows(
                 vec![
                     number(
                         "seqrelid",
-                        crate::catalog::object_identity::stored_relation_oid(
-                            catalog,
-                            &sequence.name,
-                        )
-                        .map_or(0, i64::from),
+                        crate::object_identity::stored_relation_oid(catalog, &sequence.name)
+                            .map_or(0, i64::from),
                     ),
                     number("seqtypid", sequence.data_type.type_oid()),
                     number("seqstart", sequence.start_value),
@@ -223,7 +216,7 @@ fn sequence_row(sequence: &SequenceMeta) -> VirtualRow {
 fn visible(name: &str, database: Option<&str>) -> bool {
     database.is_none_or(|database| relation_belongs_to_database(name, database))
 }
-fn oid(name: &str, kind: crate::types::ObjectIdKind) -> (String, DataType) {
+fn oid(name: &str, kind: cassie_core::types::ObjectIdKind) -> (String, DataType) {
     (name.to_owned(), DataType::ObjectId(kind))
 }
 

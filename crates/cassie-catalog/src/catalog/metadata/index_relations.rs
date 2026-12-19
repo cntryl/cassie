@@ -124,12 +124,7 @@ impl Catalog {
             .get(key)
             .and_then(IndexMeta::catalog_oid)
             .unwrap_or_else(|| {
-                let candidate = metadata.catalog_oid().unwrap_or_else(|| {
-                    cassie_core::catalog::object_identity::stable_index_oid(&format!(
-                        "{}.{}",
-                        metadata.collection, metadata.name
-                    ))
-                });
+                let candidate = crate::catalog::indexes::catalog_index_oid(metadata);
                 cassie_core::catalog::object_identity::available_legacy_index_oid(
                     candidate,
                     |oid| {

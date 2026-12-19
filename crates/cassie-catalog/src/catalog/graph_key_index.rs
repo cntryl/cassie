@@ -4,16 +4,17 @@
 //! so both decide index usability the same way.
 
 use super::{Catalog, IndexKind, IndexMeta};
-use crate::app::CassieSession;
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 
-/// The scalar index of `table` on exactly `columns`, in any column order, usable by the
-/// session's snapshot, with, for each index field, the position of its column in `columns`.
+/// The scalar index of `table` on exactly `columns`, in any column order, that `visible`
+/// accepts (the caller decides snapshot visibility), with, for each index field, the
+/// position of its column in `columns`.
 /// Partial and expression indexes never qualify, and neither does an index with a nullable
 /// suffix: those rows may be absent from the index entirely.
 #[must_use]
 pub fn scalar_key_index(
     catalog: &Catalog,
-    session: Option<&CassieSession>,
+    visible: impl Fn(&IndexMeta, &Catalog) -> bool,
     table: &str,
     columns: &[String],
 ) -> Option<(IndexMeta, Vec<usize>)> {
@@ -33,7 +34,7 @@ pub fn scalar_key_index(
             let constraints = catalog.get_constraints(table);
             if !suffix.iter().all(|field| {
                 constraints.iter().any(|constraint| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(field, &constraint.field)
+                    ColumnIdentifierPath::matches_stored_field(field, &constraint.field)
                         && (constraint.not_null || constraint.primary_key)
                 })
             }) {
@@ -43,9 +44,9 @@ pub fn scalar_key_index(
         let order = prefix
             .iter()
             .map(|field| {
-                columns.iter().position(|column| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(field, column)
-                })
+                columns
+                    .iter()
+                    .position(|column| ColumnIdentifierPath::matches_stored_field(field, column))
             })
             .collect::<Option<Vec<_>>>()?;
         let mut seen = order.clone();
@@ -54,7 +55,7 @@ pub fn scalar_key_index(
         if seen.len() != columns.len() {
             return None;
         }
-        if session.is_some_and(|session| !session.transaction_index_visible(&index, catalog)) {
+        if !visible(&index, catalog) {
             return None;
         }
         Some((index, order))

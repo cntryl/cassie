@@ -5,11 +5,11 @@
 //! created, so it survives restart and `CREATE OR REPLACE` and is never reused.
 //! A routine stored without an `object_id` publishes no OID.
 use super::ObjectScope;
+use crate::builtin_identity::{builtin_array_oid, builtin_identities, BuiltinProcRow};
 use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
-use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
-use cassie_catalog::builtin_identity::{builtin_array_oid, builtin_identities, BuiltinProcRow};
-use cassie_catalog::object_identity::{builtin_type_oid, quote_identifier, signature};
+use crate::object_identity::{builtin_type_oid, quote_identifier, signature};
 use cassie_core::catalog::identifier::qualified_name;
+use cassie_core::types::{DataType, ObjectIdKind, ObjectIdentifierError};
 
 const PG_CATALOG: &str = "pg_catalog";
 const FUNCTION_KIND: char = 'f';

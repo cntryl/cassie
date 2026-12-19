@@ -5,15 +5,14 @@ use cassie_runtime::CassieError;
 pub use cassie_sql::definition_guard::{field_type, literal};
 
 pub fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
-    cassie_sql::definition_guard::validate(check)
-        .map_err(crate::definition_guard::definition_error)
+    cassie_sql::definition_guard::validate(check).map_err(crate::definition_guard::definition_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cassie_catalog::catalog::ConstraintOperator;
     use crate::ast::Expr;
+    use cassie_catalog::catalog::ConstraintOperator;
     use cassie_core::types::DataType;
     use cassie_sql::definition_guard::exact_eq;
     #[test]

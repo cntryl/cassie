@@ -99,68 +99,163 @@ fn should_declare_direct_dependencies_for_sql_semantics() {
     }
 }
 
+const SUBSYSTEMS: [&str; 8] = [
+    "cassie-binder",
+    "cassie-catalog",
+    "cassie-ddl",
+    "cassie-executor",
+    "cassie-expressions",
+    "cassie-maintenance",
+    "cassie-mutations",
+    "cassie-planner",
+];
+
+/// The subsystems each subsystem may depend on directly. The read pipeline is
+/// layered; mutations, DDL and maintenance receive rows from the engine instead
+/// of depending on the executor.
+const ALLOWED_SUBSYSTEM_EDGES: [(&str, &[&str]); 8] = [
+    ("cassie-catalog", &[]),
+    ("cassie-expressions", &["cassie-catalog"]),
+    ("cassie-binder", &["cassie-catalog", "cassie-expressions"]),
+    (
+        "cassie-planner",
+        &["cassie-binder", "cassie-catalog", "cassie-expressions"],
+    ),
+    (
+        "cassie-executor",
+        &["cassie-catalog", "cassie-expressions", "cassie-planner"],
+    ),
+    ("cassie-mutations", &["cassie-catalog", "cassie-expressions"]),
+    ("cassie-ddl", &["cassie-binder", "cassie-catalog"]),
+    ("cassie-maintenance", &["cassie-catalog", "cassie-expressions"]),
+];
+
+fn transitive_dependencies<'a>(
+    packages: &'a HashMap<String, Package>,
+    root: &'a str,
+) -> HashSet<&'a str> {
+    let mut pending = vec![root];
+    let mut seen = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            pending.extend(
+                packages[name]
+                    .dependencies
+                    .iter()
+                    .filter(|dep| dep.kind.is_none())
+                    .map(|dep| dep.name.as_str())
+                    .filter(|dep| packages.contains_key(*dep)),
+            );
+        }
+    }
+    seen.remove(root);
+    seen
+}
+
 #[test]
 fn should_keep_subsystems_independent_of_engine() {
     // Arrange
     let packages = workspace_packages();
 
-    let subsystems = [
-        "cassie-binder",
-        "cassie-catalog",
-        "cassie-ddl",
-        "cassie-executor",
-        "cassie-expressions",
-        "cassie-maintenance",
-        "cassie-mutations",
-        "cassie-planner",
-    ];
-
-    // Act
-    for subsystem in subsystems
+    for subsystem in SUBSYSTEMS
         .into_iter()
         .chain(["cassie-runtime", "cassie-storage"])
     {
-        let mut pending = vec![subsystem];
-        let mut seen = HashSet::new();
-        while let Some(name) = pending.pop() {
-            if seen.insert(name) {
-                pending.extend(
-                    packages[name]
-                        .dependencies
-                        .iter()
-                        .map(|dep| dep.name.as_str())
-                        .filter(|dep| packages.contains_key(*dep)),
-                );
-            }
-        }
+        // Act
+        let reached = transitive_dependencies(&packages, subsystem);
 
         // Assert
-        let extra_forbidden: &[&str] = match subsystem {
-            "cassie-catalog" | "cassie-ddl" | "cassie-mutations" => &["cassie-storage"],
-            "cassie-runtime" => &[
-                "cassie-storage",
-                "cassie-sql",
-                "cassie-vector",
-                "cassie-search",
-                "cassie-embeddings",
-            ],
-            _ => &[],
-        };
-        for forbidden in ["cassie-engine", "cassie", "cassie-e2e"]
-            .into_iter()
-            .chain(subsystems)
-            .chain(extra_forbidden.iter().copied())
-        {
-            if forbidden == subsystem
-                || (subsystem, forbidden) == ("cassie-binder", "cassie-catalog")
-            {
-                continue;
-            }
+        for forbidden in ["cassie-engine", "cassie", "cassie-e2e"] {
             assert!(
-                !seen.contains(forbidden),
+                !reached.contains(forbidden),
                 "{subsystem} depends on {forbidden}"
             );
         }
+    }
+}
+
+#[test]
+fn should_depend_only_on_allowed_subsystems() {
+    // Arrange
+    let packages = workspace_packages();
+
+    for (subsystem, allowed) in ALLOWED_SUBSYSTEM_EDGES {
+        // Act
+        let direct: Vec<_> = packages[subsystem]
+            .dependencies
+            .iter()
+            .filter(|dep| dep.kind.is_none())
+            .map(|dep| dep.name.as_str())
+            .filter(|dep| SUBSYSTEMS.contains(dep))
+            .collect();
+
+        // Assert
+        for dependency in direct {
+            assert!(
+                allowed.contains(&dependency),
+                "{subsystem} may not depend on {dependency}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_reach_storage_only_from_the_executor() {
+    // Arrange
+    let packages = workspace_packages();
+
+    for subsystem in SUBSYSTEMS
+        .into_iter()
+        .filter(|name| *name != "cassie-executor")
+        .chain(["cassie-runtime"])
+    {
+        // Act
+        let reached = transitive_dependencies(&packages, subsystem);
+
+        // Assert
+        assert!(
+            !reached.contains("cassie-storage"),
+            "{subsystem} depends on cassie-storage"
+        );
+    }
+}
+
+#[test]
+fn should_keep_storage_below_every_subsystem() {
+    // Arrange
+    let packages = workspace_packages();
+
+    // Act
+    let reached = transitive_dependencies(&packages, "cassie-storage");
+
+    // Assert
+    for subsystem in SUBSYSTEMS {
+        assert!(
+            !reached.contains(subsystem),
+            "cassie-storage depends on {subsystem}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_runtime_independent_of_sql_and_specialist_crates() {
+    // Arrange
+    let packages = workspace_packages();
+
+    // Act
+    let reached = transitive_dependencies(&packages, "cassie-runtime");
+
+    // Assert
+    for forbidden in [
+        "cassie-sql",
+        "cassie-vector",
+        "cassie-search",
+        "cassie-embeddings",
+    ] {
+        assert!(
+            !reached.contains(forbidden),
+            "cassie-runtime depends on {forbidden}"
+        );
     }
 }
 

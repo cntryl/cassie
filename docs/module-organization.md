@@ -34,18 +34,37 @@ owning workspace packages.
 ### Engine extraction boundaries
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
-walks transitive workspace dependencies for the eight subsystems, the runtime
-and storage. All ten must remain independent of the engine, server and
-integration harness. Storage must also remain independent of the eight
-subsystems. The runtime is the shared execution layer below every subsystem:
-it owns the query error, diagnostics, execution controls, memory accounting
-and result builders, any subsystem or storage may depend on it, and it depends
-only on `cassie-core`.
-The binder can depend on the catalog for lookup scope. The catalog uses
-`cassie-sql` for index metadata and `cassie-vector` for retained vector index
-records. It must remain independent of `cassie-storage`. The runtime must
-remain independent of SQL, vector, search, embedding and storage crates. The engine, server and
-E2E fixture library depend directly on the catalog, runtime and storage crates.
+enforces the layering below. The eight subsystems, the runtime and storage
+must remain independent of the engine, server and integration harness.
+
+- **Shared layers.** `cassie-core` holds values and types. `cassie-sql` holds
+  syntax. `cassie-runtime` is the shared execution layer: it owns the query
+  error, diagnostics, execution controls, memory accounting and result
+  builders, and depends only on `cassie-core`. It must stay independent of SQL,
+  vector, search, embedding and storage crates. `cassie-storage` is the single
+  Midge adapter and stays below every subsystem.
+- **Read pipeline.** Each subsystem may depend only on the subsystems listed:
+
+  | Subsystem | May depend on |
+  |---|---|
+  | `cassie-catalog` | none |
+  | `cassie-expressions` | catalog |
+  | `cassie-binder` | catalog, expressions |
+  | `cassie-planner` | binder, catalog, expressions |
+  | `cassie-executor` | planner, expressions, catalog |
+
+  Value semantics and the built-in function registry belong to expressions, so
+  the binder, evaluator and executor share one definition.
+- **Effects beside the pipeline.** `cassie-mutations` and `cassie-maintenance`
+  may depend on catalog and expressions. `cassie-ddl` may depend on binder and
+  catalog. None of them depends on the executor: the engine supplies their
+  source rows through narrow inputs and keeps transactions and publication.
+- **Storage access.** Among the subsystems only the executor may reach
+  `cassie-storage`. The catalog uses `cassie-sql` for index metadata and
+  `cassie-vector` for retained vector index records.
+
+The engine, server and E2E fixture library depend directly on the catalog,
+runtime and storage crates.
 The E2E package enables storage test hooks only for development targets.
 
 The executor matches exact stored field names and maps them into schema order

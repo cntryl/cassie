@@ -386275,7 +386275,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 122,
-      "sha256": "865352a193957e325ebc3ab6c945eaee48db787658a270414ad6a6a0de2822e6",
+      "sha256": "f7282ce64df037e802d5eb52aa06d37a2d9257679455fa216717b7746e2f2d0b",
       "test_declarations": 2,
       "registered_suites": [
         "compatibility"

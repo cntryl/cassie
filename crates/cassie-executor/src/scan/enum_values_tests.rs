@@ -1,6 +1,6 @@
 use super::*;
-use crate::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
-use crate::types::{EnumMember, EnumType};
+use cassie_core::types::enum_type::{sort_order_at, ENUM_STORAGE_KEY};
+use cassie_core::types::{EnumMember, EnumType};
 
 fn mood() -> EnumRef {
     EnumRef::new(EnumType {
@@ -56,7 +56,7 @@ fn should_restore_a_stored_enum_array_with_typed_elements() {
     // Arrange
     let data_type = DataType::Array(Box::new(DataType::Enum(mood())));
     let array = SqlArray::new(
-        vec![crate::types::ArrayDimension {
+        vec![cassie_core::types::ArrayDimension {
             length: 2,
             lower_bound: 1,
         }],

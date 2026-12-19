@@ -29,7 +29,7 @@ pub(crate) use composite_arrays::element_descriptor as composite_array_descripto
 pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
-mod enum_values;
+use cassie_executor::scan::enum_values;
 pub(crate) use character_arrays::{
     hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
 };

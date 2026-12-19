@@ -2,3 +2,4 @@
 
 pub mod ranked_candidate;
 pub mod vector_page_rows;
+pub mod fulltext_float_option;

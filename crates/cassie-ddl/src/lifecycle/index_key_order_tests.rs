@@ -1,5 +1,5 @@
 use super::key_order_matches_value_order;
-use crate::types::{DataType, DomainType};
+use cassie_core::types::{DataType, DomainType};
 
 fn domain(base: DataType) -> DataType {
     DataType::Domain(
@@ -26,7 +26,7 @@ fn should_prove_exact_index_order_only_for_integer_domain_bases() {
         .into_iter()
         .map(|data_type| key_order_matches_value_order(&data_type));
     let inexact = [
-        DataType::Extended(crate::types::extended::ExtendedType::Numeric(None)),
+        DataType::Extended(cassie_core::types::extended::ExtendedType::Numeric(None)),
         DataType::Date,
         DataType::Timestamp,
     ]

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use super::composite_view_rewrite::selects_attribute;
+use cassie_ddl::lifecycle::composite_field_rename::selects_attribute;
 use super::view_dependents::{parsed_select, views_reading, with_transitive_dependents};
 use super::Cassie;
 use crate::catalog::composite_types::data_type_depends_on;

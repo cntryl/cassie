@@ -876,7 +876,7 @@ fn scalar_index_order_needs_sql_sort(
         .skip(shape.equality_prefix_len)
         .take(shape.order_columns_used)
         .any(|field| {
-            !super::index_probe_canonicalization::index_key_order_is_sort_order(
+            !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
                 cassie
                     .catalog
                     .field_type(

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use cassie_executor::retrieval::vector_page_rows::{direct_page_rows, exact_page_rows};
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use std::time::Instant;
 
@@ -139,22 +140,6 @@ fn run_exact_vector_top_k(
     Ok(Some(rows))
 }
 
-/// Rows requested per storage page.
-///
-/// A page of decoded rows is accounted at roughly `EXACT_DECODED_BYTES_PER_COMPONENT` bytes per
-/// vector component until the rows are scored, so the page is sized to keep that in-flight
-/// charge near `EXACT_PAGE_BYTE_TARGET` instead of scaling it with the 1,024-row executor batch.
-pub(crate) fn exact_page_rows(dimensions: usize) -> usize {
-    let row_bytes = dimensions
-        .saturating_mul(EXACT_DECODED_BYTES_PER_COMPONENT)
-        .max(1);
-    (EXACT_PAGE_BYTE_TARGET / row_bytes).clamp(1, EXACT_PAGE_ROWS_MAX)
-}
-
-const EXACT_PAGE_BYTE_TARGET: usize = 1 << 20;
-const EXACT_DECODED_BYTES_PER_COMPONENT: usize = 512;
-const EXACT_PAGE_ROWS_MAX: usize = 256;
-
 /// How the streamed exact scan treats rows it cannot score.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StreamMode {
@@ -287,7 +272,7 @@ fn stream_exact_vector_candidates(
             schema: schema.as_ref(),
             skipped_field,
         };
-        let page_rows = super::exact_direct::direct_page_rows(spec.query.len());
+        let page_rows = direct_page_rows(spec.query.len());
         let mut state = super::exact_direct::DirectScan {
             cursor: &mut cursor,
             column: &column,
@@ -566,21 +551,4 @@ pub(super) fn validate_exact_vector(
         )));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::exact_page_rows;
-
-    #[test]
-    fn should_size_exact_pages_to_the_in_flight_byte_target() {
-        // Arrange
-        let widths = [1usize, 3, 384, 1_536, 16_000];
-
-        // Act
-        let pages = widths.map(exact_page_rows);
-
-        // Assert
-        assert_eq!(pages, [256, 256, 5, 1, 1]);
-    }
 }

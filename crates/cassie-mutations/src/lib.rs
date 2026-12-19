@@ -2,6 +2,7 @@
 
 mod conflict;
 mod insert_payload;
+pub mod insert_source;
 pub mod write;
 
 pub use conflict::{

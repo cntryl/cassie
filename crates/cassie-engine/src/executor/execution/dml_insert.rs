@@ -248,9 +248,16 @@ fn prepare_insert_source_rows(
     let source_width = source_rows
         .rows()
         .first()
-        .map_or_else(|| insert_source_width(statement, schema), Vec::len);
+        .map_or_else(
+            || cassie_mutations::insert_source::insert_source_width(statement, schema),
+            Vec::len,
+        );
     let target_fields = insert_target_fields(statement, schema, source_width)?;
-    validate_insert_source_rows(source_rows.rows(), target_fields.len())?;
+    cassie_mutations::insert_source::validate_insert_source_rows(
+        source_rows.rows(),
+        target_fields.len(),
+    )
+    .map_err(QueryError::General)?;
     let (target_fields, rows) = super::identity_insert::apply_identity_policy(
         cassie,
         statement,
@@ -436,25 +443,6 @@ fn insert_source_rows(
     }
 }
 
-fn insert_source_width(
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
-) -> usize {
-    match &statement.source {
-        InsertSource::Values(rows) => rows.first().map_or(0, Vec::len),
-        InsertSource::Select(select) => {
-            if matches!(
-                select.projection.as_slice(),
-                [crate::sql::ast::SelectItem::Wildcard]
-            ) {
-                schema.fields.len()
-            } else {
-                select.projection.len()
-            }
-        }
-    }
-}
-
 fn payload_from_insert_row(
     target_fields: &[FieldMeta],
     source_row: &[Value],
@@ -472,22 +460,6 @@ fn payload_from_insert_row(
         );
     }
     Ok(payload)
-}
-
-fn validate_insert_source_rows(
-    source_rows: &[Vec<InsertValue>],
-    target_field_count: usize,
-) -> Result<(), QueryError> {
-    for row in source_rows {
-        if row.len() != target_field_count {
-            return Err(QueryError::General(format!(
-                "INSERT column/value counts mismatch: {} columns, {} values",
-                target_field_count,
-                row.len()
-            )));
-        }
-    }
-    Ok(())
 }
 
 struct InsertExecutionContext<'a> {

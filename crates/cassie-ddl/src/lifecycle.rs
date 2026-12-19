@@ -1,0 +1,5 @@
+//! Relation and dependent-object lifecycle rules over explicit inputs.
+
+pub mod composite_field_rename;
+pub mod enum_descriptor_reference;
+pub mod index_key_order;

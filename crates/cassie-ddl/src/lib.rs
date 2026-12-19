@@ -3,6 +3,7 @@
 pub mod constraint_lifecycle;
 pub mod domain_view_text;
 pub mod enum_view_text;
+pub mod lifecycle;
 pub mod sql_text_tokens;
 
 #[cfg(test)]

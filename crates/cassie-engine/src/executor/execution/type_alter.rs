@@ -8,13 +8,15 @@
 
 use super::command_output::empty as empty_command;
 use super::composite_view_dependents::{plain_qualifiers, views_selecting_attribute};
-use super::composite_view_rewrite::{rename_field_selections, renamed_type_views};
+use super::composite_view_rewrite::renamed_type_views;
 use super::type_command::{
     diagnostic, relation_name_occupied, rename_collision, set_schema_collision, ROOT_OID,
 };
 use super::type_publish::{publish_change, Altered};
 use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::composite_alter::TypeAlterError;
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_ddl::lifecycle::composite_field_rename::rename_field_selections;
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, local_name,
     CompositeTypeMeta, ViewMeta, DEFAULT_SCHEMA,
@@ -205,7 +207,13 @@ fn renamed_attribute_views(
     for mut view in dependents {
         let view_name = local_name(&view.name);
         let qualifiers = plain_qualifiers(cassie, &view);
-        let renamed = rename_field_selections(&view.query, from, to, &qualifiers);
+        let renamed = rename_field_selections(
+            &view.query,
+            from,
+            to,
+            &qualifiers,
+            &quote_identifier,
+        );
         let Some(query) = renamed.query.filter(|_| !renamed.ambiguous) else {
             return Err(diagnostic(
                 "0A000",

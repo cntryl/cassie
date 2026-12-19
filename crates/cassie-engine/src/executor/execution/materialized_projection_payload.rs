@@ -85,7 +85,7 @@ fn encode_observing(
             super::super::check_timeout(controls)?;
         }
         let payload = serde_json::Value::Object(payload);
-        let id = super::deterministic_row_id(index, &payload);
+        let id = cassie_maintenance::projections::identity::deterministic_row_id(index, &payload);
         output.documents.push((id, payload));
         output.owners.push(SourceOwners {
             _query: query,

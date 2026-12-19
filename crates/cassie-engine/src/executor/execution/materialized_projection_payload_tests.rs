@@ -88,7 +88,7 @@ fn should_preserve_duplicate_field_replacement_with_identifier() {
         .publish_with(|docs| {
             // Assert
             assert_eq!(docs[0].1["same"], 2);
-            assert_eq!(docs[0].0, super::super::deterministic_row_id(0, &docs[0].1));
+            assert_eq!(docs[0].0, cassie_maintenance::projections::identity::deterministic_row_id(0, &docs[0].1));
             Ok(())
         })
         .expect("write");

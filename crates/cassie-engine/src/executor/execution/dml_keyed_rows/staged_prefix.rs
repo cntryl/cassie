@@ -1,6 +1,7 @@
 //! Discover staged composite probes without allocating their predicate values.
 
-use super::{eligible_composite_index, equality_parts, DmlRowRequest, Expr};
+use super::{eligible_composite_index, DmlRowRequest, Expr};
+use cassie_mutations::write::equality::equality_parts;
 use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};

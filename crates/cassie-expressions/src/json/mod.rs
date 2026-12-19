@@ -2,4 +2,5 @@
 
 pub mod containment_number;
 pub mod document;
+pub mod owned_dimension;
 pub mod equality;

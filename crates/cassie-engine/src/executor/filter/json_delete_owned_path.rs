@@ -4,8 +4,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 
-#[path = "json_delete_owned_dimension.rs"]
-mod dimension;
+use cassie_expressions::json::owned_dimension as dimension;
 
 #[cfg(test)]
 #[path = "json_delete_owned_path_tests.rs"]
@@ -281,7 +280,9 @@ fn parse_observing(
     mut observe: impl FnMut(Progress),
 ) -> Result<Option<OwnedPath>, QueryError> {
     controls.check_interruption()?;
-    if let Some((length, body)) = dimension::body(input, controls, &mut observe)? {
+    if let Some((length, body)) =
+        dimension::body(input, controls, &mut || observe(Progress::Dimension))?
+    {
         return match parse_flat_observing(body, controls, &mut observe) {
             Ok(Some(path)) if path.values.len() == length => Ok(Some(path)),
             Ok(_) | Err(QueryError::Cassie(CassieError::ArrayInput(_))) => Ok(None),

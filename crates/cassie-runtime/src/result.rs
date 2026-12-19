@@ -619,7 +619,7 @@ impl<C: ResultControls> QueryResultBuilder<'_, C> {
             self.memory.absorb(memory);
             return Ok(());
         }
-        allocation::grow_vec(&mut self.binary_metadata, 1, &mut self.memory)
+        allocation::grow_vec(&mut self.binary_metadata, 1, &mut self.memory).map_err(Into::into)
     }
 
     fn try_extend_real_nan_bits(

@@ -112,66 +112,11 @@ pub(super) fn probe_comparison_is_exact(
         Some(crate::types::DataType::Extended(crate::types::extended::ExtendedType::Real)) => {
             crate::types::extended::index_key::real_probe_index_carrier(value).is_some()
         }
-        Some(data_type) => key_order_matches_value_order(&data_type),
+        Some(data_type) => cassie_ddl::lifecycle::index_key_order::key_order_matches_value_order(
+            &data_type,
+        ),
         // A name `field_type` cannot resolve (a dotted quoted column) keeps its
         // legacy exact probe; `probe_field_type` resolves the types that need keys.
         None => true,
     }
 }
-
-/// Types whose stored key order and equality are their value order and
-/// equality, so an index probe reaches exactly the matching rows. A type that
-/// is not listed here is not assumed exact: its probes fall back to the SQL
-/// filter until its key encoding is proven order-preserving.
-fn key_order_matches_value_order(data_type: &crate::types::DataType) -> bool {
-    use crate::types::DataType;
-    matches!(
-        data_type,
-        DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Boolean
-            | DataType::Name
-            | DataType::Uuid
-            | DataType::Bytea
-            | DataType::Date
-            | DataType::Time
-            | DataType::Timestamp
-            | DataType::Json
-            | DataType::Jsonb
-    ) || matches!(
-        data_type,
-        DataType::Domain(domain)
-            if matches!(
-                &domain.base,
-                DataType::SmallInt | DataType::Int | DataType::BigInt
-            )
-    )
-}
-
-/// Types whose index key byte order is the SQL sort order, so an ordered index
-/// scan may stand in for `ORDER BY`. Anything not listed is sorted by SQL.
-pub(super) fn index_key_order_is_sort_order(data_type: Option<&crate::types::DataType>) -> bool {
-    use crate::types::extended::ExtendedType;
-    use crate::types::DataType;
-    matches!(
-        data_type,
-        Some(
-            DataType::SmallInt
-                | DataType::Int
-                | DataType::BigInt
-                | DataType::Float
-                | DataType::Boolean
-                | DataType::Uuid
-                | DataType::Bytea
-                | DataType::Date
-                | DataType::Time
-                | DataType::Timestamp
-                | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
-        )
-    )
-}
-
-#[cfg(test)]
-#[path = "index_probe_canonicalization_tests.rs"]
-mod tests;

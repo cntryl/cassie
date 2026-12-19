@@ -177,6 +177,9 @@ fn should_keep_replacement_healthy_after_old_worker_error() {
     crate::app::query_failure_watchdog::complete_child(CASE);
 }
 
+#[path = "authority_tests/implicit_table.rs"]
+mod implicit_table;
+
 #[test]
 fn should_fail_current_owner_after_worker_error() {
     // Arrange
@@ -335,7 +338,6 @@ fn should_keep_recovered_epoch_healthy_after_old_worker_error() {
     }
     crate::app::query_failure_watchdog::complete_child(CASE);
 }
-
 #[test]
 fn should_preserve_independent_implicit_owner_after_worker_promotion() {
     const CASE: &str = "private_promotion";
@@ -986,36 +988,4 @@ fn should_recheck_pgwire_recovery_when_saturated_after_healthy_check() {
         assert!(failed);
     }
     crate::app::query_failure_watchdog::complete_child(CASE);
-}
-
-#[test]
-fn should_forward_worker_authority_to_implicit_table_creation() {
-    // Arrange: create an actual implicit owner before the real wire worker runs.
-    let (cassie, session) = fixture();
-    session
-        .begin_implicit_transaction()
-        .expect("implicit owner");
-    let owner = session.transaction_unique_owner_id();
-    let epoch = session.rollback_epoch_for_test();
-    let (observed_tx, observed_rx) = mpsc::sync_channel(1);
-    let _hook =
-        super::authority_test_hooks::install_on_implicit_ddl(&cassie, &session, observed_tx);
-
-    // Act: the hook must observe the actual authority received by implicit DDL.
-    let result = run_entry_sql(
-        &cassie,
-        &session,
-        PgwireEntry::Text,
-        "CREATE TABLE worker_authority (id BIGINT PRIMARY KEY)",
-    );
-    let observed = observed_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("implicit DDL authority");
-    let schema = cassie.catalog.get_schema("worker_authority");
-
-    // Assert
-    assert!(result.is_ok());
-    assert_eq!(observed, Some((owner, epoch)));
-    assert!(schema.is_some());
-    assert_eq!(session.transaction_status(), "idle");
 }

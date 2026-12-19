@@ -69,6 +69,7 @@ use cassie_catalog::virtual_views::extensions as virtual_views_extensions;
 mod virtual_views_pg;
 use cassie_catalog::virtual_views::procedures as virtual_views_procedures;
 use cassie_catalog::virtual_views::projections as virtual_views_projections;
+use virtual_views_pg::row_sort_key;
 #[path = "virtual_views_property_graphs.rs"]
 mod virtual_views_property_graphs;
 use cassie_catalog::virtual_views::relations as virtual_views_relations;
@@ -86,6 +87,7 @@ use cassie_catalog::virtual_views::row::{
 use cassie_catalog::virtual_views::shared_dependencies as virtual_views_shared_dependencies;
 use cassie_catalog::virtual_views::storage as virtual_views_storage;
 use cassie_catalog::virtual_views::timezones as virtual_views_timezones;
+pub(super) use virtual_views_session_objects::{optional_timestamp_value, session_readable};
 
 #[cfg(test)]
 #[path = "virtual_views_schema_tests.rs"]
@@ -987,57 +989,5 @@ fn data_type_name(data_type: &DataType) -> String {
         DataType::Domain(descriptor) => data_type_name(&descriptor.base),
         DataType::ObjectId(kind) => kind.name().to_string(),
         DataType::Extended(kind) => kind.name().to_string(),
-    }
-}
-
-fn optional_timestamp_value(name: &str, value: Option<i64>) -> (String, Value) {
-    (
-        name.to_string(),
-        value.map_or(Value::Null, |micros| {
-            let postgres_epoch_offset =
-                crate::types::extended::temporal::calendar::UNIX_TO_POSTGRES_SECS
-                    * crate::types::extended::temporal::calendar::USECS_PER_SEC;
-            micros
-                .checked_sub(postgres_epoch_offset)
-                .map_or(Value::Null, |micros| {
-                    Value::Typed(crate::types::typed::TypedValue::TimestampTz(micros))
-                })
-        }),
-    )
-}
-
-fn row_sort_key(row: &VirtualRow) -> String {
-    row.iter()
-        .map(|(_, value)| match value {
-            Value::String(value) => value.clone(),
-            Value::Int64(value) => value.to_string(),
-            Value::Null => String::new(),
-            Value::Bool(value) => value.to_string(),
-            Value::Float64(value) => value.to_string(),
-            Value::Vector(value) => format!("{:?}", value.values),
-            Value::Json(value) => value.to_string(),
-            Value::Array(value) => value.to_storage_json().to_string(),
-            Value::Typed(value) => value.text(),
-        })
-        .collect::<Vec<_>>()
-        .join("|")
-}
-
-/// Whether `session` may read a relation, for the `information_schema` filters.
-/// With no session every relation is visible.
-fn session_readable<'a>(
-    catalog: &'a Catalog,
-    current_database: Option<&'a str>,
-    session: Option<&'a CassieSession>,
-) -> impl Fn(&str) -> bool + 'a {
-    move |name| {
-        session.is_none_or(|session| {
-            crate::app::relation_readable(
-                catalog,
-                current_database.unwrap_or("postgres"),
-                session,
-                name,
-            )
-        })
     }
 }

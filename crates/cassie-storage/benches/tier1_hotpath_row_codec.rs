@@ -154,7 +154,7 @@ fn measure_sales_rows(runner: &mut stress::CassieStressRunner) {
         ),
     ];
     let cases = kernels.map(|(workload, kernel)| {
-        let case = stress::StressCase::new(workload, "micro").runtime_contract(
+        let case = stress::StressCase::new(workload, "sales_rows_12k").runtime_contract(
             stress::FixtureDeclaration::new(
                 performance_benchmarks::FixtureClass::Kernel,
                 0,

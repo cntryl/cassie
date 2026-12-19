@@ -140,6 +140,10 @@ mod unary_numeric;
 
 use functions::{evaluate_function, parse_vector_text};
 
+#[path = "filter/predicate.rs"]
+mod predicate;
+pub(super) use predicate::bool_to_predicate;
+
 #[cfg(test)]
 pub(crate) use search::{prepare_query_terms, SingleFieldSearchContext};
 pub(crate) use search::{
@@ -973,14 +977,6 @@ fn eval_not_expr<R: RowAccess + ?Sized>(
 ) -> Result<ScalarValue, QueryError> {
     let value = eval_scalar_with_context(row, expr, context)?;
     Ok(value.predicate_result()?.not().into_scalar())
-}
-
-fn bool_to_predicate(value: bool) -> PredicateResult {
-    if value {
-        PredicateResult::True
-    } else {
-        PredicateResult::False
-    }
 }
 
 #[cfg(test)]

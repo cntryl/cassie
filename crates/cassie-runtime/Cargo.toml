@@ -19,3 +19,14 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_runtime"
+harness = false
+path = "benches/tier1_hotpath_runtime.rs"
+
+[[bench]]
+name = "tier2_subsystem_runtime"
+harness = false
+path = "benches/tier2_subsystem_runtime.rs"

@@ -1,5 +1,6 @@
 use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_maintenance::projections::manifest::{hash_metadata_matches, ExpectedHashMetadata};
 use cassie_storage::adapter::{RootHashRecord, RowHashRecord, StoredHashState};
 use std::collections::BTreeMap;
 
@@ -321,14 +322,22 @@ pub(super) fn compare_projection(
     let (state, mismatches, unverifiable, actual_digest) = match root {
         Some(root)
             if root.state == StoredHashState::Current
-                && manifest_hash_metadata_matches(&manifest, &root, &mut compatibility_status)
+                && hash_metadata_matches(
+                    &manifest,
+                    &expected_hash_metadata(&root),
+                    &mut compatibility_status,
+                )
                 && root.digest == manifest_digest =>
         {
             ("equal", 0_i64, 0_u64, Some(root.digest))
         }
         Some(root)
             if root.state == StoredHashState::Current
-                && manifest_hash_metadata_matches(&manifest, &root, &mut compatibility_status) =>
+                && hash_metadata_matches(
+                    &manifest,
+                    &expected_hash_metadata(&root),
+                    &mut compatibility_status,
+                ) =>
         {
             diagnostic_sample.push("root-digest-mismatch".to_string());
             ("mismatch", 1_i64, 0_u64, Some(root.digest))
@@ -412,66 +421,15 @@ fn comparison_result(
     Ok(result.finish()?)
 }
 
-fn manifest_hash_metadata_matches(
-    manifest: &serde_json::Value,
-    root: &RootHashRecord,
-    compatibility_status: &mut String,
-) -> bool {
-    manifest_field_matches(manifest, "algorithm", &root.algorithm, compatibility_status)
-        && manifest_field_matches(
-            manifest,
-            "digest_length",
-            &root.digest_length.to_string(),
-            compatibility_status,
-        )
-        && manifest_field_matches(
-            manifest,
-            "canonical_encoder_version",
-            &root.canonical_encoder_version.to_string(),
-            compatibility_status,
-        )
-        && manifest_field_matches(
-            manifest,
-            "row_hash_version",
-            &root.row_hash_version.to_string(),
-            compatibility_status,
-        )
-        && manifest_field_matches(
-            manifest,
-            "range_hash_version",
-            &root.range_hash_version.to_string(),
-            compatibility_status,
-        )
-        && manifest_field_matches(
-            manifest,
-            "root_hash_version",
-            &root.root_hash_version.to_string(),
-            compatibility_status,
-        )
-}
-
-fn manifest_field_matches(
-    manifest: &serde_json::Value,
-    key: &str,
-    expected: &str,
-    compatibility_status: &mut String,
-) -> bool {
-    let Some(actual) = manifest.get(key) else {
-        *compatibility_status = format!("incompatible-missing-{key}");
-        return false;
-    };
-    let matches = actual.as_str().map_or_else(
-        || {
-            actual
-                .as_u64()
-                .is_some_and(|value| value.to_string() == expected)
-        },
-        |value| value == expected,
-    );
-    if !matches {
-        *compatibility_status = format!("incompatible-{key}");
+fn expected_hash_metadata(root: &RootHashRecord) -> ExpectedHashMetadata<'_> {
+    ExpectedHashMetadata {
+        algorithm: &root.algorithm,
+        digest_length: root.digest_length,
+        canonical_encoder_version: root.canonical_encoder_version,
+        row_hash_version: root.row_hash_version,
+        range_hash_version: root.range_hash_version,
+        root_hash_version: root.root_hash_version,
     }
-    matches
 }
 
 fn stored_hash_state(state: &StoredHashState) -> &'static str {

@@ -630,6 +630,10 @@ fn reserve_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
 ) -> Result<(), RequestMemoryRefusal> {
+    // Empty owners retain the tracker for later growth without charging any budget.
+    if bytes == 0 {
+        return Ok(());
+    }
     try_reserve_tracker_memory(tracker, bytes).inspect_err(|refusal| {
         if matches!(
             refusal,

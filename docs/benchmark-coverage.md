@@ -161,3 +161,30 @@ alternate AB and BA for six pairs per affected workload on matched executable
 paths. Inspect per-operation medians and p95, throughput, quality, tracked
 peak bytes, process RSS and completed work. Repeat unclear comparisons on
 fresh paths. Treat local results as evidence for this host only.
+
+### Core optimization targets
+
+The original implementation is A (`fab45a35`, core source from
+`3d764419`). The checkpoint is B (`dae5f795`, core source from
+`46ba6fa4`). Both ran the same 173 scenarios. Repeated default-profile
+comparisons found a 14% improvement for 128 overlapping leases and a 33%
+improvement for 128 shared lease transfers. Peaks and query results agreed.
+B is the comparison point for additional changes.
+
+| Candidate | Primary goal against B | Related workload |
+| --- | --- | --- |
+| Skip byte accounting when creating an empty lease | At least 20% lower median time per empty local or shared lease | Nested growth, refusal, rollback, transfer and release |
+| Compare normalized text directly | At least 20% lower median time for short and long text comparisons, and 10% lower for 128- and 1,024-value extrema batches | Aim for 5% lower median latency in the embedded text aggregate |
+
+An empty lease keeps its tracker identity and can grow against the same
+limits. Text comparison keeps legacy and fixed-width timestamp ordering.
+Keep a candidate when at least five of six alternating pairs show an
+improvement on the affected workload and the paired median reduction is
+above 5% and twice the median absolute deviation of the paired changes.
+Inspect p95, operation counts, memory peaks and query results. Repeat
+inconclusive measurements on fresh matched paths. Investigate any embedded
+query regression above 5% in median, p95 or throughput.
+
+The [PostgreSQL 19.0 baseline](evidence/postgresql-19-baseline-2026-12-19/README.md)
+is the comparison for the completed crate-by-crate pass. Use the existing
+local workload tiers to evaluate each crate in dependency order.

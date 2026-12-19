@@ -57,14 +57,14 @@ mod tests {
     #[test]
     fn should_flatten_nested_conjunctions_in_order() {
         // Arrange
-        let expr = Expr::Binary {
+        let expr: Expr = Expr::Binary {
             left: Box::new(Expr::Binary {
-                left: Box::new(Expr::Column("a".to_string())),
+                left: Box::new(Expr::<()>::Column("a".to_string())),
                 op: BinaryOp::And,
-                right: Box::new(Expr::Column("b".to_string())),
+                right: Box::new(Expr::<()>::Column("b".to_string())),
             }),
             op: BinaryOp::And,
-            right: Box::new(Expr::Column("c".to_string())),
+            right: Box::new(Expr::<()>::Column("c".to_string())),
         };
         let mut conjuncts = Vec::new();
 
@@ -85,10 +85,10 @@ mod tests {
     #[test]
     fn should_reject_null_equality_value() {
         // Arrange
-        let expr = Expr::Binary {
-            left: Box::new(Expr::Column("id".to_string())),
+        let expr: Expr = Expr::Binary {
+            left: Box::new(Expr::<()>::Column("id".to_string())),
             op: BinaryOp::Eq,
-            right: Box::new(Expr::Column("other".to_string())),
+            right: Box::new(Expr::<()>::Column("other".to_string())),
         };
 
         // Act

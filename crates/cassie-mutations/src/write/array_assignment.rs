@@ -115,9 +115,9 @@ pub fn set_array_element(
         elements = expanded;
         lower_bound = index;
     }
-    let relative_index = index.checked_sub(lower_bound).ok_or_else(|| {
-        ArrayAssignmentError::General("array subscript is out of range".into())
-    })?;
+    let relative_index = index
+        .checked_sub(lower_bound)
+        .ok_or_else(|| ArrayAssignmentError::General("array subscript is out of range".into()))?;
     let position = usize::try_from(relative_index)
         .map_err(|_| ArrayAssignmentError::General("array subscript is out of range".into()))?;
     if index > upper_bound {
@@ -140,8 +140,9 @@ pub fn set_array_element(
     elements[position] = value;
     *array = SqlArray::new(
         vec![ArrayDimension {
-            length: i32::try_from(elements.len())
-                .map_err(|_| ArrayAssignmentError::General("array dimension exceeds INT4".into()))?,
+            length: i32::try_from(elements.len()).map_err(|_| {
+                ArrayAssignmentError::General("array dimension exceeds INT4".into())
+            })?,
             lower_bound,
         }],
         elements,
@@ -192,8 +193,9 @@ pub fn set_array_slice(
         }
         (
             array.dimensions()[0].lower_bound,
-            usize::try_from(array.dimensions()[0].length)
-                .map_err(|_| ArrayAssignmentError::General("array dimension out of range".into()))?,
+            usize::try_from(array.dimensions()[0].length).map_err(|_| {
+                ArrayAssignmentError::General("array dimension out of range".into())
+            })?,
             array.elements().to_vec(),
         )
     };
@@ -220,8 +222,9 @@ pub fn set_array_slice(
     }
     let old_upper = old_lower
         .checked_add(
-            i32::try_from(old_length)
-                .map_err(|_| ArrayAssignmentError::General("array dimension exceeds INT4".into()))?,
+            i32::try_from(old_length).map_err(|_| {
+                ArrayAssignmentError::General("array dimension exceeds INT4".into())
+            })?,
         )
         .and_then(|exclusive| exclusive.checked_sub(1))
         .ok_or_else(|| ArrayAssignmentError::General("array upper bound exceeds INT4".into()))?;
@@ -233,11 +236,9 @@ pub fn set_array_slice(
         .map_err(|_| {
             ArrayAssignmentError::General("array slice upper bound out of range".into())
         })?;
-        elements
-            .try_reserve(extra)
-            .map_err(|error| {
-                ArrayAssignmentError::General(format!("cannot expand array slice: {error}"))
-            })?;
+        elements.try_reserve(extra).map_err(|error| {
+            ArrayAssignmentError::General(format!("cannot expand array slice: {error}"))
+        })?;
         let new_length = elements
             .len()
             .checked_add(extra)
@@ -260,8 +261,9 @@ pub fn set_array_slice(
     elements[start..end].clone_from_slice(&replacement.elements()[..target_length]);
     *array = SqlArray::new(
         vec![ArrayDimension {
-            length: i32::try_from(elements.len())
-                .map_err(|_| ArrayAssignmentError::General("array dimension exceeds INT4".into()))?,
+            length: i32::try_from(elements.len()).map_err(|_| {
+                ArrayAssignmentError::General("array dimension exceeds INT4".into())
+            })?,
             lower_bound: old_lower,
         }],
         elements,

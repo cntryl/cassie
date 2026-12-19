@@ -5,7 +5,7 @@ use super::{Cell, QueryError};
 use crate::sql::ast::Expr;
 use crate::types::integer::{self, IntegerArithmeticError};
 use crate::types::temporal::{is_canonical_timestamp_text, timestamp_order_text};
-use crate::types::{DataType, IntegerOperation, IntegerWidth, Value};
+use crate::types::{IntegerOperation, IntegerWidth, Value};
 
 pub(super) fn integer_arithmetic(
     operation: IntegerOperation,
@@ -85,14 +85,6 @@ pub(super) fn in_list(
 
 pub(super) fn is_text_cell(cell: Cell<'_>) -> bool {
     text_value(cell).is_some()
-}
-
-pub(super) const fn integer_width_type(width: IntegerWidth) -> DataType {
-    match width {
-        IntegerWidth::I16 => DataType::SmallInt,
-        IntegerWidth::I32 => DataType::Int,
-        IntegerWidth::I64 => DataType::BigInt,
-    }
 }
 
 fn is_null(cell: Cell<'_>) -> bool {

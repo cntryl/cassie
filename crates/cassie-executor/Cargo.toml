@@ -13,6 +13,7 @@ test-hooks = []
 [dependencies]
 cassie-runtime.workspace = true
 cassie-core.workspace = true
+cassie-expressions.workspace = true
 cassie-sql.workspace = true
 cassie-storage.workspace = true
 num-bigint.workspace = true

@@ -8,6 +8,7 @@ pub mod ordering;
 pub mod retrieval;
 pub mod scan;
 pub mod table_sample_policy;
+pub mod typed_batch;
 pub mod typed_read_policy;
 pub mod validity;
 use validity::Validity;

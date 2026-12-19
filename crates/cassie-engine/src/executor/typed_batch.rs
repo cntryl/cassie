@@ -11,7 +11,7 @@ use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::CassieError;
 
 mod bound;
-pub(crate) mod capability;
+pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
 
 mod integer_filter;

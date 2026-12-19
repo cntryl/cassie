@@ -11,8 +11,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | Order | Crate | Review state |
 | --- | --- | --- |
 | 1 | cassie-core | Reviewed, accepted for the next crate |
-| 2 | cassie-runtime | Measured and awaiting review |
-| 3–5 | cassie-sql, cassie-vector, cassie-catalog | Pending |
+| 2 | cassie-runtime | Reviewed, accepted for the next crate |
+| 3 | cassie-sql | In progress |
+| 4–5 | cassie-vector, cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
@@ -316,3 +317,71 @@ already admits zero bytes without updating the counters. Preserve one
 interruption check per plain value, a zero-size lease, and refusal before
 allocating native type renderings. The final six pairs compare the retained
 cache shortcut against the original runtime with that restoration applied.
+
+## SQL audit
+
+The [crate's public modules](../crates/cassie-sql/src/lib.rs) expose
+syntax carriers, lexical preflight and statement and expression parsing,
+identifier and projection keys, AST traversal and attachment mapping,
+and declaration validation. Cassie parses from borrowed text spans.
+The private scanners have no separate token-stream interface. Cover them
+through the public preflight, expression and statement paths.
+
+The existing isolated cases extract a field key from a qualified quoted
+reference and read the body of a tagged dollar literal. The former builds
+the path during timing despite its `prebuilt_identifier_key` name. The
+existing parser timings cover 128 identical parameterized SELECTs, five
+qualified-operator chain lengths and 14 application read shapes. Core
+converters and engine binding and planning have separate benchmark owners.
+
+The only SQL production change between `3d764419` and `46ba6fa4` is
+`516548d9` in `column_identifier.rs`. It builds a field key directly from
+the final component and encodes stored spelling directly. The prior paths
+built one-component paths for those calls. Both comparison builds include
+the accepted core and runtime changes and the same expanded fixtures.
+
+### Syntax and identifier coverage
+
+The first column names files or groups under `crates/cassie-sql/src`. New
+isolated cases use `tier1_hotpath_sql` and the `sql_` prefix. New subsystem
+cases use `tier2_subsystem_parser` and the `sql_parser_` prefix.
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Scan separators, comments, quotes, dollar bodies, Unicode and resource bounds, `parser/{lexical,preflight}` | server simple query and engine session text, parser entry | `dollar_quoted_content`, `dollar_*`, `escape_prefix`, `preflight_*` | Grammar, mixed batch and diagnostics | Generated LIMIT and quoted projection | Tagged and untagged bodies, nonmatching delimiters, UTF-8 and line/block comment boundaries, exact error kinds and nesting boundary | Planned | Internal scanner steps compose inside public calls. Transport splitting belongs to pgwire |
+| Parse identifiers, preserve spelling and encode field, namespace, label and row keys, `column_identifier`, `ast_identifier`, `identifier_text`, `projection_slot` | binder aliases and field resolution, engine sort and projection, planner access paths | `prebuilt_identifier_key`, `stored_*`, `field_*`, `full_*`, `namespace_*`, `raw_*`, `parse_*`, `match_*`, label, display, canonical, candidate and slot cases | Identifier keys and wide projection | Generated LIMIT and quoted projection | Unquoted ASCII folding, case-preserved quoted identifiers, punctuation, escaped quotes, invalid path, UTF-8 at the identifier byte limit, exact key and candidate order | Planned | Binder resolution, row lookup and storage have separate owners |
+| Count and rewrite positional parameter text, `parser/parameter_text` | engine SQL-level prepared EXECUTE | `parameter_{scan,rewrite}` | AST traversal and mixed batch cover distinct consumers | — | Repeated and sparse indices, quotes and comment exclusions, UTF-8 and partial replacement, exact output | Planned | SQL-level stateful PREPARE/EXECUTE timing belongs to the session owner |
+| Parse literal and operator carriers, `parser/{expr,operators,qualified_operators,string_literals,numeric_literals,temporal_syntax,array_subscript,row_predicates,truth_predicates}` | parser projection, predicates, defaults and checks | `literal_*`, `operator_precedence` | Qualified operators, wide projection, nested grammar and diagnostics | Generated LIMIT and typed numeric projection | Associativity, precedence, unary and qualified operators, exact literal values and kinds, nested and malformed input | Planned | Type conversion and operator evaluation are core and expressions work |
+| Parse query trees, `parser/{query*,clauses,with_statement,subquery_syntax,graph_table*,json_table*,set_function_source}` | engine scoped parsing and binder query dispatch | — | Existing SELECT and application, grammar joins, nested CTE and set operations, windows, JSON_TABLE, GRAPH_TABLE and wide projection | Generated LIMIT and quoted projection | Multiple relations, aliases, projection widths, windows, subqueries, CTEs and set inputs. Inspect AST structure and parameter slots | Planned | Executing graph or JSON table functions is outside the syntax kernel |
+| Parse DML and session statements, `parser/{dml*,merge,copy,truncate,statements*}` | engine session router, pgwire COPY and transaction control | — | Grammar DML and mixed statements | — | INSERT, UPDATE, DELETE, MERGE, settings and transactions, exact variant, body and route | Planned | Mutation application, transaction lifecycle and COPY transport use their owning suites |
+| Parse and validate declarations, `parser/{schema*,types*,domain*,enum*,retention,rollups,materialized*}`, `definition_guard`, `default_expression`, `sequence_default` | engine schema binding and recovery, DDL validation, maintenance | Registry and definition operations where concentrated | Grammar table, index, routine, maintenance, invalid declaration, durable validation and mixed statements | — | Constraints, column spellings and types, routine body boundaries and legacy validation. Check accepted definitions and typed rejection | Planned | Schema publishing and persistence belong to DDL, catalog and storage. Pure declarations add no separate timed operation |
+| Traverse, map and route syntax, `ast_visit`, `attachment`, `parameter_count`, `statement_routing`, `registry` | binder preparation and attachment, logical planner and dependency inspection | AST parameters, route and registry hit or miss | Preparsed AST traversal, nested attachment rebinding and grammar expression shapes | — | Sparse and repeated slots, nested statements, classification, child order and attachment payload where exercised | Planned | Generated registry metadata and no-op maps have no independent system entry |
+
+### Declaration and storage boundaries
+
+`catalog_declarations`, `declarations` and `composite_unique` carry index
+and field metadata and normalize composite constraints. CREATE TABLE and
+CREATE INDEX exercise their syntax carriers. Catalog-dependent comparison,
+constraint merging and index descriptor construction are composed in DDL,
+planner and storage. Leave those timings with the owners that supply
+resolved schemas and published index or constraint state. Scope callbacks in
+`parser/{domain_scope,enum_scope,type_scope}` borrow catalog lookup provided
+by the engine. Type declarations and casts exercise the parser's syntax
+path, with callback I/O and catalog resolution covered by those owners.
+
+### Embedded mapping
+
+The existing generated-source LIMIT checks the common SELECT, filter, limit
+and generated alias path with warm statement reuse. The quoted projection
+alternates two texts across one statement cache slot, checks exact output names
+including `Out.Col`, and traverses qualified quoted and unquoted references.
+Assert one statement-cache miss per completed query. Compare row values, EXPLAIN
+access path, fallback and request peak. Both cases use in-memory Midge and
+disable result caching. The existing local-storage column aggregate also reaches
+`reference_field_key` and `stored_field_key` in the engine's aggregate
+acceleration path even when it reuses a prepared statement. Its exact aggregate
+and scan and fallback checks retain their existing owner.
+
+Keep parser, identifier and end-to-end operations distinct in the report.
+Issue [#1855](https://github.com/cntryl/cassie/issues/1855) owns repeated
+simple-wire parsing in the engine and protocol path.

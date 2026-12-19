@@ -1,7 +1,11 @@
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_sql::parser::parse_statement;
+use cassie_sql::ast::{BinaryOp, Expr, QueryStatement, SelectItem};
+use cassie_sql::{parameter_count, parse_statement};
+
+#[path = "parser_workloads/mod.rs"]
+mod parser_workloads;
 
 const PARSER_INVOCATIONS_PER_SAMPLE: usize = 8;
 const PLANNING_SQL: &str =
@@ -49,6 +53,7 @@ fn main() {
         if runner.is_enabled(&case) {
             let setup_started = Instant::now();
             let fixture = QualifiedOperatorParserFixture::new(operator_count);
+            should_parse_the_exact_qualified_operator_chain(&fixture.statement, operator_count);
             runner.measure_counted_batch(
                 case.parameter("statement_bytes", fixture.statement.len().to_string())
                     .metadata(
@@ -72,7 +77,9 @@ fn main() {
                 stress::OperationUnit::Statement,
             );
         if runner.is_enabled(&case) {
-            parse_statement(sql).expect("application statement should parse");
+            let setup_started = Instant::now();
+            should_preserve_the_application_projection(name, sql);
+            let case = parser_workloads::with_setup_time(case, setup_started.elapsed());
             runner.measure_counted_batch(case, PARSER_INVOCATIONS_PER_SAMPLE, || {
                 std::hint::black_box(
                     parse_statement(std::hint::black_box(sql))
@@ -82,6 +89,7 @@ fn main() {
             });
         }
     }
+    parser_workloads::measure(&mut runner);
     runner.finish();
 }
 
@@ -142,4 +150,65 @@ fn should_parse_the_complete_planning_shape() {
     assert!(select.filter.is_some());
     assert_eq!(select.order.len(), 1);
     assert!(select.limit.is_some());
+}
+
+fn should_parse_the_exact_qualified_operator_chain(sql: &str, count: usize) {
+    // Arrange
+    let parsed = parse_statement(sql).expect("qualified operator fixture");
+    let QueryStatement::Select(select) = parsed.statement else {
+        panic!("SELECT");
+    };
+    let [SelectItem::Expr { expr, .. }] = select.projection.as_slice() else {
+        panic!("single chain projection");
+    };
+
+    // Act
+    let mut current = expr;
+    for _ in 0..count {
+        let Expr::Binary {
+            left,
+            op: BinaryOp::Add,
+            right,
+        } = current
+        else {
+            panic!("expected one addition per operator");
+        };
+        assert!(matches!(right.as_ref(), Expr::IntegerLiteral(1)));
+        current = left;
+    }
+
+    // Assert
+    assert!(matches!(current, Expr::IntegerLiteral(1)));
+}
+
+fn should_preserve_the_application_projection(name: &str, sql: &str) {
+    // Arrange
+    let width = match name {
+        "unbalanced_journals" => 1,
+        "quarter_fact_scan"
+        | "effective_permissions"
+        | "permission_granted"
+        | "permission_ungranted"
+        | "user_without_membership"
+        | "users_with_permission" => 2,
+        "monthly_sales_trend"
+        | "regional_category_sales"
+        | "profit_and_loss"
+        | "large_posting_totals" => 3,
+        "regional_quarter_rollup" => 4,
+        "cash_flow" => 5,
+        "balance_sheet" => 6,
+        _ => panic!("application workload is missing an expected projection: {name}"),
+    };
+
+    // Act
+    let parsed = parse_statement(sql).expect("application statement should parse");
+    let slots = parameter_count(&parsed);
+    let QueryStatement::Select(select) = parsed.statement else {
+        panic!("application statement should be SELECT");
+    };
+
+    // Assert
+    assert_eq!(select.projection.len(), width);
+    assert_eq!(slots, 0);
 }

@@ -1,5 +1,9 @@
+use std::time::Instant;
+
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_sql::column_identifier::ColumnIdentifierPath;
+
+mod kernels;
 
 const QUOTED_SQL: &str = "$body$SELECT $$quoted$$, $1$body$";
 const LITERALS_PER_SAMPLE: u64 = 32_768;
@@ -19,10 +23,15 @@ fn main() {
         stress::OperationUnit::Key,
     );
     if runner.is_enabled(&case) {
+        let setup_started = Instant::now();
         should_extract_the_exact_reference_key();
         let inputs = (0..IDENTIFIERS_PER_SAMPLE)
             .map(|index| format!(r#"public."BenchmarkField{index}""#))
             .collect::<Vec<_>>();
+        let case = case.metadata(
+            "setup_time_ns",
+            setup_started.elapsed().as_nanos().max(1).to_string(),
+        );
         runner.measure_micro_batch(case, IDENTIFIERS_PER_SAMPLE, || {
             for raw in &inputs {
                 std::hint::black_box(ColumnIdentifierPath::reference_field_key(raw));
@@ -39,7 +48,12 @@ fn main() {
         stress::OperationUnit::Text,
     );
     if runner.is_enabled(&lexical) {
+        let setup_started = Instant::now();
         should_find_only_matching_dollar_delimiters();
+        let lexical = lexical.metadata(
+            "setup_time_ns",
+            setup_started.elapsed().as_nanos().max(1).to_string(),
+        );
         runner.measure_micro_batch(lexical, LITERALS_PER_SAMPLE, || {
             for _ in 0..LITERALS_PER_SAMPLE {
                 std::hint::black_box(cassie_sql::parser::dollar_quoted_content(
@@ -49,6 +63,7 @@ fn main() {
             LITERALS_PER_SAMPLE
         });
     }
+    kernels::run(&mut runner);
     runner.finish();
 }
 

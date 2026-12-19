@@ -8,6 +8,8 @@ use std::time::Instant;
 mod request_memory;
 #[path = "tier3_system_generated_sources/runtime.rs"]
 mod runtime;
+#[path = "tier3_system_generated_sources/sql.rs"]
+mod sql;
 
 const BENCHMARK: &str = "tier3_system_generated_sources";
 const ROWS: usize = 100_000;
@@ -28,6 +30,7 @@ fn main() {
     filtered_limit(&mut runner);
     request_memory::run(&mut runner);
     runtime::run(&mut runner);
+    sql::run(&mut runner);
     runner.finish();
 }
 

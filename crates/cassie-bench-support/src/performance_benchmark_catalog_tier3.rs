@@ -22,6 +22,38 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
+        "perf.core.retained_projection.100k",
+        "core_read",
+        "generated_source",
+        "tier3_system_generated_sources",
+        "retained_projection",
+        "100k",
+        100_000,
+        Tier3,
+        Batch,
+        Representative,
+        "query",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
+        "perf.core.text_extrema.100k",
+        "core_read",
+        "generated_source",
+        "tier3_system_generated_sources",
+        "text_extrema",
+        "100k",
+        100_000,
+        Tier3,
+        Batch,
+        Representative,
+        "query",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
         "perf.read_path.mixed_order.100k",
         "core_read",
         "relational_index",

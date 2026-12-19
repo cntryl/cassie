@@ -203,3 +203,67 @@ fn should_reject_updating_the_same_conflicting_row_twice() {
     // Assert
     assert_eq!(decision, Err(ConflictDecisionError::CardinalityViolation));
 }
+
+#[test]
+fn should_preserve_callback_order_on_encoder_failure() {
+    // Arrange
+    let fields = [TestField {
+        name: "doc".into(),
+        data_type: DataType::Jsonb,
+    }];
+    let cells = [InsertValue::Value(Value::Null)];
+    let trace = std::cell::RefCell::new(Vec::new());
+    // Act
+    let result = build_insert_payload(
+        &fields,
+        &cells,
+        |field| {
+            trace.borrow_mut().push("name");
+            &field.name
+        },
+        |field| {
+            trace.borrow_mut().push("type");
+            &field.data_type
+        },
+        |_, _, _| {
+            trace.borrow_mut().push("encode");
+            Err("conversion")
+        },
+        |_, _| panic!("defaults cannot follow failed encoding"),
+    );
+    // Assert
+    assert_eq!(result, Err("conversion"));
+    assert_eq!(trace.into_inner(), ["type", "name", "name", "encode"]);
+}
+
+#[test]
+fn should_treat_each_excluded_name_as_one_delimited_component() {
+    // Arrange
+    use cassie_sql::column_identifier::ColumnIdentifierPath;
+    let fields = ["Missing.Name", "A\"B"].map(|name| TestField {
+        name: name.to_owned(),
+        data_type: DataType::Text,
+    });
+    let payload = serde_json::json!({"A\"B": "proposal"});
+    let expected_key = |name| {
+        format!(
+            "excluded.{}",
+            ColumnIdentifierPath::from_field_name(name).lookup_key()
+        )
+    };
+    // Act
+    let excluded = build_excluded_arguments(
+        &payload,
+        &fields,
+        |field| &field.name,
+        |field| &field.data_type,
+        |_, _| Value::String("proposal".into()),
+    );
+    // Assert
+    assert_eq!(excluded.len(), 2);
+    assert_eq!(excluded[&expected_key("Missing.Name")], Value::Null);
+    assert_eq!(
+        excluded[&expected_key("A\"B")],
+        Value::String("proposal".into())
+    );
+}

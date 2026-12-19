@@ -11,9 +11,7 @@ use uuid::Uuid;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 
-use crate::catalog::{
-    normalize_role_name, Catalog, ConstraintCheck, ConstraintOperator, FieldConstraint, RoleMeta,
-};
+use crate::catalog::{normalize_role_name, Catalog, FieldConstraint, RoleMeta};
 use crate::config::{
     CassieRuntimeConfig, CohereRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
     OpenAiCompatibleRuntimeConfig, OpenAiRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,

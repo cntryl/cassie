@@ -15,18 +15,20 @@ fn main() {
     let cosine = declared_case("cosine_distance");
     let dot = declared_case("dot_product");
     let l2 = declared_case("l2_distance");
-    for (case, inputs_fn, operation) in [
+    for (case, inputs_fn, operation, expected) in [
         (
             cosine,
             cosine_distance_inputs as fn() -> [VectorPair; 32],
             cosine_distance as fn(&[f32], &[f32]) -> f64,
+            1.0,
         ),
-        (dot, dot_l2_inputs, dot_score),
-        (l2, dot_l2_inputs, l2_distance),
+        (dot, dot_l2_inputs, dot_score, 0.0),
+        (l2, dot_l2_inputs, l2_distance, 5.0),
     ] {
         if runner.is_enabled(&case) {
             let setup_started = Instant::now();
             let inputs = inputs_fn();
+            should_measure_the_selected_metric(operation, expected);
             runner.measure_micro_batch(
                 case.metadata(
                     "setup_time_ns",
@@ -98,4 +100,16 @@ fn distance_batch(inputs: &[VectorPair; 32], operation: fn(&[f32], &[f32]) -> f6
     }
     std::hint::black_box(accumulated_distance);
     rounds * u64::try_from(inputs.len()).expect("fixture count fits u64")
+}
+
+fn should_measure_the_selected_metric(operation: fn(&[f32], &[f32]) -> f64, expected: f64) {
+    // Arrange
+    let mut left = [0.0; DIMENSIONS];
+    let mut right = [0.0; DIMENSIONS];
+    left[0] = 3.0;
+    right[DIMENSIONS - 1] = 4.0;
+    // Act
+    let value = operation(&left, &right);
+    // Assert
+    assert!((value - expected).abs() < f64::EPSILON);
 }

@@ -20,9 +20,6 @@ const TIME_SERIES_SQL: &str = "SELECT tenant, amount FROM bench_time_series_even
 const TIME_SERIES_EXPECTED_ROWS: usize = 512;
 const COLUMN_SEGMENTS: u64 = 391;
 const COLUMN_QUERIES_PER_BATCH: u64 = 32;
-const VECTOR_EXACT_QUERIES_PER_BATCH: u64 = 2;
-const INDEXED_VECTOR_QUERIES_PER_BATCH: u64 = 4;
-const JOIN_QUERIES_PER_BATCH: u64 = 4;
 const TIME_SERIES_QUERIES_PER_BATCH: u64 = 2;
 const VECTOR_DIMENSIONS: usize = 3;
 const QUERY_VECTOR: [f32; VECTOR_DIMENSIONS] = [1.0, 0.0, 0.0];
@@ -45,6 +42,8 @@ mod column_diagnostics;
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
+#[path = "tier3_system_query/queries.rs"]
+mod queries;
 #[path = "support/stress.rs"]
 pub mod stress;
 #[path = "support/workloads.rs"]
@@ -239,7 +238,7 @@ fn bench_column_representative(
         preflight,
     );
     let before = context.cassie.metrics();
-    runner.measure_batch(case, COLUMN_QUERIES_PER_BATCH, || {
+    queries::measure(runner, case, COLUMN_QUERIES_PER_BATCH, || {
         execute_column_evidence(context)
     });
     let after = context.cassie.metrics();
@@ -292,7 +291,7 @@ fn bench_vector_exact_representative(
     );
     let before = context.cassie.metrics();
     let expected_rows = RefCell::new(None);
-    runner.measure_batch(case, VECTOR_EXACT_QUERIES_PER_BATCH, || {
+    queries::measure(runner, case, 1, || {
         execute_vector_evidence(context, &expected_rows)
     });
     let after = context.cassie.metrics();
@@ -480,7 +479,7 @@ fn bench_ann_case(
     );
     let before = context.cassie.metrics();
     let expected_rows = RefCell::new(None);
-    runner.measure_batch(case, INDEXED_VECTOR_QUERIES_PER_BATCH, || {
+    queries::measure(runner, case, 1, || {
         execute_vector_evidence(context, &expected_rows)
     });
     let after = context.cassie.metrics();
@@ -523,6 +522,7 @@ fn bench_join_representative(
         return;
     };
     let case_setup = Instant::now();
+    queries::should_reject_incorrect_join_rows();
     workloads::assert_fixture_boundaries(context, "bench_join_users", "user-0", "user-99999");
     workloads::assert_fixture_boundaries(context, "bench_join_orders", "order-0", "order-99999");
     let preflight = workloads::assert_explain_contains(
@@ -538,8 +538,16 @@ fn bench_join_representative(
         preflight,
     );
     let before = context.cassie.metrics();
-    runner.measure_batch(case, JOIN_QUERIES_PER_BATCH, || {
-        workloads::execute_expected_query(context, JOIN_SQL, vec![], 50)
+    queries::measure(runner, case, 1, || {
+        let result = context
+            .cassie
+            .execute_sql(&context.session, JOIN_SQL, vec![])
+            .expect("Tier 3 vectorized join");
+        assert!(
+            queries::matches_join_fixture(result.rows()),
+            "invalid Tier 3 join result"
+        );
+        std::hint::black_box(result.rows().len())
     });
     let after = context.cassie.metrics();
     assert_metric_increased(&before, &after, "joins", "vectorized_joins");
@@ -675,29 +683,25 @@ fn execute_ddl(context: &workloads::BenchContext, sql: &str) {
 }
 
 fn execute_column_evidence(context: &workloads::BenchContext) -> usize {
-    let mut result_rows = 0;
-    for _ in 0..COLUMN_QUERIES_PER_BATCH {
-        let result = context
-            .cassie
-            .execute_sql(&context.session, COLUMN_SQL, vec![])
-            .expect("Tier 3 column representative query");
-        let query_rows = result.rows();
-        assert_eq!(query_rows.len(), 1, "Tier 3 column aggregate result");
-        let aggregate = column_diagnostics::column_aggregate_result_or_panic(&query_rows[0]);
-        assert_eq!(
-            *aggregate.row_count, 5_000,
-            "Tier 3 column aggregate row count"
-        );
-        assert_eq!(*aggregate.score_sum, 470_000, "Tier 3 column aggregate sum");
-        assert_eq!(
-            aggregate.score_average, "94.0000000000000000",
-            "AVG(integer) should preserve its numeric result"
-        );
-        assert_eq!(*aggregate.min_score, 90, "Tier 3 column aggregate minimum");
-        assert_eq!(*aggregate.max_score, 98, "Tier 3 column aggregate maximum");
-        result_rows += query_rows.len();
-    }
-    std::hint::black_box(result_rows)
+    let result = context
+        .cassie
+        .execute_sql(&context.session, COLUMN_SQL, vec![])
+        .expect("Tier 3 column representative query");
+    let query_rows = result.rows();
+    assert_eq!(query_rows.len(), 1, "Tier 3 column aggregate result");
+    let aggregate = column_diagnostics::column_aggregate_result_or_panic(&query_rows[0]);
+    assert_eq!(
+        *aggregate.row_count, 5_000,
+        "Tier 3 column aggregate row count"
+    );
+    assert_eq!(*aggregate.score_sum, 470_000, "Tier 3 column aggregate sum");
+    assert_eq!(
+        aggregate.score_average, "94.0000000000000000",
+        "AVG(integer) should preserve its numeric result"
+    );
+    assert_eq!(*aggregate.min_score, 90, "Tier 3 column aggregate minimum");
+    assert_eq!(*aggregate.max_score, 98, "Tier 3 column aggregate maximum");
+    std::hint::black_box(query_rows.len())
 }
 
 fn execute_time_series_evidence(context: &workloads::BenchContext) -> usize {

@@ -804,6 +804,24 @@ Cassie follows the `cntryl-stress` Tier 1-6 taxonomy. Tiers 1-4 are the normal d
 | 5 - Scaling/saturation | Curves and limits | Query, retrieval, lifecycle, and transport owners over 10k, 100k, and 250k fixture classes, including column decode curves and one-row column DML amplification; clients at 1/2/4/8/16; and workers at 1/2/4. Large SQL, join, search, vector, hybrid, replay, rebuild, and concurrency cases belong here. |
 | 6 - Soak/endurance | Long-lived stability | Three default scenarios: mixed query/ingest/retrieval over a 100k-row indexed fixture, pgwire/HTTP lifecycle over 10k rows, and concurrent pgwire ingest and indexed lookup against a growing local store seeded with 10k rows. Each scenario measures one hour by default. |
 
+Crate benchmarks isolate one production kernel in Tier 1 and exercise a
+distinct subsystem operation in Tier 2. Build reusable inputs and verify the
+expected outputs before timing. Normalize batches by completed work in the
+declared unit. For example, Tier 2 request accounting holds 128 reservations
+concurrently against both a request budget and a shared budget. Its preflight
+checks the exact peaks, refusal at the boundary and full release in both
+trackers. Tier 1 measures a single reserve and release at a time.
+
+The Tier 2 core and runtime benchmarks use a fresh request tracker after
+preflight. After each timed batch, record the tracker's peak bytes across
+repetitions of the same workload. This high-water mark is independent of
+the completed operation count. Do not sum it or divide it by the batch size.
+
+Keep Cargo target names stable. A material change to the timed operation or
+unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,
+where each relevant embedded access path exercises its contributing crates
+together. A helper without a distinct system workload needs no Tier 3 target.
+
 Tier 2 projection-replay samples use one shared Cassie runtime but consume separate, prebuilt empty projection lanes. Each timed batch therefore exercises the same 2,048-event production replay path from an equivalent source position without including fixture setup or accumulating prior samples' event history. Runtime evidence remains scoped to the shared runtime, and the gate continues to report one logical event per applied event.
 
 The qualified [CBC1 Plain Boolean handoff](boolean-handoff-qualification.md)
@@ -935,6 +953,20 @@ A run taken without these conditions is labeled not-quiet and is evidence that
 the harness works, not an advantage measurement.
 
 When a scenario changes owners without changing behavior, it keeps its existing scenario ID. When a Tier 3 representative case is intentionally repeated as part of a Tier 5 curve, the scale case uses a distinct `perf.scale.*` ID.
+
+### Tier 3 query accounting
+
+In `tier3_system_query`, the exact vector, HNSW, IVFFlat and vectorized join
+closures each execute one query. The join must return 50 distinct in-range
+`user-N` names, each paired with the fixture total `N % 100`. The SQL has
+no ordering requirement. The column aggregate executes 32 queries per
+closure and records one result row per query.
+
+These Tier 3 scenarios retain their IDs, SQL, fixtures and query units.
+Discard earlier rates and normalized counters for the four single-query
+cases. The old accounting reported 2, 4, 4 and 4 operations respectively.
+Discard earlier column cardinality values of 32 as well. Capture fresh
+baselines before using `--baseline` or `STRESS_BASELINE` for these cases.
 
 ## Typed Runners and Timing
 

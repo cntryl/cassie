@@ -409,3 +409,46 @@ pub(super) fn record_checked_step() {
         }
     });
 }
+
+#[test]
+fn should_rebuild_outermost_relation_first_in_a_cyclic_join_permutation() {
+    // Arrange
+    let source = fixture::source(STAR);
+    let terms = InnerJoinTerms::from_source(&source).expect("eligible source");
+    let inputs = inputs::resolve(
+        &terms.relations,
+        &terms.predicates,
+        &fixture::star_stats(true),
+    );
+    // Act
+    let rebuilt = terms.rebuild(&[2, 0, 1], &inputs);
+    // Assert
+    assert_eq!(super::join_order(&rebuilt), ["b", "a", "c"]);
+    let QuerySource::Join { left, on, .. } = rebuilt else {
+        panic!("expected outer join node")
+    };
+    assert!(matches!(
+        *left,
+        QuerySource::Join {
+            on: Expr::BoolLiteral(true),
+            ..
+        }
+    ));
+    assert!(matches!(
+        on,
+        Expr::Binary {
+            op: BinaryOp::And,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn should_exclude_single_row_sources_from_reorderable_inputs() {
+    // Arrange
+    let source = QuerySource::<()>::SingleRow;
+    // Act
+    let terms = InnerJoinTerms::from_source(&source);
+    // Assert
+    assert!(terms.is_none());
+}

@@ -108,8 +108,15 @@ impl<A: Clone> InnerJoinTerms<A> {
 
     fn rebuild(self, order: &[usize], inputs: &inputs::JoinInputs) -> QuerySource<A> {
         let mut unused = self.predicates.into_iter().enumerate().collect::<Vec<_>>();
-        let first = order[0];
-        let mut source = self.relations[first].clone();
+        // A complete order visits each input once. Keep its original index
+        // stable while moving its owned relation into the reordered tree.
+        let mut relations = self.relations;
+        let mut take_relation = |index: usize| {
+            let relation = std::mem::replace(&mut relations[index], QuerySource::SingleRow);
+            debug_assert!(matches!(relation, QuerySource::Collection(_)));
+            relation
+        };
+        let mut source = take_relation(order[0]);
 
         for (position, index) in order.iter().copied().enumerate().skip(1) {
             let last = position + 1 == order.len();
@@ -129,7 +136,7 @@ impl<A: Clone> InnerJoinTerms<A> {
             unused = remaining;
             source = QuerySource::Join {
                 left: Box::new(source),
-                right: Box::new(self.relations[index].clone()),
+                right: Box::new(take_relation(index)),
                 kind: JoinKind::Inner,
                 on: combine_predicates(selected),
                 using: Vec::new(),

@@ -44,6 +44,8 @@ mod stress_batch;
 pub mod stress_interleaved;
 #[path = "stress_soak.rs"]
 mod stress_soak;
+#[path = "stress_tracked_batch.rs"]
+mod stress_tracked_batch;
 pub use stress_soak::{
     resolve_soak_duration, soak_sample_duration, validate_soak_duration_for_profile, SoakDuration,
 };

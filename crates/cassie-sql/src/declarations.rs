@@ -308,6 +308,15 @@ impl<A> FieldConstraint<A> {
     }
 }
 
+/// Rebinds storage-decoded constraints to an owning expression attachment.
+#[must_use]
+pub fn rebind_field_constraints<A>(
+    constraints: Vec<FieldConstraint<()>>,
+) -> Vec<FieldConstraint<A>> {
+    use crate::attachment::MapAttachment;
+    constraints.rebind_attachment::<A>()
+}
+
 #[must_use]
 pub fn generated_constraint_name(collection: &str, field: &str, kind: &str) -> String {
     format!(

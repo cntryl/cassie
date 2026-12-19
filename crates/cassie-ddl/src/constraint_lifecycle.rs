@@ -39,21 +39,21 @@ pub struct ConstraintDropPlan<A> {
 
 /// Assigns PostgreSQL's table-level generated name to an unnamed composite key.
 pub fn assign_composite_primary_key_name<A>(table: &str, additions: &mut [FieldConstraint<A>]) {
-    let primary_key_members = additions
-        .iter()
-        .filter(|constraint| constraint.primary_key)
-        .count();
-    if primary_key_members > 1
-        && additions
-            .iter()
-            .filter(|constraint| constraint.primary_key)
-            .all(|constraint| constraint.primary_key_name.is_none())
-    {
+    let mut count = 0_usize;
+    for constraint in additions.iter().filter(|field| field.primary_key) {
+        if constraint.primary_key_name.is_some() {
+            return;
+        }
+        count += 1;
+    }
+    if count > 1 {
         let name = format!("{}_pkey", cassie_core::catalog::scope::local_name(table));
-        for constraint in additions {
-            if constraint.primary_key {
-                constraint.primary_key_name = Some(name.clone());
+        let mut members = additions.iter_mut().filter(|field| field.primary_key);
+        if let Some(first) = members.next() {
+            for member in members {
+                member.primary_key_name = Some(name.clone());
             }
+            first.primary_key_name = Some(name);
         }
     }
 }
@@ -419,9 +419,16 @@ fn constraint_name_matches(
     explicit_name: Option<&str>,
     requested_name: &str,
 ) -> bool {
-    explicit_name.is_some_and(|name| name.eq_ignore_ascii_case(requested_name))
-        || (explicit_name.is_none()
-            && generated_constraint_name(table, field, kind).eq_ignore_ascii_case(requested_name))
+    if let Some(name) = explicit_name {
+        return name.eq_ignore_ascii_case(requested_name);
+    }
+    // Spaces in a generated kind become underscores. Rule out impossible suffixes
+    // without parsing the table name or allocating a generated identifier.
+    let suffix = kind.rsplit_once(' ').map_or(kind, |(_, last)| last);
+    requested_name
+        .rsplit_once('_')
+        .is_some_and(|(_, last)| last.eq_ignore_ascii_case(suffix))
+        && generated_constraint_name(table, field, kind).eq_ignore_ascii_case(requested_name)
 }
 
 fn constraint_is_populated<A>(constraint: &FieldConstraint<A>) -> bool {

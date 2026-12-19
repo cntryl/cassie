@@ -34,6 +34,15 @@ fn main() {
     if exact_enabled || hnsw_enabled || ivf_enabled {
         let setup_started = Instant::now();
         let fixture = VectorFixture::new(ROWS);
+        if exact_enabled {
+            should_recover_the_nearest_document(&fixture, false);
+        }
+        if hnsw_enabled {
+            should_recover_the_nearest_document(&fixture, true);
+        }
+        if ivf_enabled {
+            should_probe_nearest_lists_with_lower_index_breaking_ties(&fixture);
+        }
         let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
         if exact_enabled {
             runner.measure_counted(
@@ -250,4 +259,43 @@ fn make_training(records: &[NormalizedVectorRecord]) -> IvfFlatTrainingState {
         list_sizes,
         list_bounds: Vec::new(),
     }
+}
+
+fn should_recover_the_nearest_document(fixture: &VectorFixture, approximate: bool) {
+    // Arrange
+    let nearest = "doc-256";
+    // Act
+    let hits = if approximate {
+        hnsw::search_graph(&fixture.graph, &QUERY, &fixture.hnsw_options, 20)
+            .expect("HNSW preflight")
+            .candidates
+            .into_iter()
+            .map(|hit| (hit.id, hit.distance))
+            .collect()
+    } else {
+        brute_force::top_k(&QUERY, fixture.candidates.clone(), 20, l2_distance)
+    };
+    // Assert
+    assert_eq!(hits.len(), 20);
+    assert_eq!(hits[0].0, nearest);
+    assert!(hits[0].1.abs() < f64::EPSILON);
+    assert!(hits.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+    assert_eq!(
+        hits.iter()
+            .map(|hit| &hit.0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        20
+    );
+}
+
+fn should_probe_nearest_lists_with_lower_index_breaking_ties(fixture: &VectorFixture) {
+    // Arrange
+    let expected = [2, 3, 4, 5]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    // Act
+    let probes = ivfflat::probe_lists(&QUERY, &fixture.training);
+    // Assert
+    assert_eq!(probes, expected);
 }

@@ -58,13 +58,15 @@ impl LocalProvider {
         let mut values = Vec::with_capacity(self.dimensions);
         let mut counter = 0u64;
 
+        let mut prefix = Sha256::new();
+        prefix.update(self.model.as_bytes());
+        prefix.update([0]);
+        prefix.update(domain.label());
+        prefix.update([0]);
+        prefix.update(input.as_bytes());
+
         while values.len() < self.dimensions {
-            let mut hasher = Sha256::new();
-            hasher.update(self.model.as_bytes());
-            hasher.update([0]);
-            hasher.update(domain.label());
-            hasher.update([0]);
-            hasher.update(input.as_bytes());
+            let mut hasher = prefix.clone();
             hasher.update(counter.to_be_bytes());
             let digest = hasher.finalize();
 
@@ -141,6 +143,42 @@ fn normalize(values: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_preserve_local_embedding_bits_through_a_partial_final_digest() {
+        // Arrange
+        let provider = LocalProvider::with_config(LocalProviderConfig {
+            model: "model".into(),
+            dimensions: 17,
+        })
+        .unwrap();
+        let input = "naïve café".repeat(7);
+        for (domain, label) in [
+            (EmbeddingDomain::Document, "document"),
+            (EmbeddingDomain::Query, "query"),
+        ] {
+            let mut expected = Vec::new();
+            for counter in 0_u64..3 {
+                let mut message = format!("model\0{label}\0{input}").into_bytes();
+                message.extend_from_slice(&counter.to_be_bytes());
+                let digest = Sha256::digest(message);
+                for bytes in digest.as_chunks::<4>().0 {
+                    let raw = u32::from_be_bytes(*bytes);
+                    let scaled = f32::from_bits(0x3F80_0000 | (raw >> 9)) - 1.0;
+                    expected.push((scaled * 2.0) - 1.0);
+                }
+            }
+            expected.truncate(provider.dimensions);
+            normalize(&mut expected);
+            // Act
+            let actual = provider.derive_embedding(&input, domain);
+            // Assert
+            assert_eq!(actual.values.len(), expected.len());
+            for (value, reference) in actual.values.iter().zip(expected) {
+                assert_eq!(value.to_bits(), reference.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn should_preserve_deterministic_local_embedding_domains() {

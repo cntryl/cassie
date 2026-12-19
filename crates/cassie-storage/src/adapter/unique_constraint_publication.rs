@@ -89,8 +89,9 @@ impl Midge {
         collection: &str,
         constraints: &[FieldConstraint<A>],
     ) -> Result<(), CassieError> {
-        let previous =
-            cassie_sql::attachment::rebind_attachment::<A, _>(self.load_constraints(collection)?);
+        let previous = cassie_sql::declarations::rebind_field_constraints::<A>(
+            self.load_constraints(collection)?,
+        );
         let mut fields = constraints
             .iter()
             .filter(|constraint| {
@@ -301,7 +302,7 @@ mod tests {
             field: "value".into(),
             operator: cassie_sql::declarations::ConstraintOperator::Eq,
             value: serde_json::Value::from(1),
-            bound_expression: Some(Box::new(cassie_sql::ast::Expr::IntegerLiteral(1))),
+            bound_expression: None,
         });
         let runtime_constraint =
             cassie_sql::declarations::FieldConstraint::<RuntimeAttachment>::new("value");
@@ -312,7 +313,7 @@ mod tests {
             field: "value".into(),
             operator: cassie_sql::declarations::ConstraintOperator::Eq,
             value: serde_json::Value::from(1),
-            bound_expression: Some(Box::new(cassie_sql::ast::Expr::IntegerLiteral(1))),
+            bound_expression: None,
         });
 
         let storage_publication = PendingUniqueConstraintPublication {

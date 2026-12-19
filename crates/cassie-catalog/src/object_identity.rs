@@ -233,8 +233,7 @@ impl<'a> ObjectScope<'a> {
         let found = match schema {
             None => self
                 .scope
-                .relation_search_order()
-                .into_iter()
+                .relation_search_iter()
                 .find_map(|schema| self.relation_in_schema(schema, &name.value)),
             Some(schema) => self.relation_in_schema(&schema.value, &name.value),
         };
@@ -474,8 +473,7 @@ impl<'a> ObjectScope<'a> {
         let relation = self.relation_by_oid(oid)?;
         let visible = self
             .scope
-            .relation_search_order()
-            .into_iter()
+            .relation_search_iter()
             .find_map(|schema| self.relation_in_schema(schema, &relation.name))
             .is_some_and(|found| found.oid == oid);
         Some(if visible {

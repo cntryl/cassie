@@ -315,6 +315,11 @@ pub fn compare_sql_arrays<J: Ord, A: Ord, R: Ord>(
 /// engine and concrete storage summaries.
 #[must_use]
 pub fn compare_values(left: &Value, right: &Value) -> Ordering {
+    if let (Value::String(left), Value::String(right)) = (left, right) {
+        let left = crate::types::temporal::timestamp_order_text(left);
+        let right = crate::types::temporal::timestamp_order_text(right);
+        return left.as_ref().cmp(right.as_ref());
+    }
     SemanticValue::<Infallible, Infallible, Infallible>::from_value(left)
         .cmp(&SemanticValue::from_value(right))
 }
@@ -425,7 +430,7 @@ fn compare_integer_float(integer: i64, float: f64) -> Ordering {
 mod tests {
     use std::cmp::Ordering;
 
-    use super::compare_values;
+    use super::{compare_values, SemanticValue};
     use crate::types::{extended::numeric::Numeric, Value};
 
     #[test]
@@ -467,5 +472,36 @@ mod tests {
 
         // Assert
         assert_eq!(ordering, Ordering::Equal);
+    }
+
+    #[test]
+    fn should_match_owned_semantic_keys_for_normalized_text_ordering() {
+        // Arrange
+        let pairs = [
+            ("café", "caffè"),
+            ("2024-01-02T03:04:05Z", "2024-01-02T03:04:05.000000Z"),
+            ("2024-01-02T03:04:05.1Z", "2024-01-02T03:04:05.100000Z"),
+            ("2024-01-02T03:04:05.1Z", "2024-01-02T03:04:05.11Z"),
+            ("2024-01-02T03:04:05.Z", "2024-01-02T03:04:05Z"),
+            (
+                "2024-01-02T03:04:05.1234567Z",
+                "2024-01-02T03:04:05.123456Z",
+            ),
+        ];
+        for (left, right) in pairs {
+            let left = Value::String(left.to_owned());
+            let right = Value::String(right.to_owned());
+            let left_key: SemanticValue = SemanticValue::from_value(&left);
+            let right_key: SemanticValue = SemanticValue::from_value(&right);
+            let expected = left_key.cmp(&right_key);
+
+            // Act
+            let forward = compare_values(&left, &right);
+            let reverse = compare_values(&right, &left);
+
+            // Assert
+            assert_eq!(forward, expected, "{left:?} vs {right:?}");
+            assert_eq!(reverse, expected.reverse(), "{right:?} vs {left:?}");
+        }
     }
 }

@@ -22,6 +22,7 @@ fn main() {
     );
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
+        should_parse_the_complete_planning_shape();
         let fixture = ParserFixture::new(128);
         runner.measure_counted_batch(
             case.metadata(
@@ -54,7 +55,7 @@ fn main() {
                         "setup_time_ns",
                         setup_started.elapsed().as_nanos().max(1).to_string(),
                     ),
-                PARSER_INVOCATIONS_PER_SAMPLE,
+                64,
                 || fixture.parse(),
             );
         }
@@ -126,4 +127,19 @@ impl QualifiedOperatorParserFixture {
         std::hint::black_box(parsed);
         1
     }
+}
+
+fn should_parse_the_complete_planning_shape() {
+    // Arrange
+    let sql = PLANNING_SQL;
+    // Act
+    let parsed = parse_statement(sql).expect("planning SQL");
+    // Assert
+    let cassie_sql::ast::QueryStatement::Select(select) = parsed.statement else {
+        panic!("expected SELECT");
+    };
+    assert_eq!(select.projection.len(), 2);
+    assert!(select.filter.is_some());
+    assert_eq!(select.order.len(), 1);
+    assert!(select.limit.is_some());
 }

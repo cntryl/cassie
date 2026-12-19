@@ -12,6 +12,7 @@ use cassie_storage::{
 use serde_json::json;
 
 const ROWS_PER_SAMPLE: u64 = 64;
+const FSST_ENCODINGS: u64 = 4;
 const COLUMN_VALUES: usize = 1_024;
 
 fn main() {
@@ -22,31 +23,10 @@ fn main() {
     measure_rows(&mut runner);
     measure_sales_rows(&mut runner);
 
-    for (workload, logical_type, values) in [
-        (
-            "column_codec_encode",
-            LogicalType::Int64,
-            (0..COLUMN_VALUES)
-                .map(|i| json!(i % 16))
-                .collect::<Vec<_>>(),
-        ),
-        (
-            "alp_codec_encode",
-            LogicalType::Float64,
-            (0..COLUMN_VALUES)
-                .map(|i| {
-                    let value = f64::from(u16::try_from(i).expect("column index fits u16"));
-                    json!((value - 512.0) / 100.0)
-                })
-                .collect(),
-        ),
-        (
-            "fsst_codec_encode",
-            LogicalType::Utf8,
-            (0..COLUMN_VALUES)
-                .map(|i| json!(format!("tenant-{}/event-{i}-payload-{}", i % 32, i % 8)))
-                .collect(),
-        ),
+    for (workload, logical_type) in [
+        ("column_codec_encode", LogicalType::Int64),
+        ("alp_codec_encode", LogicalType::Float64),
+        ("fsst_codec_encode", LogicalType::Utf8),
     ] {
         let case = stress::StressCase::new(workload, "micro").runtime_contract(
             stress::FixtureDeclaration::new(
@@ -56,27 +36,6 @@ fn main() {
             ),
             stress::OperationUnit::Operation,
         );
-        let encoded = encode_column_chunk(logical_type, &values).expect("encode column fixture");
-        if workload == "alp_codec_encode" {
-            assert_eq!(encoded.codec.name(), "alp");
-        } else if workload == "fsst_codec_encode" {
-            assert_eq!(encoded.codec.name(), "fsst");
-        }
-        let bytes = encoded.bytes;
-        assert_eq!(
-            decode_column_chunk(&bytes)
-                .expect("decode column fixture")
-                .values
-                .len(),
-            values.len()
-        );
-        if runner.is_enabled(&case) {
-            runner.measure_micro(case, || {
-                let result =
-                    encode_column_chunk(logical_type, &values).expect("encode benchmark column");
-                std::hint::black_box(result.bytes.len())
-            });
-        }
         let decode_workload = workload.replace("_encode", "_decode");
         let decode_case = stress::StressCase::new(decode_workload, "micro").runtime_contract(
             stress::FixtureDeclaration::new(
@@ -86,8 +45,55 @@ fn main() {
             ),
             stress::OperationUnit::Operation,
         );
-        if runner.is_enabled(&decode_case) {
-            runner.measure_micro(decode_case, || {
+        let encode = runner.is_enabled(&case);
+        let decode = runner.is_enabled(&decode_case);
+        if !encode && !decode {
+            continue;
+        }
+        let started = Instant::now();
+        let values = (0..COLUMN_VALUES)
+            .map(|i| match logical_type {
+                LogicalType::Int64 => json!(i % 16),
+                LogicalType::Float64 => {
+                    let value = f64::from(u16::try_from(i).expect("column index fits u16"));
+                    json!((value - 512.0) / 100.0)
+                }
+                LogicalType::Utf8 => {
+                    json!(format!("tenant-{}/event-{i}-payload-{}", i % 32, i % 8))
+                }
+                _ => panic!("unexpected benchmark column"),
+            })
+            .collect::<Vec<_>>();
+        should_prepare_the_selected_column(logical_type, &values);
+        let encoded = encode_column_chunk(logical_type, &values).expect("encode column fixture");
+        if workload == "alp_codec_encode" {
+            assert_eq!(encoded.codec.name(), "alp");
+        } else if workload == "fsst_codec_encode" {
+            assert_eq!(encoded.codec.name(), "fsst");
+        }
+        let bytes = encoded.bytes;
+        should_round_trip_all_column_values(&bytes, logical_type, &values);
+        let setup = started.elapsed().as_nanos().max(1).to_string();
+        if encode {
+            let case = case.metadata("setup_time_ns", &setup);
+            let encode_once = || {
+                let result = encode_column_chunk(logical_type, std::hint::black_box(&values))
+                    .expect("encode benchmark column");
+                std::hint::black_box(result.bytes).len()
+            };
+            if workload == "fsst_codec_encode" {
+                runner.measure_micro_batch(case, FSST_ENCODINGS, || {
+                    for _ in 0..FSST_ENCODINGS {
+                        encode_once();
+                    }
+                    FSST_ENCODINGS
+                });
+            } else {
+                runner.measure_micro(case, encode_once);
+            }
+        }
+        if decode {
+            runner.measure_micro(decode_case.metadata("setup_time_ns", &setup), || {
                 let decoded = decode_column_chunk(&bytes).expect("decode benchmark column");
                 std::hint::black_box(decoded.values.len())
             });
@@ -106,6 +112,9 @@ fn measure_rows(runner: &mut stress::CassieStressRunner) {
         stress::OperationUnit::Row,
     );
     let started = Instant::now();
+    if !runner.is_enabled(&row_case) {
+        return;
+    }
     let schema = row_schema();
     let row = json!({"id": "doc-1", "title": "alpha", "score": 42});
     let encoded_row = encode_row(&schema, &row).expect("encode Tier 1 row fixture");
@@ -114,22 +123,19 @@ fn measure_rows(runner: &mut stress::CassieStressRunner) {
         row
     );
     let setup_time_ns = started.elapsed().as_nanos().max(1).to_string();
-    if runner.is_enabled(&row_case) {
-        runner.measure_micro_batch(
-            row_case.metadata("setup_time_ns", setup_time_ns),
-            ROWS_PER_SAMPLE,
-            || {
-                for _ in 0..ROWS_PER_SAMPLE {
-                    let bytes = encode_row(&schema, &row).expect("encode benchmark row");
-                    std::hint::black_box(
-                        decode_row(&schema, &bytes, decode_fixture_json)
-                            .expect("decode benchmark row"),
-                    );
-                }
-                ROWS_PER_SAMPLE
-            },
-        );
-    }
+    runner.measure_micro_batch(
+        row_case.metadata("setup_time_ns", setup_time_ns),
+        ROWS_PER_SAMPLE,
+        || {
+            for _ in 0..ROWS_PER_SAMPLE {
+                let bytes = encode_row(&schema, &row).expect("encode benchmark row");
+                std::hint::black_box(
+                    decode_row(&schema, &bytes, decode_fixture_json).expect("decode benchmark row"),
+                );
+            }
+            ROWS_PER_SAMPLE
+        },
+    );
 }
 
 type SalesFold = fn(&sales_rows::SalesRows, usize, usize) -> (i64, u64);
@@ -154,7 +160,7 @@ fn measure_sales_rows(runner: &mut stress::CassieStressRunner) {
         ),
     ];
     let cases = kernels.map(|(workload, kernel)| {
-        let case = stress::StressCase::new(workload, "micro").runtime_contract(
+        let case = stress::StressCase::new(workload, "sales_rows_12k").runtime_contract(
             stress::FixtureDeclaration::new(
                 performance_benchmarks::FixtureClass::Kernel,
                 0,
@@ -212,4 +218,32 @@ fn row_schema() -> RowSchema {
             },
         ],
     })
+}
+
+fn should_round_trip_all_column_values(
+    bytes: &[u8],
+    logical_type: LogicalType,
+    expected: &[serde_json::Value],
+) {
+    // Arrange
+    assert_eq!(expected.len(), COLUMN_VALUES);
+    // Act
+    let decoded = decode_column_chunk(bytes).expect("decode column fixture");
+    // Assert
+    assert_eq!(decoded.logical_type, logical_type);
+    assert_eq!(decoded.values, expected);
+}
+
+fn should_prepare_the_selected_column(logical_type: LogicalType, values: &[serde_json::Value]) {
+    // Arrange
+    let expected = match logical_type {
+        LogicalType::Int64 => json!(0),
+        LogicalType::Float64 => json!(-5.12),
+        LogicalType::Utf8 => json!("tenant-0/event-0-payload-0"),
+        _ => panic!("unexpected benchmark column"),
+    };
+    // Act
+    let first = values.first();
+    // Assert
+    assert_eq!(first, Some(&expected));
 }

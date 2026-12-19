@@ -14,3 +14,16 @@ cassie-sql.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_planner"
+harness = false
+path = "benches/tier1_hotpath_planner.rs"
+
+[[bench]]
+name = "tier2_subsystem_planner"
+harness = false
+path = "benches/tier2_subsystem_planner.rs"
+

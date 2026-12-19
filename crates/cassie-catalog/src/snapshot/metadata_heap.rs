@@ -1,6 +1,6 @@
 //! Exhaustive owned-field accounting for retained catalog metadata.
 
-use super::{ExactMetadataEq, HeapBytes, SnapshotControls};
+use super::{HeapBytes, SnapshotControls};
 
 impl<C: SnapshotControls> HeapBytes<C> for cassie_core::catalog::ObjectCommentMeta {
     fn heap_bytes(&self, controls: &C) -> Result<usize, C::Error> {

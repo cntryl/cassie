@@ -1,8 +1,8 @@
 use std::sync::{Arc, Barrier};
 
 use cassie_storage::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    should_cancel_controlled_query_scan,
+    current_query_scan_control_scope, query_scan_control_test_guard,
+    set_query_scan_cancellation_after_entries, should_cancel_controlled_query_scan,
 };
 
 #[test]
@@ -170,7 +170,7 @@ fn should_discard_unguarded_scope_after_disarm() {
         .expect("late unguarded scanner");
     let new = (hook(&new), hook(&new));
     set_query_scan_cancellation_after_entries(None);
-    let cleared = super::current_query_scan_control_scope().is_none();
+    let cleared = current_query_scan_control_scope().is_none();
 
     // Assert
     assert_eq!(old, (false, false));

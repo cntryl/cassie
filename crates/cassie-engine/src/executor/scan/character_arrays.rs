@@ -3,25 +3,12 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use cassie_executor::scan::char_array_width::character_array_width;
 use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
-
-fn width(kind: &DataType) -> Option<u32> {
-    let DataType::Array(element) = kind else {
-        return None;
-    };
-    let mut element = element.as_ref();
-    while let DataType::Array(inner) = element {
-        element = inner.as_ref();
-    }
-    match element {
-        DataType::Char { length } => *length,
-        _ => None,
-    }
-}
 
 fn plan(text: &str, width: u32) -> Result<crate::types::char_text::CharacterPlan, CassieError> {
     crate::types::char_text::conversion_plan(text, Some(width), true, false)
@@ -33,7 +20,7 @@ fn padding_bytes(
     kind: &DataType,
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
-    let Some(width) = width(kind) else {
+    let Some(width) = character_array_width(kind) else {
         return Ok(0);
     };
     let mut bytes = 0;
@@ -135,7 +122,7 @@ fn hydrate(
     kind: &DataType,
     controls: &QueryExecutionControls,
 ) -> Result<(), CassieError> {
-    let Some(width) = width(kind) else {
+    let Some(width) = character_array_width(kind) else {
         return Ok(());
     };
     if let Value::Json(document) = value {

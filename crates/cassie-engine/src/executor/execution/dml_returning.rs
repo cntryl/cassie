@@ -11,6 +11,7 @@ use super::{
     Value,
 };
 use crate::executor::batch::OperatorMemory;
+use cassie_mutations::write::returning_types::returning_data_types;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::QueryResult;
@@ -208,25 +209,12 @@ fn prepare_row_types(
     let metadata = Arc::new(controls.reserve_query_memory(bytes)?);
     #[cfg(test)]
     METADATA_OWNER.with(|slot| *slot.borrow_mut() = Some(Arc::downgrade(&metadata)));
-    let types = Arc::new(
-        row.entries()
-            .iter()
-            .map(|(name, _)| {
-                schema
-                    .fields
-                    .iter()
-                    .find(|field| field.name == *name)
-                    .or_else(|| {
-                        let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
-                        schema
-                            .fields
-                            .iter()
-                            .find(|field| reference.matches_field_name(&field.name))
-                    })
-                    .map_or(DataType::Null, |field| field.data_type.clone())
-            })
-            .collect(),
-    );
+    let types = Arc::new(returning_data_types(
+        row.entries().iter().map(|(name, _)| name.as_str()),
+        &schema.fields,
+        |field| field.name.as_str(),
+        |field| &field.data_type,
+    ));
     row.set_data_types(types);
     row.attach_operator_memory(controls, metadata)?;
     Ok(())

@@ -3,3 +3,4 @@
 pub mod array_assignment;
 pub mod referential_action;
 pub mod truncate;
+pub mod returning_types;

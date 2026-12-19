@@ -32,10 +32,7 @@ fn should_admit_all_logical_character_padding_before_hydrating_any_element() {
     // Arrange
     let original = native();
     let target = kind(32);
-    let sizing = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
-        Instant::now(),
-    );
+    let sizing = QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let bytes = padding_bytes(&original, &target, &sizing).expect("padding bound");
 
     // Act
@@ -79,10 +76,8 @@ fn should_admit_all_logical_character_padding_before_hydrating_any_element() {
 #[test]
 fn should_retain_the_logical_character_row_memory_until_release() {
     // Arrange
-    let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
-        Instant::now(),
-    );
+    let controls =
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let origin = Arc::new(controls.reserve_query_memory(41).expect("origin owner"));
     let weak = Arc::downgrade(&origin);
     let row = BatchRow::from_projected_values(vec![("items".into(), native())])
@@ -144,10 +139,8 @@ fn should_leave_canonical_stored_array_bytes_unchanged_when_logical_rows_are_hyd
     };
     let stored = array.to_storage_json();
     let original = stored.clone();
-    let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
-        Instant::now(),
-    );
+    let controls =
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let mut value = Value::Array(SqlArray::from_storage_json(&stored).expect("stored array"));
     let mut memory = controls.reserve_query_memory(0).expect("logical owner");
 
@@ -197,10 +190,7 @@ fn should_admit_character_array_envelope_conversion_before_native_decoding() {
     };
     let input = Value::Json(array.to_storage_json());
     let target = kind(3);
-    let sizing = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
-        Instant::now(),
-    );
+    let sizing = QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     for accepted in [false, true] {
         // Arrange
         let mut value = input.clone();

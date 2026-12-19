@@ -17,7 +17,8 @@ fn should_preserve_a_string_from_a_single_raw_value_wrapper() {
     // Arrange
     let controls = controls(QueryCancellationHandle::new());
     let input = r#" [{"$serde_json::private::RawValue":"\"ok\""}] "#;
-    let old = crate::values::array::parse_text_array(input, &DataType::Text, no_bytea).expect("legacy");
+    let old =
+        crate::values::array::parse_text_array(input, &DataType::Text, no_bytea).expect("legacy");
 
     // Act
     let actual = parse_text_array_candidate(input, &controls)
@@ -77,8 +78,8 @@ fn should_match_existing_value_mode_text_arrays() {
     ];
     // Act / Assert
     for input in inputs {
-        let old =
-            crate::values::array::parse_text_array(input, &DataType::Text, no_bytea).expect("legacy array");
+        let old = crate::values::array::parse_text_array(input, &DataType::Text, no_bytea)
+            .expect("legacy array");
         let expected = old.as_array().expect("array");
         let actual = parse_text_array_candidate(input, &controls)
             .expect("candidate")

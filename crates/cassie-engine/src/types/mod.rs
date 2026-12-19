@@ -14,13 +14,13 @@ pub use cassie_core::types::{
 
 #[doc(hidden)]
 pub mod array;
+pub use cassie_catalog::catalog::graph;
+pub(crate) use cassie_core::types::lanes;
 #[doc(hidden)]
 pub use cassie_expressions::values::context;
 pub use cassie_expressions::values::extended;
-pub use cassie_catalog::catalog::graph;
 #[doc(hidden)]
 pub use cassie_expressions::values::jsonb;
-pub(crate) use cassie_core::types::lanes;
 pub(crate) use cassie_expressions::values::numeric_validation;
 pub(crate) use cassie_expressions::values::semantic;
 pub(crate) use cassie_expressions::values::semantic_index;

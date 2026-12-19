@@ -6,12 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::catalog::{Catalog, FunctionArgMeta, FunctionMeta, Volatility};
-use cassie_runtime::controls::ExecutionSettings;
 use crate::sql::{
     checked_parse_parameter_types_in_scope, parse_statement, AdmittedParameterTypes,
     ParameterAdmissionError,
 };
 use cassie_core::types::DataType;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 

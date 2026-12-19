@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use super::{
-    check_interruption, memory::Directory, resource_limit, Kind, LookAround, Node, CassieError,
+    check_interruption, memory::Directory, resource_limit, CassieError, Kind, LookAround, Node,
     Regex,
 };
 use cassie_runtime::controls::QueryExecutionControls;

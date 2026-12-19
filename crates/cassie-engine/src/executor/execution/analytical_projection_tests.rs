@@ -147,7 +147,11 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
     // Act
     let outer = catalog
-        .admit_analytical_output_schema(name, super::active_descriptor_fields(&scoped(DataType::Int)), &controls)
+        .admit_analytical_output_schema(
+            name,
+            super::active_descriptor_fields(&scoped(DataType::Int)),
+            &controls,
+        )
         .expect("admit outer descriptor")
         .expect("matched outer descriptor");
     let outer: Result<(), CassieError> = outer.dispatch(|| {
@@ -155,7 +159,11 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
         assert_eq!(column_type(&other), DataType::Text);
         catalog.register_collection(name, vec![("amount".to_owned(), DataType::Boolean)]);
         let inner = alias
-            .admit_analytical_output_schema(name, super::active_descriptor_fields(&scoped(DataType::Boolean)), &controls)
+            .admit_analytical_output_schema(
+                name,
+                super::active_descriptor_fields(&scoped(DataType::Boolean)),
+                &controls,
+            )
             .expect("admit inner descriptor")
             .expect("matched inner descriptor");
         let inner: Result<(), CassieError> = inner.dispatch(|| {

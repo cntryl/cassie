@@ -13,9 +13,9 @@ pub fn evaluate(
     check_interruption(controls)?;
     let [left, right, Value::String(mode), Value::Bool(negated), Value::Bool(all)] = arguments
     else {
-        return Err(
-            CassieError::Execution("invalid internal quantified pattern arguments".into()),
-        );
+        return Err(CassieError::Execution(
+            "invalid internal quantified pattern arguments".into(),
+        ));
     };
     let decoded;
     let _decoded_memory;
@@ -59,19 +59,17 @@ pub fn evaluate(
                 if mode == "iregex" { "i" } else { "" },
                 controls,
             )?,
-            "like" | "ilike" => crate::like::controlled(
-                input,
-                pattern,
-                Some('\\'),
-                mode == "ilike",
-                || check_interruption(controls),
-            )
-            .map_err(|error| match error {
-                crate::like::MatchError::Pattern => {
-                    CassieError::Execution(crate::like::LikePatternError.to_string())
-                }
-                crate::like::MatchError::Interrupted(error) => error,
-            })?,
+            "like" | "ilike" => {
+                crate::like::controlled(input, pattern, Some('\\'), mode == "ilike", || {
+                    check_interruption(controls)
+                })
+                .map_err(|error| match error {
+                    crate::like::MatchError::Pattern => {
+                        CassieError::Execution(crate::like::LikePatternError.to_string())
+                    }
+                    crate::like::MatchError::Interrupted(error) => error,
+                })?
+            }
             _ => {
                 return Err(CassieError::Execution(
                     "invalid internal quantified pattern mode".into(),

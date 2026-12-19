@@ -245,13 +245,10 @@ fn prepare_insert_source_rows(
 ) -> Result<(Vec<FieldMeta>, source_owner::OwnedInsertSource), QueryError> {
     let mut source_rows =
         insert_source_rows(cassie, session, statement, params, user_functions, controls)?;
-    let source_width = source_rows
-        .rows()
-        .first()
-        .map_or_else(
-            || cassie_mutations::insert_source::insert_source_width(statement, schema),
-            Vec::len,
-        );
+    let source_width = source_rows.rows().first().map_or_else(
+        || cassie_mutations::insert_source::insert_source_width(statement, schema),
+        Vec::len,
+    );
     let target_fields = insert_target_fields(statement, schema, source_width)?;
     cassie_mutations::insert_source::validate_insert_source_rows(
         source_rows.rows(),

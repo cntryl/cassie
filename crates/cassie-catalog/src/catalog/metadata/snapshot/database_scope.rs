@@ -103,11 +103,7 @@ impl Catalog {
         self.bump_version();
     }
 
-    pub fn publish_database_transaction_snapshot(
-        &self,
-        staged: &Self,
-        owner: &DatabaseMeta,
-    ) {
+    pub fn publish_database_transaction_snapshot(&self, staged: &Self, owner: &DatabaseMeta) {
         staged.clear_uncommitted_enum_labels();
         macro_rules! publish {
             (collections, $include:expr $(, $equal:path)?) => {
@@ -146,11 +142,7 @@ impl Catalog {
                 );
             };
         }
-        crate::transaction_maps!(
-            publish,
-            owner.name.as_str(),
-            owner.physical_family.as_str()
-        );
+        crate::transaction_maps!(publish, owner.name.as_str(), owner.physical_family.as_str());
         self.bump_version();
     }
 }

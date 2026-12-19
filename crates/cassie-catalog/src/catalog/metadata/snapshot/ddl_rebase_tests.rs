@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use super::Catalog;
 use crate::catalog::{canonical_relation_name, DatabaseMeta, IndexKind, IndexMeta};
-use cassie_runtime::controls::ExecutionSettings;
 use cassie_core::types::DataType;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {

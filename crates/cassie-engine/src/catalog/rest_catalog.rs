@@ -148,9 +148,7 @@ fn visit_rest_indexes(
     let output = {
         let projections = read_catalog_map(catalog.state().projections(), controls)?;
         lookup(&projections, name, controls)?
-            .filter(|projection| {
-                projection.kind == crate::catalog::ProjectionKind::Materialized
-            })
+            .filter(|projection| projection.kind == crate::catalog::ProjectionKind::Materialized)
             .filter(|projection| {
                 projection
                     .materialized

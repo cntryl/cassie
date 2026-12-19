@@ -8,8 +8,8 @@ use crate::catalog::{
     canonical_schema_name, name_matches, parse_name, FunctionArgMeta, FunctionMeta, ParsedName,
     ProcedureMeta, DEFAULT_SCHEMA, INFORMATION_SCHEMA, PG_CATALOG_SCHEMA,
 };
-use cassie_core::types::DataType;
 use crate::state::{CatalogMap, CatalogMapReadGuard};
+use cassie_core::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -309,4 +309,3 @@ fn read_catalog_map<'a, T>(
         }
     }
 }
-

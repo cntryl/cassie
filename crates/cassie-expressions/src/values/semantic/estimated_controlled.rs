@@ -10,9 +10,7 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-pub fn cancel_next_estimate_frame(
-    cancel: cassie_runtime::controls::QueryCancellationHandle,
-) {
+pub fn cancel_next_estimate_frame(cancel: cassie_runtime::controls::QueryCancellationHandle) {
     NEXT_FRAME_CANCEL.with(|slot| *slot.borrow_mut() = Some(cancel));
 }
 
@@ -136,7 +134,9 @@ impl SemanticKey {
                                 values.len().saturating_mul(std::mem::size_of::<u32>()),
                             );
                         }
-                        SemanticValue::Typed(cassie_core::types::typed::TypedKey::Record(record)) => {
+                        SemanticValue::Typed(cassie_core::types::typed::TypedKey::Record(
+                            record,
+                        )) => {
                             value_bytes = value_bytes.saturating_add(record.retained_bytes());
                         }
                         SemanticValue::Array(values) => {

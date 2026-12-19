@@ -6,8 +6,8 @@ use crate::catalog::{
     DatabaseMeta, NamespaceMeta, RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege,
     SequenceMeta,
 };
-use cassie_runtime::controls::ExecutionSettings;
 use crate::{CollectionSchema, FieldMeta};
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use std::collections::BTreeSet;
 
@@ -218,9 +218,9 @@ fn should_admit_sparse_nested_delta_backing_before_any_output_copy() {
     name.push_str("nested");
     fields.push(FieldMeta {
         name,
-        data_type: cassie_core::types::DataType::Array(Box::new(cassie_core::types::DataType::Array(
-            Box::new(cassie_core::types::DataType::Text),
-        ))),
+        data_type: cassie_core::types::DataType::Array(Box::new(
+            cassie_core::types::DataType::Array(Box::new(cassie_core::types::DataType::Text)),
+        )),
         domain: None,
         is_indexed: false,
         boost: Some(-0.0),
@@ -335,7 +335,10 @@ fn should_compare_transaction_metadata_without_capacity_or_version_identity() {
 fn should_treat_sequence_cursor_as_non_structural_metadata() {
     // Arrange
     let current = Catalog::new();
-    let mut sequence = SequenceMeta::new("public.sequence_cursor", cassie_core::types::DataType::BigInt);
+    let mut sequence = SequenceMeta::new(
+        "public.sequence_cursor",
+        cassie_core::types::DataType::BigInt,
+    );
     sequence.object_id = 83;
     current.register_sequence(sequence.clone());
     let base = current.detached_transaction_snapshot();

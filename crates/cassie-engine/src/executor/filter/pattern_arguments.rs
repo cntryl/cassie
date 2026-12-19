@@ -1,13 +1,13 @@
 //! Private ownership of pattern arguments across nested translation and matching.
 
 use crate::executor::batch::RowAccess;
-use crate::executor::QueryError;
-use cassie_expressions::regex::pattern_memory::{reserve, PatternText};
-use cassie_expressions::regex::{check_interruption, resource_limit};
 use crate::executor::filter::{EvalContext, EvaluationMemory};
+use crate::executor::QueryError;
 use crate::sql::ast::Expr;
 use crate::sql::ast::FunctionCall;
 use crate::types::Value;
+use cassie_expressions::regex::pattern_memory::{reserve, PatternText};
+use cassie_expressions::regex::{check_interruption, resource_limit};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::value_clone_bytes;
@@ -96,7 +96,10 @@ fn evaluate<R: RowAccess + ?Sized>(
             }) =>
         {
             let arguments = collect(helper, row, context, controls)?;
-            match cassie_expressions::regex::similar_pattern::evaluate_owned(&arguments.values, controls)? {
+            match cassie_expressions::regex::similar_pattern::evaluate_owned(
+                &arguments.values,
+                controls,
+            )? {
                 Some(text) => Ok(owned_text(text)),
                 None => Ok(Argument {
                     value: Value::Null,
@@ -386,8 +389,7 @@ mod tests {
         let arguments =
             collect(&function, &row, context, Some(&controls)).expect("generic pattern producer");
         let retained = controls.current_query_memory_bytes();
-        let matched =
-            regexp_like_for_test(&arguments.values, &controls).expect("native matching");
+        let matched = regexp_like_for_test(&arguments.values, &controls).expect("native matching");
         let after_match = controls.current_query_memory_bytes();
         drop(arguments);
         // Assert

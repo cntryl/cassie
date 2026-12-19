@@ -14,4 +14,3 @@ pub fn enum_column_type_oid(data_type: &cassie_core::types::DataType) -> Option<
         _ => None,
     }
 }
-

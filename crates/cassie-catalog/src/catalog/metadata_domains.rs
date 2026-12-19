@@ -19,8 +19,10 @@ impl Catalog {
     ) -> bool {
         let constraints = self.get_constraints(table);
         constraints.iter().any(|candidate| {
-            cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(&candidate.field, field)
-                && crate::catalog::enforces_single_column_uniqueness(candidate, &constraints)
+            cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                &candidate.field,
+                field,
+            ) && crate::catalog::enforces_single_column_uniqueness(candidate, &constraints)
         }) || self
             .list_indexes(table)
             .into_iter()
@@ -31,7 +33,9 @@ impl Catalog {
             .any(|index| {
                 let fields = index.normalized_fields();
                 fields.len() == 1
-                    && cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(&fields[0], field)
+                    && cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                        &fields[0], field,
+                    )
             })
     }
 
@@ -722,11 +726,7 @@ fn extension_catalog_key(database: &str, name: &str) -> String {
 }
 
 impl Catalog {
-    pub fn rename_materialized_view_metadata(
-        &self,
-        previous: &str,
-        metadata: ProjectionMeta,
-    ) {
+    pub fn rename_materialized_view_metadata(&self, previous: &str, metadata: ProjectionMeta) {
         let mut projections = self.state.projections().write();
         projections.remove(previous);
         projections.insert(metadata.collection.clone(), metadata);

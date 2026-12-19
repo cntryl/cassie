@@ -141,10 +141,10 @@ fn parse_date(text: &str, decoded: &temporal::decode::Decoded) -> Result<i32, Ty
 #[cfg(test)]
 mod tests {
     use super::parse_text;
-    use cassie_runtime::controls::ExecutionSettings;
     use cassie_core::types::extended::temporal::{self, TemporalSession};
     use cassie_core::types::extended::ExtendedType;
     use cassie_core::types::typed::TypedValue;
+    use cassie_runtime::controls::ExecutionSettings;
     use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::controls::QueryExecutionControls;
     use cassie_runtime::CassieError;

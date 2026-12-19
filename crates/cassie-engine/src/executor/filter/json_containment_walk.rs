@@ -134,8 +134,14 @@ impl Work<'_> {
             if kind_text(candidate.get()) == JsonKind::Number
                 && kind_text(required.get()) == JsonKind::Number
             {
-                return numbers::equal(candidate.get(), required.get(), controls)
-                    .map_err(QueryError::from);
+                return numbers::equal(candidate.get(), required.get(), controls).map_err(
+                    |error| match error {
+                        numbers::NumberError::Overflow => {
+                            QueryError::General("value overflows numeric format".into())
+                        }
+                        numbers::NumberError::Control(error) => error.into(),
+                    },
+                );
             }
             return Ok(candidate.get() == required.get());
         }

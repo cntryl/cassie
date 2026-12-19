@@ -1,5 +1,5 @@
-use crate::catalog::CatalogQueryIndexes;
 use super::{catalog, primary_key_indexes, Cassie, FieldSchema, QueryError, Schema};
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     DefaultSequenceOwnership, FieldConstraint, IndexKind, IndexMeta, NotNullOwnership,
 };

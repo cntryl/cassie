@@ -23,7 +23,7 @@ pub fn cancel_object_keys_copy_once(handle: crate::controls::QueryCancellationHa
 pub fn cancel_object_keys_visit_once(handle: crate::controls::QueryCancellationHandle) {
     CANCEL_VISIT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn copied() {
     CANCEL_COPY.with(|slot| {
         if let Some(handle) = slot.borrow_mut().take() {
@@ -31,9 +31,9 @@ fn copied() {
         }
     });
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn copied() {}
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn visited() {
     CANCEL_VISIT.with(|slot| {
         if let Some(handle) = slot.borrow_mut().take() {
@@ -41,7 +41,7 @@ fn visited() {
         }
     });
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn visited() {}
 
 pub struct OwnedObjectKeys {

@@ -33,10 +33,9 @@ pub(super) fn evaluate_expression<R: crate::executor::batch::RowAccess + ?Sized>
             .and_then(crate::app::CassieSession::statement_execution_controls)
     });
     Some(
-        pattern_arguments::collect(function, row, context, controls)
-            .and_then(|arguments| {
-                evaluate(metadata.id, &arguments.values, controls).expect("selected pattern function")
-            }),
+        pattern_arguments::collect(function, row, context, controls).and_then(|arguments| {
+            evaluate(metadata.id, &arguments.values, controls).expect("selected pattern function")
+        }),
     )
 }
 

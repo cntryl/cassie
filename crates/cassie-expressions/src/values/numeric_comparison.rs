@@ -1,7 +1,7 @@
 //! Resolved primitive SQL operator inputs, independent of general value keys.
 
-use cassie_sql::ast::{BinaryOp, Expr};
 use cassie_core::types::DataType;
+use cassie_sql::ast::{BinaryOp, Expr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumericComparisonDomain {

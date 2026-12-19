@@ -1,4 +1,3 @@
-use crate::catalog::CatalogQueryIndexes;
 use super::{
     accounting, catalog, check_timeout, collection_join_columns, collection_scan_fields,
     combine_all, combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
@@ -7,6 +6,7 @@ use super::{
     JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
     SourceExecutionEnv, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::executor::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::DataType;

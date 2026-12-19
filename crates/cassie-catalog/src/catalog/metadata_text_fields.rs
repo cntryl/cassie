@@ -1,7 +1,7 @@
 //! Full-text field metadata: per-field boosts and indexed text fields.
 use super::Catalog;
-use cassie_core::types::DataType;
 use crate::CollectionSchema;
+use cassie_core::types::DataType;
 
 impl Catalog {
     #[must_use]

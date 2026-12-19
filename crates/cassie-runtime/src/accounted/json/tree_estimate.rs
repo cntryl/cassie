@@ -62,7 +62,7 @@ impl<'a> Stack<'a> {
             while let Some(frame) = self.frames.pop() {
                 self.controls.check_interruption()?;
                 replacement.frames.push(frame);
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-hooks"))]
                 CANCEL_MOVE.with(|slot| {
                     if let Some(handle) = slot.borrow_mut().take() {
                         handle.cancel();

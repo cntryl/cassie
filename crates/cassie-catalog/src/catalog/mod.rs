@@ -1,8 +1,8 @@
-pub mod collections;
 pub mod clone_footprint;
-pub mod graph;
+pub mod collections;
 pub mod column_storage;
 pub mod copy_decode;
+pub mod graph;
 pub use column_storage::{ColumnCompression, ColumnStorage, ColumnStorageSetting};
 pub mod composite_alter;
 pub mod composite_reconcile;

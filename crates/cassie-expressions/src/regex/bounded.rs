@@ -292,10 +292,7 @@ mod tests {
         let admitted = Regex::build("x", syntax::Config::new(), None, Some(&exact));
 
         // Assert
-        assert!(matches!(
-            rejected,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
         assert_eq!(below.current_query_memory_bytes(), 0);
         assert!(admitted.expect("exact admission succeeds").is_match("x"));
         assert_eq!(exact.current_query_memory_bytes(), 0);
@@ -315,10 +312,7 @@ mod tests {
         let admitted = admitted_cache(&vm, Some(&exact));
 
         // Assert
-        assert!(matches!(
-            rejected,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
         assert_eq!(below.current_query_memory_bytes(), 0);
         assert_eq!(exact.current_query_memory_bytes(), bytes);
         drop(admitted.expect("exact cache backing is admitted"));
@@ -363,10 +357,7 @@ mod tests {
         let result = Regex::build(r"\w", syntax::Config::new(), None, Some(&controls));
 
         // Assert
-        assert!(matches!(
-            result,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
         assert_eq!(controls.peak_query_memory_bytes(), first_envelope);
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -448,10 +439,7 @@ mod tests {
         let result = Regex::build("x", syntax::Config::new(), None, Some(&controls));
 
         // Assert
-        assert!(matches!(
-            result,
-            Err(CassieError::QueryCanceled)
-        ));
+        assert!(matches!(result, Err(CassieError::QueryCanceled)));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }

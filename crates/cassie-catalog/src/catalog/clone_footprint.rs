@@ -233,16 +233,9 @@ impl<'a> Footprint<'a> {
         Ok(bytes)
     }
 
-    fn cte(
-        &self,
-        cte: &CommonTableExpression,
-        depth: usize,
-    ) -> Result<usize, CassieError> {
+    fn cte(&self, cte: &CommonTableExpression, depth: usize) -> Result<usize, CassieError> {
         self.check(depth)?;
-        let mut bytes = add(
-            size_of::<CommonTableExpression>(),
-            cte.name.len(),
-        )?;
+        let mut bytes = add(size_of::<CommonTableExpression>(), cte.name.len())?;
         bytes = add(bytes, Self::strings(&cte.aliases)?)?;
         match &cte.query {
             CteQuery::Simple(statement) => {

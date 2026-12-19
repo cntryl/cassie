@@ -59,9 +59,9 @@ pub fn evaluate_volatile_default(expression: &str) -> Option<Value> {
                 now.microsecond()
             )))
         }
-        VolatileDefault::CurrentDate => Some(Value::String(cassie_core::types::temporal::format_date(
-            time::OffsetDateTime::now_utc().date(),
-        ))),
+        VolatileDefault::CurrentDate => Some(Value::String(
+            cassie_core::types::temporal::format_date(time::OffsetDateTime::now_utc().date()),
+        )),
         VolatileDefault::RandomUuid => Some(Value::String(uuid::Uuid::new_v4().to_string())),
     }
 }
@@ -138,13 +138,16 @@ fn coerce_array_default(data_type: &DataType, value: Value) -> Result<Value, Str
 /// An enum column default is stored as the member's storage form, so a later
 /// `RENAME VALUE` keeps the default pointing at the same member. A value that
 /// already is a storage form of a member of `descriptor` is kept.
-fn coerce_enum_default(descriptor: &cassie_core::types::EnumRef, value: Value) -> Result<Value, String> {
+fn coerce_enum_default(
+    descriptor: &cassie_core::types::EnumRef,
+    value: Value,
+) -> Result<Value, String> {
     match value {
         Value::String(text) => {
             match crate::executor::filter::enum_cast::cast_text_to_enum(descriptor, &text) {
-                Ok(cassie_core::types::Value::Typed(cassie_core::types::typed::TypedValue::Enum(member))) => {
-                    Ok(member.to_storage_json())
-                }
+                Ok(cassie_core::types::Value::Typed(
+                    cassie_core::types::typed::TypedValue::Enum(member),
+                )) => Ok(member.to_storage_json()),
                 Ok(_) => Err(format!(
                     "invalid input value for enum {}: \"{text}\"",
                     descriptor.name

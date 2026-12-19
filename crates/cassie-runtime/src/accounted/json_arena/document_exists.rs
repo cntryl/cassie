@@ -61,7 +61,7 @@ fn parse_observing(
     match Document::parse_sources_plain(sources, controls, |progress| {
         if matches!(progress, DocumentProgress::FramePushed) {
             observe();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-hooks"))]
             CANCEL_EXISTENCE_PARSE.with(|slot| {
                 if let Some(handle) = slot.borrow_mut().take() {
                     handle.cancel();

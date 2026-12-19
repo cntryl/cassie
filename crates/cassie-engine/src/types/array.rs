@@ -12,10 +12,7 @@ fn canonical_bytea_element(text: &str) -> Result<String, String> {
 }
 
 #[doc(hidden)]
-pub fn parse_text_array(
-    input: &str,
-    element_type: &DataType,
-) -> Result<JsonValue, TextArrayError> {
+pub fn parse_text_array(input: &str, element_type: &DataType) -> Result<JsonValue, TextArrayError> {
     codec::parse_text_array(input, element_type, canonical_bytea_element)
 }
 

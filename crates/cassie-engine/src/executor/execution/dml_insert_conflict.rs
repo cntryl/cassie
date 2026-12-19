@@ -1,7 +1,7 @@
 //! Finding the existing row an `INSERT ... ON CONFLICT` proposal conflicts with.
 
-use crate::catalog::CatalogQueryIndexes;
 use super::{json_to_value, Cassie, CassieSession, CollectionSchema, HashMap, QueryError, Value};
+use crate::catalog::CatalogQueryIndexes;
 use crate::midge::scalar_expression;
 
 enum TargetIndexLookup {

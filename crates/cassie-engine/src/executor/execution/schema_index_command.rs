@@ -1,10 +1,10 @@
 //! Index lifecycle commands keep their admitted output ahead of mutation.
-use crate::catalog::CatalogQueryIndexes;
 use super::super::schema_creation::copy_jsonb_index_generation;
 use super::{
     catalog, empty_command, refresh_table_cardinality_stats, schema_constraint_helpers,
     schema_foreign_keys, Cassie, QueryError,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::sql::ast::{
     AlterIndexOperation, AlterIndexStatement, DropIndexStatement, ReindexStatement, ReindexTarget,
 };

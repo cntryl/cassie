@@ -1,4 +1,3 @@
-use crate::catalog::CatalogQueryIndexes;
 use super::scalar_index_constraints::{
     canonicalize_field_constraints, concrete_constraints, expression_index_constraints,
     ConcreteConstraint, FieldBoundEncoding,
@@ -10,6 +9,7 @@ use super::{
     batch, check_timeout, projected_read, scan, BatchRow, Cassie, CassieSession, Expr,
     FunctionMeta, HashMap, LogicalPlan, PhysicalPlan, QueryError, SelectItem, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::IndexMeta;
 use crate::types::DataType;
 use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};

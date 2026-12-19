@@ -97,8 +97,10 @@ fn should_leave_nonprimitive_array_families_on_the_existing_path() {
         SqlArray::from_elements(vec![Value::String("x".into())]).expect("string"),
         SqlArray::from_elements(vec![Value::Array(SqlArray::empty())]).expect("nested"),
         SqlArray::from_elements(vec![Value::Json(serde_json::json!({"a": 1}))]).expect("json"),
-        SqlArray::from_elements(vec![Value::Typed(cassie_core::types::typed::TypedValue::Date(0))])
-            .expect("typed"),
+        SqlArray::from_elements(vec![Value::Typed(
+            cassie_core::types::typed::TypedValue::Date(0),
+        )])
+        .expect("typed"),
     ];
 
     // Act / Assert

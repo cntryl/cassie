@@ -2,6 +2,6 @@
 
 pub mod containment_number;
 pub mod document;
+pub mod equality;
 pub mod mutation_paths;
 pub mod owned_dimension;
-pub mod equality;

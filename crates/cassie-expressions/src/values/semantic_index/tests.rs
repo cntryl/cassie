@@ -53,7 +53,8 @@ fn should_retain_a_jsonb_record_lease_until_the_last_index_owner_retires() {
     );
     let key =
         crate::values::semantic::JsonbKey::from_text("1.0", Some(&controls)).expect("leased key");
-    let equivalent = crate::values::semantic::JsonbKey::from_text("1.00", None).expect("lookup key");
+    let equivalent =
+        crate::values::semantic::JsonbKey::from_text("1.00", None).expect("lookup key");
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
 
     // Act

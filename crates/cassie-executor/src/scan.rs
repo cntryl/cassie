@@ -2,6 +2,6 @@
 //! fixed-width character array columns.
 pub mod char_array_width;
 pub mod character_arrays;
-pub mod field_lookup;
 pub mod enum_values;
+pub mod field_lookup;
 pub mod order;

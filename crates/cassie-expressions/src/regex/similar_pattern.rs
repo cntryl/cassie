@@ -206,10 +206,7 @@ mod tests {
         let accepted = evaluate(&arguments, Some(&exact));
 
         // Assert
-        assert!(matches!(
-            rejected,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
         assert_eq!(
             accepted.expect("exact output admission"),
             Value::String("^(?:a.*b)$".into())
@@ -241,10 +238,7 @@ mod tests {
 
         // Assert
         assert!(scanned);
-        assert!(matches!(
-            result,
-            Err(CassieError::QueryCanceled)
-        ));
+        assert!(matches!(result, Err(CassieError::QueryCanceled)));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
     }
 
@@ -264,10 +258,7 @@ mod tests {
         let result = evaluate(&arguments, Some(&controls));
 
         // Assert
-        assert!(matches!(
-            result,
-            Err(CassieError::QueryCanceled)
-        ));
+        assert!(matches!(result, Err(CassieError::QueryCanceled)));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
     }
 }

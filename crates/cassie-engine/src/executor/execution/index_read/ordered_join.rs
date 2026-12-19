@@ -1,9 +1,9 @@
 //! Prove an ordered fact source and unique integer dimension probes from the bound SQL tree.
-use crate::catalog::CatalogQueryIndexes;
 use super::{
     scalar_index_read_spec, Cassie, CassieSession, Expr, IndexMeta, LogicalPlan, QueryError,
     ScalarIndexNullKeys, ScalarIndexPlanPath, ScalarIndexPredicateResolution, SelectItem,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::IndexKind;
 use crate::sql::ast::{BinaryOp, JoinKind, QuerySource};
 use crate::sql::ColumnIdentifierPath;

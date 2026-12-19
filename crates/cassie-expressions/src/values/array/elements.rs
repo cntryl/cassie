@@ -70,7 +70,9 @@ pub(super) fn normalize_element(
         DataType::SmallInt => normalize_integer(&value, i64::from(i16::MIN), i64::from(i16::MAX)),
         DataType::Int => normalize_integer(&value, i64::from(i32::MIN), i64::from(i32::MAX)),
         DataType::BigInt => normalize_integer(&value, i64::MIN, i64::MAX),
-        DataType::ObjectId(_) => normalize_integer(&value, 0, cassie_core::types::object_id::MAX_OID),
+        DataType::ObjectId(_) => {
+            normalize_integer(&value, 0, cassie_core::types::object_id::MAX_OID)
+        }
         DataType::Extended(kind) => kind
             .from_json(&value)
             .map(|typed| typed.to_json())
@@ -135,9 +137,7 @@ fn normalize_string(
         DataType::Uuid => cassie_core::types::uuid_text::parse(&text)
             .map(|uuid| uuid.to_string())
             .ok_or_else(|| "invalid UUID array element".to_string()),
-        DataType::Bytea => {
-            canonical_bytea(&text)
-        }
+        DataType::Bytea => canonical_bytea(&text),
         DataType::Date | DataType::Time | DataType::Timestamp => {
             use cassie_core::types::extended::ExtendedType;
             let kind = match data_type {
@@ -148,10 +148,8 @@ fn normalize_string(
             let value = kind
                 .parse_text(text.trim())
                 .map_err(|error| error.to_string())?;
-            Ok(
-                cassie_core::types::extended::temporal_legacy_text(&value)
-                    .unwrap_or_else(|| value.text()),
-            )
+            Ok(cassie_core::types::extended::temporal_legacy_text(&value)
+                .unwrap_or_else(|| value.text()))
         }
         _ => Ok(text),
     }

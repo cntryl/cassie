@@ -1,7 +1,7 @@
 //! A snapshot-visible scalar index containing exactly the invalid integer weights.
 
-use crate::catalog::CatalogQueryIndexes;
 use crate::app::StatementReadControls;
+use crate::catalog::CatalogQueryIndexes;
 use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::row_blob::RowSchema;
 

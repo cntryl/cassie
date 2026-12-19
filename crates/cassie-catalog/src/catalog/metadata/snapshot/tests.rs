@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::catalog::{DatabaseMeta, RoleMeta};
-use cassie_runtime::controls::ExecutionSettings;
 use crate::FieldMeta;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 
 use super::{CaptureBoundary, Catalog};
@@ -99,9 +99,9 @@ fn should_admit_complete_sparse_snapshot_backing() {
     let mut fields = Vec::with_capacity(512);
     fields.push(FieldMeta {
         name: "nested".to_owned(),
-        data_type: cassie_core::types::DataType::Array(Box::new(cassie_core::types::DataType::Array(
-            Box::new(cassie_core::types::DataType::Text),
-        ))),
+        data_type: cassie_core::types::DataType::Array(Box::new(
+            cassie_core::types::DataType::Array(Box::new(cassie_core::types::DataType::Text)),
+        )),
         domain: None,
         is_indexed: false,
         boost: None,

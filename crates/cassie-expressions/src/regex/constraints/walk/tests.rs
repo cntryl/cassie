@@ -33,10 +33,7 @@ fn should_admit_regex_directory_replacement_before_allocating() {
     drop(accepted);
 
     // Assert
-    assert!(matches!(
-        failure,
-        Err(CassieError::ResourceLimit(_))
-    ));
+    assert!(matches!(failure, Err(CassieError::ResourceLimit(_))));
     assert!(success.is_ok());
     assert_eq!(below_retained, 8);
     assert_eq!(above_retained, 32);
@@ -88,10 +85,7 @@ fn should_release_constraint_search_state_after_failed_admission() {
     drop(regex);
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(CassieError::ResourceLimit(_))
-    ));
+    assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
     assert_eq!(after_error, 8 * 1024 * 1024);
     assert!(recovered.expect("same program recovers after admission failure"));
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -126,10 +120,7 @@ fn should_cancel_constraint_work_after_interpreter_progress() {
     drop(program);
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(CassieError::QueryCanceled)
-    ));
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
     assert_eq!(steps, 32);
     assert_eq!(after_error, retained);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -156,10 +147,7 @@ fn should_bound_constraint_execution_when_no_deadline_is_configured() {
     let result = walk.tick();
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(CassieError::ResourceLimit(_))
-    ));
+    assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
 }
 
 #[test]
@@ -220,10 +208,7 @@ fn should_check_interruption_while_skipping_unrelated_priority_tags() {
     let result = walk.next_tag(&tags, 0, &mut offset);
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(CassieError::QueryCanceled)
-    ));
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
     assert_eq!(offset, 3);
 }
 

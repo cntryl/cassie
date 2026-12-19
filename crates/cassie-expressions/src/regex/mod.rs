@@ -2,11 +2,11 @@
 
 use regex_automata::{Anchored, Input, Match, MatchKind};
 
-use cassie_sql::functions::FunctionId;
 use cassie_core::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
+use cassie_sql::functions::FunctionId;
 
 mod newline_classes;
 
@@ -452,7 +452,10 @@ fn checked_output_length(length: usize, addition: usize) -> Result<usize, Cassie
         .ok_or_else(|| resource_limit("regexp_replace output size overflow"))
 }
 
-fn copy_input(input: &str, controls: Option<&QueryExecutionControls>) -> Result<Value, CassieError> {
+fn copy_input(
+    input: &str,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, CassieError> {
     check_interruption(controls)?;
     let _memory = reserve_output(controls, input.len())?;
     let mut output = output_string(input.len())?;
@@ -490,9 +493,9 @@ fn text_argument<'a>(
 ) -> Result<&'a str, CassieError> {
     match arguments.get(index) {
         Some(Value::String(value)) => Ok(value),
-        _ => Err(
-            CassieError::Execution(format!("function {function}(integer) does not exist")),
-        ),
+        _ => Err(CassieError::Execution(format!(
+            "function {function}(integer) does not exist"
+        ))),
     }
 }
 
@@ -605,10 +608,7 @@ mod tests {
         let result = regexp_like(&arguments, Some(&controls));
 
         // Assert
-        assert!(matches!(
-            result,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 

@@ -11,7 +11,10 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
 
-fn plan(text: &str, width: u32) -> Result<cassie_core::types::char_text::CharacterPlan, CassieError> {
+fn plan(
+    text: &str,
+    width: u32,
+) -> Result<cassie_core::types::char_text::CharacterPlan, CassieError> {
     cassie_core::types::char_text::conversion_plan(text, Some(width), true, false)
         .map_err(CassieError::TypeInput)
 }
@@ -138,8 +141,8 @@ fn hydrate(
         controls.check_interruption()?;
         #[cfg(test)]
         DECODED.with(|count| count.set(count.get() + 1));
-        let array =
-            cassie_core::types::SqlArray::from_storage_json(document).map_err(CassieError::ArrayInput)?;
+        let array = cassie_core::types::SqlArray::from_storage_json(document)
+            .map_err(CassieError::ArrayInput)?;
         *value = Value::Array(array);
     }
     let Value::Array(array) = value else {

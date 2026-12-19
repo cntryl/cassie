@@ -308,9 +308,7 @@ fn carrier(name: &str, oid: u32) -> DataType {
         700 | 701 => DataType::Float,
         22 if name == "prattrs" => DataType::Array(Box::new(DataType::SmallInt)),
         1002 | 1009 => DataType::Array(Box::new(DataType::Text)),
-        1028 => DataType::Array(Box::new(DataType::ObjectId(
-            ObjectIdKind::Oid,
-        ))),
+        1028 => DataType::Array(Box::new(DataType::ObjectId(ObjectIdKind::Oid))),
         1005 => DataType::Array(Box::new(DataType::SmallInt)),
         // Opaque catalog identities have no admitted value here because these
         // registries have no objects. Their native type/codecs remain #793 work.

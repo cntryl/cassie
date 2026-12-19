@@ -9,24 +9,27 @@ use std::sync::Arc;
 /// Subsystems pass it through unchanged; only the engine, which creates it,
 /// recovers the concrete binding.
 #[derive(Clone)]
-pub struct StatementReadOwner(Arc<dyn Any + Send + Sync>);
+pub struct StatementReadOwner(Arc<StatementReadBinding>);
+
+#[derive(Clone)]
+struct StatementReadBinding(Arc<dyn Any + Send + Sync>);
 
 impl StatementReadOwner {
     #[must_use]
     pub fn new<T: Any + Send + Sync>(owner: Arc<T>) -> Self {
-        Self(Arc::new(owner))
+        Self(Arc::new(StatementReadBinding(Arc::new(owner))))
     }
 
     /// Borrows the shared binding when it has the given concrete type.
     #[must_use]
     pub fn downcast_ref<T: Any + Send + Sync>(&self) -> Option<&Arc<T>> {
-        self.0.downcast_ref()
+        self.0 .0.downcast_ref()
     }
 
     /// Whether both handles name the same binding.
     #[must_use]
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0 .0, &other.0 .0)
     }
 }
 

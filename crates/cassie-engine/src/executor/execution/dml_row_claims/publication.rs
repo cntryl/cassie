@@ -1,6 +1,5 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
-use cassie_mutations::write::referential_row_wait::ReferenceProof;
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
@@ -11,6 +10,7 @@ use crate::executor::filter::catalog_dependencies::{
 use crate::sql::ast::{
     ArraySubscript, DeleteStatement, Expr, MergeAction, MergeStatement, SelectItem, UpdateStatement,
 };
+use cassie_mutations::write::referential_row_wait::ReferenceProof;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;

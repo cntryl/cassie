@@ -125,9 +125,15 @@ const ALLOWED_SUBSYSTEM_EDGES: [(&str, &[&str]); 8] = [
         "cassie-executor",
         &["cassie-catalog", "cassie-expressions", "cassie-planner"],
     ),
-    ("cassie-mutations", &["cassie-catalog", "cassie-expressions"]),
+    (
+        "cassie-mutations",
+        &["cassie-catalog", "cassie-expressions"],
+    ),
     ("cassie-ddl", &["cassie-binder", "cassie-catalog"]),
-    ("cassie-maintenance", &["cassie-catalog", "cassie-expressions"]),
+    (
+        "cassie-maintenance",
+        &["cassie-catalog", "cassie-expressions"],
+    ),
 ];
 
 fn transitive_dependencies<'a>(

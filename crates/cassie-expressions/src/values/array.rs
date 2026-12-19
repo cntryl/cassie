@@ -119,7 +119,8 @@ pub fn parse_text_array_with_dimensions(
                     JsonValue::String(parsed.map_err(TextArrayError::TypeInput)?)
                 } else {
                     parse_numeric_element(&value, element_type).unwrap_or_else(|| {
-                        parse_element(value, element_type, canonical_bytea).map_err(TextArrayError::Invalid)
+                        parse_element(value, element_type, canonical_bytea)
+                            .map_err(TextArrayError::Invalid)
                     })?
                 };
                 flat_elements.push(ParsedTextArrayElement::Value(parsed.clone()));
@@ -225,7 +226,10 @@ fn parsed_json_array(value: JsonValue) -> Result<ParsedTextArray, TextArrayError
 }
 
 impl ParsedTextArray {
-    pub fn into_sql_array(self, element_type: &DataType) -> Result<cassie_core::types::SqlArray, String> {
+    pub fn into_sql_array(
+        self,
+        element_type: &DataType,
+    ) -> Result<cassie_core::types::SqlArray, String> {
         let mut element_type = element_type;
         while let DataType::Array(inner) = element_type {
             element_type = inner;
@@ -255,7 +259,10 @@ impl ParsedTextArray {
     }
 }
 
-fn dimension(length: usize, lower_bound: i32) -> Result<cassie_core::types::ArrayDimension, String> {
+fn dimension(
+    length: usize,
+    lower_bound: i32,
+) -> Result<cassie_core::types::ArrayDimension, String> {
     let length = i32::try_from(length).map_err(|_| "array dimension exceeds INT4".to_string())?;
     Ok(cassie_core::types::ArrayDimension {
         length,
@@ -570,7 +577,8 @@ fn is_integer_bound(value: &str) -> bool {
 
 fn skip_ascii_whitespace(input: &[u8], cursor: &mut usize) {
     while input.get(*cursor).is_some_and(|byte| {
-        char::from(*byte).is_ascii() && cassie_core::types::array_value::is_array_space(char::from(*byte))
+        char::from(*byte).is_ascii()
+            && cassie_core::types::array_value::is_array_space(char::from(*byte))
     }) {
         *cursor += 1;
     }

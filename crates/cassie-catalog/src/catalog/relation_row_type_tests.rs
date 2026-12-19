@@ -1,8 +1,8 @@
 use super::*;
 use crate::catalog::{CollectionMeta, DomainTypeMeta, DOMAIN_TYPE_FORMAT_VERSION};
+use crate::user_types::UserType;
 use cassie_core::types::composite::CompositeRef;
 use cassie_core::types::DataType;
-use crate::user_types::UserType;
 
 fn catalog_with_tables(tables: &[(&str, u64)]) -> Catalog {
     let catalog = Catalog::new();
@@ -33,9 +33,8 @@ fn should_derive_the_row_type_fields_from_the_table_columns() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Assert
     let names = descriptor
@@ -53,9 +52,8 @@ fn should_use_the_persisted_allocator_identities_for_the_row_type() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Assert
     assert_eq!(
@@ -75,11 +73,9 @@ fn should_give_different_tables_different_row_type_oids() {
 
     // Act
     let items =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("items");
-    let orders =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.orders", true)
-            .expect("orders");
+        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true).expect("items");
+    let orders = crate::user_types::relation_row_type(&catalog, "cassie.public.orders", true)
+        .expect("orders");
 
     // Assert
     assert_ne!(items.oid, orders.oid);
@@ -91,9 +87,8 @@ fn should_keep_row_type_oids_out_of_the_hashed_relation_range() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Assert
     assert!(descriptor.oid < 0x8000_0000);
@@ -104,9 +99,8 @@ fn should_keep_row_type_oids_out_of_the_hashed_relation_range() {
 fn should_find_a_row_type_by_oid() {
     // Arrange
     let catalog = catalog_with_table(7);
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Act
     let by_type = crate::user_types::relation_row_type_by_oid(&catalog, descriptor.oid);
@@ -119,13 +113,11 @@ fn should_find_a_row_type_by_oid() {
 fn should_find_the_array_row_type_by_oid() {
     // Arrange
     let catalog = catalog_with_table(7);
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Act
-    let by_array =
-        crate::user_types::relation_row_type_by_oid(&catalog, descriptor.array_oid);
+    let by_array = crate::user_types::relation_row_type_by_oid(&catalog, descriptor.array_oid);
 
     // Assert
     assert_eq!(by_array.map(|found| found.2), Some(true));
@@ -138,9 +130,8 @@ fn should_follow_the_recorded_revision_of_the_row_type() {
     catalog.set_row_type_revision("cassie.public.items", 5);
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Assert
     assert_eq!(descriptor.revision, 5);
@@ -152,12 +143,8 @@ fn should_resolve_a_table_name_through_the_search_order() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let resolved = crate::user_types::resolve_relation_row_type(
-        &catalog,
-        "cassie",
-        &["public"],
-        "items",
-    );
+    let resolved =
+        crate::user_types::resolve_relation_row_type(&catalog, "cassie", &["public"], "items");
 
     // Assert
     assert!(resolved.is_some());
@@ -169,12 +156,8 @@ fn should_not_resolve_a_missing_table_as_a_row_type() {
     let catalog = catalog_with_table(7);
 
     // Act
-    let resolved = crate::user_types::resolve_relation_row_type(
-        &catalog,
-        "cassie",
-        &["public"],
-        "nothing",
-    );
+    let resolved =
+        crate::user_types::resolve_relation_row_type(&catalog, "cassie", &["public"], "nothing");
 
     // Assert
     assert!(resolved.is_none());
@@ -190,8 +173,7 @@ fn should_not_derive_a_row_type_for_a_table_without_allocated_identities() {
     );
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true);
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true);
 
     // Assert
     assert!(descriptor.is_none());
@@ -204,8 +186,7 @@ fn should_resolve_an_unscoped_public_row_type_without_a_database_catalog() {
     register_table(&catalog, "items", 7);
 
     // Act
-    let resolved =
-        crate::user_types::resolve_user_type(&catalog, "cassie", &[], "public.items");
+    let resolved = crate::user_types::resolve_user_type(&catalog, "cassie", &[], "public.items");
 
     // Assert
     assert!(matches!(resolved, Some(UserType::RowType(_))));
@@ -244,9 +225,8 @@ fn should_build_row_type_fields_from_live_domain_descriptors() {
     catalog.register_domain_type(updated_domain);
 
     // Act
-    let descriptor =
-        crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
-            .expect("row type");
+    let descriptor = crate::user_types::relation_row_type(&catalog, "cassie.public.items", true)
+        .expect("row type");
 
     // Assert
     let DataType::Domain(field_domain) = &descriptor.fields[0].data_type else {

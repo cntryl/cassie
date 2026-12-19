@@ -1,8 +1,7 @@
 use std::{cell::RefCell, mem::size_of};
 
-
-use cassie_core::types::Schema;
 use crate::FieldMeta;
+use cassie_core::types::Schema;
 
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;

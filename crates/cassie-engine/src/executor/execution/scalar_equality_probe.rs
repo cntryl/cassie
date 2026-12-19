@@ -1,8 +1,8 @@
 //! Equality probes over eligible scalar indexes, shared by indexed full-text reads
 //! and keyed UPDATE/DELETE row lookups.
 
-use crate::catalog::CatalogQueryIndexes;
 use super::{Cassie, CassieSession, Expr, HashSet, QueryError, Value};
+use crate::catalog::CatalogQueryIndexes;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::QueryStorageRequest;

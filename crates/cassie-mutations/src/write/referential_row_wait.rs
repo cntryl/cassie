@@ -176,9 +176,7 @@ impl ReferenceProof {
                         .check
                         .as_ref()
                         .and_then(|check| check.bound_expression.as_deref())
-                        .is_some_and(|expression| {
-                            uses_live_catalog(expression)
-                        })
+                        .is_some_and(|expression| uses_live_catalog(expression))
                 }) || catalog
                     .get_schema(&probe.table)
                     .is_some_and(|schema| schema.fields.iter().any(|field| field.domain.is_some()));
@@ -218,11 +216,7 @@ impl ReferenceProof {
 
     /// Whether this captured proof still matches the `current` proof.
     #[must_use]
-    pub fn still_valid(
-        &self,
-        current: &Self,
-        binding_changed: bool,
-    ) -> bool {
+    pub fn still_valid(&self, current: &Self, binding_changed: bool) -> bool {
         (!binding_changed || (!self.unverified_child_check && !current.unverified_child_check))
             && self.witnesses == current.witnesses
     }

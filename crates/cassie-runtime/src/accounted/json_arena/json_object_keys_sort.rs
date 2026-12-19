@@ -21,7 +21,7 @@ pub fn cancel_object_keys_sort_compare_once(handle: crate::controls::QueryCancel
 pub fn cancel_object_keys_sort_move_once(handle: crate::controls::QueryCancellationHandle) {
     CANCEL_MOVE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn compared() {
     CANCEL_COMPARE.with(|slot| {
         if let Some(handle) = slot.borrow_mut().take() {
@@ -29,9 +29,9 @@ fn compared() {
         }
     });
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn compared() {}
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn moved() {
     CANCEL_MOVE.with(|slot| {
         if let Some(handle) = slot.borrow_mut().take() {
@@ -39,7 +39,7 @@ fn moved() {
         }
     });
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn moved() {}
 
 pub(super) struct Keys<'a> {

@@ -22,4 +22,4 @@ foldhash.workspace = true
 uuid.workspace = true
 
 [features]
-test-hooks = []
+test-hooks = ["cassie-runtime/test-hooks"]

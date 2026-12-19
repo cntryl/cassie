@@ -62,10 +62,7 @@ fn array(descriptor: &EnumRef, document: &serde_json::Value) -> Result<Value, Ca
 ///
 /// # Errors
 /// Returns `XX001` when the document contradicts the column's descriptor.
-pub fn from_storage(
-    value: &serde_json::Value,
-    data_type: &DataType,
-) -> Result<Value, CassieError> {
+pub fn from_storage(value: &serde_json::Value, data_type: &DataType) -> Result<Value, CassieError> {
     if value.is_null() {
         return Ok(Value::Null);
     }

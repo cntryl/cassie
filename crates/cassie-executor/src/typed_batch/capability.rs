@@ -159,7 +159,11 @@ fn text_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value])
             && operand_type(expr, schema, params) == Some(DataType::Text)
 }
 
-fn operand_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> Option<DataType> {
+fn operand_type<A>(
+    expr: &Expr<A>,
+    schema: &[(String, DataType)],
+    params: &[Value],
+) -> Option<DataType> {
     match expr {
         Expr::Column(name) => schema
             .iter()

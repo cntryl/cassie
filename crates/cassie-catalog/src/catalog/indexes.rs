@@ -1,10 +1,10 @@
-use cassie_core::types::Schema;
-use cassie_runtime::CassieError;
 pub use cassie_core::catalog::declarations::IndexKind;
 pub use cassie_core::catalog::storage_metadata::{
     ColumnBatchChunkMeta, ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum,
     ColumnBatchRow, ColumnBatchSegmentMeta,
 };
+use cassie_core::types::Schema;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "indexes_identity_tests.rs"]
@@ -73,9 +73,10 @@ impl super::Catalog {
                 })
                 .collect(),
         };
-        index.expressions.iter().any(|raw| {
-            expression_is_jsonb(raw, &schema).unwrap_or(true)
-        })
+        index
+            .expressions
+            .iter()
+            .any(|raw| expression_is_jsonb(raw, &schema).unwrap_or(true))
     }
 
     /// `collection`'s indexes that queries can read: all but scalar indexes

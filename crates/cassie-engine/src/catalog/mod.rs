@@ -6,7 +6,6 @@ pub use cassie_catalog::catalog::column_storage;
 #[path = "function_input_tests.rs"]
 mod function_input_tests;
 mod query_indexes;
-pub(crate) use query_indexes::CatalogQueryIndexes;
 pub use cassie_catalog::catalog::composite_alter;
 pub use cassie_catalog::catalog::composite_reconcile;
 pub use cassie_catalog::catalog::composite_types;
@@ -18,8 +17,9 @@ pub use cassie_catalog::catalog::domain_types;
 pub use cassie_catalog::catalog::enum_alter;
 pub use cassie_catalog::catalog::enum_reconcile;
 pub use cassie_catalog::catalog::enum_types;
-pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
 pub use cassie_catalog::catalog::function_resolution;
+pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
+pub(crate) use query_indexes::CatalogQueryIndexes;
 pub mod graph_key_index;
 pub use cassie_catalog::catalog::graph_resolution;
 pub use cassie_catalog::catalog::graph_schema;
@@ -39,10 +39,10 @@ pub use cassie_catalog::catalog::retention;
 pub use cassie_catalog::catalog::roles;
 pub use cassie_catalog::catalog::rollups;
 pub(crate) mod schemas;
-pub use cassie_core::catalog::scope;
 pub use cassie_catalog::catalog::sequence_state;
 pub use cassie_catalog::catalog::sequences;
 pub use cassie_catalog::catalog::user_type_resolution;
+pub use cassie_core::catalog::scope;
 pub mod virtual_views;
 
 pub use cardinality::{

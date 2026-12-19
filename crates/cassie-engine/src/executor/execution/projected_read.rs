@@ -1,9 +1,9 @@
-use crate::catalog::CatalogQueryIndexes;
 use super::{
     batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
     BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
     HashMap, Instant, LogicalPlan, QueryError, SelectItem, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use cassie_runtime::controls::QueryExecutionControls;
 
 use cassie_runtime::controls::QueryMemoryReservation;

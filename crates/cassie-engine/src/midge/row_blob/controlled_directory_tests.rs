@@ -65,6 +65,7 @@ fn should_match_legacy_error_priority_for_overlapping_directory_entries() {
         .map(|bytes| {
             let actual = match Directory::parse(bytes, &controls) {
                 Ok(_) => None,
+                Err(cassie_runtime::CassieError::Parse(message)) => Some(message),
                 Err(error) => Some(error.to_string()),
             };
             (
@@ -99,6 +100,7 @@ fn should_match_legacy_errors_for_malformed_directory_prefixes() {
         .map(|bytes| {
             let actual = match Directory::parse(bytes, &controls) {
                 Ok(_) => None,
+                Err(cassie_runtime::CassieError::Parse(message)) => Some(message),
                 Err(error) => Some(error.to_string()),
             };
             (

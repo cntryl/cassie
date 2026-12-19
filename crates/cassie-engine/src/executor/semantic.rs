@@ -64,8 +64,6 @@ pub(crate) fn typed_value(
     }
 }
 
-
-
 pub(super) fn jsonb_array(
     value: &Value,
     controls: Option<&QueryExecutionControls>,

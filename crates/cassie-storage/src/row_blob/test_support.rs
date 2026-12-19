@@ -7,8 +7,17 @@ use crate::StorageCodecError;
 
 /// Parses a JSON field payload the way the storage row decoder expects.
 pub(crate) fn decode_json(bytes: &[u8]) -> Result<serde_json::Value, StorageCodecError> {
-    serde_json::from_slice(bytes)
-        .map_err(|error| StorageCodecError::InvalidEncoding(error.to_string()))
+    match cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(bytes, None) {
+        Ok(parsed) => Ok(parsed.get().clone()),
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+            Err(StorageCodecError::InvalidEncoding(error.to_string()))
+        }
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => {
+            Err(StorageCodecError::InvalidEncoding(
+                cassie_runtime::accounted::json_arena::syntax_error(bytes),
+            ))
+        }
+    }
 }
 
 pub(crate) fn decode_row(

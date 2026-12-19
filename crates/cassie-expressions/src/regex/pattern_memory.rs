@@ -206,10 +206,7 @@ mod tests {
         let result = PatternText::build(3, Some(&controls), |writer| writer.push_str("four"));
 
         // Assert
-        assert!(matches!(
-            result,
-            Err(CassieError::ResourceLimit(_))
-        ));
+        assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
         assert_eq!(controls.peak_query_memory_bytes(), 3);
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }

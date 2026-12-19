@@ -3,15 +3,16 @@
 //! Keep catalog-sensitive calls intact for Describe and Execute. Irrevocable
 //! UNKNOWN parameter type coercions are normalized with the declared Parse OIDs.
 //! The temporary binding-analysis copy has its own query lease.
+use super::literal_inputs::rejects_cast_with_controls;
 use crate::sql::ast::{Expr, ParsedStatement, QueryStatement};
+use cassie_catalog::catalog::clone_footprint::Footprint;
+pub(crate) use cassie_catalog::catalog::clone_footprint::{
+    cte_clone_bytes, expression_clone_bytes, item_clone_bytes, select_clone_bytes,
+    source_clone_bytes,
+};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
-use cassie_catalog::catalog::clone_footprint::Footprint;
-use super::literal_inputs::rejects_cast_with_controls;
-pub(crate) use cassie_catalog::catalog::clone_footprint::{
-    cte_clone_bytes, expression_clone_bytes, item_clone_bytes, select_clone_bytes, source_clone_bytes,
-};
 
 #[path = "parse_analysis/type_functions.rs"]
 mod type_functions;
@@ -129,4 +130,3 @@ pub(super) fn validate_nested_copy(
     }
     validate(parsed.clone())
 }
-

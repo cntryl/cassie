@@ -1,8 +1,8 @@
 //! Value semantics moved from the engine: keys, numeric validation and comparison.
 
 pub mod array;
-pub mod executor_semantic;
 pub mod context;
+pub mod executor_semantic;
 pub mod extended;
 pub mod jsonb;
 pub mod numeric_comparison;

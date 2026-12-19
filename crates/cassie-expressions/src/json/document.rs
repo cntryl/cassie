@@ -5,7 +5,24 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use cassie_runtime::CassieError;
+#[derive(Debug, PartialEq, Eq)]
+pub enum DocumentError {
+    InvalidDocument(String),
+    Numeric(String),
+    InvalidValue,
+}
+
+impl std::fmt::Display for DocumentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidDocument(message) => write!(formatter, "invalid JSON document: {message}"),
+            Self::Numeric(message) => formatter.write_str(message),
+            Self::InvalidValue => formatter.write_str("invalid JSON value"),
+        }
+    }
+}
+
+impl std::error::Error for DocumentError {}
 
 /// Object members keyed by name, kept as unparsed raw JSON values.
 pub struct RawObject(pub BTreeMap<String, Box<RawValue>>);
@@ -45,7 +62,7 @@ impl<'de> Deserialize<'de> for RawObject {
 /// # Errors
 ///
 /// Returns an invalid-document error when the input is not a JSON object.
-pub fn parse_object(document: &str) -> Result<RawObject, CassieError> {
+pub fn parse_object(document: &str) -> Result<RawObject, DocumentError> {
     serde_json::from_str::<RawObject>(document).map_err(|error| invalid_document(&error))
 }
 
@@ -54,7 +71,10 @@ pub fn parse_object(document: &str) -> Result<RawObject, CassieError> {
 /// # Errors
 ///
 /// Returns an invalid-document error when the input is not a valid JSON object.
-pub fn object_field(document: &str, requested: &str) -> Result<Option<Box<RawValue>>, CassieError> {
+pub fn object_field(
+    document: &str,
+    requested: &str,
+) -> Result<Option<Box<RawValue>>, DocumentError> {
     struct FieldVisitor<'a>(&'a str);
 
     impl<'de> Visitor<'de> for FieldVisitor<'_> {
@@ -88,7 +108,7 @@ pub fn object_field(document: &str, requested: &str) -> Result<Option<Box<RawVal
 /// # Errors
 ///
 /// Returns an invalid-document error when the input is not a JSON array.
-pub fn parse_array(document: &str) -> Result<Vec<Box<RawValue>>, CassieError> {
+pub fn parse_array(document: &str) -> Result<Vec<Box<RawValue>>, DocumentError> {
     serde_json::from_str::<Vec<Box<RawValue>>>(document).map_err(|error| invalid_document(&error))
 }
 
@@ -97,7 +117,7 @@ pub fn parse_array(document: &str) -> Result<Vec<Box<RawValue>>, CassieError> {
 /// # Errors
 ///
 /// Returns an invalid-document error when the input is not valid JSON.
-pub fn parse_value(document: &str) -> Result<Box<RawValue>, CassieError> {
+pub fn parse_value(document: &str) -> Result<Box<RawValue>, DocumentError> {
     serde_json::from_str::<Box<RawValue>>(document).map_err(|error| invalid_document(&error))
 }
 
@@ -106,7 +126,7 @@ pub fn parse_value(document: &str) -> Result<Box<RawValue>, CassieError> {
 /// # Errors
 ///
 /// Returns an invalid-document error when the text is not valid JSON.
-pub fn raw_value(value: String) -> Result<Box<RawValue>, CassieError> {
+pub fn raw_value(value: String) -> Result<Box<RawValue>, DocumentError> {
     RawValue::from_string(value).map_err(|error| invalid_document(&error))
 }
 
@@ -115,7 +135,7 @@ pub fn raw_value(value: String) -> Result<Box<RawValue>, CassieError> {
 /// # Errors
 ///
 /// Returns an error when a member cannot be re-encoded.
-pub fn format_object(fields: BTreeMap<String, Box<RawValue>>) -> Result<String, CassieError> {
+pub fn format_object(fields: BTreeMap<String, Box<RawValue>>) -> Result<String, DocumentError> {
     let mut fields = fields.into_iter().collect::<Vec<_>>();
     fields.sort_unstable_by(|(left, _), (right, _)| {
         left.len()
@@ -140,7 +160,7 @@ pub fn format_object(fields: BTreeMap<String, Box<RawValue>>) -> Result<String, 
 /// # Errors
 ///
 /// Returns an error when an element cannot be formatted.
-pub fn format_array(values: Vec<Box<RawValue>>) -> Result<String, CassieError> {
+pub fn format_array(values: Vec<Box<RawValue>>) -> Result<String, DocumentError> {
     let mut result = String::from("[");
     for (index, value) in values.into_iter().enumerate() {
         if index > 0 {
@@ -157,7 +177,7 @@ pub fn format_array(values: Vec<Box<RawValue>>) -> Result<String, CassieError> {
 /// # Errors
 ///
 /// Returns an error when the value cannot be formatted.
-pub fn format_value(value: &RawValue) -> Result<String, CassieError> {
+pub fn format_value(value: &RawValue) -> Result<String, DocumentError> {
     let token = value.get();
     match token.trim_start().as_bytes().first() {
         Some(b'{') => format_object(parse_object(token)?.0),
@@ -169,12 +189,12 @@ pub fn format_value(value: &RawValue) -> Result<String, CassieError> {
         }
         Some(b'-' | b'0'..=b'9') => cassie_core::types::extended::numeric::parse_text(token)
             .map(|number| number.to_string())
-            .map_err(|error| CassieError::Execution(error.to_string())),
+            .map_err(|error| DocumentError::Numeric(error.message)),
         Some(b't' | b'f' | b'n') => Ok(token.to_owned()),
-        _ => Err(CassieError::Execution("invalid JSON value".into())),
+        _ => Err(DocumentError::InvalidValue),
     }
 }
 
-fn invalid_document(error: &serde_json::Error) -> CassieError {
-    CassieError::Execution(format!("invalid JSON document: {error}"))
+fn invalid_document(error: &serde_json::Error) -> DocumentError {
+    DocumentError::InvalidDocument(error.to_string())
 }

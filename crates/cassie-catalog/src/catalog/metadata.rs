@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    local_name, name_matches, parse_name, CollectionMeta,
-    CollectionStorageMode, FieldConstraint, IndexKind, IndexMeta, ProjectionMeta,
+    local_name, name_matches, parse_name, CollectionMeta, CollectionStorageMode, FieldConstraint,
+    IndexKind, IndexMeta, ProjectionMeta,
 };
-use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
-use cassie_vector::types::VectorIndexRecord;
-use cassie_core::types::DataType;
 use crate::state::CatalogState;
 use crate::CollectionSchema;
+use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
+use cassie_core::types::DataType;
 use cassie_runtime::CassieError;
+use cassie_vector::types::VectorIndexRecord;
 
 #[path = "metadata/cardinality.rs"]
 mod cardinality;
@@ -177,9 +177,7 @@ impl Catalog {
         let mut schemas = self.state.schemas().write();
         let fields = schema
             .into_iter()
-            .map(|(name, data_type)| {
-                crate::FieldMeta::declared(name, data_type, true, Some(1.0))
-            })
+            .map(|(name, data_type)| crate::FieldMeta::declared(name, data_type, true, Some(1.0)))
             .collect();
         schemas.insert(
             name.clone(),
@@ -462,7 +460,9 @@ impl Catalog {
                 .into_iter()
                 .filter(|constraint| constraint.not_null || constraint.primary_key)
                 .map(|constraint| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(&constraint.field)
+                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(
+                        &constraint.field,
+                    )
                 })
                 .collect()
         })
@@ -578,21 +578,13 @@ impl Catalog {
             return;
         }
 
-        schema.fields.push(crate::FieldMeta::declared(
-            name,
-            data_type,
-            true,
-            Some(1.0),
-        ));
+        schema
+            .fields
+            .push(crate::FieldMeta::declared(name, data_type, true, Some(1.0)));
         self.bump_version();
     }
 
-    pub fn set_collection_field_type(
-        &self,
-        collection: &str,
-        name: &str,
-        data_type: DataType,
-    ) {
+    pub fn set_collection_field_type(&self, collection: &str, name: &str, data_type: DataType) {
         let mut schemas = self.state.schemas().write();
         if let Some(field) = schemas
             .get_mut(collection)
@@ -613,10 +605,11 @@ impl Catalog {
         self.state.objects().indexes.write().retain(|_, index| {
             index.collection != collection
                 || index.kind != IndexKind::Column
-                || !index
-                    .normalized_fields()
-                    .iter()
-                    .any(|field| cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(field, name))
+                || !index.normalized_fields().iter().any(|field| {
+                    cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                        field, name,
+                    )
+                })
         });
         self.state
             .objects()
@@ -743,7 +736,10 @@ impl Catalog {
         };
 
         let Some(field) = schema.fields.iter_mut().find(|entry| {
-            cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(&entry.name, current_name)
+            cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                &entry.name,
+                current_name,
+            )
         }) else {
             return;
         };
@@ -789,11 +785,17 @@ impl Catalog {
                 continue;
             };
             let mut changed_key = false;
-            if cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(&field, current_name) {
+            if cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                &field,
+                current_name,
+            ) {
                 record.field = next_name.to_string();
                 changed_key = true;
             }
-            if cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(&source_field, current_name) {
+            if cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                &source_field,
+                current_name,
+            ) {
                 record.source_field = next_name.to_string();
             }
             let next_key = if changed_key {

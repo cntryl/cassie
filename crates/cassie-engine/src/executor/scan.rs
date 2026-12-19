@@ -24,15 +24,15 @@ use cassie_executor::scan::character_arrays;
 #[doc(hidden)]
 pub mod composite_arrays;
 mod controlled_source;
+use cassie_executor::scan::enum_values;
+pub(crate) use character_arrays::{
+    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
+};
 pub(crate) use composite_arrays::element_descriptor as composite_array_descriptor;
 #[doc(hidden)]
 pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
-use cassie_executor::scan::enum_values;
-pub(crate) use character_arrays::{
-    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
-};
 mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{

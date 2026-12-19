@@ -4,11 +4,11 @@
 //! `crate::user_types`; this adapter reads Cassie's concrete maps.
 
 use super::{local_name, Catalog, DomainTypeMeta, EnumTypeMeta};
-use cassie_core::types::DataType;
 use crate::user_types::UserTypeLookup;
 use crate::CollectionSchema;
 use cassie_core::catalog::composite_type::CompositeTypeMeta;
 use cassie_core::catalog::storage_metadata::CollectionMeta;
+use cassie_core::types::DataType;
 
 impl UserTypeLookup for Catalog {
     fn enum_type(&self, canonical_name: &str) -> Option<EnumTypeMeta> {

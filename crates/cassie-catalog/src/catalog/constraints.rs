@@ -3,8 +3,10 @@ pub use cassie_sql::declarations::{
     generated_constraint_name, merge_constraint_set, ConstraintOperator, DefaultSequenceOwnership,
     NotNullOwnership,
 };
-pub type ConstraintCheck = cassie_sql::declarations::ConstraintCheck<crate::subquery_outcome::SubqueryOutcome>;
-pub type FieldConstraint = cassie_sql::declarations::FieldConstraint<crate::subquery_outcome::SubqueryOutcome>;
+pub type ConstraintCheck =
+    cassie_sql::declarations::ConstraintCheck<crate::subquery_outcome::SubqueryOutcome>;
+pub type FieldConstraint =
+    cassie_sql::declarations::FieldConstraint<crate::subquery_outcome::SubqueryOutcome>;
 
 /// Rebinds storage-decoded constraint syntax into the engine attachment type.
 pub fn attach_storage_constraints(

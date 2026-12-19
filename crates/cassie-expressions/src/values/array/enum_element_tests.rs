@@ -29,7 +29,8 @@ fn should_parse_text_array_labels_to_the_stored_scalar_form() {
     let element_type = DataType::Enum(mood());
 
     // Act
-    let values = parse_text_array("{sad,happy}", &element_type, no_bytea).expect("parse enum array");
+    let values =
+        parse_text_array("{sad,happy}", &element_type, no_bytea).expect("parse enum array");
 
     // Assert
     assert_eq!(

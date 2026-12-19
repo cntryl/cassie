@@ -126,7 +126,6 @@ pub struct QueryExecutionControls {
     pub(super) statement_read: Option<StatementReadOwner>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
     pub(super) temporal: Arc<parking_lot::RwLock<crate::request::TemporalSlot>>,
-    pub(super) builtin_array_element_oid: fn(u32) -> Option<u32>,
 }
 
 #[derive(Debug)]
@@ -461,8 +460,11 @@ impl QueryExecutionControls {
             cte_recursion_depth: limits.cte_recursion_depth,
             cancellation,
             request: RequestControlState::new(memory, limits.rest_deadline),
-            builtin_array_element_oid: limits.builtin_array_element_oid,
-            temporal: Arc::default(),
+            temporal: Arc::new(parking_lot::RwLock::new(
+                crate::request::TemporalSlot::with_builtin_array_element_oid(
+                    limits.builtin_array_element_oid,
+                ),
+            )),
         }
     }
 
@@ -600,7 +602,7 @@ impl crate::result::ResultControls for QueryExecutionControls {
     }
 
     fn builtin_array_element_oid(&self, array_oid: u32) -> Option<u32> {
-        (self.builtin_array_element_oid)(array_oid)
+        self.temporal.read().builtin_array_element_oid(array_oid)
     }
 }
 

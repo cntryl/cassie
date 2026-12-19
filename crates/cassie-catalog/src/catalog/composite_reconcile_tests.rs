@@ -85,16 +85,16 @@ fn should_replace_a_stale_embedded_table_row_type_with_the_derived_one() {
     // Arrange
     let before = Catalog::new();
     table_with_columns(&before, "name");
-    let stale = crate::user_types::relation_row_type(&before, "cassie.public.t", true)
-        .expect("row type");
+    let stale =
+        crate::user_types::relation_row_type(&before, "cassie.public.t", true).expect("row type");
     let catalog = Catalog::new();
     table_with_columns(&catalog, "label");
     catalog.register_collection(
         "cassie.public.u",
         vec![("x".to_string(), DataType::Composite(stale))],
     );
-    let derived = crate::user_types::relation_row_type(&catalog, "cassie.public.t", true)
-        .expect("row type");
+    let derived =
+        crate::user_types::relation_row_type(&catalog, "cassie.public.t", true).expect("row type");
 
     // Act
     let _healed = catalog.reconcile_embedded_composites();

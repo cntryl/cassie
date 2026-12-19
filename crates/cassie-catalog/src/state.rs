@@ -1,5 +1,6 @@
 //! Typed in-memory catalog state shared with the engine's transaction coordinator.
 
+pub mod capture;
 mod map;
 mod objects;
 mod stored_names;

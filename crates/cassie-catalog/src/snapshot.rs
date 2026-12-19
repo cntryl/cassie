@@ -4,7 +4,20 @@
 //! decide whether staged records changed. Container capacity contributes to heap estimates but
 //! does not contribute to exact identity.
 
+use cassie_core::catalog::controlled_name::Parts;
 use cassie_core::request::accounted::AccountingError;
+
+/// Query-memory lease that a snapshot capture grows as it admits retained bytes.
+pub trait SnapshotReservation {
+    /// Error returned when the lease cannot admit additional bytes.
+    type Error;
+
+    /// Grows the lease by `additional_bytes`.
+    ///
+    /// # Errors
+    /// Returns the caller's memory-admission error when the budget is exhausted.
+    fn try_grow(&mut self, additional_bytes: usize) -> Result<(), Self::Error>;
+}
 
 /// Execution behavior needed while measuring or comparing snapshot records.
 pub trait SnapshotControls {
@@ -13,6 +26,24 @@ pub trait SnapshotControls {
 
     /// AST attachment stored on expressions owned by this snapshot caller.
     type ExpressionAttachment;
+
+    /// Memory lease reserved for a captured snapshot.
+    type Reservation: SnapshotReservation<Error = Self::Error>;
+
+    /// Reserves query memory for bytes that a capture is about to retain.
+    ///
+    /// # Errors
+    /// Returns the caller's memory-admission error when the budget is exhausted.
+    fn reserve(&self, bytes: usize) -> Result<Self::Reservation, Self::Error>;
+
+    /// Error reported when a snapshot layout cannot be sized.
+    fn snapshot_layout_overflow(&self) -> Self::Error;
+
+    /// Parses a catalog name into its admitted identifier parts.
+    ///
+    /// # Errors
+    /// Returns the caller's interruption or name-admission error.
+    fn parse_name_parts(&self, raw: &str) -> Result<Option<Parts>, Self::Error>;
 
     /// Stops a bounded snapshot traversal when the current query is interrupted.
     ///

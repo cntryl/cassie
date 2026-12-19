@@ -9,3 +9,4 @@ workspace = true
 
 [dependencies]
 cassie-core.workspace = true
+cassie-sql.workspace = true

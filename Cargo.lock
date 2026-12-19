@@ -1000,6 +1000,7 @@ name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-sql",
 ]
 
 [[package]]
@@ -1018,6 +1019,7 @@ dependencies = [
 name = "cassie-maintenance"
 version = "0.1.0"
 dependencies = [
+ "cassie-core",
  "cassie-sql",
 ]
 

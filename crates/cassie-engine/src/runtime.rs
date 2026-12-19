@@ -32,6 +32,8 @@ mod cache_state;
 pub(crate) mod column_batch_metrics;
 #[path = "runtime/controls.rs"]
 mod controls;
+#[path = "runtime/execution_control.rs"]
+mod execution_control;
 #[doc(hidden)]
 pub use aggregate_test_pause::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,

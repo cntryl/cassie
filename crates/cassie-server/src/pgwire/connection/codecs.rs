@@ -402,7 +402,7 @@ pub(super) fn binary_to_value_with_vector(
         BinaryCodecKind::Jsonb => jsonb::decode(parameter),
         BinaryCodecKind::Json => {
             let value = utf8_text::decode(parameter)?;
-            crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+            cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
                 value.as_bytes(),
                 None,
             )

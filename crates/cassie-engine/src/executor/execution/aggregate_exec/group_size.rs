@@ -132,15 +132,15 @@ fn non_array_value_bytes(
         ),
         Value::Json(document) => {
             #[cfg(not(test))]
-            let size = crate::runtime::accounted::compact_json::count(document, controls)?;
+            let size = cassie_runtime::accounted::compact_json::count(document, controls)?;
             #[cfg(test)]
-            let size = crate::runtime::accounted::compact_json::count_observing(
+            let size = cassie_runtime::accounted::compact_json::count_observing(
                 document,
                 controls,
                 |progress| {
                     if matches!(
                         progress,
-                        crate::runtime::accounted::compact_json::Progress::Scan
+                        cassie_runtime::accounted::compact_json::Progress::Scan
                     ) {
                         after_chunk();
                     }

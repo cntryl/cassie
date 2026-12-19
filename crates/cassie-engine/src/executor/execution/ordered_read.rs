@@ -3,7 +3,7 @@ use super::{
     CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
     LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
-use crate::runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};

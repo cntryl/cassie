@@ -566,7 +566,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::retained_bytes(value)?,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
                 )?,
             )
         }
@@ -577,7 +577,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                    cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
                 )?,
             )
         }
@@ -772,7 +772,7 @@ fn array_element_bytes(value: &serde_json::Value, oid: i64) -> Result<CellBytes,
             encoded,
             scratch: add(
                 mul(encoded.max(8), 8)?,
-                crate::runtime::accounted::json::retained_bytes(value)?,
+                cassie_runtime::accounted::json::retained_bytes(value)?,
             )?,
         });
     }

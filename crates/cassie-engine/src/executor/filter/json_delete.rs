@@ -104,7 +104,7 @@ fn controlled_head(
 }
 
 pub(super) fn adopt_output(
-    output: crate::runtime::accounted::compact_json::OwnedJsonText,
+    output: cassie_runtime::accounted::compact_json::OwnedJsonText,
     owner: &super::EvaluationMemory,
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<ScalarValue, QueryError> {
@@ -216,7 +216,7 @@ pub(super) fn controlled_operator(
                 _ => return Err(invalid_parameter("cannot delete from scalar")),
             }
         } else if let Some(path) =
-            crate::runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
+            cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
         {
             after_owned_path(controls)?;
             match controlled_head(document, controls)? {
@@ -291,7 +291,7 @@ pub(super) fn controlled_path(
                 after_owned_path(controls)?;
                 raw_scan::render::path::render_path(document, path.values(), controls)
             } else if let Some(path) =
-                crate::runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
+                cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
             {
                 after_owned_path(controls)?;
                 raw_scan::render::path::render_arena_path(document, &path, controls)

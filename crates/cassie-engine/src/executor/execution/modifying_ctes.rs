@@ -16,9 +16,9 @@ use super::{
     CteContext, CteQuery, Expr, FunctionMeta, HashMap, LogicalCommand, PhysicalPlan, QueryError,
     QuerySource, QueryStatement, SelectItem, Value,
 };
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::ast::{InsertSource, OrderExpr, ParsedStatement, SelectStatement};
 use crate::sql::binder::cte_bodies::cte_is_modifying;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};

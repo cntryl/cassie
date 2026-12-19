@@ -135,7 +135,7 @@ fn pending_of(
                     size_of::<AccountedDocument>(),
                     add(
                         id.len(),
-                        crate::runtime::accounted::json::retained_bytes(payload)?,
+                        cassie_runtime::accounted::json::retained_bytes(payload)?,
                     )?,
                 )?;
                 let document =

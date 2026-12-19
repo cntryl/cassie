@@ -7,8 +7,8 @@ use cassie_mutations::write::referential_action::ForeignKeyAction;
 
 use crate::catalog::{Catalog, CollectionStorageMode, FieldConstraint, FunctionMeta};
 use crate::executor::filter::catalog_dependencies::expression_uses_live_catalog;
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;

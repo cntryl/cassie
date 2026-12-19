@@ -13,10 +13,10 @@ pub(super) fn cancel_right_copy_once(handle: cassie_runtime::controls::QueryCanc
     CANCEL_RIGHT_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
-fn right_progress(progress: crate::runtime::accounted::compact_json::Progress) {
+fn right_progress(progress: cassie_runtime::accounted::compact_json::Progress) {
     if matches!(
         progress,
-        crate::runtime::accounted::compact_json::Progress::Copy
+        cassie_runtime::accounted::compact_json::Progress::Copy
     ) {
         CANCEL_RIGHT_COPY.with(|slot| {
             if let Some(handle) = slot.borrow_mut().take() {
@@ -26,7 +26,7 @@ fn right_progress(progress: crate::runtime::accounted::compact_json::Progress) {
     }
 }
 #[cfg(not(test))]
-fn right_progress(_: crate::runtime::accounted::compact_json::Progress) {}
+fn right_progress(_: cassie_runtime::accounted::compact_json::Progress) {}
 
 pub(in crate::executor::filter) fn compare_arrays_controlled(
     left: &SqlArray,
@@ -37,8 +37,8 @@ pub(in crate::executor::filter) fn compare_arrays_controlled(
         controls.check_interruption()?;
         let order = match (left, right) {
             (Value::Json(left), Value::Json(right)) => {
-                let left = crate::runtime::accounted::compact_json::serialize(left, controls)?;
-                let right = crate::runtime::accounted::compact_json::serialize_observing(
+                let left = cassie_runtime::accounted::compact_json::serialize(left, controls)?;
+                let right = cassie_runtime::accounted::compact_json::serialize_observing(
                     right,
                     controls,
                     right_progress,

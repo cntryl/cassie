@@ -3,9 +3,9 @@
 
 use std::mem::size_of;
 
-use crate::runtime::accounted::AccountedVec;
 use crate::types::row_identity::is_row_identity_column;
 use cassie_executor::typed_read_policy::ProvenLayout;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::ProvenValue;

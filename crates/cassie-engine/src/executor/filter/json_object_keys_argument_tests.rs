@@ -134,7 +134,7 @@ fn should_release_borrowed_source_after_actual_key_copy_cancellation() {
     let functions = HashMap::new();
     let expression =
         crate::sql::parser::parse_expression("json_object_keys(doc)").expect("expression");
-    crate::runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
+    cassie_runtime::accounted::json_arena::cancel_object_keys_copy_once(cancel.clone());
     // Act
     let result = evaluate_expr_value_with_context(
         &row,

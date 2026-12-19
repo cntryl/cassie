@@ -93,18 +93,18 @@ pub(super) fn value_to_json_for_field(
 ) -> Result<serde_json::Value, QueryError> {
     if let (DataType::Json | DataType::Jsonb, Value::String(text)) = (data_type, value) {
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
-        let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+        let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
             text.as_bytes(),
             controls.as_ref(),
         )
         .map_err(|error| match error {
-            crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+            cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
                 cassie_runtime::CassieError::Parse(format!(
                     "field '{field}' expects JSON: {}",
-                    crate::runtime::accounted::json_arena::syntax_error(text.as_bytes())
+                    cassie_runtime::accounted::json_arena::syntax_error(text.as_bytes())
                 ))
             }
-            crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+            cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
         })?;
         if *data_type == DataType::Jsonb {
             crate::types::jsonb::format(parsed.get())

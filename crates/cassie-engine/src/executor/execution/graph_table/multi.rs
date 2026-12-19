@@ -19,7 +19,7 @@ use super::select;
 use super::store::Store;
 use super::walk::Walk;
 use super::{QueryError, SourceExecutionEnv};
-use crate::runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
 

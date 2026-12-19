@@ -6,8 +6,8 @@ use super::{
     SourceExecutionEnv, SourceRowShape, StreamingJoinSpec,
 };
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::accounted::AccountedVec;
 use crate::types::semantic_index::KeyedMap;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) fn execute_left_build_streaming_bounded_inner_join(

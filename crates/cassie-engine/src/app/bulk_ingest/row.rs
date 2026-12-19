@@ -78,7 +78,7 @@ pub(super) fn convert_copy_row<'a>(
                             memory.absorb(field_memory);
                         }
                         memory.try_grow(
-                            crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                            cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
                                 .saturating_add(field.name.len()),
                         )?;
                         payload.insert(field.name.clone(), value);
@@ -86,7 +86,7 @@ pub(super) fn convert_copy_row<'a>(
                     Err(error) if options.on_error_ignore && is_copy_input_error(&error) => {
                         let mut diagnostic_memory = diagnostic_memory.expect("admitted diagnostic");
                         diagnostic_memory.try_grow(field.name.len().saturating_add(
-                            crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
+                            cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
                         ))?;
                         return Ok(CopyRowOutcome::Skipped(CopySkippedRow {
                             line,

@@ -3,7 +3,7 @@ use std::fmt::{self, Write};
 use std::mem::size_of;
 
 use super::{DataType, QueryError, Value};
-use crate::runtime::accounted::Accounted;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::{ColumnMeta, QueryResult, QueryResultBuilder};

@@ -5,9 +5,9 @@ use std::sync::Arc;
 use super::{
     check_cancellation, check_controls, check_lane_controls, invalid, owner_bytes, QueryError,
 };
-use crate::runtime::accounted::Accounted;
 use crate::types::{DataType, Value};
 use cassie_executor::validity::Validity;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
@@ -660,7 +660,7 @@ impl Column {
         let mut values = Vec::with_capacity(field.values().len());
         for value in field.values() {
             check_controls(controls)?;
-            memory.try_grow(crate::runtime::accounted::json::retained_bytes(value)?)?;
+            memory.try_grow(cassie_runtime::accounted::json::retained_bytes(value)?)?;
             let mut value = crate::executor::scan::try_json_to_typed_value(value, data_type)?;
             crate::executor::scan::hydrate_character_array_value(
                 &mut value,

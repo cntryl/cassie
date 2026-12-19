@@ -11,7 +11,7 @@ type CopyRowsWithMemory = (Vec<Vec<Option<String>>>, QueryMemoryReservation);
 pub enum CopyWhereError {
     Cassie(CassieError),
     Undefined(String, QueryMemoryReservation),
-    Jsonb(crate::runtime::accounted::json_arena::JsonbDiagnostic),
+    Jsonb(cassie_runtime::accounted::json_arena::JsonbDiagnostic),
 }
 
 impl From<CassieError> for CopyWhereError {

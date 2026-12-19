@@ -40,7 +40,7 @@ pub(super) fn execute(
             .max(1),
     )
     .expect("the sample block size is positive");
-    let mut sampled = crate::runtime::accounted::AccountedVec::try_new(env.controls)?;
+    let mut sampled = cassie_runtime::accounted::AccountedVec::try_new(env.controls)?;
     for row in batches.into_iter().flatten() {
         check_timeout(env.controls)?;
         ordinal = ordinal.checked_add(1).ok_or_else(|| {

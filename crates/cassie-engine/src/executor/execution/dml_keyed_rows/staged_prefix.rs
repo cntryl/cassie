@@ -3,11 +3,11 @@
 use super::{eligible_composite_index, DmlRowRequest, Expr};
 use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::{row_identity::is_row_identity_column, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_mutations::write::equality::equality_parts;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;

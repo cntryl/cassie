@@ -3,7 +3,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::BatchRow;
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;

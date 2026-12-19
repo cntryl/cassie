@@ -19,7 +19,7 @@ pub(super) fn evaluate(
         .transpose()
         .map_err(CassieError::from)?;
     if let Some(memory) = &memory {
-        let bytes = crate::runtime::accounted::json::retained_bytes(value)?;
+        let bytes = cassie_runtime::accounted::json::retained_bytes(value)?;
         memory
             .grow(cassie_runtime::memory::retained::add(
                 cassie_runtime::memory::retained::mul(bytes, 4)?,

@@ -3,9 +3,9 @@ use std::mem::size_of;
 
 use super::{check_controls, invalid, owner_bytes, Cell, QueryError, TypedBatch};
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::accounted::Accounted;
 use crate::sql::ast::SetOperator;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};

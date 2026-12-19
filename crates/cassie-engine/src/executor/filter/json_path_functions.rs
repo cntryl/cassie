@@ -130,7 +130,7 @@ fn path_function_borrowed(
             },
         )
     })?;
-    let decoded_bytes = crate::runtime::accounted::json::serialized_decode_bytes(input_bytes)?;
+    let decoded_bytes = cassie_runtime::accounted::json::serialized_decode_bytes(input_bytes)?;
     let estimated_bytes = add(mul(decoded_bytes, 2)?, mul(input_bytes.max(8), 8)?)?;
     let mut reservation = controls
         .map(|controls| controls.reserve_query_memory(estimated_bytes))
@@ -332,7 +332,7 @@ fn document_arg(
 ) -> Result<
     (
         serde_json::Value,
-        Option<crate::runtime::accounted::Accounted<serde_json::Value>>,
+        Option<cassie_runtime::accounted::Accounted<serde_json::Value>>,
     ),
     QueryError,
 > {
@@ -340,14 +340,14 @@ fn document_arg(
         Value::Json(value) => Ok((value.clone(), None)),
         Value::String(value) => {
             if let Some(controls) = controls {
-                let parsed = crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+                let parsed = cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                     value.as_bytes(),
                     controls,
                 )
                 .map_err(|error| value_parse_error(error, value.as_bytes()))?;
                 return Ok((parsed, None));
             }
-            let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+            let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
                 value.as_bytes(),
                 None,
             )
@@ -359,15 +359,15 @@ fn document_arg(
 }
 
 fn value_parse_error(
-    error: crate::runtime::accounted::json_arena::ValueParseError,
+    error: cassie_runtime::accounted::json_arena::ValueParseError,
     input: &[u8],
 ) -> QueryError {
     match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-            CassieError::Execution(crate::runtime::accounted::json_arena::syntax_error(input))
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
+            CassieError::Execution(cassie_runtime::accounted::json_arena::syntax_error(input))
                 .into()
         }
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
 }
 
@@ -486,7 +486,7 @@ fn evaluate_path(
     let path_text = right.as_str().ok_or_else(|| {
         CassieError::Execution("JSONPATH operator requires a JSONPATH value".into())
     })?;
-    let document = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    let document = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         document_text.as_bytes(),
         controls,
     )
@@ -594,7 +594,7 @@ fn extract_segments(
     };
     let scratch = add(
         mul(
-            crate::runtime::accounted::json::serialized_decode_bytes(bytes)?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?,
             2,
         )?,
         mul(expanded.max(8), 8)?,

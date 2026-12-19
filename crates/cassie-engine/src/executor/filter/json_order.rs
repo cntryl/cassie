@@ -76,7 +76,7 @@ pub(super) fn compare_controlled(
     right: &str,
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<Ordering>, cassie_runtime::CassieError> {
-    crate::runtime::accounted::json_arena::compare_jsonb_candidate(left, right, controls)
+    cassie_runtime::accounted::json_arena::compare_jsonb_candidate(left, right, controls)
 }
 
 pub(super) fn compare(left: &str, right: &str) -> Option<Ordering> {
@@ -93,8 +93,8 @@ pub(super) fn compare(left: &str, right: &str) -> Option<Ordering> {
     values(left.get(), right.get())
 }
 
-fn parse(input: &str) -> Option<crate::runtime::accounted::Accounted<Value>> {
-    crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+fn parse(input: &str) -> Option<cassie_runtime::accounted::Accounted<Value>> {
+    cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         input.as_bytes(),
         None,
     )

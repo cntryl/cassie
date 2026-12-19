@@ -117,7 +117,7 @@ const COMPONENTS: Rules = &[
         &[
             "cassie_core::request",
             "cassie_runtime::memory::owned",
-            "cassie_engine::runtime::accounted",
+            "cassie_runtime::accounted",
         ],
     ),
     ("interrupt_checks", &["cassie_engine::runtime::controls"]),

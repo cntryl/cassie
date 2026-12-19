@@ -9,11 +9,11 @@ use super::{
     JoinRetentionContext, JoinRetentionPhase, JoinSide, QueryError, SourceExecutionEnv,
     SourceRowShape, StreamingJoinSpec,
 };
-use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::DataType;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
 use cassie_runtime::memory::retained::add;

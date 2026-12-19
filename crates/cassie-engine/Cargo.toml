@@ -9,7 +9,7 @@ workspace = true
 
 [features]
 replay-benchmark-observation = ["cassie-storage/replay-benchmark-observation"]
-transport-test-hooks = ["cassie-storage/storage-test-hooks"]
+transport-test-hooks = ["cassie-storage/storage-test-hooks", "cassie-runtime/test-hooks"]
 scratch-held-write-test-hooks = ["transport-test-hooks", "cassie-storage/scratch-held-write-test-hooks"]
 
 [dependencies]
@@ -59,6 +59,7 @@ sql-json-path.workspace = true
 [dev-dependencies]
 cassie-bench-support.workspace = true
 cassie-core = { workspace = true, features = ["numeric-test-hooks"] }
+cassie-runtime = { workspace = true, features = ["test-hooks"] }
 cassie-storage = { workspace = true, features = ["storage-test-hooks"] }
 cntryl-midge.workspace = true
 tracing-subscriber.workspace = true

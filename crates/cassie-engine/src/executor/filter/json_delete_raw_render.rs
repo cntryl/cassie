@@ -1,6 +1,6 @@
 //! Owned output for a raw object deletion, preserving lazy child decoding.
-use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
-use crate::runtime::accounted::json_arena::{raw_decode, raw_number};
+use cassie_runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
+use cassie_runtime::accounted::json_arena::{raw_decode, raw_number};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -93,7 +93,7 @@ enum KeySkip<'a> {
     One(&'a str),
     Many(&'a [Option<String>]),
     Native(&'a [crate::types::Value]),
-    Arena(&'a crate::runtime::accounted::json_arena::OwnedTextArray),
+    Arena(&'a cassie_runtime::accounted::json_arena::OwnedTextArray),
 }
 
 enum Frame<'a> {
@@ -372,7 +372,7 @@ pub(in crate::executor::filter) fn render_array_without_native_keys<'a>(
 
 pub(in crate::executor::filter) fn render_object_without_arena_keys<'a>(
     source: &'a str,
-    keys: &'a crate::runtime::accounted::json_arena::OwnedTextArray,
+    keys: &'a cassie_runtime::accounted::json_arena::OwnedTextArray,
     controls: &'a QueryExecutionControls,
 ) -> Result<OwnedJsonText, RenderError> {
     let fields = object::parse(source, controls)?.into_ordered(controls)?;
@@ -391,7 +391,7 @@ pub(in crate::executor::filter) fn render_object_without_arena_keys<'a>(
 
 pub(in crate::executor::filter) fn render_array_without_arena_keys<'a>(
     source: &'a str,
-    keys: &'a crate::runtime::accounted::json_arena::OwnedTextArray,
+    keys: &'a cassie_runtime::accounted::json_arena::OwnedTextArray,
     controls: &'a QueryExecutionControls,
 ) -> Result<OwnedJsonText, RenderError> {
     array_count(source, controls)?;

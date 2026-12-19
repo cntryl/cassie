@@ -10,7 +10,7 @@ pub(super) fn reserve_duplicate_id(
     memory: &mut QueryMemoryReservation,
     row_id: &str,
 ) -> Result<(), CassieError> {
-    let bytes = crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+    let bytes = cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
         .checked_add(row_id.len())
         .ok_or_else(overflow)?;
     memory.try_grow(bytes)

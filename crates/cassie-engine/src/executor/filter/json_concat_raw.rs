@@ -1,7 +1,7 @@
 //! Controlled top-level raw concatenation. The caller retains both sources.
 use std::cmp::Ordering;
 
-use crate::runtime::accounted::compact_json::{OwnedJsonText, Sink};
+use cassie_runtime::accounted::compact_json::{OwnedJsonText, Sink};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{object, render, scan};

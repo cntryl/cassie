@@ -1,5 +1,5 @@
 //! Isolated row-cell-to-DataRow experiment; not wired to a result or socket.
-use crate::runtime::accounted::json_arena::{PlainCell, PlainIdentity};
+use cassie_runtime::accounted::json_arena::{PlainCell, PlainIdentity};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;

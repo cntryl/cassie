@@ -474,7 +474,7 @@ pub(super) fn reserve_default_clone(
     field: &str,
     default_value: &serde_json::Value,
 ) -> Result<QueryMemoryReservation, CassieError> {
-    use crate::runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
+    use cassie_runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
     let payload_bytes = retained_bytes(payload)?;
     let default_bytes = retained_bytes(default_value)?;
     let bytes = payload_bytes

@@ -21,7 +21,7 @@ use super::{
     Expr, FulltextFilteredReadSpec, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
     SelectItem, SortDirection, Value,
 };
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 
 /// Label of this path in the search fallback reasons.

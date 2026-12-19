@@ -154,7 +154,7 @@ fn size_overflow() -> CassieError {
 }
 
 pub(super) fn json_bytes(value: &serde_json::Value) -> Result<usize, CassieError> {
-    crate::runtime::accounted::json::retained_bytes(value)
+    cassie_runtime::accounted::json::retained_bytes(value)
 }
 
 pub(super) fn type_name_bytes(data_type: &crate::types::DataType) -> Result<usize, CassieError> {

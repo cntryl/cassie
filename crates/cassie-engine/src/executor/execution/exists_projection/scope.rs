@@ -1,7 +1,7 @@
 //! Static enclosing names copied only after admitted source metadata.
 use super::admission;
 use super::{check_timeout, ExistsResolutionContext, HashSet, QueryError, QuerySource};
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 

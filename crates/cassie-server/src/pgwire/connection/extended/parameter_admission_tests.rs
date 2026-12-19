@@ -111,7 +111,7 @@ fn should_validate_jsonb_bind_at_plain_decode_peak_without_rendering_decimal_tex
     let invalid = br#"{"a-long":"\u0000","z":1e+131072}"#;
     let ample =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
-    let parsed = crate::runtime::accounted::json_arena::parse_value(text, &ample)
+    let parsed = cassie_runtime::accounted::json_arena::parse_value(text, &ample)
         .expect("borrowed number carrier");
     let parse_peak = ample.peak_query_memory_bytes();
     drop(parsed);

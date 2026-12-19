@@ -45,16 +45,16 @@ pub(crate) fn decode_row(schema: &RowSchema, row: &[u8]) -> Result<serde_json::V
 
 pub(crate) fn decode_engine_json(bytes: &[u8]) -> Result<serde_json::Value, CassieError> {
     let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
-    match crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    match cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         bytes,
         controls.as_ref(),
     ) {
         Ok(parsed) => Ok(parsed.get().clone()),
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             Err(error)
         }
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
-            let detail = crate::runtime::accounted::json_arena::syntax_error(bytes);
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => {
+            let detail = cassie_runtime::accounted::json_arena::syntax_error(bytes);
             Err(CassieError::Parse(format!(
                 "invalid JSON in row blob: {detail}"
             )))

@@ -121,14 +121,14 @@ fn selected_object_key_size(
 ) -> Result<usize, CassieError> {
     #[cfg(not(test))]
     {
-        crate::runtime::accounted::compact_json::count(value, controls)
+        cassie_runtime::accounted::compact_json::count(value, controls)
     }
     #[cfg(test)]
     {
-        crate::runtime::accounted::compact_json::count_observing(value, controls, |progress| {
+        cassie_runtime::accounted::compact_json::count_observing(value, controls, |progress| {
             if matches!(
                 progress,
-                crate::runtime::accounted::compact_json::Progress::Scan
+                cassie_runtime::accounted::compact_json::Progress::Scan
             ) {
                 CANCEL_OBJECT_KEY_COUNT.with(|slot| {
                     if let Some(handle) = slot.borrow_mut().take() {
@@ -177,7 +177,7 @@ fn inspect(
         };
         cassie_runtime::memory::retained::add(bytes, size)
     })?;
-    let scratch = crate::runtime::accounted::json::serialized_decode_bytes(bytes)?;
+    let scratch = cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?;
     let _memory = controls
         .map(|controls| controls.reserve_query_memory(scratch))
         .transpose()?;
@@ -251,7 +251,7 @@ fn inspect_typeof(
     value: &Value,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
-    use crate::runtime::accounted::json_arena::InspectionRoot;
+    use cassie_runtime::accounted::json_arena::InspectionRoot;
     let kind = if let Some(root) = controlled_root(value, controls)? {
         match root {
             InspectionRoot::Null => "null",
@@ -279,7 +279,7 @@ fn inspect_array_length(
     value: &Value,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
-    use crate::runtime::accounted::json_arena::InspectionRoot;
+    use cassie_runtime::accounted::json_arena::InspectionRoot;
     let length = if let Some(root) = controlled_root(value, controls)? {
         match root {
             InspectionRoot::Array(length) => length,
@@ -348,7 +348,7 @@ fn controlled_object_keys(
     match value {
         Value::String(text) => {
             let Some(document) =
-                crate::runtime::accounted::json_arena::parse_existence_candidate(text, controls)?
+                cassie_runtime::accounted::json_arena::parse_existence_candidate(text, controls)?
             else {
                 return Ok(None);
             };
@@ -362,7 +362,7 @@ fn controlled_object_keys(
         }
         Value::Json(serde_json::Value::Object(map)) => {
             let keys =
-                crate::runtime::accounted::json_arena::build_object_keys_from_map(map, controls)?;
+                cassie_runtime::accounted::json_arena::build_object_keys_from_map(map, controls)?;
             adopt_object_keys(keys, controls, owner).map(Some)
         }
         _ => Ok(None),
@@ -370,7 +370,7 @@ fn controlled_object_keys(
 }
 
 fn adopt_object_keys(
-    keys: crate::runtime::accounted::json_arena::OwnedObjectKeys,
+    keys: cassie_runtime::accounted::json_arena::OwnedObjectKeys,
     controls: &QueryExecutionControls,
     owner: &super::super::EvaluationMemory,
 ) -> Result<Value, QueryError> {
@@ -399,12 +399,12 @@ fn adopt_object_keys(
 fn controlled_root(
     value: &Value,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Option<crate::runtime::accounted::json_arena::InspectionRoot>, QueryError> {
+) -> Result<Option<cassie_runtime::accounted::json_arena::InspectionRoot>, QueryError> {
     let (Value::String(text), Some(controls)) = (value, controls) else {
         return Ok(None);
     };
     let Some(document) =
-        crate::runtime::accounted::json_arena::parse_existence_candidate(text, controls)?
+        cassie_runtime::accounted::json_arena::parse_existence_candidate(text, controls)?
     else {
         return Ok(None);
     };
@@ -420,13 +420,13 @@ fn document<'a>(
         Value::String(text) => parse_document(text, controls)
             .map(Cow::Owned)
             .map_err(|error| match error {
-                crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+                cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
                     QueryError::General(format!(
                         "invalid input syntax for type json: {}",
-                        crate::runtime::accounted::json_arena::syntax_error(text.as_bytes())
+                        cassie_runtime::accounted::json_arena::syntax_error(text.as_bytes())
                     ))
                 }
-                crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
+                cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
                     error.into()
                 }
             }),
@@ -435,12 +435,12 @@ fn document<'a>(
             parse_document(&text, controls)
                 .map(Cow::Owned)
                 .map_err(|error| match error {
-                    crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-                        QueryError::General(crate::runtime::accounted::json_arena::syntax_error(
+                    cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
+                        QueryError::General(cassie_runtime::accounted::json_arena::syntax_error(
                             text.as_bytes(),
                         ))
                     }
-                    crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
+                    cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
                         error.into()
                     }
                 })
@@ -451,14 +451,14 @@ fn document<'a>(
 fn parse_document(
     text: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<serde_json::Value, crate::runtime::accounted::json_arena::ValueParseError> {
+) -> Result<serde_json::Value, cassie_runtime::accounted::json_arena::ValueParseError> {
     if let Some(controls) = controls {
-        return crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+        return cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
             text.as_bytes(),
             controls,
         );
     }
-    let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         text.as_bytes(),
         None,
     )?;

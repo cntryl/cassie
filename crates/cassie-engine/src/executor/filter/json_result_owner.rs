@@ -62,7 +62,7 @@ pub(super) fn retain_json_tree(
             )
             .into());
         }
-        let retained = crate::runtime::accounted::json::tree_estimate::estimate(json, controls)?;
+        let retained = cassie_runtime::accounted::json::tree_estimate::estimate(json, controls)?;
         if retained > memory.bytes() {
             memory.try_grow(retained - memory.bytes())?;
         }

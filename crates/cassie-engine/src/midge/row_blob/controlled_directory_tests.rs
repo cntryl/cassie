@@ -218,7 +218,7 @@ fn should_validate_utf8_in_a_borrowed_json_field_before_handoff() {
         .expect_err("legacy")
         .to_string();
     assert!(
-        matches!(result, Err(super::controlled_directory::HandoffError::Cell(crate::runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
+        matches!(result, Err(super::controlled_directory::HandoffError::Cell(cassie_runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
     );
     drop(directory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -245,7 +245,7 @@ fn should_preserve_legacy_syntax_before_later_invalid_utf8() {
     let result = directory.json_cell(&schema.fields[0], &controls);
     // Assert
     assert!(
-        matches!(result, Err(super::controlled_directory::HandoffError::Cell(crate::runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
+        matches!(result, Err(super::controlled_directory::HandoffError::Cell(cassie_runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
     );
     drop(directory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -348,7 +348,7 @@ fn should_release_partial_cell_after_actual_borrowed_field_copy_cancellation() {
     assert!(matches!(
         result,
         Err(super::controlled_directory::HandoffError::Cell(
-            crate::runtime::accounted::json_arena::PlainCellError::Control(
+            cassie_runtime::accounted::json_arena::PlainCellError::Control(
                 CassieError::QueryCanceled
             )
         ))

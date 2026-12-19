@@ -369,7 +369,7 @@ fn decode_json_binary_field(
 ) -> Result<Option<CopyFieldText>, super::filter::CopyWhereError> {
     let output = match type_oid {
         114 => {
-            use crate::runtime::accounted::json_arena::{binary_json_text, BinaryJsonError};
+            use cassie_runtime::accounted::json_arena::{binary_json_text, BinaryJsonError};
             if let Err(error) = super::super::codecs::utf8_text::decode(bytes) {
                 return Err(utf8_error(&error).into());
             }
@@ -386,7 +386,7 @@ fn decode_json_binary_field(
             }
         }
         3802 => {
-            use crate::runtime::accounted::json_arena::{parse_jsonb_field, JsonbFieldError};
+            use cassie_runtime::accounted::json_arena::{parse_jsonb_field, JsonbFieldError};
             // The version byte comes first; PostgreSQL's text receive then
             // rejects malformed UTF-8 and NUL before parsing the document.
             if let Some((1, document)) = bytes.split_first().map(|(v, d)| (*v, d)) {
@@ -403,7 +403,7 @@ fn decode_json_binary_field(
             }
         }
         3807 => {
-            use crate::runtime::accounted::json_arena::jsonb_array_output::{render, OutputError};
+            use cassie_runtime::accounted::json_arena::jsonb_array_output::{render, OutputError};
             if let Some(error) = binary_jsonb_array_text::first_text_error(bytes) {
                 return Err(utf8_error(&error).into());
             }

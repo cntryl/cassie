@@ -6,9 +6,9 @@ use std::sync::Arc;
 use super::BatchRow;
 use super::{QueryError, SourceExecutionEnv};
 use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
-use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 

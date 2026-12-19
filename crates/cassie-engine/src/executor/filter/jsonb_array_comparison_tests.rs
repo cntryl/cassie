@@ -76,7 +76,7 @@ fn should_release_both_serialized_values_with_arenas_after_real_comparison_cance
         Instant::now(),
         cancel.clone(),
     );
-    crate::runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
+    cassie_runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
     // Act
     let result = compare_arrays_controlled(&left, &right, &controls);
     // Assert
@@ -138,7 +138,7 @@ fn should_propagate_comparison_cancellation_through_binary_with_between() {
             Instant::now(),
             cancel.clone(),
         );
-        crate::runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
+        cassie_runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
         let context = EvalContext {
             params: &[],
             search_context: None,

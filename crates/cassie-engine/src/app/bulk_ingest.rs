@@ -594,18 +594,18 @@ fn copy_value_to_json(
     };
 
     if matches!(&field.data_type, DataType::Json | DataType::Jsonb) {
-        let parsed = crate::runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
+        let parsed = cassie_runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
             .map_err(|error| match error {
-                crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+                cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
                     let detail =
-                        crate::runtime::accounted::json_arena::syntax_error(value.as_bytes());
+                        cassie_runtime::accounted::json_arena::syntax_error(value.as_bytes());
                     cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("field '{}' expects JSON: {detail}", field.name),
                     )
                     .into()
                 }
-                crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+                cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
             })?;
         if field.data_type == DataType::Jsonb {
             crate::types::jsonb::format(parsed.get()).map_err(CassieError::TypeInput)?;
@@ -617,7 +617,7 @@ fn copy_value_to_json(
     let allocation = match &field.data_type {
         DataType::Vector(_) | DataType::Array(_) => {
             let bytes =
-                crate::runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
+                cassie_runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
             Some(controls.reserve_query_memory(bytes)?)
         }
         _ => None,
@@ -625,7 +625,7 @@ fn copy_value_to_json(
     let value = copy_non_json_value(value, field)?;
     let memory = allocation
         .map(|mut reservation| {
-            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
+            let retained = cassie_runtime::accounted::json::retained_bytes(&value)?;
             if retained > reservation.bytes() {
                 reservation.try_grow(retained - reservation.bytes())?;
             } else {

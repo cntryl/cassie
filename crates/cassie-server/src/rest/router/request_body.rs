@@ -161,7 +161,7 @@ fn json_decode_budget(bytes: &[u8]) -> Result<usize, CassieError> {
         }
     }
     add(
-        crate::runtime::accounted::json::serialized_decode_bytes(structural)?,
+        cassie_runtime::accounted::json::serialized_decode_bytes(structural)?,
         mul(text, 4)?,
     )
 }

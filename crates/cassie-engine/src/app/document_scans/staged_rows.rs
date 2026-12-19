@@ -3,7 +3,7 @@
 //! A vector scan merges them serially into the persisted lanes (#1358, D5): an
 //! upsert replaces or inserts a row, a delete drops it.
 
-use crate::runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::super::{CassieSession, TransactionRowChange};

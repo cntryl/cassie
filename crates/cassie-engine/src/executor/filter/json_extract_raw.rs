@@ -1,6 +1,6 @@
 //! Checked selection of borrowed spans from a syntax-validated raw document.
-use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
-use crate::runtime::accounted::json_arena::raw_decode;
+use cassie_runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
+use cassie_runtime::accounted::json_arena::raw_decode;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -148,7 +148,7 @@ pub(in crate::executor::filter) fn evaluate(
                 };
             }
             if let Some(path) =
-                crate::runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
+                cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
             {
                 super::super::after_owned_path(controls)?;
                 let selected = follow(

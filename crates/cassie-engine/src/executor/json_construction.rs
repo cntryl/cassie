@@ -187,7 +187,7 @@ pub(super) fn scalar_key_text(
 
 pub(super) fn workspace_bytes(bytes: usize) -> Result<usize, CassieError> {
     add(
-        crate::runtime::accounted::json::serialized_decode_bytes(bytes)?,
+        cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?,
         mul(bytes.max(8), 8)?,
     )
 }

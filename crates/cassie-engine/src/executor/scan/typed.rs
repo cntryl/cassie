@@ -461,7 +461,7 @@ impl<'a> TypedScanStream<'a> {
                             // Admit the decoded carrier while the original source guard remains live.
                             let heap = match value {
                                 serde_json::Value::String(text) => text.len(),
-                                _ => crate::runtime::accounted::json::retained_bytes(value)?,
+                                _ => cassie_runtime::accounted::json::retained_bytes(value)?,
                             };
                             memory.try_grow(heap)?;
                             try_json_to_typed_value(value, data_type)

@@ -2,10 +2,10 @@
 use super::{
     local_argument_ref, scalar_from_value, EvalContext, QueryError, RowAccess, ScalarValue,
 };
-use crate::runtime::accounted::compact_json;
-#[cfg(test)]
-use crate::runtime::accounted::compact_json::Progress;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::compact_json;
+#[cfg(test)]
+use cassie_runtime::accounted::compact_json::Progress;
 use cassie_runtime::CassieError;
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use super::{checked_lengths, RawFrame};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::accounted::json_arena::PlainIdentity;
+use cassie_runtime::accounted::json_arena::PlainIdentity;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;

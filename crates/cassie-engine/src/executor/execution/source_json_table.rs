@@ -141,9 +141,9 @@ fn passing_value(
         }
         Value::String(text) if json => {
             let _decode = env.controls.reserve_query_memory(
-                crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
             )?;
-            crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+            cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                 text.as_bytes(),
                 env.controls,
             )
@@ -289,7 +289,7 @@ impl<'a, 'e> Sink<'a, 'e> {
     /// Reserves the retained size of a JSON tree that is about to be copied.
     fn reserve_tree(&mut self, tree: &Json) -> Result<(), QueryError> {
         self.memory
-            .try_grow(crate::runtime::accounted::json::retained_bytes(tree)?)?;
+            .try_grow(cassie_runtime::accounted::json::retained_bytes(tree)?)?;
         Ok(())
     }
 

@@ -21,7 +21,7 @@ pub(super) fn evaluate_controlled(
         return Ok(None);
     };
     let Some(document) =
-        crate::runtime::accounted::json_arena::parse_existence_candidate(document, controls)?
+        cassie_runtime::accounted::json_arena::parse_existence_candidate(document, controls)?
     else {
         return Ok(None);
     };
@@ -80,7 +80,7 @@ pub(super) fn evaluate_controlled(
                 return Ok(Some(ScalarValue::Bool(exists)));
             }
             if let Some(path) =
-                crate::runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
+                cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
             {
                 super::json_delete::after_owned_path(controls)?;
                 let exists = lookup_keys(
@@ -127,18 +127,18 @@ pub(super) fn evaluate(
     let ScalarValue::Json(document) = left else {
         return Err(operator_input_error(op));
     };
-    let document = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    let document = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         document.as_bytes(),
         None,
     )
     .map_err(|error| match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
             QueryError::General(format!(
                 "invalid JSON document: {}",
-                crate::runtime::accounted::json_arena::syntax_error(document.as_bytes())
+                cassie_runtime::accounted::json_arena::syntax_error(document.as_bytes())
             ))
         }
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     })?;
     let exists = |key: &str| match document.get() {
         JsonValue::Object(object) => object.contains_key(key),

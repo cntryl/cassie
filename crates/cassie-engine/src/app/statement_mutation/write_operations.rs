@@ -32,7 +32,7 @@ impl<'a> WriteOperations<'a> {
             }
             let ops = borrow_operations(changes, controls, &mut memory)?;
             memory.try_grow(
-                crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
                     .saturating_add(collection.len()),
             )?;
             rows.insert(collection.clone(), ops);

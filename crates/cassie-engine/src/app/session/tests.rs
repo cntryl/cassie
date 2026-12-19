@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::json;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::accounted::Accounted;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{

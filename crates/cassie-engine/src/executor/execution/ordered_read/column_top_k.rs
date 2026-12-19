@@ -1,6 +1,6 @@
 use crate::app::SessionRowCursor;
-use crate::runtime::accounted::AccountedVec;
 use cassie_executor::scan::order::carrier_order_is_value_order;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::CassieError;
 
 use super::{

@@ -747,6 +747,8 @@ fn parse_element(value: String, data_type: &DataType) -> Result<JsonValue, Strin
 mod enum_element_tests;
 #[cfg(test)]
 mod input_contract_tests;
+#[cfg(test)]
+mod text_array_candidate_tests;
 
 #[cfg(test)]
 mod tests {

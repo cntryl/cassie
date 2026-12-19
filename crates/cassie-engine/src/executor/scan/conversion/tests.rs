@@ -408,7 +408,7 @@ fn should_bound_invalid_typed_vectors_by_their_json_fallback() {
         panic!("invalid vector keeps JSON fallback")
     };
     let lower_bound =
-        crate::runtime::accounted::json::retained_bytes(value).expect("JSON clone bound");
+        cassie_runtime::accounted::json::retained_bytes(value).expect("JSON clone bound");
     assert!(output.memory.bytes() >= lower_bound);
     assert!(!output.batches[0][0].lookup_initialized());
     drop(output);

@@ -27,20 +27,20 @@ impl JsonbKey {
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {
         check(controls)?;
-        let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+        let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
             text.as_bytes(),
             controls,
         )
         .map_err(|error| match error {
-            crate::runtime::accounted::json_arena::ValueParseError::Invalid => TypeInputError::new(
+            cassie_runtime::accounted::json_arena::ValueParseError::Invalid => TypeInputError::new(
                 "22P02",
                 format!(
                     "invalid input syntax for type jsonb: {}",
-                    crate::runtime::accounted::json_arena::syntax_error(text.as_bytes())
+                    cassie_runtime::accounted::json_arena::syntax_error(text.as_bytes())
                 ),
             )
             .into(),
-            crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+            cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
         })?;
         Self::from_json(parsed.get(), controls)
     }

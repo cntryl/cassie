@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
-use crate::runtime::accounted::AccountedVec;
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::candidate::{candidate_sort_value, vector_rows_from_ranked};

@@ -13,9 +13,6 @@ use crate::search::analyzer::AnalyzerConfig;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::{error_class, CassieError};
 
-#[path = "runtime/accounted.rs"]
-#[doc(hidden)]
-pub mod accounted;
 #[path = "runtime/adaptive_metrics.rs"]
 mod adaptive_metrics;
 #[path = "runtime/admission.rs"]

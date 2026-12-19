@@ -1,8 +1,8 @@
 //! Resolve deferred SELECT nodes with an admitted actual outer-row view.
 use std::mem::size_of;
 
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::QuerySource;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 use super::super::source::SourceExecutionEnv;

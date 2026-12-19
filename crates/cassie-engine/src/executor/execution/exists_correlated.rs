@@ -204,7 +204,7 @@ pub(super) fn scoped_outer_row(
     use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
     use std::mem::size_of;
     super::check_timeout(context.controls)?;
-    let mut inner_columns = crate::runtime::accounted::AccountedVec::try_new(context.controls)?;
+    let mut inner_columns = cassie_runtime::accounted::AccountedVec::try_new(context.controls)?;
     collect_source_columns(context, &subquery.source, &mut inner_columns)?;
     let mut names = 0_usize;
     let mut bytes = mul(
@@ -271,12 +271,12 @@ pub(super) fn scoped_outer_row(
 fn collect_source_columns(
     context: &ExistsResolutionContext<'_>,
     source: &QuerySource,
-    columns: &mut crate::runtime::accounted::AccountedVec<String>,
+    columns: &mut cassie_runtime::accounted::AccountedVec<String>,
 ) -> Result<(), QueryError> {
     fn append<'a>(
         context: &ExistsResolutionContext<'_>,
         names: impl Iterator<Item = &'a str>,
-        columns: &mut crate::runtime::accounted::AccountedVec<String>,
+        columns: &mut cassie_runtime::accounted::AccountedVec<String>,
     ) -> Result<(), QueryError> {
         for name in names {
             super::check_timeout(context.controls)?;

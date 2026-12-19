@@ -3,7 +3,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 
 use std::mem::size_of;
 
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::mul;
 

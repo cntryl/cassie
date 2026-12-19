@@ -29,12 +29,12 @@ pub fn create_with_cancellation(
         .runtime()
         .query_controls_with_cancellation(std::time::Instant::now(), cancellation.clone());
     let parsed =
-        crate::runtime::accounted::json_arena::parse_value(body, &controls).map_err(|error| {
+        cassie_runtime::accounted::json_arena::parse_value(body, &controls).map_err(|error| {
             match error {
-                crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-                    CassieError::Parse(crate::runtime::accounted::json_arena::syntax_error(body))
+                cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
+                    CassieError::Parse(cassie_runtime::accounted::json_arena::syntax_error(body))
                 }
-                crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+                cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
             }
         })?;
     let (document, parse_memory) = parsed.into_parts();

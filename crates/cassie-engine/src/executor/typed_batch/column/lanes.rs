@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use super::{payload_bytes, validate_values, Column, ColumnData, Storage};
 use crate::executor::typed_batch::{check_controls, invalid, owner_bytes, QueryError};
-use crate::runtime::accounted::Accounted;
 use crate::types::lanes::{LaneValidity, RawLanes};
 use crate::types::DataType;
 use cassie_executor::validity::Validity;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 

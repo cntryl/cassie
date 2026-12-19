@@ -1,8 +1,8 @@
 //! One directory per proven unique equality, owned by a single execution attempt.
 
-use crate::runtime::accounted::Accounted;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::KeyedMap;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::try_reserve_vec;
 use cassie_runtime::CassieError;

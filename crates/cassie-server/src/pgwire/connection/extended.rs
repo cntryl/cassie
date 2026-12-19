@@ -691,13 +691,13 @@ fn decode_binary_json_parameter(
         }
     };
 
-    let parsed = match crate::runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
+    let parsed = match cassie_runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
     {
         Ok(parsed) => parsed,
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             return Err(ExtendedQueryError::cassie(&error));
         }
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => {
             return decode_binary_parameter(parameter, oid, index)
                 .map(DecodedTextParameter::unaccounted);
         }

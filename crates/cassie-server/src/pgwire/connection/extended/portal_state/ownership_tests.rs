@@ -118,7 +118,7 @@ fn should_retain_json_bind_memory_while_portal_execution_clones_parameters() {
     // Arrange
     let limits = CassieRuntimeLimits::default();
     let mut state = SessionState::new(&limits);
-    let parsed = crate::runtime::accounted::json_arena::parse_value(
+    let parsed = cassie_runtime::accounted::json_arena::parse_value(
         br#"{"$serde_json::private::Number":"ordinary"}"#,
         &state.portal_memory_controls,
     )

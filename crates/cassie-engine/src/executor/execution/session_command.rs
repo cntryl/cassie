@@ -84,7 +84,7 @@ pub(super) fn execute_show(
     }
 
     let value = if variable == "transaction isolation level" && session.is_none() {
-        crate::runtime::accounted::Accounted::try_new(
+        cassie_runtime::accounted::Accounted::try_new(
             controls,
             std::mem::size_of::<String>() + "read committed".len(),
             || "read committed".to_owned(),
@@ -158,7 +158,7 @@ pub(super) fn execute_set(
 fn default_setting(
     name: &str,
     controls: &QueryExecutionControls,
-) -> Result<crate::runtime::accounted::Accounted<String>, cassie_runtime::CassieError> {
+) -> Result<cassie_runtime::accounted::Accounted<String>, cassie_runtime::CassieError> {
     CassieSession::new("root".to_string(), None).accounted_setting(name, controls)
 }
 

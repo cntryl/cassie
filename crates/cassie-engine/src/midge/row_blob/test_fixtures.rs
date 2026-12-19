@@ -11,10 +11,10 @@ mod controlled_directory_tests;
 #[doc(hidden)]
 pub fn owned_row_cell(
     source: &str,
-    identity: crate::runtime::accounted::json_arena::PlainIdentity,
+    identity: cassie_runtime::accounted::json_arena::PlainIdentity,
     controls: &cassie_runtime::controls::QueryExecutionControls,
-) -> Result<crate::runtime::accounted::json_arena::PlainCell, CassieError> {
-    use crate::runtime::accounted::json_arena::{PlainCellError, PlainIdentity};
+) -> Result<cassie_runtime::accounted::json_arena::PlainCell, CassieError> {
+    use cassie_runtime::accounted::json_arena::{PlainCellError, PlainIdentity};
     use controlled_directory::{Directory, HandoffError};
     let data_type = match identity {
         PlainIdentity::Json => DataType::Json,
@@ -57,8 +57,8 @@ pub fn owned_row_cell(
 #[doc(hidden)]
 pub fn owned_row_diagnostic(
     controls: &cassie_runtime::controls::QueryExecutionControls,
-) -> Result<crate::runtime::accounted::json_arena::JsonbDiagnostic, CassieError> {
-    use crate::runtime::accounted::json_arena::PlainCellError;
+) -> Result<cassie_runtime::accounted::json_arena::JsonbDiagnostic, CassieError> {
+    use cassie_runtime::accounted::json_arena::PlainCellError;
     use controlled_directory::{Directory, HandoffError};
     let schema = RowSchema::from_schema(&Schema {
         fields: vec![FieldSchema {

@@ -4,8 +4,8 @@ pub(super) fn equal(left: &str, right: &str) -> Option<bool> {
     Some(values_equal(left.get(), right.get()))
 }
 
-fn parse(input: &str) -> Option<crate::runtime::accounted::Accounted<serde_json::Value>> {
-    crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+fn parse(input: &str) -> Option<cassie_runtime::accounted::Accounted<serde_json::Value>> {
+    cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         input.as_bytes(),
         None,
     )

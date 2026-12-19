@@ -1,5 +1,5 @@
 //! Bottom-up raw path deletion preserving child-before-parent formatting.
-use crate::runtime::accounted::compact_json::OwnedJsonText;
+use cassie_runtime::accounted::compact_json::OwnedJsonText;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -19,7 +19,7 @@ enum Ancestor<'a> {
 enum PathView<'a> {
     Owned(&'a [Option<String>]),
     Native(&'a [crate::types::Value]),
-    Arena(&'a crate::runtime::accounted::json_arena::OwnedTextArray),
+    Arena(&'a cassie_runtime::accounted::json_arena::OwnedTextArray),
 }
 
 enum PathElement<'a> {
@@ -164,7 +164,7 @@ pub(in crate::executor::filter) fn render_native_path<'a>(
 
 pub(in crate::executor::filter) fn render_arena_path<'a>(
     source: &'a str,
-    path: &'a crate::runtime::accounted::json_arena::OwnedTextArray,
+    path: &'a cassie_runtime::accounted::json_arena::OwnedTextArray,
     controls: &'a QueryExecutionControls,
 ) -> Result<OwnedJsonText, RenderError> {
     render_view(source, PathView::Arena(path), controls, || {})

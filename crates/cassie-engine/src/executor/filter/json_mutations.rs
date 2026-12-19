@@ -93,7 +93,7 @@ fn run(
     }
     let scratch = add(
         mul(
-            crate::runtime::accounted::json::serialized_decode_bytes(bound)?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(bound)?,
             2,
         )?,
         mul(output.max(8), 8)?,
@@ -200,13 +200,13 @@ fn parse(
         value => {
             let text = super::json_functions::json_text(value)?;
             let parsed = if let Some(controls) = controls {
-                crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+                cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                     text.as_bytes(),
                     controls,
                 )
             } else {
                 let parsed =
-                    crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+                    cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
                         text.as_bytes(),
                         None,
                     )
@@ -219,17 +219,17 @@ fn parse(
 }
 
 fn mutation_parse_error(
-    error: crate::runtime::accounted::json_arena::ValueParseError,
+    error: cassie_runtime::accounted::json_arena::ValueParseError,
     input: &[u8],
 ) -> QueryError {
     match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
             QueryError::General(format!(
                 "invalid JSON document: {}",
-                crate::runtime::accounted::json_arena::syntax_error(input)
+                cassie_runtime::accounted::json_arena::syntax_error(input)
             ))
         }
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
 }
 fn flag(value: Option<&Value>, default: bool) -> Result<bool, QueryError> {

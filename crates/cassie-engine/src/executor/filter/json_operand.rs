@@ -1,6 +1,6 @@
 //! Temporary, independently owned JSON operands for controlled expressions.
 use super::{as_json_document, QueryError, ScalarValue};
-use crate::runtime::accounted::compact_json::{Progress, Sink};
+use cassie_runtime::accounted::compact_json::{Progress, Sink};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 

@@ -1,7 +1,7 @@
 //! Bounded JSONB rows for the selected `jsonb_path_query` table function.
 use super::{BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::ast::FunctionCall;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn execute(

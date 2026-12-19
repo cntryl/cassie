@@ -228,11 +228,11 @@ fn canonical_conflict_probe_payload(
     table: &str,
     payload: &serde_json::Value,
     controls: &cassie_runtime::controls::QueryExecutionControls,
-) -> Result<crate::runtime::accounted::Accounted<serde_json::Value>, QueryError> {
+) -> Result<cassie_runtime::accounted::Accounted<serde_json::Value>, QueryError> {
     use crate::executor::execution::index_probe_canonicalization::{
         canonicalize_typed_index_probe, probe_field_type,
     };
-    use crate::runtime::accounted::json::retained_bytes;
+    use cassie_runtime::accounted::json::retained_bytes;
     use cassie_runtime::CassieError;
 
     let mut memory = controls.reserve_query_memory(retained_bytes(payload)?)?;
@@ -266,7 +266,7 @@ fn canonical_conflict_probe_payload(
             memory.absorb(scratch);
         }
     }
-    Ok(crate::runtime::accounted::Accounted::from_admitted(
+    Ok(cassie_runtime::accounted::Accounted::from_admitted(
         canonical, memory,
     ))
 }
@@ -391,7 +391,7 @@ pub(super) fn excluded_local_args(
                 bytes,
                 add(
                     excluded_entry_bytes(field)?,
-                    crate::runtime::accounted::json::serialized_decode_bytes(
+                    cassie_runtime::accounted::json::serialized_decode_bytes(
                         serialized_json_bytes(value)?,
                     )?,
                 )?,

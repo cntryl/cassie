@@ -5,8 +5,8 @@ use super::{
     SessionTransactionState, SessionTransactionStatus, SharedCollectionChanges,
     SharedTransactionWrites, StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
 };
-use crate::runtime::accounted::json;
 use cassie_core::request::RequestMemoryReservation;
+use cassie_runtime::accounted::json;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;

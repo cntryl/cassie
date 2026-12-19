@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use crate::runtime::accounted::Accounted;
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::owned::allocation_error;
 use cassie_runtime::memory::retained::add;

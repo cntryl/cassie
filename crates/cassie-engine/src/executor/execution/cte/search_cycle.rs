@@ -242,7 +242,7 @@ pub(super) fn prune_cycle_rows(
             })
             .flatten()
             .ok_or_else(|| QueryError::General("recursive CTE lineage is invalid".into()))?;
-        let decoded = crate::runtime::accounted::json::serialized_decode_bytes(lineage_bytes)?;
+        let decoded = cassie_runtime::accounted::json::serialized_decode_bytes(lineage_bytes)?;
         scratch_bytes = scratch_bytes
             .checked_add(decoded)
             .ok_or_else(allocation_overflow)?;
@@ -340,7 +340,7 @@ fn reserve_expansion(
                     return Ok::<_, QueryError>(bytes);
                 };
                 bytes
-                    .checked_add(crate::runtime::accounted::json::serialized_decode_bytes(
+                    .checked_add(cassie_runtime::accounted::json::serialized_decode_bytes(
                         json.len(),
                     )?)
                     .ok_or_else(allocation_overflow)

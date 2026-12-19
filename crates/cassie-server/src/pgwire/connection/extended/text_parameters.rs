@@ -113,7 +113,7 @@ pub(super) fn decode_text_parameter(
         Some(BuiltinKind::Uuid) => 36,
         Some(BuiltinKind::Bytea) => bytea_memory(text)?,
         Some(BuiltinKind::JsonPath) => {
-            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?
+            cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?
         }
         Some(BuiltinKind::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. })) => {
             crate::types::extended::bit_string::text_capacity(text)
@@ -184,16 +184,16 @@ fn decode_json_text_parameter(
     oid: i32,
     controls: &QueryExecutionControls,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
-    let parsed = match crate::runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
+    let parsed = match cassie_runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
     {
         Ok(parsed) => parsed,
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             return Err(ExtendedQueryError::cassie(&error));
         }
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) if oid == OID_JSON => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) if oid == OID_JSON => {
             return Err(ExtendedQueryError::invalid_input_syntax("json", text));
         }
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => {
             return Err(match crate::types::jsonb::canonical(text) {
                 Err(error) => {
                     ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
@@ -239,7 +239,7 @@ fn decode_array_or_text(
                         bytes,
                         mul(
                             3,
-                            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                            cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
                         )?,
                     )?;
                 }
@@ -328,7 +328,7 @@ pub(super) fn array_text_memory(text: &str) -> Result<usize, cassie_runtime::Cas
     add(
         mul(
             3,
-            crate::runtime::accounted::json::serialized_decode_bytes(structural)?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(structural)?,
         )?,
         mul(8, text.len())?,
     )

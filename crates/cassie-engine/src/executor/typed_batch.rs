@@ -4,8 +4,8 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::QueryError;
-use crate::runtime::accounted::Accounted;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::CassieError;

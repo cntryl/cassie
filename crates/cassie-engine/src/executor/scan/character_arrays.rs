@@ -37,7 +37,7 @@ fn padding_bytes(
         Value::Json(document) => {
             bytes = add(
                 mul(
-                    crate::runtime::accounted::json::retained_bytes(document)?,
+                    cassie_runtime::accounted::json::retained_bytes(document)?,
                     4,
                 )?,
                 1024,

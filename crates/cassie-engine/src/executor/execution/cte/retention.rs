@@ -5,8 +5,8 @@ use std::ops::{Deref, DerefMut};
 #[cfg(test)]
 use super::retention_tests;
 use super::{check_timeout, BatchRow, CteRows, QueryError, Value};
-use crate::runtime::accounted::AccountedVec;
 use crate::types::FieldSchema;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};

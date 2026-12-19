@@ -53,7 +53,7 @@ fn array_value(
     };
     let (storage, parse_memory) = if let (Some(controls), true) = (controls, memory_admitted) {
         (
-            crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+            cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                 serialized.as_bytes(),
                 controls,
             )
@@ -61,7 +61,7 @@ fn array_value(
             None,
         )
     } else {
-        let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+        let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
             serialized.as_bytes(),
             controls,
         )
@@ -77,16 +77,16 @@ fn array_value(
 }
 
 fn array_storage_parse_error(
-    error: crate::runtime::accounted::json_arena::ValueParseError,
+    error: cassie_runtime::accounted::json_arena::ValueParseError,
     input: &[u8],
 ) -> QueryError {
     match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
             QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(
-                crate::runtime::accounted::json_arena::syntax_error(input),
+                cassie_runtime::accounted::json_arena::syntax_error(input),
             ))
         }
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
 }
 

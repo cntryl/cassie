@@ -213,7 +213,7 @@ fn set_selection_fixture(
     left: &TypedBatch,
     right: &TypedBatch,
     operator: crate::sql::ast::SetOperator,
-) -> Result<crate::runtime::accounted::Accounted<Vec<(bool, usize)>>, crate::executor::QueryError> {
+) -> Result<cassie_runtime::accounted::Accounted<Vec<(bool, usize)>>, crate::executor::QueryError> {
     super::super::check_controls(controls)?;
     if left.schema().len() != right.schema().len() {
         return Err(super::super::invalid("set input widths disagree"));

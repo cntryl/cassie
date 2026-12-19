@@ -7,9 +7,9 @@ use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
 use crate::executor::filter;
-use crate::runtime::accounted::Accounted;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes, value_clone_bytes};
 
@@ -157,7 +157,7 @@ pub(crate) fn cell_heap(cell: Cell<'_>) -> Result<usize, cassie_runtime::CassieE
     match cell {
         Cell::Text(text) => Ok(text.len()),
         Cell::Scalar(Value::Json(value)) => add(
-            crate::runtime::accounted::json::retained_bytes(value)?
+            cassie_runtime::accounted::json::retained_bytes(value)?
                 - size_of::<serde_json::Value>(),
             serialized_json_bytes(value)?,
         ),

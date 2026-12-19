@@ -173,7 +173,7 @@ fn execute_insert_payloads(
         .transpose()?;
     let mut projected_returning_rows = projection_schema
         .as_ref()
-        .map(|_| crate::runtime::accounted::AccountedVec::try_new(controls))
+        .map(|_| cassie_runtime::accounted::AccountedVec::try_new(controls))
         .transpose()?;
     let mut affected_row_ids = std::collections::HashSet::new();
     for payload in payloads {
@@ -280,7 +280,7 @@ fn attach_insert_returning_aliases(
 fn project_insert_returning_row(
     context: &DmlResultContext<'_>,
     projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<&mut crate::runtime::accounted::AccountedVec<BatchRow>>,
+    projected_rows: Option<&mut cassie_runtime::accounted::AccountedVec<BatchRow>>,
     returning_rows: &mut Vec<BatchRow>,
 ) -> Result<(), QueryError> {
     if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
@@ -297,7 +297,7 @@ fn project_insert_returning_row(
 fn finish_insert_returning(
     context: &DmlResultContext<'_>,
     projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<crate::runtime::accounted::AccountedVec<BatchRow>>,
+    projected_rows: Option<cassie_runtime::accounted::AccountedVec<BatchRow>>,
     affected_count: usize,
     returning_rows: Vec<BatchRow>,
 ) -> Result<QueryResult, QueryError> {

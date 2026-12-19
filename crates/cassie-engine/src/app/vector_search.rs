@@ -11,8 +11,8 @@ use super::{
     NormalizedVectorRecord, QueryEmbeddingCacheKey, RowDecode, VectorIndexRecord, VectorIndexType,
     VectorSearchResultCacheKey,
 };
-use crate::runtime::accounted::AccountedVec;
 use crate::types::Value;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;

@@ -8,7 +8,7 @@ use std::time::Instant;
 #[derive(Debug)]
 enum PrivateExecutionError {
     Cassie(CassieError),
-    Row(crate::runtime::accounted::json_arena::JsonbDiagnostic),
+    Row(cassie_runtime::accounted::json_arena::JsonbDiagnostic),
 }
 
 impl PrivateExecutionError {

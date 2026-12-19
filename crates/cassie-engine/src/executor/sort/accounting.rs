@@ -5,9 +5,9 @@ use std::ops::ControlFlow;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::accounted::json;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::json;
 use cassie_runtime::memory::retained::{
     add, data_type_clone_bytes, mul, serialized_json_bytes, value_clone_bytes,
 };

@@ -97,7 +97,7 @@ impl Work<'_> {
     }
 
     fn pair(&self, candidate: &str, required: &str) -> Result<Pair, QueryError> {
-        let decode = crate::runtime::accounted::json::serialized_decode_bytes(add(
+        let decode = cassie_runtime::accounted::json::serialized_decode_bytes(add(
             candidate.len(),
             required.len(),
         )?)?;
@@ -206,8 +206,8 @@ fn string_equal(
 fn decode_string(
     source: &str,
     controls: &QueryExecutionControls,
-) -> Result<crate::runtime::accounted::Accounted<String>, QueryError> {
-    use crate::runtime::accounted::json_arena::raw_decode;
+) -> Result<cassie_runtime::accounted::Accounted<String>, QueryError> {
+    use cassie_runtime::accounted::json_arena::raw_decode;
     #[cfg(not(test))]
     let decoded = raw_decode::decode(source, controls);
     #[cfg(test)]

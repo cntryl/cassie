@@ -6,8 +6,8 @@ use serde_json::value::RawValue;
 
 use super::source_json_elements::{contains_nul, nul_error, parse_error, OrderedObject};
 use super::{BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
-use crate::runtime::accounted::json_arena;
 use crate::types::extended::TypeInputError;
+use cassie_runtime::accounted::json_arena;
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
@@ -148,7 +148,7 @@ impl Fragment {
     pub(super) fn retained_bytes(&self) -> Result<usize, QueryError> {
         match self {
             Self::Raw(raw) => Ok(raw.get().len()),
-            Self::Tree(value) => Ok(crate::runtime::accounted::json::retained_bytes(value)?),
+            Self::Tree(value) => Ok(cassie_runtime::accounted::json::retained_bytes(value)?),
         }
     }
 }
@@ -204,7 +204,7 @@ pub(super) fn reserve_decode(
     match argument {
         Value::String(text) => Ok(Some(
             env.controls.reserve_query_memory(
-                crate::runtime::accounted::json::serialized_decode_bytes(text.len())?
+                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?
                     .saturating_add(text.len()),
             )?,
         )),

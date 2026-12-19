@@ -8,9 +8,9 @@ use super::{
     HashMap, HashSet, Instant, PostingListDocument, QueryError, Value,
 };
 use crate::executor::scan;
-use crate::runtime::accounted::AccountedVec;
 use crate::runtime::FulltextIndexOptions;
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_search::query::SearchQueryInput;

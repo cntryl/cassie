@@ -176,7 +176,7 @@ pub(super) fn column_rename_bytes(
                 // can split while reinserting the same value under its new key.
                 add(
                     add(key.len(), next.len())?,
-                    crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
+                    cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
                 )
             })
     })?;

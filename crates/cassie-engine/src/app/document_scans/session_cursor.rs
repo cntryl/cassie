@@ -2,7 +2,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::runtime::accounted::{json, Accounted, AccountedVec};
+use cassie_runtime::accounted::{json, Accounted, AccountedVec};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 

@@ -60,7 +60,7 @@ pub(super) struct Directory<'a> {
 #[derive(Debug)]
 pub(super) enum HandoffError {
     Directory(CassieError),
-    Cell(crate::runtime::accounted::json_arena::PlainCellError),
+    Cell(cassie_runtime::accounted::json_arena::PlainCellError),
 }
 
 impl<'a> Directory<'a> {
@@ -223,7 +223,7 @@ impl<'a> Directory<'a> {
         &self,
         field: &RowFieldMeta,
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::runtime::accounted::json_arena::PlainCell>, HandoffError> {
+    ) -> Result<Option<cassie_runtime::accounted::json_arena::PlainCell>, HandoffError> {
         self.json_cell_observing(field, controls, || {})
     }
 
@@ -232,8 +232,8 @@ impl<'a> Directory<'a> {
         field: &RowFieldMeta,
         controls: &QueryExecutionControls,
         copied: impl FnMut(),
-    ) -> Result<Option<crate::runtime::accounted::json_arena::PlainCell>, HandoffError> {
-        use crate::runtime::accounted::json_arena::{PlainCell, PlainIdentity};
+    ) -> Result<Option<cassie_runtime::accounted::json_arena::PlainCell>, HandoffError> {
+        use cassie_runtime::accounted::json_arena::{PlainCell, PlainIdentity};
         let Some(bytes) = self
             .json_span(field, controls)
             .map_err(HandoffError::Directory)?

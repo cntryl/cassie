@@ -94,7 +94,7 @@ fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
     let input = serde_json::json!("-123456789012345678901234567890123456789.625");
     let payload = serde_json::json!({"id": input.clone()});
     let clone_bytes =
-        crate::runtime::accounted::json::retained_bytes(&payload).expect("clone size");
+        cassie_runtime::accounted::json::retained_bytes(&payload).expect("clone size");
     let controls = |budget| {
         QueryExecutionControls::from_limits(
             &CassieRuntimeLimits {

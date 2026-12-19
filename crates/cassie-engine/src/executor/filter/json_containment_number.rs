@@ -1,6 +1,6 @@
 //! Checked equality of validated finite JSON number tokens.
 use crate::executor::QueryError;
-use crate::runtime::accounted::{json_arena::raw_number, Accounted};
+use cassie_runtime::accounted::{json_arena::raw_number, Accounted};
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]

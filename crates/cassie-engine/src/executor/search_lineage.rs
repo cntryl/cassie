@@ -62,7 +62,7 @@ fn extract_observing<R: RowAccess + ?Sized>(
             continue;
         };
         let workspace = mul(
-            crate::runtime::accounted::json::serialized_decode_bytes(json.len())?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(json.len())?,
             3,
         )?;
         let key = RecordKey::build(controls, workspace, || {

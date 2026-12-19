@@ -113,8 +113,8 @@ pub(super) fn jsonb_array(
     value: &Value,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<SemanticValue, CassieError> {
-    use crate::runtime::accounted::json;
     use crate::types::SqlArray;
+    use cassie_runtime::accounted::json;
     if let Value::Array(array) = value {
         return JsonbArrayKey::build(array, controls, |value| {
             typed_value(value, Some(&DataType::Jsonb), controls)

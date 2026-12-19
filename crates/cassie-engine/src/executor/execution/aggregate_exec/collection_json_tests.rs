@@ -245,7 +245,7 @@ fn should_retain_jsonb_collection_results_as_native_document_values() {
     assert!(document[1].is_null());
     assert!(
         controls.current_query_memory_bytes()
-            >= crate::runtime::accounted::json::retained_bytes(document).expect("document heap")
+            >= cassie_runtime::accounted::json::retained_bytes(document).expect("document heap")
     );
     drop(output);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -373,7 +373,7 @@ fn should_admit_parsed_jsonb_object_backing_through_its_last_output_alias() {
     );
     assert!(
         exact.current_query_memory_bytes()
-            >= crate::runtime::accounted::json::retained_bytes(document)
+            >= cassie_runtime::accounted::json::retained_bytes(document)
                 .expect("parsed object bound")
     );
     assert!(matches!(

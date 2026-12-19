@@ -228,15 +228,15 @@ fn json_text(
         _ => return Err(QueryError::General("cannot cast value to JSON text".into())),
     };
     if validate {
-        crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+        cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
             text.as_bytes(),
             controls,
         )
         .map_err(|error| match error {
-            crate::runtime::accounted::json_arena::ValueParseError::Invalid => QueryError::General(
-                crate::runtime::accounted::json_arena::syntax_error(text.as_bytes()),
+            cassie_runtime::accounted::json_arena::ValueParseError::Invalid => QueryError::General(
+                cassie_runtime::accounted::json_arena::syntax_error(text.as_bytes()),
             ),
-            crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
+            cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => {
                 error.into()
             }
         })?;

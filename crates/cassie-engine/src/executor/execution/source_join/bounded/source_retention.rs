@@ -1,9 +1,9 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;
 use cassie_storage::adapter::DocumentRef;

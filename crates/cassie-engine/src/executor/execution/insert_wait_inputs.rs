@@ -1,6 +1,6 @@
 //! Owned candidates survive a unique-owner wait without reevaluating SQL expressions.
 use super::{Cassie, CassieSession, CollectionSchema, FunctionMeta, HashMap, QueryError, Value};
-use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::QueryResult;
@@ -100,7 +100,7 @@ fn value_bytes(
     use crate::types::{extended::numeric::Numeric, typed::TypedValue};
     match value {
         Value::String(text) if data_type.is_json() => add(
-            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
             text.len(),
         ),
         Value::String(text) => add(mul(text.len(), 2)?, 64),

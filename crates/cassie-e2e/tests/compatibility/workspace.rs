@@ -20,11 +20,11 @@ struct Package {
 struct Dependency {
     // Cargo reports the package name here even when a dependency is renamed.
     name: String,
+    // Normal dependencies have a null kind. A dev-dependency cannot serve a library.
+    kind: Option<String>,
 }
 
-#[test]
-fn should_keep_subsystems_independent_of_engine() {
-    // Arrange
+fn workspace_packages() -> HashMap<String, Package> {
     let output = Command::new(env!("CARGO"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["metadata", "--locked", "--no-deps", "--format-version=1"])
@@ -36,11 +36,38 @@ fn should_keep_subsystems_independent_of_engine() {
         String::from_utf8_lossy(&output.stderr)
     );
     let workspace: Workspace = serde_json::from_slice(&output.stdout).expect("workspace packages");
-    let packages: HashMap<_, _> = workspace
+    workspace
         .packages
-        .iter()
-        .map(|package| (package.name.as_str(), package))
-        .collect();
+        .into_iter()
+        .map(|package| (package.name.clone(), package))
+        .collect()
+}
+
+#[test]
+fn should_depend_directly_on_catalog_runtime_and_storage() {
+    // Arrange
+    let packages = workspace_packages();
+
+    for consumer in ["cassie-engine", "cassie"] {
+        // Act
+        let direct: HashSet<_> = packages[consumer]
+            .dependencies
+            .iter()
+            .filter(|dep| dep.kind.is_none())
+            .map(|dep| dep.name.as_str())
+            .collect();
+
+        // Assert
+        for owner in ["cassie-catalog", "cassie-runtime", "cassie-storage"] {
+            assert!(direct.contains(owner), "{consumer} must depend on {owner}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_subsystems_independent_of_engine() {
+    // Arrange
+    let packages = workspace_packages();
 
     let subsystems = [
         "cassie-binder",
@@ -75,6 +102,11 @@ fn should_keep_subsystems_independent_of_engine() {
             .into_iter()
             .chain(subsystems)
             .chain((subsystem == "cassie-catalog").then_some("cassie-storage"))
+            .chain(
+                ["cassie-storage", "cassie-sql", "cassie-vector"]
+                    .into_iter()
+                    .filter(|_| subsystem == "cassie-runtime"),
+            )
         {
             if forbidden == subsystem
                 || (subsystem, forbidden) == ("cassie-binder", "cassie-catalog")

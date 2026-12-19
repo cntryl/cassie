@@ -266,7 +266,10 @@ where
         )?;
         Ok(())
     })?;
-    retained::add(retained::hash_table_bytes::<(String, V)>(entries)?, backing)
+    Ok(retained::add(
+        retained::hash_table_bytes::<(String, V)>(entries)?,
+        backing,
+    )?)
 }
 
 /// Creates one delta map after counting its output entries.

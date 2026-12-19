@@ -5,7 +5,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{compare_sql_arrays, SemanticValue};
-use crate::types::{SqlArray, Value};
+use cassie_core::types::{SqlArray, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -17,9 +17,9 @@ struct Owned {
     _memory: Option<QueryMemoryReservation>,
 }
 #[derive(Debug, Clone)]
-pub(crate) struct JsonbArrayKey(Arc<Owned>);
+pub struct JsonbArrayKey(Arc<Owned>);
 impl JsonbArrayKey {
-    pub(crate) fn build(
+    pub fn build(
         array: &SqlArray,
         controls: Option<&QueryExecutionControls>,
         mut element_key: impl FnMut(&Value) -> Result<SemanticValue, CassieError>,

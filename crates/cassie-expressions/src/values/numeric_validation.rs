@@ -3,14 +3,14 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 
-use super::extended::numeric::{MAX_DSCALE, MAX_INTEGER_DIGITS};
+use cassie_core::types::extended::numeric::{MAX_DSCALE, MAX_INTEGER_DIGITS};
 
 #[cfg(test)]
 #[path = "numeric_validation_tests.rs"]
 mod tests;
 
 #[derive(Debug)]
-pub(crate) enum ValidationError {
+pub enum ValidationError {
     Syntax,
     Range,
     Interrupted(CassieError),
@@ -28,7 +28,7 @@ enum ValidationPhase {
     RadixConversion,
 }
 
-pub(crate) fn validate(
+pub fn validate(
     input: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<(), ValidationError> {

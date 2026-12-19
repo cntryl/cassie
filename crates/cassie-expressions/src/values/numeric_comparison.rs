@@ -1,16 +1,16 @@
 //! Resolved primitive SQL operator inputs, independent of general value keys.
 
-use super::ast::{BinaryOp, Expr};
-use crate::types::DataType;
+use cassie_sql::ast::{BinaryOp, Expr};
+use cassie_core::types::DataType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NumericComparisonDomain {
+pub enum NumericComparisonDomain {
     Exact,
     Float8,
 }
 
 impl NumericComparisonDomain {
-    pub(crate) fn resolve(left: &DataType, right: &DataType) -> Self {
+    pub fn resolve(left: &DataType, right: &DataType) -> Self {
         let integer = |data_type: &DataType| {
             matches!(
                 data_type,
@@ -29,8 +29,8 @@ impl NumericComparisonDomain {
 
 /// Recognizes native column equality and the binder's paired input coercions.
 /// Explicit SQL casts and arbitrary value expressions retain scalar execution.
-#[cfg(test)]
-pub(crate) fn equality_columns(expression: &Expr) -> Option<(&str, &str, NumericComparisonDomain)> {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn equality_columns<S>(expression: &Expr<S>) -> Option<(&str, &str, NumericComparisonDomain)> {
     let Expr::Binary {
         op: BinaryOp::Eq, ..
     } = expression
@@ -41,8 +41,8 @@ pub(crate) fn equality_columns(expression: &Expr) -> Option<(&str, &str, Numeric
 }
 
 /// Join-only admission: null-omitting index callers retain the Eq-only extractor.
-pub(crate) fn join_equality_columns(
-    expression: &Expr,
+pub fn join_equality_columns<S>(
+    expression: &Expr<S>,
 ) -> Option<(&str, &str, NumericComparisonDomain, bool)> {
     let Expr::Binary { left, op, right } = expression else {
         return None;
@@ -71,10 +71,10 @@ pub(crate) fn join_equality_columns(
 /// A narrow field-index candidate from the binder's paired input conversions.
 /// The runtime must still verify the field's catalog type before reading keys:
 /// callers can manually construct the same public AST shape for an integer field.
-pub(crate) fn generated_float_literal_constraint<'a>(
-    left: &'a Expr,
+pub fn generated_float_literal_constraint<'a, S>(
+    left: &'a Expr<S>,
     op: &BinaryOp,
-    right: &'a Expr,
+    right: &'a Expr<S>,
 ) -> Option<(&'a str, BinaryOp, f64)> {
     let left = cassie_sql::definition_guard::original_operand(left)?;
     let right = cassie_sql::definition_guard::original_operand(right)?;
@@ -101,7 +101,7 @@ pub(crate) fn generated_float_literal_constraint<'a>(
         (
             field.as_str(),
             op,
-            crate::types::numeric::i64_to_f64(*integer),
+            cassie_core::types::numeric::i64_to_f64(*integer),
         )
     })
 }

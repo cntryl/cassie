@@ -4,13 +4,13 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static NEXT_FRAME_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) fn cancel_next_estimate_frame(
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn cancel_next_estimate_frame(
     cancel: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     NEXT_FRAME_CANCEL.with(|slot| *slot.borrow_mut() = Some(cancel));
@@ -94,7 +94,7 @@ impl<'a> Stack<'a> {
             drop(old_memory);
         }
         self.frames.push(frame);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hooks"))]
         NEXT_FRAME_CANCEL.with(|slot| {
             if let Some(cancel) = slot.borrow_mut().take() {
                 cancel.cancel();
@@ -113,7 +113,7 @@ fn checked_root_add(left: usize, right: usize) -> Result<usize, CassieError> {
 }
 
 impl SemanticKey {
-    pub(crate) fn estimated_bytes_controlled(
+    pub fn estimated_bytes_controlled(
         &self,
         controls: &QueryExecutionControls,
     ) -> Result<usize, CassieError> {
@@ -136,7 +136,7 @@ impl SemanticKey {
                                 values.len().saturating_mul(std::mem::size_of::<u32>()),
                             );
                         }
-                        SemanticValue::Typed(crate::types::typed::TypedKey::Record(record)) => {
+                        SemanticValue::Typed(cassie_core::types::typed::TypedKey::Record(record)) => {
                             value_bytes = value_bytes.saturating_add(record.retained_bytes());
                         }
                         SemanticValue::Array(values) => {

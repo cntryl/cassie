@@ -15,9 +15,9 @@ struct Owned {
     _memory: Option<QueryMemoryReservation>,
 }
 #[derive(Debug, Clone)]
-pub(crate) struct RecordKey(Arc<Owned>);
+pub struct RecordKey(Arc<Owned>);
 impl RecordKey {
-    pub(crate) fn build(
+    pub fn build(
         controls: Option<&QueryExecutionControls>,
         workspace: usize,
         build: impl FnOnce() -> Result<Option<(SemanticValue, usize)>, CassieError>,

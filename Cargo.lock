@@ -1016,7 +1016,9 @@ name = "cassie-expressions"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-runtime",
  "cassie-sql",
+ "foldhash",
  "num-bigint 0.5.1",
  "num-integer",
  "serde",

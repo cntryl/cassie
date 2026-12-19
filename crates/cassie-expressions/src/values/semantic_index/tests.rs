@@ -1,5 +1,5 @@
 use super::KeyedMap;
-use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::hash::{Hash, Hasher};
 
@@ -15,7 +15,7 @@ impl Hash for Collision {
 fn should_preserve_ordered_output_for_colliding_semantic_records() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
@@ -48,12 +48,12 @@ fn should_preserve_ordered_output_for_colliding_semantic_records() {
 fn should_retain_a_jsonb_record_lease_until_the_last_index_owner_retires() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let key =
-        crate::types::semantic::JsonbKey::from_text("1.0", Some(&controls)).expect("leased key");
-    let equivalent = crate::types::semantic::JsonbKey::from_text("1.00", None).expect("lookup key");
+        crate::values::semantic::JsonbKey::from_text("1.0", Some(&controls)).expect("leased key");
+    let equivalent = crate::values::semantic::JsonbKey::from_text("1.00", None).expect("lookup key");
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
 
     // Act
@@ -74,9 +74,9 @@ fn should_retain_a_jsonb_record_lease_until_the_last_index_owner_retires() {
 #[test]
 fn should_reject_index_growth_before_retaining_a_partial_record() {
     // Arrange
-    let limits = CassieRuntimeLimits {
+    let limits = ExecutionSettings {
         query_memory_budget_bytes: 1,
-        ..CassieRuntimeLimits::default()
+        ..ExecutionSettings::default()
     };
     let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
     let mut records = KeyedMap::new(Some(&controls)).expect("empty index");
@@ -103,9 +103,9 @@ fn should_preadmit_the_entire_collision_build_at_the_exact_limit() {
 
     // Act
     for budget in [required - 1, required] {
-        let limits = CassieRuntimeLimits {
+        let limits = ExecutionSettings {
             query_memory_budget_bytes: budget,
-            ..CassieRuntimeLimits::default()
+            ..ExecutionSettings::default()
         };
         let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
         let result = KeyedMap::with_prepaid_capacity(&controls, 3).and_then(|mut records| {
@@ -157,9 +157,9 @@ fn should_cover_observed_prepaid_arena_capacity() {
         for collide in [false, true] {
             let required =
                 KeyedMap::<ProbeKey, usize>::build_storage_bytes(count).expect("build bound");
-            let limits = CassieRuntimeLimits {
+            let limits = ExecutionSettings {
                 query_memory_budget_bytes: required,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             };
             let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
             let mut records =
@@ -218,7 +218,7 @@ fn should_keep_every_survivor_reachable_after_removing_from_a_chain() {
 fn should_index_distinct_fingerprints_in_one_accounted_arena() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
@@ -260,7 +260,7 @@ fn should_index_distinct_fingerprints_in_one_accounted_arena() {
 fn should_address_a_record_by_its_stable_position() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");

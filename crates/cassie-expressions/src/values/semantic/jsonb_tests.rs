@@ -1,14 +1,14 @@
 use super::*;
-use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
-    let limits = CassieRuntimeLimits {
+    let limits = ExecutionSettings {
         query_memory_budget_bytes: budget,
-        ..CassieRuntimeLimits::default()
+        ..ExecutionSettings::default()
     };
     QueryExecutionControls::from_limits(&limits, Instant::now())
 }
@@ -139,7 +139,7 @@ fn should_cancel_jsonb_normalization_after_actual_token_work() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

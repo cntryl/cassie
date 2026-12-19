@@ -1,6 +1,6 @@
 //! Controlled numeric literal grammar, exact radix bounds and interruption.
 use super::*;
-use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -8,9 +8,9 @@ use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
+        &ExecutionSettings {
             query_memory_budget_bytes: budget,
-            ..CassieRuntimeLimits::default()
+            ..ExecutionSettings::default()
         },
         Instant::now(),
     )
@@ -62,7 +62,7 @@ fn should_match_existing_numeric_input_grammar_with_error_precedence() {
 
     // Act / Assert
     for input in inputs {
-        let expected = crate::types::extended::numeric::parse_text(input)
+        let expected = cassie_core::types::extended::numeric::parse_text(input)
             .map(|_| ())
             .map_err(|error| error.sqlstate);
         // Assert
@@ -139,7 +139,7 @@ fn should_interrupt_radix_conversion_with_release_temporary_limbs() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -171,7 +171,7 @@ fn should_interrupt_decimal_validation_after_a_bounded_scan_checkpoint() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

@@ -1,27 +1,27 @@
 use std::cmp::Ordering;
 
-use crate::types::Value;
+use cassie_core::types::Value;
 
 mod estimated_controlled;
-#[cfg(test)]
-pub(crate) use estimated_controlled::cancel_next_estimate_frame;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use estimated_controlled::cancel_next_estimate_frame;
 mod jsonb;
 mod jsonb_array;
 mod record;
-pub(crate) use jsonb::JsonbKey;
-pub(crate) use jsonb_array::JsonbArrayKey;
-pub(crate) use record::RecordKey;
+pub use jsonb::JsonbKey;
+pub use jsonb_array::JsonbArrayKey;
+pub use record::RecordKey;
 
-pub(crate) use cassie_core::types::semantic::compare_sql_arrays;
-pub(crate) type SemanticValue =
+pub use cassie_core::types::semantic::compare_sql_arrays;
+pub type SemanticValue =
     cassie_core::types::semantic::SemanticValue<JsonbKey, JsonbArrayKey, RecordKey>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct SemanticKey(Vec<SemanticValue>);
+pub struct SemanticKey(Vec<SemanticValue>);
 
 impl SemanticKey {
-    #[cfg(test)]
-    pub(crate) fn actual_retained_bytes_for_test(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn actual_retained_bytes_for_test(&self) -> usize {
         fn heap(value: &SemanticValue) -> usize {
             match value {
                 SemanticValue::String(text) | SemanticValue::Json(text) => text.capacity(),
@@ -51,17 +51,17 @@ impl SemanticKey {
             + self.0.iter().map(heap).sum::<usize>()
     }
 
-    pub(crate) fn from_semantic_values(values: Vec<SemanticValue>) -> Self {
+    pub fn from_semantic_values(values: Vec<SemanticValue>) -> Self {
         Self(values)
     }
 
     #[must_use]
-    pub(crate) fn single(value: &Value) -> Self {
+    pub fn single(value: &Value) -> Self {
         Self(vec![SemanticValue::from_value(value)])
     }
 
     #[must_use]
-    pub(crate) fn estimated_bytes(&self) -> usize {
+    pub fn estimated_bytes(&self) -> usize {
         self.0
             .iter()
             .map(SemanticValue::estimated_bytes)
@@ -75,12 +75,12 @@ impl SemanticKey {
 }
 
 #[must_use]
-pub(crate) fn compare_values(left: &Value, right: &Value) -> Ordering {
+pub fn compare_values(left: &Value, right: &Value) -> Ordering {
     cassie_core::types::semantic::compare_values(left, right)
 }
 
 #[must_use]
-pub(crate) fn compare_numeric_values(left: &Value, right: &Value) -> Option<Ordering> {
+pub fn compare_numeric_values(left: &Value, right: &Value) -> Option<Ordering> {
     cassie_core::types::semantic::compare_numeric_values(left, right)
 }
 
@@ -110,7 +110,7 @@ mod tests {
         let float = SemanticKey::single(&Value::Float64(1.0));
         let positive_zero = SemanticKey::single(&Value::Float64(0.0));
         let negative_zero = SemanticKey::single(&Value::Float64(-0.0));
-        let mut numeric_keys = crate::types::semantic_index::KeyedSet::new(None).expect("index");
+        let mut numeric_keys = crate::values::semantic_index::KeyedSet::new(None).expect("index");
 
         // Act
         let integral_equal = integer == float;
@@ -155,9 +155,9 @@ mod tests {
             Value::String("2024-01-01T12:00:00Z".into()),
             Value::String("2024-01-01T12:00:00.500000Z".into()),
             Value::Json(serde_json::json!({"a": 1, "b": [true, null]})),
-            Value::Typed(crate::types::typed::TypedValue::Real(1.5)),
-            Value::Typed(crate::types::typed::TypedValue::Numeric(
-                crate::types::extended::numeric::Numeric::from_i64(2),
+            Value::Typed(cassie_core::types::typed::TypedValue::Real(1.5)),
+            Value::Typed(cassie_core::types::typed::TypedValue::Numeric(
+                cassie_core::types::extended::numeric::Numeric::from_i64(2),
             )),
         ];
 

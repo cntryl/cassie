@@ -1,10 +1,10 @@
 use cassie_runtime::controls::QueryMemoryReservation;
 
-pub(crate) struct OrderedEntries<K, V> {
+pub struct OrderedEntries<K, V> {
     pub(super) values: Vec<(K, V)>,
     pub(super) memory: Option<QueryMemoryReservation>,
 }
-pub(crate) struct IntoIter<K, V> {
+pub struct IntoIter<K, V> {
     values: std::vec::IntoIter<(K, V)>,
     _memory: Option<QueryMemoryReservation>,
 }

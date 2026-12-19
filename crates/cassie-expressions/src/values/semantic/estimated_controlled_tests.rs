@@ -1,8 +1,8 @@
 //! Len-based semantic group estimate parity and resource probes.
 use super::*;
-use crate::config::CassieRuntimeLimits;
-use crate::types::semantic::{JsonbArrayKey, JsonbKey, RecordKey};
-use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::ExecutionSettings;
+use crate::values::semantic::{JsonbArrayKey, JsonbKey, RecordKey};
+use cassie_core::types::{SqlArray, Value};
 use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use std::time::Instant;
 fn should_match_existing_len_estimate_for_all_semantic_shapes() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let mut text = String::with_capacity(1024);
     text.push('Ω');
     let jsonb = JsonbKey::from_text("{}", None).expect("jsonb");
@@ -29,7 +29,7 @@ fn should_match_existing_len_estimate_for_all_semantic_shapes() {
         SemanticValue::String(text),
         SemanticValue::Json("{}".into()),
         SemanticValue::Vector(vec![1, 2]),
-        SemanticValue::Typed(crate::types::typed::TypedKey::Bits(vec![1, 2], 9)),
+        SemanticValue::Typed(cassie_core::types::typed::TypedKey::Bits(vec![1, 2], 9)),
         SemanticValue::Jsonb(jsonb),
         SemanticValue::JsonbArray(jsonb_array),
         SemanticValue::Record(record),
@@ -55,7 +55,7 @@ fn should_release_estimate_stack_after_actual_frame_move_cancellation() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -88,7 +88,7 @@ fn should_enforce_deep_semantic_estimate_frame_budget() {
     }
     let key = SemanticKey::from_semantic_values(vec![value]);
     let baseline =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     assert_eq!(
         key.estimated_bytes_controlled(&baseline).expect("measure"),
         key.estimated_bytes()
@@ -97,9 +97,9 @@ fn should_enforce_deep_semantic_estimate_frame_budget() {
     assert!(required > 0);
     for (budget, accepted) in [(required - 1, false), (required, true)] {
         let controls = QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            &ExecutionSettings {
                 query_memory_budget_bytes: budget,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             },
             Instant::now(),
         );

@@ -20,10 +20,10 @@ pub mod extended;
 pub mod graph;
 #[doc(hidden)]
 pub mod jsonb;
-pub(crate) mod lanes;
-pub(crate) mod numeric_validation;
-pub(crate) mod semantic;
-pub(crate) mod semantic_index;
+pub(crate) use cassie_core::types::lanes;
+pub(crate) use cassie_expressions::values::numeric_validation;
+pub(crate) use cassie_expressions::values::semantic;
+pub(crate) use cassie_expressions::values::semantic_index;
 #[doc(hidden)]
 pub use context::parameter_from_text_with_controls as temporal_parameter_from_text_with_controls;
 

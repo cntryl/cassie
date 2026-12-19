@@ -15,7 +15,7 @@ pub use cassie_sql::column_identifier::ColumnIdentifierPath;
 pub(crate) mod cte_identity;
 pub(crate) mod definition_guard;
 pub mod functions;
-pub(crate) mod numeric_comparison;
+pub(crate) use cassie_expressions::values::numeric_comparison;
 pub mod pagination;
 mod parameters;
 pub mod parser;

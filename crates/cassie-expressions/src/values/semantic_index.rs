@@ -11,9 +11,9 @@ use cassie_runtime::CassieError;
 
 mod entry;
 mod ordered;
-pub(crate) use entry::Entry;
+pub use entry::Entry;
 use entry::{OccupiedEntry, VacantEntry};
-pub(crate) use ordered::OrderedEntries;
+pub use ordered::OrderedEntries;
 
 /// Passes a key's fingerprint through as its bucket hash. The fingerprint is
 /// already the randomly seeded `hasher` output, so hashing it again would only
@@ -59,7 +59,7 @@ struct Slot<K, V> {
 /// for a new fingerprint, one table entry: no per-key directory allocation or
 /// reservation.
 #[derive(Debug)]
-pub(crate) struct KeyedMap<K, V> {
+pub struct KeyedMap<K, V> {
     heads: Heads,
     slots: Vec<Slot<K, V>>,
     /// Covers the fingerprint table.
@@ -84,7 +84,7 @@ impl<K, V> Default for KeyedMap<K, V> {
 }
 
 impl<K: Eq + Hash, V> KeyedMap<K, V> {
-    pub(crate) fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
+    pub fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         let memory = controls
             .map(|controls| controls.reserve_query_memory(0))
             .transpose()?;
@@ -100,7 +100,7 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     /// Admits the entire bounded build before callers construct their first key.
-    pub(crate) fn with_prepaid_capacity(
+    pub fn with_prepaid_capacity(
         controls: &QueryExecutionControls,
         capacity: usize,
     ) -> Result<Self, CassieError> {
@@ -117,26 +117,26 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     /// Full fingerprint table plus the record arena.
-    pub(crate) fn build_storage_bytes(capacity: usize) -> Result<usize, CassieError> {
+    pub fn build_storage_bytes(capacity: usize) -> Result<usize, CassieError> {
         add(
             hash_table_bytes::<(u64, usize)>(capacity)?,
             mul(capacity, size_of::<Slot<K, V>>())?,
         )
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.slots.len()
     }
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
-    #[cfg(test)]
-    pub(crate) fn capacity(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn capacity(&self) -> usize {
         self.heads.capacity()
     }
 
     /// Reserves fingerprint table room for `additional` more fingerprints.
-    pub(crate) fn try_reserve(&mut self, additional: usize) -> Result<(), CassieError> {
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), CassieError> {
         let needed = add(self.heads.len(), additional)?;
         if self
             .prepaid
@@ -187,31 +187,31 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
 
     /// The stable arena position of `key`: records are never moved, so a
     /// position names the same record until it is removed.
-    pub(crate) fn position(&self, key: &K) -> Option<usize> {
+    pub fn position(&self, key: &K) -> Option<usize> {
         self.find(self.hasher.hash_one(key), key)
     }
 
     /// The record at an arena `position` from [`Self::position`] or, for a
     /// map only inserted into, from its length before an insertion.
-    pub(crate) fn record_mut(&mut self, position: usize) -> Option<&mut V> {
+    pub fn record_mut(&mut self, position: usize) -> Option<&mut V> {
         self.slots.get_mut(position).map(|slot| &mut slot.record.1)
     }
 
-    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+    pub fn get(&self, key: &K) -> Option<&V> {
         let position = self.find(self.hasher.hash_one(key), key)?;
         Some(&self.slots[position].record.1)
     }
 
-    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let position = self.find(self.hasher.hash_one(key), key)?;
         Some(&mut self.slots[position].record.1)
     }
 
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.iter().map(|(key, _)| key)
     }
 
-    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+    pub fn remove(&mut self, key: &K) -> Option<V> {
         let hash = self.hasher.hash_one(key);
         let position = self.find(hash, key)?;
         self.unlink(hash, position, self.slots[position].next);
@@ -256,8 +256,8 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         self.slots[current].next = to;
     }
 
-    #[cfg(test)]
-    pub(crate) fn index_storage_bytes(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn index_storage_bytes(&self) -> usize {
         self.memory
             .as_ref()
             .map_or(0, QueryMemoryReservation::bytes)
@@ -267,7 +267,7 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
                 .map_or(0, QueryMemoryReservation::bytes)
     }
 
-    pub(crate) fn entry(&mut self, key: K) -> Result<Entry<'_, K, V>, CassieError> {
+    pub fn entry(&mut self, key: K) -> Result<Entry<'_, K, V>, CassieError> {
         let hash = self.hasher.hash_one(&key);
         if let Some(position) = self.find(hash, &key) {
             return Ok(Entry::Occupied(OccupiedEntry {
@@ -294,7 +294,7 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         }))
     }
 
-    pub(crate) fn insert(&mut self, key: K, value: V) -> Result<Option<V>, CassieError> {
+    pub fn insert(&mut self, key: K, value: V) -> Result<Option<V>, CassieError> {
         match self.entry(key)? {
             Entry::Occupied(mut entry) => Ok(Some(std::mem::replace(entry.get_mut(), value))),
             Entry::Vacant(entry) => {
@@ -304,19 +304,19 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.slots
             .iter()
             .map(|slot| (&slot.record.0, &slot.record.1))
     }
-    pub(crate) fn values(&self) -> impl Iterator<Item = &V> {
+    pub fn values(&self) -> impl Iterator<Item = &V> {
         self.iter().map(|(_, value)| value)
     }
-    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.slots.iter_mut().map(|slot| &mut slot.record.1)
     }
 
-    pub(crate) fn into_sorted_entries(self) -> Result<OrderedEntries<K, V>, CassieError>
+    pub fn into_sorted_entries(self) -> Result<OrderedEntries<K, V>, CassieError>
     where
         K: Ord,
     {
@@ -344,40 +344,40 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct KeyedSet<K> {
+pub struct KeyedSet<K> {
     map: KeyedMap<K, ()>,
 }
 impl<K: Eq + Hash> KeyedSet<K> {
-    pub(crate) fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
+    pub fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         Ok(Self {
             map: KeyedMap::new(controls)?,
         })
     }
-    pub(crate) fn insert(&mut self, key: K) -> Result<bool, CassieError> {
+    pub fn insert(&mut self, key: K) -> Result<bool, CassieError> {
         self.map.insert(key, ()).map(|old| old.is_none())
     }
-    pub(crate) fn contains(&self, key: &K) -> bool {
+    pub fn contains(&self, key: &K) -> bool {
         self.map.get(key).is_some()
     }
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn len(&self) -> usize {
         self.map.len()
     }
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
-    #[cfg(test)]
-    pub(crate) fn capacity(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn capacity(&self) -> usize {
         self.map.capacity()
     }
-    #[cfg(test)]
-    pub(crate) fn index_storage_bytes(&self) -> usize {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn index_storage_bytes(&self) -> usize {
         self.map.index_storage_bytes()
     }
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &K> {
+    pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.map.iter().map(|(key, ())| key)
     }
-    pub(crate) fn try_from_iter(
+    pub fn try_from_iter(
         values: impl IntoIterator<Item = K>,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {

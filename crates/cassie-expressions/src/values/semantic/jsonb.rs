@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::types::extended::TypeInputError;
+use cassie_core::types::extended::TypeInputError;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -19,10 +19,10 @@ struct Owned {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JsonbKey(Arc<Owned>);
+pub struct JsonbKey(Arc<Owned>);
 
 impl JsonbKey {
-    pub(crate) fn from_text(
+    pub fn from_text(
         text: &str,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {
@@ -45,7 +45,7 @@ impl JsonbKey {
         Self::from_json(parsed.get(), controls)
     }
 
-    pub(crate) fn from_json(
+    pub fn from_json(
         value: &serde_json::Value,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {

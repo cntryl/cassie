@@ -1,5 +1,5 @@
 use super::{
-    apply_feedback_observation, current_time_millis, prune_feedback_by_age, touch_feedback,
+    apply_feedback_observation, current_time_millis, prune_feedback_by_age, touch,
     OperatorFeedbackEstimate, RuntimeFeedbackKey, RuntimeFeedbackLookup,
     RuntimeFeedbackLookupState, RuntimeFeedbackObservation, RuntimeFeedbackRecord, RuntimeState,
     OPERATOR_FEEDBACK_CONFIDENCE_FLOOR_BPS, OPERATOR_FEEDBACK_MIN_STABLE_SAMPLES,
@@ -46,7 +46,7 @@ impl RuntimeState {
                 }
             }
             Some(record) => {
-                touch_feedback(&mut feedback.order, key);
+                touch(&mut feedback.order, key);
                 RuntimeFeedbackLookup {
                     state: RuntimeFeedbackLookupState::Hit,
                     age_ms: now_ms.saturating_sub(record.last_seen_ms),
@@ -113,7 +113,7 @@ impl RuntimeState {
             .map_or_default(|record| record.outlier_samples);
         if let Some(record) = feedback.entries.get_mut(key) {
             apply_feedback_observation(record, observation, now_ms);
-            touch_feedback(&mut feedback.order, key);
+            touch(&mut feedback.order, key);
         } else {
             while feedback.entries.len() >= max_entries {
                 let Some(oldest) = feedback.order.pop_front() else {

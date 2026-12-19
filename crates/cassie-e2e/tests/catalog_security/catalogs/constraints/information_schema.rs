@@ -1,7 +1,7 @@
 //! PostgreSQL 18.6 `information_schema` descriptor and row contracts for #817.
 
 use crate::support_sql_fixture::sql_fixture;
-use cassie::executor::QueryResult;
+use cassie_runtime::QueryResult;
 
 fn assert_descriptor(result: &QueryResult, expected: &[(&str, i64, i16, i32, bool)]) {
     let actual = result

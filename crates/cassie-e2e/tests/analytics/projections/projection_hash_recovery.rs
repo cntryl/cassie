@@ -1,5 +1,5 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::set_projection_hash_maintenance_failure_point;
+use cassie_storage::adapter::set_projection_hash_maintenance_failure_point;
 
 use super::support_sql as support;
 use support::{canonical_test_collection, data_dir, use_local_storage};

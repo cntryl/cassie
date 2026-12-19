@@ -8,7 +8,7 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use cassie::app::Cassie;
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
     set_fulltext_maintenance_failure_point, set_schema_write_commit_barriers,
     SchemaWritePausePoint,

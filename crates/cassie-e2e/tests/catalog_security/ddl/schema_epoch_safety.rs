@@ -1,5 +1,5 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ fn scalar_index_sidecars(cassie: &Cassie, collection: &str) -> Vec<(Vec<u8>, Vec
         .expect("collection metadata")
         .storage_id;
     let prefix =
-        cassie::midge::adapter::Midge::scalar_index_collection_prefix_for_diagnostics(relation_id);
+        cassie_storage::adapter::Midge::scalar_index_collection_prefix_for_diagnostics(relation_id);
     cassie
         .midge
         .raw_scan_prefix(StorageFamily::Data, prefix.as_slice())

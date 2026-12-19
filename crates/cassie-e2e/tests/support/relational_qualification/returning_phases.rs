@@ -1,8 +1,8 @@
 //! Finite RETURNING scalar-phase fixture and literal metadata assertions.
 use crate::support_relational_qualification::{fixture, Fixture};
-use cassie::executor::QueryResult;
 use cassie::types::Value;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 pub fn seeded_fixture() -> Fixture {
     let fixture = fixture();

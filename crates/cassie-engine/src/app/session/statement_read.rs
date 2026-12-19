@@ -6,12 +6,12 @@ use super::{
     SharedTransactionWrites, StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
 };
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{
-    Midge, NativeStatementReadScope, NativeStatementSnapshot, StorageRequestContext,
-};
 use crate::runtime::accounted::json;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_core::request::RequestMemoryReservation;
+use cassie_storage::adapter::{
+    Midge, NativeStatementReadScope, NativeStatementSnapshot, StorageRequestContext,
+};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -278,7 +278,7 @@ impl StatementReadScope {
 #[derive(Debug)]
 pub(crate) struct StatementOverlay {
     writes: StatementWrites,
-    checkpoint_storage: Option<Arc<crate::midge::adapter::CheckpointStorageSnapshot>>,
+    checkpoint_storage: Option<Arc<cassie_storage::adapter::CheckpointStorageSnapshot>>,
     active_transaction: bool,
     implicit_transaction: bool,
     identity: Weak<Mutex<SessionTransactionState>>,
@@ -317,7 +317,7 @@ impl PrivateOutput {
 impl StatementOverlay {
     pub(crate) fn checkpoint_storage(
         &self,
-    ) -> Option<&Arc<crate::midge::adapter::CheckpointStorageSnapshot>> {
+    ) -> Option<&Arc<cassie_storage::adapter::CheckpointStorageSnapshot>> {
         self.checkpoint_storage.as_ref()
     }
 
@@ -530,7 +530,7 @@ impl CassieSession {
         active_transaction: bool,
         implicit_transaction: bool,
         generation: u64,
-        checkpoint_storage: Option<Arc<crate::midge::adapter::CheckpointStorageSnapshot>>,
+        checkpoint_storage: Option<Arc<cassie_storage::adapter::CheckpointStorageSnapshot>>,
         controls: &QueryExecutionControls,
     ) -> Result<Arc<StatementOverlay>, CassieError> {
         controls.check_interruption()?;

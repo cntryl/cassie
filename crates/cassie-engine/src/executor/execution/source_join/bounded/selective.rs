@@ -413,7 +413,7 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
             right_qualifier: &selected.right.qualifier,
         }),
         output_budget: usize::MAX,
-        traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+        traversal: cassie_storage::adapter::RowTraversal::CompleteSource,
     };
     let joined = env
         .controls

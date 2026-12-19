@@ -3,8 +3,8 @@
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
-use cassie::midge::adapter::{StorageError, StorageRetryKind};
-use cassie::midge::Midge;
+use cassie_storage::adapter::Midge;
+use cassie_storage::adapter::{StorageError, StorageRetryKind};
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 #[path = "support/temp_dirs.rs"]

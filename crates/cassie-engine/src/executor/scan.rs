@@ -2,11 +2,6 @@ use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
 use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
-use crate::midge::adapter::RowFilter;
-use crate::midge::adapter::{
-    ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
-    RowDecode,
-};
 use crate::runtime::{
     column_batch_metrics::ColumnBatchScanMetrics, QueryExecutionControls, QueryMemoryReservation,
 };
@@ -15,6 +10,11 @@ use crate::types::row_identity::{
 };
 use crate::types::{DataType, Value, Vector};
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::RowFilter;
+use cassie_storage::adapter::{
+    ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
+    RowDecode,
+};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -210,7 +210,7 @@ pub(crate) fn scan_limit_retained(
         session,
         collection,
         limit,
-        crate::midge::adapter::RowTraversal::from_limit(limit),
+        cassie_storage::adapter::RowTraversal::from_limit(limit),
         controls,
     )
 }
@@ -220,7 +220,7 @@ pub(crate) fn scan_limit_retained_with_traversal(
     session: Option<&CassieSession>,
     collection: &str,
     limit: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), crate::executor::QueryError> {
     if let Some(cursor) = cassie
@@ -313,7 +313,7 @@ pub(crate) struct ProjectedFilteredScanRequest<'a> {
     pub(crate) collection: &'a str,
     pub(crate) fields: &'a [String],
     pub(crate) limit: Option<usize>,
-    pub(crate) traversal: crate::midge::adapter::RowTraversal,
+    pub(crate) traversal: cassie_storage::adapter::RowTraversal,
     pub(crate) document_filter: Option<&'a ProjectedDocumentFilter>,
     pub(crate) column_filter: Option<&'a ColumnBatchScanFilter>,
     pub(crate) controls: &'a QueryExecutionControls,
@@ -508,7 +508,7 @@ pub(crate) fn try_controlled_column_batch_scan(
 fn record_column_batch_fallback(
     cassie: &Cassie,
     request: &ProjectedFilteredScanRequest<'_>,
-    reason: crate::midge::adapter::ColumnBatchScanFallbackReason,
+    reason: cassie_storage::adapter::ColumnBatchScanFallbackReason,
 ) {
     if !has_covering_column_index(cassie, request.collection, request.fields) {
         return;
@@ -966,7 +966,7 @@ mod tests {
                 collection,
                 fields: &fields,
                 limit: None,
-                traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+                traversal: cassie_storage::adapter::RowTraversal::CompleteSource,
                 document_filter: None,
                 column_filter: None,
                 controls: &controls,

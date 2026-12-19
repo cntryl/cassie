@@ -4,11 +4,11 @@ use super::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use cassie::executor::projection::set_projection_build_failure_point;
-use cassie::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
 use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_storage::adapter::{
+    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+};
 
 fn configured_cassie(memory_budget: usize) -> Cassie {
     let mut config = crate::support_sql::with_test_root_password(

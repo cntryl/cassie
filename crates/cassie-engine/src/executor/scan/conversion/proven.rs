@@ -7,11 +7,11 @@
 //! what [`super::own_full_document`] would for that document.
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
-use crate::midge::adapter::ProvenValue;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::ProvenValue;
 
 use super::accounting::{proven_full_row_bytes, proven_identifier_scratch};
 use super::check_controls;

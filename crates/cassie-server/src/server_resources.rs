@@ -1,5 +1,5 @@
-use cassie::midge::adapter::Midge;
 use cassie::{CassieError, CassieRuntimeConfig};
+use cassie_storage::adapter::Midge;
 use std::num::NonZeroUsize;
 
 #[cfg(any(target_os = "linux", test))]

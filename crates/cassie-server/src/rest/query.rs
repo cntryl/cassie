@@ -380,8 +380,8 @@ fn rest_json_conversion_error(error: &'static str) -> CassieError {
 #[cfg(test)]
 mod tests {
     use super::RestQueryResult;
-    use crate::executor::QueryResult;
     use crate::types::Value;
+    use cassie_runtime::QueryResult;
 
     #[test]
     fn should_bound_rest_json_row_storage_by_reserved_shape() {

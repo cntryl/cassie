@@ -2,8 +2,8 @@ use std::collections::BinaryHeap;
 use std::mem::size_of;
 
 use crate::app::CassieError;
-use crate::executor::QueryResult;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::QueryResult;
 
 use super::{compare_scored_vector_candidates, ScoredVectorCandidate};
 

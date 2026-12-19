@@ -93,7 +93,7 @@ where
         #[cfg(feature = "replay-benchmark-observation")]
         let (result, observation) =
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::midge::adapter::observe_pgwire_worker(operation_call)
+                cassie_storage::adapter::observe_pgwire_worker(operation_call)
             })) {
                 Ok((result, observation)) => (Ok(result), Some(observation)),
                 Err(payload) => (Err(payload), None),

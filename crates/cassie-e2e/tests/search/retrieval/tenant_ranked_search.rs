@@ -4,7 +4,7 @@
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use crate::support_ranked_search::{

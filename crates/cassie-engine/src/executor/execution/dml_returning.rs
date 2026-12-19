@@ -8,11 +8,12 @@ use super::super::{
 };
 use super::{
     dml_returning_columns, BatchRow, CollectionSchema, DataType, DmlResultContext, QueryError,
-    QueryResult, Value,
+    Value,
 };
 use crate::executor::batch::OperatorMemory;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::QueryResult;
 
 pub(super) struct ProjectionSchema {
     pub(super) schema: Option<CollectionSchema>,

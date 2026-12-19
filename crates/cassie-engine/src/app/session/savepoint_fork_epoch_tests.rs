@@ -123,11 +123,11 @@ fn should_leave_savepoint_unchanged_when_rollback_epoch_is_exhausted() {
 }
 
 fn transaction_with_private_sequence() -> (
-    crate::midge::Midge,
+    cassie_storage::adapter::Midge,
     CassieSession,
     crate::runtime::QueryExecutionControls,
 ) {
-    let midge = crate::midge::Midge::new_in_memory("postgres").expect("memory Midge");
+    let midge = cassie_storage::adapter::Midge::new_in_memory("postgres").expect("memory Midge");
     midge.bootstrap_families().expect("bootstrap");
     let session = CassieSession::new("root".to_owned(), Some("postgres".to_owned()));
     session.begin_transaction(None).expect("begin");

@@ -49,7 +49,7 @@ pub(super) fn execute(
             "materialized projection '{name}' has no active version"
         )));
     };
-    let _read = crate::midge::adapter::StatementDataRead::enter_materialized_output(
+    let _read = crate::app::StatementDataRead::enter_materialized_output(
         env.controls,
         name,
         output_collection,
@@ -61,7 +61,7 @@ pub(super) fn execute(
         row_budget,
         qualify,
         name,
-        crate::midge::adapter::RowTraversal::CompleteSource,
+        cassie_storage::adapter::RowTraversal::CompleteSource,
     )?;
     let text_fields = projection
         .materialized

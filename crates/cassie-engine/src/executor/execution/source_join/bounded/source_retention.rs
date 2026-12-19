@@ -2,11 +2,11 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::DocumentRef;
 use crate::runtime::accounted::AccountedVec;
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::DocumentRef;
 
 use super::super::super::source_collection::{
     qualification_bytes, qualification_scratch, row_qualification_bytes,

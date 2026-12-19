@@ -17,7 +17,7 @@ fn start(label: &str, statements: &[&str]) -> (Cassie, CassieSession, String) {
     (cassie, session, path)
 }
 
-fn is_unique_violation(result: &Result<cassie::executor::QueryResult, CassieError>) -> bool {
+fn is_unique_violation(result: &Result<cassie_runtime::QueryResult, CassieError>) -> bool {
     matches!(result, Err(CassieError::UniqueViolation { .. }))
 }
 

@@ -16,7 +16,7 @@ fn merge_tuple_fixture(label: &str) -> crate::support_sql_fixture::SqlFixture {
     )
 }
 
-fn assert_merge_tuple_result(result: &cassie::executor::QueryResult) {
+fn assert_merge_tuple_result(result: &cassie_runtime::QueryResult) {
     assert_eq!(
         result.rows(),
         &[vec![

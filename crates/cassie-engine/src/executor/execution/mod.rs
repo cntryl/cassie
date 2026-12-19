@@ -23,7 +23,6 @@ use crate::catalog::{FunctionMeta, ProcedureMeta, Volatility};
 use crate::embeddings::{DistanceMetric, VectorIndexMetadata, VectorIndexRecord};
 use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::{aggregate, filter, projection, scan, sort};
-use crate::midge::adapter::RowDecode;
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
 use crate::planner::physical::PhysicalPlan;
 use crate::runtime::query_cache;
@@ -35,6 +34,7 @@ use crate::sql::ast::{
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_storage::adapter::RowDecode;
 
 fn primary_key_indexes(
     table: &str,
@@ -67,13 +67,9 @@ fn primary_key_indexes(
 
 mod command_output;
 mod comment_command;
-mod query_result;
-#[doc(hidden)]
-pub use query_result::native_result_text_bound;
 mod types;
-pub use query_result::{OwnedQueryRows, QueryResultBuilder};
 pub(in crate::executor) use types::ExecutionBreakdownDurations;
-pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, QueryResult};
+pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError};
 
 mod constant_planning;
 mod volatile_plan_inspection;

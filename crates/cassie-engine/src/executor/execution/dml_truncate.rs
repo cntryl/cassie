@@ -7,12 +7,11 @@
 
 use std::collections::BTreeSet;
 
-use super::{
-    check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, QueryResult,
-};
+use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls};
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
 use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 pub(in crate::executor::execution) fn execute_truncate(
     cassie: &Cassie,
@@ -154,7 +153,7 @@ fn delete_every_row(
     // rejects a pending truncate once a later write advanced it (#1921).
     let collection = cassie.midge.canonical_collection_name(table);
     let generation = {
-        let _fresh = crate::midge::adapter::StatementReadScope::enter(None);
+        let _fresh = crate::app::StatementReadScope::enter(None);
         cassie
             .midge
             .collection_generation(&collection)

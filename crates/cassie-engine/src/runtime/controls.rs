@@ -3,20 +3,20 @@ mod lane_checks;
 #[path = "controls/partial_explain.rs"]
 mod partial_explain;
 
-use cassie_runtime::statement::{OrderedJoinCounts, StatementControlState};
+use cassie_runtime::request::RequestControlState;
+use cassie_runtime::statement::OrderedJoinCounts;
 pub(crate) use partial_explain::ExplainPhase;
 
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
-    DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
-    RequestMemoryReservation, RequestMemoryTracker,
+    DeadlineOrigin, Interruption, InterruptionError, MemoryBudgetError, RequestCancellation,
+    RequestMemory, RequestMemoryReservation,
 };
-use std::sync::Weak;
 
 #[derive(Debug, Clone)]
 pub struct QueryCancellationHandle(
     RequestCancellation,
-    Option<Arc<crate::midge::adapter::QueryScanControlScope>>,
+    Option<Arc<cassie_storage::adapter::QueryScanControlScope>>,
     Option<Arc<super::QueryTestPause>>,
     Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
 );
@@ -25,7 +25,7 @@ impl Default for QueryCancellationHandle {
     fn default() -> Self {
         Self(
             RequestCancellation::new(),
-            crate::midge::adapter::current_query_scan_control_scope(),
+            cassie_storage::adapter::current_query_scan_control_scope(),
             super::sleep_test_pause::take_next_query_pause()
                 .or_else(super::regex_test_pause::take_next_query_pause),
             None,
@@ -169,33 +169,12 @@ impl RuntimeState {
             .query_memory_observation
             .lock()
             .expect("query memory observation") =
-            QueryMemoryObservation(controls.memory.downgrade());
+            cassie_runtime::request::QueryMemoryObservation::new(controls.request_memory());
         metrics.query.peak_accounted_memory_bytes = metrics
             .query
             .peak_accounted_memory_bytes
             .max(controls.peak_query_memory_bytes() as u64);
     }
-}
-
-/// Observes only the latest recorded query without retaining its tracker or request scope.
-#[derive(Debug, Default)]
-pub(super) struct QueryMemoryObservation(Weak<RequestMemoryTracker>);
-
-impl QueryMemoryObservation {
-    pub(super) fn current_and_peak_bytes(&self) -> (usize, usize) {
-        self.0.upgrade().map_or((0, 0), |tracker| {
-            let current = tracker.current_bytes();
-            let peak = tracker.peak_bytes().max(current);
-            (current, peak)
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RestDeadlineState {
-    Absent,
-    Active,
-    Retired,
 }
 
 #[derive(Debug, Clone)]
@@ -205,23 +184,10 @@ pub struct QueryExecutionControls {
     pub query_memory_budget_bytes: usize,
     pub cte_recursion_depth: usize,
     cancellation: QueryCancellationHandle,
-    relational_cte_boundary: bool,
-    // Response conversion retires the REST timer on this handle only.
-    rest_deadline_state: RestDeadlineState,
-    memory: RequestMemory,
-    partial_explain: Option<Arc<partial_explain::PartialExplain>>,
-    statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
+    request: RequestControlState,
+    statement_read: Option<Arc<crate::app::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
-    temporal: Arc<parking_lot::RwLock<TemporalSlot>>,
-    /// Statement-scoped state of one executor subsystem, shared by clones and released with
-    /// the last clone, so its reservations end with the statement.
-    statement_state: Arc<StatementControlState>,
-}
-
-#[derive(Debug, Default)]
-struct TemporalSlot {
-    session: Option<Arc<crate::types::extended::temporal::TemporalSession>>,
-    is_posix: bool,
+    temporal: Arc<parking_lot::RwLock<cassie_runtime::request::TemporalSlot>>,
 }
 
 #[derive(Debug)]
@@ -255,12 +221,12 @@ impl QueryMemoryReservation {
     #[doc(hidden)]
     #[must_use]
     pub fn belongs_to(&self, controls: &QueryExecutionControls) -> bool {
-        self.core.belongs_to(&controls.memory)
+        self.core.belongs_to(controls.request.memory())
     }
 
     #[cfg(not(any(test, feature = "transport-test-hooks")))]
     pub(crate) fn belongs_to(&self, controls: &QueryExecutionControls) -> bool {
-        self.core.belongs_to(&controls.memory)
+        self.core.belongs_to(controls.request.memory())
     }
 
     /// Creates a separate narrow lease against the same query tracker.
@@ -276,7 +242,7 @@ impl QueryMemoryReservation {
     }
 
     pub(crate) fn shares_tracker(&self, controls: &QueryExecutionControls) -> bool {
-        self.core.belongs_to(&controls.memory)
+        self.core.belongs_to(controls.request.memory())
     }
 
     /// Transfers an already-live reservation without releasing or reserving its bytes again.
@@ -321,45 +287,52 @@ impl QueryMemoryReservation {
     }
 }
 
+impl From<RequestMemoryReservation> for QueryMemoryReservation {
+    fn from(core: RequestMemoryReservation) -> Self {
+        Self::from_core(core)
+    }
+}
+
 impl QueryExecutionControls {
     pub(crate) fn reserve_shared_result_exposure(
         &self,
         payload: &QueryMemoryReservation,
     ) -> Result<Option<cassie_core::request::RequestMemoryExposure>, CassieError> {
-        self.memory
+        self.request
+            .memory()
             .reserve_shared_exposure(payload.as_core())
             .map_err(memory_budget_error)
     }
 
     pub(crate) fn observe_ordered_join(&self) -> Self {
         Self {
-            statement_state: Arc::new(self.statement_state.observe_ordered_join()),
+            request: self.request.observe_ordered_join(),
             ..self.clone()
         }
     }
 
     pub(crate) fn record_order_proof(&self, visited: usize, reason: &'static str) {
-        self.statement_state.record_order_proof(visited, reason);
+        self.request.statement().record_order_proof(visited, reason);
     }
 
     pub(crate) fn order_proof(&self) -> Option<(usize, &'static str)> {
-        self.statement_state.order_proof()
+        self.request.statement().order_proof()
     }
 
     pub(crate) fn record_column_vector_top_k(&self) {
-        self.statement_state.record_column_vector_top_k();
+        self.request.statement().record_column_vector_top_k();
     }
 
     pub(crate) fn column_vector_top_k_executed(&self) -> bool {
-        self.statement_state.column_vector_top_k_executed()
+        self.request.statement().column_vector_top_k_executed()
     }
 
     pub(crate) fn record_ordered_join(&self, counts: OrderedJoinCounts) {
-        self.statement_state.record_ordered_join(counts);
+        self.request.statement().record_ordered_join(counts);
     }
 
     pub(crate) fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
-        self.statement_state.ordered_join_counts()
+        self.request.statement().ordered_join_counts()
     }
 
     /// Whether a test pause waits on each retained aggregate input, so an
@@ -416,7 +389,22 @@ impl QueryExecutionControls {
         #[cfg(test)]
         Self::record_deadline_read();
         let interruption = self.interruption();
-        interruption.check().map_err(|error| match error {
+        interruption
+            .check()
+            .map_err(|error| Self::map_interruption_error(error, &interruption))
+    }
+
+    #[must_use]
+    pub fn interruption(&self) -> Interruption<'_> {
+        self.request
+            .interruption(self.deadline, &self.cancellation.0)
+    }
+
+    fn map_interruption_error(
+        error: InterruptionError,
+        interruption: &Interruption<'_>,
+    ) -> CassieError {
+        match error {
             InterruptionError::Canceled if interruption.canceled_after_retired_rest_deadline() => {
                 CassieError::RestResponseCanceled
             }
@@ -427,23 +415,6 @@ impl QueryExecutionControls {
                 CassieError::RestDeadlineExceeded
             }
             InterruptionError::DeadlineExceeded => CassieError::DeadlineExceeded,
-        })
-    }
-
-    #[must_use]
-    pub fn interruption(&self) -> Interruption<'_> {
-        let query = Interruption::new(self.deadline, &self.cancellation.0);
-        match self.rest_deadline_state {
-            RestDeadlineState::Absent => query,
-            RestDeadlineState::Active => self
-                .statement_state
-                .rest_deadline()
-                .filter(|rest| self.deadline.is_none_or(|deadline| *rest <= deadline))
-                .map_or(query, |rest| {
-                    Interruption::new(Some(rest), &self.cancellation.0)
-                        .with_deadline_origin(DeadlineOrigin::Rest)
-                }),
-            RestDeadlineState::Retired => query.after_rest_execution(),
         }
     }
 
@@ -464,27 +435,24 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn rest_explain_report_controls(&self) -> Option<Self> {
-        (self.rest_deadline_state == RestDeadlineState::Active).then(|| {
-            let mut report = self.clone();
-            report.retire_rest_deadline_for_conversion();
-            report
+        self.request.rest_report_controls().map(|request| Self {
+            request,
+            ..self.clone()
         })
     }
 
     pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {
-        if self.rest_deadline_state == RestDeadlineState::Active {
-            self.rest_deadline_state = RestDeadlineState::Retired;
-        }
+        self.request.retire_rest_deadline_for_conversion();
     }
 
     #[must_use]
     pub fn request_memory(&self) -> &RequestMemory {
-        &self.memory
+        self.request.memory()
     }
 
     /// The work this statement did, shared by every clone and derivation.
     pub(crate) fn statement_work(&self) -> &super::StatementWork {
-        self.statement_state.work()
+        self.request.statement().work()
     }
 
     /// Reserves request-owned memory from the configured query budget.
@@ -496,24 +464,25 @@ impl QueryExecutionControls {
         &self,
         bytes: usize,
     ) -> Result<RequestMemoryReservation, CassieError> {
-        self.memory
+        self.request
+            .memory()
             .reserve(bytes)
             .map_err(memory_budget_error)
             .map(|reservation| QueryMemoryReservation::from_core(reservation).into_core())
     }
     pub(crate) fn with_statement_read(
         &self,
-        owner: Option<Arc<crate::midge::adapter::StatementDataRead>>,
+        owner: Option<Arc<crate::app::StatementDataRead>>,
     ) -> Self {
         Self {
             statement_read: owner,
             // Each captured read owns its cache. EXPLAIN observes the whole statement.
-            statement_state: Arc::new(self.statement_state.captured_read()),
+            request: self.request.captured_read(),
             ..self.clone()
         }
     }
 
-    pub(crate) fn statement_read(&self) -> Option<&Arc<crate::midge::adapter::StatementDataRead>> {
+    pub(crate) fn statement_read(&self) -> Option<&Arc<crate::app::StatementDataRead>> {
         self.statement_read.as_ref()
     }
 
@@ -550,25 +519,17 @@ impl QueryExecutionControls {
                 .or(Some(started_at))
         };
         let rest_deadline =
-            crate::midge::adapter::NativePublicationControlScope::current_rest_deadline();
+            cassie_storage::adapter::NativePublicationControlScope::current_rest_deadline();
 
         Self {
             statement_read: None,
-            partial_explain: None,
             deadline,
             max_result_rows: limits.max_result_rows,
             query_memory_budget_bytes: limits.query_memory_budget_bytes,
             cte_recursion_depth: limits.cte_recursion_depth,
             cancellation,
-            relational_cte_boundary: false,
-            rest_deadline_state: if rest_deadline.is_some() {
-                RestDeadlineState::Active
-            } else {
-                RestDeadlineState::Absent
-            },
+            request: RequestControlState::new(memory, rest_deadline),
             temporal: Arc::default(),
-            statement_state: Arc::new(StatementControlState::new(rest_deadline)),
-            memory,
         }
     }
 
@@ -577,48 +538,42 @@ impl QueryExecutionControls {
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        self.statement_state.with_statement_state(visit)
+        self.request.statement().with_statement_state(visit)
     }
 
     pub(crate) fn with_typed_predicate_state<R>(
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        self.statement_state.with_typed_predicate_state(visit)
+        self.request.statement().with_typed_predicate_state(visit)
     }
 
     /// Installs the statement's temporal session for evaluation and output.
     pub(crate) fn install_temporal_session(
         &self,
-        session: Arc<crate::types::extended::temporal::TemporalSession>,
+        session: Arc<cassie_core::types::extended::temporal::TemporalSession>,
         is_posix: bool,
     ) {
-        let mut slot = self.temporal.write();
-        slot.session = Some(session);
-        slot.is_posix = is_posix;
+        self.temporal.write().install(session, is_posix);
     }
 
     /// The statement's temporal session, when one was installed.
     #[must_use]
     pub(crate) fn temporal_session(
         &self,
-    ) -> Option<Arc<crate::types::extended::temporal::TemporalSession>> {
-        self.temporal.read().session.clone()
+    ) -> Option<Arc<cassie_core::types::extended::temporal::TemporalSession>> {
+        self.temporal.read().session()
     }
 
     pub(crate) fn temporal_session_is_posix(
         &self,
-        session: &crate::types::extended::temporal::TemporalSession,
+        session: &cassie_core::types::extended::temporal::TemporalSession,
     ) -> Result<bool, CassieError> {
         loop {
             self.check_interruption()?;
             if let Some(slot) = self.temporal.try_read_for(Duration::from_millis(2)) {
                 self.check_interruption()?;
-                return Ok(slot.is_posix
-                    && slot
-                        .session
-                        .as_deref()
-                        .is_some_and(|current| std::ptr::eq(current, session)));
+                return Ok(slot.is_posix_for(session));
             }
         }
     }
@@ -637,19 +592,19 @@ impl QueryExecutionControls {
 
     pub(crate) fn query_scan_control_scope(
         &self,
-    ) -> Option<&crate::midge::adapter::QueryScanControlScope> {
+    ) -> Option<&cassie_storage::adapter::QueryScanControlScope> {
         self.cancellation.1.as_deref()
     }
 
     pub(crate) fn for_relational_scalar_cte(&self) -> Self {
         Self {
-            relational_cte_boundary: true,
+            request: self.request.for_relational_scalar_cte(),
             ..self.clone()
         }
     }
 
     pub(crate) const fn uses_relational_cte_boundary(&self) -> bool {
-        self.relational_cte_boundary
+        self.request.uses_relational_cte_boundary()
     }
 
     #[must_use]
@@ -679,12 +634,53 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn peak_query_memory_bytes(&self) -> usize {
-        self.memory.peak_bytes()
+        self.request.memory().peak_bytes()
     }
 
     #[must_use]
     pub fn current_query_memory_bytes(&self) -> usize {
-        self.memory.current_bytes()
+        self.request.memory().current_bytes()
+    }
+}
+
+impl cassie_runtime::result::ResultControls for QueryExecutionControls {
+    type Error = CassieError;
+
+    fn check_interruption(&self) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_interruption(self)
+    }
+
+    fn check_interruption_at(&self, lane: usize) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_interruption_at(self, lane)
+    }
+
+    fn check_canceled(&self) -> Result<(), Self::Error> {
+        QueryExecutionControls::check_canceled(self)
+    }
+
+    fn request_memory(&self) -> &RequestMemory {
+        QueryExecutionControls::request_memory(self)
+    }
+
+    fn temporal_session(
+        &self,
+    ) -> Option<Arc<cassie_core::types::extended::temporal::TemporalSession>> {
+        QueryExecutionControls::temporal_session(self)
+    }
+
+    fn builtin_array_element_oid(&self, array_oid: u32) -> Option<u32> {
+        cassie_catalog::builtin_identity::builtin_array_element_oid(array_oid)
+    }
+}
+
+impl From<cassie_runtime::result::ResultRenderError> for CassieError {
+    fn from(error: cassie_runtime::result::ResultRenderError) -> Self {
+        match error {
+            cassie_runtime::result::ResultRenderError::Accounting(error) => error.into(),
+            cassie_runtime::result::ResultRenderError::ResourceLimit(message) => {
+                Self::ResourceLimit(message)
+            }
+        }
     }
 }
 
@@ -696,6 +692,12 @@ fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
 
 pub(crate) fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
     memory_limit_error(error.budget, error.requested)
+}
+
+impl From<MemoryBudgetError> for CassieError {
+    fn from(error: MemoryBudgetError) -> Self {
+        memory_budget_error(error)
+    }
 }
 
 #[cfg(test)]
@@ -842,8 +844,8 @@ mod tests {
         // Arrange
         let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
-        let tracker = controls.memory.downgrade();
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let tracker = controls.request.memory().downgrade();
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_row(&[crate::types::Value::String("retained output".repeat(32))])
             .expect("row");
@@ -872,7 +874,7 @@ mod tests {
         // Arrange
         let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_row(&[crate::types::Value::String("output".to_owned())])
             .expect("row");
@@ -911,8 +913,8 @@ mod tests {
             Instant::now(),
             cancellation.clone(),
         );
-        let tracker = controls.memory.downgrade();
-        let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
+        let tracker = controls.request.memory().downgrade();
+        let mut builder = cassie_runtime::QueryResult::try_builder(&controls).expect("builder");
         builder
             .try_push_column(&cassie_runtime::ColumnMeta::text("owned"))
             .expect("metadata");

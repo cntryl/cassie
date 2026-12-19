@@ -2,11 +2,12 @@ use crate::runtime::QueryExecutionControls;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::command_output::Cell;
-use super::{catalog, Cassie, DataType, QueryError, QueryResult};
+use super::{catalog, Cassie, DataType, QueryError};
 use crate::sql::ast::{
     ProjectionDiffTarget, ProjectionRepairScope, ProjectionVerificationMode,
     RepairProjectionStatement, VerifyProjectionStatement,
 };
+use cassie_runtime::QueryResult;
 
 pub(crate) fn repair_projection_column_definitions() -> [(&'static str, DataType); 11] {
     [

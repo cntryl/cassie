@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::sync::Weak;
 
 use super::{Arc, CassieError, CassieSession, Mutex, SessionTransactionState};
+use crate::app::StatementDataRead;
 use crate::catalog::ControlledCatalogSnapshot;
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{Midge, StatementDataRead};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::Midge;
 
 #[derive(Debug)]
 #[doc(hidden)]

@@ -3,8 +3,8 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_database_name, relation_schema_name,
     schema_belongs_to_database, Catalog, DatabaseMeta, FieldConstraint,
 };
-use crate::midge::adapter::Midge;
 use crate::types::{DataType, Value};
+use cassie_storage::adapter::Midge;
 
 pub type VirtualRow = Vec<(String, Value)>;
 

@@ -20,8 +20,8 @@ use std::{collections::HashMap, time::Duration};
 
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::StorageFamily;
 use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie_storage::adapter::StorageFamily;
 use cassie_test_support::support_pgwire as wire;
 use tokio::io::AsyncReadExt;
 mod support_sql {
@@ -34,7 +34,7 @@ mod support_sql {
         session: &cassie::app::CassieSession,
         statement: &str,
         parameters: Vec<cassie::types::Value>,
-    ) -> Result<cassie::executor::QueryResult, cassie::app::CassieError> {
+    ) -> Result<cassie_runtime::QueryResult, cassie::app::CassieError> {
         cassie.execute_sql(session, statement, parameters)
     }
 }
@@ -241,7 +241,7 @@ fn seed_prepared_page_twins(cassie: &Cassie) {
 }
 
 fn seed_prepared_page_twins_with(
-    run: impl Fn(&str) -> Result<cassie::executor::QueryResult, cassie::app::CassieError>,
+    run: impl Fn(&str) -> Result<cassie_runtime::QueryResult, cassie::app::CassieError>,
 ) {
     for table in PREPARED_PAGE_TABLES {
         let storage = if table.starts_with("col_") {

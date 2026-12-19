@@ -2,8 +2,8 @@ use crate::catalog::{
     local_name, name_matches, relation_belongs_to_database, relation_schema_name,
     schema_belongs_to_database, Catalog, FieldConstraint, IndexMeta,
 };
-use crate::midge::adapter::Midge;
 use crate::types::{DataType, ObjectIdKind, Value};
+use cassie_storage::adapter::Midge;
 
 use super::VirtualRow;
 use attributes::{attribute_row, AttributeSpec};

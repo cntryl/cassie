@@ -17,6 +17,7 @@ scratch-held-write-test-hooks = ["cassie-engine/scratch-held-write-test-hooks"]
 cassie-binder.workspace = true
 cassie-catalog.workspace = true
 cassie-runtime.workspace = true
+cassie-storage.workspace = true
 cassie-engine.workspace = true
 base64 = "0.23"
 bytes.workspace = true

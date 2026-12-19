@@ -180,8 +180,8 @@ fn should_record_failed_freshness_when_precommit_replay_write_stalls() {
     // Arrange
     let (_runtime, cassie, session, projection) = start_in_memory_projection_replay_retry_fixture();
     let batch = projection_replay_retry_batch(&projection);
-    cassie::midge::adapter::set_document_write_storage_failures(
-        cassie::midge::adapter::DocumentWriteStorageFailure::WriteStall,
+    cassie_storage::adapter::set_document_write_storage_failures(
+        cassie_storage::adapter::DocumentWriteStorageFailure::WriteStall,
         1,
     );
 
@@ -334,10 +334,7 @@ fn should_reject_replay_prepared_before_checkpoint_changed() {
     let worker_cassie = Arc::clone(&cassie);
     let batch = projection_replay_retry_batch(&projection);
     let worker = std::thread::spawn(move || worker_cassie.replay_projection_batch(batch));
-    cassie::runtime::test_sync::wait_for_test_barrier(
-        &ready,
-        "projection prepare ready",
-    );
+    cassie::runtime::test_sync::wait_for_test_barrier(&ready, "projection prepare ready");
 
     // Act
     let mut changed = cassie
@@ -348,12 +345,8 @@ fn should_reject_replay_prepared_before_checkpoint_changed() {
     changed.source_position = Some(9);
     changed.source_checkpoint = Some("checkpoint-9".to_string());
     cassie.midge.put_projection_metadata(&changed).unwrap();
-    cassie::runtime::test_sync::wait_for_test_barrier(
-        &resume,
-        "projection prepare resume",
-    );
-    let result =
-        cassie::runtime::test_sync::join_test_thread(worker, "projection replay worker");
+    cassie::runtime::test_sync::wait_for_test_barrier(&resume, "projection prepare resume");
+    let result = cassie::runtime::test_sync::join_test_thread(worker, "projection replay worker");
     cleanup.disarm();
     let rows = query_rows(
         &cassie,
@@ -576,10 +569,7 @@ fn should_retry_projection_replay_after_metadata_commit_conflict() {
         let _worker_guard = schema_write_conflict_worker_guard();
         replay_cassie.replay_projection_batch(replay_batch)
     });
-    cassie::runtime::test_sync::wait_for_test_barrier(
-        &ready,
-        "projection metadata commit ready",
-    );
+    cassie::runtime::test_sync::wait_for_test_barrier(&ready, "projection metadata commit ready");
 
     // Act
     let rows_before_commit = query_rows(
@@ -595,12 +585,8 @@ fn should_retry_projection_replay_after_metadata_commit_conflict() {
         .midge
         .put_projection_metadata(&competing_metadata)
         .unwrap();
-    cassie::runtime::test_sync::wait_for_test_barrier(
-        &resume,
-        "projection metadata commit resume",
-    );
-    let failed =
-        cassie::runtime::test_sync::join_test_thread(replay, "projection replay worker");
+    cassie::runtime::test_sync::wait_for_test_barrier(&resume, "projection metadata commit resume");
+    let failed = cassie::runtime::test_sync::join_test_thread(replay, "projection replay worker");
     cleanup.disarm();
     let rows_after_conflict = query_rows(
         &cassie,

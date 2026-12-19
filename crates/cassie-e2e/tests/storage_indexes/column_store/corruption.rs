@@ -3,7 +3,7 @@
 
 use super::{env, Env};
 use cassie::app::CassieError;
-use cassie::midge::adapter::{StorageError, StorageFamily};
+use cassie_storage::adapter::{StorageError, StorageFamily};
 
 const TABLE: &str = "victims";
 const ID_FIELD: u32 = 1;

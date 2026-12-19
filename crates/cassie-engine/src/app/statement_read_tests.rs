@@ -147,17 +147,14 @@ fn should_retain_statement_owner_charge_until_its_cursor_drops() {
         &cassie.runtime.limits(),
         std::time::Instant::now(),
     );
-    let owner = crate::midge::adapter::StatementDataRead::capture(
-        &cassie.midge,
-        &cassie.default_database,
-        &controls,
-    )
-    .expect("capture");
+    let owner =
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("capture");
     let admitted = controls.current_query_memory_bytes();
-    let scope = crate::midge::adapter::StatementReadScope::enter(Some(&owner));
+    let scope = crate::app::StatementReadScope::enter(Some(&owner));
     let cursor = cassie
         .midge
-        .open_row_cursor("owner_rows", crate::midge::adapter::RowDecode::Full)
+        .open_row_cursor("owner_rows", cassie_storage::adapter::RowDecode::Full)
         .expect("open")
         .expect("cursor");
 
@@ -502,7 +499,7 @@ fn should_reuse_the_statement_view_for_raw_database_reads() {
     let owner = reader
         .capture_statement_read(&cassie.midge, database, &controls)
         .expect("capture");
-    let scope = crate::midge::adapter::StatementReadScope::enter(Some(&owner));
+    let scope = crate::app::StatementReadScope::enter(Some(&owner));
     let overlay_scope = super::SessionReadScope::enter(owner.overlay());
 
     // Act
@@ -877,7 +874,7 @@ fn should_keep_direct_commands_on_fresh_mutation_authority() {
         .expect("capture empty table");
     let supplied = controls.with_statement_read(Some(owner));
     execute(&cassie, &session, "INSERT INTO command_rows VALUES (1, 10)");
-    let scope = crate::midge::adapter::StatementReadScope::enter(supplied.statement_read());
+    let scope = crate::app::StatementReadScope::enter(supplied.statement_read());
 
     // Act
     let result = crate::executor::run_with_controls(&cassie, &physical, vec![], &supplied);

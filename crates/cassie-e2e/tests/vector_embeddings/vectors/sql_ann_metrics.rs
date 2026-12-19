@@ -525,7 +525,7 @@ fn should_keep_identity_tie_order_for_zero_non_l2_queries() {
 #[test]
 fn should_keep_cosine_ann_snapshot_when_a_row_is_deleted_before_rerank() {
     // Arrange
-    let _hook_guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _hook_guard = cassie_storage::adapter::query_scan_control_test_guard();
     for (algorithm, options) in ALGORITHMS {
         with_fixture("sql_ann_metric_delete_race", |cassie, session| {
             seed(cassie, session, "ann_race", Metric::Cosine, options);

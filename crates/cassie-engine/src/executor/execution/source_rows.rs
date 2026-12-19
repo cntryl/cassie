@@ -110,7 +110,7 @@ pub(super) fn attach_outer_scope(
 /// Logical source intent is independent of result-admission and page caps.
 pub(in crate::executor::execution) fn source_traversal(
     plan: &LogicalPlan,
-) -> crate::midge::adapter::RowTraversal {
+) -> cassie_storage::adapter::RowTraversal {
     if plan.limit_value().is_some()
         && plan.order.is_empty()
         && plan.group_by.is_empty()
@@ -124,9 +124,9 @@ pub(in crate::executor::execution) fn source_traversal(
             .iter()
             .any(|item| matches!(item, SelectItem::WindowFunction { .. }))
     {
-        crate::midge::adapter::RowTraversal::VisitedRows
+        cassie_storage::adapter::RowTraversal::VisitedRows
     } else {
-        crate::midge::adapter::RowTraversal::CompleteSource
+        cassie_storage::adapter::RowTraversal::CompleteSource
     }
 }
 

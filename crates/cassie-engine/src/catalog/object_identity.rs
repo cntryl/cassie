@@ -367,26 +367,7 @@ impl<'a> ObjectScope<'a> {
     /// the session database. Names scoped to another database yield `None`; an
     /// instance without databases stores unscoped `schema.name` or bare names.
     fn stored_relation_parts(&self, stored: &str) -> Option<(String, String)> {
-        match crate::catalog::parse_name(stored).ok()? {
-            crate::catalog::ParsedName::DatabaseQualified {
-                database,
-                schema,
-                name,
-            } => database
-                .eq_ignore_ascii_case(self.scope.database)
-                .then_some((schema, name)),
-            crate::catalog::ParsedName::SchemaQualified { schema, name }
-                if self.catalog.list_databases().is_empty() =>
-            {
-                Some((schema, name))
-            }
-            crate::catalog::ParsedName::Unqualified(name)
-                if self.catalog.list_databases().is_empty() =>
-            {
-                Some((DEFAULT_SCHEMA.to_string(), name))
-            }
-            _ => None,
-        }
+        cassie_catalog::user_types::stored_relation_parts(self.catalog, self.scope.database, stored)
     }
 
     fn relation_by_oid(&self, oid: u32) -> Option<RelationIdentity> {

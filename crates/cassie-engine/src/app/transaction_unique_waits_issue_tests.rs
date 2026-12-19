@@ -8,7 +8,7 @@ use crate::types::Value;
 
 enum WaitEvent {
     ReachedWait,
-    Completed(Result<crate::executor::QueryResult, CassieError>),
+    Completed(Result<cassie_runtime::QueryResult, CassieError>),
 }
 
 fn fixture(label: &str) -> (Cassie, CassieSession) {

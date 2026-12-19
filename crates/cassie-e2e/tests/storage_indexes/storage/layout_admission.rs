@@ -1,7 +1,7 @@
 //! Persisted layout declarations cannot be inferred from surviving row bytes.
 use super::{support_sql, support_storage_family_snapshot};
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 
 #[test]
 fn should_reject_initialized_storage_missing_its_marker_without_changing_any_family() {

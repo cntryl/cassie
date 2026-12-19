@@ -94,7 +94,6 @@ pub use property_graphs::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
 };
-pub use user_type_resolution::UserType;
 pub(crate) const SQL_MATERIALIZED_VIEW_OPTION: &str = "cassie.sql_materialized_view";
 pub use cassie_sql::sequence_default::{
     canonical_nextval_expression, parse_nextval_default_expression, serial_sequence_name,

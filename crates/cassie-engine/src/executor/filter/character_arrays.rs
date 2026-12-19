@@ -139,7 +139,7 @@ fn scratch_bytes(
         }
         let text = match value {
             Value::String(text) => text.capacity(),
-            Value::Typed(value) => crate::executor::native_result_text_bound(value, &session)?,
+            Value::Typed(value) => cassie_runtime::native_result_text_bound(value, &session)?,
             Value::Json(value) => crate::executor::retained_memory::serialized_json_bytes(value)?,
             Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 64,
             Value::Array(_) | Value::Vector(_) => {

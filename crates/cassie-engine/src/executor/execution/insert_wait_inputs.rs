@@ -1,10 +1,11 @@
 //! Owned candidates survive a unique-owner wait without reevaluating SQL expressions.
 use super::{
     Cassie, CassieSession, CollectionSchema, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    QueryExecutionControls, Value,
 };
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::QueryResult;
 
 pub(in crate::executor::execution) struct WaitingInsert {
     schema: CollectionSchema,

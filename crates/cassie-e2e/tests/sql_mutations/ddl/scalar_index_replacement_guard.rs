@@ -371,9 +371,9 @@ fn should_reject_a_staged_create_when_a_same_name_journal_appears_before_commit(
     fixture
         .execute("CREATE INDEX guarded_idx ON guarded_rows (id)")
         .unwrap();
-    cassie::midge::adapter::set_index_publication_failure_point(true);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
     let failed_prepare = fixture.cassie.midge.put_index(&prepared);
-    cassie::midge::adapter::set_index_publication_failure_point(false);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
     assert!(failed_prepare.is_err());
 
     // Act
@@ -412,9 +412,9 @@ fn should_reject_a_staged_rename_when_a_source_journal_appears_before_commit() {
     fixture
         .execute("ALTER INDEX old_idx RENAME TO new_idx")
         .unwrap();
-    cassie::midge::adapter::set_index_publication_failure_point(true);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
     let failed_prepare = fixture.cassie.midge.put_index(&prepared);
-    cassie::midge::adapter::set_index_publication_failure_point(false);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
     assert!(failed_prepare.is_err());
 
     // Act

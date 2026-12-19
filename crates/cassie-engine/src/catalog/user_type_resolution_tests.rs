@@ -1,4 +1,3 @@
-use super::UserType;
 use crate::catalog::{
     Catalog, CompositeTypeMeta, EnumTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION,
     ENUM_TYPE_FORMAT_VERSION,
@@ -6,6 +5,7 @@ use crate::catalog::{
 use crate::types::composite::CompositeField;
 use crate::types::enum_type::EnumMember;
 use crate::types::DataType;
+use cassie_catalog::user_types::UserType;
 
 fn enum_meta(name: &str, object_id: u64) -> EnumTypeMeta {
     EnumTypeMeta {
@@ -57,8 +57,18 @@ fn should_resolve_an_unqualified_type_to_the_first_schema_on_the_search_path() {
     let catalog = catalog_with_shadowed_types();
 
     // Act
-    let enum_first = catalog.resolve_user_type("db", &["z1", "z2", "public"], "dual");
-    let composite_first = catalog.resolve_user_type("db", &["z2", "z1", "public"], "dual");
+    let enum_first = cassie_catalog::user_types::resolve_user_type(
+        &catalog,
+        "db",
+        &["z1", "z2", "public"],
+        "dual",
+    );
+    let composite_first = cassie_catalog::user_types::resolve_user_type(
+        &catalog,
+        "db",
+        &["z2", "z1", "public"],
+        "dual",
+    );
 
     // Assert
     assert!(matches!(enum_first, Some(UserType::Enum(_))));
@@ -71,7 +81,8 @@ fn should_resolve_a_qualified_type_whatever_the_search_path_holds() {
     let catalog = catalog_with_shadowed_types();
 
     // Act
-    let qualified = catalog.resolve_user_type("db", &["z1"], "z2.dual");
+    let qualified =
+        cassie_catalog::user_types::resolve_user_type(&catalog, "db", &["z1"], "z2.dual");
 
     // Assert
     assert_eq!(
@@ -88,7 +99,8 @@ fn should_report_no_type_when_no_schema_on_the_search_path_holds_the_name() {
     let catalog = catalog_with_shadowed_types();
 
     // Act
-    let missing = catalog.resolve_user_type("db", &["public"], "dual");
+    let missing =
+        cassie_catalog::user_types::resolve_user_type(&catalog, "db", &["public"], "dual");
 
     // Assert
     assert!(missing.is_none());

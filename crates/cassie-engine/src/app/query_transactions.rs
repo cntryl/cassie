@@ -1,7 +1,8 @@
 use super::{
-    Cassie, CassieError, CassieSession, QueryResult, QueryStatement, TransactionAction,
-    TransactionErrorKind, TransactionStatement,
+    Cassie, CassieError, CassieSession, QueryStatement, TransactionAction, TransactionErrorKind,
+    TransactionStatement,
 };
+use cassie_runtime::QueryResult;
 
 #[path = "query_transactions/catalog_publication.rs"]
 mod catalog_publication;
@@ -236,7 +237,7 @@ impl Cassie {
         held_publication: Option<parking_lot::RecursiveRwLockWriteGuard<'a, ()>>,
         controls: &crate::runtime::QueryExecutionControls,
     ) -> Result<(), CassieError> {
-        let _entry_read_scope = crate::midge::adapter::StatementReadScope::enter(None);
+        let _entry_read_scope = crate::app::StatementReadScope::enter(None);
         let _entry_overlay_scope = super::SessionReadScope::enter(None);
         let _publication_controls =
             crate::midge::adapter::PublicationControlScope::enter(Some(controls));
@@ -267,7 +268,7 @@ impl Cassie {
         )?;
         #[cfg(test)]
         output_admission_tests::cancel_before_index_guard_if_armed();
-        let index_guard = crate::midge::adapter::IndexCleanupCommitGuard::capture(
+        let index_guard = cassie_storage::adapter::IndexCleanupCommitGuard::capture(
             &storage_overlay,
             &controls.storage_request(),
         )
@@ -294,7 +295,7 @@ impl Cassie {
         let publish = || {
             truncated.validate(&self.midge)?;
             if gate_names.is_some() {
-                crate::midge::adapter::IndexCleanupCommitGuard::capture(
+                cassie_storage::adapter::IndexCleanupCommitGuard::capture(
                     &storage_overlay,
                     &controls.storage_request(),
                 )?
@@ -302,7 +303,7 @@ impl Cassie {
             }
             let commit =
                 |catalog: Option<&crate::catalog::Catalog>,
-                 overlay: Option<&crate::midge::adapter::StorageOverlay>| {
+                 overlay: Option<&cassie_storage::adapter::StorageOverlay>| {
                     self.publish_transaction_rows(
                         session,
                         &database,

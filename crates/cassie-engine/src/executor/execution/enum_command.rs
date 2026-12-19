@@ -11,7 +11,7 @@ use super::command_output::empty as empty_command;
 use super::domain_command::type_name_taken;
 use super::type_alter::{owner_oid_for, AlterScope};
 use super::type_command::{creation_target, diagnostic};
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::app::CassieError;
 use crate::catalog::composite_alter::TypeAlterError;
 use crate::catalog::{
@@ -23,6 +23,7 @@ use crate::sql::ast::TypeAlteration;
 use crate::types::enum_type::{sort_order_at, EnumMember, MAX_ENUM_LABEL_BYTES};
 use crate::types::EnumValuePlacement;
 use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 /// First revision of a newly created enum descriptor.
 const INITIAL_REVISION: u64 = 1;

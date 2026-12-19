@@ -6,7 +6,7 @@ use super::support::{
     seed_rows, upsert, vector_metric, with_memory_fixture, Population, Rng, ALGORITHMS,
 };
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint,
 };

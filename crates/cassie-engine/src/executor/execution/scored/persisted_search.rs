@@ -4,10 +4,10 @@
 use crate::midge::fulltext::FulltextRequestReads;
 
 use super::{filter, Cassie, QueryError, QueryExecutionControls};
-use crate::midge::adapter::fulltext_retrieval::PersistedFulltextCandidateSet;
 use crate::runtime::QueryMemoryReservation;
 use crate::search::analyzer::AnalyzerConfig;
 use cassie_search::query::{CompiledQuery, SearchQueryInput, SearchSyntax};
+use cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet;
 
 pub(super) struct PersistedSearchCandidates {
     pub(super) candidates: PersistedFulltextCandidateSet,

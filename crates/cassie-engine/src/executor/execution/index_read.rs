@@ -11,9 +11,9 @@ use super::{
     SelectItem, Value,
 };
 use crate::catalog::IndexMeta;
-use crate::midge::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
 use crate::planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
 use crate::types::DataType;
+use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
 use std::collections::BTreeMap;
 
 pub(super) mod key_order;

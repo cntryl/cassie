@@ -6,10 +6,9 @@ use std::mem::size_of;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
-use crate::executor::QueryResult;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
-use cassie_runtime::ColumnMeta;
+use cassie_runtime::{native_result_text_bound, ColumnMeta, QueryResult};
 
 use super::writers::{
     append_command_complete_frame, append_portal_suspended_frame, append_result_data_row_frame_in,
@@ -160,7 +159,10 @@ impl<'a> QueryResultFrames<'a> {
         formats: &[i16],
     ) -> Result<Self, CassieError> {
         let (scratch, capacity) = scratch_bytes(result, rows, formats)?;
-        let memory = result.admission().try_sibling(scratch)?;
+        let memory = result
+            .admission()
+            .try_sibling(scratch)
+            .map(QueryMemoryReservation::from)?;
         let bytes = frame_buffer(capacity)?;
         // The SELECT tag can allocate; admit it together with the frame buffers first.
         let returned_rows =
@@ -668,7 +670,7 @@ fn text_bytes(value: &Value) -> Result<CellBytes, CassieError> {
         }
         Value::Json(value) => return json_bytes(value),
         Value::Typed(value) => {
-            let encoded = crate::executor::native_result_text_bound(
+            let encoded = native_result_text_bound(
                 value,
                 crate::types::extended::temporal::default_session(),
             )?;

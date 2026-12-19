@@ -10,5 +10,7 @@ workspace = true
 [dependencies]
 cassie-core.workspace = true
 cassie-sql.workspace = true
+cassie-vector.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }

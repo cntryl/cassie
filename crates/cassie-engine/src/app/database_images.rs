@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Cassie, CassieError};
-use crate::midge::adapter::StagedDatabaseFamily;
+use cassie_storage::adapter::StagedDatabaseFamily;
 
 mod restore_publication;
 
@@ -136,10 +136,10 @@ impl DatabaseBackupStream {
                             let skip_reserved = self.skip_reserved;
                             self.data_page.extend(page.into_iter().filter(|(key, value)| {
                                 let reserved = skip_reserved
-                                    && crate::midge::adapter::graph_catalog_entries::is_reserved_entry(
+                                    && cassie_storage::adapter::graph_catalog_entries::is_reserved_entry(
                                         key, value,
                                     );
-                                !reserved && !crate::midge::adapter::is_database_catalog_entry(key)
+                                !reserved && !cassie_storage::adapter::is_database_catalog_entry(key)
                             }));
                         }
                     }
@@ -404,7 +404,7 @@ impl DatabaseRestoreSession {
         let header: DatabaseImageHeader = serde_json::from_slice(payload).map_err(|error| {
             CassieError::Parse(format!("invalid database image header: {error}"))
         })?;
-        if !crate::midge::adapter::Midge::supports_storage_layout_version(
+        if !cassie_storage::adapter::Midge::supports_storage_layout_version(
             &header.storage_layout_version,
         ) || !match header.image_version {
             DATABASE_IMAGE_VERSION => {
@@ -442,7 +442,7 @@ impl DatabaseRestoreSession {
             .as_ref()
             .ok_or_else(|| CassieError::Parse("database image header is missing".to_string()))?
             .source_database;
-        crate::midge::adapter::validate_database_catalog_entry(&key, &value, source_database)?;
+        cassie_storage::adapter::validate_database_catalog_entry(&key, &value, source_database)?;
         self.hasher
             .update(frame_integrity_bytes(FRAME_CATALOG, &key, &value));
         self.catalog_count = self.catalog_count.saturating_add(1);
@@ -460,8 +460,8 @@ impl DatabaseRestoreSession {
         let staged = self.staged.as_ref().ok_or_else(|| {
             CassieError::Parse("database image data appeared before a valid header".to_string())
         })?;
-        if !crate::midge::adapter::graph_catalog_entries::is_clone_excluded_identity_entry(&key) {
-            let stored = crate::midge::adapter::rewrite_database_data_entry(
+        if !cassie_storage::adapter::graph_catalog_entries::is_clone_excluded_identity_entry(&key) {
+            let stored = cassie_storage::adapter::rewrite_database_data_entry(
                 &key,
                 &value,
                 &staged.metadata.name,
@@ -520,7 +520,7 @@ impl Cassie {
         })?;
         let raw_entries = self.midge.database_catalog_entries(database)?;
         let skip_reserved =
-            crate::midge::adapter::graph_catalog_entries::owns_reserved_schema(&raw_entries);
+            cassie_storage::adapter::graph_catalog_entries::owns_reserved_schema(&raw_entries);
         let mut stream = DatabaseBackupStream {
             cassie: self.clone(),
             source_database: metadata.name.clone(),
@@ -528,9 +528,10 @@ impl Cassie {
             schema_epoch: self.midge.schema_epoch()?,
             data_epoch: self.midge.data_epoch_for_database(database)?,
             storage_layout_version: self.midge.storage_layout_version()?,
-            catalog_entries: crate::midge::adapter::graph_catalog_entries::without_reserved_objects(
-                raw_entries,
-            ),
+            catalog_entries:
+                cassie_storage::adapter::graph_catalog_entries::without_reserved_objects(
+                    raw_entries,
+                ),
             skip_reserved,
             catalog_index: 0,
             data_cursor: None,

@@ -247,8 +247,7 @@ impl Catalog {
                 visited.push(embedded.oid);
                 // A column embeds a flattened copy of a table's row type; the
                 // live row type still names the domains of its columns.
-                let live = self
-                    .relation_row_type_by_oid(embedded.oid)
+                let live = cassie_catalog::user_types::relation_row_type_by_oid(self, embedded.oid)
                     .map(|(_, live, _)| live);
                 let fields = live.as_ref().map_or(&embedded.fields, |live| &live.fields);
                 fields.iter().any(|member| {

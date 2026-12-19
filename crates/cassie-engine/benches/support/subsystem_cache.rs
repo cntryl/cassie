@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cassie_engine::config::{CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie_engine::executor::QueryResult;
 use cassie_engine::planner::{logical, physical};
 use cassie_engine::runtime::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, RuntimeState};
 use cassie_engine::types::Value;
+use cassie_runtime::QueryResult;
 
 #[path = "subsystem_fixture.rs"]
 mod fixture;

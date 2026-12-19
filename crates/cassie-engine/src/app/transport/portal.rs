@@ -1,14 +1,15 @@
 //! Retained document-cursor operations for streaming portal transports.
 
+use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieError, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
-use crate::executor::QueryResult;
-use crate::midge::adapter::{MidgeRowCursor, RowDecode, StatementReadScope};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::{MidgeRowCursor, RowDecode};
 
 #[doc(hidden)]
 pub mod sorted;
@@ -181,7 +182,7 @@ fn portal_document_result(
     spec: &PortalReadSpec,
     select: &SelectStatement,
     columns: &[ColumnMeta],
-    mut documents: crate::midge::adapter::AccountedDocumentPage,
+    mut documents: cassie_storage::adapter::AccountedDocumentPage,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, CassieError> {
     let schema = cassie.catalog.get_schema(&spec.collection);

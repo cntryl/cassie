@@ -285,7 +285,7 @@ fn execute_selected(
         on: &on,
         scope: crate::executor::execution::source::SourceRowScope::default(),
         row_budget: Some(1),
-        traversal: crate::midge::adapter::RowTraversal::VisitedRows,
+        traversal: cassie_storage::adapter::RowTraversal::VisitedRows,
     };
     assert!(env.cassie.runtime.limits().vectorized_joins_enabled);
     assert!(!env
@@ -311,7 +311,7 @@ fn execute_selected(
             JoinKind::Inner,
             &on,
             Some(1),
-            crate::midge::adapter::RowTraversal::VisitedRows
+            cassie_storage::adapter::RowTraversal::VisitedRows
         )
         .is_some());
     }

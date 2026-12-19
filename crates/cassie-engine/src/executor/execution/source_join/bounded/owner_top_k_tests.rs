@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::executor::QueryResult;
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const CORE: &str =
     "SELECT o.id, u.name, o.total FROM users u JOIN orders_1 o ON u.user_key = o.owner";
@@ -344,7 +344,7 @@ fn should_keep_staged_payloads_on_the_ordinary_join_path() {
 
 #[test]
 fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
-    use crate::midge::adapter::{
+    use cassie_storage::adapter::{
         query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
     };
 

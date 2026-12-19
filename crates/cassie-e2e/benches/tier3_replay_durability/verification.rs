@@ -7,7 +7,7 @@ use cassie::types::Value;
 #[path = "bucket.rs"]
 mod bucket;
 
-fn query(cassie: &Cassie, session: &CassieSession, sql: &str) -> cassie::executor::QueryResult {
+fn query(cassie: &Cassie, session: &CassieSession, sql: &str) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(session, sql, vec![])
         .unwrap_or_else(|error| {

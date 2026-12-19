@@ -65,7 +65,7 @@ pub(super) fn alter_table_add_column(
     )?;
 
     let atomic_storage = session.is_none_or(|session| session.transaction_status() == "idle")
-        && !crate::midge::Midge::legacy_field_add_failure_injected();
+        && !cassie_storage::adapter::Midge::legacy_field_add_failure_injected();
     let sequences = super::super::sequence_command::prepare_add_column_sequences(
         cassie,
         data_type,

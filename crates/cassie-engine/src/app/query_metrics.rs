@@ -1,7 +1,8 @@
 use super::query_explain::{
     QueryPlanAnalyze, QueryPlanAnalyzeDiagnostics, QueryPlanOperatorActual,
 };
-use crate::app::{CassieError, QueryResult, RuntimeFeedbackObservation};
+use crate::app::{CassieError, RuntimeFeedbackObservation};
+use cassie_runtime::QueryResult;
 
 pub(crate) struct RuntimeFeedbackDeltas {
     pub(crate) storage_reads: u64,
@@ -86,7 +87,7 @@ pub(crate) struct ExplainAnalyzeReport {
     pub(crate) elapsed_ms: u128,
     pub(crate) deltas: ExplainAnalyzeDeltas,
     /// Column vector reader work of the statement.
-    pub(crate) vector: crate::midge::adapter::ColumnVectorReadSnapshot,
+    pub(crate) vector: cassie_storage::adapter::ColumnVectorReadSnapshot,
     pub(crate) column_vector_top_k: bool,
 }
 

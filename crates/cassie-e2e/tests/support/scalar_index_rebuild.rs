@@ -1,6 +1,6 @@
 //! Direct scalar-entry corruption fixtures for REINDEX recovery assertions.
 use cassie::app::Cassie;
-use cassie::midge::adapter::{Midge, StorageFamily};
+use cassie_storage::adapter::{Midge, StorageFamily};
 
 pub fn entries(cassie: &Cassie, collection: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
     let id = cassie

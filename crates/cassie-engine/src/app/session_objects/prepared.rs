@@ -5,12 +5,13 @@ use std::{mem::size_of, sync::Arc};
 
 use super::{command_result, SessionObjectCall, SessionObjectError};
 use crate::app::{
-    Cassie, CassieError, CassieSession, QueryExecutionControls, QueryResult, SessionPrepared,
+    Cassie, CassieError, CassieSession, QueryExecutionControls, SessionPrepared,
     MAX_PREPARED_PER_SESSION,
 };
 use crate::executor::retained_memory::{add, mul};
 use crate::sql::ast::{ExecuteStatement, PrepareStatement};
 use crate::types::DataType;
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     pub(super) fn execute_prepare(

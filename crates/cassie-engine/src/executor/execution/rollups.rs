@@ -14,12 +14,13 @@ use crate::types::{DataType, FieldSchema, Schema, Value};
 use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
     aggregate_exec, check_timeout, filter, projection, reserve_projection_output_before_building,
-    scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QueryResult,
+    scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls,
 };
-use crate::midge::adapter::check_rollup_maintenance_failure_point;
-use crate::midge::adapter::documents::RollupSourceChangeReport;
-use crate::midge::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
 use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::check_rollup_maintenance_failure_point;
+use cassie_storage::adapter::documents::RollupSourceChangeReport;
+use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
 
 #[path = "rollups/bounded.rs"]
 mod bounded;

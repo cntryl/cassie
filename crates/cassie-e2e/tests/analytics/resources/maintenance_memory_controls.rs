@@ -26,7 +26,7 @@ fn execute_with_memory_budget(
     cassie: &Cassie,
     sql: &str,
     memory_budget: usize,
-) -> Result<cassie::executor::QueryResult, QueryError> {
+) -> Result<cassie_runtime::QueryResult, QueryError> {
     let mut limits = CassieRuntimeConfig::default().limits;
     limits.query_memory_budget_bytes = memory_budget;
     let controls = QueryExecutionControls::from_limits(&limits, Instant::now());

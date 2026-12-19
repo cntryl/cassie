@@ -23,8 +23,8 @@ use super::weighted_weight::check_weight;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
 use crate::catalog::{GraphEdgeMeta, PropertyGraphMeta};
 use crate::executor::retained_memory::{add, mul};
-use crate::midge::adapter::RowTraversal;
 use crate::runtime::QueryMemoryReservation;
+use cassie_storage::adapter::RowTraversal;
 
 /// What one validation scan counted.
 pub(super) struct Counts {

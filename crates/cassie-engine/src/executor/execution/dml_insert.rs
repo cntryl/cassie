@@ -6,8 +6,9 @@ use super::{
     filter, inserted_row_to_batch_row, integral_json_number, json_to_value,
     value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
     DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QueryExecutionControls, QueryResult, QuerySource, Value,
+    QueryError, QueryExecutionControls, QuerySource, Value,
 };
+use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) use wait_inputs::{
     execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
 };

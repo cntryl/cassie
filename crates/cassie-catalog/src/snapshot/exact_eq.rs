@@ -1,24 +1,25 @@
 //! Allocation-free catalog-record identity, independent of container capacity.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash};
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
-use crate::types::DataType;
+use cassie_core::types::DataType;
 
-pub(super) trait ExactMetadataEq {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError>;
+use super::SnapshotControls;
+
+/// Exact structural identity for owned catalog metadata.
+pub trait ExactMetadataEq<C: SnapshotControls> {
+    /// Compares metadata without considering unused container capacity.
+    ///
+    /// # Errors
+    /// Returns the caller's interruption error.
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error>;
 }
 
 macro_rules! scalar_eq {
     ($($kind:ty),* $(,)?) => {$ (
-        impl ExactMetadataEq for $kind {
-            fn exact_eq(&self, other: &Self, controls: &QueryExecutionControls) -> Result<bool, CassieError> {
+        impl<C: SnapshotControls> ExactMetadataEq<C> for $kind {
+            fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
                 controls.check_interruption()?;
                 Ok(self == other)
             }
@@ -35,17 +36,13 @@ scalar_eq!(
     i32,
     i64,
     usize,
-    crate::catalog::DefaultSequenceOwnership,
-    crate::types::ObjectIdKind,
-    crate::types::extended::ExtendedType,
+    cassie_sql::declarations::DefaultSequenceOwnership,
+    cassie_core::types::ObjectIdKind,
+    cassie_core::types::extended::ExtendedType,
 );
 
-impl ExactMetadataEq for crate::catalog::ObjectCommentMeta {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls> ExactMetadataEq<C> for cassie_core::catalog::ObjectCommentMeta {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         Ok(self
             .format_version
@@ -72,8 +69,8 @@ impl ExactMetadataEq for crate::catalog::ObjectCommentMeta {
 
 macro_rules! float_eq {
     ($($kind:ty),* $(,)?) => {$ (
-        impl ExactMetadataEq for $kind {
-            fn exact_eq(&self, other: &Self, controls: &QueryExecutionControls) -> Result<bool, CassieError> {
+        impl<C: SnapshotControls> ExactMetadataEq<C> for $kind {
+            fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
                 controls.check_interruption()?;
                 Ok(self.to_bits() == other.to_bits())
             }
@@ -83,11 +80,7 @@ macro_rules! float_eq {
 
 float_eq!(f32, f64);
 
-fn text_eq(
-    left: &str,
-    right: &str,
-    controls: &QueryExecutionControls,
-) -> Result<bool, CassieError> {
+fn text_eq<C: SnapshotControls>(left: &str, right: &str, controls: &C) -> Result<bool, C::Error> {
     controls.check_interruption()?;
     if left.len() != right.len() {
         return Ok(false);
@@ -105,22 +98,14 @@ fn text_eq(
     Ok(true)
 }
 
-impl ExactMetadataEq for String {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls> ExactMetadataEq<C> for String {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         text_eq(self, other, controls)
     }
 }
 
-impl<T: ExactMetadataEq> ExactMetadataEq for Option<T> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls, T: ExactMetadataEq<C>> ExactMetadataEq<C> for Option<T> {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         match (self, other) {
             (Some(left), Some(right)) => left.exact_eq(right, controls),
@@ -130,23 +115,15 @@ impl<T: ExactMetadataEq> ExactMetadataEq for Option<T> {
     }
 }
 
-impl<T: ExactMetadataEq> ExactMetadataEq for Box<T> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls, T: ExactMetadataEq<C>> ExactMetadataEq<C> for Box<T> {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         self.as_ref().exact_eq(other.as_ref(), controls)
     }
 }
 
-impl<T: ExactMetadataEq> ExactMetadataEq for Vec<T> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls, T: ExactMetadataEq<C>> ExactMetadataEq<C> for Vec<T> {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         if self.len() != other.len() {
             return Ok(false);
@@ -160,12 +137,14 @@ impl<T: ExactMetadataEq> ExactMetadataEq for Vec<T> {
     }
 }
 
-impl<K: Eq + Hash + ExactMetadataEq, V: ExactMetadataEq> ExactMetadataEq for HashMap<K, V> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<
+        C: SnapshotControls,
+        K: Eq + Hash + ExactMetadataEq<C>,
+        V: ExactMetadataEq<C>,
+        S: BuildHasher,
+    > ExactMetadataEq<C> for HashMap<K, V, S>
+{
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         if self.len() != other.len() {
             return Ok(false);
@@ -183,12 +162,10 @@ impl<K: Eq + Hash + ExactMetadataEq, V: ExactMetadataEq> ExactMetadataEq for Has
     }
 }
 
-impl<K: Ord + ExactMetadataEq, V: ExactMetadataEq> ExactMetadataEq for BTreeMap<K, V> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls, K: Ord + ExactMetadataEq<C>, V: ExactMetadataEq<C>> ExactMetadataEq<C>
+    for BTreeMap<K, V>
+{
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         if self.len() != other.len() {
             return Ok(false);
@@ -206,12 +183,8 @@ impl<K: Ord + ExactMetadataEq, V: ExactMetadataEq> ExactMetadataEq for BTreeMap<
     }
 }
 
-impl<T: Ord + ExactMetadataEq> ExactMetadataEq for BTreeSet<T> {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls, T: Ord + ExactMetadataEq<C>> ExactMetadataEq<C> for BTreeSet<T> {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         if self.len() != other.len() {
             return Ok(false);
@@ -225,12 +198,8 @@ impl<T: Ord + ExactMetadataEq> ExactMetadataEq for BTreeSet<T> {
     }
 }
 
-impl ExactMetadataEq for serde_json::Value {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls> ExactMetadataEq<C> for serde_json::Value {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         match (self, other) {
             (Self::Null, Self::Null) => Ok(true),
@@ -260,12 +229,8 @@ impl ExactMetadataEq for serde_json::Value {
     }
 }
 
-impl ExactMetadataEq for DataType {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls> ExactMetadataEq<C> for DataType {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
         match self {
             Self::Array(left) => match other {
@@ -316,13 +281,9 @@ impl ExactMetadataEq for DataType {
     }
 }
 
-impl ExactMetadataEq for crate::sql::ast::Expr {
-    fn exact_eq(
-        &self,
-        other: &Self,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
+impl<C: SnapshotControls> ExactMetadataEq<C> for cassie_sql::ast::Expr<C::ExpressionAttachment> {
+    fn exact_eq(&self, other: &Self, controls: &C) -> Result<bool, C::Error> {
         controls.check_interruption()?;
-        Ok(crate::sql::check_comparison::exact_eq(self, other))
+        Ok(cassie_sql::definition_guard::exact_eq(self, other))
     }
 }

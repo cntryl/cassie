@@ -24,7 +24,7 @@ impl Cassie {
             session,
             collection,
             decode,
-            crate::midge::adapter::RowTraversal::CompleteSource,
+            cassie_storage::adapter::RowTraversal::CompleteSource,
             controls,
         )
     }
@@ -34,7 +34,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         decode: RowDecode,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         controls: &QueryExecutionControls,
     ) -> Result<Option<SessionRowCursor>, CassieError> {
         let Some(persisted) =

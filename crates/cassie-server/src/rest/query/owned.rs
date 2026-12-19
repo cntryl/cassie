@@ -4,10 +4,10 @@ use std::sync::Arc;
 use serde::ser::SerializeStruct;
 
 use crate::app::{CassieError, QueryExplainOutput, QueryExplainPlan};
-use crate::executor::QueryResult;
 use crate::runtime::accounted::json;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 use super::{rest_json_conversion_error, RestColumnMeta};
 
@@ -76,7 +76,8 @@ impl RestQueryResult {
         check(controls)?;
         let reservation = result
             .admission()
-            .try_sibling(conversion_bytes(result, controls)?)?;
+            .try_sibling(conversion_bytes(result, controls)?)
+            .map(QueryMemoryReservation::from)?;
         let mut columns = fresh_vec(result.columns().len())?;
         for column in result.columns() {
             check(controls)?;

@@ -31,7 +31,8 @@ fn table_columns(
         _ => return None,
     };
     let canonical = super::super::resolve_relation_name(path.as_str(), catalog, context).ok()?;
-    let row_type = catalog.relation_row_type_unconstrained(&canonical)?;
+    let row_type =
+        cassie_catalog::user_types::relation_row_type_unconstrained(catalog, &canonical)?;
     Some(
         row_type
             .fields

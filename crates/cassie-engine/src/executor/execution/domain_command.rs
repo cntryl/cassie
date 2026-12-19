@@ -1,7 +1,7 @@
 //! `CREATE DOMAIN`, `ALTER DOMAIN` and `DROP DOMAIN` (#828).
 
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::app::{CassieError, DomainRowRule};
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, parse_name,
@@ -14,6 +14,7 @@ use crate::sql::ast::{
 use crate::types::domain::{DOMAIN_VALUE_COLUMN, MAX_DOMAIN_CHECKS};
 use crate::types::{DataType, DomainCheck, DomainDefault};
 use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 const ROOT_OID: u32 = 10;
 /// First revision of a newly created domain descriptor.

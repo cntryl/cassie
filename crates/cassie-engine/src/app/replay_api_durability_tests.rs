@@ -1,6 +1,6 @@
 use crate::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::observe_native_commits;
+use cassie_storage::adapter::observe_native_commits;
 
 fn fixture() -> (Cassie, String) {
     let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
@@ -228,9 +228,12 @@ fn cloud_policy_case() -> (u64, Option<&'static str>, u64) {
         uuid::Uuid::new_v4()
     ));
     let config = CassieRuntimeConfig::default();
-    let midge =
-        crate::midge::adapter::Midge::new_cloud_simulated_for_test(&path, &config.database, false)
-            .unwrap();
+    let midge = cassie_storage::adapter::Midge::new_cloud_simulated_for_test(
+        &path,
+        &config.database,
+        false,
+    )
+    .unwrap();
     let cassie = Cassie::new_with_midge_and_config(std::sync::Arc::new(midge), config).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);

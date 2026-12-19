@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieError, CassieSession, SessionReadScope};
+use crate::app::{StatementDataRead, StatementReadScope};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::midge::adapter::{Midge, StatementDataRead, StatementReadScope};
 use crate::runtime::QueryExecutionControls;
+use cassie_storage::adapter::{Midge, ScalarIndexScanRequest};
 
 #[path = "tests/replay_cloud_cache_loss.rs"]
 mod replay_cloud_cache_loss;
@@ -365,7 +366,7 @@ fn replay_snapshot_index_ids(
     value: i64,
 ) -> Vec<String> {
     let _scope = StatementReadScope::enter(Some(owner));
-    let request = crate::midge::adapter::ScalarIndexScanRequest {
+    let request = ScalarIndexScanRequest {
         equality_prefix: vec![serde_json::json!(value)],
         ..Default::default()
     };

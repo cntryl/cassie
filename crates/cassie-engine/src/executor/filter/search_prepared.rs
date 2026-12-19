@@ -115,7 +115,7 @@ impl PreparedSearch {
     /// Statistics of a persisted document in the form `evaluate` needs.
     pub(crate) fn persisted_stats(
         &self,
-        stats: &crate::midge::adapter::fulltext_retrieval::PersistedFulltextDocumentStats,
+        stats: &cassie_storage::adapter::fulltext_retrieval::PersistedFulltextDocumentStats,
     ) -> SearchTermStats {
         if self.needs_positions() {
             SearchTermStats::from_persisted_with_positions(stats)

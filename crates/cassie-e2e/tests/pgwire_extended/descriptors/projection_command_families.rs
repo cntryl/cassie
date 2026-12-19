@@ -1,8 +1,8 @@
 //! Extended-protocol descriptors for fixed projection command results.
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::{RowHashRecord, StorageFamily};
 use cassie::types::Value;
+use cassie_storage::adapter::{RowHashRecord, StorageFamily};
 
 use crate::support_pgwire as wire;
 use crate::support_sql::canonical_test_collection;
@@ -349,7 +349,7 @@ fn corrupt_first_row_hash(cassie: &Cassie, table: &str) {
             (record.collection == collection && record.row_id == row_hash.row_id).then_some(key)
         })
         .expect("row hash key");
-    row_hash.state = cassie::midge::adapter::StoredHashState::Stale;
+    row_hash.state = cassie_storage::adapter::StoredHashState::Stale;
     let mut transaction = cassie
         .midge
         .data_tx(cntryl_midge::TransactionMode::ReadWrite)

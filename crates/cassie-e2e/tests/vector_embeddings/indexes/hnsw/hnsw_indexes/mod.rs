@@ -3,11 +3,11 @@ use cassie::catalog::canonical_relation_name;
 use cassie::embeddings::{
     DistanceMetric, HnswIndexOptions, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
 };
-use cassie::midge::adapter::{
+use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     set_vector_batch_size_for_tests, DocumentWriteFailurePoint, StorageFamily,
 };
-use cassie::types::{DataType, FieldSchema, Schema, Value};
 
 use super::support_sql as support;
 use support::*;

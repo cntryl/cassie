@@ -13,10 +13,10 @@ use super::{
 };
 use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::midge::adapter::{
+use crate::runtime::QueryMemoryReservation;
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
-use crate::runtime::QueryMemoryReservation;
 
 const SOURCE: &str = "postgres.public.bounded_rollup_events";
 const ROLLUP: &str = "postgres.public.bounded_rollup_hourly";

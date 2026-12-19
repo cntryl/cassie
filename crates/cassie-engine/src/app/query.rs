@@ -4,9 +4,10 @@ mod query_explain_entry;
 use super::{
     current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
     CassieSession, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
-    QueryCancellationHandle, QueryExecutionControls, QueryResult, QueryStatement,
+    QueryCancellationHandle, QueryExecutionControls, QueryStatement,
 };
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 // Discard compiled plans from earlier Boolean/conditional binding and literal-only pagination.
 // Alias namespaces, expression bounds, concrete integer signatures and numeric
 // unary binding, FETCH pagination, set quantifiers, typed VALUES and explicit

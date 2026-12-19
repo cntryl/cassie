@@ -4,7 +4,7 @@
 //! Every fixture is in-memory except the restart test, which needs disk.
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 
 mod alter;
 mod corruption;

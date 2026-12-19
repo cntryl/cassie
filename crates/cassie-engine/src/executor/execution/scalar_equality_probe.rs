@@ -81,9 +81,9 @@ pub(super) fn probe_scalar_index_prefixes(
             .midge
             .scan_scalar_index_controlled(
                 index,
-                &crate::midge::adapter::ScalarIndexScanRequest {
+                &cassie_storage::adapter::ScalarIndexScanRequest {
                     equality_prefix,
-                    ..crate::midge::adapter::ScalarIndexScanRequest::default()
+                    ..cassie_storage::adapter::ScalarIndexScanRequest::default()
                 },
                 &controls.storage_request(),
             )

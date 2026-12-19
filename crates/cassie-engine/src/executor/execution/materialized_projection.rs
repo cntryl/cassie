@@ -22,10 +22,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, Expr, FunctionCall,
-    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QueryResult, QuerySource,
-    QueryStatement, Schema, SelectItem,
+    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QuerySource, QueryStatement,
+    Schema, SelectItem,
 };
-use crate::midge::adapter::RootHashRecord;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::RootHashRecord;
 
 #[cfg(test)]
 #[path = "materialized_projection/freshness_tests.rs"]
@@ -811,7 +812,7 @@ fn verify_rebuilt_output(
     projection: &str,
     version_id: &str,
     definition_fingerprint: u64,
-    root: &crate::midge::adapter::RootHashRecord,
+    root: &cassie_storage::adapter::RootHashRecord,
 ) -> catalog::ProjectionRebuildVerificationMeta {
     let completed_ms = Some(now_ms());
     let mut metadata = catalog::ProjectionRebuildVerificationMeta {
@@ -825,8 +826,8 @@ fn verify_rebuilt_output(
     if root.algorithm != "cassie-fnv128" || root.digest_length != 16 {
         metadata.state = catalog::ProjectionVerificationState::Incompatible;
         metadata.failure_reason = Some("incompatible projection root hash metadata".to_string());
-    } else if root.state == crate::midge::adapter::StoredHashState::Incomplete
-        || root.state == crate::midge::adapter::StoredHashState::Stale
+    } else if root.state == cassie_storage::adapter::StoredHashState::Incomplete
+        || root.state == cassie_storage::adapter::StoredHashState::Stale
     {
         metadata.state = catalog::ProjectionVerificationState::Failed;
         metadata.unverifiable_ranges = root.range_count;

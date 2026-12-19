@@ -9,10 +9,11 @@
 use super::fetch_plan::plan_fetch;
 use super::{command_result, SessionObjectCall, SessionObjectError};
 use crate::app::{
-    Cassie, CassieError, CassieSession, CursorOptions, QueryExecutionControls, QueryResult,
-    SessionCursor, TransactionErrorKind, MAX_CURSORS_PER_SESSION,
+    Cassie, CassieError, CassieSession, CursorOptions, QueryExecutionControls, SessionCursor,
+    TransactionErrorKind, MAX_CURSORS_PER_SESSION,
 };
 use crate::sql::ast::{DeclareCursorStatement, FetchStatement};
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     pub(super) fn execute_declare(

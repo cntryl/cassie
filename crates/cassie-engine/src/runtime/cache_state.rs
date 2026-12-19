@@ -28,7 +28,7 @@ pub(super) struct ExecutionResultCacheState {
 
 #[derive(Debug)]
 pub(super) struct ExecutionResultCacheEntry {
-    pub(super) result: crate::executor::QueryResult,
+    pub(super) result: cassie_runtime::QueryResult,
     pub(super) bytes: usize,
     pub(super) key_memory: super::QueryMemoryReservation,
 }

@@ -1,9 +1,9 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::executor::QueryResult;
 use crate::runtime::ExecutionMode;
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 fn key(id: u64) -> ExecutionResultCacheKey {
     ExecutionResultCacheKey {

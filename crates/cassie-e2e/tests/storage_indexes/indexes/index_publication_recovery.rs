@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use cassie::app::Cassie;
 use cassie::catalog::{IndexKind, IndexMeta};
-use cassie::midge::adapter::set_index_publication_failure_point;
 use cassie::types::Value;
+use cassie_storage::adapter::set_index_publication_failure_point;
 
 use super::support_sql as support;
 use support::{canonical_test_collection, data_dir, openai_runtime_for_vectors, use_local_storage};

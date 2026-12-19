@@ -1,8 +1,8 @@
 use cassie::app::Cassie;
 use cassie::app::CassieSession;
 use cassie::executor::set_materialized_projection_maintenance_failure_point;
-use cassie::midge::adapter::set_materialized_projection_debt_persistence_failure_point;
 use cassie::types::Value;
+use cassie_storage::adapter::set_materialized_projection_debt_persistence_failure_point;
 
 static MATERIALIZED_PROJECTION_FAILPOINT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

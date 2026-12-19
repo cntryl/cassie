@@ -10,13 +10,13 @@ use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
 use super::super::{finish_retained_join, Batch};
@@ -35,7 +35,7 @@ pub(in crate::executor::execution) use selected::{selective_first_relation_rows,
 
 #[path = "chain/projection.rs"]
 mod projection;
-use crate::midge::adapter::fulltext_retrieval::RelationPointReader;
+use cassie_storage::adapter::fulltext_retrieval::RelationPointReader;
 use projection::FieldProjection;
 
 #[path = "chain/probe.rs"]
@@ -219,7 +219,7 @@ impl<'a> Relation<'a> {
         &self,
         env: &SourceExecutionEnv<'_>,
         id: &str,
-        values: Vec<crate::midge::adapter::ProvenValue>,
+        values: Vec<cassie_storage::adapter::ProvenValue>,
         layout: &scan::ProvenLayout,
     ) -> Result<BatchRow, QueryError> {
         let (memory, row) =

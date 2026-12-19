@@ -1,10 +1,12 @@
-use crate::midge::adapter::RowHashRecord;
 use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_storage::adapter::{RootHashRecord, RowHashRecord, StoredHashState};
 use std::collections::BTreeMap;
 
 use super::command_output::Cell;
-use super::{Cassie, QueryError, QueryResult};
+use super::Cassie;
+use super::QueryError;
+use cassie_runtime::{QueryResult, QueryResultBuilder};
 
 pub(crate) fn diff_projection_column_definitions() -> [(&'static str, DataType); 7] {
     [
@@ -169,17 +171,15 @@ fn diff_page<'a>(
 
 fn root_terminal_result(
     controls: &QueryExecutionControls,
-    left: &crate::midge::adapter::RootHashRecord,
-    right: &crate::midge::adapter::RootHashRecord,
+    left: &RootHashRecord,
+    right: &RootHashRecord,
 ) -> Result<Option<QueryResult>, QueryError> {
     let outcome = if left.algorithm != right.algorithm
         || left.range_hash_version != right.range_hash_version
         || left.root_hash_version != right.root_hash_version
     {
         Some(("unverifiable", "incompatible-hash-metadata"))
-    } else if left.state != crate::midge::adapter::StoredHashState::Current
-        || right.state != crate::midge::adapter::StoredHashState::Current
-    {
+    } else if left.state != StoredHashState::Current || right.state != StoredHashState::Current {
         Some(("unverifiable", "stale-root"))
     } else if left.digest == right.digest {
         Some(("equal", "verified"))
@@ -225,7 +225,7 @@ fn terminal_diff_result(
 
 fn diff_result_builder(
     controls: &QueryExecutionControls,
-) -> Result<super::QueryResultBuilder<'_>, QueryError> {
+) -> Result<QueryResultBuilder<'_, QueryExecutionControls>, QueryError> {
     super::command_output::columns(
         "DIFF PROJECTION",
         &diff_projection_column_definitions(),
@@ -244,7 +244,7 @@ struct DiffRow<'a> {
 }
 
 fn push_diff_row(
-    result: &mut super::QueryResultBuilder<'_>,
+    result: &mut QueryResultBuilder<'_, QueryExecutionControls>,
     controls: &QueryExecutionControls,
     row: &DiffRow<'_>,
 ) -> Result<(), QueryError> {
@@ -271,8 +271,8 @@ struct DiffChange<'a> {
 }
 
 fn diff_row_change<'a>(
-    left: Option<&'a crate::midge::adapter::RowHashRecord>,
-    right: Option<&'a crate::midge::adapter::RowHashRecord>,
+    left: Option<&'a RowHashRecord>,
+    right: Option<&'a RowHashRecord>,
 ) -> Option<DiffChange<'a>> {
     match (left, right) {
         (Some(left), Some(right)) if left.digest == right.digest => None,
@@ -320,20 +320,20 @@ pub(super) fn compare_projection(
     let mut diagnostic_sample = Vec::new();
     let (state, mismatches, unverifiable, actual_digest) = match root {
         Some(root)
-            if root.state == crate::midge::adapter::StoredHashState::Current
+            if root.state == StoredHashState::Current
                 && manifest_hash_metadata_matches(&manifest, &root, &mut compatibility_status)
                 && root.digest == manifest_digest =>
         {
             ("equal", 0_i64, 0_u64, Some(root.digest))
         }
         Some(root)
-            if root.state == crate::midge::adapter::StoredHashState::Current
+            if root.state == StoredHashState::Current
                 && manifest_hash_metadata_matches(&manifest, &root, &mut compatibility_status) =>
         {
             diagnostic_sample.push("root-digest-mismatch".to_string());
             ("mismatch", 1_i64, 0_u64, Some(root.digest))
         }
-        Some(root) if root.state == crate::midge::adapter::StoredHashState::Current => {
+        Some(root) if root.state == StoredHashState::Current => {
             diagnostic_sample.push(compatibility_status.clone());
             ("unverifiable", 1_i64, 1_u64, Some(root.digest))
         }
@@ -414,7 +414,7 @@ fn comparison_result(
 
 fn manifest_hash_metadata_matches(
     manifest: &serde_json::Value,
-    root: &crate::midge::adapter::RootHashRecord,
+    root: &RootHashRecord,
     compatibility_status: &mut String,
 ) -> bool {
     manifest_field_matches(manifest, "algorithm", &root.algorithm, compatibility_status)
@@ -474,14 +474,14 @@ fn manifest_field_matches(
     matches
 }
 
-fn stored_hash_state(state: &crate::midge::adapter::StoredHashState) -> &'static str {
+fn stored_hash_state(state: &StoredHashState) -> &'static str {
     match state {
-        crate::midge::adapter::StoredHashState::Current => "current",
-        crate::midge::adapter::StoredHashState::Stale => "stale",
-        crate::midge::adapter::StoredHashState::Incomplete => "incomplete",
-        crate::midge::adapter::StoredHashState::Incompatible => "incompatible",
-        crate::midge::adapter::StoredHashState::Empty => "empty",
-        crate::midge::adapter::StoredHashState::Tombstone => "tombstone",
+        StoredHashState::Current => "current",
+        StoredHashState::Stale => "stale",
+        StoredHashState::Incomplete => "incomplete",
+        StoredHashState::Incompatible => "incompatible",
+        StoredHashState::Empty => "empty",
+        StoredHashState::Tombstone => "tombstone",
     }
 }
 
@@ -494,7 +494,7 @@ fn now_ms() -> u64 {
 fn row_hash_map(
     cassie: &Cassie,
     collection: &str,
-) -> Result<BTreeMap<String, crate::midge::adapter::RowHashRecord>, QueryError> {
+) -> Result<BTreeMap<String, RowHashRecord>, QueryError> {
     Ok(cassie
         .midge
         .list_row_hashes(collection)

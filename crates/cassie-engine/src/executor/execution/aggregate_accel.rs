@@ -6,11 +6,11 @@ use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
     IndexMeta,
 };
-use crate::midge::adapter::{
-    ColumnBatchAggregateDecision, ColumnBatchAggregateSpec, ControlledColumnBatchSummaryDecision,
-};
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
 use crate::types::semantic::compare_values;
+use cassie_storage::adapter::{
+    ColumnBatchAggregateDecision, ColumnBatchAggregateSpec, ControlledColumnBatchSummaryDecision,
+};
 
 pub(super) fn try_execute_column_batch_aggregate(
     cassie: &Cassie,
@@ -199,7 +199,7 @@ struct FilteredAggregateExecution<'a> {
     controls: &'a QueryExecutionControls,
     collection: &'a str,
     fields: &'a [String],
-    encoded_filter: &'a crate::midge::adapter::ColumnBatchScanFilter,
+    encoded_filter: &'a cassie_storage::adapter::ColumnBatchScanFilter,
     specs: &'a [AggregateSummarySpec],
 }
 

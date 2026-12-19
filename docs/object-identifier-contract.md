@@ -67,12 +67,13 @@ contract.
 The [catalog crate](../crates/cassie-catalog/src/object_identity.rs) parses
 type names and signatures, quotes identifiers and resolves built-in operators
 using the [pinned identities](../crates/cassie-catalog/src/builtin_identity/).
+Its [user type module](../crates/cassie-catalog/src/user_types.rs) owns shared
+type-family lookup, row descriptors, array identities and visibility rules;
+the engine catalog implements the narrow lookup adapter for its concrete maps.
 The engine's [object scope](../crates/cassie-engine/src/catalog/object_identity.rs)
-resolves stored objects with the session's database, search path and schema
-permissions. Its [user type lookups](../crates/cassie-engine/src/catalog/object_identity/user_types.rs)
-share the [type search](../crates/cassie-engine/src/catalog/user_type_resolution.rs)
-with the binder. The [executor](../crates/cassie-engine/src/executor/filter/object_ids.rs)
-applies the cast and lookup helper rules.
+applies the session's database, search path and schema permissions. The
+[executor](../crates/cassie-engine/src/executor/filter/object_ids.rs) applies
+the cast and lookup helper rules.
 
 ## Visibility
 

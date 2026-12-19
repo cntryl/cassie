@@ -1,6 +1,6 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use std::collections::HashSet;
 
 use super::support_sql as support;

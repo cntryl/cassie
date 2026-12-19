@@ -5,8 +5,9 @@ use super::{
     apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
     inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    QueryExecutionControls, Value,
 };
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "dml_update_admission_tests.rs"]

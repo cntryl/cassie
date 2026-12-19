@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::executor::QueryResult;
 use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const PAGE: &str =
     "SELECT id, title FROM page_docs WHERE score >= 32 ORDER BY score, id LIMIT 2 OFFSET 1";
@@ -236,7 +236,7 @@ fn should_keep_ambiguous_complete_peers_on_the_ordinary_scalar_range() {
 
 #[test]
 fn should_cancel_the_uncovered_range_before_publishing_a_page() {
-    use crate::midge::adapter::{
+    use cassie_storage::adapter::{
         query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
     };
 

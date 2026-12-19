@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, schema_write_conflict_test_guard,
     schema_write_conflict_worker_guard, set_document_write_failure_point,
     set_schema_write_commit_barriers, DocumentWriteFailurePoint, SchemaWritePausePoint,

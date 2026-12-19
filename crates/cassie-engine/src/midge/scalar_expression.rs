@@ -8,9 +8,9 @@ use cassie_storage::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator,
 use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::filter;
-use crate::midge::Midge;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::Midge;
 
 struct EngineScalarExpressionEvaluator<'a> {
     index_name: &'a str,

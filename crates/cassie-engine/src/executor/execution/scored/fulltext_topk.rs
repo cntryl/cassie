@@ -129,7 +129,7 @@ fn scan_exact_fulltext_documents(
     controls: &QueryExecutionControls,
 ) -> Result<
     (
-        Vec<crate::midge::adapter::DocumentRef>,
+        Vec<cassie_storage::adapter::DocumentRef>,
         Vec<crate::runtime::QueryMemoryReservation>,
     ),
     QueryError,
@@ -138,7 +138,7 @@ fn scan_exact_fulltext_documents(
         .open_session_row_cursor(
             session,
             &spec.collection,
-            crate::midge::adapter::RowDecode::ProjectedHistorical(vec![spec.text_field.clone()]),
+            cassie_storage::adapter::RowDecode::ProjectedHistorical(vec![spec.text_field.clone()]),
             controls,
         )
         .map_err(QueryError::from)?

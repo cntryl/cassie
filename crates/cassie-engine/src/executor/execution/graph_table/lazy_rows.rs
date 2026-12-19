@@ -12,10 +12,10 @@ use super::keys::{key_of, KeyPart};
 use super::store::Reads;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
 use crate::executor::retained_memory::{add, hash_table_bytes, mul, value_clone_bytes};
-use crate::midge::adapter::{AccountedDocument, DocumentRef, ScalarIndexScanRequest};
 use crate::runtime::owned_memory::{allocation_error, grow_vec};
 use crate::runtime::QueryMemoryReservation;
 use crate::types::DataType;
+use cassie_storage::adapter::{AccountedDocument, DocumentRef, ScalarIndexScanRequest};
 
 pub(super) fn row_copy(
     row: &BatchRow,

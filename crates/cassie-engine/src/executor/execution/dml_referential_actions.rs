@@ -557,7 +557,7 @@ pub(super) fn update_existing_row(
     before: &serde_json::Value,
     after: serde_json::Value,
     controls: &QueryExecutionControls,
-) -> Result<crate::midge::adapter::DocumentRef, QueryError> {
+) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
     assert_referenced_values_can_change(cassie, session, table, before, &after, controls)?;
     if let Some(session) = session.filter(|session| session.is_transaction_active()) {
         let mut collections = BTreeSet::from([table.to_string()]);
@@ -648,7 +648,7 @@ fn referencing_child_rows(
     child_field: &str,
     parent_value: &serde_json::Value,
     controls: &QueryExecutionControls,
-) -> Result<Vec<crate::midge::adapter::DocumentRef>, QueryError> {
+) -> Result<Vec<cassie_storage::adapter::DocumentRef>, QueryError> {
     check_timeout(controls)?;
     let batches = cassie
         .scan_documents_batched_for_session(session, child_table, 1024)
@@ -669,11 +669,11 @@ fn referencing_child_rows(
 /// Drops the row being deleted from its own referencing rows: a row that
 /// references itself is removed with the parent and does not block it.
 fn without_deleted_row(
-    child_rows: Vec<crate::midge::adapter::DocumentRef>,
+    child_rows: Vec<cassie_storage::adapter::DocumentRef>,
     child_table: &str,
     table: &str,
     row_id: &str,
-) -> Vec<crate::midge::adapter::DocumentRef> {
+) -> Vec<cassie_storage::adapter::DocumentRef> {
     if !crate::catalog::name_matches(child_table, table) {
         return child_rows;
     }
@@ -694,7 +694,7 @@ fn set_child_reference_values(
     session: Option<&CassieSession>,
     child_table: &str,
     child_field: &str,
-    child_rows: Vec<crate::midge::adapter::DocumentRef>,
+    child_rows: Vec<cassie_storage::adapter::DocumentRef>,
     update: ChildReferenceUpdate<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {

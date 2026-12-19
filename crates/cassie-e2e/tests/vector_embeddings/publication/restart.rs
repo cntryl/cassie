@@ -160,11 +160,11 @@ fn should_recover_prepared_sql_vector_publication_across_two_cold_startups() {
     let before = row_payloads(&cassie, "recover_backfill");
     let before_raw = raw_rows(&cassie);
     let session = cassie.create_session("tester", None);
-    cassie::midge::adapter::set_index_publication_failure_point(true);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
     // Act
     let result = cassie.execute_sql(&session,
         "CREATE INDEX recover_idx ON recover_backfill USING vector (embedding) WITH (source_field = body)", vec![]);
-    cassie::midge::adapter::set_index_publication_failure_point(false);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
     // Assert
     let error = result.expect_err("prepared publication interruption");
     assert!(error
@@ -194,16 +194,16 @@ fn should_recover_prepared_sql_vector_publication_across_two_cold_startups() {
 #[test]
 fn should_recover_data_applied_rest_vector_publication_across_two_cold_startups() {
     // Arrange
-    let _guard = cassie::midge::adapter::document_write_failure_point_test_guard();
+    let _guard = cassie_storage::adapter::document_write_failure_point_test_guard();
     let (cassie, path) = fixture("vector_backfill_applied_two_cold_startups");
     let initial = version(&cassie);
     let before = row_payloads(&cassie, "recover_backfill");
-    cassie::midge::adapter::set_document_write_failure_point(Some(
-        cassie::midge::adapter::DocumentWriteFailurePoint::VectorState,
+    cassie_storage::adapter::set_document_write_failure_point(Some(
+        cassie_storage::adapter::DocumentWriteFailurePoint::VectorState,
     ));
     // Act
     let result = rest_index(&cassie, "recover_backfill");
-    cassie::midge::adapter::set_document_write_failure_point(None);
+    cassie_storage::adapter::set_document_write_failure_point(None);
     // Assert
     let error = result.expect_err("Data-applied sidecar interruption");
     assert!(error

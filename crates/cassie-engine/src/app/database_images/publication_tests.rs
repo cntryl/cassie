@@ -7,8 +7,8 @@ use std::time::Duration;
 use super::{Cassie, CassieError, DatabaseRestoreSession};
 use crate::app::CassieSession;
 use crate::config::CassieRuntimeConfig;
-use crate::executor::QueryResult;
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 const RESTORED: &str = "restored";
 const HANG_GUARD: Duration = Duration::from_secs(10);

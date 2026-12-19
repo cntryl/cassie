@@ -1,4 +1,4 @@
-use crate::midge::adapter::DocumentWriteBatchOptions;
+use cassie_storage::adapter::DocumentWriteBatchOptions;
 use std::collections::BTreeSet;
 
 use super::Cassie;

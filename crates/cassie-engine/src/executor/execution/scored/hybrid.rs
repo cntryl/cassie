@@ -6,9 +6,9 @@ use super::{
     QueryError, TokenizedHybridDocument, Value,
 };
 use crate::executor::{batch, filter, scan};
-use crate::midge::adapter::RowDecode;
 use crate::runtime::{HybridRetrievalDiagnostics, QueryExecutionControls, QueryMemoryReservation};
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_storage::adapter::RowDecode;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
@@ -274,7 +274,7 @@ pub(super) fn bounded_hybrid_rows(
 
 /// Corpus-wide persisted BM25 statistics for one text field plus the memory that retains them.
 pub(super) fn persisted_search_context(
-    text_candidates: &crate::midge::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
+    text_candidates: &cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
     context: &BoundedHybridContext<'_>,
     spec: &HybridTopKSpec,
     controls: &QueryExecutionControls,
@@ -798,7 +798,7 @@ fn prefilter_hybrid_rows(
 }
 
 fn projected_hybrid_row_bytes(
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     fields: &[String],
 ) -> usize {
     let entries = fields.len().saturating_add(1);

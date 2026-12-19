@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
+use crate::app::{StatementDataRead, StatementReadScope};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::executor::execution::source::source_execution_env;
-use crate::midge::adapter::{StatementDataRead, StatementReadScope};
 use crate::runtime::QueryExecutionControls;
 
 use super::super::{BatchRow, Chain, Value};

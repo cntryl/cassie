@@ -1,7 +1,8 @@
 use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
-    ProcedureMeta, QueryError, QueryExecutionControls, QueryResult, Value, Volatility,
+    ProcedureMeta, QueryError, QueryExecutionControls, Value, Volatility,
 };
+use cassie_runtime::QueryResult;
 
 #[path = "dml_unique_wait.rs"]
 mod unique_wait;

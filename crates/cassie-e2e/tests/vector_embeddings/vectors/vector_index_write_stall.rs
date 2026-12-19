@@ -1,5 +1,5 @@
 // Bulk vector index builds retry Midge write-stall backpressure instead of failing the build.
-use cassie::midge::adapter::{
+use cassie_storage::adapter::{
     document_write_storage_failures_remaining, set_document_write_storage_failures,
     DocumentWriteStorageFailure,
 };

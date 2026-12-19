@@ -1,8 +1,9 @@
-use super::{CassieSession, QueryError, QueryResult};
+use super::{CassieSession, QueryError};
 use crate::catalog::DEFAULT_SCHEMA;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::SettingAction;
 use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 /// The single column `SHOW` returns, shared by Describe and execution so the
 /// `RowDescription` of a prepared `SHOW` always matches its `DataRow`.

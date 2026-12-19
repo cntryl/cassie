@@ -181,7 +181,7 @@ impl RowKeyKernel {
     /// Encodes the key and decodes its row-id component with production layout helpers.
     #[must_use]
     pub fn encode_decode(&self) -> (Vec<u8>, String) {
-        crate::midge::adapter::benchmark_row_key_round_trip(self.relation_id, &self.id)
+        cassie_storage::adapter::benchmark_row_key_round_trip(self.relation_id, &self.id)
             .expect("benchmark row key should round trip")
     }
 }

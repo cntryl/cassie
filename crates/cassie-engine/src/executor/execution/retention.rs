@@ -18,14 +18,14 @@ mod explicit_admission_tests;
 mod ownership_tests;
 
 use super::{
-    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult,
+    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls,
 };
 use crate::app::CassieError;
 use crate::catalog::RetentionPolicyMeta;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
 };
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_retention_policy(
     cassie: &Cassie,
@@ -334,7 +334,7 @@ fn enforce_with_held_referential_gates(
     super::rollups::refresh_rollups_for_source(
         cassie,
         &metadata.collection,
-        &crate::midge::adapter::documents::RollupSourceChangeReport::default(),
+        &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
         user_functions,
         controls,
         false,

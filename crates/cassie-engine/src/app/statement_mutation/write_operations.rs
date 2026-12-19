@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::app::{CassieError, SharedCollectionChanges, TransactionRowChange};
-use crate::midge::adapter::{DocumentWriteRef, StorageOverlay};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::{DocumentWriteRef, StorageOverlay};
 
 pub(super) struct WriteOperations<'a> {
     pub(super) rows: BTreeMap<String, Vec<DocumentWriteRef<'a>>>,

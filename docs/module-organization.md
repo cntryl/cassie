@@ -18,8 +18,8 @@ owning workspace packages.
 | [`cassie-search`](../crates/cassie-search/src/lib.rs) | Lexical analysis, tokenization, BM25 and inverted indexes |
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
-| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Statement counters, cache and observation lifetimes, diagnostic fields and wire column metadata |
-| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed lookup scope, field and collection schemas, object name parsing, built-in identities, catalog revisions and derived metadata caching |
+| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Request controls, statement counters, cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching and snapshot record accounting |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure over borrowed query syntax, including modifying and recursive CTEs |
@@ -34,24 +34,43 @@ owning workspace packages.
 ### Engine extraction boundaries
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
-walks transitive workspace dependencies for the nine extracted crates. They
-must remain independent of the engine, server and integration harness.
+walks transitive workspace dependencies for the nine extracted crates and
+storage. All ten must remain independent of the engine, server and integration
+harness. Storage must also remain independent of the nine subsystems.
 The binder can depend on the catalog for lookup scope. The catalog uses
-`cassie-sql` for index metadata and must remain independent of `cassie-storage`.
+`cassie-sql` for index metadata and `cassie-vector` for retained vector index
+records. It must remain independent of `cassie-storage`. The runtime must
+remain independent of SQL, vector and storage crates. The engine, server and
+E2E fixture library depend directly on the catalog, runtime and storage crates.
+The E2E package enables storage test hooks only for development targets.
 
 CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
 One additional ARM64 job exercises platform detection, storage compatibility
 and vector instructions in `cassie-bench-support`, `cassie-storage` and
 `cassie-vector`. Local `cargo test --locked` runs include all nine extracted crates.
 
-The extraction is in progress. The engine still holds the catalog maps and
-snapshot capture, typed query errors, query controls and result payload leases.
-It also still binds SQL, builds physical plans, evaluates row expressions and
-runs the database-dependent read, write, DDL and maintenance paths.
+The extraction is in progress. The engine still owns catalog maps, snapshot
+capture, typed query errors and installation of controls on native reads and
+publication. It still binds SQL, builds physical plans, evaluates row expressions
+and runs the database-dependent read, write, DDL and maintenance paths.
+
+The [runtime request state](../crates/cassie-runtime/src/request.rs) tracks
+cancellation, deadline checks, partial EXPLAIN progress and temporal settings.
+The engine supplies interruption checks, memory, temporal context and built-in
+array identity to the [result builder](../crates/cassie-runtime/src/result.rs).
+A finished result retains the payload and its memory reservation. A different
+request must admit its view before a cache hit exposes the rows. Requests
+sharing a memory pool charge the payload once to the pool and separately
+against each request's own limit.
 
 The engine passes a borrowed [lookup scope](../crates/cassie-catalog/src/lib.rs)
 from the binding context to object resolution. The engine checks schema access
-and resolves stored objects against its maps. The catalog crate tracks
+and supplies metadata from its maps. The catalog crate resolves
+[user-defined types](../crates/cassie-catalog/src/user_types.rs) across enums,
+composites, domains and table rows. It also measures retained heap capacity
+and checks exact equality of [snapshot records](../crates/cassie-catalog/src/snapshot.rs).
+The engine supplies interruption checks and measures attached SQL expressions.
+The catalog crate tracks
 [publication and binding revisions](../crates/cassie-catalog/src/revisions.rs)
 for each set of maps. A detached snapshot starts with an empty cache even if
 it shares the same binding revision. Maintenance alone preserves cached query indexes
@@ -93,7 +112,15 @@ Lifecycle, query, document, vector, role, diagnostics, replay, snapshot, transac
 
 ## Midge Adapter
 
-`src/midge/adapter/mod.rs` is the concrete Midge adapter facade. Midge remains the only storage layer; do not introduce a backend trait or alternate storage abstraction.
+The [concrete Midge adapter](../crates/cassie-storage/src/adapter/mod.rs)
+lives in `cassie-storage`. Consumers import it and the
+[column batch codec](../crates/cassie-storage/src/column_batch_format_v1.rs)
+directly. The [engine hooks](../crates/cassie-engine/src/midge/adapter.rs)
+connect publication controls, value conversion and application errors to
+storage. The engine pairs each statement read with its transaction overlay.
+Midge remains the only storage layer.
+
+Within `crates/cassie-storage/src/` the adapter splits these responsibilities.
 
 - `adapter/core.rs`: `Midge` construction, family bootstrap, storage layout readiness, and layout compatibility checks.
 - `adapter/transactions.rs`: family transaction helpers and column-family lookup.
@@ -106,7 +133,7 @@ Persisted keys must continue to flow through `adapter/key_encoding.rs`; storage 
 
 Keep parser, binder, AST, and function metadata separate. When parser or binder files grow, split by statement family rather than by syntax token.
 
-Storage-adjacent acceleration such as column batches belongs in focused `src/midge/adapter/*` modules and must keep Midge as the direct storage layer. Do not add another storage abstraction for analytical overlays.
+Storage-adjacent acceleration such as column batches belongs in focused `cassie-storage` modules and must keep Midge as the direct storage layer. Do not add another storage abstraction for analytical overlays.
 
 Projection verification and consistency workflows should stay split by ownership: app-level manifest/export comparison logic in `src/app/consistency.rs`, serializable manifest/report metadata in `src/catalog/consistency.rs`, catalog view rows in `src/catalog/virtual_views_consistency.rs`, and Midge persistence beside the existing metadata adapter methods.
 

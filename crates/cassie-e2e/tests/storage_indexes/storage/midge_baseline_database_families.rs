@@ -1,7 +1,7 @@
 use cassie::app::Cassie;
 use cassie::catalog::canonical_relation_name;
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_storage::adapter::StorageFamily;
 
 use super::support_executor as support;
 use support::data_dir;

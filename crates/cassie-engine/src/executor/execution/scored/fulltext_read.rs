@@ -260,7 +260,7 @@ fn load_tokenized_read_documents(
         .open_session_row_cursor(
             session,
             &spec.collection,
-            crate::midge::adapter::RowDecode::ProjectedHistorical(scan_fields),
+            cassie_storage::adapter::RowDecode::ProjectedHistorical(scan_fields),
             controls,
         )
         .map_err(QueryError::from)?
@@ -463,7 +463,8 @@ fn try_execute_persisted_fulltext_filtered_read(
 }
 
 pub(super) struct PersistedFulltextRead {
-    pub(super) candidates: crate::midge::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
+    pub(super) candidates:
+        cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
     pub(super) search: filter::PreparedSearch,
     pub(super) search_context: filter::SearchContext,
     pub(super) memory: Vec<QueryMemoryReservation>,

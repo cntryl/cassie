@@ -3,11 +3,11 @@ use super::{
     BinaryOp, Cassie, CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
     LogicalPlan, QueryError, QueryExecutionControls, QuerySource, RowDecode, Value,
 };
-use crate::midge::adapter::time_series_indexes::{
+use crate::runtime::QueryMemoryReservation;
+use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
 };
-use crate::midge::adapter::DocumentRef;
-use crate::runtime::QueryMemoryReservation;
+use cassie_storage::adapter::DocumentRef;
 use time::Duration as TimeDuration;
 
 use super::projected_read::json_to_query_value;
@@ -635,9 +635,9 @@ fn non_negative_usize(value: i64) -> Option<usize> {
 }
 
 fn prune_hits_for_range(
-    hits: Vec<crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
+    hits: Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
     range: &TimestampRange,
-) -> Vec<crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
+) -> Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
     hits.into_iter()
         .filter(|hit| {
             let timestamp = crate::types::temporal::timestamp_order_text(&hit.timestamp);
@@ -810,7 +810,7 @@ fn min_bound_exclusive(
 }
 
 fn hit_bucket_count(
-    hits: &[crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit],
+    hits: &[cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit],
 ) -> usize {
     hits.iter()
         .map(|hit| hit.bucket_key.as_str())

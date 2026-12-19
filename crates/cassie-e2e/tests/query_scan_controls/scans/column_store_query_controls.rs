@@ -1,8 +1,8 @@
 use cassie::app::CassieError;
-use cassie::midge::adapter::{
+use cassie::types::Value;
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
-use cassie::types::Value;
 
 use super::support_column_store_controls::{payload, Fixture, COLLECTION};
 

@@ -1,6 +1,6 @@
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
-    Catalog, CompositeTypeMeta, EnumTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION,
+    Catalog, CollectionMeta, CompositeTypeMeta, EnumTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION,
     ENUM_TYPE_FORMAT_VERSION,
 };
 use crate::types::composite::CompositeField;
@@ -188,4 +188,28 @@ fn should_reject_a_regtype_qualified_for_another_database() {
         Err(ObjectIdentifierError::CrossDatabase(name))
             if name == "other_db.public.unknown_type"
     ));
+}
+
+#[test]
+fn should_not_label_a_foreign_database_row_type_as_a_current_regtype() {
+    // Arrange
+    let catalog = Catalog::new();
+    let mut collection = CollectionMeta::new("otherdb.public.foreign_row", None);
+    collection.storage_id = 81_000;
+    collection.row_type_object_id = 81_001;
+    collection.row_array_object_id = 81_002;
+    catalog.register_collection_meta_with_constraints(
+        collection,
+        vec![("value".to_owned(), DataType::Int)],
+        Vec::new(),
+    );
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
+    let foreign_oid = crate::catalog::object_identity::normal_oid(81_001).unwrap();
+
+    // Act
+    let label = scope.label(ObjectIdKind::RegType, foreign_oid);
+
+    // Assert
+    assert_eq!(label, foreign_oid.to_string());
 }

@@ -1,6 +1,6 @@
 use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 use super::support_sql as support;
 

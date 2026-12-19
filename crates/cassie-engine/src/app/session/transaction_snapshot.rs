@@ -3,10 +3,11 @@
 use std::mem::size_of;
 
 use super::{Arc, CassieError, CassieSession, SessionTransactionStatus, TransactionIsolation};
+use crate::app::StatementDataRead;
 use crate::app::TransactionErrorKind;
 use crate::catalog::ControlledCatalogSnapshot;
-use crate::midge::adapter::{Midge, RetainedRowFence, RetainedRowHistory, StatementDataRead};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_storage::adapter::{Midge, RetainedRowFence, RetainedRowHistory};
 
 pub(super) struct TransactionReadSnapshot {
     fence: parking_lot::Mutex<Option<Box<RetainedRowFence>>>,

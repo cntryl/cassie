@@ -5,10 +5,10 @@ pub(crate) mod authority_test_hooks;
 
 use std::time::Instant;
 
-use crate::executor::QueryResult;
 use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{AlterSchemaOperation, AlterTableOperation, ParsedStatement, QueryStatement};
 use crate::types::Value;
+use cassie_runtime::QueryResult;
 
 use super::{Cassie, CassieError, CassieSession, QueryExplainOutput};
 

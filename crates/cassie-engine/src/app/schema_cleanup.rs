@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError, CassieSession, QueryResult};
+use super::{Cassie, CassieError, CassieSession};
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     #[doc(hidden)]
@@ -89,7 +90,7 @@ mod tests {
 
     use super::Cassie;
     use crate::config::CassieRuntimeConfig;
-    use crate::midge::adapter::StorageOverlay;
+    use cassie_storage::adapter::StorageOverlay;
 
     #[test]
     fn should_defer_startup_schema_cleanup_inside_an_active_ddl_scope() {

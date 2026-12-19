@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::midge::adapter::Midge;
+use cassie_storage::adapter::Midge;
 
 use super::workloads::BenchContext;
 

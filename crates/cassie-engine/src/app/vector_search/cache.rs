@@ -113,7 +113,7 @@ impl Cassie {
     pub(super) fn cache_vector_search_result_controlled(
         &self,
         key: AdmittedVectorResultKey,
-        result: &crate::executor::QueryResult,
+        result: &cassie_runtime::QueryResult,
         controls: &QueryExecutionControls,
     ) {
         if self.catalog.version() != key.key.catalog_version

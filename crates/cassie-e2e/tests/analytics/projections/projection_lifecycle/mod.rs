@@ -6,17 +6,17 @@ use cassie::app::{Cassie, CassieError, CassieSession, StorageRetryKind};
 use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::catalog::{ProjectionVerificationState, ProjectionVersionState};
 use cassie::executor::set_projection_activation_failure_point;
-use cassie::midge::adapter::{
+use cassie::sql::ast::{
+    AlterMaterializedProjectionOperation, CopyFormat, CopyStatement, QueryStatement,
+};
+use cassie::types::Value;
+use cassie_storage::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
     set_projection_metadata_persistence_failure_point, set_projection_output_failure_point,
     set_projection_replay_metadata_commit_failure_point,
     set_projection_replay_post_commit_failure_point, set_projection_report_deletion_failure_point,
     set_schema_write_commit_barriers, ProjectionOutputFailurePoint, SchemaWritePausePoint,
 };
-use cassie::sql::ast::{
-    AlterMaterializedProjectionOperation, CopyFormat, CopyStatement, QueryStatement,
-};
-use cassie::types::Value;
 
 use super::support_sql as support;
 use support::*;

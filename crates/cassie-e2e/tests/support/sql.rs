@@ -3,7 +3,7 @@ use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::NormalizedVectorRecord;
 use cassie::embeddings::{openai::OpenAiConfig, DEFAULT_EMBEDDING_MODEL};
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -234,7 +234,7 @@ pub fn clear_time_series_sidecars(cassie: &Cassie, collection: &str, index_name:
 ///
 /// Panics if the supplied test data is invalid or a required fixture operation fails.
 #[must_use]
-pub fn explain_plan_text(result: &cassie::executor::QueryResult) -> &str {
+pub fn explain_plan_text(result: &cassie_runtime::QueryResult) -> &str {
     match &result.rows()[0][0] {
         cassie::types::Value::String(plan) => plan,
         _ => panic!("expected textual plan"),

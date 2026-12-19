@@ -409,10 +409,7 @@ fn revision_of(fixture: &SqlFixture, table: &str) -> u64 {
         .map(|collection| collection.name)
         .find(|name| name == table || name.ends_with(&suffix))
         .expect("table is registered");
-    fixture
-        .cassie
-        .catalog
-        .relation_row_type(&name)
+    cassie_catalog::user_types::relation_row_type(&fixture.cassie.catalog, &name, true)
         .expect("table has a row type")
         .revision
 }

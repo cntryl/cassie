@@ -530,12 +530,12 @@ fn should_replay_unapplied_vector_backfill_after_publication_interruption() {
         "INSERT INTO recover_backfill (id, body) VALUES ('a', 'hello'), ('b', 'world')",
         vec![],
     );
-    cassie::midge::adapter::set_index_publication_failure_point(true);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
 
     // Act
     let session = cassie.create_session("tester", None);
     let result = cassie.execute_sql(&session, "CREATE INDEX recover_idx ON recover_backfill USING vector (embedding) WITH (source_field = body)", vec![]);
-    cassie::midge::adapter::set_index_publication_failure_point(false);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
 
     // Assert
     assert!(result.is_err());
@@ -571,8 +571,8 @@ fn should_replay_atomic_vector_backfill_after_data_commit_failure() {
         "INSERT INTO recover_backfill (id, body) VALUES ('a', 'hello'), ('b', 'world')",
         vec![],
     );
-    cassie::midge::adapter::set_document_write_storage_failures(
-        cassie::midge::adapter::DocumentWriteStorageFailure::Fenced,
+    cassie_storage::adapter::set_document_write_storage_failures(
+        cassie_storage::adapter::DocumentWriteStorageFailure::Fenced,
         1,
     );
 
@@ -617,13 +617,13 @@ fn should_replay_committed_rest_vector_backfill_after_sidecar_failure() {
         embedding_of(&cassie, "recover_backfill", "b"),
         Value::Null
     ));
-    cassie::midge::adapter::set_document_write_failure_point(Some(
-        cassie::midge::adapter::DocumentWriteFailurePoint::VectorState,
+    cassie_storage::adapter::set_document_write_failure_point(Some(
+        cassie_storage::adapter::DocumentWriteFailurePoint::VectorState,
     ));
 
     // Act
     let result = rest_index(&cassie, "recover_backfill");
-    cassie::midge::adapter::set_document_write_failure_point(None);
+    cassie_storage::adapter::set_document_write_failure_point(None);
 
     // Assert
     assert!(result.is_err());
@@ -666,13 +666,13 @@ fn should_expose_rollup_debt_after_committed_backfill_failure() {
         .any(|value| value.as_str().is_some_and(
             |plan| plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none")
         )));
-    cassie::midge::adapter::set_document_write_failure_point(Some(
-        cassie::midge::adapter::DocumentWriteFailurePoint::VectorState,
+    cassie_storage::adapter::set_document_write_failure_point(Some(
+        cassie_storage::adapter::DocumentWriteFailurePoint::VectorState,
     ));
 
     // Act
     let result = rest_index(&cassie, "recover_backfill");
-    cassie::midge::adapter::set_document_write_failure_point(None);
+    cassie_storage::adapter::set_document_write_failure_point(None);
     let debt = run(&cassie, "SELECT artifact FROM pg_catalog.pg_maintenance_debt WHERE collection = 'postgres.public.recover_backfill' AND artifact = 'rollup'", vec![]);
 
     let after = run(&cassie, explain_sql, vec![]);
@@ -687,10 +687,10 @@ fn should_expose_rollup_debt_after_committed_backfill_failure() {
 }
 
 fn interrupt_before_backfill(cassie: &Cassie) {
-    cassie::midge::adapter::set_index_publication_failure_point(true);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
     let session = cassie.create_session("tester", None);
     let result = cassie.execute_sql(&session, "CREATE INDEX recover_idx ON recover_backfill USING vector (embedding) WITH (source_field = body)", vec![]);
-    cassie::midge::adapter::set_index_publication_failure_point(false);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
     assert!(result.is_err());
 }
 

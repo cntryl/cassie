@@ -9,7 +9,6 @@ use super::{
     SourceRowShape, StreamingJoinSpec,
 };
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{DocumentRef, RowDecode, RowTraversal};
 use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::runtime::owned_memory::grow_vec;
 use crate::runtime::QueryMemoryReservation;
@@ -17,6 +16,7 @@ use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::DataType;
 use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::{DocumentRef, RowDecode, RowTraversal};
 
 pub(super) struct IntegerColumns {
     left: IntegerColumn,

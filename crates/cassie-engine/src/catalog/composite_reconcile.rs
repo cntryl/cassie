@@ -44,8 +44,11 @@ impl Catalog {
             self.list_collections()
                 .into_iter()
                 .filter_map(|collection| {
-                    self.relation_row_type_unconstrained(&collection.name)
-                        .map(|descriptor| (descriptor.oid, descriptor))
+                    cassie_catalog::user_types::relation_row_type_unconstrained(
+                        self,
+                        &collection.name,
+                    )
+                    .map(|descriptor| (descriptor.oid, descriptor))
                 }),
         );
         if types.is_empty() {

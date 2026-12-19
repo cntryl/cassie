@@ -11,11 +11,9 @@
 use std::collections::BTreeMap;
 
 use super::{CassieError, CassieSession, FailureAuthorityIdentity, SessionTransactionStatus};
-use crate::executor::{
-    retained_memory::{add, mul},
-    QueryResult,
-};
+use crate::executor::retained_memory::{add, mul};
 use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
 /// Most cursors one session may hold open at once.

@@ -306,7 +306,8 @@ impl ObjectScope<'_> {
                 identity: builtin_type_text(row),
             });
         }
-        let (schema, name, is_array) = self.user_type_parts(oid)?;
+        let (schema, name, is_array) =
+            cassie_catalog::user_types::user_type_parts(self.catalog, self.scope.database, oid)?;
         let qualified = format!("{}.{}", quote_identifier(&schema), quote_identifier(&name));
         Some(if is_array {
             TypeIdentity {
@@ -321,33 +322,6 @@ impl ObjectScope<'_> {
                 identity: qualified,
             }
         })
-    }
-
-    /// Schema, name and array-ness of a user-defined type. Every user type
-    /// family registers here, so a new family is identified by adding it.
-    pub(super) fn user_type_parts(&self, oid: u32) -> Option<(String, String, bool)> {
-        if let Some(metadata) = self.catalog.get_composite_type_by_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), false));
-        }
-        if let Some(metadata) = self.catalog.get_composite_type_by_array_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), true));
-        }
-        if let Some(metadata) = self.catalog.get_domain_type_by_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), false));
-        }
-        if let Some(metadata) = self.catalog.get_domain_type_by_array_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), true));
-        }
-        if let Some(metadata) = self.catalog.get_enum_type_by_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), false));
-        }
-        if let Some(metadata) = self.catalog.get_enum_type_by_array_oid(oid) {
-            return Some((metadata.schema_name(), metadata.local_name(), true));
-        }
-        // Every table owns a row type named like the table.
-        let (table, _, is_array) = self.catalog.relation_row_type_by_oid(oid)?;
-        let (schema, name) = self.stored_relation_parts(&table)?;
-        Some((schema, name, is_array))
     }
 }
 

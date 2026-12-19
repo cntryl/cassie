@@ -143,7 +143,7 @@ impl Cassie {
                     .find(|field| field.name == reference.referenced_column)
             })
             .and_then(|field| {
-                crate::midge::adapter::canonical_field_value(&field.data_type, &reference.value)
+                cassie_storage::adapter::canonical_field_value(&field.data_type, &reference.value)
             })
             .unwrap_or_else(|| reference.value.clone())
     }

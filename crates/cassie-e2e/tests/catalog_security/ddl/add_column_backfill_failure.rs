@@ -2,8 +2,8 @@
 //! durable, so the in-memory catalog must agree and a retry must resume it.
 use crate::support_sql::canonical_test_collection;
 use crate::support_sql_fixture::sql_fixture;
-use cassie::midge::adapter::set_field_add_backfill_failure_point;
 use cassie::types::Value;
+use cassie_storage::adapter::set_field_add_backfill_failure_point;
 
 const ADD: &str = "ALTER TABLE bf ADD COLUMN added INT DEFAULT 7";
 

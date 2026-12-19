@@ -10,10 +10,10 @@ use super::{
     ProjectedFilteredReadSpec, ProjectedReadFinalization, QueryError, QueryMemoryReservation,
 };
 use crate::catalog::collections::CollectionStorageMode;
-use crate::midge::adapter::RowTraversal;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_storage::adapter::RowTraversal;
 
 mod survivors;
 use survivors::OrderedSurvivors;

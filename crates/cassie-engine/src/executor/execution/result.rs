@@ -1,9 +1,10 @@
 use super::{
     aggregate, Cassie, CmpOrdering, FunctionMeta, HashMap, HashSet, PhysicalPlan, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    QueryExecutionControls, Value,
 };
 use crate::executor::batch::RowAccess;
 use crate::executor::semantic::{compare_values, SemanticKey};
+use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
 #[cfg(test)]

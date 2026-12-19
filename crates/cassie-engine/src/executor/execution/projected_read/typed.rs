@@ -200,9 +200,9 @@ fn open_stream<'a>(
     controls: &'a QueryExecutionControls,
 ) -> Result<Option<scan::TypedScanStream<'a>>, QueryError> {
     let traversal = if plan.limit_value().is_some() {
-        crate::midge::adapter::RowTraversal::VisitedRows
+        cassie_storage::adapter::RowTraversal::VisitedRows
     } else {
-        crate::midge::adapter::RowTraversal::CompleteSource
+        cassie_storage::adapter::RowTraversal::CompleteSource
     };
     scan::TypedScanStream::open_with_traversal(
         cassie, session, collection, fields, traversal, controls,
@@ -512,7 +512,11 @@ mod tests {
             .expect("last row");
         cassie
             .midge
-            .raw_put(crate::midge::adapter::StorageFamily::Data, &key, &[u8::MAX])
+            .raw_put(
+                cassie_storage::adapter::StorageFamily::Data,
+                &key,
+                &[u8::MAX],
+            )
             .expect("corrupt tail");
         let statement =
             crate::sql::parse_statement("SELECT payload FROM typed_terminal").expect("statement");

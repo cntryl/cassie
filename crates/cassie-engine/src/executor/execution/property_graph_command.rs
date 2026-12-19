@@ -6,7 +6,7 @@
 //! graph never touches the tables it maps or their rows.
 
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
@@ -19,6 +19,7 @@ use crate::sql::ast::{
 use crate::types::DataType;
 use cassie_binder::BindingContext;
 use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 const DUPLICATE_OBJECT: &str = "42710";
 const UNDEFINED_COLUMN: &str = "42703";

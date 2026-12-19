@@ -6,11 +6,11 @@ use std::mem::size_of;
 
 use crate::catalog::collections::CollectionStorageMode;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::midge::adapter::fulltext_retrieval::PointRow;
-use crate::midge::adapter::{DocumentRef, ProvenValue, RowDecode};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, SelectItem};
+use cassie_storage::adapter::fulltext_retrieval::PointRow;
+use cassie_storage::adapter::{DocumentRef, ProvenValue, RowDecode};
 
 use super::{
     scan, BatchRow, Chain, ColumnIdentifierPath, DataType, Expr, QueryError, Relation,

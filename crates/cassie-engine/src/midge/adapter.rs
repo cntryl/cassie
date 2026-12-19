@@ -1,19 +1,8 @@
-//! Engine compatibility facade for the storage-owned Midge adapter.
+//! Engine hooks around the storage-owned Midge adapter.
 
-pub(crate) use crate::app::{StatementDataRead, StatementReadScope};
-pub use cassie_storage::adapter::*;
-pub use cassie_storage::adapter::{canonical_field_value, index_key_field_value};
-pub use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest};
-
-pub mod column_batch_format_v1;
-pub use column_batch_format_v1::{
-    column_chunk_codec_for_test, decode_column_batch_manifest_for_test,
-    decode_column_chunk_for_test, decode_row_id_chunk_for_test,
-    decode_selected_column_chunk_for_test, encode_column_batch_manifest_for_test,
-    encode_column_chunk_for_test, encode_for_column_chunk_for_test,
-    encode_plain_column_chunk_for_test, encode_row_id_chunk_for_test,
-};
-
+#[cfg(test)]
+#[path = "adapter/column_batch_boolean_source_tests.rs"]
+mod column_batch_boolean_source_tests;
 #[cfg(test)]
 #[path = "adapter/column_vector_equivalence_tests.rs"]
 mod column_vector_equivalence_tests;
@@ -159,11 +148,6 @@ pub(crate) mod statement_read {
 #[cfg(test)]
 #[path = "adapter"]
 pub(crate) mod query_scan_control {
-    pub use cassie_storage::adapter::{
-        current_query_scan_control_scope, query_scan_control_test_guard,
-        set_query_scan_cancellation_after_entries, should_cancel_controlled_query_scan,
-    };
-
     #[path = "query_scan_control_tests.rs"]
     mod tests;
 }
@@ -405,5 +389,29 @@ mod error_roundtrip_tests {
 
         // Assert
         assert!(matches!(restored, CassieError::Parse(message) if message == "bad stored JSON"));
+    }
+}
+
+#[cfg(test)]
+mod storage_codec_error_tests {
+    use crate::app::CassieError;
+
+    #[test]
+    fn should_keep_malformed_chunk_sqlstate_after_storage_conversion() {
+        // Arrange
+        let malformed = b"bad";
+
+        // Act
+        let error = cassie_storage::column_batch_format_v1::decode_column_chunk(malformed)
+            .map_err(CassieError::from)
+            .expect_err("malformed bytes");
+
+        // Assert
+        assert_eq!(error.sql_state(), "42601");
+        assert!(matches!(
+            error,
+            CassieError::Parse(ref message)
+                if message == "truncated column-batch record"
+        ));
     }
 }

@@ -159,9 +159,9 @@ pub(super) fn project_payload_fields(
 #[cfg(test)]
 mod tests {
     use super::{vector_search_columns, vector_search_row};
-    use crate::midge::adapter::DocumentRef;
     use crate::types::{DataType, Value};
     use cassie_catalog::{CollectionSchema, FieldMeta};
+    use cassie_storage::adapter::DocumentRef;
 
     fn schema(fields: &[(&str, DataType)]) -> CollectionSchema {
         CollectionSchema {

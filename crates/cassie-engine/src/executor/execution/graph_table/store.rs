@@ -80,7 +80,7 @@ pub(super) fn read_rows(
         None,
         false,
         table,
-        crate::midge::adapter::RowTraversal::CompleteSource,
+        cassie_storage::adapter::RowTraversal::CompleteSource,
     )?;
     env.controls.check_interruption()?;
     let count = batches

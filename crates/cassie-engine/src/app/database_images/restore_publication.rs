@@ -3,11 +3,10 @@
 use super::{Cassie, CassieError};
 use crate::app::query_implicit_ddl::lock_publication;
 use crate::catalog::{Catalog, DatabaseMeta, IndexMeta, MaintenanceDebtMeta};
-use crate::midge::adapter::{
-    PublicationControlScope, RestoredDatabaseCatalog, StagedDatabaseFamily,
-};
+use crate::midge::adapter::PublicationControlScope;
 use crate::runtime::QueryExecutionControls;
 use cassie_core::catalog::object_identity::available_legacy_index_oid;
+use cassie_storage::adapter::{RestoredDatabaseCatalog, StagedDatabaseFamily};
 use std::time::Instant;
 
 impl Cassie {

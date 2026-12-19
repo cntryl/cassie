@@ -2,7 +2,7 @@
 
 use cassie::app::Cassie;
 use cassie::app::CassieSession;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_lexkey::LexKey;
 
 use super::support_sql as support;

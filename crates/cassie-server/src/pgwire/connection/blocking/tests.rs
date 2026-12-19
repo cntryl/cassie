@@ -37,7 +37,7 @@ fn should_record_pgwire_worker_observation_on_the_executing_thread() {
                 cassie
                     .midge
                     .raw_put(
-                        crate::midge::adapter::StorageFamily::Schema,
+                        cassie_storage::adapter::StorageFamily::Schema,
                         b"attribution-probe",
                         b"value",
                     )
@@ -72,7 +72,7 @@ fn should_mark_panicked_worker_observation_incomplete_after_a_native_commit() {
         "attribution_panic_probe",
         |cassie| -> Result<(), CassieError> {
             cassie.midge.raw_put(
-                crate::midge::adapter::StorageFamily::Schema,
+                cassie_storage::adapter::StorageFamily::Schema,
                 b"attribution-panic-probe",
                 b"value",
             )?;

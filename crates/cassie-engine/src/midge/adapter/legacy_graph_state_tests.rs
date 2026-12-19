@@ -1,6 +1,6 @@
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{
+use cassie_storage::adapter::{
     legacy_graph_prefixes_for_diagnostics, legacy_graph_sample_keys_for_diagnostics, StorageFamily,
 };
 

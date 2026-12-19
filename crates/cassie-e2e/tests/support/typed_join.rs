@@ -1,7 +1,7 @@
 //! Isolated configured joins for typed-versus-existing execution comparisons.
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::executor::QueryResult;
+use cassie_runtime::QueryResult;
 
 pub struct JoinFixture {
     pub cassie: Cassie,

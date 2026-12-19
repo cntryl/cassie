@@ -775,6 +775,7 @@ dependencies = [
  "cassie-catalog",
  "cassie-engine",
  "cassie-runtime",
+ "cassie-storage",
  "cntryl-stress",
  "http-body-util",
  "hyper",
@@ -834,8 +835,10 @@ version = "0.1.0"
 dependencies = [
  "cassie-core",
  "cassie-sql",
+ "cassie-vector",
  "parking_lot 0.13.0",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

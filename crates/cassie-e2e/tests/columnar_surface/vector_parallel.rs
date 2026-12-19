@@ -3,8 +3,8 @@
 //! default.
 
 use super::pair::{with_pair_config, Pair};
-use cassie::midge::adapter::ColumnVectorReadSnapshot;
 use cassie::types::Value;
+use cassie_storage::adapter::ColumnVectorReadSnapshot;
 
 const ROWS: usize = 1_300;
 const CHUNK: usize = 260;

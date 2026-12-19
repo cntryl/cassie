@@ -438,7 +438,7 @@ fn finish_waiting_upsert(
     owner: &cassie::app::CassieSession,
     waiter: &cassie::app::CassieSession,
     sql: &str,
-) -> cassie::executor::QueryResult {
+) -> cassie_runtime::QueryResult {
     std::thread::scope(|scope| {
         let worker = scope.spawn(|| cassie.execute_sql(waiter, sql, vec![]));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

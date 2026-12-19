@@ -1,7 +1,14 @@
 //! SQL name resolution, type selection and session binding inputs.
 
 pub mod aliases;
+pub mod ast;
+pub mod catalog_scope;
+pub mod check_comparison;
 pub mod conditional;
+pub mod cte_identity;
+pub mod definition_guard;
+pub mod parser;
+pub mod source_identity;
 
 use cassie_catalog::{normalize_search_path, LookupScope};
 use cassie_core::catalog::scope::DEFAULT_SCHEMA;

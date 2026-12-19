@@ -1,4 +1,4 @@
-pub(crate) mod check_comparison;
+pub(crate) use cassie_binder::check_comparison;
 pub(crate) mod literal_inputs;
 #[doc(hidden)]
 pub mod parse_analysis;
@@ -7,23 +7,23 @@ use std::collections::HashMap;
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
 
-pub mod ast;
+pub use cassie_binder::ast;
 pub mod binder;
-pub(crate) mod catalog_scope;
-#[doc(hidden)]
-pub use cassie_sql::column_identifier::ColumnIdentifierPath;
-pub(crate) mod cte_identity;
-pub(crate) mod definition_guard;
+pub(crate) use cassie_binder::catalog_scope;
+pub(crate) use cassie_binder::cte_identity;
+pub(crate) use cassie_binder::definition_guard;
 pub use cassie_expressions::functions;
 pub(crate) use cassie_expressions::values::numeric_comparison;
+#[doc(hidden)]
+pub use cassie_sql::column_identifier::ColumnIdentifierPath;
 pub mod pagination;
 mod parameters;
 pub mod parser;
+pub(crate) use cassie_binder::source_identity;
 pub(crate) use cassie_catalog::subquery_outcome;
 pub(crate) use cassie_expressions::functions::series_signature;
 pub(crate) use cassie_sql::projection_slot;
 pub(crate) use subquery_outcome::{SubqueryExprWidthError, SubqueryOutcome};
-mod source_identity;
 mod source_types;
 pub(crate) mod table_sources;
 pub(crate) use cassie_expressions::functions::timetz_format_signature;

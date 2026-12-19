@@ -1,20 +1,20 @@
 //! Engine diagnostics for the persisted CHECK shape.
 
-use crate::catalog::ConstraintCheck;
+use cassie_catalog::catalog::ConstraintCheck;
 use cassie_runtime::CassieError;
-pub(crate) use cassie_sql::definition_guard::{field_type, literal};
+pub use cassie_sql::definition_guard::{field_type, literal};
 
-pub(crate) fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
+pub fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
     cassie_sql::definition_guard::validate(check)
-        .map_err(crate::sql::definition_guard::definition_error)
+        .map_err(crate::definition_guard::definition_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::ConstraintOperator;
-    use crate::sql::ast::Expr;
-    use crate::types::DataType;
+    use cassie_catalog::catalog::ConstraintOperator;
+    use crate::ast::Expr;
+    use cassie_core::types::DataType;
     use cassie_sql::definition_guard::exact_eq;
     #[test]
     fn should_reject_shapes_outside_the_prepared_simple_comparison() {
@@ -34,7 +34,7 @@ mod tests {
                 operator: ConstraintOperator::IsNotDistinctFrom,
                 value: 7.into(),
                 bound_expression: Some(Box::new(
-                    crate::sql::parser::parse_expression(sql).expect("expression"),
+                    crate::parser::parse_expression(sql).expect("expression"),
                 )),
             };
             // Act
@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn should_distinguish_cast_provenance_in_check_metadata_identity() {
         // Arrange
-        let left = crate::sql::parser::parse_expression("CAST(n AS BIGINT) IS NOT DISTINCT FROM 7")
+        let left = crate::parser::parse_expression("CAST(n AS BIGINT) IS NOT DISTINCT FROM 7")
             .expect("simple check");
         let mut right = left.clone();
         let Expr::Binary { left: operand, .. } = &mut right else {

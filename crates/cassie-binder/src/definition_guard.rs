@@ -1,59 +1,59 @@
 //! Engine diagnostics for the persisted syntax contract.
 
-use super::ast::{CreateRollupStatement, Expr, ParsedStatement};
-use crate::catalog::{
+use crate::ast::{CreateRollupStatement, Expr, ParsedStatement};
+use cassie_catalog::catalog::{
     FieldConstraint, IndexMeta, MaterializedProjectionMeta, RollupMeta, ViewMeta,
 };
 use cassie_runtime::CassieError;
 
 use cassie_sql::definition_guard as syntax;
-pub(crate) use syntax::null_safe_default;
+pub use syntax::null_safe_default;
 
 /// Reports a persisted-syntax violation as the query error.
-pub(crate) fn definition_error(error: syntax::DefinitionError) -> CassieError {
+pub fn definition_error(error: syntax::DefinitionError) -> CassieError {
     match error {
         syntax::DefinitionError::Unsupported(message) => CassieError::Unsupported(message),
         syntax::DefinitionError::Execution(message) => CassieError::Execution(message),
     }
 }
 
-pub(crate) fn expression(expr: &Expr) -> Result<(), CassieError> {
+pub fn expression(expr: &Expr) -> Result<(), CassieError> {
     syntax::expression(expr).map_err(definition_error)
 }
 
-pub(crate) fn query_sql(sql: &str) -> Result<(), CassieError> {
+pub fn query_sql(sql: &str) -> Result<(), CassieError> {
     syntax::query_sql(sql).map_err(definition_error)
 }
 
-pub(crate) fn statement(query: &ParsedStatement) -> Result<(), CassieError> {
+pub fn statement(query: &ParsedStatement) -> Result<(), CassieError> {
     syntax::statement(query).map_err(definition_error)
 }
 
-pub(crate) fn create_rollup(definition: &CreateRollupStatement) -> Result<(), CassieError> {
+pub fn create_rollup(definition: &CreateRollupStatement) -> Result<(), CassieError> {
     syntax::create_rollup(definition).map_err(definition_error)
 }
 
-pub(crate) fn legacy_expression(expr: &Expr) -> Result<(), CassieError> {
+pub fn legacy_expression(expr: &Expr) -> Result<(), CassieError> {
     syntax::legacy_expression(expr).map_err(definition_error)
 }
 
-pub(crate) fn legacy_expression_sql(sql: &str) -> Result<(), CassieError> {
+pub fn legacy_expression_sql(sql: &str) -> Result<(), CassieError> {
     syntax::legacy_expression_sql(sql).map_err(definition_error)
 }
 
-pub(crate) fn legacy_query_sql(sql: &str) -> Result<(), CassieError> {
+pub fn legacy_query_sql(sql: &str) -> Result<(), CassieError> {
     syntax::legacy_query_sql(sql).map_err(definition_error)
 }
 
-pub(crate) fn legacy_statement(query: &ParsedStatement) -> Result<(), CassieError> {
+pub fn legacy_statement(query: &ParsedStatement) -> Result<(), CassieError> {
     syntax::legacy_statement(query).map_err(definition_error)
 }
 
-pub(crate) fn constraints(constraints: &[FieldConstraint]) -> Result<(), CassieError> {
+pub fn constraints(constraints: &[FieldConstraint]) -> Result<(), CassieError> {
     syntax::constraints(constraints).map_err(definition_error)
 }
 
-pub(crate) fn index(metadata: &IndexMeta) -> Result<(), CassieError> {
+pub fn index(metadata: &IndexMeta) -> Result<(), CassieError> {
     syntax::index(
         metadata.definition_semantics_version,
         &metadata.expressions,
@@ -62,15 +62,15 @@ pub(crate) fn index(metadata: &IndexMeta) -> Result<(), CassieError> {
     .map_err(definition_error)
 }
 
-pub(crate) fn view(metadata: &ViewMeta) -> Result<(), CassieError> {
+pub fn view(metadata: &ViewMeta) -> Result<(), CassieError> {
     syntax::query(metadata.definition_semantics_version, &metadata.query).map_err(definition_error)
 }
 
-pub(crate) fn projection(metadata: &MaterializedProjectionMeta) -> Result<(), CassieError> {
+pub fn projection(metadata: &MaterializedProjectionMeta) -> Result<(), CassieError> {
     syntax::query(metadata.definition_semantics_version, &metadata.query).map_err(definition_error)
 }
 
-pub(crate) fn rollup(metadata: &RollupMeta) -> Result<(), CassieError> {
+pub fn rollup(metadata: &RollupMeta) -> Result<(), CassieError> {
     let expressions = metadata
         .group_keys
         .iter()
@@ -91,7 +91,7 @@ pub(crate) fn rollup(metadata: &RollupMeta) -> Result<(), CassieError> {
 }
 
 #[cfg(test)]
-pub(crate) fn encoded_expression(sql: &str) -> Result<(), CassieError> {
+pub fn encoded_expression(sql: &str) -> Result<(), CassieError> {
     syntax::encoded_expression(sql).map_err(definition_error)
 }
 
@@ -106,7 +106,7 @@ mod tests {
         // Act
         for sql in cases {
             let expression =
-                crate::sql::parser::parse_expression(sql).expect("function clause syntax");
+                crate::parser::parse_expression(sql).expect("function clause syntax");
             let error = super::expression(&expression)
                 .expect_err("scalar modifiers cannot enter persisted definitions");
 
@@ -114,7 +114,7 @@ mod tests {
             assert_eq!(error.descriptor().sql_state, "42809");
         }
         let control =
-            crate::sql::parser::parse_expression("LOWER(ALL label)").expect("valid ALL control");
+            crate::parser::parse_expression("LOWER(ALL label)").expect("valid ALL control");
         assert!(super::expression(&control).is_ok());
     }
 }

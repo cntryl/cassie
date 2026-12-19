@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn should_reject_window_sublinks_before_serialized_index_expression_publication() {
     // Arrange
-    let expression = crate::sql::parser::parse_expression(
+    let expression = crate::parser::parse_expression(
         "(SELECT var_pop(n) FILTER(WHERE keep) OVER() FROM records)",
     )
     .expect("window scalar sublink");

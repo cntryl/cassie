@@ -1,10 +1,10 @@
 //! CTE declarations and bound Cte sources already carry resolved identifier data.
 
-use super::IdentifierPath;
+use crate::ast::IdentifierPath;
 
 /// Only an unbound, unqualified collection can name a visible CTE. Do not parse
 /// a declaration or bound Cte String here: embedded dots and quotes are data.
-pub(crate) fn reference_name(path: &IdentifierPath) -> Option<&str> {
+pub fn reference_name(path: &IdentifierPath) -> Option<&str> {
     match path.components() {
         [component] => Some(component.value()),
         _ => None,
@@ -13,11 +13,11 @@ pub(crate) fn reference_name(path: &IdentifierPath) -> Option<&str> {
 
 /// Encodes resolved data for existing SQL-text qualification interfaces. This
 /// rendering is never a namespace key or producer identity.
-pub(crate) fn qualifier(name: &str) -> String {
-    crate::catalog::canonical_identifier_component(name)
+pub fn qualifier(name: &str) -> String {
+    cassie_catalog::catalog::canonical_identifier_component(name)
 }
 
 /// Existing row lookup folds qualifier case, while preserving one component.
-pub(crate) fn folded_qualifier(name: &str) -> String {
-    crate::catalog::canonical_identifier_component(&name.to_ascii_lowercase())
+pub fn folded_qualifier(name: &str) -> String {
+    cassie_catalog::catalog::canonical_identifier_component(&name.to_ascii_lowercase())
 }

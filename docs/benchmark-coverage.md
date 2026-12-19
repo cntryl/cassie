@@ -630,3 +630,35 @@ comparisons also run outside timing.
 | Composite attribute rewrite and ambiguity, `lifecycle/composite_field_rename`; domain constraint and cast changes, `lifecycle/domain_constraints`, `domain_view_text` | ALTER TYPE attribute rename and ALTER DOMAIN, composite and domain view attachment | Quoted field selections, ambiguity, cast spellings, domain constraint changes | Dependent view and constraint workflows with expected output labels and types | Existing typed alteration suites exercise publication; embed real rewrite when selected for optimization | `CAST` and `::`, quoted and escaped literals, repeated matches, ambiguous ownership, expected SQLSTATE | Planned | Descriptor publication, dependency lookup and application of changed types belong to catalog/engine |
 | Enum labels and stored enum references, `lifecycle/{enum_labels,enum_descriptor_reference}`, `enum_view_text` | CREATE or ALTER TYPE, dependent view references and enum label changes | UTF-8 byte boundary, enum cast/literal recognition | Multi-label validation and nested descriptor search | Existing named-enum SQL tests exercise ALTER semantics | UTF-8 validity, duplicates, nested type IDs, exact unaffected text | Planned | Catalog metadata rebuild and row storage rewrite use separate owners |
 | Index ordering eligibility, `lifecycle/index_key_order` | Index probe canonicalization and SQL ordered reads in the engine | Scalar and domain equality, supported and unsupported sort types, missing type | — | Existing ordered-index correctness cases | Compare documented value-order and equality rules for supported types | Planned | The helpers classify a type with a constant-size branch. Encoded keys, index probes, fallback filters and ordered scans belong to storage and executor |
+
+### DDL optimization targets
+
+The preregistered targets use six alternating default-profile A `6e4a3d76`
+and B `4ecc9585` pairs at matched executable paths. Targets are
+latency reductions against B, with unchanged result and state oracles.
+The p95 summarizes measured sample means per completed operation.
+
+| Workload | A median / p95 | B median / p95 | C median goal |
+| --- | ---: | ---: | ---: |
+| Tier 1 same-suffix miss | 3.113 µs / 3.138 µs | 1.444 µs / 1.452 µs | ≤0.866 µs (40% lower) |
+| Tier 2 generated drop, 128 fields | 97.213 µs / 98.652 µs | 33.889 µs / 35.256 µs | ≤22.028 µs (35% lower) |
+| Tier 2 same-suffix miss, 128 fields | 98.036 µs / 99.407 µs | 33.352 µs / 34.328 µs | ≤20.011 µs (40% lower) |
+| Tier 3 same-suffix miss, 100,000 rows | 68.357 µs / 68.697 µs | 53.978 µs / 54.332 µs | ≤49.660 µs (8% lower) |
+
+The wrong-suffix statement estimates the embedded cost after removing
+most generated-name work. It provides the reference for the smaller
+Tier 3 target, where parsing, coordination and result handling still run.
+
+The candidate is a private generated-name matcher inside
+`plan_constraint_drop`. It reuses the full kind suffix and matching
+field slice for index selection and declaration edits. The existing
+local table parser supplies identifier semantics and explicit aliases
+use the same ASCII-only equality. Index precedence, inactive flags,
+diagnostics and the query resource limits continue to follow the
+existing plan.
+
+Require at least five faster pairs out of six and a median effect
+above both 5% and twice the median absolute deviation for a speed
+claim. Repeat controls with more than 5% median or p95 slowdown
+or inconsistent quality. Keep the index-attachment and wrong-suffix
+paths as controls and record the singleton key case separately.

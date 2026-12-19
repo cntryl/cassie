@@ -1,6 +1,6 @@
 use super::*;
 use cassie_sql::catalog_declarations::{IndexKind, IndexMeta};
-use cassie_sql::declarations::NotNullOwnership;
+use cassie_sql::declarations::{ConstraintCheck, ConstraintOperator, NotNullOwnership};
 
 type FieldConstraint = cassie_sql::declarations::FieldConstraint<()>;
 
@@ -495,24 +495,152 @@ fn should_leave_composite_key_untouched_when_last_member_is_named() {
 }
 
 #[test]
-fn should_match_only_the_canonical_generated_constraint_name_when_unnamed() {
+fn should_match_only_the_canonical_generated_name_for_a_quoted_table() {
+    // Arrange
+    let table = r#"store.public."Café.Orders""#;
+    let mut unique = FieldConstraint::new("café_id_");
+    unique.unique = true;
+    let matching_name = "CAFé.ORDERS_CAFé_ID__UNIQUE";
+    let wrong_names = [
+        "store.public.café.orders_café_id__unique",
+        "CAFÉ.ORDERS_CAFé_ID__UNIQUE",
+        "CAFé.ORDERS_CAFÉ_ID__UNIQUE",
+        "café.orders_café_id_unique",
+        "café.orders-café_id__unique",
+        "unique",
+    ];
+
+    // Act
+    let plan = plan_constraint_drop(table, vec![unique.clone()], matching_name, false)
+        .expect("valid drop")
+        .expect("matching constraint exists");
+    let misses =
+        wrong_names.map(|name| plan_constraint_drop(table, vec![unique.clone()], name, true));
+
+    // Assert
+    assert_eq!(
+        plan.dropped_index.as_deref(),
+        Some("Café.Orders_café_id__unique")
+    );
+    assert_eq!(plan.constrained_unique_fields, ["café_id_"]);
+    unique.unique = false;
+    assert_eq!(plan.remaining_constraints, [unique]);
+    for (name, miss) in wrong_names.into_iter().zip(misses) {
+        assert!(miss.expect("IF EXISTS is valid").is_none(), "{name}");
+    }
+}
+
+#[test]
+fn should_drop_only_the_generated_constraint_kind_requested() {
     // Arrange
     let table = "orders";
-    let field = "café_id";
-    let kind = "FOREIGN KEY";
+    let mut constraint = foreign_key("parent_id", "fk", "parents", "id");
+    constraint.foreign_key_name = None;
+    constraint.primary_key = true;
+    constraint.primary_key_ordinal = Some(0);
+    constraint.check = Some(ConstraintCheck {
+        field: "parent_id".to_owned(),
+        operator: ConstraintOperator::Gt,
+        value: serde_json::json!(0),
+        bound_expression: None,
+    });
+    let mut without_primary = constraint.clone();
+    without_primary.primary_key = false;
+    without_primary.primary_key_ordinal = None;
+    let mut without_foreign = constraint.clone();
+    without_foreign.clear_foreign_key();
+    let mut without_check = constraint.clone();
+    without_check.check = None;
+    let cases = [
+        (
+            "ORDERS_PARENT_ID_PRIMARY_KEY",
+            without_primary,
+            Some("orders_pkey"),
+        ),
+        ("ORDERS_PARENT_ID_FOREIGN_KEY", without_foreign, None),
+        ("ORDERS_PARENT_ID_CHECK", without_check, None),
+    ];
+
     // Act
-    let matches = |name| constraint_name_matches(table, field, kind, None, name);
+    let plans = cases.each_ref().map(|(name, _, _)| {
+        plan_constraint_drop(table, vec![constraint.clone()], name, false)
+            .expect("valid drop")
+            .expect("matching constraint exists")
+    });
+    let misses = [
+        "orders_parent_id_foreign key",
+        "orders_parent_id_foreign_kéy",
+        "KEY",
+    ]
+    .map(|name| plan_constraint_drop(table, vec![constraint.clone()], name, true));
+
     // Assert
-    assert!(matches("ORDERS_CAFé_id_FOREIGN_KEY"));
-    assert!(!matches("orders_café_id_foreign key"));
-    assert!(!matches("orders_café_id_foreign_kéy"));
-    assert!(!matches("orders_café_id_primary_key"));
-    assert!(!matches("KEY"));
-    assert!(!constraint_name_matches(
+    for ((name, remaining, index), plan) in cases.into_iter().zip(plans) {
+        assert_eq!(plan.remaining_constraints, [remaining], "{name}");
+        assert_eq!(plan.dropped_index.as_deref(), index, "{name}");
+        let fields = if index.is_some() {
+            &["parent_id"][..]
+        } else {
+            &[]
+        };
+        assert_eq!(plan.constrained_unique_fields.as_slice(), fields, "{name}");
+    }
+    for miss in misses {
+        assert!(miss.expect("IF EXISTS is valid").is_none());
+    }
+}
+
+#[test]
+fn should_match_inactive_generated_constraints_given_raw_table_fallback() {
+    // Arrange
+    let table = "raw..Orders";
+    let mut constraint = FieldConstraint::new("");
+    constraint.not_null = true;
+    constraint.not_null_ownership = NotNullOwnership::Explicit;
+    constraint.unique_null_policy = UniqueNullPolicy::NotDistinct;
+
+    // Act
+    let plan = plan_constraint_drop(
         table,
-        field,
-        kind,
-        Some("fk"),
-        "orders_café_id_foreign_key"
-    ));
+        vec![constraint.clone()],
+        "RAW..ORDERS__UNIQUE",
+        false,
+    )
+    .expect("valid drop")
+    .expect("generated names can match inactive declarations");
+    let miss = plan_constraint_drop(table, vec![constraint.clone()], "orders__unique", true);
+
+    // Assert
+    constraint.unique_null_policy = UniqueNullPolicy::Distinct;
+    assert_eq!(plan.remaining_constraints, [constraint]);
+    assert_eq!(plan.constrained_unique_fields, [""]);
+    assert!(plan.dropped_index.is_none());
+    assert!(miss.expect("IF EXISTS is valid").is_none());
+}
+
+#[test]
+fn should_preserve_primary_index_precedence_given_a_matching_explicit_unique_alias() {
+    // Arrange
+    let mut primary = FieldConstraint::new("id");
+    primary.primary_key = true;
+    let unique = unique_constraint("email", "ORDERS_ID_PRIMARY_KEY");
+    let constraints = vec![primary, unique];
+
+    // Act
+    let plan = plan_constraint_drop(
+        "orders",
+        constraints.clone(),
+        "orders_id_primary_key",
+        false,
+    )
+    .expect("valid drop")
+    .expect("the generated and explicit names match");
+    let miss = plan_constraint_drop("orders", constraints, "orders_email_unique", true);
+
+    // Assert
+    assert_eq!(plan.dropped_index.as_deref(), Some("orders_pkey"));
+    assert_eq!(plan.constrained_unique_fields, ["id", "email"]);
+    assert!(!plan.remaining_constraints[0].primary_key);
+    assert!(!plan.remaining_constraints[1].unique);
+    assert!(miss.expect("IF EXISTS is valid").is_none());
 }

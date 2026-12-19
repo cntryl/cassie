@@ -406,47 +406,32 @@ pub(super) fn excluded_local_args(
         }
     }
     let memory = controls.reserve_query_memory(bytes)?;
-    let mut out = HashMap::new();
-    if let Some(object) = object {
-        for field in schema
-            .fields
-            .iter()
-            .filter(|field| !object.contains_key(&field.name))
-        {
-            let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-            out.insert(format!("excluded.{key}"), Value::Null);
-        }
-        for (field, value) in object {
-            let declared = schema
-                .fields
-                .iter()
-                .find(|candidate| candidate.name == *field)
-                .map(|candidate| &candidate.data_type);
-            let value = match declared {
-                // A composite column keeps its typed record, so `EXCLUDED.c`
-                // assigns and `(EXCLUDED.c).field` selects like the stored row.
-                Some(data_type)
-                    if matches!(
-                        data_type.flattened(),
-                        crate::types::DataType::Composite(_) | crate::types::DataType::Array(_)
-                    ) =>
-                {
-                    crate::executor::scan::json_to_typed_value(value, data_type.flattened())
-                }
-                Some(data_type)
-                    if data_type.is_json()
-                        && crate::types::json::requires_document_carrier(value) =>
-                {
-                    Value::Json(value.clone())
-                }
-                _ => json_to_value(value),
-            };
-            let key = crate::sql::ColumnIdentifierPath::from_field_name(field).lookup_key();
-            out.insert(format!("excluded.{key}"), value);
-        }
-    }
+    let values = cassie_mutations::build_excluded_arguments(
+        payload,
+        &schema.fields,
+        |field| field.name.as_str(),
+        |field| &field.data_type,
+        |value, declared| match declared {
+            // A composite column keeps its typed record, so `EXCLUDED.c`
+            // assigns and `(EXCLUDED.c).field` selects like the stored row.
+            Some(data_type)
+                if matches!(
+                    data_type.flattened(),
+                    crate::types::DataType::Composite(_) | crate::types::DataType::Array(_)
+                ) =>
+            {
+                crate::executor::scan::json_to_typed_value(value, data_type.flattened())
+            }
+            Some(data_type)
+                if data_type.is_json() && crate::types::json::requires_document_carrier(value) =>
+            {
+                Value::Json(value.clone())
+            }
+            _ => json_to_value(value),
+        },
+    );
     Ok(ExcludedArgs {
-        values: out,
+        values,
         _memory: memory,
     })
 }

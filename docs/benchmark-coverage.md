@@ -13,7 +13,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 1 | cassie-core | Reviewed, accepted for the next crate |
 | 2 | cassie-runtime | Reviewed, accepted for the next crate |
 | 3 | cassie-sql | Reviewed, accepted for the next crate |
-| 4 | cassie-vector | In progress |
+| 4 | cassie-vector | Measured, awaiting review |
 | 5 | cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
@@ -423,21 +423,22 @@ original implementation.
 
 ## Vector audit
 
-The existing vector owners time cosine, dot and L2 at 384 dimensions,
-and three subsystem operations on a 1,024-row fixture. The subsystem
-operations rank exact candidates, search a prebuilt HNSW graph and select
-IVFFlat probes from prebuilt centroids. This leaves build and maintenance,
-controlled traversal, validation, normalization and input distributions
-outside the original paired comparison.
+The expanded suite measures 38 isolated kernels, 33 subsystem cases and
+three previously registered embedded queries. The original owners timed
+cosine, dot and L2 at 384 dimensions, plus exact candidate ranking, HNSW
+search and IVFFlat probe selection on a 1,024-row fixture. The additions
+cover build and maintenance, controlled traversal, validation,
+normalization and input distributions. See the [vector evidence](evidence/vector-2026-12-19/README.md)
+for the paired results and workload counters.
 
 Between `3d764419` and `46ba6fa4`, the vector-only changes are
 `c249aba3` and `a2ac5630` in `brute_force.rs`. They partition the
 selected prefix for small k on nonmonotone input, preserving adaptive
 stable sorting when the first 16 scores appear ordered. The earlier
 exploratory evidence found different outcomes for ordered, shuffled and
-tied input. Restore the original production function for comparator A,
-retaining both current tests and the accepted core, runtime and SQL
-implementations. Keep all fixture code identical across builds.
+tied input. Comparator A restores the original production function and
+retains both current tests and the accepted core, runtime and SQL
+implementations. All three builds use identical fixture code.
 
 The in-tree users of this exact helper are benchmarks and tests. The
 SQL executor streams distances through its separately accounted top-k
@@ -453,18 +454,18 @@ embedded representatives in `tier3_system_query` for full retrieval paths.
 
 | Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| L2, dot and cosine, scalar and SIMD dispatch, `{l2,dot,cosine,simd}` | executor exact scan, IVFFlat exact rerank, HNSW traversal and construction | Existing 384D metrics, new 7/8/9 and 1,536D shapes, mismatches, zero cosine and large finite L2 | Exact ranking and ANN queries over varied dimensions | Exact and persisted ANN representatives | Signed coordinates, alignment/tail, zero magnitude, unequal lengths and finite extremes. Compare scalar reference or exact results | Planned | Private SIMD dispatch is exercised through public metric APIs. Local arm64 numbers apply to this build |
-| Normalize, narrow, denormalize and copy finite vectors, `normalized`, `lib`, `ivfflat::denormalized_vector` | storage normalized sidecars and centroid math, executor query normalization and ANN rerank | `vector_{normalize,narrow,denormalize,finite}_*`, normalized metrics | 64-vector 384D round trip and controlled ANN paths | Persisted ANN representatives | Zero vectors, signed zero, f32 midpoint and range, nonfinite and bad limits. Check represented bits, magnitude and refusal | Planned | The textual rounding path currently defines represented bits. A numerical change must prove equivalent values for published sidecars |
-| Stable revision tokens and configuration, `source_fingerprint`, `index_options`, `types` | storage index generation and maintenance, SQL and REST index declaration | Source and record token generation, HNSW and IVFFlat options | Ordered payloads and validation or graph builds | Existing index publication setup | Compare exact fixture tokens, row order independence and explicit parsed options | Planned | Tokens track index content. Serialization and generation publication belong to storage |
-| Exact prefix selection and score/ID ordering, `brute_force` | Public in-memory helper exercised by vector benchmark owners | — | Existing 1k plus uniquely ordered, monotone, shuffled and tied inputs, varied k | — | Full stable sort oracle, ordered and shuffled suffix, signed zero, tie-break and k boundaries. Compare score bits and ID order | Planned | Standalone helper has no in-tree SQL/REST runtime call. Streamed exact heap is owned by the executor and storage |
+| L2, dot and cosine, scalar and SIMD dispatch, `{l2,dot,cosine,simd}` | executor exact scan, IVFFlat exact rerank, HNSW traversal and construction | Existing 384D metrics, new 7/8/9 and 1,536D shapes, mismatches, zero cosine and large finite L2 | Exact ranking and ANN queries over varied dimensions | Exact and persisted ANN representatives | Signed coordinates, alignment/tail, zero magnitude, unequal lengths and finite extremes. Compare scalar reference or exact results | Measured | Private SIMD dispatch is exercised through public metric APIs. Local arm64 numbers apply to this build |
+| Normalize, narrow, denormalize and copy finite vectors, `normalized`, `lib`, `ivfflat::denormalized_vector` | storage normalized sidecars and centroid math, executor query normalization and ANN rerank | `vector_{normalize,narrow,denormalize,finite}_*`, normalized metrics | 64-vector 384D round trip and controlled ANN paths | Persisted ANN representatives | Zero vectors, signed zero, f32 midpoint and range, nonfinite and bad limits. Check represented bits, magnitude and refusal | Optimized and verified | The textual rounding path currently defines represented bits. A numerical change must prove equivalent values for published sidecars |
+| Stable revision tokens and configuration, `source_fingerprint`, `index_options`, `types` | storage index generation and maintenance, SQL and REST index declaration | Source and record token generation, HNSW and IVFFlat options | Ordered payloads and validation or graph builds | Existing index publication setup | Compare exact fixture tokens, row order independence and explicit parsed options | Measured | Tokens track index content. Serialization and generation publication belong to storage |
+| Exact prefix selection and score/ID ordering, `brute_force` | Public in-memory helper exercised by vector benchmark owners | — | Existing 1k plus uniquely ordered, monotone, shuffled and tied inputs, varied k | — | Full stable sort oracle, ordered and shuffled suffix, signed zero, tie-break and k boundaries. Compare score bits and ID order | Optimized and verified | Standalone helper has no in-tree SQL/REST runtime call. Streamed exact heap is owned by the executor and storage |
 
 ### Index coverage
 
 | Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HNSW build, validation and local maintenance, `hnsw/{build,validation,incremental}` | storage persists graph and applies insert, replace and delete | — | Full build, graph check and incremental maintenance | Existing persisted HNSW setup and index churn owners | Multiple sizes and row orders, verify graph shape, live rows and loader boundaries | Planned | Writes, generation fencing and durability belong to storage. Timing build separately establishes graph cost without writes |
-| In-memory and loader-backed HNSW search, `hnsw`, `hnsw/controlled` | storage exact candidate loading, SQL filtered and unfiltered ANN, REST/hybrid | Distance and normalization above | Search graph, controlled loader with resource and interruption cases | Persisted HNSW | Exact comparison against deterministic neighbors, recall, candidate and read counts, local reservation retirement, explicit refusal | Planned | Loader latency and real reads belong to the embedded fixture |
-| IVFFlat probes and validation, `ivfflat` | storage and executor compact manifest, list selection and exact rerank | Distance and normalization above | L2 and inner-product list probes, deterministic ties, manifests and absent bounds | Persisted IVFFlat | List and probe widths, empty lists, valid and unusable bounds, assigned counts and selected IDs | Planned | Centroid training and membership writes live in storage. Field predicates and fallback orchestration live in the executor |
+| HNSW build, validation and local maintenance, `hnsw/{build,validation,incremental}` | storage persists graph and applies insert, replace and delete | — | Full build, graph check and incremental maintenance | Existing persisted HNSW setup and index churn owners | Multiple sizes and row orders, verify graph shape, live rows and loader boundaries | Measured | Writes, generation fencing and durability belong to storage. Timing build separately establishes graph cost without writes |
+| In-memory and loader-backed HNSW search, `hnsw`, `hnsw/controlled` | storage exact candidate loading, SQL filtered and unfiltered ANN, REST/hybrid | Distance and normalization above | Search graph, controlled loader with resource and interruption cases | Persisted HNSW | Exact comparison against deterministic neighbors, recall, candidate and read counts, local reservation retirement, explicit refusal | Optimized and verified | Loader latency and real reads belong to the embedded fixture |
+| IVFFlat probes and validation, `ivfflat` | storage and executor compact manifest, list selection and exact rerank | Distance and normalization above | L2 and inner-product list probes, deterministic ties, manifests and absent bounds | Persisted IVFFlat | List and probe widths, empty lists, valid and unusable bounds, assigned counts and selected IDs | Measured | Centroid training and membership writes live in storage. Field predicates and fallback orchestration live in the executor |
 
 The existing 100k SQL vector fixture fixes top-20, L2 and three dimensions.
 It disables result caching, requires a supported access path, and verifies
@@ -486,14 +487,16 @@ subnormal-range inputs and exact halfway values retain decimal narrowing.
 Bit identity matters for persisted source tokens, reconstructed coordinates
 and ranking ties.
 
-| Workload | Target against benchmark checkpoint B |
-| --- | --- |
-| Normalization at 384 and 1,536 dimensions | At least 70% lower median latency |
-| Compose normalization and reconstruction at 384 dimensions | At least 70% lower median per vector |
-| Controlled HNSW over 512 records | Aim for 15% lower median latency per query |
-| Embedded exact and ANN | Preserve result shape, access path, recall, fallback, and tracked memory. Aim for 5% lower HNSW query latency. Investigate paired median or p95 slowdowns above 5% |
+| Workload | Target against benchmark checkpoint B | Measured change against B |
+| --- | --- | --- |
+| Normalization at 384 and 1,536 dimensions | At least 70% lower median latency | 94.35% and 94.17% lower |
+| Compose normalization and reconstruction at 384 dimensions | At least 70% lower median per vector | 87.29% lower |
+| Controlled HNSW over 512 records | Aim for 15% lower median latency per query | 30.04% lower |
+| Embedded exact and ANN | Preserve result shape, access path, recall, fallback, and tracked memory. Aim for 5% lower HNSW query latency. Investigate paired median or p95 slowdowns above 5% | Exact +0.39%, HNSW −4.63%, IVFFlat −2.99%. Correctness and resource observations matched |
 
 Require at least five faster pairs of six and an improvement above 5%
 and twice the median absolute deviation for a claimed gain. The
 standalone ranking decision is based on its separate six-pair baseline
-comparison with the original implementation.
+comparison with the original implementation. That comparison confirmed
+26.14% lower latency for 1,024 shuffled candidates and 39.54% lower for
+tied candidates, with ordered controls within 5% at the median and p95.

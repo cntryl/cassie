@@ -1,5 +1,6 @@
 use super::width_bucket_float;
-use crate::types::Value;
+use cassie_core::types::Value;
+use std::convert::Infallible;
 
 #[test]
 fn should_bucket_finite_values_when_the_bound_span_overflows() {
@@ -15,7 +16,7 @@ fn should_bucket_finite_values_when_the_bound_span_overflows() {
 
     for (operand, low, high, expected) in cases {
         // Act
-        let result = width_bucket_float(operand, low, high, 10);
+        let result = width_bucket_float::<Infallible>(operand, low, high, 10);
 
         // Assert
         assert!(matches!(result, Ok(Value::Int64(value)) if value == expected));
@@ -29,11 +30,11 @@ fn should_reject_equal_positive_with_negative_zero_bounds() {
 
     for (low, high) in bounds {
         // Act
-        let result = width_bucket_float(0.0, low, high, 10);
+        let result = width_bucket_float::<Infallible>(0.0, low, high, 10);
 
         // Assert
         assert!(
-            matches!(result, Err(crate::executor::QueryError::Cassie(crate::app::CassieError::TypeInput(error))) if error.sqlstate == "2201G" && error.message == "lower bound cannot equal upper bound")
+            matches!(result, Err(super::Error::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "lower bound cannot equal upper bound")
         );
     }
 }
@@ -66,7 +67,7 @@ fn should_clamp_near_upper_bounds_without_overflowing_either_direction() {
 
     for (operand, low, high, count, expected) in cases {
         // Act
-        let result = width_bucket_float(operand, low, high, count);
+        let result = width_bucket_float::<Infallible>(operand, low, high, count);
 
         // Assert
         assert!(matches!(result, Ok(Value::Int64(value)) if value == expected));

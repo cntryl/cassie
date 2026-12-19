@@ -10,8 +10,8 @@ mod json_functions;
 #[path = "json_result_owner.rs"]
 mod json_result_owner;
 use super::{
-    cast_scalar, scalar_from_value, CassieSession, DataType, EvalContext, Expr, FunctionCall,
-    HashMap, QueryError, Value,
+    CassieSession, DataType, EvalContext, Expr, FunctionCall, HashMap, QueryError, Value,
+    cast_scalar, scalar_from_value,
 };
 use crate::catalog::{DEFAULT_SCHEMA, PG_CATALOG_SCHEMA};
 use crate::executor::batch::RowAccess;
@@ -47,8 +47,6 @@ pub(super) mod math;
 #[path = "relation_definitions.rs"]
 mod relation_definitions;
 use relation_definitions::{evaluate_pg_get_indexdef, evaluate_pg_get_viewdef};
-#[path = "math_functions.rs"]
-mod math_functions;
 #[path = "math_random.rs"]
 mod math_random;
 #[path = "privilege_functions.rs"]
@@ -152,14 +150,13 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 .or_else(|| bytea_functions::evaluate(local, function, row, args, controls))
                 .or_else(|| math_random::evaluate(local, args, session))
                 .or_else(|| {
-                    math_functions::evaluate(
+                    math::evaluate(
                         local,
                         args,
                         controls,
                         context.memory.or(context.deletion_memory),
                     )
                 })
-                .or_else(|| math::evaluate(local, args))
                 .or_else(|| catalog_sizes::evaluate(local, args))
                 .or_else(|| text_selection::evaluate(local, args))
                 .or_else(|| {

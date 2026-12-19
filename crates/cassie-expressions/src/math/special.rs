@@ -1,8 +1,9 @@
 //! Trigonometric, hyperbolic, error and gamma functions over `double precision`.
-use super::{error, to_f64, QueryError, Value};
-use crate::sql::functions::MathFunction;
+use super::{Error, error, to_f64};
+use cassie_core::types::Value;
+use cassie_sql::functions::MathFunction;
 
-fn out_of_range() -> QueryError {
+fn out_of_range<E>() -> Error<E> {
     error("22003", "input is out of range")
 }
 
@@ -82,11 +83,7 @@ fn erfc_tail(x: f64) -> f64 {
 }
 
 fn erfc(x: f64) -> f64 {
-    if x > 3.0 {
-        erfc_tail(x)
-    } else {
-        1.0 - erf(x)
-    }
+    if x > 3.0 { erfc_tail(x) } else { 1.0 - erf(x) }
 }
 
 const LANCZOS: [f64; 9] = [
@@ -106,13 +103,13 @@ fn ln_gamma_positive(x: f64) -> f64 {
     let x = x - 1.0;
     let mut sum = LANCZOS[0];
     for (index, coefficient) in LANCZOS.iter().enumerate().skip(1) {
-        sum += coefficient / (x + crate::types::numeric::usize_to_f64(index));
+        sum += coefficient / (x + cassie_core::types::numeric::usize_to_f64(index));
     }
     let t = x + 7.5;
     0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + sum.ln()
 }
 
-fn gamma(x: f64) -> Result<f64, QueryError> {
+fn gamma<E>(x: f64) -> Result<f64, Error<E>> {
     if x == 0.0 || (x < 0.0 && x.fract() == 0.0) || x == f64::NEG_INFINITY {
         return Err(out_of_range());
     }
@@ -137,7 +134,7 @@ fn gamma(x: f64) -> Result<f64, QueryError> {
     Ok(value)
 }
 
-fn lgamma(x: f64) -> Result<f64, QueryError> {
+fn lgamma<E>(x: f64) -> Result<f64, Error<E>> {
     if x.total_cmp(&1.0).is_eq() || x.total_cmp(&2.0).is_eq() {
         return Ok(0.0);
     }
@@ -153,7 +150,7 @@ fn lgamma(x: f64) -> Result<f64, QueryError> {
     Ok(ln_gamma_positive(x))
 }
 
-pub(super) fn evaluate(function: MathFunction, x: f64) -> Result<f64, QueryError> {
+pub(super) fn evaluate<E>(function: MathFunction, x: f64) -> Result<f64, Error<E>> {
     use MathFunction as F;
     let unit = |x: f64| (-1.0..=1.0).contains(&x) || x.is_nan();
     Ok(match function {
@@ -193,12 +190,12 @@ pub(super) fn evaluate(function: MathFunction, x: f64) -> Result<f64, QueryError
 }
 
 /// `width_bucket(float8, float8, float8, int)`.
-pub(super) fn width_bucket_float(
+pub(super) fn width_bucket_float<E>(
     operand: f64,
     low: f64,
     high: f64,
     count: i64,
-) -> Result<Value, QueryError> {
+) -> Result<Value, Error<E>> {
     if count <= 0 {
         return Err(error("2201G", "count must be greater than zero"));
     }
@@ -215,7 +212,7 @@ pub(super) fn width_bucket_float(
     if both_zero || low.total_cmp(&high).is_eq() {
         return Err(error("2201G", "lower bound cannot equal upper bound"));
     }
-    let buckets = crate::types::numeric::i64_to_f64(count);
+    let buckets = cassie_core::types::numeric::i64_to_f64(count);
     let bucket = if low < high {
         if operand < low {
             return Ok(Value::Int64(0));
@@ -254,7 +251,10 @@ pub(super) fn width_bucket_float(
 }
 
 /// `width_bucket(anycompatible, anycompatiblearray)` over sorted thresholds.
-pub(super) fn width_bucket_array(operand: &Value, thresholds: &Value) -> Result<Value, QueryError> {
+pub(super) fn width_bucket_array<E>(
+    operand: &Value,
+    thresholds: &Value,
+) -> Result<Value, Error<E>> {
     if matches!(operand, Value::Null) || matches!(thresholds, Value::Null) {
         return Ok(Value::Null);
     }
@@ -270,7 +270,8 @@ pub(super) fn width_bucket_array(operand: &Value, thresholds: &Value) -> Result<
             return Err(error("22004", "thresholds array must not contain NULLs"));
         }
         let position = array.elements().partition_point(|bound| {
-            crate::types::semantic::compare_values(bound, operand) != std::cmp::Ordering::Greater
+            cassie_core::types::semantic::compare_values(bound, operand)
+                != std::cmp::Ordering::Greater
         });
         return Ok(Value::Int64(
             i64::try_from(position).map_err(|_| out_of_range())?,
@@ -297,9 +298,9 @@ pub(super) fn width_bucket_array(operand: &Value, thresholds: &Value) -> Result<
 }
 
 #[cfg(test)]
-#[path = "math_width_bucket_float_tests.rs"]
-mod width_bucket_float_tests;
+#[path = "error_function_tests.rs"]
+mod error_function_tests;
 
 #[cfg(test)]
-#[path = "math_error_function_tests.rs"]
-mod error_function_tests;
+#[path = "width_bucket_tests.rs"]
+mod width_bucket_tests;

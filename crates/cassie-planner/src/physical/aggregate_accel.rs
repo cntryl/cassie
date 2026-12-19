@@ -3,8 +3,8 @@ use super::{
     SelectItem,
 };
 
-pub(super) fn plan_supports_aggregate_acceleration(
-    plan: &LogicalPlan,
+pub(super) fn plan_supports_aggregate_acceleration<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     indexes: &[IndexMeta],
 ) -> bool {
     let QuerySource::Collection(collection) = &plan.source else {
@@ -40,13 +40,15 @@ pub(super) fn plan_supports_aggregate_acceleration(
             let available = index
                 .normalized_fields()
                 .into_iter()
-                .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field))
+                .map(|field| {
+                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(&field)
+                })
                 .collect::<BTreeSet<_>>();
             fields.iter().all(|field| available.contains(field))
         })
 }
 
-fn encoded_filter_fields(expr: &Expr) -> Option<BTreeSet<String>> {
+fn encoded_filter_fields<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> Option<BTreeSet<String>> {
     match expr {
         Expr::Binary {
             left,
@@ -73,7 +75,9 @@ fn encoded_filter_fields(expr: &Expr) -> Option<BTreeSet<String>> {
                 return None;
             };
             (!is_row_id_column(field)).then(|| {
-                BTreeSet::from([crate::sql::ColumnIdentifierPath::reference_field_key(field)])
+                BTreeSet::from([
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+                ])
             })
         }
         Expr::IsNull { expr, .. } => {
@@ -81,27 +85,34 @@ fn encoded_filter_fields(expr: &Expr) -> Option<BTreeSet<String>> {
                 return None;
             };
             (!is_row_id_column(field)).then(|| {
-                BTreeSet::from([crate::sql::ColumnIdentifierPath::reference_field_key(field)])
+                BTreeSet::from([
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+                ])
             })
         }
         _ => None,
     }
 }
 
-fn encoded_binary_filter_field(left: &Expr, right: &Expr) -> Option<BTreeSet<String>> {
+fn encoded_binary_filter_field<A: Clone + std::fmt::Debug>(
+    left: &Expr<A>,
+    right: &Expr<A>,
+) -> Option<BTreeSet<String>> {
     match (left, right) {
         (Expr::Column(field), literal) | (literal, Expr::Column(field))
             if encoded_literal(literal) =>
         {
             (!is_row_id_column(field)).then(|| {
-                BTreeSet::from([crate::sql::ColumnIdentifierPath::reference_field_key(field)])
+                BTreeSet::from([
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+                ])
             })
         }
         _ => None,
     }
 }
 
-fn encoded_literal(expr: &Expr) -> bool {
+fn encoded_literal<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     matches!(
         expr,
         Expr::StringLiteral(_)
@@ -111,7 +122,9 @@ fn encoded_literal(expr: &Expr) -> bool {
     )
 }
 
-fn aggregate_acceleration_fields(plan: &LogicalPlan) -> (BTreeSet<String>, bool) {
+fn aggregate_acceleration_fields<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+) -> (BTreeSet<String>, bool) {
     let mut fields = BTreeSet::new();
     let mut count_star_only = false;
     for item in &plan.projection {
@@ -130,9 +143,11 @@ fn aggregate_acceleration_fields(plan: &LogicalPlan) -> (BTreeSet<String>, bool)
                 count_star_only = true;
             }
             [Expr::Column(column)] if column != "*" => {
-                fields.insert(crate::sql::ColumnIdentifierPath::reference_field_key(
-                    column,
-                ));
+                fields.insert(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(
+                        column,
+                    ),
+                );
             }
             _ => return (BTreeSet::new(), false),
         }

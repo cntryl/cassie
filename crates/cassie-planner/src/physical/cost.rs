@@ -4,14 +4,14 @@ use super::{
     is_equi_join_predicate, plan_uses_aggregate, plan_uses_fulltext, plan_uses_vector, BinaryOp,
     CollectionCardinalityStats, Expr, JoinKind, LogicalPlan, PlanEstimates, QuerySource,
 };
-use crate::catalog::name_matches;
+use cassie_core::catalog::scope::name_matches;
 use std::hash::BuildHasher;
 
 impl PlanEstimates {
     const DEFAULT_ROWS: u64 = 1_000;
 
-    pub(super) fn from_plan<S: BuildHasher>(
-        plan: &LogicalPlan,
+    pub(super) fn from_plan<S: BuildHasher, A: Clone + std::fmt::Debug>(
+        plan: &LogicalPlan<A>,
         selected_index: Option<&str>,
         cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
     ) -> Self {
@@ -113,7 +113,10 @@ impl PlanEstimates {
     }
 }
 
-fn estimate_filter_rows(expr: &Expr, stats: &CollectionCardinalityStats) -> Option<u64> {
+fn estimate_filter_rows<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
+    stats: &CollectionCardinalityStats,
+) -> Option<u64> {
     match expr {
         Expr::Binary {
             left,
@@ -152,10 +155,10 @@ fn estimate_filter_rows(expr: &Expr, stats: &CollectionCardinalityStats) -> Opti
     }
 }
 
-fn estimate_binary_filter_rows(
-    left: &Expr,
+fn estimate_binary_filter_rows<A: Clone + std::fmt::Debug>(
+    left: &Expr<A>,
     op: &BinaryOp,
-    right: &Expr,
+    right: &Expr<A>,
     stats: &CollectionCardinalityStats,
 ) -> Option<u64> {
     let (field, literal, reversed) = match (left, right) {
@@ -180,14 +183,17 @@ fn estimate_binary_filter_rows(
 fn usable_field_stats<'a>(
     stats: &'a CollectionCardinalityStats,
     field: &str,
-) -> Option<&'a crate::catalog::FieldCardinalityStats> {
+) -> Option<&'a cassie_core::catalog::storage_metadata::FieldCardinalityStats> {
     stats
         .field_stats(field)
         .filter(|field_stats| field_stats.stale_reason.is_none())
         .filter(|field_stats| field_stats.confidence > 0 || field_stats.sample_count > 0)
 }
 
-fn equality_estimate(stats: &crate::catalog::FieldCardinalityStats, literal: &str) -> Option<u64> {
+fn equality_estimate(
+    stats: &cassie_core::catalog::storage_metadata::FieldCardinalityStats,
+    literal: &str,
+) -> Option<u64> {
     if let Some(hit) = stats
         .heavy_hitters
         .iter()
@@ -207,7 +213,7 @@ fn equality_estimate(stats: &crate::catalog::FieldCardinalityStats, literal: &st
 }
 
 fn histogram_range_estimate(
-    stats: &crate::catalog::FieldCardinalityStats,
+    stats: &cassie_core::catalog::storage_metadata::FieldCardinalityStats,
     lower: Option<&str>,
     upper: Option<&str>,
 ) -> u64 {
@@ -234,7 +240,7 @@ fn histogram_range_estimate(
         .max(1)
 }
 
-fn canonical_literal(expr: &Expr) -> Option<String> {
+fn canonical_literal<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> Option<String> {
     let value = match expr {
         Expr::StringLiteral(value) => serde_json::Value::String(value.clone()),
         Expr::NumberLiteral(value) => {
@@ -264,8 +270,8 @@ fn collection_stats<'a, S: BuildHasher>(
         .filter(|stats| stats.hydrated)
 }
 
-fn estimated_source_rows<S: BuildHasher>(
-    source: &QuerySource,
+fn estimated_source_rows<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    source: &QuerySource<A>,
     cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
 ) -> u64 {
     match source {
@@ -292,7 +298,7 @@ fn estimated_source_rows<S: BuildHasher>(
             }
         }
         QuerySource::Subquery { select, .. } => {
-            cassie_planner::logical::constant_bound(select.limit.as_ref())
+            crate::logical::constant_bound(select.limit.as_ref())
                 .and_then(|limit| usize::try_from(limit.max(0)).ok())
                 .map_or(PlanEstimates::DEFAULT_ROWS, |limit| limit as u64)
         }
@@ -301,8 +307,8 @@ fn estimated_source_rows<S: BuildHasher>(
     }
 }
 
-fn join_rows<S: BuildHasher>(
-    source: &QuerySource,
+fn join_rows<S: BuildHasher, A: Clone + std::fmt::Debug>(
+    source: &QuerySource<A>,
     cardinality_stats: &std::collections::HashMap<String, CollectionCardinalityStats, S>,
 ) -> u64 {
     match source {
@@ -327,7 +333,7 @@ fn join_rows<S: BuildHasher>(
 
 #[cfg(test)]
 mod tests {
-    use crate::catalog::{FieldCardinalityStats, FieldHistogramBucket};
+    use cassie_core::catalog::storage_metadata::{FieldCardinalityStats, FieldHistogramBucket};
 
     use super::histogram_range_estimate;
 

@@ -1,9 +1,9 @@
 use super::{BinaryOp, Expr, IndexKind, IndexMeta, LogicalPlan};
-use crate::sql::ast::{NullsOrder, OrderExpr, SortDirection};
+use cassie_sql::ast::{NullsOrder, OrderExpr, SortDirection};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScalarIndexPlanPath {
+pub enum ScalarIndexPlanPath {
     IndexSeek,
     PrefixScan,
     RangeScan,
@@ -11,7 +11,7 @@ pub(crate) enum ScalarIndexPlanPath {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ScalarIndexPlanShape {
+pub struct ScalarIndexPlanShape {
     pub path: ScalarIndexPlanPath,
     /// Number of leading scalar-index key components constrained by equality.
     /// For expression indexes this counts fields first, then expression keys.
@@ -27,7 +27,7 @@ pub(crate) struct ScalarIndexPlanShape {
 /// How rows with NULL index keys, which scalar indexes do not store, affect a
 /// scalar-index read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScalarIndexNullKeys {
+pub enum ScalarIndexNullKeys {
     /// No matching row can have a NULL key component.
     Excluded,
     /// The leading ORDER BY key is nullable and unconstrained. NULL keys sort
@@ -57,8 +57,8 @@ impl FieldConstraintShape {
 /// `not_null_fields`, the canonical keys of NOT NULL or primary key columns),
 /// or when the single unproven key is the leading ORDER BY key with NULLs
 /// sorting last under a LIMIT, reported as `ScalarIndexNullKeys::SortAfterLimit`.
-pub(crate) fn scalar_index_plan_shape(
-    plan: &LogicalPlan,
+pub fn scalar_index_plan_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     index: &IndexMeta,
     not_null_fields: &BTreeSet<String>,
 ) -> Option<ScalarIndexPlanShape> {
@@ -69,7 +69,7 @@ pub(crate) fn scalar_index_plan_shape(
         || !plan.group_by.is_empty()
         || plan.having.is_some()
         || plan.set.is_some()
-        || crate::sql::physical_collection(&plan.source).is_none()
+        || super::source_identity::physical_collection(&plan.source).is_none()
         || index.kind != IndexKind::Scalar
     {
         return None;
@@ -85,7 +85,7 @@ pub(crate) fn scalar_index_plan_shape(
     let fields = index
         .normalized_fields()
         .iter()
-        .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(field))
+        .map(|field| cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field))
         .collect::<Vec<_>>();
     if fields.is_empty()
         || constraints
@@ -106,8 +106,8 @@ pub(crate) fn scalar_index_plan_shape(
     Some(ScalarIndexPlanShape { null_keys, ..shape })
 }
 
-fn field_index_plan_shape(
-    plan: &LogicalPlan,
+fn field_index_plan_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     index: &IndexMeta,
     fields: &[String],
     constraints: &BTreeMap<String, FieldConstraintShape>,
@@ -211,8 +211,8 @@ fn field_index_plan_shape(
     None
 }
 
-pub(crate) fn scalar_index_order_proof_missing_candidate(
-    plan: &LogicalPlan,
+pub fn scalar_index_order_proof_missing_candidate<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     index: &IndexMeta,
     not_null_fields: &BTreeSet<String>,
 ) -> bool {
@@ -231,7 +231,7 @@ pub(crate) fn scalar_index_order_proof_missing_candidate(
     let fields = index
         .normalized_fields()
         .iter()
-        .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(field))
+        .map(|field| cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field))
         .collect::<Vec<_>>();
     if fields.is_empty()
         || constraints
@@ -273,7 +273,10 @@ pub(crate) fn scalar_index_order_proof_missing_candidate(
         .into_iter()
         .filter(|(column, _)| {
             !fields[..equality_prefix_len].iter().any(|field| {
-                field == &crate::sql::ColumnIdentifierPath::reference_field_key(column)
+                field
+                    == &cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(
+                        column,
+                    )
             })
         })
         .collect::<Vec<_>>();
@@ -286,7 +289,8 @@ pub(crate) fn scalar_index_order_proof_missing_candidate(
         .iter()
         .zip(effective_order.iter())
         .take_while(|(field, (column, _))| {
-            field.as_str() == crate::sql::ColumnIdentifierPath::reference_field_key(column)
+            field.as_str()
+                == cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(column)
         })
         .count();
     if matched != effective_order.len() {
@@ -299,8 +303,8 @@ pub(crate) fn scalar_index_order_proof_missing_candidate(
         .any(|(_, reverse)| *reverse != first_reverse)
 }
 
-fn expression_index_plan_shape(
-    plan: &LogicalPlan,
+fn expression_index_plan_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     index: &IndexMeta,
 ) -> Option<ScalarIndexPlanShape> {
     let fields = index.normalized_fields();
@@ -388,7 +392,10 @@ fn expression_index_plan_shape(
     })
 }
 
-fn single_expression_order_shape(plan: &LogicalPlan, expression: &str) -> Option<OrderShape> {
+fn single_expression_order_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    expression: &str,
+) -> Option<OrderShape> {
     if plan.order.is_empty() {
         return Some(OrderShape::default());
     }
@@ -411,8 +418,8 @@ fn single_expression_order_shape(plan: &LogicalPlan, expression: &str) -> Option
     })
 }
 
-fn single_expression_constraint_shape(
-    filter: Option<&Expr>,
+fn single_expression_constraint_shape<A: Clone + std::fmt::Debug>(
+    filter: Option<&Expr<A>>,
     expression: &str,
 ) -> Option<FieldConstraintShape> {
     let mut constraint = FieldConstraintShape::default();
@@ -420,8 +427,8 @@ fn single_expression_constraint_shape(
     Some(constraint)
 }
 
-fn collect_single_expression_constraint_shape(
-    expr: &Expr,
+fn collect_single_expression_constraint_shape<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
     expression: &str,
     constraint: &mut FieldConstraintShape,
 ) -> Option<()> {
@@ -469,10 +476,10 @@ fn collect_single_expression_constraint_shape(
     }
 }
 
-fn expression_constraint_shape(
-    left: &Expr,
+fn expression_constraint_shape<A: Clone + std::fmt::Debug>(
+    left: &Expr<A>,
     op: &BinaryOp,
-    right: &Expr,
+    right: &Expr<A>,
 ) -> Option<(String, BinaryOp)> {
     match (left, right) {
         (expr, value)
@@ -499,16 +506,16 @@ struct ExactExpressionIndexEqualities {
     expressions: BTreeSet<String>,
 }
 
-fn exact_expression_index_equalities(
-    filter: Option<&Expr>,
+fn exact_expression_index_equalities<A: Clone + std::fmt::Debug>(
+    filter: Option<&Expr<A>>,
 ) -> Option<ExactExpressionIndexEqualities> {
     let mut equality = ExactExpressionIndexEqualities::default();
     collect_exact_expression_index_equalities(filter?, &mut equality)?;
     Some(equality)
 }
 
-fn collect_exact_expression_index_equalities(
-    expr: &Expr,
+fn collect_exact_expression_index_equalities<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
     equality: &mut ExactExpressionIndexEqualities,
 ) -> Option<()> {
     match expr {
@@ -529,22 +536,22 @@ fn collect_exact_expression_index_equalities(
     }
 }
 
-fn collect_exact_expression_index_equality(
-    left: &Expr,
-    right: &Expr,
+fn collect_exact_expression_index_equality<A: Clone + std::fmt::Debug>(
+    left: &Expr<A>,
+    right: &Expr<A>,
     equality: &mut ExactExpressionIndexEqualities,
 ) -> Option<()> {
     match (left, right) {
         (Expr::Column(field), value) if bound_can_be_materialized(value) => {
-            equality
-                .fields
-                .insert(crate::sql::ColumnIdentifierPath::reference_field_key(field));
+            equality.fields.insert(
+                cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+            );
             Some(())
         }
         (value, Expr::Column(field)) if bound_can_be_materialized(value) => {
-            equality
-                .fields
-                .insert(crate::sql::ColumnIdentifierPath::reference_field_key(field));
+            equality.fields.insert(
+                cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+            );
             Some(())
         }
         (expr, value)
@@ -579,8 +586,8 @@ struct OrderShape {
     order_satisfied: bool,
 }
 
-fn order_shape(
-    plan: &LogicalPlan,
+fn order_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     fields: &[String],
     equality_prefix_len: usize,
 ) -> Option<OrderShape> {
@@ -607,7 +614,10 @@ fn order_shape(
         .into_iter()
         .filter(|(column, _)| {
             !fields[..equality_prefix_len].iter().any(|field| {
-                field == &crate::sql::ColumnIdentifierPath::reference_field_key(column)
+                field
+                    == &cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(
+                        column,
+                    )
             })
         })
         .collect::<Vec<_>>();
@@ -639,7 +649,8 @@ fn order_shape(
         .iter()
         .zip(effective_order.iter())
         .take_while(|(field, (column, _))| {
-            field.as_str() == crate::sql::ColumnIdentifierPath::reference_field_key(column)
+            field.as_str()
+                == cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(column)
         })
         .count();
     if matched == 0 {
@@ -683,8 +694,8 @@ fn order_shape(
 /// Returns `Excluded` when every key field is filter-constrained or NOT NULL,
 /// `SortAfterLimit` when the only unproven field is the leading ORDER BY key
 /// with NULLs sorting last under a LIMIT, and `None` otherwise.
-fn key_null_proof(
-    plan: &LogicalPlan,
+fn key_null_proof<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
     fields: &[String],
     constraints: &BTreeMap<String, FieldConstraintShape>,
     not_null_fields: &BTreeSet<String>,
@@ -701,15 +712,15 @@ fn key_null_proof(
     }
     let leading_order = plan.order.iter().find(|order| {
         !matches!(&order.expr, Expr::Column(column) if constraints
-            .get(&crate::sql::ColumnIdentifierPath::reference_field_key(column))
+            .get(&cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(column))
             .is_some_and(|constraint| constraint.equality))
     })?;
     let leads = matches!(&leading_order.expr, Expr::Column(column)
-        if crate::sql::ColumnIdentifierPath::reference_field_key(column) == unproven_field);
+        if cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(column) == unproven_field);
     (leads && nulls_sort_last(leading_order)).then_some(ScalarIndexNullKeys::SortAfterLimit)
 }
 
-fn nulls_sort_last(order: &OrderExpr) -> bool {
+fn nulls_sort_last<A: Clone + std::fmt::Debug>(order: &OrderExpr<A>) -> bool {
     match order.nulls {
         Some(NullsOrder::Last) => true,
         Some(NullsOrder::First) => false,
@@ -734,8 +745,8 @@ fn constraints_are_represented(
     })
 }
 
-fn filter_constraint_shapes(
-    filter: Option<&Expr>,
+fn filter_constraint_shapes<A: Clone + std::fmt::Debug>(
+    filter: Option<&Expr<A>>,
 ) -> Option<BTreeMap<String, FieldConstraintShape>> {
     let mut constraints = BTreeMap::new();
     let Some(filter) = filter else {
@@ -745,8 +756,8 @@ fn filter_constraint_shapes(
     Some(constraints)
 }
 
-fn collect_filter_constraint_shapes(
-    expr: &Expr,
+fn collect_filter_constraint_shapes<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
     constraints: &mut BTreeMap<String, FieldConstraintShape>,
 ) -> Option<()> {
     match expr {
@@ -783,7 +794,9 @@ fn collect_filter_constraint_shapes(
                 return None;
             }
             let entry = constraints
-                .entry(crate::sql::ColumnIdentifierPath::reference_field_key(field))
+                .entry(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
+                )
                 .or_default();
             entry.lower = true;
             entry.upper = true;
@@ -793,26 +806,26 @@ fn collect_filter_constraint_shapes(
     }
 }
 
-fn field_constraint_shape<'a>(
-    left: &'a Expr,
+fn field_constraint_shape<'a, A: Clone + std::fmt::Debug>(
+    left: &'a Expr<A>,
     op: &BinaryOp,
-    right: &'a Expr,
+    right: &'a Expr<A>,
 ) -> Option<(String, BinaryOp)> {
     if let Some((field, op, _)) =
-        crate::sql::numeric_comparison::generated_float_literal_constraint(left, op, right)
+        super::numeric_comparison::generated_float_literal_constraint(left, op, right)
     {
         return Some((
-            crate::sql::ColumnIdentifierPath::reference_field_key(field),
+            cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
             op,
         ));
     }
     match (left, right) {
         (Expr::Column(field), other) if bound_can_be_materialized(other) => Some((
-            crate::sql::ColumnIdentifierPath::reference_field_key(field),
+            cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
             op.clone(),
         )),
         (other, Expr::Column(field)) if bound_can_be_materialized(other) => Some((
-            crate::sql::ColumnIdentifierPath::reference_field_key(field),
+            cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field),
             reverse_binary_op(op)?,
         )),
         _ => None,
@@ -832,7 +845,7 @@ fn reverse_binary_op(op: &BinaryOp) -> Option<BinaryOp> {
 
 // Scalar reads materialize literal and parameter bounds, not arbitrary expressions.
 // Declining other constant shapes preserves their normal SQL evaluation path.
-fn bound_can_be_materialized(expr: &Expr) -> bool {
+fn bound_can_be_materialized<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     match expr {
         Expr::StringLiteral(_)
         | Expr::IntegerLiteral(_)

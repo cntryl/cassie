@@ -2,7 +2,7 @@ use super::{
     is_equi_join_predicate, source_contains_join, Expr, JoinKind, LogicalPlan, QuerySource,
 };
 
-pub(super) fn join_strategy(plan: &LogicalPlan) -> Option<String> {
+pub(super) fn join_strategy<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> Option<String> {
     match &plan.source {
         QuerySource::Join { kind, on, .. } if merge_join_preferred(plan, *kind, on) => {
             Some("merge".to_string())
@@ -19,18 +19,24 @@ pub(super) fn join_strategy(plan: &LogicalPlan) -> Option<String> {
     }
 }
 
-pub(super) fn join_keys(plan: &LogicalPlan) -> Vec<String> {
+pub(super) fn join_keys<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> Vec<String> {
     let QuerySource::Join { on, .. } = &plan.source else {
         return Vec::new();
     };
     equi_join_columns(on).map_or_default(|(left, right)| vec![format!("{left}={right}")])
 }
 
-pub(super) fn join_sort_required(plan: &LogicalPlan, strategy: Option<&str>) -> bool {
+pub(super) fn join_sort_required<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    strategy: Option<&str>,
+) -> bool {
     matches!(strategy, Some("merge")) && source_contains_join(&plan.source)
 }
 
-pub(super) fn join_fallback_reason(plan: &LogicalPlan, strategy: Option<&str>) -> Option<String> {
+pub(super) fn join_fallback_reason<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    strategy: Option<&str>,
+) -> Option<String> {
     let QuerySource::Join { kind, on, .. } = &plan.source else {
         return None;
     };
@@ -46,7 +52,7 @@ pub(super) fn join_fallback_reason(plan: &LogicalPlan, strategy: Option<&str>) -
     Some("ordering_not_beneficial".to_string())
 }
 
-pub(super) fn vectorized_join_candidate(plan: &LogicalPlan) -> bool {
+pub(super) fn vectorized_join_candidate<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> bool {
     matches!(
         &plan.source,
         QuerySource::Join {
@@ -57,7 +63,9 @@ pub(super) fn vectorized_join_candidate(plan: &LogicalPlan) -> bool {
     )
 }
 
-pub(super) fn vectorized_join_fallback_reason(plan: &LogicalPlan) -> Option<String> {
+pub(super) fn vectorized_join_fallback_reason<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+) -> Option<String> {
     let QuerySource::Join { kind, on, .. } = &plan.source else {
         return None;
     };
@@ -70,7 +78,11 @@ pub(super) fn vectorized_join_fallback_reason(plan: &LogicalPlan) -> Option<Stri
     Some("non_equi_predicate".to_string())
 }
 
-fn merge_join_preferred(plan: &LogicalPlan, kind: JoinKind, on: &Expr) -> bool {
+fn merge_join_preferred<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    kind: JoinKind,
+    on: &Expr<A>,
+) -> bool {
     matches!(
         kind,
         JoinKind::Inner | JoinKind::Left | JoinKind::Right | JoinKind::Full
@@ -85,12 +97,12 @@ fn merge_join_preferred(plan: &LogicalPlan, kind: JoinKind, on: &Expr) -> bool {
         })
 }
 
-fn equi_join_columns(expr: &Expr) -> Option<(String, String)> {
-    crate::sql::numeric_comparison::equality_columns(expr)
+fn equi_join_columns<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> Option<(String, String)> {
+    super::numeric_comparison::equality_columns(expr)
         .map(|(left, right, _)| (left.to_owned(), right.to_owned()))
 }
 
-pub(super) fn expr_contains_exists(expr: &Expr) -> bool {
+pub(super) fn expr_contains_exists<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     match expr {
         Expr::Exists(_) => true,
         // A negated EXISTS is an anti-join, handled by
@@ -101,11 +113,14 @@ pub(super) fn expr_contains_exists(expr: &Expr) -> bool {
     }
 }
 
-pub(super) fn expr_contains_not_exists(expr: &Expr) -> bool {
+pub(super) fn expr_contains_not_exists<A: Clone + std::fmt::Debug>(expr: &Expr<A>) -> bool {
     expr_contains_not_exists_with_polarity(expr, false)
 }
 
-fn expr_contains_not_exists_with_polarity(expr: &Expr, negated: bool) -> bool {
+fn expr_contains_not_exists_with_polarity<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
+    negated: bool,
+) -> bool {
     match expr {
         Expr::Not { expr } => expr_contains_not_exists_with_polarity(expr, !negated),
         Expr::Exists(_) => negated,

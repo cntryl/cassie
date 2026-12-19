@@ -3,7 +3,10 @@ use std::borrow::Cow;
 
 use super::{BinaryOp, Expr, IndexMeta, LogicalPlan};
 
-pub(super) fn matches(filter: Option<&Expr>, predicate: Option<&String>) -> bool {
+pub(super) fn matches<A: Clone + std::fmt::Debug>(
+    filter: Option<&Expr<A>>,
+    predicate: Option<&String>,
+) -> bool {
     let Some(predicate) = predicate else {
         return true;
     };
@@ -12,12 +15,15 @@ pub(super) fn matches(filter: Option<&Expr>, predicate: Option<&String>) -> bool
     })
 }
 
-fn is_predicate(expr: &Expr, predicate: &str) -> bool {
+fn is_predicate<A: Clone + std::fmt::Debug>(expr: &Expr<A>, predicate: &str) -> bool {
     serde_json::to_string(expr).is_ok_and(|serialized| serialized == predicate)
 }
 
 // Only descend through AND. In particular, neither OR nor a negation proves membership.
-fn without_conjunct(expr: &Expr, predicate: &str) -> Option<Expr> {
+fn without_conjunct<A: Clone + std::fmt::Debug>(
+    expr: &Expr<A>,
+    predicate: &str,
+) -> Option<Expr<A>> {
     let Expr::Binary {
         left,
         op: BinaryOp::And,
@@ -45,14 +51,17 @@ fn without_conjunct(expr: &Expr, predicate: &str) -> Option<Expr> {
     })
 }
 
-pub(crate) fn access_plan<'a>(plan: &'a LogicalPlan, index: &IndexMeta) -> Cow<'a, LogicalPlan> {
+pub fn access_plan<'a, A: Clone + std::fmt::Debug>(
+    plan: &'a LogicalPlan<A>,
+    index: &IndexMeta,
+) -> Cow<'a, LogicalPlan<A>> {
     let residual = index.predicate.as_deref().and_then(|predicate| {
         // Keep a predicate on an index key available for prefix or range construction.
         let Expr::Binary {
             left,
             op: BinaryOp::Eq,
             right,
-        } = serde_json::from_str::<Expr>(predicate).ok()?
+        } = serde_json::from_str::<Expr<A>>(predicate).ok()?
         else {
             return None;
         };
@@ -62,11 +71,9 @@ pub(crate) fn access_plan<'a>(plan: &'a LogicalPlan, index: &IndexMeta) -> Cow<'
         if !matches!(
             right.as_ref(),
             Expr::StringLiteral(_) | Expr::IntegerLiteral(_) | Expr::BoolLiteral(_)
-        ) || index
-            .normalized_fields()
-            .iter()
-            .any(|key| crate::sql::ColumnIdentifierPath::matches_stored_field(field, key))
-        {
+        ) || index.normalized_fields().iter().any(|key| {
+            cassie_sql::column_identifier::ColumnIdentifierPath::matches_stored_field(field, key)
+        }) {
             return None;
         }
         without_conjunct(plan.filter.as_ref()?, predicate)

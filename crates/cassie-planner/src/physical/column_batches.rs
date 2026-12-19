@@ -3,7 +3,10 @@ use super::{
     LogicalPlan, QuerySource,
 };
 
-pub(super) fn column_batch_index(plan: &LogicalPlan, indexes: &[IndexMeta]) -> Option<String> {
+pub(super) fn column_batch_index<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    indexes: &[IndexMeta],
+) -> Option<String> {
     if plan.command.is_some()
         || !plan.ctes.is_empty()
         || plan.distinct
@@ -22,7 +25,9 @@ pub(super) fn column_batch_index(plan: &LogicalPlan, indexes: &[IndexMeta]) -> O
     let needed = fields
         .into_iter()
         .filter(|field| !is_row_id_column(field))
-        .map(|field| crate::sql::ColumnIdentifierPath::reference_field_key(&field))
+        .map(|field| {
+            cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(&field)
+        })
         .collect::<BTreeSet<_>>();
     if needed.is_empty() {
         return None;
@@ -34,7 +39,9 @@ pub(super) fn column_batch_index(plan: &LogicalPlan, indexes: &[IndexMeta]) -> O
             let available = index
                 .normalized_fields()
                 .into_iter()
-                .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field))
+                .map(|field| {
+                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(&field)
+                })
                 .collect::<BTreeSet<_>>();
             needed.is_subset(&available)
         })

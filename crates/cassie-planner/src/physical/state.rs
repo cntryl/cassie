@@ -1,5 +1,5 @@
 use super::{AdaptivePlanDiagnostics, Operator, OperatorFeedbackPlanDiagnostics};
-use crate::planner::logical::LogicalPlan;
+use crate::logical::LogicalPlan;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
@@ -20,7 +20,7 @@ pub enum ReadAccessPath {
 }
 
 impl ReadAccessPath {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::CollectionScan => "collection_scan",
@@ -47,7 +47,7 @@ pub enum PaginationStrategy {
 }
 
 impl PaginationStrategy {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Limit => "limit",
@@ -68,7 +68,7 @@ pub enum TopKMode {
 }
 
 impl TopKMode {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Heap => "heap",
@@ -89,7 +89,7 @@ pub enum ProjectionShape {
 }
 
 impl ProjectionShape {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::RuntimeJoinDegraded => "runtime_join_degraded",
@@ -114,7 +114,7 @@ pub enum EarlyStopMode {
 }
 
 impl EarlyStopMode {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::PointLookup => "point_lookup",
@@ -147,7 +147,7 @@ impl std::fmt::Debug for PlanOutputMemo {
 }
 
 impl PlanOutputMemo {
-    pub(crate) fn get<T: Any + Send + Sync>(&self, revision: u64) -> Option<Arc<T>> {
+    pub fn get<T: Any + Send + Sync>(&self, revision: u64) -> Option<Arc<T>> {
         self.0
             .get()
             .filter(|(memo_revision, _)| *memo_revision == revision)
@@ -155,18 +155,18 @@ impl PlanOutputMemo {
     }
 
     /// Records `value` unless the memo is already set.
-    pub(crate) fn set<T: Any + Send + Sync>(&self, revision: u64, value: Arc<T>) {
+    pub fn set<T: Any + Send + Sync>(&self, revision: u64, value: Arc<T>) {
         let _ = self.0.set((revision, value));
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PhysicalPlan {
+pub struct PhysicalPlan<A = (), Schema = ()> {
     pub collection: String,
     pub operators: Vec<Operator>,
-    pub logical: LogicalPlan,
+    pub logical: LogicalPlan<A>,
     #[serde(default)]
-    pub collection_schema: Option<cassie_catalog::CollectionSchema>,
+    pub collection_schema: Option<Schema>,
     pub estimates: PlanEstimates,
     #[serde(default)]
     pub operator_feedback: OperatorFeedbackPlanDiagnostics,

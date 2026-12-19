@@ -1,6 +1,6 @@
 pub mod aggregate;
 mod array_order;
-pub mod batch;
+pub use cassie_executor::batch;
 mod execution;
 mod lineage_keys;
 mod search_lineage;

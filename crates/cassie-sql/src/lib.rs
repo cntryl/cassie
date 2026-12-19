@@ -13,6 +13,7 @@ pub mod index_options;
 pub mod maintenance_declarations;
 mod parameter_count;
 pub mod parser;
+pub mod projection_slot;
 pub mod rollup_declarations;
 pub mod routine_declarations;
 pub mod sequence_default;

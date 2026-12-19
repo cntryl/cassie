@@ -23,6 +23,9 @@ mod json_object_keys_chunk_tests;
 #[path = "projection/json_object_keys_owner_tests.rs"]
 mod json_object_keys_owner_tests;
 #[cfg(test)]
+#[path = "projection/operator_memory_tests.rs"]
+mod operator_memory_tests;
+#[cfg(test)]
 #[path = "projection/scalar_resource_owner_tests.rs"]
 mod scalar_resource_owner_tests;
 mod scalar_resources;

@@ -1,14 +1,14 @@
 use super::*;
-use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
+        &ExecutionSettings {
             query_memory_budget_bytes: budget,
-            ..CassieRuntimeLimits::default()
+            ..ExecutionSettings::default()
         },
         Instant::now(),
     )
@@ -126,7 +126,7 @@ fn should_cancel_actual_type_collection_heap_sift_with_array_walk() {
     ] {
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );

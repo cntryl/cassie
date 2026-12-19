@@ -1,6 +1,6 @@
 use super::BatchRow;
-use crate::config::CassieRuntimeLimits;
-use crate::types::Value;
+use cassie_core::types::Value;
+use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
@@ -9,7 +9,7 @@ use std::time::Instant;
 fn should_keep_row_reservations_until_last_clone_drops() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let source = Arc::new(controls.reserve_query_memory(512).expect("source lease"));
     let first = Arc::new(controls.reserve_query_memory(1024).expect("first operator"));
     let second = Arc::new(
@@ -35,54 +35,10 @@ fn should_keep_row_reservations_until_last_clone_drops() {
 }
 
 #[test]
-fn should_preserve_operator_leases_across_projection_reconstruction() {
-    // Arrange
-    use crate::sql::ast::SelectItem;
-    for borrowed in [false, true] {
-        let controls =
-            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
-        let source = Arc::new(controls.reserve_query_memory(512).expect("source lease"));
-        let memory = Arc::new(controls.reserve_query_memory(1024).expect("operator lease"));
-        let row = BatchRow::new(vec![("n".into(), Value::Int64(7))])
-            .with_query_memory(Some(source))
-            .retain_operator_memory(&controls, memory)
-            .expect("handoff");
-        let mut projection = vec![SelectItem::Column {
-            name: "n".into(),
-            alias: None,
-        }];
-        if borrowed {
-            projection.push(SelectItem::Column {
-                name: "n".into(),
-                alias: Some("copy".into()),
-            });
-        }
-        // Act
-        let output = crate::executor::projection::project_batches(
-            vec![vec![row]],
-            &projection,
-            &[],
-            None,
-            &std::collections::HashMap::new(),
-            None,
-        )
-        .expect("projection");
-        // Assert
-        assert!(
-            controls.current_query_memory_bytes() >= 512 + 1024,
-            "operator source released during projection: borrowed={borrowed}"
-        );
-        assert_eq!(output[0][0].get("n"), Some(&Value::Int64(7)));
-        drop(output);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
-    }
-}
-
-#[test]
 fn should_leave_existing_operator_lease_intact_when_link_admission_fails() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let origin = Arc::new(controls.reserve_query_memory(512).expect("origin"));
     let operator = Arc::new(controls.reserve_query_memory(1024).expect("operator"));
     let mut row = BatchRow::new(vec![("n".into(), Value::Int64(7))])
@@ -112,7 +68,7 @@ fn should_leave_existing_operator_lease_intact_when_link_admission_fails() {
 fn should_hold_operator_parents_through_public_row_materialization() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let memory = Arc::new(controls.reserve_query_memory(1024).expect("operator"));
     let rows = vec![BatchRow::new(vec![("n".into(), Value::Int64(7))])
         .retain_operator_memory(&controls, memory)
@@ -134,7 +90,7 @@ fn should_hold_operator_parents_through_public_row_materialization() {
 fn should_keep_outer_parent_with_operator_lease_until_last_row_clone_drops() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
     let parent_lease = Arc::new(controls.reserve_query_memory(512).expect("parent lease"));
     let parent = Arc::new(
         BatchRow::new(vec![("outer".into(), Value::String("parent".into()))])

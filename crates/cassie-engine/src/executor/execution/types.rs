@@ -74,32 +74,4 @@ mod tests {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum QueryError {
-    #[error("value out of range: overflow")]
-    FloatPowerOverflow,
-
-    #[error("value out of range: underflow")]
-    FloatPowerUnderflow,
-
-    #[error("{0}")]
-    General(String),
-
-    #[error("query memory budget exceeded: {} > {}", .0.requested, .0.budget)]
-    SortRunWorkspaceRefused(cassie_core::request::MemoryBudgetError),
-
-    #[error(transparent)]
-    Cassie(#[from] cassie_runtime::CassieError),
-}
-
-impl From<cassie_storage::StorageError> for QueryError {
-    fn from(error: cassie_storage::StorageError) -> Self {
-        Self::Cassie(error.into())
-    }
-}
-
-impl From<cassie_runtime::result::ResultRenderError> for QueryError {
-    fn from(error: cassie_runtime::result::ResultRenderError) -> Self {
-        Self::Cassie(error.into())
-    }
-}
+pub use cassie_executor::error::QueryError;

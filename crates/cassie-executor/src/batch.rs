@@ -1,23 +1,18 @@
-#[path = "batch/operator_memory.rs"]
 mod operator_memory;
-pub(crate) use operator_memory::OperatorMemory;
+pub use operator_memory::OperatorMemory;
 
-#[path = "batch/window_type_accounting.rs"]
 mod window_type_accounting;
-pub(crate) use window_type_accounting::row_type_bytes_controlled;
+pub use window_type_accounting::row_type_bytes_controlled;
 #[cfg(test)]
 use window_type_accounting::{row_type_bytes_controlled_observed, TypeCountProgress};
 
 #[cfg(test)]
-#[path = "batch/single_lookup_tests.rs"]
 mod single_lookup_tests;
 
 #[cfg(test)]
-#[path = "batch/operator_memory_tests.rs"]
 mod operator_memory_tests;
 
 #[cfg(test)]
-#[path = "batch/window_type_accounting_tests.rs"]
 mod window_type_accounting_tests;
 
 use std::collections::HashMap;
@@ -25,19 +20,19 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use crate::types::{DataType, Value};
+use cassie_core::types::{DataType, Value};
 use cassie_runtime::memory::retained::data_type_clone_bytes;
 use cassie_runtime::CassieError;
 
-pub(crate) type RowEntries = Vec<(String, Value)>;
-pub(crate) type RowAliases = Vec<(String, usize)>;
+pub type RowEntries = Vec<(String, Value)>;
+pub type RowAliases = Vec<(String, usize)>;
 
 /// Rows with at most this many entry and alias names resolve a name by
 /// scanning them; larger rows build a hash lookup on their first named read.
 const LINEAR_LOOKUP_NAMES: usize = 12;
 
 #[derive(Debug, Clone)]
-pub(crate) struct BatchRow {
+pub struct BatchRow {
     values: RowEntries,
     aliases: RowAliases,
     lookup: OnceLock<HashMap<String, usize>>,
@@ -50,11 +45,11 @@ pub(crate) struct BatchRow {
 }
 
 impl BatchRow {
-    pub(crate) fn new(values: RowEntries) -> Self {
+    pub fn new(values: RowEntries) -> Self {
         Self::with_aliases(values, Vec::new())
     }
 
-    pub(crate) fn with_aliases(values: RowEntries, aliases: RowAliases) -> Self {
+    pub fn with_aliases(values: RowEntries, aliases: RowAliases) -> Self {
         // The name lookup is built on the first named read: many joined rows
         // are only aggregated, projected by position or dropped by a filter.
         Self {
@@ -68,7 +63,7 @@ impl BatchRow {
         }
     }
 
-    pub(crate) fn from_projected_values(values: RowEntries) -> Self {
+    pub fn from_projected_values(values: RowEntries) -> Self {
         Self {
             values,
             aliases: Vec::new(),
@@ -80,17 +75,17 @@ impl BatchRow {
         }
     }
 
-    pub(crate) fn entries(&self) -> &[(String, Value)] {
+    pub fn entries(&self) -> &[(String, Value)] {
         &self.values
     }
 
     /// Logical hydration changes only value bytes; names and lookup positions stay fixed.
-    pub(in crate::executor) fn entries_mut(&mut self) -> &mut [(String, Value)] {
+    pub fn entries_mut(&mut self) -> &mut [(String, Value)] {
         &mut self.values
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
-        if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        if let Some(slot) = cassie_sql::projection_slot::ProjectionSlot::parse(name) {
             return self
                 .positional_index(&slot)
                 .map(|index| &self.values[index].1);
@@ -102,20 +97,20 @@ impl BatchRow {
         Some(&entry.1)
     }
 
-    pub(crate) fn into_entries(self) -> RowEntries {
+    pub fn into_entries(self) -> RowEntries {
         self.values
     }
 
-    pub(crate) fn into_values(self) -> Vec<Value> {
+    pub fn into_values(self) -> Vec<Value> {
         self.values.into_iter().map(|(_, value)| value).collect()
     }
 
-    pub(crate) fn aliases(&self) -> &[(String, usize)] {
+    pub fn aliases(&self) -> &[(String, usize)] {
         self.aliases.as_slice()
     }
 
     /// Existing buffers survive a move; clone estimates cover only populated slots and names.
-    pub(crate) fn retained_buffer_spare_bytes(&self) -> Result<usize, CassieError> {
+    pub fn retained_buffer_spare_bytes(&self) -> Result<usize, CassieError> {
         use std::mem::size_of;
 
         use cassie_runtime::memory::retained::{add, mul};
@@ -139,46 +134,44 @@ impl BatchRow {
             })
     }
 
-    pub(crate) fn with_outer_scope(mut self, outer_scope: Arc<Self>) -> Self {
+    pub fn with_outer_scope(mut self, outer_scope: Arc<Self>) -> Self {
         self.outer_scope = Some(outer_scope);
         self
     }
 
-    pub(crate) fn set_outer_scope(&mut self, scope: Option<Arc<Self>>) {
+    pub fn set_outer_scope(&mut self, scope: Option<Arc<Self>>) {
         self.outer_scope = scope;
     }
 
-    pub(crate) fn outer_scope(&self) -> Option<&Arc<Self>> {
+    pub fn outer_scope(&self) -> Option<&Arc<Self>> {
         self.outer_scope.as_ref()
     }
 
-    pub(crate) fn has_outer_scope(&self) -> bool {
+    pub fn has_outer_scope(&self) -> bool {
         self.outer_scope.is_some()
     }
 
-    pub(crate) fn into_parts(self) -> (RowEntries, RowAliases) {
+    pub fn into_parts(self) -> (RowEntries, RowAliases) {
         (self.values, self.aliases)
     }
 
-    pub(crate) fn set_data_types(&mut self, data_types: Arc<Vec<DataType>>) {
+    pub fn set_data_types(&mut self, data_types: Arc<Vec<DataType>>) {
         self.data_types = (!data_types.is_empty()).then_some(data_types);
     }
 
-    pub(crate) fn data_types(&self) -> &[DataType] {
+    pub fn data_types(&self) -> &[DataType] {
         self.data_types.as_deref().map_or_default(Vec::as_slice)
     }
 
-    pub(crate) fn shared_data_types(&self) -> Option<Arc<Vec<DataType>>> {
+    pub fn shared_data_types(&self) -> Option<Arc<Vec<DataType>>> {
         self.data_types.clone()
     }
 
-    pub(crate) fn query_memory(
-        &self,
-    ) -> Option<Arc<cassie_runtime::controls::QueryMemoryReservation>> {
+    pub fn query_memory(&self) -> Option<Arc<cassie_runtime::controls::QueryMemoryReservation>> {
         self.query_memory.clone()
     }
 
-    pub(crate) fn with_query_memory(
+    pub fn with_query_memory(
         mut self,
         query_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
     ) -> Self {
@@ -186,20 +179,17 @@ impl BatchRow {
         self
     }
 
-    pub(crate) fn with_optional_data_types(
-        mut self,
-        data_types: Option<Arc<Vec<DataType>>>,
-    ) -> Self {
+    pub fn with_optional_data_types(mut self, data_types: Option<Arc<Vec<DataType>>>) -> Self {
         self.data_types = data_types;
         self
     }
 
-    pub(crate) fn append_value(&mut self, name: String, value: Value) {
+    pub fn append_value(&mut self, name: String, value: Value) {
         self.values.push((name, value));
         self.lookup = OnceLock::new();
     }
 
-    pub(crate) fn append_value_with_alias(
+    pub fn append_value_with_alias(
         &mut self,
         name: String,
         value: Value,
@@ -220,9 +210,10 @@ impl BatchRow {
 
     fn positional_index(
         &self,
-        slot: &crate::sql::projection_slot::ProjectionSlot<'_>,
+        slot: &cassie_sql::projection_slot::ProjectionSlot<'_>,
     ) -> Option<usize> {
-        let column = crate::sql::ColumnIdentifierPath::parse(slot.column).ok()?;
+        let column =
+            cassie_sql::column_identifier::ColumnIdentifierPath::parse(slot.column).ok()?;
         let candidates = column.row_lookup_candidates();
         let (unqualified, qualified) = candidates.split_last()?;
         for name in qualified {
@@ -250,7 +241,7 @@ impl BatchRow {
     }
 
     fn column_type(&self, name: &str) -> Option<&DataType> {
-        if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+        if let Some(slot) = cassie_sql::projection_slot::ProjectionSlot::parse(name) {
             return self
                 .positional_index(&slot)
                 .and_then(|index| self.data_types().get(index));
@@ -266,7 +257,7 @@ impl BatchRow {
     fn named_index(&self, name: &str) -> Option<usize> {
         // Only a name with no exact entry needs its parsed candidates.
         self.exact_index(name).or_else(|| {
-            let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
+            let column = cassie_sql::column_identifier::ColumnIdentifierPath::parse(name).ok()?;
             let candidates = column.row_lookup_candidates();
             let candidate_count = candidates.len().saturating_sub(usize::from(
                 self.outer_scope.is_some() && column.is_qualified(),
@@ -302,12 +293,12 @@ impl BatchRow {
             .copied()
     }
 
-    pub(crate) fn lookup_initialized(&self) -> bool {
+    pub fn lookup_initialized(&self) -> bool {
         self.lookup.get().is_some()
     }
 }
 
-pub(crate) trait RowAccess {
+pub trait RowAccess {
     fn operator_memory(&self) -> Option<Arc<OperatorMemory>> {
         None
     }
@@ -412,7 +403,7 @@ fn entry_value<'a>(entries: &'a [(String, Value)], name: &str) -> Option<&'a Val
         .iter()
         .find(|(column, _)| column == name)
         .or_else(|| {
-            crate::sql::ColumnIdentifierPath::parse(name)
+            cassie_sql::column_identifier::ColumnIdentifierPath::parse(name)
                 .ok()?
                 .row_lookup_candidates()
                 .iter()
@@ -423,7 +414,7 @@ fn entry_value<'a>(entries: &'a [(String, Value)], name: &str) -> Option<&'a Val
 
 /// Shared declared types are accounted once across rows retaining the same
 /// allocation. ARRAY element types own their boxed schema metadata too.
-pub(crate) fn row_type_bytes<'a>(rows: impl IntoIterator<Item = &'a BatchRow>) -> usize {
+pub fn row_type_bytes<'a>(rows: impl IntoIterator<Item = &'a BatchRow>) -> usize {
     let mut seen = std::collections::HashSet::new();
     rows.into_iter()
         .filter_map(|row| row.data_types.as_ref())
@@ -454,20 +445,20 @@ fn data_type_bytes(data_type: &DataType) -> usize {
     })
 }
 
-pub(crate) const DEFAULT_BATCH_SIZE: usize = 1024;
+pub const DEFAULT_BATCH_SIZE: usize = 1024;
 
-pub(crate) type Batch = Vec<BatchRow>;
+pub type Batch = Vec<BatchRow>;
 
-pub(crate) trait BatchStream {
-    fn next_batch(&mut self) -> Result<Option<Batch>, crate::executor::QueryError>;
+pub trait BatchStream {
+    fn next_batch(&mut self) -> Result<Option<Batch>, crate::error::QueryError>;
 }
 
-pub(crate) struct VecBatchStream {
+pub struct VecBatchStream {
     batches: std::vec::IntoIter<Batch>,
 }
 
 impl VecBatchStream {
-    pub(crate) fn new(batches: Vec<Batch>) -> Self {
+    pub fn new(batches: Vec<Batch>) -> Self {
         Self {
             batches: batches.into_iter(),
         }
@@ -475,7 +466,7 @@ impl VecBatchStream {
 }
 
 impl BatchStream for VecBatchStream {
-    fn next_batch(&mut self) -> Result<Option<Batch>, crate::executor::QueryError> {
+    fn next_batch(&mut self) -> Result<Option<Batch>, crate::error::QueryError> {
         Ok(self.batches.next())
     }
 }
@@ -483,21 +474,21 @@ impl BatchStream for VecBatchStream {
 static BATCH_BUFFERS_BUILT: AtomicU64 = AtomicU64::new(0);
 static ROW_TIE_KEYS_BUILT: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static LOCAL_BATCH_BUFFERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
-#[cfg(test)]
-pub(crate) fn take_local_batch_buffers() -> u64 {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn take_local_batch_buffers() -> u64 {
     LOCAL_BATCH_BUFFERS.with(|count| count.replace(0))
 }
-pub(crate) fn record_batch_buffer() {
+pub fn record_batch_buffer() {
     BATCH_BUFFERS_BUILT.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     LOCAL_BATCH_BUFFERS.with(|count| count.set(count.get().saturating_add(1)));
 }
 
-pub(crate) fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
+pub fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
     let batch_size = batch_size.max(1);
     if rows.is_empty() {
         return Vec::new();
@@ -522,20 +513,18 @@ pub(crate) fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
     batches
 }
 
-pub(crate) fn flatten_batches(batches: Vec<Batch>) -> Vec<BatchRow> {
+pub fn flatten_batches(batches: Vec<Batch>) -> Vec<BatchRow> {
     batches.into_iter().flatten().collect()
 }
 
-pub(crate) fn try_flatten_batches(
-    batches: Vec<Batch>,
-) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
+pub fn try_flatten_batches(batches: Vec<Batch>) -> Result<Vec<BatchRow>, crate::error::QueryError> {
     let mut stream = VecBatchStream::new(batches);
     collect_batch_stream(&mut stream)
 }
 
-pub(crate) fn collect_batch_stream(
+pub fn collect_batch_stream(
     stream: &mut dyn BatchStream,
-) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
+) -> Result<Vec<BatchRow>, crate::error::QueryError> {
     let mut rows = Vec::new();
     while let Some(batch) = stream.next_batch()? {
         rows.extend(batch);
@@ -543,7 +532,7 @@ pub(crate) fn collect_batch_stream(
     Ok(rows)
 }
 
-pub(crate) fn collect_batch_stream_accounted(
+pub fn collect_batch_stream_accounted(
     stream: &mut dyn BatchStream,
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<
@@ -551,7 +540,7 @@ pub(crate) fn collect_batch_stream_accounted(
         Vec<BatchRow>,
         Vec<cassie_runtime::controls::QueryMemoryReservation>,
     ),
-    crate::executor::QueryError,
+    crate::error::QueryError,
 > {
     let mut rows = Vec::new();
     let mut reservations = Vec::new();
@@ -567,11 +556,7 @@ pub(crate) fn collect_batch_stream_accounted(
     Ok((rows, reservations))
 }
 
-pub(crate) fn slice_batches(
-    batches: Vec<Batch>,
-    offset: usize,
-    limit: Option<usize>,
-) -> Vec<Batch> {
+pub fn slice_batches(batches: Vec<Batch>, offset: usize, limit: Option<usize>) -> Vec<Batch> {
     if batches.is_empty() {
         return batches;
     }
@@ -610,7 +595,7 @@ pub(crate) fn slice_batches(
     out
 }
 
-pub(crate) fn row_tie_key(row: &impl RowAccess) -> String {
+pub fn row_tie_key(row: &impl RowAccess) -> String {
     ROW_TIE_KEYS_BUILT.fetch_add(1, Ordering::Relaxed);
     let entries = row.entries();
     let mut out = String::new();
@@ -655,12 +640,12 @@ fn push_value_key(out: &mut String, value: &Value) {
 }
 
 #[cfg(test)]
-pub(crate) fn batch_buffers_built_for_tests() -> u64 {
+pub fn batch_buffers_built_for_tests() -> u64 {
     BATCH_BUFFERS_BUILT.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
-pub(crate) fn row_tie_keys_built_for_tests() -> u64 {
+pub fn row_tie_keys_built_for_tests() -> u64 {
     ROW_TIE_KEYS_BUILT.load(Ordering::Relaxed)
 }
 
@@ -697,8 +682,8 @@ mod tests {
         struct FailingStream;
 
         impl BatchStream for FailingStream {
-            fn next_batch(&mut self) -> Result<Option<Batch>, crate::executor::QueryError> {
-                Err(crate::executor::QueryError::General(
+            fn next_batch(&mut self) -> Result<Option<Batch>, crate::error::QueryError> {
+                Err(crate::error::QueryError::General(
                     "stream failed".to_string(),
                 ))
             }
@@ -842,7 +827,7 @@ mod tests {
             ("score".to_string(), Value::Int64(7)),
             (
                 "embedding".to_string(),
-                Value::Vector(crate::types::Vector::new(vec![1.0, 2.0])),
+                Value::Vector(cassie_core::types::Vector::new(vec![1.0, 2.0])),
             ),
         ]);
 

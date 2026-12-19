@@ -1,7 +1,7 @@
 //! Admitted and interruptible metadata accounting for scalar windows.
 
 use super::BatchRow;
-use crate::types::DataType;
+use cassie_core::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
@@ -9,7 +9,7 @@ use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum TypeCountProgress {
+pub enum TypeCountProgress {
     Collect,
     Sift,
     Array,
@@ -20,14 +20,14 @@ struct Directory<'a> {
     _memory: QueryMemoryReservation,
 }
 
-pub(crate) fn row_type_bytes_controlled(
+pub fn row_type_bytes_controlled(
     rows: &[BatchRow],
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
     row_type_bytes_controlled_observed(rows, controls, |_| {})
 }
 
-pub(super) fn row_type_bytes_controlled_observed(
+pub fn row_type_bytes_controlled_observed(
     rows: &[BatchRow],
     controls: &QueryExecutionControls,
     mut observe: impl FnMut(TypeCountProgress),
@@ -81,7 +81,7 @@ pub(super) fn row_type_bytes_controlled_observed(
     Ok(bytes)
 }
 
-pub(super) fn vector_bytes(capacity: usize) -> Result<usize, CassieError> {
+pub fn vector_bytes(capacity: usize) -> Result<usize, CassieError> {
     add(
         add(
             mul(capacity, size_of::<DataType>())?,
@@ -91,7 +91,7 @@ pub(super) fn vector_bytes(capacity: usize) -> Result<usize, CassieError> {
     )
 }
 
-pub(super) fn sort(
+pub fn sort(
     values: &mut [&Vec<DataType>],
     controls: &QueryExecutionControls,
     observe: &mut impl FnMut(TypeCountProgress),

@@ -2,50 +2,6 @@
 
 use cassie_runtime::{CassieError, DiagnosticError};
 
-use crate::executor::QueryError;
-
-impl From<QueryError> for CassieError {
-    fn from(value: QueryError) -> Self {
-        match value {
-            QueryError::FloatPowerOverflow => {
-                CassieError::TypeInput(cassie_core::types::extended::TypeInputError::new(
-                    "22003",
-                    "value out of range: overflow".into(),
-                ))
-            }
-            QueryError::FloatPowerUnderflow => {
-                CassieError::TypeInput(cassie_core::types::extended::TypeInputError::new(
-                    "22003",
-                    "value out of range: underflow".into(),
-                ))
-            }
-            QueryError::General(message)
-                if message.eq_ignore_ascii_case("query timeout exceeded") =>
-            {
-                CassieError::DeadlineExceeded
-            }
-            QueryError::General(message) if message.eq_ignore_ascii_case("query canceled") => {
-                CassieError::QueryCanceled
-            }
-            QueryError::General(message)
-                if message.starts_with("query memory budget exceeded:") =>
-            {
-                CassieError::ResourceLimit(message)
-            }
-            QueryError::General(message)
-                if message.starts_with("query result row limit exceeded:") =>
-            {
-                CassieError::ResourceLimit(message)
-            }
-            QueryError::General(message) => CassieError::Execution(message),
-            QueryError::SortRunWorkspaceRefused(error) => {
-                cassie_runtime::controls::memory_budget_error(error)
-            }
-            QueryError::Cassie(error) => error,
-        }
-    }
-}
-
 impl From<crate::config::CassieRuntimeConfigError> for CassieError {
     fn from(value: crate::config::CassieRuntimeConfigError) -> Self {
         CassieError::Configuration(value.to_string())

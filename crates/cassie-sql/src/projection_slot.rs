@@ -1,20 +1,27 @@
 //! Bound-only references to repeated columns exported by a qualified wildcard.
 
-use super::ColumnIdentifierPath;
+use crate::column_identifier::ColumnIdentifierPath;
 
 const PREFIX: &str = "\0cassie_projection_slot:";
 
-pub(crate) struct ProjectionSlot<'a> {
-    pub(crate) column: &'a str,
-    pub(crate) occurrence: usize,
+/// A repeated column exported by a qualified wildcard, by its bound occurrence.
+pub struct ProjectionSlot<'a> {
+    /// The column spelling the slot refers to.
+    pub column: &'a str,
+    /// The zero-based occurrence of that column in the wildcard output.
+    pub occurrence: usize,
 }
 
-pub(crate) fn encode(column: &str, occurrence: usize) -> String {
+/// Encodes the bound name of a repeated wildcard column.
+#[must_use]
+pub fn encode(column: &str, occurrence: usize) -> String {
     format!("{PREFIX}{occurrence}:{column}")
 }
 
 impl<'a> ProjectionSlot<'a> {
-    pub(crate) fn parse(name: &'a str) -> Option<Self> {
+    /// Parses a bound slot name, or `None` for an ordinary column name.
+    #[must_use]
+    pub fn parse(name: &'a str) -> Option<Self> {
         let (occurrence, column) = name.strip_prefix(PREFIX)?.split_once(':')?;
         Some(Self {
             column,
@@ -24,7 +31,7 @@ impl<'a> ProjectionSlot<'a> {
 
     /// Name lookups can include qualified aliases for the same field. Select
     /// within one spelling so aliases do not consume output positions.
-    pub(crate) fn schema_field<'field, T>(
+    pub fn schema_field<'field, T>(
         &self,
         fields: &'field [T],
         name: impl Fn(&T) -> &str,

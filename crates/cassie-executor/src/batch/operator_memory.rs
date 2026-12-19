@@ -9,7 +9,7 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 
 #[derive(Debug)]
-pub(crate) struct OperatorMemory {
+pub struct OperatorMemory {
     _parents: [Option<Arc<Self>>; 2],
     /// The origin lease a row attaches; a merge of two nodes has none of its own.
     _reservation: Option<Arc<QueryMemoryReservation>>,
@@ -19,7 +19,7 @@ pub(crate) struct OperatorMemory {
 }
 
 impl OperatorMemory {
-    pub(crate) fn hold_rows(
+    pub fn hold_rows(
         controls: &QueryExecutionControls,
         rows: &[BatchRow],
     ) -> Result<AccountedVec<Arc<Self>>, CassieError> {
@@ -50,7 +50,7 @@ impl OperatorMemory {
         }))
     }
 
-    pub(crate) fn merge(
+    pub fn merge(
         left: Option<Arc<Self>>,
         right: Option<Arc<Self>>,
     ) -> Result<Option<Arc<Self>>, CassieError> {
@@ -66,16 +66,16 @@ impl OperatorMemory {
 }
 
 impl BatchRow {
-    pub(crate) fn alias_capacity(&self) -> usize {
+    pub fn alias_capacity(&self) -> usize {
         self.aliases.capacity()
     }
 
     /// Owned plain entries survive materialization after the row's source owners drop.
-    pub(crate) fn plain_entries_bytes(&self) -> Result<usize, CassieError> {
+    pub fn plain_entries_bytes(&self) -> Result<usize, CassieError> {
         use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
         let mut bytes = mul(
             self.values.capacity(),
-            size_of::<(String, crate::types::Value)>(),
+            size_of::<(String, cassie_core::types::Value)>(),
         )?;
         for (name, value) in &self.values {
             bytes = add(bytes, add(name.capacity(), value_clone_bytes(value)?)?)?;
@@ -84,7 +84,7 @@ impl BatchRow {
     }
 
     /// Admission for an existing body that arrived without any retained source/operator owner.
-    pub(crate) fn unleased_body_bytes(&self) -> Result<usize, CassieError> {
+    pub fn unleased_body_bytes(&self) -> Result<usize, CassieError> {
         if self.query_memory.is_some() || self.operator_memory.is_some() {
             return Ok(0);
         }
@@ -96,8 +96,8 @@ impl BatchRow {
     }
 
     /// Actual allocations owned by this row, independently of its inherited lease roots.
-    pub(crate) fn owned_body_bytes(&self) -> Result<usize, CassieError> {
-        use crate::types::{DataType, Value};
+    pub fn owned_body_bytes(&self) -> Result<usize, CassieError> {
+        use cassie_core::types::{DataType, Value};
         use cassie_runtime::memory::retained::{
             add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
         };
@@ -136,7 +136,7 @@ impl BatchRow {
     }
 
     /// Projected rows build their lookup lazily; retain admission for that future cache.
-    pub(crate) fn pending_lookup_bytes(&self) -> Result<usize, CassieError> {
+    pub fn pending_lookup_bytes(&self) -> Result<usize, CassieError> {
         use cassie_runtime::memory::retained::{add, lookup_bytes};
         if self.lookup.get().is_some() {
             return Ok(0);
@@ -150,23 +150,23 @@ impl BatchRow {
         lookup_bytes(add(self.values.len(), self.aliases.len())?, names)
     }
 
-    pub(crate) fn append_slot_backing_bytes(&self) -> Result<usize, CassieError> {
+    pub fn append_slot_backing_bytes(&self) -> Result<usize, CassieError> {
         if self.values.len() < self.values.capacity() {
             return Ok(0);
         }
         cassie_runtime::memory::retained::mul(
             cassie_runtime::memory::retained::add(self.values.len(), 1)?,
-            size_of::<(String, crate::types::Value)>(),
+            size_of::<(String, cassie_core::types::Value)>(),
         )
     }
 
-    pub(crate) fn reserve_append_slot(&mut self) -> Result<(), CassieError> {
+    pub fn reserve_append_slot(&mut self) -> Result<(), CassieError> {
         self.values.try_reserve_exact(1).map_err(|error| {
             CassieError::ResourceLimit(format!("unable to retain window output slot: {error}"))
         })
     }
 
-    pub(crate) fn retain_operator_memory(
+    pub fn retain_operator_memory(
         mut self,
         controls: &QueryExecutionControls,
         reservation: Arc<QueryMemoryReservation>,
@@ -176,7 +176,7 @@ impl BatchRow {
     }
 
     /// As [`Self::retain_operator_memory`], with controls an operator shares across its rows.
-    pub(crate) fn retain_operator_memory_shared(
+    pub fn retain_operator_memory_shared(
         mut self,
         controls: &Arc<QueryExecutionControls>,
         reservation: Arc<QueryMemoryReservation>,
@@ -185,7 +185,7 @@ impl BatchRow {
         Ok(self)
     }
 
-    pub(crate) fn attach_operator_memory(
+    pub fn attach_operator_memory(
         &mut self,
         controls: &QueryExecutionControls,
         reservation: Arc<QueryMemoryReservation>,
@@ -194,7 +194,7 @@ impl BatchRow {
     }
 
     /// As [`Self::attach_operator_memory`], with controls an operator shares across its rows.
-    pub(crate) fn attach_operator_memory_shared(
+    pub fn attach_operator_memory_shared(
         &mut self,
         controls: &Arc<QueryExecutionControls>,
         reservation: Arc<QueryMemoryReservation>,
@@ -214,11 +214,11 @@ impl BatchRow {
         Ok(())
     }
 
-    pub(crate) fn operator_memory(&self) -> Option<Arc<OperatorMemory>> {
+    pub fn operator_memory(&self) -> Option<Arc<OperatorMemory>> {
         self.operator_memory.clone()
     }
 
-    pub(crate) fn with_operator_memory(mut self, memory: Option<Arc<OperatorMemory>>) -> Self {
+    pub fn with_operator_memory(mut self, memory: Option<Arc<OperatorMemory>>) -> Self {
         self.operator_memory = memory;
         self
     }

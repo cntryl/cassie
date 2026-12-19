@@ -18,7 +18,6 @@ use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 mod bitwise;
 mod boolean;
 mod bounded_rollup;
-mod error_map;
 pub(super) use bounded_rollup::IntegerRollupGroups;
 mod collection_json;
 mod group_keys;

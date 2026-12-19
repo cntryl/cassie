@@ -7,8 +7,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-hooks = []
+
 [dependencies]
 cassie-runtime.workspace = true
 cassie-core.workspace = true
+cassie-sql.workspace = true
+cassie-storage.workspace = true
 num-bigint.workspace = true
 num-traits.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

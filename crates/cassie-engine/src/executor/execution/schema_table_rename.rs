@@ -3,6 +3,7 @@
 use super::{refresh_table_cardinality_stats, schema_foreign_keys, schema_sequence_rename};
 use crate::app::{Cassie, CassieSession};
 use crate::executor::execution::QueryError;
+use cassie_catalog::object_identity::quote_identifier;
 
 pub(super) fn alter_table_rename_column(
     cassie: &Cassie,
@@ -287,9 +288,9 @@ fn expand_renamed_column_wildcard(
         .iter()
         .map(|field| {
             if crate::sql::ColumnIdentifierPath::matches_stored_field(from, &field.name) {
-                crate::catalog::object_identity::quote_identifier(to)
+                quote_identifier(to)
             } else {
-                crate::catalog::object_identity::quote_identifier(&field.name)
+                quote_identifier(&field.name)
             }
         })
         .collect::<Vec<_>>()
@@ -343,7 +344,7 @@ fn rewrite_column_tokens(
             continue;
         }
         let replacement = if token.text(sql).starts_with('"') {
-            crate::catalog::object_identity::quote_identifier(to)
+            quote_identifier(to)
         } else {
             to.to_owned()
         };
@@ -552,18 +553,18 @@ fn rewrite_relation_references(
                     .first()
                     .is_some_and(|&index| tokens[index].text(sql).starts_with('"'))
                 {
-                    crate::catalog::object_identity::quote_identifier(next_schema)
+                    quote_identifier(next_schema)
                 } else {
                     next_schema.to_owned()
                 };
                 let local = if token.text(sql).starts_with('"') {
-                    crate::catalog::object_identity::quote_identifier(&names.next_local)
+                    quote_identifier(&names.next_local)
                 } else {
                     names.next_local.clone()
                 };
                 format!("{schema}.{local}")
             } else if token.text(sql).starts_with('"') {
-                crate::catalog::object_identity::quote_identifier(&names.next_local)
+                quote_identifier(&names.next_local)
             } else {
                 names.next_local.clone()
             };
@@ -576,7 +577,7 @@ fn rewrite_relation_references(
                 let schema_index = relation.len() - 2;
                 let schema_token = tokens[chain.parts[schema_index]];
                 let schema_replacement = if schema_token.text(sql).starts_with('"') {
-                    crate::catalog::object_identity::quote_identifier(next_schema)
+                    quote_identifier(next_schema)
                 } else {
                     next_schema.to_owned()
                 };

@@ -2,6 +2,7 @@
 
 use super::{CassieError, CassieSession, RoleObjectPrivilege};
 use crate::sql::ast::GraphTable;
+use cassie_catalog::object_identity::quote_identifier;
 
 impl crate::app::Cassie {
     /// A graph grants nothing: reading it needs `SELECT` on every table the pattern can
@@ -22,11 +23,7 @@ impl crate::app::Cassie {
                         Ok(
                             crate::catalog::ParsedName::DatabaseQualified { schema, name, .. }
                             | crate::catalog::ParsedName::SchemaQualified { schema, name },
-                        ) => format!(
-                            "{}.{}",
-                            crate::catalog::object_identity::quote_identifier(&schema),
-                            crate::catalog::object_identity::quote_identifier(&name)
-                        ),
+                        ) => format!("{}.{}", quote_identifier(&schema), quote_identifier(&name)),
                         _ => mapped,
                     };
                     self.require_table_privilege(

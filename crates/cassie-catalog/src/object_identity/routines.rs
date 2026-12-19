@@ -1,8 +1,9 @@
 //! `regoper` and `regoperator` over the built-in `pg_operator` rows. Routine
 //! names resolve in `user_routines`.
-use super::names::{builtin_type_oid, qualified_name, signature, Identifier};
-use crate::types::{ObjectIdKind, ObjectIdentifierError};
-use cassie_catalog::builtin_identity::builtin_identities;
+use super::names::{builtin_type_oid, signature};
+use crate::builtin_identity::builtin_identities;
+use cassie_core::catalog::identifier::{qualified_name, Identifier};
+use cassie_core::types::{ObjectIdKind, ObjectIdentifierError};
 
 /// The operator name with an optional `pg_catalog` qualifier;
 /// `None` names an object in a schema that holds no built-ins.
@@ -16,7 +17,12 @@ fn builtin_name(text: &str) -> Result<Option<String>, ObjectIdentifierError> {
     }
 }
 
-pub(super) fn resolve_operator(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
+/// Resolves a built-in operator name with an optional `pg_catalog` qualifier.
+/// A name in another schema or with no built-in match returns `Ok(None)`.
+///
+/// # Errors
+/// Returns an error for malformed or ambiguous unqualified names.
+pub fn resolve_operator(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
     let Some(name) = builtin_name(text)? else {
         return Ok(None);
     };
@@ -31,7 +37,11 @@ pub(super) fn resolve_operator(text: &str) -> Result<Option<u32>, ObjectIdentifi
     }
 }
 
-pub(super) fn resolve_operator_signature(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
+/// Resolves a built-in operator signature to its OID.
+///
+/// # Errors
+/// Returns an error for malformed signatures or unknown built-in argument types.
+pub fn resolve_operator_signature(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
     let (name, arguments) = signature(text)?;
     let [left, right] = arguments.as_slice() else {
         return Err(ObjectIdentifierError::Signature(
@@ -68,7 +78,9 @@ fn operand_type_oid(text: &str) -> Result<u32, ObjectIdentifierError> {
     argument_type_oids(std::slice::from_ref(&text.to_string())).map(|oids| oids[0])
 }
 
-pub(super) fn operator_label(oid: u32) -> Option<String> {
+/// Renders the built-in operator name for its OID, qualifying ambiguous names.
+#[must_use]
+pub fn operator_label(oid: u32) -> Option<String> {
     let identities = builtin_identities();
     let row = identities.operator_by_oid(oid)?;
     let unique = identities.operators_named(&row.name).nth(1).is_none();
@@ -79,7 +91,9 @@ pub(super) fn operator_label(oid: u32) -> Option<String> {
     })
 }
 
-pub(super) fn operator_signature_label(oid: u32) -> Option<String> {
+/// Renders the built-in operator name and operand type names for its OID.
+#[must_use]
+pub fn operator_signature_label(oid: u32) -> Option<String> {
     let row = builtin_identities().operator_by_oid(oid)?;
     let operand = |oid: u32| {
         if oid == 0 {
@@ -107,7 +121,23 @@ mod tests {
     use super::{operator_signature_label, resolve_operator_signature};
 
     #[test]
-    fn should_resolve_operator_signatures_with_none_operands() {
+    fn should_resolve_unary_operator_signatures_with_none_operands() {
+        // Arrange
+        let spelling = "-(NONE,bigint)";
+
+        // Act
+        let resolved = resolve_operator_signature(spelling).ok().flatten();
+
+        // Assert
+        assert_eq!(resolved, Some(484));
+        assert_eq!(
+            operator_signature_label(484).as_deref(),
+            Some("-(NONE,bigint)")
+        );
+    }
+
+    #[test]
+    fn should_resolve_binary_operator_signatures() {
         // Arrange
         let spelling = "+(integer,integer)";
 

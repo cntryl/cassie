@@ -2,14 +2,15 @@
 //! `reg*` input functions parse them.
 use std::borrow::Cow;
 
-use crate::types::ObjectIdentifierError;
-use cassie_catalog::builtin_identity::builtin_identities;
-pub(super) use cassie_core::catalog::identifier::{
-    leading_qualified_name, qualified_name, Identifier,
-};
+use crate::builtin_identity::builtin_identities;
+use cassie_core::catalog::identifier::qualified_name;
+use cassie_core::types::ObjectIdentifierError;
 
 /// Splits `name(arg, arg)` into the name and its argument texts.
-pub(super) fn signature(text: &str) -> Result<(String, Vec<String>), ObjectIdentifierError> {
+///
+/// # Errors
+/// Returns [`ObjectIdentifierError::Signature`] if either parenthesis is missing.
+pub fn signature(text: &str) -> Result<(String, Vec<String>), ObjectIdentifierError> {
     let trimmed = text.trim();
     let Some(open) = find_unquoted(trimmed, '(') else {
         return Err(ObjectIdentifierError::Signature(
@@ -67,7 +68,10 @@ fn split_arguments(text: &str) -> Vec<String> {
 
 /// The built-in type a SQL type name denotes (`parseTypeString`), resolving
 /// the SQL-standard spellings, typmods and array suffixes.
-pub(super) fn builtin_type_oid(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
+///
+/// # Errors
+/// Returns an error when the type name or its array suffix is malformed.
+pub fn builtin_type_oid(text: &str) -> Result<Option<u32>, ObjectIdentifierError> {
     let normalized = sql_comments_as_space(text);
     let (base, has_array_suffix) = strip_array_dimensions(&normalized)?;
     let base = strip_typmod(base);
@@ -95,7 +99,10 @@ pub(super) fn builtin_type_oid(text: &str) -> Result<Option<u32>, ObjectIdentifi
 
 /// Removes the repeated syntactic array dimensions accepted by PostgreSQL's
 /// type-name parser. Array bounds do not change the built-in type identity.
-pub(super) fn strip_array_dimensions(text: &str) -> Result<(&str, bool), ObjectIdentifierError> {
+///
+/// # Errors
+/// Returns [`ObjectIdentifierError::TypeNameSyntax`] for a malformed array suffix.
+pub fn strip_array_dimensions(text: &str) -> Result<(&str, bool), ObjectIdentifierError> {
     let text = text.trim();
     let bytes = text.as_bytes();
     let mut cursor = 0;
@@ -371,11 +378,9 @@ pub fn quote_identifier(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        builtin_type_oid, leading_qualified_name, qualified_name, quote_identifier, signature,
-        Identifier,
-    };
-    use crate::types::ObjectIdentifierError;
+    use super::{builtin_type_oid, qualified_name, quote_identifier, signature};
+    use cassie_core::catalog::identifier::{leading_qualified_name, Identifier};
+    use cassie_core::types::ObjectIdentifierError;
 
     #[test]
     fn should_parse_qualified_identifier_case_rules() {

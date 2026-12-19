@@ -5,11 +5,11 @@
 //! can run it unchanged. Identities (database, graph and mapping IDs) are deliberately not
 //! part of it: running the statement in a clone allocates fresh ones.
 
-use super::object_identity::quote_identifier;
 use super::{
     local_name, relation_schema_name, GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn,
     GraphLabelMeta, GraphVertexMeta, PropertyGraphMeta,
 };
+use cassie_catalog::object_identity::quote_identifier;
 
 fn qualified(canonical: &str) -> String {
     format!(

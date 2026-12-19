@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 use super::domain_view_dependents::parse_view;
 use super::Cassie;
-use crate::catalog::object_identity::quote_identifier;
 use crate::sql::ast::QueryStatement;
+use cassie_catalog::object_identity::quote_identifier;
 use cassie_ddl::sql_text_tokens::{chains, tokenize, Token};
 
 /// The folded identifier parts of every relation the statement reads.

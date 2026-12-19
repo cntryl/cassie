@@ -1,10 +1,12 @@
-//! Catalog schemas, lookup scope, built-in identities and object name parsing.
+//! Catalog schemas, type and object lookup, and snapshot metadata accounting.
 //! Each catalog view owns its revisions and cached derived metadata.
 
 pub mod builtin_identity;
 pub mod object_identity;
 mod revisions;
 mod schemas;
+pub mod snapshot;
+pub mod user_types;
 pub use revisions::CatalogRevisions;
 pub use schemas::{CollectionSchema, FieldMeta};
 #[cfg(test)]

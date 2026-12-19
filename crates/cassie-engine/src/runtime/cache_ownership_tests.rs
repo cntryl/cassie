@@ -319,7 +319,7 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
 }
 
 #[test]
-fn should_charge_shared_cache_views_locally_and_only_their_headers_to_the_pool() {
+fn should_charge_only_shared_cache_view_headers_to_the_pool() {
     // Arrange
     use crate::runtime::QueryMemoryReservation;
     use std::num::NonZeroUsize;

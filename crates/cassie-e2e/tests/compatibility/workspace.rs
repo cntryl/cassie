@@ -44,7 +44,7 @@ fn workspace_packages() -> HashMap<String, Package> {
 }
 
 #[test]
-fn should_depend_directly_on_catalog_runtime_and_storage() {
+fn should_depend_directly_on_subsystem_owners() {
     // Arrange
     let packages = workspace_packages();
 

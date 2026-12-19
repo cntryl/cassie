@@ -12,7 +12,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | --- | --- | --- |
 | 1 | cassie-core | Reviewed, accepted for the next crate |
 | 2 | cassie-runtime | Reviewed, accepted for the next crate |
-| 3 | cassie-sql | In progress |
+| 3 | cassie-sql | Measured and awaiting review |
 | 4–5 | cassie-vector, cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
@@ -344,18 +344,20 @@ the accepted core and runtime changes and the same expanded fixtures.
 
 The first column names files or groups under `crates/cassie-sql/src`. New
 isolated cases use `tier1_hotpath_sql` and the `sql_` prefix. New subsystem
-cases use `tier2_subsystem_parser` and the `sql_parser_` prefix.
+cases use `tier2_subsystem_parser` and the `sql_parser_` prefix. The
+[SQL measurement record](evidence/sql-2026-12-19/README.md) includes the
+104-case survey and the optimization and control comparisons.
 
 | Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Scan separators, comments, quotes, dollar bodies, Unicode and resource bounds, `parser/{lexical,preflight}` | server simple query and engine session text, parser entry | `dollar_quoted_content`, `dollar_*`, `escape_prefix`, `preflight_*` | Grammar, mixed batch and diagnostics | Generated LIMIT and quoted projection | Tagged and untagged bodies, nonmatching delimiters, UTF-8 and line/block comment boundaries, exact error kinds and nesting boundary | Planned | Internal scanner steps compose inside public calls. Transport splitting belongs to pgwire |
-| Parse identifiers, preserve spelling and encode field, namespace, label and row keys, `column_identifier`, `ast_identifier`, `identifier_text`, `projection_slot` | binder aliases and field resolution, engine sort and projection, planner access paths | `prebuilt_identifier_key`, `stored_*`, `field_*`, `full_*`, `namespace_*`, `raw_*`, `parse_*`, `match_*`, label, display, canonical, candidate and slot cases | Identifier keys and wide projection | Generated LIMIT and quoted projection | Unquoted ASCII folding, case-preserved quoted identifiers, punctuation, escaped quotes, invalid path, UTF-8 at the identifier byte limit, exact key and candidate order | Planned | Binder resolution, row lookup and storage have separate owners |
-| Count and rewrite positional parameter text, `parser/parameter_text` | engine SQL-level prepared EXECUTE | `parameter_{scan,rewrite}` | AST traversal and mixed batch cover distinct consumers | — | Repeated and sparse indices, quotes and comment exclusions, UTF-8 and partial replacement, exact output | Planned | SQL-level stateful PREPARE/EXECUTE timing belongs to the session owner |
-| Parse literal and operator carriers, `parser/{expr,operators,qualified_operators,string_literals,numeric_literals,temporal_syntax,array_subscript,row_predicates,truth_predicates}` | parser projection, predicates, defaults and checks | `literal_*`, `operator_precedence` | Qualified operators, wide projection, nested grammar and diagnostics | Generated LIMIT and typed numeric projection | Associativity, precedence, unary and qualified operators, exact literal values and kinds, nested and malformed input | Planned | Type conversion and operator evaluation are core and expressions work |
-| Parse query trees, `parser/{query*,clauses,with_statement,subquery_syntax,graph_table*,json_table*,set_function_source}` | engine scoped parsing and binder query dispatch | — | Existing SELECT and application, grammar joins, nested CTE and set operations, windows, JSON_TABLE, GRAPH_TABLE and wide projection | Generated LIMIT and quoted projection | Multiple relations, aliases, projection widths, windows, subqueries, CTEs and set inputs. Inspect AST structure and parameter slots | Planned | Executing graph or JSON table functions is outside the syntax kernel |
-| Parse DML and session statements, `parser/{dml*,merge,copy,truncate,statements*}` | engine session router, pgwire COPY and transaction control | — | Grammar DML and mixed statements | — | INSERT, UPDATE, DELETE, MERGE, settings and transactions, exact variant, body and route | Planned | Mutation application, transaction lifecycle and COPY transport use their owning suites |
-| Parse and validate declarations, `parser/{schema*,types*,domain*,enum*,retention,rollups,materialized*}`, `definition_guard`, `default_expression`, `sequence_default` | engine schema binding and recovery, DDL validation, maintenance | Registry and definition operations where concentrated | Grammar table, index, routine, maintenance, invalid declaration, durable validation and mixed statements | — | Constraints, column spellings and types, routine body boundaries and legacy validation. Check accepted definitions and typed rejection | Planned | Schema publishing and persistence belong to DDL, catalog and storage. Pure declarations add no separate timed operation |
-| Traverse, map and route syntax, `ast_visit`, `attachment`, `parameter_count`, `statement_routing`, `registry` | binder preparation and attachment, logical planner and dependency inspection | AST parameters, route and registry hit or miss | Preparsed AST traversal, nested attachment rebinding and grammar expression shapes | — | Sparse and repeated slots, nested statements, classification, child order and attachment payload where exercised | Planned | Generated registry metadata and no-op maps have no independent system entry |
+| Scan separators, comments, quotes, dollar bodies, Unicode and resource bounds, `parser/{lexical,preflight}` | server simple query and engine session text, parser entry | `dollar_quoted_content`, `dollar_*`, `escape_prefix`, `preflight_*` | Grammar, mixed batch and diagnostics | Generated LIMIT and quoted projection | Tagged and untagged bodies, nonmatching delimiters, UTF-8 and line/block comment boundaries, exact error kinds and nesting boundary | Measured | Internal scanner steps compose inside public calls. Transport splitting belongs to pgwire |
+| Parse identifiers, preserve spelling and encode field, namespace, label and row keys, `column_identifier`, `ast_identifier`, `identifier_text`, `projection_slot` | binder aliases and field resolution, engine sort and projection, planner access paths | `prebuilt_identifier_key`, `stored_*`, `field_*`, `full_*`, `namespace_*`, `raw_*`, `parse_*`, `match_*`, label, display, canonical, candidate and slot cases | Identifier keys and wide projection | Generated LIMIT and quoted projection | Unquoted ASCII folding, case-preserved quoted identifiers, punctuation, escaped quotes, invalid path, UTF-8 at the identifier byte limit, exact key and candidate order | Measured | Binder resolution, row lookup and storage have separate owners |
+| Count and rewrite positional parameter text, `parser/parameter_text` | engine SQL-level prepared EXECUTE | `parameter_{scan,rewrite}` | AST traversal and mixed batch cover distinct consumers | — | Sparse `$1` and `$12`, quoted and commented text, identifier boundaries, and exact partial replacement | Measured | SQL-level stateful PREPARE/EXECUTE timing belongs to the session owner |
+| Parse literal and operator carriers, `parser/{expr,operators,qualified_operators,string_literals,numeric_literals,temporal_syntax,array_subscript,row_predicates,truth_predicates}` | parser projection, predicates, defaults and checks | `literal_*`, `operator_precedence` | Qualified operators, wide projection, nested grammar and diagnostics | Generated LIMIT and typed numeric projection | Associativity, precedence and qualified operators, exact literal values and kinds, nested and malformed input | Measured | Type conversion and operator evaluation are core and expressions work |
+| Parse query trees, `parser/{query*,clauses,with_statement,subquery_syntax,graph_table*,json_table*,set_function_source}` | engine scoped parsing and binder query dispatch | — | Existing SELECT and application, grammar joins, nested CTE and set operations, windows, JSON_TABLE, GRAPH_TABLE and wide projection | Generated LIMIT and quoted projection | Multiple relations, aliases, projection widths, windows, subqueries, CTEs and set inputs. Inspect AST structure and parameter slots | Measured | Executing graph or JSON table functions is outside the syntax kernel |
+| Parse DML and session statements, `parser/{dml*,merge,copy,truncate,statements*}` | engine session router, pgwire COPY and transaction control | — | Grammar DML and mixed statements | — | INSERT, UPDATE, DELETE, MERGE and BEGIN isolation and access modes, exact variant, body and route | Measured | Mutation application, transaction lifecycle and COPY transport use their owning suites |
+| Parse and validate declarations, `parser/{schema*,types*,domain*,enum*,retention,rollups,materialized*}`, `definition_guard`, `default_expression`, `sequence_default` | engine schema binding and recovery, DDL validation, maintenance | Registry and definition operations where concentrated | Grammar table, index, routine, maintenance, invalid declaration, durable validation and mixed statements | — | Constraints, column spellings and types, routine body boundaries and legacy validation. Check accepted definitions and typed rejection | Measured | Schema publishing and persistence belong to DDL, catalog and storage. Pure declarations add no separate timed operation |
+| Traverse, map and route syntax, `ast_visit`, `attachment`, `parameter_count`, `statement_routing`, `registry` | binder preparation and attachment, logical planner and dependency inspection | AST parameters, route and registry hit or miss | Preparsed AST traversal, nested attachment rebinding and grammar expression shapes | — | Sparse and repeated slots, nested statements, classification and preservation of serialized syntax during rebinding | Measured | Generated registry metadata and no-op maps have no independent system entry |
 
 ### Declaration and storage boundaries
 
@@ -379,7 +381,7 @@ Assert one statement-cache miss per completed query. Compare row values, EXPLAIN
 access path, fallback and request peak. Both cases use in-memory Midge and
 disable result caching. The existing local-storage column aggregate also reaches
 `reference_field_key` and `stored_field_key` in the engine's aggregate
-acceleration path even when it reuses a prepared statement. Its exact aggregate
+acceleration path even when it reuses a parsed statement. Its exact aggregate
 and scan and fallback checks retain their existing owner.
 
 Keep parser, identifier and end-to-end operations distinct in the report.
@@ -398,15 +400,22 @@ top-level search only when neither ASCII spelling of the pattern's first
 non-whitespace byte occurs in the remaining SQL. Possible matches still
 take the original traversal.
 
-| Workload | Target against benchmark checkpoint B |
-| --- | --- |
-| Wide projection at 32 and 128 columns | At least 15% lower median latency per statement |
-| Mixed parser batch | Aim for 10% lower median latency per statement |
-| Financial application fixtures | Aim for 10% lower median latency per statement |
-| Lexical, AST, generated SQL and key controls | Preserve exact behavior, request memory and operation units. Investigate median or p95 slowdowns above 5% on fresh paths |
+| Workload | Target against benchmark checkpoint B | Measured scanner change against B |
+| --- | --- | --- |
+| Wide projection at 32 and 128 columns | At least 15% lower median latency per statement | 39.37% and 29.21% lower |
+| Mixed parser batch | Aim for 10% lower median latency per statement | 36.24% to 37.89% lower |
+| Financial application fixtures | Aim for 10% lower median latency per statement | 42.14% to 43.67% lower |
+| Lexical, AST, generated SQL and key controls | Preserve exact behavior, request memory and operation units. Investigate median or p95 slowdowns above 5% on fresh paths | Oracles and tracked request peaks matched. The report records the diagnostic and short-identifier repeats |
 
 Claim a gain only after at least five faster pairs of six and a median
 improvement above both 5% and twice its median absolute deviation. Test
 keyword boundaries, byte offsets, nested expressions, comments, quoted
 text, and empty and non-ASCII patterns before retaining the shortcut.
 Evaluate the earlier key change separately against the original checkpoint.
+
+The original comparison confirmed the direct field-key change, with a
+78.71% lower median for a lowercase stored spelling and a 35.44% lower
+median for key generation over 128 mixed identifiers. The final scanner
+and field-key combination lowered the 128-column projection's median
+24.18% and the freshly parsed embedded query's median 10.81% against the
+original implementation.

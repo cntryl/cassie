@@ -17,7 +17,7 @@ pub mod array;
 #[doc(hidden)]
 pub mod context;
 pub mod extended;
-pub mod graph;
+pub use cassie_catalog::catalog::graph;
 #[doc(hidden)]
 pub mod jsonb;
 pub(crate) mod lanes;

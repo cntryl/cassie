@@ -1,3 +1,4 @@
+use crate::catalog::CatalogQueryIndexes;
 use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;

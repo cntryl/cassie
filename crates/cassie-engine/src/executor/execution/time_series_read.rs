@@ -1,3 +1,4 @@
+use crate::catalog::CatalogQueryIndexes;
 use super::{
     batch, catalog, check_timeout, ensure_query_memory_budget, filter, projection, sort, BatchRow,
     BinaryOp, Cassie, CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,

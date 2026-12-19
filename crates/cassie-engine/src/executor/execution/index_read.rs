@@ -1,3 +1,4 @@
+use crate::catalog::CatalogQueryIndexes;
 use super::scalar_index_constraints::{
     canonicalize_field_constraints, concrete_constraints, expression_index_constraints,
     ConcreteConstraint, FieldBoundEncoding,

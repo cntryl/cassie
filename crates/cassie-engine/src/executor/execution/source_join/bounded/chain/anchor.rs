@@ -1,5 +1,6 @@
 //! Choose exact integer index bounds for the first relation in a join chain.
 
+use crate::catalog::CatalogQueryIndexes;
 use cassie_core::request::accounted::AccountedVec;
 use cassie_storage::adapter::QueryStorageRequest;
 

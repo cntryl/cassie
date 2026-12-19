@@ -1,3 +1,4 @@
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     local_name, name_matches, relation_belongs_to_database, relation_schema_name,
     schema_belongs_to_database, Catalog, FieldConstraint, IndexMeta,

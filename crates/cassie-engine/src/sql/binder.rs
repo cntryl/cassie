@@ -3,6 +3,7 @@ pub(crate) mod array_outputs;
 mod bound_checks;
 #[path = "binder/database_commands.rs"]
 mod database_commands;
+use crate::catalog::CatalogQueryIndexes;
 use database_commands::{bind_create_database_statement, bind_drop_database_statement};
 mod function_casts;
 #[path = "binder/function_validation.rs"]

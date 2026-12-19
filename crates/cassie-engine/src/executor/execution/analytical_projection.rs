@@ -5,6 +5,18 @@ use cassie_storage::{row_blob::RowSchema, StorageError};
 use crate::catalog::metadata::AnalyticalOutputSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
+use cassie_core::types::DataType;
+
+/// The active (non-retired) physical columns of a descriptor, as the catalog compares them.
+pub(crate) fn active_descriptor_fields(
+    schema: &RowSchema,
+) -> impl Iterator<Item = (&str, &DataType)> {
+    schema
+        .fields
+        .iter()
+        .filter(|field| !field.retired)
+        .map(|field| (field.name.as_str(), &field.data_type))
+}
 
 use super::{
     catalog, BatchRow, Cassie, CteContext, Expr, LogicalPlan, PlanExecutionEnv, QueryError,
@@ -104,7 +116,7 @@ fn analytical_projection_fallback(
         if proof.is_none_or(|schema| {
             !cassie
                 .catalog
-                .analytical_output_schema_matches(output, &schema)
+                .analytical_output_schema_matches(output, active_descriptor_fields(&schema))
         }) {
             return Ok(Some((projection.collection, "stale-or-unverified")));
         }
@@ -178,7 +190,7 @@ fn covered_analytical_projection(
         };
         if let Some(schema) = cassie
             .catalog
-            .admit_analytical_output_schema(output, &schema, controls)?
+            .admit_analytical_output_schema(output, active_descriptor_fields(&schema), controls)?
         {
             return Ok(Some((projection.collection, schema)));
         }

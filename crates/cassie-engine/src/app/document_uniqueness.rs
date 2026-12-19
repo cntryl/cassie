@@ -1,4 +1,5 @@
 //! Reconcile committed unique reservation owners with the session's staged view.
+use crate::catalog::CatalogQueryIndexes;
 use super::transaction_unique_waits::is_jsonb_constraint_field;
 use super::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
 use crate::catalog::EngineIndexMetaExt;

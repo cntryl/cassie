@@ -5,6 +5,7 @@
 //! composite prefix can merge committed hits with the captured staged row changes.
 //! The caller still applies the full original filter to each fetched row.
 
+use crate::catalog::CatalogQueryIndexes;
 use crate::app::StatementReadControls;
 use std::collections::{BTreeSet, HashMap};
 

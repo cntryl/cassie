@@ -2,11 +2,13 @@
 //! Each catalog view owns its revisions and cached derived metadata.
 
 pub mod builtin_identity;
+pub mod catalog;
 pub mod object_identity;
 mod revisions;
 mod schemas;
 pub mod snapshot;
 pub mod state;
+pub mod subquery_outcome;
 pub mod user_types;
 pub use revisions::CatalogRevisions;
 pub use schemas::{CollectionSchema, FieldMeta};

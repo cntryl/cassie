@@ -12,6 +12,7 @@ pub(super) use exists_binding::build_exists_logical_plan_with_fields;
 #[path = "dispatch/relational_boundary_tests.rs"]
 mod relational_boundary_tests;
 
+use crate::catalog::CatalogQueryIndexes;
 use super::types::ExecutionBreakdownDurations;
 use super::{
     analytical_projection, batch, execute_cte, index_read, ordered_read, projected_read, rollups,

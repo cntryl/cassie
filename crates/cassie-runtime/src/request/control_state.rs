@@ -19,6 +19,7 @@ enum RestDeadlineState {
 #[derive(Debug, Clone)]
 pub struct RequestControlState {
     rest_deadline_state: RestDeadlineState,
+    relational_cte_boundary: bool,
     memory: RequestMemory,
     partial_explain: Option<Arc<PartialExplain>>,
     statement: Arc<StatementControlState>,
@@ -34,6 +35,7 @@ impl RequestControlState {
             } else {
                 RestDeadlineState::Absent
             },
+            relational_cte_boundary: false,
             memory,
             partial_explain: None,
             statement: Arc::new(StatementControlState::new(rest_deadline)),
@@ -50,6 +52,21 @@ impl RequestControlState {
     #[must_use]
     pub fn statement(&self) -> &StatementControlState {
         &self.statement
+    }
+
+    /// Derives controls that enforce scalar materialization at a relational CTE boundary.
+    #[must_use]
+    pub fn for_relational_scalar_cte(&self) -> Self {
+        Self {
+            relational_cte_boundary: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this request derivation is at a relational CTE boundary.
+    #[must_use]
+    pub const fn uses_relational_cte_boundary(&self) -> bool {
+        self.relational_cte_boundary
     }
 
     /// Derives controls with an independent ordered-read observer and shared work counters.

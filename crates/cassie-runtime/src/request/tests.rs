@@ -168,3 +168,26 @@ fn should_match_temporal_settings_only_to_the_installed_session() {
     assert!(installed_mode);
     assert!(!unrelated_mode);
 }
+
+#[test]
+fn should_keep_relational_cte_boundary_local_to_selected_request_derivation() {
+    // Arrange
+    let request = RequestControlState::new(RequestMemory::new(1024), None);
+    let selected = request.for_relational_scalar_cte();
+    let sibling = request.clone();
+
+    // Act
+    let selected_clone = selected.clone();
+    let selected_observer = selected.observe_ordered_join();
+    let selected_read = selected.captured_read();
+    let sibling_read = sibling.captured_read();
+
+    // Assert
+    assert!(selected.uses_relational_cte_boundary());
+    assert!(selected_clone.uses_relational_cte_boundary());
+    assert!(selected_observer.uses_relational_cte_boundary());
+    assert!(selected_read.uses_relational_cte_boundary());
+    assert!(!request.uses_relational_cte_boundary());
+    assert!(!sibling.uses_relational_cte_boundary());
+    assert!(!sibling_read.uses_relational_cte_boundary());
+}

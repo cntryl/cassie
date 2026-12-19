@@ -9,3 +9,4 @@ workspace = true
 
 [dependencies]
 cassie-core.workspace = true
+num-bigint.workspace = true

@@ -3,6 +3,8 @@ use crate::config::CassieRuntimeLimits;
 use crate::executor::sort::accounting;
 use crate::runtime::QueryCancellationHandle;
 use crate::types::extended::bit_string::BitString;
+use crate::types::extended::ExtendedType;
+use crate::types::typed::TypedValue;
 use std::time::Instant;
 
 fn controls(budget: usize, cancel: QueryCancellationHandle) -> QueryExecutionControls {

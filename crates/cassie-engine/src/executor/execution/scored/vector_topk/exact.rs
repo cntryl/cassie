@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
@@ -9,9 +10,7 @@ use crate::sql::ast::Expr;
 use crate::types::Value;
 
 use super::candidate::{
-    candidate_sort_value, compare_sql_vector_candidates, vector_rows_from_top, AccountedVectorTopK,
-    SqlVectorCandidate,
-};
+    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::{
     adaptive_candidate_decision, record_adaptive_candidate_decision, vector_from_json,
     VectorDistanceTopKSpec,
@@ -111,7 +110,7 @@ fn run_exact_vector_top_k(
         final_candidate_count = final_candidate_count.saturating_add(1);
         let score = spec.exact_distance(&vector);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: candidate
@@ -174,7 +173,7 @@ pub(super) enum StreamOutcome {
     /// Streaming ran but the generic executor must answer.
     Declined,
     Selected(
-        std::collections::BinaryHeap<SqlVectorCandidate>,
+        std::collections::BinaryHeap<RankedCandidate>,
         crate::runtime::QueryMemoryReservation,
         ScanCounts,
     ),
@@ -189,7 +188,7 @@ pub(super) struct ScanCounts {
 
 /// Ranked ids selected by a streamed exact scan, with the reservation that still covers them.
 pub(crate) struct ExactCandidates {
-    ranked: Vec<SqlVectorCandidate>,
+    ranked: Vec<RankedCandidate>,
     memory: crate::runtime::QueryMemoryReservation,
     scanned: usize,
 }
@@ -225,7 +224,7 @@ pub(super) fn select_exact_candidates(
         return Ok(None);
     };
     let mut ranked = top.into_vec();
-    ranked.sort_by(compare_sql_vector_candidates);
+    ranked.sort_by(compare_ranked_candidates);
     // The generic plan metrics record the vector execution once the projected rows exist.
     record_adaptive_candidate_decision(cassie, &adaptive, counts.scored, ranked.len());
     Ok(Some(ExactCandidates {
@@ -396,7 +395,7 @@ impl<'a> Ranker<'a> {
         let score = self.spec.exact_distance(&vector);
         self.candidate_count = self.candidate_count.saturating_add(1);
         self.top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&self.spec.direction, score),
                 score,
                 id: id.to_string(),

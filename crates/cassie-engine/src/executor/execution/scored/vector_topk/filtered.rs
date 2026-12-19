@@ -6,6 +6,7 @@
 //! returns an underfilled result: it degrades to the exact subset, or to the full exact scan with
 //! a labelled reason. Selection rules live in `docs/vector-filtered-search-contract.md`.
 
+use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 use crate::midge::fulltext::FulltextRequestReads;
 
 use std::collections::BinaryHeap;
@@ -20,8 +21,7 @@ use super::super::vector_filtered::{
     FilteredSelection,
 };
 use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK, SqlVectorCandidate,
-};
+    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::source_generation_matches;
 use super::exact::validate_exact_vector;
 use super::{
@@ -50,7 +50,7 @@ struct Context<'a> {
 }
 
 struct Reranked {
-    top: BinaryHeap<SqlVectorCandidate>,
+    top: BinaryHeap<RankedCandidate>,
     memory: QueryMemoryReservation,
     candidates: usize,
 }
@@ -299,7 +299,7 @@ fn rerank<'a>(
         candidates = candidates.saturating_add(1);
         let score = spec.exact_distance(&vector);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: id.clone(),

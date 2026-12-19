@@ -9,6 +9,7 @@
 //! general matcher.
 
 use super::{CollectionSchema, DataType};
+use cassie_executor::scan::field_lookup::plain_field_key;
 
 /// The type of the first schema field `field` names.
 pub(crate) fn field_data_type<'a>(
@@ -29,24 +30,6 @@ pub(crate) fn field_data_type<'a>(
         .iter()
         .find(|entry| reference.matches_field_name(&entry.name))
         .map(|entry| &entry.data_type)
-}
-
-/// The lookup key of a plain, optionally singly qualified, identifier.
-pub(super) fn plain_field_key(field: &str) -> Option<&str> {
-    let key = match field.split_once('.') {
-        Some((qualifier, key)) if is_plain(qualifier) => key,
-        Some(_) => return None,
-        None => field,
-    };
-    is_plain(key).then_some(key)
-}
-
-fn is_plain(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|byte| byte == b'_' || byte.is_ascii_lowercase())
-        && bytes.all(|byte| byte == b'_' || byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
 #[cfg(test)]

@@ -48,20 +48,28 @@ fn roman(input: &str) -> Result<i64, TypeInputError> {
 ///
 /// Returns SQLSTATE 22P02 when the input does not match the template.
 pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError> {
-    let upper = template.to_ascii_uppercase();
-    if upper.contains("RN") {
+    let contains_pair = |pair: &[u8]| {
+        template
+            .as_bytes()
+            .windows(2)
+            .any(|bytes| bytes.eq_ignore_ascii_case(pair))
+    };
+    if contains_pair(b"RN") {
         return roman(input).map(Numeric::from_i64);
     }
-    let decimal = upper.contains('.') || upper.contains('D');
+    let decimal = template
+        .bytes()
+        .any(|byte| matches!(byte, b'.' | b'D' | b'd'));
     let mut digits = String::new();
     let mut fraction = None::<usize>;
     let mut negative = false;
+    let mut saw_parenthesis = false;
     for c in input.chars() {
         match c {
             '0'..='9' => digits.push(c),
             '.' if decimal && fraction.is_none() => fraction = Some(digits.len()),
             '-' => negative = true,
-            '(' if upper.contains("PR") => negative = true,
+            '(' => saw_parenthesis = true,
             _ => {}
         }
     }
@@ -76,7 +84,11 @@ pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError>
             "invalid input syntax for type numeric: \"{input}\""
         ))
     })?;
-    let mantissa = if negative { -mantissa } else { mantissa };
+    let mantissa = if negative || (saw_parenthesis && contains_pair(b"PR")) {
+        -mantissa
+    } else {
+        mantissa
+    };
     Ok(Numeric::finite(
         mantissa,
         u32::try_from(scale).unwrap_or(u32::MAX),
@@ -92,6 +104,12 @@ mod tests {
         // Arrange
         let cases = [
             ("XII", "RN", "12"),
+            ("XII", "€rN", "12"),
+            ("(1.50)", "9d99pR", "-1.50"),
+            ("(1.50)", "9D99", "1.50"),
+            ("(((1.5)", "9d9Pr", "-1.5"),
+            ("(((1.5)", "9d9", "1.5"),
+            ("(1.50)", "9pér", "150"),
             ("12,454.8-", "99G999D9S", "-12454.8"),
             ("  -  1 2 . 5", "9999.9", "-12.5"),
         ];

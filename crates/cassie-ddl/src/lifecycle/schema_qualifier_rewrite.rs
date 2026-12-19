@@ -5,6 +5,25 @@ use std::collections::BTreeSet;
 
 use crate::sql_text_tokens::{chains, tokenize, Token};
 
+/// Whether `sql` names a relation or function under the qualifier `schema`,
+/// outside string literals, quoted identifiers and comments.
+#[must_use]
+pub fn mentions_schema_qualifier(sql: &str, schema: &str) -> bool {
+    let tokens = tokenize(sql);
+    chains(sql, &tokens).into_iter().any(|chain| {
+        (0..chain.parts.len().saturating_sub(1)).any(|part| {
+            let token = tokens[chain.parts[part]];
+            token.identifier(sql).is_some_and(|identifier| {
+                if token.text(sql).starts_with('"') {
+                    identifier == schema
+                } else {
+                    identifier.eq_ignore_ascii_case(schema)
+                }
+            })
+        })
+    })
+}
+
 /// Whether the chain at `parts` (token indexes) qualifies a relation, function
 /// or type whose schema part is at `schema_part`.
 fn qualifies_object(

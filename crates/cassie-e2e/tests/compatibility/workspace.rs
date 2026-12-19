@@ -48,7 +48,7 @@ fn should_depend_directly_on_subsystem_owners() {
     // Arrange
     let packages = workspace_packages();
 
-    for consumer in ["cassie-engine", "cassie"] {
+    for consumer in ["cassie-engine", "cassie", "cassie-e2e"] {
         // Act
         let direct: HashSet<_> = packages[consumer]
             .dependencies

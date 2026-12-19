@@ -3,6 +3,8 @@ use std::time::Instant;
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_vector::{cosine_distance, dot_score, l2_distance};
 
+mod distance_workloads;
+
 const DIMENSIONS: usize = 384;
 const BATCH_SIZE: u64 = 4_096;
 type VectorPair = ([f32; DIMENSIONS], [f32; DIMENSIONS]);
@@ -41,6 +43,7 @@ fn main() {
             );
         }
     }
+    distance_workloads::run(&mut runner);
     runner.finish();
 }
 

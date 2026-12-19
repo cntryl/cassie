@@ -12,8 +12,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | --- | --- | --- |
 | 1 | cassie-core | Reviewed, accepted for the next crate |
 | 2 | cassie-runtime | Reviewed, accepted for the next crate |
-| 3 | cassie-sql | Measured and awaiting review |
-| 4–5 | cassie-vector, cassie-catalog | Pending |
+| 3 | cassie-sql | Reviewed, accepted for the next crate |
+| 4 | cassie-vector | In progress |
+| 5 | cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
@@ -419,3 +420,55 @@ median for key generation over 128 mixed identifiers. The final scanner
 and field-key combination lowered the 128-column projection's median
 24.18% and the freshly parsed embedded query's median 10.81% against the
 original implementation.
+
+## Vector audit
+
+The existing vector owners time cosine, dot and L2 at 384 dimensions,
+and three subsystem operations on a 1,024-row fixture. The subsystem
+operations rank exact candidates, search a prebuilt HNSW graph and select
+IVFFlat probes from prebuilt centroids. This leaves build and maintenance,
+controlled traversal, validation, normalization and input distributions
+outside the original paired comparison.
+
+Between `3d764419` and `46ba6fa4`, the vector-only changes are
+`c249aba3` and `a2ac5630` in `brute_force.rs`. They partition the
+selected prefix for small k on nonmonotone input, preserving adaptive
+stable sorting when the first 16 scores appear ordered. The earlier
+exploratory evidence found different outcomes for ordered, shuffled and
+tied input. Restore the original production function for comparator A,
+retaining both current tests and the accepted core, runtime and SQL
+implementations. Keep all fixture code identical across builds.
+
+The in-tree users of this exact helper are benchmarks and tests. The
+SQL executor streams distances through its separately accounted top-k
+heap. The SQL exact and ANN fixtures exercise the shared metrics and ANN
+algorithms where the production call graph reaches them.
+
+### Distance and input coverage
+
+Paths below are under `crates/cassie-vector/src`. The Tier 1 and Tier 2
+workloads use the existing `tier1_hotpath_vector_distance` and
+`tier2_subsystem_vector` owners. Reuse the registered 100,000-row
+embedded representatives in `tier3_system_query` for full retrieval paths.
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| L2, dot and cosine, scalar and SIMD dispatch, `{l2,dot,cosine,simd}` | executor exact scan, IVFFlat exact rerank, HNSW traversal and construction | Existing 384D metrics, new 7/8/9 and 1,536D shapes, mismatches, zero cosine and large finite L2 | Exact ranking and ANN queries over varied dimensions | Exact and persisted ANN representatives | Signed coordinates, alignment/tail, zero magnitude, unequal lengths and finite extremes. Compare scalar reference or exact results | Planned | Private SIMD dispatch is exercised through public metric APIs. Local arm64 numbers apply to this build |
+| Normalize, narrow, denormalize and copy finite vectors, `normalized`, `lib`, `ivfflat::denormalized_vector` | storage normalized sidecars and centroid math, executor query normalization and ANN rerank | `vector_{normalize,narrow,denormalize,finite}_*`, normalized metrics | 64-vector 384D round trip and controlled ANN paths | Persisted ANN representatives | Zero vectors, signed zero, f32 midpoint and range, nonfinite and bad limits. Check represented bits, magnitude and refusal | Planned | The textual rounding path currently defines represented bits. A numerical change must prove equivalent values for published sidecars |
+| Stable revision tokens and configuration, `source_fingerprint`, `index_options`, `types` | storage index generation and maintenance, SQL and REST index declaration | Source and record token generation, HNSW and IVFFlat options | Ordered payloads and validation or graph builds | Existing index publication setup | Compare exact fixture tokens, row order independence and explicit parsed options | Planned | Tokens track index content. Serialization and generation publication belong to storage |
+| Exact prefix selection and score/ID ordering, `brute_force` | Public in-memory helper exercised by vector benchmark owners | — | Existing 1k plus uniquely ordered, monotone, shuffled and tied inputs, varied k | — | Full stable sort oracle, ordered and shuffled suffix, signed zero, tie-break and k boundaries. Compare score bits and ID order | Planned | Standalone helper has no in-tree SQL/REST runtime call. Streamed exact heap is owned by the executor and storage |
+
+### Index coverage
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HNSW build, validation and local maintenance, `hnsw/{build,validation,incremental}` | storage persists graph and applies insert, replace and delete | — | Full build, graph check and incremental maintenance | Existing persisted HNSW setup and index churn owners | Multiple sizes and row orders, verify graph shape, live rows and loader boundaries | Planned | Writes, generation fencing and durability belong to storage. Timing build separately establishes graph cost without writes |
+| In-memory and loader-backed HNSW search, `hnsw`, `hnsw/controlled` | storage exact candidate loading, SQL filtered and unfiltered ANN, REST/hybrid | Distance and normalization above | Search graph, controlled loader with resource and interruption cases | Persisted HNSW | Exact comparison against deterministic neighbors, recall, candidate and read counts, local reservation retirement, explicit refusal | Planned | Loader latency and real reads belong to the embedded fixture |
+| IVFFlat probes and validation, `ivfflat` | storage and executor compact manifest, list selection and exact rerank | Distance and normalization above | L2 and inner-product list probes, deterministic ties, manifests and absent bounds | Persisted IVFFlat | List and probe widths, empty lists, valid and unusable bounds, assigned counts and selected IDs | Planned | Centroid training and membership writes live in storage. Field predicates and fallback orchestration live in the executor |
+
+The existing 100k SQL vector fixture fixes top-20, L2 and three dimensions.
+It disables result caching, requires a supported access path, and verifies
+cardinality, memory and read bounds. Persisted HNSW and IVFFlat additionally
+check the 0.90 recall floor against exact retrieval and record the index
+parameters. The [realistic recall issue](https://github.com/cntryl/cassie/issues/1365)
+owns deployment qualification across wider vectors and selective filters.

@@ -10,6 +10,9 @@ use cassie_vector::{
     brute_force, hnsw, ivfflat, l2_distance, normalized_vector_source_fingerprint,
 };
 
+#[path = "subsystem_workloads/mod.rs"]
+mod subsystem_workloads;
+
 const ROWS: usize = 1_024;
 const BRUTE_FORCE_INVOCATIONS: usize = 512;
 const HNSW_INVOCATIONS: usize = 256;
@@ -72,6 +75,7 @@ fn main() {
             );
         }
     }
+    subsystem_workloads::measure(&mut runner);
     runner.finish();
 }
 

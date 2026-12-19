@@ -1,21 +1,15 @@
 //! Interruption checks inside operator loops.
 //!
-//! The performance contract (`docs/performance-contracts.md`, "Cancellation
-//! and Parallel Work") checks cancellation and the deadline at batch boundaries and inside
-//! long-running operators. An operator loop checks cancellation (an atomic
-//! load) on every lane and reads the clock for the deadline only on its first
-//! lane and then every [`DEADLINE_CHECK_LANES`] lanes, well within one batch.
-//!
-//! A wait is never amortized: while a test pause can block this query, every
-//! lane reads the deadline, so a deadline that passed during the pause is
-//! reported at the next check. Waits in production code (`pg_sleep`, lock and
-//! storage waits) end with their own exact check.
+//! Cancellation is an atomic load on each lane. The deadline cadence is owned
+//! by cassie-runtime and stays within one default operator batch. Test pauses
+//! force a deadline check on every lane so elapsed time is observed immediately
+//! after a pause. Production waits retain their exact checks at their boundaries.
 
 use super::QueryExecutionControls;
 use crate::app::CassieError;
 
 /// Lanes between deadline reads in one operator loop; at most one batch.
-pub(crate) const DEADLINE_CHECK_LANES: usize = 256;
+pub(crate) const DEADLINE_CHECK_LANES: usize = cassie_runtime::request::DEADLINE_CHECK_LANES;
 
 const _: () = assert!(DEADLINE_CHECK_LANES <= crate::executor::batch::DEFAULT_BATCH_SIZE);
 
@@ -26,17 +20,13 @@ thread_local! {
 }
 
 impl QueryExecutionControls {
-    /// Whether an operator loop at `lane` reads the deadline: on its first
-    /// lane, every [`DEADLINE_CHECK_LANES`] lanes, and on every lane while a
-    /// test pause can block this query.
+    /// Whether an operator loop at lane reads the deadline.
     #[inline]
     pub(crate) fn deadline_due(&self, lane: usize) -> bool {
-        lane.is_multiple_of(DEADLINE_CHECK_LANES) || self.test_pause_configured()
+        cassie_runtime::request::deadline_due(lane, self.test_pause_configured())
     }
 
-    /// [`Self::check_interruption`] for lane `lane` of an operator loop:
-    /// cancellation on every lane, the deadline when [`Self::deadline_due`].
-    /// Errors map exactly as [`Self::check_interruption`] maps them.
+    /// Checks cancellation every lane and the deadline at the runtime cadence.
     ///
     /// # Errors
     /// Returns the cancellation or deadline error of this query.
@@ -48,9 +38,7 @@ impl QueryExecutionControls {
         }
     }
 
-    /// Cancellation only, for per-row work inside an operator loop that checks
-    /// the deadline with [`Self::check_interruption_at`]. Errors map exactly as
-    /// [`Self::check_interruption`] maps them.
+    /// Cancellation only, for work that checks the deadline at its loop boundary.
     ///
     /// # Errors
     /// Returns the cancellation error of this query.
@@ -62,16 +50,14 @@ impl QueryExecutionControls {
         }
     }
 
-    /// Whether anything has canceled this request in any phase. Every phase's
-    /// [`Self::is_canceled`] implies it, so a lane loop skips the phase check
-    /// while it is false.
+    /// Whether any phase has canceled this request. This avoids a phase check
+    /// while the shared cancellation signal remains false.
     #[inline]
     pub(crate) fn cancellation_signaled(&self) -> bool {
         self.cancellation.0.is_canceled()
     }
 
-    /// Whether [`Self::aggregate_input_retained`] can pause this query: a
-    /// test boundary after which its caller checks the deadline exactly.
+    /// Whether aggregate input retention has an active test pause.
     pub(crate) fn aggregate_pause_configured(&self) -> bool {
         self.cancellation.3.is_some()
     }

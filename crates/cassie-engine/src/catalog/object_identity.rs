@@ -9,20 +9,21 @@ use crate::catalog::{
 };
 use crate::types::object_id::{parse_oid_text, FIRST_NORMAL_OBJECT_ID};
 use crate::types::{ObjectIdKind, ObjectIdentifierError};
-use cassie_binder::BindingContext;
 use cassie_catalog::builtin_identity::{
     builtin_identities, BOOTSTRAP_ROLE_OID, INFORMATION_SCHEMA_NAMESPACE_OID,
     PG_CATALOG_NAMESPACE_OID, PG_TOAST_NAMESPACE_OID, PUBLIC_NAMESPACE_OID,
 };
+use cassie_catalog::object_identity::{
+    builtin_type_oid, operator_label, operator_signature_label, quote_identifier, resolve_operator,
+    resolve_operator_signature,
+};
+use cassie_catalog::LookupScope;
+use cassie_core::catalog::identifier::{leading_qualified_name, qualified_name, Identifier};
 
 #[path = "object_identity/enum_types.rs"]
 mod enum_types;
 #[path = "object_identity/identify.rs"]
 mod identify;
-#[path = "object_identity/names.rs"]
-mod names;
-#[path = "object_identity/routines.rs"]
-mod routines;
 #[path = "object_identity/user_routines.rs"]
 mod user_routines;
 #[path = "object_identity/user_types.rs"]
@@ -33,13 +34,11 @@ pub use identify::{ObjectIdentity, UnsupportedObjectClass};
 
 pub use cassie_core::catalog::object_identity::normal_oid;
 pub(crate) use cassie_core::catalog::object_identity::stable_index_oid;
-pub use names::quote_identifier;
-use names::{qualified_name, Identifier};
 
 /// The catalog and name-resolution context a lookup runs in.
 pub struct ObjectScope<'a> {
     catalog: &'a Catalog,
-    context: &'a BindingContext,
+    scope: LookupScope<'a>,
     /// Lowercase names of schemas the role has no `USAGE` on; a qualified
     /// `reg*` name in one of them is `42501`, as in PostgreSQL.
     unusable_schemas: std::collections::HashSet<String>,
@@ -54,10 +53,10 @@ struct RelationIdentity {
 
 impl<'a> ObjectScope<'a> {
     #[must_use]
-    pub fn new(catalog: &'a Catalog, context: &'a BindingContext) -> Self {
+    pub fn new(catalog: &'a Catalog, scope: LookupScope<'a>) -> Self {
         Self {
             catalog,
-            context,
+            scope,
             unusable_schemas: std::collections::HashSet::new(),
         }
     }
@@ -88,7 +87,7 @@ impl<'a> ObjectScope<'a> {
         }
         // White space around a dot is insignificant in a qualified name, so
         // the schema is read by the same rules the resolvers apply.
-        let parts = names::leading_qualified_name(text);
+        let parts = leading_qualified_name(text);
         let Some(schema) = parts
             .len()
             .checked_sub(2)
@@ -133,7 +132,7 @@ impl<'a> ObjectScope<'a> {
         match kind {
             ObjectIdKind::Oid => parse_oid_text(trimmed).map(Some),
             ObjectIdKind::RegClass => self.resolve_relation(trimmed),
-            ObjectIdKind::RegType => match names::builtin_type_oid(trimmed)? {
+            ObjectIdKind::RegType => match builtin_type_oid(trimmed)? {
                 Some(oid) => Ok(Some(oid)),
                 None => self.resolve_user_type(trimmed),
             },
@@ -153,8 +152,8 @@ impl<'a> ObjectScope<'a> {
             )?),
             ObjectIdKind::RegProc => self.resolve_proc(trimmed),
             ObjectIdKind::RegProcedure => self.resolve_procedure(trimmed),
-            ObjectIdKind::RegOper => routines::resolve_operator(trimmed),
-            ObjectIdKind::RegOperator => routines::resolve_operator_signature(trimmed),
+            ObjectIdKind::RegOper => resolve_operator(trimmed),
+            ObjectIdKind::RegOperator => resolve_operator_signature(trimmed),
         }
     }
 
@@ -200,8 +199,8 @@ impl<'a> ObjectScope<'a> {
             }
             ObjectIdKind::RegProc => self.proc_label(oid),
             ObjectIdKind::RegProcedure => self.procedure_label(oid),
-            ObjectIdKind::RegOper => routines::operator_label(oid),
-            ObjectIdKind::RegOperator => routines::operator_signature_label(oid),
+            ObjectIdKind::RegOper => operator_label(oid),
+            ObjectIdKind::RegOperator => operator_signature_label(oid),
         };
         label.unwrap_or_else(|| oid.to_string())
     }
@@ -212,7 +211,7 @@ impl<'a> ObjectScope<'a> {
             [name] => (None, name),
             [schema, name] => (Some(schema), name),
             [database, schema, name] => {
-                if !database.value.eq_ignore_ascii_case(&self.context.database) {
+                if !database.value.eq_ignore_ascii_case(self.scope.database) {
                     return Err(ObjectIdentifierError::CrossDatabase(text.to_string()));
                 }
                 (Some(schema), name)
@@ -225,7 +224,7 @@ impl<'a> ObjectScope<'a> {
         };
         let found = match schema {
             None => self
-                .context
+                .scope
                 .relation_search_order()
                 .into_iter()
                 .find_map(|schema| self.relation_in_schema(schema, &name.value)),
@@ -268,7 +267,7 @@ impl<'a> ObjectScope<'a> {
                     name: relation.name.clone(),
                 });
         }
-        let canonical = canonical_relation_name(&self.context.database, schema, name);
+        let canonical = canonical_relation_name(self.scope.database, schema, name);
         let stored = stored_relation_oid(self.catalog, &canonical).or_else(|| {
             // An instance without a database catalog stores relations under
             // their unscoped names, whatever the session's binding scope.
@@ -294,7 +293,7 @@ impl<'a> ObjectScope<'a> {
     /// The `relkind = 'c'` `pg_class` row a composite type owns.
     fn composite_relation_in_schema(&self, schema: &str, name: &str) -> Option<RelationIdentity> {
         let metadata = self.catalog.get_composite_type(&canonical_relation_name(
-            &self.context.database,
+            self.scope.database,
             schema,
             name,
         ))?;
@@ -308,7 +307,7 @@ impl<'a> ObjectScope<'a> {
     /// The name a table, view or sequence is stored under: the database
     /// canonical name, or the unscoped name of an instance without databases.
     fn stored_relation_name(&self, schema: &str, name: &str) -> String {
-        let canonical = canonical_relation_name(&self.context.database, schema, name);
+        let canonical = canonical_relation_name(self.scope.database, schema, name);
         let exists = |stored: &str| {
             self.catalog.get_collection(stored).is_some()
                 || self.catalog.get_view(stored).is_some()
@@ -346,7 +345,7 @@ impl<'a> ObjectScope<'a> {
             .find_map(|index| {
                 if !self
                     .catalog
-                    .is_published_in_postgresql_catalogs(&index, Some(&self.context.database))
+                    .is_published_in_postgresql_catalogs(&index, Some(self.scope.database))
                 {
                     return None;
                 }
@@ -374,7 +373,7 @@ impl<'a> ObjectScope<'a> {
                 schema,
                 name,
             } => database
-                .eq_ignore_ascii_case(&self.context.database)
+                .eq_ignore_ascii_case(self.scope.database)
                 .then_some((schema, name)),
             crate::catalog::ParsedName::SchemaQualified { schema, name }
                 if self.catalog.list_databases().is_empty() =>
@@ -405,7 +404,7 @@ impl<'a> ObjectScope<'a> {
         let id = u64::from(oid - FIRST_NORMAL_OBJECT_ID);
         if let Some(metadata) = self
             .catalog
-            .list_composite_types_for_database(&self.context.database)
+            .list_composite_types_for_database(self.scope.database)
             .into_iter()
             .find(|metadata| metadata.relation_oid() == oid)
         {
@@ -421,7 +420,7 @@ impl<'a> ObjectScope<'a> {
             .into_iter()
             .find(|index| {
                 self.catalog
-                    .is_published_in_postgresql_catalogs(index, Some(&self.context.database))
+                    .is_published_in_postgresql_catalogs(index, Some(self.scope.database))
                     && catalog_index_oid(index) == oid
                     && self.stored_relation_parts(&index.collection).is_some()
             })
@@ -476,7 +475,7 @@ impl<'a> ObjectScope<'a> {
     pub fn relation_canonical_name(&self, oid: u32) -> Option<String> {
         let relation = self.relation_by_oid(oid)?;
         Some(canonical_relation_name(
-            &self.context.database,
+            self.scope.database,
             &relation.schema,
             &relation.name,
         ))
@@ -485,7 +484,7 @@ impl<'a> ObjectScope<'a> {
     fn relation_label(&self, oid: u32) -> Option<String> {
         let relation = self.relation_by_oid(oid)?;
         let visible = self
-            .context
+            .scope
             .relation_search_order()
             .into_iter()
             .find_map(|schema| self.relation_in_schema(schema, &relation.name))
@@ -526,7 +525,7 @@ impl<'a> ObjectScope<'a> {
             _ if name.eq_ignore_ascii_case(DEFAULT_SCHEMA) => Some(PUBLIC_NAMESPACE_OID),
             _ => stored_namespace_oid(
                 self.catalog,
-                &canonical_schema_name(&self.context.database, name),
+                &canonical_schema_name(self.scope.database, name),
             ),
         }
     }
@@ -550,7 +549,7 @@ impl<'a> ObjectScope<'a> {
                 let stored = SchemaId::parse_canonical(&namespace.name)?;
                 stored
                     .database
-                    .eq_ignore_ascii_case(&self.context.database)
+                    .eq_ignore_ascii_case(self.scope.database)
                     .then_some(stored.schema)
             }
             _ => None,

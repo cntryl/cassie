@@ -2,7 +2,7 @@ use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, EnumTypeMeta, ENUM_TYPE_FORMAT_VERSION};
 use crate::types::enum_type::EnumMember;
 use crate::types::ObjectIdKind;
-use cassie_binder::BindingContext;
+use cassie_catalog::LookupScope;
 
 const DATABASE: &str = "enum_identity_test";
 
@@ -24,20 +24,20 @@ fn register(catalog: &Catalog, schema: &str, name: &str, object_id: u64) {
     });
 }
 
-fn context(search_path: &[&str]) -> BindingContext {
-    BindingContext::new(
-        DATABASE,
-        search_path.iter().map(ToString::to_string).collect(),
-    )
-}
-
 #[test]
 fn should_resolve_enum_family_regtype_text_to_its_oids() {
     // Arrange
     let catalog = Catalog::new();
     register(&catalog, "public", "state_code", 70_000);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = vec!["public".to_string()];
+    let scope = ObjectScope::new(
+        &catalog,
+        LookupScope {
+            database: DATABASE,
+            search_path: &search_path,
+            enforce_database_scope: true,
+        },
+    );
     let meta = catalog
         .list_enum_types()
         .first()
@@ -65,13 +65,29 @@ fn should_qualify_enum_regtype_label_only_outside_the_search_path() {
         .list_enum_types()
         .first()
         .map_or(0, crate::catalog::enum_types::EnumTypeMeta::array_oid);
-    let qualified = context(&["public"]);
-    let visible = context(&["s", "public"]);
+    let qualified_path = vec!["public".to_string()];
+    let visible_path = vec!["s".to_string(), "public".to_string()];
 
     // Act
-    let outside = ObjectScope::new(&catalog, &qualified).label(ObjectIdKind::RegType, oid);
-    let inside = ObjectScope::new(&catalog, &visible).label(ObjectIdKind::RegType, oid);
-    let inside_array = ObjectScope::new(&catalog, &visible).label(ObjectIdKind::RegType, array_oid);
+    let outside = ObjectScope::new(
+        &catalog,
+        LookupScope {
+            database: DATABASE,
+            search_path: &qualified_path,
+            enforce_database_scope: true,
+        },
+    )
+    .label(ObjectIdKind::RegType, oid);
+    let inside_scope = ObjectScope::new(
+        &catalog,
+        LookupScope {
+            database: DATABASE,
+            search_path: &visible_path,
+            enforce_database_scope: true,
+        },
+    );
+    let inside = inside_scope.label(ObjectIdKind::RegType, oid);
+    let inside_array = inside_scope.label(ObjectIdKind::RegType, array_oid);
 
     // Assert
     assert_eq!(outside, "s.state_code");

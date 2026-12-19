@@ -6,7 +6,7 @@ use crate::catalog::{
 use crate::types::composite::CompositeField;
 use crate::types::enum_type::EnumMember;
 use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
-use cassie_binder::BindingContext;
+use cassie_catalog::LookupScope;
 
 const DATABASE: &str = "user_type_identity_test";
 
@@ -46,11 +46,16 @@ fn register_composite(catalog: &Catalog, schema: &str, name: &str, object_id: u6
     });
 }
 
-fn context(search_path: &[&str]) -> BindingContext {
-    BindingContext::new(
-        DATABASE,
-        search_path.iter().map(ToString::to_string).collect(),
-    )
+fn path(entries: &[&str]) -> Vec<String> {
+    entries.iter().map(ToString::to_string).collect()
+}
+
+fn lookup_scope(search_path: &[String]) -> LookupScope<'_> {
+    LookupScope {
+        database: DATABASE,
+        search_path,
+        enforce_database_scope: true,
+    }
 }
 
 /// `z1.dual` is an enum and `z2.dual` a composite type.
@@ -69,17 +74,18 @@ fn resolved(scope: &ObjectScope<'_>, text: &str) -> Option<u32> {
 fn should_resolve_an_unqualified_regtype_to_the_first_schema_on_the_search_path() {
     // Arrange
     let catalog = shadowed_catalog();
-    let enum_first = context(&["z1", "z2"]);
-    let composite_first = context(&["z2", "z1"]);
+    let enum_first_path = path(&["z1", "z2"]);
+    let composite_first_path = path(&["z2", "z1"]);
+    let enum_first = ObjectScope::new(&catalog, lookup_scope(&enum_first_path));
+    let composite_first = ObjectScope::new(&catalog, lookup_scope(&composite_first_path));
 
     // Act
-    let through_enum_schema = resolved(&ObjectScope::new(&catalog, &enum_first), "dual");
-    let through_composite_schema = resolved(&ObjectScope::new(&catalog, &composite_first), "dual");
+    let through_enum_schema = resolved(&enum_first, "dual");
+    let through_composite_schema = resolved(&composite_first, "dual");
 
     // Assert
-    let scope = ObjectScope::new(&catalog, &enum_first);
-    assert_eq!(through_enum_schema, resolved(&scope, "z1.dual"));
-    assert_eq!(through_composite_schema, resolved(&scope, "z2.dual"));
+    assert_eq!(through_enum_schema, resolved(&enum_first, "z1.dual"));
+    assert_eq!(through_composite_schema, resolved(&enum_first, "z2.dual"));
     assert_ne!(through_enum_schema, through_composite_schema);
 }
 
@@ -87,8 +93,8 @@ fn should_resolve_an_unqualified_regtype_to_the_first_schema_on_the_search_path(
 fn should_qualify_a_regtype_label_shadowed_by_another_kind_of_type() {
     // Arrange
     let catalog = shadowed_catalog();
-    let context = context(&["z1", "z2"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["z1", "z2"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let enum_oid = resolved(&scope, "z1.dual").unwrap_or(0);
     let composite_oid = resolved(&scope, "z2.dual").unwrap_or(0);
 
@@ -108,8 +114,8 @@ fn should_resolve_every_array_spelling_of_a_user_type_to_its_array_type() {
     let catalog = Catalog::new();
     register_composite(&catalog, "public", "pair", 72_000);
     register_enum(&catalog, "s2", "lvl", 73_000);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let pair_array = resolved(&scope, "pair[]");
     let lvl_array = resolved(&scope, "s2.lvl[]");
 
@@ -130,8 +136,8 @@ fn should_match_a_quoted_type_name_exactly() {
     // Arrange
     let catalog = Catalog::new();
     register_composite(&catalog, "public", "pair", 74_000);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let folded = resolved(&scope, "PAIR");
@@ -148,8 +154,8 @@ fn should_match_a_quoted_type_name_exactly() {
 fn should_reject_a_type_name_with_too_many_dotted_parts() {
     // Arrange
     let catalog = Catalog::new();
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let result = scope.resolve(ObjectIdKind::RegType, "a.b.c.d");
@@ -158,5 +164,28 @@ fn should_reject_a_type_name_with_too_many_dotted_parts() {
     assert!(matches!(
         result,
         Err(ObjectIdentifierError::ImproperQualifiedName(_))
+    ));
+}
+
+#[test]
+fn should_reject_a_regtype_qualified_for_another_database() {
+    // Arrange
+    let catalog = Catalog::new();
+    let search_path = vec!["public".to_string()];
+    let lookup_scope = LookupScope {
+        database: DATABASE,
+        search_path: &search_path,
+        enforce_database_scope: true,
+    };
+    let scope = ObjectScope::new(&catalog, lookup_scope);
+
+    // Act
+    let result = scope.resolve(ObjectIdKind::RegType, "other_db.public.unknown_type");
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(ObjectIdentifierError::CrossDatabase(name))
+            if name == "other_db.public.unknown_type"
     ));
 }

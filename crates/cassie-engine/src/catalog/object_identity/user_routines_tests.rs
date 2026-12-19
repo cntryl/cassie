@@ -1,7 +1,7 @@
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, FunctionArgMeta, FunctionMeta, ProcedureMeta, Volatility};
 use crate::types::{DataType, ObjectIdKind};
-use cassie_binder::BindingContext;
+use cassie_catalog::LookupScope;
 
 const DATABASE: &str = "routine_identity_test";
 
@@ -31,11 +31,16 @@ fn register_function(catalog: &Catalog, canonical: &str, arguments: Vec<DataType
     });
 }
 
-fn context(search_path: &[&str]) -> BindingContext {
-    BindingContext::new(
-        DATABASE,
-        search_path.iter().map(ToString::to_string).collect(),
-    )
+fn path(entries: &[&str]) -> Vec<String> {
+    entries.iter().map(ToString::to_string).collect()
+}
+
+fn lookup_scope(search_path: &[String]) -> LookupScope<'_> {
+    LookupScope {
+        database: DATABASE,
+        search_path,
+        enforce_database_scope: true,
+    }
 }
 
 fn canonical(schema: &str, name: &str) -> String {
@@ -46,8 +51,8 @@ fn canonical(schema: &str, name: &str) -> String {
 fn should_resolve_builtin_routine_signatures_by_argument_identity() {
     // Arrange
     let catalog = Catalog::new();
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let spellings = ["pg_catalog.abs(integer)", "abs(int4)", "ABS( INTEGER )"];
 
     // Act
@@ -65,8 +70,8 @@ fn should_resolve_builtin_routine_signatures_by_argument_identity() {
 fn should_reject_an_overloaded_bare_routine_name() {
     // Arrange
     let catalog = Catalog::new();
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope.resolve(ObjectIdKind::RegProc, "pg_catalog.abs");
@@ -80,8 +85,8 @@ fn should_resolve_user_function_by_exact_argument_types() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("public", "rate"), vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let matching = scope.resolve(ObjectIdKind::RegProcedure, "rate(integer)");
@@ -97,8 +102,8 @@ fn should_resolve_user_function_bare_name_to_the_same_identity() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("public", "rate"), vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let by_signature = scope.resolve(ObjectIdKind::RegProcedure, "rate(int4)");
@@ -114,8 +119,8 @@ fn should_render_user_function_without_schema_when_the_search_path_finds_it() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("public", "rate"), vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let oid = scope
         .resolve(ObjectIdKind::RegProcedure, "rate(integer)")
         .ok()
@@ -134,8 +139,8 @@ fn should_render_user_function_with_schema_when_the_search_path_misses_it() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("billing", "rate"), vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let oid = scope
         .resolve(ObjectIdKind::RegProcedure, "billing.rate(integer)")
         .ok()
@@ -155,8 +160,8 @@ fn should_render_array_argument_types_in_a_user_function_signature() {
     let catalog = Catalog::new();
     let array = DataType::Array(Box::new(DataType::Int));
     register_function(&catalog, &canonical("public", "total"), vec![array]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let oid = scope
         .resolve(ObjectIdKind::RegProcedure, "total(int[])")
         .ok()
@@ -176,8 +181,8 @@ fn should_report_ambiguity_for_a_bare_name_defined_in_two_schemas_with_different
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("first", "pick"), vec![DataType::Int]);
     register_function(&catalog, &canonical("second", "pick"), vec![DataType::Text]);
-    let context = context(&["first", "second"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["first", "second"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope.resolve(ObjectIdKind::RegProc, "pick");
@@ -192,8 +197,8 @@ fn should_prefer_the_earlier_schema_for_identical_signatures() {
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("first", "pick"), vec![DataType::Int]);
     register_function(&catalog, &canonical("second", "pick"), vec![DataType::Int]);
-    let context = context(&["first", "second"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["first", "second"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let bare = scope.resolve(ObjectIdKind::RegProc, "pick");
@@ -210,8 +215,8 @@ fn should_qualify_a_shadowed_user_function_in_regproc_output() {
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("first", "pick"), vec![DataType::Int]);
     register_function(&catalog, &canonical("second", "pick"), vec![DataType::Int]);
-    let context = context(&["first", "second"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["first", "second"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
     let shadowed = scope
         .resolve(ObjectIdKind::RegProcedure, "second.pick(integer)")
         .ok()
@@ -230,8 +235,8 @@ fn should_not_resolve_a_function_of_another_database() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, "other_database.public.rate", vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope.resolve(ObjectIdKind::RegProcedure, "rate(integer)");
@@ -250,8 +255,8 @@ fn should_resolve_a_user_procedure_by_signature() {
         body: "SELECT 1".to_string(),
         object_id: object_id_of("refresh"),
     });
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope
@@ -271,8 +276,8 @@ fn should_report_an_undefined_argument_type_in_a_user_signature() {
     // Arrange
     let catalog = Catalog::new();
     register_function(&catalog, &canonical("public", "rate"), vec![DataType::Int]);
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope.resolve(ObjectIdKind::RegProcedure, "rate(no_such_type)");
@@ -293,8 +298,8 @@ fn should_publish_no_oid_for_a_routine_stored_without_an_identity() {
         body: "1".to_string(),
         object_id: 0,
     });
-    let context = context(&["public"]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = path(&["public"]);
+    let scope = ObjectScope::new(&catalog, lookup_scope(&search_path));
 
     // Act
     let resolved = scope.resolve(ObjectIdKind::RegProcedure, "legacy(integer)");

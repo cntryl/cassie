@@ -5,10 +5,11 @@
 //! search-path walk decides which type an unqualified name denotes and whether
 //! output needs its schema, as PostgreSQL's `TypenameGetTypid` and
 //! `TypeIsVisible` do.
-use super::names::{qualified_name, strip_array_dimensions, Identifier};
-use super::{quote_identifier, ObjectScope};
+use super::ObjectScope;
 use crate::catalog::{canonical_identifier_component, UserType};
 use crate::types::ObjectIdentifierError;
+use cassie_catalog::object_identity::{quote_identifier, strip_array_dimensions};
+use cassie_core::catalog::identifier::{qualified_name, Identifier};
 
 impl ObjectScope<'_> {
     /// A user type named by `text`. An array type is spelled with any number
@@ -25,7 +26,7 @@ impl ObjectScope<'_> {
             [name] => (None, name),
             [schema, name] => (Some(schema), name),
             [database, schema, name] => {
-                if !database.value.eq_ignore_ascii_case(&self.context.database) {
+                if !database.value.eq_ignore_ascii_case(self.scope.database) {
                     return Err(ObjectIdentifierError::CrossDatabase(text.to_string()));
                 }
                 (Some(schema), name)
@@ -64,7 +65,7 @@ impl ObjectScope<'_> {
         qualifier: Option<&Identifier>,
         name: &Identifier,
     ) -> Option<UserType> {
-        let search_order = self.context.relation_search_order();
+        let search_order = self.scope.relation_search_order();
         let raw = qualifier
             .into_iter()
             .chain(std::iter::once(name))
@@ -72,7 +73,7 @@ impl ObjectScope<'_> {
             .collect::<Vec<_>>()
             .join(".");
         self.catalog
-            .resolve_user_type(&self.context.database, &search_order, &raw)
+            .resolve_user_type(self.scope.database, &search_order, &raw)
             .filter(|found| Self::spelled_as(found, name))
     }
 
@@ -98,9 +99,9 @@ impl ObjectScope<'_> {
     /// `TypeIsVisible`: the first schema on the search path holding any user
     /// type called `local` is `schema`.
     fn user_type_is_visible(&self, schema: &str, local: &str) -> bool {
-        let search_order = self.context.relation_search_order();
+        let search_order = self.scope.relation_search_order();
         self.catalog
-            .first_user_type_on_path(&self.context.database, &search_order, local)
+            .first_user_type_on_path(self.scope.database, &search_order, local)
             .map_or_else(
                 // An instance without a database catalog stores tables under
                 // unscoped names the canonical walk does not see.

@@ -64,13 +64,15 @@ contract.
   replace the routine. See [Type Contract](type-contract.md) for the related
   routine, row-type and owner-check limits.
 
-The relevant source is `src/catalog/object_identity.rs`,
-`src/catalog/object_identity/names.rs`,
-`src/catalog/object_identity/user_types.rs`,
-`src/catalog/user_type_resolution.rs`,
-`src/catalog/object_identity/routines.rs`, and
-`src/executor/filter/object_ids.rs`. Built-in type and routine identities are
-read from the pinned data under `crates/cassie-catalog/src/builtin_identity/`.
+The [catalog crate](../crates/cassie-catalog/src/object_identity.rs) parses
+type names and signatures, quotes identifiers and resolves built-in operators
+using the [pinned identities](../crates/cassie-catalog/src/builtin_identity/).
+The engine's [object scope](../crates/cassie-engine/src/catalog/object_identity.rs)
+resolves stored objects with the session's database, search path and schema
+permissions. Its [user type lookups](../crates/cassie-engine/src/catalog/object_identity/user_types.rs)
+share the [type search](../crates/cassie-engine/src/catalog/user_type_resolution.rs)
+with the binder. The [executor](../crates/cassie-engine/src/executor/filter/object_ids.rs)
+applies the cast and lookup helper rules.
 
 ## Visibility
 
@@ -85,7 +87,7 @@ agrees on every one of these cases. The restriction applies to
 network-authenticated non-admin roles; `root` is unrestricted. Cassie records
 no schema owners other than `root`, so there is no separate owner path.
 #831 is closed. Evidence:
-[`identifier_visibility.rs`](../tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs)
+[`identifier_visibility.rs`](../crates/cassie-e2e/tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs)
 covers `regclass`, `regtype`, `regprocedure` and `regnamespace`, qualified and
 unqualified, with and without `USAGE`, and the `root` bypass.
 
@@ -168,7 +170,7 @@ Evidence (authored, not yet run):
 [`index_identity.rs`](../tests/catalog_security/catalogs/types/object_identity/index_identity.rs),
 [`identify_dropped_columns.rs`](../tests/catalog_security/catalogs/types/object_identity/identify_dropped_columns.rs)
 and the white-space cases in
-[`identifier_visibility.rs`](../tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs).
+[`identifier_visibility.rs`](../crates/cassie-e2e/tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs).
 
 ## Evidence
 

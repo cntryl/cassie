@@ -2,20 +2,21 @@
 //! bound once, before reading the source, as an integer.
 use super::{filter, resolve_exists_expr, ExistsResolutionContext, Expr, LogicalPlan, QueryError};
 use crate::types::Value;
+use cassie_executor::join::subquery_cardinality::{integer_bound, BoundClause, BoundError};
 
 pub(super) fn fold(
     context: &ExistsResolutionContext<'_>,
     plan: &mut LogicalPlan,
 ) -> Result<(), QueryError> {
-    plan.limit = bound(context, plan.limit.take(), "LIMIT")?;
-    plan.offset = bound(context, plan.offset.take(), "OFFSET")?;
+    plan.limit = bound(context, plan.limit.take(), BoundClause::Limit)?;
+    plan.offset = bound(context, plan.offset.take(), BoundClause::Offset)?;
     Ok(())
 }
 
 fn bound(
     context: &ExistsResolutionContext<'_>,
     bound: Option<Expr>,
-    clause: &str,
+    clause: BoundClause,
 ) -> Result<Option<Expr>, QueryError> {
     let Some(expr) = bound else {
         return Ok(None);
@@ -33,21 +34,24 @@ fn bound(
         context.session,
         None,
     )?;
-    let value = match value {
-        Value::Null => return Ok(None),
-        Value::Int64(value) => value,
-        _ => return Err(type_error(clause)),
-    };
-    if value < 0 {
-        return Err(crate::app::CassieError::Diagnostic(Box::new(
+    match integer_bound(clause, &value) {
+        Ok(Some(value)) => Ok(Some(Expr::IntegerLiteral(value))),
+        Ok(None) => Ok(None),
+        Err(error) => Err(bound_error(error)),
+    }
+}
+
+fn bound_error(error: BoundError) -> QueryError {
+    match error {
+        BoundError::NotBigint(clause) => type_error(clause.name()),
+        BoundError::Negative(clause) => crate::app::CassieError::Diagnostic(Box::new(
             cassie_runtime::DiagnosticError::new(
-                if clause == "LIMIT" { "2201W" } else { "2201X" },
-                format!("{clause} must not be negative"),
+                clause.negative_sqlstate(),
+                format!("{} must not be negative", clause.name()),
             ),
         ))
-        .into());
+        .into(),
     }
-    Ok(Some(Expr::IntegerLiteral(value)))
 }
 
 fn type_error(clause: &str) -> QueryError {

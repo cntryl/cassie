@@ -5,6 +5,7 @@ use super::{
     SourceExecutionEnv,
 };
 use crate::executor::semantic::SemanticKey;
+use cassie_executor::join::merge_plan::{next_step, MergeStep};
 
 struct KeyedRow {
     key: Option<SemanticKey>,
@@ -107,32 +108,35 @@ impl MergeJoinState {
             && self.right_index < right.len()
         {
             check_timeout(env.controls)?;
-            let left_end = keyed_group_end(left, self.left_index);
-            let right_end = keyed_group_end(right, self.right_index);
-            match left[self.left_index].key.cmp(&right[self.right_index].key) {
-                std::cmp::Ordering::Less => {
+            match next_step(left, self.left_index, right, self.right_index, |row| {
+                &row.key
+            }) {
+                MergeStep::LeftOnly { end } => {
                     append_unmatched(
                         env,
                         &mut self.joined,
                         spec,
-                        &UnmatchedRows::Left(&left[self.left_index..left_end]),
+                        &UnmatchedRows::Left(&left[self.left_index..end]),
                         self.output_budget,
                         retention,
                     )?;
-                    self.left_index = left_end;
+                    self.left_index = end;
                 }
-                std::cmp::Ordering::Greater => {
+                MergeStep::RightOnly { end } => {
                     append_unmatched(
                         env,
                         &mut self.joined,
                         spec,
-                        &UnmatchedRows::Right(&right[self.right_index..right_end]),
+                        &UnmatchedRows::Right(&right[self.right_index..end]),
                         self.output_budget,
                         retention,
                     )?;
-                    self.right_index = right_end;
+                    self.right_index = end;
                 }
-                std::cmp::Ordering::Equal => {
+                MergeStep::Matched {
+                    left_end,
+                    right_end,
+                } => {
                     let left_group = &left[self.left_index..left_end];
                     let right_group = &right[self.right_index..right_end];
                     if left[self.left_index].key.is_some() {
@@ -194,15 +198,6 @@ fn keyed_rows(
         keyed.push(KeyedRow { key, row });
     }
     Ok(keyed)
-}
-
-fn keyed_group_end(rows: &[KeyedRow], start: usize) -> usize {
-    let key = &rows[start].key;
-    let mut end = start + 1;
-    while end < rows.len() && &rows[end].key == key {
-        end += 1;
-    }
-    end
 }
 
 struct MergeGroupsSpec<'a> {

@@ -1,6 +1,16 @@
+use super::test_support::{decode_json, decode_row, error_text};
 use super::*;
-use crate::midge::row_blob::{decode_row, encode_row, RowSchema};
-use crate::types::{DataType, FieldSchema, Schema};
+use super::{encode_row, RowSchema};
+use crate::StorageCodecError;
+fn split_vector_row<'a>(
+    schema: &RowSchema,
+    column: &VectorColumn,
+    row: &'a [u8],
+    with_payload: bool,
+) -> Result<VectorRowParts<'a>, RowBlobDecodeError<StorageCodecError>> {
+    super::split_vector_row(schema, column, row, with_payload, decode_json)
+}
+use cassie_core::types::{DataType, FieldSchema, Schema};
 
 fn schema() -> RowSchema {
     RowSchema::from_schema(&Schema {
@@ -51,7 +61,7 @@ fn should_decode_the_same_components_as_the_generic_row_decoder() {
         .expect("array")
         .iter()
         .map(|value| {
-            crate::vector::f64_to_finite_f32(value.as_f64().expect("number")).expect("finite")
+            cassie_vector::f64_to_finite_f32(value.as_f64().expect("number")).expect("finite")
         })
         .collect::<Vec<_>>();
     assert_eq!(direct, expected);
@@ -136,10 +146,8 @@ fn should_reject_a_non_finite_component_as_the_generic_decoder_does() {
         .vector
         .expect("vector present")
         .to_f32()
-        .map_err(crate::app::CassieError::from)
         .expect_err("direct decode rejects NaN");
 
     // Assert
-    assert_eq!(direct.sql_state(), generic.sql_state());
-    assert_eq!(direct.to_string(), generic.to_string());
+    assert_eq!(direct.to_string(), error_text(&generic));
 }

@@ -23,7 +23,7 @@ pub fn encode_compact_value(
     Ok(bytes)
 }
 
-pub(super) fn encode_value(
+pub(crate) fn encode_value(
     data_type: &DataType,
     value: &serde_json::Value,
 ) -> Result<(u8, Vec<u8>), RowBlobValueError> {
@@ -335,7 +335,7 @@ fn encode_vector_value(
     Ok((TYPE_VECTOR_F32, out))
 }
 
-fn encode_composite(
+pub(crate) fn encode_composite(
     descriptor: &CompositeType,
     value: &serde_json::Value,
 ) -> Result<(u8, Vec<u8>), RowBlobValueError> {
@@ -398,7 +398,7 @@ fn encode_composite(
     Ok((TYPE_COMPOSITE, out))
 }
 
-fn encode_domain(
+pub(crate) fn encode_domain(
     domain: &DomainType,
     value: &serde_json::Value,
 ) -> Result<(u8, Vec<u8>), RowBlobValueError> {
@@ -423,7 +423,7 @@ fn encode_domain(
     Ok((TYPE_DOMAIN, out))
 }
 
-fn encode_enum(
+pub(crate) fn encode_enum(
     descriptor: &EnumType,
     value: &serde_json::Value,
 ) -> Result<(u8, Vec<u8>), RowBlobValueError> {
@@ -489,7 +489,7 @@ fn decode_hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-fn write_varint(mut value: u64, out: &mut Vec<u8>) {
+pub(crate) fn write_varint(mut value: u64, out: &mut Vec<u8>) {
     while value >= 0x80 {
         let byte = u8::try_from(value & 0x7f).expect("masked to 7 bits");
         out.push(byte | 0x80);

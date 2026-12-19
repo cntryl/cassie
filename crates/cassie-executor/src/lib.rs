@@ -3,6 +3,7 @@ pub mod column_vector_eligibility;
 pub mod join;
 pub mod retrieval;
 pub mod scan;
+pub mod ordering;
 pub mod table_sample_policy;
 pub mod typed_read_policy;
 pub mod validity;

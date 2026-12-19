@@ -213,7 +213,6 @@ pub(super) fn prune_feedback_by_age(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::planner::logical::LogicalPlan;
     use crate::planner::physical::{Operator, PhysicalPlan};
     use crate::runtime::RuntimeState;

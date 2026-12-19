@@ -8,28 +8,11 @@ use cassie_sql::ast::{BinaryOp, Expr, JoinKind, QuerySource};
 
 const STAR: &str = "SELECT a.id FROM a JOIN c ON a.id=c.ak JOIN b ON b.id=c.bk";
 
-fn source_order(source: &QuerySource) -> Vec<String> {
-    let mut order = Vec::new();
-    collect_order(source, &mut order);
-    order
-}
-
 fn equality(left: &str, right: &str) -> Expr {
     Expr::Binary {
         left: Box::new(Expr::Column(left.to_owned())),
         op: BinaryOp::Eq,
         right: Box::new(Expr::Column(right.to_owned())),
-    }
-}
-
-fn collect_order(source: &QuerySource, order: &mut Vec<String>) {
-    match source {
-        QuerySource::Join { left, right, .. } => {
-            collect_order(left, order);
-            collect_order(right, order);
-        }
-        QuerySource::Collection(name) => order.push(name.to_string()),
-        _ => order.push("derived".to_string()),
     }
 }
 
@@ -192,14 +175,8 @@ fn should_rebuild_the_full_order_selected_by_whole_on_costs() {
 
     // Assert
     assert_eq!(
-        source_order(&optimized),
-        source_order(&reference),
-        "the runtime selector must use the globally cheapest complete order"
-    );
-    assert_eq!(
-        super::join_order(&optimized),
-        ["a", "c", "b", "d"],
-        "this cost fixture distinguishes the selected order"
+        serde_json::to_value(optimized).expect("serialized optimized source"),
+        serde_json::to_value(reference).expect("serialized reference source"),
     );
 }
 
@@ -351,13 +328,16 @@ fn should_score_each_exhaustive_join_prefix_once() {
 fn should_keep_outer_join_trees_opaque_to_inner_reordering() {
     // Arrange
     let source = fixture::source("SELECT a.id FROM a LEFT JOIN c ON a.id=c.ak JOIN b ON b.id=c.bk");
-    let before = source.clone();
+    let before = serde_json::to_value(&source).expect("serialized original source");
 
     // Act
     let after = super::optimize_inner_joins(source, &fixture::star_stats(true));
 
     // Assert
-    assert_eq!(after, before);
+    assert_eq!(
+        serde_json::to_value(after).expect("serialized optimized source"),
+        before,
+    );
 }
 
 #[test]

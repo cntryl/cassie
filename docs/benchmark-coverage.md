@@ -299,3 +299,18 @@ the already-measured rendering change as a separate decision against the
 original implementation. Fully check phased SQL results, cache-hit counts and
 memory retirement in smoke. The new cache change has no cache-enabled Tier 3
 case under the existing benchmark contract.
+
+### Rendering checkpoint decision
+
+The expanded pairs and fresh-path repeats do not substantiate the earlier
+plain-row speedup strongly enough to keep the separate runtime shortcut.
+The legacy one-column case improved about 4% in both sets. The repeat's
+median absolute deviation was 2.24 percentage points. Mixed rows improved
+by up to 2.26% on repeat, and 1,024 wide plain rows took 2.96% longer. All
+embedded median changes stayed below 1%.
+
+Restore the original rendering admission. The accepted core implementation
+already admits zero bytes without updating the counters. Preserve one
+interruption check per plain value, a zero-size lease, and refusal before
+allocating native type renderings. Recheck the cache optimization against
+the original runtime with that restoration applied.

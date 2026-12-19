@@ -22,7 +22,7 @@ pub(super) fn admit<'a, C: ResultControls>(
     mut values: impl Iterator<Item = &'a Value>,
     controls: &C,
     session: &TemporalSession,
-) -> Result<Option<RequestMemoryReservation>, C::Error> {
+) -> Result<RequestMemoryReservation, C::Error> {
     let bytes = values.try_fold(0, |bytes, value| -> Result<usize, C::Error> {
         controls.check_interruption()?;
         let Value::Typed(value) = value else {
@@ -31,14 +31,11 @@ pub(super) fn admit<'a, C: ResultControls>(
         let bound = bound(value, session)?;
         Ok(retained::add(bytes, retained::mul(bound.max(128), 4)?)?)
     })?;
-    if bytes == 0 {
-        return Ok(None);
-    }
     let reservation = controls
         .request_memory()
         .reserve(bytes)
         .map_err(AccountingError::from)?;
-    Ok(Some(reservation))
+    Ok(reservation)
 }
 
 #[doc(hidden)]
@@ -151,14 +148,15 @@ mod tests {
     }
 
     #[test]
-    fn should_check_every_plain_value_without_taking_a_rendering_lease() {
+    fn should_observe_interruption_checks_for_plain_rendering() {
         // Arrange
         let controls = TestControls(RequestMemory::new(0), std::cell::Cell::new(0));
         let plain = [Value::String("id".into()), Value::Null, Value::Int64(2)];
         // Act
         let lease = admit(plain.iter(), &controls, &TemporalSession::default()).expect("plain row");
         // Assert
-        assert!(lease.is_none());
+        assert_eq!(lease.bytes(), 0);
+        assert!(lease.belongs_to(&controls.0));
         assert_eq!(controls.1.get(), plain.len());
     }
 

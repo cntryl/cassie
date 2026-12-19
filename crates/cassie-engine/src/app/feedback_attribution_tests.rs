@@ -4,8 +4,8 @@
 //! paused between its joined sources, that write must not appear as the
 //! reader's temporary writes, spill or memory pressure.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::app::local_test_storage::LocalTestCassie;
 use crate::app::{Cassie, CassieSession};

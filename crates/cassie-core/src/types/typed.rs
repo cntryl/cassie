@@ -227,11 +227,8 @@ impl TypedValue {
             Self::Bit(value) | Self::VarBit(value) => value.heap_bytes(),
             Self::Record(value) => value.heap_bytes(),
             Self::Enum(value) => value.heap_bytes(),
-            Self::Numeric(numeric::Numeric::Finite { mantissa, .. }) => {
-                usize::try_from(mantissa.bits().div_ceil(8)).unwrap_or(usize::MAX)
-            }
+            Self::Numeric(value) => value.heap_bytes(),
             Self::Real(_)
-            | Self::Numeric(_)
             | Self::Inet(_)
             | Self::Cidr(_)
             | Self::Macaddr(_)

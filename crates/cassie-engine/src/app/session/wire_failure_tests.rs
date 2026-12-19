@@ -912,11 +912,9 @@ fn should_detach_only_the_explicit_unscoped_cleanup_clone() {
         operation.operation_failure_authority().unwrap().identity(),
         owner
     );
-    assert!(
-        CassieSession::ensure_admitted_operation_owner(
-            operation.operation_failure_authority().unwrap()
-        )
-        .is_err()
-    );
+    assert!(CassieSession::ensure_admitted_operation_owner(
+        operation.operation_failure_authority().unwrap()
+    )
+    .is_err());
     assert!(!root.is_transaction_failed());
 }

@@ -1,9 +1,9 @@
 //! Ordinary prepared execution and its optional sorted portal output.
 
-use super::portal_state::{FreshPortalWriteRequest, write_fresh_result};
+use super::portal_state::{write_fresh_result, FreshPortalWriteRequest};
 use super::{
-    Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, PortalExecution, PreparedStatement,
-    RuntimeState, SessionState, sorted_portal, transaction_boundary,
+    sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession,
+    ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
 use crate::runtime::{
     PgwireQueryCancellationGuard, QueryCancellationHandle, QueryExecutionControls,

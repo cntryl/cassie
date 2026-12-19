@@ -2,6 +2,7 @@ use super::*;
 use crate::executor::filter::EvaluationMemory;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::extended::numeric::Numeric;
+use crate::types::typed::TypedValue;
 use std::time::Instant;
 
 fn controls_with_budget(bytes: usize) -> QueryExecutionControls {

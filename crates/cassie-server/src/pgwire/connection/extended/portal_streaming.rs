@@ -5,13 +5,13 @@ use tokio::io::AsyncWrite;
 
 use super::super::blocking::prepare_pgwire_worker;
 use super::portal_state::{
+    write_materialized_result, write_streaming_result, write_suspended_result,
     MaterializedPortalWriteRequest, PortalExecution, PortalFetchWindow, StreamingPortalResult,
-    SuspendedPortalWriteRequest, write_materialized_result, write_streaming_result,
-    write_suspended_result,
+    SuspendedPortalWriteRequest,
 };
 use super::{
-    Cassie, CassieSession, ExtendedQueryError, PortalSuspended, PreparedStatement, SessionState,
-    describe_prepared, run_pgwire_blocking,
+    describe_prepared, run_pgwire_blocking, Cassie, CassieSession, ExtendedQueryError,
+    PortalSuspended, PreparedStatement, SessionState,
 };
 use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
 

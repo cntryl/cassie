@@ -8,7 +8,7 @@ use cassie::runtime::RuntimeState;
 use cassie::types::Value;
 use cassie_runtime::QueryResult;
 
-use super::{PhysicalPlanningFixture, assert_tier2_fixture, usize_to_u64};
+use super::{assert_tier2_fixture, usize_to_u64, PhysicalPlanningFixture};
 
 /// Direct production plan-cache and execution-result-cache operations.
 pub struct CacheFixture {

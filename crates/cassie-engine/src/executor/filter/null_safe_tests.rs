@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::{BinaryOp, Expr, RowAccess, ScalarValue, Value, eval_scalar};
+use super::{eval_scalar, BinaryOp, Expr, RowAccess, ScalarValue, Value};
 
 struct CountedRow {
     values: [(String, Value); 2],

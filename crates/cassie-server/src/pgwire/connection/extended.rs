@@ -1,4 +1,3 @@
-use cassie_runtime::cache::ExecutionMode;
 #[path = "extended/execute.rs"]
 mod execute;
 #[path = "extended/sorted_portal.rs"]
@@ -22,11 +21,11 @@ use prepared_state::{
 
 #[path = "extended/parse.rs"]
 mod parse;
-use parse::{ParseRequest, handle_parse};
+use parse::{handle_parse, ParseRequest};
 
 #[path = "extended/bind.rs"]
 mod bind;
-use bind::{BindRequest, handle_bind};
+use bind::{handle_bind, BindRequest};
 
 #[path = "extended/bind_planning.rs"]
 mod bind_planning;
@@ -65,7 +64,7 @@ use super::writers::{
     write_parse_complete, write_ready_for_query,
 };
 use super::{ConnectionStep, PgwireReader};
-use crate::app::{Cassie, CassieError, CassieSession, unsupported_sql_error};
+use crate::app::{unsupported_sql_error, Cassie, CassieError, CassieSession};
 use crate::pgwire::protocol::{Portal, PortalSuspended, PreparedStatement};
 use crate::runtime::RuntimeState;
 use crate::types::Value;
@@ -75,7 +74,7 @@ use cassie_runtime::ColumnMeta;
 mod bind_parameters;
 #[path = "extended/prepared_portal.rs"]
 mod prepared_portal;
-use prepared_portal::{PreparedPortalRequest, execute_prepared_portal};
+use prepared_portal::{execute_prepared_portal, PreparedPortalRequest};
 #[path = "extended/portal_state.rs"]
 mod portal_state;
 #[path = "extended/portal_streaming.rs"]
@@ -84,12 +83,12 @@ mod portal_streaming;
 mod record_parameters;
 #[path = "extended/text_parameters.rs"]
 mod text_parameters;
-use portal_state::{PortalExecution, take_portal_execution, write_completed_portal};
+use portal_state::{take_portal_execution, write_completed_portal, PortalExecution};
 use portal_streaming::{
-    StreamingPortalPageRequest, SuspendedPortalRequest, execute_streaming_portal_page,
-    resume_suspended_portal, streamable_portal_query,
+    execute_streaming_portal_page, resume_suspended_portal, streamable_portal_query,
+    StreamingPortalPageRequest, SuspendedPortalRequest,
 };
-use text_parameters::{DecodedTextParameter, decode_text_parameter};
+use text_parameters::{decode_text_parameter, DecodedTextParameter};
 
 const OID_UNKNOWN: i32 = 705;
 const MAX_PORTALS_PER_CONNECTION: usize = 1_024;

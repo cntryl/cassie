@@ -2,7 +2,7 @@
 
 use cassie::types::Value;
 use cassie_runtime::cache::ExecutionMode;
-use cassie_test_support::support_sql_fixture::{SqlFixture, sql_fixture_with_config};
+use cassie_test_support::support_sql_fixture::{sql_fixture_with_config, SqlFixture};
 
 const ROWS: i64 = 300;
 const LOWERED_BUDGET_BYTES: usize = 48 * 1024;

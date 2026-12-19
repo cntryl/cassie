@@ -1,9 +1,8 @@
 //! Engine-owned resource admission and diagnostics for scalar math.
 use super::{QueryError, Value};
 use crate::app::CassieError;
+use crate::types::extended::numeric::{math, Numeric};
 use crate::types::extended::TypeInputError;
-use crate::types::extended::numeric::{Numeric, math};
-use crate::types::typed::TypedValue;
 
 #[cfg(test)]
 #[path = "math_power_resource_tests.rs"]
@@ -94,13 +93,9 @@ fn numeric_power(
             math::PowerError::TypeInput(error) => input_error(error),
             math::PowerError::Interruption(error) => error.into(),
         })?;
-    let result = TypedValue::Numeric(result);
     if let Some(owner) = owner.as_mut() {
         owner.retain(result.heap_bytes());
     }
-    let TypedValue::Numeric(result) = result else {
-        unreachable!("numeric power returns a numeric value")
-    };
     Ok(result)
 }
 

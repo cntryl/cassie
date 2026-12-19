@@ -1,4 +1,5 @@
-//! Shared request controls, query diagnostics and owned query results.
+//! Shared request controls, query diagnostics, query results and cache state.
+pub mod cache;
 mod column;
 pub mod controls;
 mod diagnostic;

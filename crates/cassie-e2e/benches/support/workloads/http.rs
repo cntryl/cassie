@@ -3,11 +3,11 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::env;
-use std::future::{Ready, ready};
+use std::future::{ready, Ready};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,6 @@ use cassie::shutdown::Shutdown;
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
-use cassie_runtime::cache::ExecutionMode;
 use serde_json::json;
 use uuid::Uuid;
 

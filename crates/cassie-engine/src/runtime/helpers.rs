@@ -1,9 +1,9 @@
 use cassie_runtime::cache::PlanCacheKey;
 
 use super::{
-    CassieError, Duration, RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeFeedbackRecord,
-    RuntimeFeedbackState, VecDeque, observation_is_outlier, recompute_feedback_confidence,
-    stable_fingerprint,
+    observation_is_outlier, recompute_feedback_confidence, stable_fingerprint, CassieError,
+    Duration, RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeFeedbackRecord,
+    RuntimeFeedbackState, VecDeque,
 };
 
 #[must_use]

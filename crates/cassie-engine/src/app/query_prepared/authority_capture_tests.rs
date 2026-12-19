@@ -4,7 +4,7 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use cassie_runtime::cache::ExecutionMode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 fn assert_capture_interruption(deadline: bool) {

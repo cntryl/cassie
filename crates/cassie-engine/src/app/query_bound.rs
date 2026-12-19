@@ -3,8 +3,8 @@
 use super::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement, Value};
 use crate::app::session::PublicationFenceScope;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
-use cassie_runtime::QueryResult;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::QueryResult;
 
 type OutputScope<'a> = (
     &'a QueryExecutionControls,

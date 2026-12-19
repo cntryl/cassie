@@ -7,6 +7,6 @@ pub use execution_result::{
     CacheBypassReason, CacheSettings, CacheStoreOutcome, ExecutionResultCache,
 };
 pub use identity::{
-    ExecutionMode, ExecutionResultCacheKey, ParameterShape, PlanCacheKey, hash_params,
-    parameter_shape,
+    hash_params, parameter_shape, ExecutionMode, ExecutionResultCacheKey, ParameterShape,
+    PlanCacheKey,
 };

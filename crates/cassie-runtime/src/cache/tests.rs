@@ -1,9 +1,9 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use cassie_core::request::RequestMemory;
-use cassie_core::request::accounted::AccountingError;
 use cassie_core::request::accounted::retained::hash_table_bytes;
+use cassie_core::request::accounted::AccountingError;
+use cassie_core::request::RequestMemory;
 use cassie_core::types::Value;
 
 use crate::cache::{CacheSettings, ExecutionMode, ExecutionResultCache, ExecutionResultCacheKey};
@@ -249,7 +249,7 @@ fn should_read_live_epochs_while_the_cache_lock_is_held() {
 }
 
 #[test]
-fn should_leave_resident_keys_unchanged_when_order_growth_is_denied() {
+fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_fails() {
     // Arrange
     let producer = TestControls::new(RequestMemory::new(1_048_576));
     let requester = TestControls::new(RequestMemory::new(1_048_576));

@@ -2,7 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cassie_core::types::Value;
 
-use super::{ParameterShape, hash_params, parameter_shape};
+use super::{hash_params, parameter_shape, ParameterShape};
 
 #[test]
 fn should_keep_float_parameter_hashes_sensitive_to_exact_bits() {

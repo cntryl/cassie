@@ -16,15 +16,14 @@ use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
-use cassie_runtime::cache::ExecutionMode;
-use cassie_storage::StorageCodecError;
 use cassie_storage::column_batch_format_v1::{
-    LogicalType, decode_column_chunk as decode_storage_column_chunk,
-    encode_column_chunk as encode_storage_column_chunk,
+    decode_column_chunk as decode_storage_column_chunk,
+    encode_column_chunk as encode_storage_column_chunk, LogicalType,
 };
+use cassie_storage::StorageCodecError;
 use serde_json::json;
 
-use super::context::{BenchContext, QueryBreakdownMicros, usize_to_f32};
+use super::context::{usize_to_f32, BenchContext, QueryBreakdownMicros};
 
 fn encode_column_chunk(
     logical_type: &str,

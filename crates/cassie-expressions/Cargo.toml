@@ -8,5 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cassie-core.workspace = true
+cassie-sql.workspace = true
+num-bigint.workspace = true
+num-integer.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value", "arbitrary_precision"] }

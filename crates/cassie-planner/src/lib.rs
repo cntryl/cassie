@@ -1,4 +1,7 @@
-//! Scope-aware CTE dependency closure shared by planning and materialization.
+//! Scope-aware CTE dependency analysis and join optimization over SQL syntax.
+
+pub mod optimizer;
+
 use cassie_sql::ast::{
     CommonTableExpression, CteQuery, Expr, OrderExpr, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectSet, SelectStatement,

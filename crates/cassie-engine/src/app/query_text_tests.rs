@@ -1,5 +1,5 @@
 //! Execution-local SQL text, admission and result ownership through the public query path.
-use super::query_test_fixture::{Fixture, controls};
+use super::query_test_fixture::{controls, Fixture};
 use super::{CassieError, QueryExecutionControls};
 use crate::config::CassieRuntimeLimits;
 use crate::types::Value;

@@ -875,6 +875,7 @@ dependencies = [
  "cassie-catalog",
  "cassie-core",
  "cassie-engine",
+ "cassie-planner",
  "cassie-runtime",
  "cassie-storage",
  "chrono",
@@ -999,6 +1000,10 @@ dependencies = [
 name = "cassie-expressions"
 version = "0.1.0"
 dependencies = [
+ "cassie-core",
+ "cassie-sql",
+ "num-bigint 0.5.1",
+ "num-integer",
  "serde",
  "serde_json",
 ]
@@ -1022,6 +1027,7 @@ dependencies = [
 name = "cassie-planner"
 version = "0.1.0"
 dependencies = [
+ "cassie-core",
  "cassie-sql",
 ]
 
@@ -1032,6 +1038,7 @@ dependencies = [
  "cassie-core",
  "parking_lot 0.13.0",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

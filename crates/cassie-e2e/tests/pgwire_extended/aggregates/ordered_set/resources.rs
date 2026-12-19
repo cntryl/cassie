@@ -112,8 +112,8 @@ fn seed_ordered_set_text_input(cassie: &Cassie, table: &str, value: &str) {
 }
 
 #[test]
-fn should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded()
- {
+fn should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded(
+) {
     // Arrange
     let runtime = current_thread_runtime();
     let mut config = crate::support_sql::with_test_root_password(

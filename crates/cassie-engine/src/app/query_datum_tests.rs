@@ -1,5 +1,5 @@
 //! Type/source proof and query ownership through the actual embedded entry point.
-use super::query_test_fixture::{Fixture, controls};
+use super::query_test_fixture::{controls, Fixture};
 use super::{CassieError, QueryExecutionControls};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::types::Value;
@@ -163,8 +163,8 @@ fn should_release_size_context_given_precancellation_when_query_is_rejected() {
 }
 
 #[test]
-fn should_reject_expanding_unqualified_layouts_given_large_char_width_when_binding_precedes_evaluation()
- {
+fn should_reject_expanding_unqualified_layouts_given_large_char_width_when_binding_precedes_evaluation(
+) {
     // Arrange
     let fixture = fixture();
     let controls = controls(8 * 1024 * 1024);

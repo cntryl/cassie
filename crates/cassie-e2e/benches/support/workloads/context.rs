@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fmt::Write as _;
-use std::future::{Ready, ready};
+use std::future::{ready, Ready};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,6 @@ use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
-use cassie_runtime::cache::ExecutionMode;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -38,8 +37,8 @@ use construction::{
     context_with_index_options_in_dir_observing_open,
 };
 pub use recursive_cte::{
-    LARGE_RECURSIVE_CTE_BENCHMARK_QUERY_MEMORY_BYTES,
-    LARGE_RECURSIVE_CTE_BENCHMARK_RESOURCE_PROFILE, recursive_cte_context,
+    recursive_cte_context, LARGE_RECURSIVE_CTE_BENCHMARK_QUERY_MEMORY_BYTES,
+    LARGE_RECURSIVE_CTE_BENCHMARK_RESOURCE_PROFILE,
 };
 
 #[derive(Clone)]

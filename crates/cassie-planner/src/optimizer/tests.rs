@@ -403,10 +403,11 @@ fn should_bind_only_qualified_equalities_between_the_current_join_sides() {
     let right_names = ["c".to_owned()];
     let mut kind = JoinKind::Cross;
     let mut on = Expr::BoolLiteral(true);
+    // The last selected term seeds the existing predicate fold.
     let expected = Expr::Binary {
-        left: Box::new(crossing.clone()),
+        left: Box::new(reversed.clone()),
         op: BinaryOp::And,
-        right: Box::new(reversed.clone()),
+        right: Box::new(crossing.clone()),
     };
 
     // Act

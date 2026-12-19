@@ -1,5 +1,5 @@
 //! Trigonometric, hyperbolic, error and gamma functions over `double precision`.
-use super::{Error, error, to_f64};
+use super::{error, to_f64, Error};
 use cassie_core::types::Value;
 use cassie_sql::functions::MathFunction;
 
@@ -83,7 +83,11 @@ fn erfc_tail(x: f64) -> f64 {
 }
 
 fn erfc(x: f64) -> f64 {
-    if x > 3.0 { erfc_tail(x) } else { 1.0 - erf(x) }
+    if x > 3.0 {
+        erfc_tail(x)
+    } else {
+        1.0 - erf(x)
+    }
 }
 
 const LANCZOS: [f64; 9] = [

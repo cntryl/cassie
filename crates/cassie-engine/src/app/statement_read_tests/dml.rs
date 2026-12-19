@@ -1,8 +1,8 @@
 //! DML source views end before mutation application and constraint authority.
-use super::{Cassie, Value, execute};
+use super::{execute, Cassie, Value};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 struct Directory(PathBuf);
 impl Drop for Directory {

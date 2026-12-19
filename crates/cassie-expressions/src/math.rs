@@ -6,8 +6,8 @@
 
 use std::convert::Infallible;
 
-use cassie_core::types::extended::TypeInputError;
 use cassie_core::types::extended::numeric::{self, Numeric};
+use cassie_core::types::extended::TypeInputError;
 use cassie_core::types::typed::TypedValue;
 use cassie_core::types::{FloatInputError, Value};
 use cassie_sql::functions::{self, FunctionId, MathFunction};
@@ -184,7 +184,10 @@ fn number<E>(value: &Value) -> Result<f64, Error<E>> {
     }
 }
 
-/// Converts a `numeric` value using FLOAT8 power's checked conversion rules.
+/// Converts a `numeric` value using the checked conversion rules for `float8` power.
+///
+/// # Errors
+/// Reports a range error if a finite value overflows or a nonzero value underflows to zero.
 pub fn numeric_as_f64(value: &Numeric) -> Result<f64, Error> {
     numeric_as_f64_inner(value)
 }
@@ -201,7 +204,10 @@ fn numeric_as_f64_inner<E>(value: &Numeric) -> Result<f64, Error<E>> {
     Ok(converted)
 }
 
-/// Evaluates FLOAT8 power using Cassie's selected PostgreSQL diagnostics.
+/// Evaluates `float8` power using the selected PostgreSQL diagnostics.
+///
+/// # Errors
+/// Reports an undefined real-valued power, overflow or underflow.
 pub fn float_power(left: f64, right: f64) -> Result<f64, Error> {
     float_power_inner(left, right)
 }
@@ -452,7 +458,11 @@ fn float_function<E>(function: MathFunction, args: &[Value]) -> Result<Value, Er
             if x < 0.0 {
                 return Err(error("2201E", "cannot take logarithm of a negative number"));
             }
-            if function == F::Ln { x.ln() } else { x.log10() }
+            if function == F::Ln {
+                x.ln()
+            } else {
+                x.log10()
+            }
         }
         F::Atan2 | F::Atan2d => {
             let y = x;

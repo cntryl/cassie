@@ -762,8 +762,8 @@ fn should_reject_procedure_call_in_active_transaction() {
 }
 
 fn assert_timeout_snapshot_during_capture(initial: &str, changed: &str, expected_deadline: bool) {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     let mut config = CassieRuntimeConfig::default();
     config.limits.query_timeout_ms = 0;
@@ -874,8 +874,8 @@ fn should_reject_saturated_pgwire_worker_before_waiting_for_transaction_lock() {
     }
     {
         // Arrange: occupy the only slot and hold the actual transaction mutex.
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let mut config = CassieRuntimeConfig::default();
         config.limits.max_query_workers = 1;
         let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");

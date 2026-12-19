@@ -5,8 +5,8 @@ use std::io::{self, Write};
 use std::mem::size_of;
 use std::sync::Mutex;
 
-use cassie_core::request::RequestMemoryReservation;
 use cassie_core::request::accounted::retained::{add, hash_table_bytes, mul};
+use cassie_core::request::RequestMemoryReservation;
 
 use crate::result::{QueryResult, ResultControls};
 
@@ -203,20 +203,19 @@ impl ExecutionResultCache {
             touch(&mut state.order, key);
         } else {
             let admission = result.admission();
-            let key_bytes = key_clone_bytes(key);
-            let key_memory = key_bytes.and_then(|bytes| {
-                mul(bytes, 2)
-                    .map_err(|_| ())
-                    .and_then(|bytes| admission.try_sibling(bytes).map_err(|_| ()))
-            });
-            let Ok(key_memory) = key_memory else {
+            // Admit both key copies and the directory before cloning either key.
+            let prepared = key_clone_bytes(key)
+                .and_then(|bytes| mul(bytes, 2))
+                .map_err(|_| ())
+                .and_then(|bytes| admission.try_sibling(bytes).map_err(|_| ()))
+                .and_then(|memory| {
+                    prepare_capacity(&mut state, admission)?;
+                    Ok(memory)
+                });
+            let Ok(key_memory) = prepared else {
                 drop(state);
                 return CacheStoreOutcome::bypass(CacheBypassReason::MemoryBudget);
             };
-            if prepare_capacity(&mut state, admission).is_err() {
-                drop(state);
-                return CacheStoreOutcome::bypass(CacheBypassReason::MemoryBudget);
-            }
             let map_key = key.clone();
             let order_key = key.clone();
             state.entries.insert(
@@ -248,14 +247,13 @@ impl ExecutionResultCache {
         CacheStoreOutcome::evicted(evictions)
     }
 
-    /// Retires all entries and their backing capacity after releasing the state lock.
+    /// Releases all retired entries and backing capacity before unlocking the cache.
     ///
     /// # Panics
     /// Panics if the cache lock is poisoned.
     pub fn invalidate(&self) {
         let mut state = self.state.lock().expect("execution result cache");
         let retired = std::mem::take(&mut *state);
-        drop(state);
         drop(retired);
     }
 

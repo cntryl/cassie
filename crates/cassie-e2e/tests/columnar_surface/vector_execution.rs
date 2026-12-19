@@ -1,7 +1,7 @@
 //! Issue #1358: eligible queries over column tables read vector batches (no row
 //! documents), equal the heap tables, and report why the rest read documents.
 
-use super::pair::{COL, Pair, ROW, with_pair, with_pair_config};
+use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
 use cassie::types::Value;
 use cassie_storage::adapter::ColumnVectorReadSnapshot;
 

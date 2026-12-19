@@ -1,6 +1,6 @@
 use super::{
-    Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand, ProcedureMeta, QueryError,
-    QueryExecutionControls, Value, Volatility, catalog, check_timeout, filter,
+    catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
+    ProcedureMeta, QueryError, QueryExecutionControls, Value, Volatility,
 };
 use cassie_runtime::QueryResult;
 

@@ -16,8 +16,8 @@ mod ownership_tests;
 
 use super::{Cassie, CassieError, CassieSession, QueryExecutionControls};
 use crate::sql::ast::SessionObjectStatement;
-use cassie_runtime::QueryResult;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::QueryResult;
 
 /// A prepared statement, cursor or session-reset failure with its
 /// PostgreSQL SQLSTATE.

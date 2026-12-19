@@ -1,10 +1,10 @@
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use crate::planner::physical::PhysicalPlan;
 use cassie_runtime::cache::PlanCacheKey;
 
-use super::{L1PlanEntry, L1PlanHit, RuntimeState, current_time_millis, touch};
+use super::{current_time_millis, touch, L1PlanEntry, L1PlanHit, RuntimeState};
 
 #[cfg(test)]
 #[path = "cache_ownership_tests.rs"]

@@ -1,10 +1,10 @@
 use std::convert::Infallible;
 
-use cassie_core::types::Value;
 use cassie_core::types::extended::numeric::Numeric;
 use cassie_core::types::typed::TypedValue;
+use cassie_core::types::Value;
 
-use super::{Error, evaluate};
+use super::{evaluate, Error};
 
 fn evaluate_without_numeric_power(
     name: &str,
@@ -59,7 +59,9 @@ fn should_choose_float_power_when_float_input_selects_that_overload() {
 
     // Assert
     assert!(!numeric_kernel_called);
-    assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits()));
+    assert!(
+        matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits())
+    );
 }
 
 #[test]
@@ -74,13 +76,18 @@ fn should_use_float_power_when_real_is_mixed_with_numeric() {
     let result = evaluate_without_numeric_power("power", &args);
 
     // Assert
-    assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits()));
+    assert!(
+        matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == 8.0_f64.to_bits())
+    );
 }
 
 #[test]
 fn should_short_circuit_null_power_before_conversion_or_admission() {
     // Arrange
-    let numeric = [Value::Typed(TypedValue::Numeric(Numeric::from_i64(2))), Value::Null];
+    let numeric = [
+        Value::Typed(TypedValue::Numeric(Numeric::from_i64(2))),
+        Value::Null,
+    ];
     let floating = [Value::Null, Value::String("invalid float".to_owned())];
 
     // Act
@@ -108,7 +115,9 @@ fn should_preserve_exact_degree_trigonometric_results() {
 
     // Assert
     for ((_, _, expected), result) in cases.into_iter().zip(results) {
-        assert!(matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == expected.to_bits()));
+        assert!(
+            matches!(result, Some(Ok(Value::Float64(value))) if value.to_bits() == expected.to_bits())
+        );
     }
 }
 

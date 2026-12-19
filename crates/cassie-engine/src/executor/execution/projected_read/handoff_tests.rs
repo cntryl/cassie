@@ -69,11 +69,10 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
 
     // Assert
     assert_eq!(row.entries().len(), 17);
-    assert!(
-        row.entries()
-            .iter()
-            .all(|(_, value)| value == &Value::String("s".repeat(65_536)))
-    );
+    assert!(row
+        .entries()
+        .iter()
+        .all(|(_, value)| value == &Value::String("s".repeat(65_536))));
     assert!(
         retained >= actual,
         "retained {retained} < actual returned backing {actual}"
@@ -150,11 +149,10 @@ fn collection_handoff(use_breakdown: bool) {
     let actual = row.unleased_body_bytes().expect("actual returned body");
     let row = row.with_query_memory(query).with_operator_memory(operator);
     assert_eq!(row.entries().len(), 17);
-    assert!(
-        row.entries()
-            .iter()
-            .all(|(_, value)| value == &Value::String("s".repeat(65_536)))
-    );
+    assert!(row
+        .entries()
+        .iter()
+        .all(|(_, value)| value == &Value::String("s".repeat(65_536))));
     // Existing ScalarBacked TEXT projection omits the ARRAY-only descriptor carrier.
     assert_eq!(row.data_types(), []);
     let retained = controls.current_query_memory_bytes();

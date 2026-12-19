@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement, Value};
 use crate::catalog::IndexKind;
-use crate::sql::{ParsedStatement, ast::AlterTableOperation};
+use crate::sql::{ast::AlterTableOperation, ParsedStatement};
 use cassie_runtime::QueryResult;
 
 pub(super) fn serialized_wire_ddl(statement: &QueryStatement) -> bool {

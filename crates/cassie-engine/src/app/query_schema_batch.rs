@@ -1,8 +1,8 @@
 //! Atomic table and index setup in an idle pgwire Simple Query.
 
 use super::{
-    Cassie, CassieError, CassieSession, QueryCancellationHandle, QueryStatement,
-    query_implicit_ddl::lock_publication,
+    query_implicit_ddl::lock_publication, Cassie, CassieError, CassieSession,
+    QueryCancellationHandle, QueryStatement,
 };
 use crate::catalog::IndexKind;
 use crate::sql::ParsedStatement;

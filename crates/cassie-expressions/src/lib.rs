@@ -4,6 +4,7 @@ pub mod encoding;
 pub mod interval_template;
 pub mod json_unique_keys;
 pub mod like;
+pub mod math;
 
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use cassie_runtime::QueryResult;
 use cassie_runtime::cache::{CacheSettings, ExecutionResultCacheKey};
+use cassie_runtime::QueryResult;
 
 use super::{QueryExecutionControls, RuntimeState};
 
@@ -74,8 +74,9 @@ impl RuntimeState {
         );
         if let Some(reason) = outcome.bypass_reason() {
             self.record_execution_result_cache_bypass(reason.as_str());
+        } else if outcome.evictions() > 0 {
+            self.record_execution_result_cache_eviction(outcome.evictions());
         }
-        self.record_execution_result_cache_eviction(outcome.evictions());
     }
 
     /// # Panics

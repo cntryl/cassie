@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::runtime::QueryExecutionControls;
-use crate::sql::{PrivateParameterTypeInput, checked_parameter_types_in_scope, parse_statement};
+use crate::sql::{checked_parameter_types_in_scope, parse_statement, PrivateParameterTypeInput};
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;

@@ -2,15 +2,15 @@
 //! `graph_weighted_paths` call and the independent oracle can be compared.
 
 use crate::graph_oracle::model::{
-    Edge, ElementRef, Graph, KeyPart, SCALE, Scalar, Vertex, vertex_ref,
+    vertex_ref, Edge, ElementRef, Graph, KeyPart, Scalar, Vertex, SCALE,
 };
 use crate::graph_oracle::weighted::{WeightedPath, WeightedQuery};
 use cassie::app::{Cassie, CassieError, CassieSession};
 use cassie::config::CassieRuntimeLimits;
 use cassie::runtime::QueryExecutionControls;
 use cassie::types::Value;
-use cassie_runtime::QueryResult;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::QueryResult;
 
 /// How a world reads its graph: through the lazy indexed store or forced onto the exact full
 /// read, and whether the edge tables carry indexes on their endpoint columns.
@@ -193,7 +193,11 @@ fn micro_of(text: &str) -> i128 {
     }
     let value = whole.parse::<i128>().expect("whole digits") * SCALE
         + padded.parse::<i128>().expect("fraction digits");
-    if negative { -value } else { value }
+    if negative {
+        -value
+    } else {
+        value
+    }
 }
 
 fn weight_sql(link: &Link) -> String {

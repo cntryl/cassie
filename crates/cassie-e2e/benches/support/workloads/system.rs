@@ -2,11 +2,11 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::future::{Ready, ready};
+use std::future::{ready, Ready};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,14 +23,13 @@ use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
-use cassie_runtime::cache::ExecutionMode;
 use serde_json::json;
 use uuid::Uuid;
 
 use super::bound_sql;
 use super::context::{
-    BenchContext, QueryBreakdownMicros, duration_divisor, u64_to_usize_saturating, usize_to_i64,
-    usize_to_u64,
+    duration_divisor, u64_to_usize_saturating, usize_to_i64, usize_to_u64, BenchContext,
+    QueryBreakdownMicros,
 };
 use super::sql::execute_sql;
 

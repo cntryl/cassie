@@ -3,9 +3,9 @@ use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 #[path = "query_explain_entry.rs"]
 mod query_explain_entry;
 use super::{
-    Arc, Cassie, CassieError, CassieSession, Instant, PlanCacheProvenance, QueryCancellationHandle,
-    QueryExecutionControls, QueryStatement, current_time_millis, query_cache,
-    unsupported_sql_error,
+    current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
+    CassieSession, Instant, PlanCacheProvenance, QueryCancellationHandle, QueryExecutionControls,
+    QueryStatement,
 };
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;

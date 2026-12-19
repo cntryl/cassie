@@ -43,6 +43,6 @@ mod tests {
         // Assert
         assert_eq!(tokens, expected);
         assert_eq!(tokens[0], ["café", "cats"]);
-        assert!(tokens[1].is_empty());
+        assert_eq!(tokens[1], Vec::<String>::new());
     }
 }

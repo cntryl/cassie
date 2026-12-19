@@ -38,6 +38,8 @@ const ANN_RECALL_FLOOR: f64 = 0.90;
 mod ann_recall;
 #[path = "support/column_diagnostics.rs"]
 mod column_diagnostics;
+#[path = "tier3_system_query/ddl.rs"]
+mod ddl;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
@@ -51,6 +53,7 @@ mod workloads;
 
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier3, BENCHMARK);
+    ddl::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

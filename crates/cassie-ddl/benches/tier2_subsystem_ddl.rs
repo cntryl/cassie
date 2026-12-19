@@ -4,6 +4,8 @@ use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_ddl::constraint_lifecycle::plan_constraint_drop;
 use cassie_sql::declarations::FieldConstraint;
 
+mod ddl_subsystem_workloads;
+
 const CONSTRAINTS: usize = 128;
 
 fn main() {
@@ -51,6 +53,7 @@ fn main() {
             },
         );
     }
+    ddl_subsystem_workloads::measure(&mut runner);
     runner.finish();
 }
 

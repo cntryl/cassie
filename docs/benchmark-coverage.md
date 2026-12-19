@@ -14,8 +14,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 2 | cassie-runtime | Reviewed, accepted for the next crate |
 | 3 | cassie-sql | Reviewed, accepted for the next crate |
 | 4 | cassie-vector | Reviewed, accepted for the next crate |
-| 5 | cassie-catalog | Measured, awaiting review |
-| 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
+| 5 | cassie-catalog | Reviewed, accepted for the next crate |
+| 6 | cassie-ddl | In progress |
+| 7–10 | cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -578,3 +579,54 @@ improvement above 5% and twice its median absolute deviation. The
 3.55 ms large `pg_tables` discovery case profiles repeated logical index
 snapshot and row work. A change there needs a separate check of materialized
 view publication and legacy index history.
+
+## DDL audit
+
+The existing isolated kernel assigns a generated composite primary-key
+name to two prebuilt members. The existing subsystem case clones a
+128-field constraint set and drops a different explicitly named UNIQUE
+constraint for each operation. These are retained controls. The previous
+optimization at `9fa9737e` changes two helpers in
+[`constraint_lifecycle.rs`](../crates/cassie-ddl/src/constraint_lifecycle.rs).
+It scans primary-key members once and transfers the generated string to
+one of them. For unnamed constraints, it tests the requested final suffix
+before constructing a generated name. A comparator restores the original
+production file from `3d764419` with the current tests and accepted crates.
+B retains both changes from `46ba6fa4`.
+
+`cassie-ddl` operates on constraint declarations, parsed names, stored SQL
+text and dependency metadata. The engine binds statements, validates rows,
+updates catalog state and publishes through Midge. The two earlier
+optimizations reach embedded `ALTER TABLE ADD PRIMARY KEY` and
+`ALTER TABLE DROP CONSTRAINT` through `schema_constraint_helpers`.
+The Tier 3 design times constraint lookup on a loaded table and verifies
+composite-key addition and cleanup in a disposable SQL preflight. Physical
+backfill would dominate a timed composite-key cycle on the large fixture.
+The timed SQL looks up two absent names in a shared 100,000-row table
+with 33 stored constraint declarations. `absent_target` has no generated
+kind suffix. `absent_unique` has a matching kind suffix and no matching
+relation or field. Both return the ALTER TABLE command and zero rows.
+Fixture population uses the existing index-free native bulk insert path
+outside timing. As in `tier3_system_graph`, the in-memory fixture uses a
+2 GiB native storage budget and a 512 MiB memtable. The DDL query memory
+limit remains 128 MiB. Row count checks and exact index and constraint
+comparisons also run outside timing.
+
+### Constraints and dependencies
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Generated primary-key names, index attachment and required-index checks, `constraint_lifecycle` | ALTER TABLE ADD constraint, UNIQUE USING INDEX and DROP INDEX | Unnamed pair, sparse composite, named first/last, singleton and index rejection | Composition of name assignment and index attachment over existing declarations | Embedded composite-key preflight | Exact generated names and ordinals, explicit key preservation, eligibility and attached-index diagnostics | Planned | Index backfill and physical reads use engine/storage owners |
+| Constraint matching, drop and release, `constraint_lifecycle` | ALTER TABLE DROP constraint and index cleanup | Generated and explicit name hit, wrong suffix, same suffix miss, required missing | Owned declaration drop, primary and unique indexes, pruning and cleanup | Both absent-name embedded constraint lookups | Case folding, quoted names, composite keys, `IF EXISTS`, independent declaration, retained NOT NULL and release sets | Planned | Midge publication and index reclamation belong to storage. The subsystem measures the owned plan and catalog-policy effects |
+| Single field metadata edits, `lifecycle/field_constraint_set` | Sequence defaults, identity, storage and compression through engine `sequence_command::mutate_field_constraint` | — | — | Existing sequence, identity and column-storage integration tests verify the updates | Matching stored identifier, retaining populated records, insertion and removal | Excluded | Each edit does one declaration lookup and replaces or removes one record. End-to-end cost includes the engine's complete constraint-set read, validation, Midge save and catalog registration. Those ALTER workflows belong to their engine owners |
+| Foreign-key removal, target rewrites and dependent declarations, `constraint_lifecycle` | DDL table, key and column changes through `schema_foreign_keys` | — | Ordered dependency walks with early/late/miss, cascades, rewrites and cleanup | Existing transaction and constraint integration suites exercise orchestration | Inbound references, alternate keys, qualifier and quoting, self-reference exclusions, exact ordered dependency sets | Planned | FK row validation, mutation cascades and transactional persistence belong to engine/mutations/storage |
+| Graph-dependency guards and mappings, `lifecycle/property_graph_dependents` | Drop table or column, change type, remove a backing key and rename relations | Schema and identifier kernels above | Guarded metadata batch and mapped table rewrite | Mapped graph workloads exercise the graph contract | Bound/unbound keys, mapped and unrelated columns, exact allowed results and dependency diagnostics | Planned | This crate classifies catalog mappings. Graph expansion and traversal have separate owners |
+
+### Stored declarations and type alterations
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Relation text fast checks, token and chain discovery, qualifier and name rewrites, `sql_text_tokens`, `lifecycle/{relation_reference_text,schema_object_names,schema_qualifier_rewrite}` | ALTER TABLE/SCHEMA rename and SET SCHEMA; bound stored views and routine declarations | Plain, quoted, multi-component, comments, miss, cast and qualification | Batch of dependent stored definitions with parsed relation prefixes, map rewrites | Existing schema mutation integration tests provide semantic coverage | Exact changed byte ranges and resulting SQL; protect literals/comments/aliases/sibling qualifiers; check source filter | Planned | The Tier 2 batch isolates rewriting. An embedded rename also measures dependency discovery, definition rebinding and catalog publication in the engine |
+| Composite attribute rewrite and ambiguity, `lifecycle/composite_field_rename`; domain constraint and cast changes, `lifecycle/domain_constraints`, `domain_view_text` | ALTER TYPE attribute rename and ALTER DOMAIN, composite and domain view attachment | Quoted field selections, ambiguity, cast spellings, domain constraint changes | Dependent view and constraint workflows with expected output labels and types | Existing typed alteration suites exercise publication; embed real rewrite when selected for optimization | `CAST` and `::`, quoted and escaped literals, repeated matches, ambiguous ownership, expected SQLSTATE | Planned | Descriptor publication, dependency lookup and application of changed types belong to catalog/engine |
+| Enum labels and stored enum references, `lifecycle/{enum_labels,enum_descriptor_reference}`, `enum_view_text` | CREATE or ALTER TYPE, dependent view references and enum label changes | UTF-8 byte boundary, enum cast/literal recognition | Multi-label validation and nested descriptor search | Existing named-enum SQL tests exercise ALTER semantics | UTF-8 validity, duplicates, nested type IDs, exact unaffected text | Planned | Catalog metadata rebuild and row storage rewrite use separate owners |
+| Index ordering eligibility, `lifecycle/index_key_order` | Index probe canonicalization and SQL ordered reads in the engine | Scalar and domain equality, supported and unsupported sort types, missing type | — | Existing ordered-index correctness cases | Compare documented value-order and equality rules for supported types | Planned | The helpers classify a type with a constant-size branch. Encoded keys, index probes, fallback filters and ordered scans belong to storage and executor |

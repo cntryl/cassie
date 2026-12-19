@@ -2,6 +2,8 @@ use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_ddl::constraint_lifecycle::assign_composite_primary_key_name;
 use cassie_sql::declarations::FieldConstraint;
 
+mod ddl_kernel_workloads;
+
 const ASSIGNMENTS_PER_SAMPLE: u64 = 4_096;
 
 fn main() {
@@ -31,6 +33,7 @@ fn main() {
             ASSIGNMENTS_PER_SAMPLE
         });
     }
+    ddl_kernel_workloads::run(&mut runner);
     runner.finish();
 }
 

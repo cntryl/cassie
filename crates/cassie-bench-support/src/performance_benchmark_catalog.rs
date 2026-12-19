@@ -38,6 +38,8 @@ macro_rules! scenario {
 mod catalog_cases;
 #[path = "performance_benchmark_catalog_core.rs"]
 mod core_cases;
+#[path = "performance_benchmark_catalog_ddl.rs"]
+mod ddl_cases;
 #[path = "performance_benchmark_catalog_runtime.rs"]
 mod runtime_cases;
 #[path = "performance_benchmark_catalog_sql.rs"]
@@ -69,16 +71,19 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(sql_cases::KERNELS)
         .chain(vector_cases::KERNELS)
         .chain(catalog_cases::KERNELS)
+        .chain(ddl_cases::KERNELS)
         .chain(tier2::SCENARIOS)
         .chain(core_cases::BATCHES)
         .chain(runtime_cases::SUBSYSTEMS)
         .chain(sql_cases::SUBSYSTEMS)
         .chain(vector_cases::SUBSYSTEMS)
         .chain(catalog_cases::SUBSYSTEMS)
+        .chain(ddl_cases::SUBSYSTEMS)
         .chain(tier2_application::SCENARIOS)
         .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)
         .chain(catalog_cases::EMBEDDED)
+        .chain(ddl_cases::EMBEDDED)
         .chain(tier4::SCENARIOS)
         .chain(tier5::SCENARIOS)
         .chain(tier5::LEGACY_SCENARIOS)

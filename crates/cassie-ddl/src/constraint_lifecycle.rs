@@ -8,12 +8,13 @@ use cassie_sql::composite_unique::{
 };
 use cassie_sql::declarations::{generated_constraint_name, FieldConstraint};
 
-/// One catalog relation's stored constraint set, borrowed for policy checks.
-pub struct ConstraintRelation<'a, A = ()> {
+/// One catalog relation supplied in canonical order. Iterating these sets on
+/// demand lets the caller stop fetching constraints at the first dependency.
+pub struct ConstraintRelation<A = ()> {
     /// Canonical collection name returned by the catalog.
-    pub collection: &'a str,
+    pub collection: String,
     /// Constraints currently registered for `collection`.
-    pub constraints: &'a [FieldConstraint<A>],
+    pub constraints: Vec<FieldConstraint<A>>,
 }
 
 /// The foreign-key location and target field that make a DDL operation unsafe.
@@ -23,8 +24,6 @@ pub struct ForeignKeyDependency {
     pub collection: String,
     /// Stored or generated name of the foreign key.
     pub constraint_name: String,
-    /// Referenced field spelling stored in the foreign key.
-    pub referenced_field: Option<String>,
 }
 
 /// The data-only effects of dropping one named constraint.
@@ -34,10 +33,8 @@ pub struct ConstraintDropPlan<A> {
     pub remaining_constraints: Vec<FieldConstraint<A>>,
     /// Fields whose PRIMARY KEY or UNIQUE rule was removed.
     pub constrained_unique_fields: Vec<String>,
-    /// Index names whose constraint ownership is released.
-    pub removed_indexes: Vec<String>,
-    /// Fields whose unique-key reservations can be released.
-    pub released_unique_fields: Vec<String>,
+    /// The index backing the named constraint before the change.
+    pub dropped_index: Option<String>,
 }
 
 /// Assigns PostgreSQL's table-level generated name to an unnamed composite key.
@@ -62,6 +59,9 @@ pub fn assign_composite_primary_key_name<A>(table: &str, additions: &mut [FieldC
 }
 
 /// Validates and annotates a `UNIQUE USING INDEX` attachment from supplied metadata.
+///
+/// # Errors
+/// Rejects missing, incompatible or already attached indexes.
 pub fn validate_constraint_index_attachment<A>(
     table: &str,
     existing: &[FieldConstraint<A>],
@@ -102,6 +102,9 @@ pub fn validate_constraint_index_attachment<A>(
 }
 
 /// Derives state cleanup for a named constraint without performing publication.
+///
+/// # Errors
+/// Reports an absent constraint when the statement requires it to exist.
 pub fn plan_constraint_drop<A>(
     table: &str,
     mut constraints: Vec<FieldConstraint<A>>,
@@ -116,7 +119,7 @@ pub fn plan_constraint_drop<A>(
             table,
             &constraint.field,
             "PRIMARY KEY",
-            constraint.primary_key_name.as_ref(),
+            constraint.primary_key_name.as_deref(),
             name,
         ) {
             constrained_unique_fields.push(constraint.field.clone());
@@ -133,7 +136,7 @@ pub fn plan_constraint_drop<A>(
             table,
             &constraint.field,
             "UNIQUE",
-            constraint.unique_name.as_ref(),
+            constraint.unique_name.as_deref(),
             name,
         ) {
             constrained_unique_fields.push(constraint.field.clone());
@@ -147,7 +150,7 @@ pub fn plan_constraint_drop<A>(
             table,
             &constraint.field,
             "CHECK",
-            constraint.check_name.as_ref(),
+            constraint.check_name.as_deref(),
             name,
         ) {
             constraint.check = None;
@@ -158,7 +161,7 @@ pub fn plan_constraint_drop<A>(
             table,
             &constraint.field,
             "FOREIGN KEY",
-            constraint.foreign_key_name.as_ref(),
+            constraint.foreign_key_name.as_deref(),
             name,
         ) {
             constraint.clear_foreign_key();
@@ -174,15 +177,10 @@ pub fn plan_constraint_drop<A>(
         ));
     }
 
-    constraints.retain(constraint_is_populated);
-    let removed_indexes = released_constraint_indexes(table, &constraints, dropped_index);
-    let released_unique_fields =
-        unique_fields_without_constraints(&constraints, constrained_unique_fields.clone());
     Ok(Some(ConstraintDropPlan {
         remaining_constraints: constraints,
         constrained_unique_fields,
-        removed_indexes,
-        released_unique_fields,
+        dropped_index,
     }))
 }
 
@@ -237,16 +235,16 @@ pub fn constraint_index_drop_error<A>(
 pub fn referenced_constraint_dependency<A>(
     table: &str,
     fields: &[String],
-    relations: &[ConstraintRelation<'_, A>],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Option<ForeignKeyDependency> {
-    relations.iter().find_map(|relation| {
+    relations.into_iter().find_map(|relation| {
         relation.constraints.iter().find_map(|constraint| {
             if references_table(constraint, table)
                 && fields
                     .iter()
                     .any(|field| references_field(constraint, field))
             {
-                Some(foreign_key_dependency(relation.collection, constraint))
+                Some(foreign_key_dependency(&relation.collection, constraint))
             } else {
                 None
             }
@@ -258,9 +256,9 @@ pub fn referenced_constraint_dependency<A>(
 #[must_use]
 pub fn referenced_table_dependency<A>(
     table: &str,
-    relations: &[ConstraintRelation<'_, A>],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Option<ForeignKeyDependency> {
-    relations.iter().find_map(|relation| {
+    relations.into_iter().find_map(|relation| {
         if relation.collection.eq_ignore_ascii_case(table) {
             return None;
         }
@@ -268,7 +266,7 @@ pub fn referenced_table_dependency<A>(
             .constraints
             .iter()
             .find(|constraint| references_table(constraint, table))
-            .map(|constraint| foreign_key_dependency(relation.collection, constraint))
+            .map(|constraint| foreign_key_dependency(&relation.collection, constraint))
     })
 }
 
@@ -277,9 +275,9 @@ pub fn referenced_table_dependency<A>(
 pub fn referenced_column_dependency<A>(
     table: &str,
     field: &str,
-    relations: &[ConstraintRelation<'_, A>],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Option<ForeignKeyDependency> {
-    relations.iter().find_map(|relation| {
+    relations.into_iter().find_map(|relation| {
         relation.constraints.iter().find_map(|constraint| {
             let declared_on_dropped_column = relation.collection.eq_ignore_ascii_case(table)
                 && ColumnIdentifierPath::same_stored_field(&constraint.field, field);
@@ -287,7 +285,7 @@ pub fn referenced_column_dependency<A>(
                 && references_field(constraint, field)
                 && !declared_on_dropped_column
             {
-                Some(foreign_key_dependency(relation.collection, constraint))
+                Some(foreign_key_dependency(&relation.collection, constraint))
             } else {
                 None
             }
@@ -295,30 +293,19 @@ pub fn referenced_column_dependency<A>(
     })
 }
 
-/// Finds an inbound foreign key that depends solely on a dropped unique index.
+/// Finds an inbound foreign key that depends solely on the supplied unique index.
+/// Only a single-column index can back a foreign key in this path.
 #[must_use]
 pub fn referenced_unique_index_dependency<A>(
     table: &str,
-    index: &IndexMeta,
+    fields: &[String],
     has_alternative_unique_key: bool,
-    relations: &[ConstraintRelation<'_, A>],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Option<ForeignKeyDependency> {
-    if !index.unique || has_alternative_unique_key {
+    if fields.len() != 1 || has_alternative_unique_key {
         return None;
     }
-    let fields = index.normalized_fields();
-    let [field] = fields.as_slice() else {
-        return None;
-    };
-    relations.iter().find_map(|relation| {
-        relation.constraints.iter().find_map(|constraint| {
-            if references_table(constraint, table) && references_field(constraint, field) {
-                Some(foreign_key_dependency(relation.collection, constraint))
-            } else {
-                None
-            }
-        })
-    })
+    referenced_constraint_dependency(table, fields, relations)
 }
 
 /// Foreign keys to remove for a CASCADE drop of a relation or referenced field.
@@ -326,11 +313,11 @@ pub fn referenced_unique_index_dependency<A>(
 pub fn foreign_keys_to_drop_for_target<A>(
     table: &str,
     field: Option<&str>,
-    relations: &[ConstraintRelation<'_, A>],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Vec<(String, String)> {
     let mut dependents = Vec::new();
     for relation in relations {
-        for constraint in relation.constraints {
+        for constraint in &relation.constraints {
             if references_table(constraint, table)
                 && field.is_none_or(|field| references_field(constraint, field))
                 && !(relation.collection.eq_ignore_ascii_case(table)
@@ -339,8 +326,8 @@ pub fn foreign_keys_to_drop_for_target<A>(
                     }))
             {
                 dependents.push((
-                    relation.collection.to_string(),
-                    constraint.foreign_key_constraint_name(relation.collection),
+                    relation.collection.clone(),
+                    constraint.foreign_key_constraint_name(&relation.collection),
                 ));
             }
         }
@@ -408,7 +395,6 @@ fn foreign_key_dependency<A>(
     ForeignKeyDependency {
         collection: collection.to_string(),
         constraint_name: constraint.foreign_key_constraint_name(collection),
-        referenced_field: constraint.references_field.clone(),
     }
 }
 
@@ -426,11 +412,11 @@ fn references_field<A>(constraint: &FieldConstraint<A>, field: &str) -> bool {
         .is_some_and(|target| ColumnIdentifierPath::same_stored_field(target, field))
 }
 
-fn constraint_name_matches<A>(
+fn constraint_name_matches(
     table: &str,
     field: &str,
     kind: &str,
-    explicit_name: Option<&String>,
+    explicit_name: Option<&str>,
     requested_name: &str,
 ) -> bool {
     explicit_name.is_some_and(|name| name.eq_ignore_ascii_case(requested_name))
@@ -451,7 +437,9 @@ fn constraint_is_populated<A>(constraint: &FieldConstraint<A>) -> bool {
         || constraint.compression.is_some()
 }
 
-fn unique_fields_without_constraints<A>(
+/// Select reservations to release once inbound foreign keys and graph keys pass.
+#[must_use]
+pub fn unique_fields_without_constraints<A>(
     constraints: &[FieldConstraint<A>],
     candidates: Vec<String>,
 ) -> Vec<String> {
@@ -466,11 +454,15 @@ fn unique_fields_without_constraints<A>(
         .collect()
 }
 
-fn released_constraint_indexes<A>(
+/// After the inbound foreign-key check, remove empty declarations and return
+/// the indexes the caller must check against property graph keys.
+#[must_use]
+pub fn prune_constraint_metadata<A>(
     table: &str,
-    remaining: &[FieldConstraint<A>],
+    remaining: &mut Vec<FieldConstraint<A>>,
     dropped_index: Option<String>,
 ) -> Vec<String> {
+    remaining.retain(constraint_is_populated);
     let mut indexes = dropped_index.into_iter().collect::<Vec<_>>();
     if !remaining.iter().any(|constraint| constraint.primary_key) {
         indexes.push(format!(
@@ -498,7 +490,7 @@ fn constraint_index_to_drop<A>(
                     table,
                     &constraint.field,
                     "PRIMARY KEY",
-                    constraint.primary_key_name.as_ref(),
+                    constraint.primary_key_name.as_deref(),
                     name,
                 )
         })
@@ -520,7 +512,7 @@ fn constraint_index_to_drop<A>(
                             table,
                             &constraint.field,
                             "UNIQUE",
-                            constraint.unique_name.as_ref(),
+                            constraint.unique_name.as_deref(),
                             name,
                         )
                 })
@@ -536,446 +528,4 @@ fn primary_key_index_name<A>(table: &str, constraint: &FieldConstraint<A>) -> St
 }
 
 #[cfg(test)]
-mod tests {
-    use cassie_sql::catalog_declarations::{IndexKind, IndexMeta};
-    use cassie_sql::declarations::{FieldConstraint, NotNullOwnership};
-
-    use super::*;
-
-    fn unique_constraint(field: &str, name: &str) -> FieldConstraint {
-        let mut constraint = FieldConstraint::new(field);
-        constraint.unique = true;
-        constraint.unique_name = Some(name.to_string());
-        constraint.constraint_index_name = Some(name.to_string());
-        constraint
-    }
-
-    fn foreign_key(
-        field: &str,
-        name: &str,
-        referenced_table: &str,
-        referenced_field: &str,
-    ) -> FieldConstraint {
-        let mut constraint = FieldConstraint::new(field);
-        constraint.references_table = Some(referenced_table.to_string());
-        constraint.references_field = Some(referenced_field.to_string());
-        constraint.foreign_key_name = Some(name.to_string());
-        constraint
-    }
-
-    fn index(name: &str, field: &str, unique: bool) -> IndexMeta {
-        IndexMeta {
-            definition_semantics_version: 0,
-            collection: "orders".to_string(),
-            name: name.to_string(),
-            field: field.to_string(),
-            fields: vec![field.to_string()],
-            expressions: Vec::new(),
-            include_fields: Vec::new(),
-            predicate: None,
-            kind: IndexKind::Scalar,
-            unique,
-            options: Default::default(),
-        }
-    }
-
-    #[test]
-    fn should_name_only_unnamed_composite_primary_key_members() {
-        // Arrange
-        let mut additions = vec![
-            {
-                let mut constraint = FieldConstraint::new("tenant_id");
-                constraint.primary_key = true;
-                constraint.primary_key_ordinal = Some(0);
-                constraint
-            },
-            {
-                let mut constraint = FieldConstraint::new("order_id");
-                constraint.primary_key = true;
-                constraint.primary_key_ordinal = Some(1);
-                constraint
-            },
-        ];
-
-        // Act
-        assign_composite_primary_key_name("orders", &mut additions);
-
-        // Assert
-        assert!(additions
-            .iter()
-            .all(|constraint| constraint.primary_key_name.as_deref() == Some("orders_pkey")));
-        assert_eq!(additions[0].primary_key_ordinal, Some(0));
-        assert_eq!(additions[1].primary_key_ordinal, Some(1));
-    }
-
-    #[test]
-    fn should_preserve_explicit_not_null_when_primary_key_is_dropped() {
-        // Arrange
-        let mut primary_key = FieldConstraint::new("id");
-        primary_key.primary_key = true;
-        primary_key.primary_key_name = Some("orders_pk".to_string());
-        primary_key.not_null = true;
-        primary_key.not_null_ownership = NotNullOwnership::ExplicitAndPrimaryKey;
-
-        // Act
-        let plan = plan_constraint_drop("orders", vec![primary_key], "orders_pk", false)
-            .expect("valid drop")
-            .expect("constraint is present");
-
-        // Assert
-        assert_eq!(plan.remaining_constraints.len(), 1);
-        assert!(!plan.remaining_constraints[0].primary_key);
-        assert!(plan.remaining_constraints[0].not_null);
-        assert_eq!(
-            plan.remaining_constraints[0].not_null_ownership,
-            NotNullOwnership::Explicit
-        );
-        assert_eq!(plan.constrained_unique_fields, vec!["id"]);
-        assert_eq!(plan.released_unique_fields, vec!["id"]);
-    }
-
-    #[test]
-    fn should_plan_unique_constraint_cleanup_without_releasing_primary_key() {
-        // Arrange
-        let mut primary_key = FieldConstraint::new("id");
-        primary_key.primary_key = true;
-        primary_key.primary_key_name = Some("orders_pk".to_string());
-        let unique = unique_constraint("email", "orders_email_key");
-
-        // Act
-        let plan = plan_constraint_drop(
-            "orders",
-            vec![primary_key, unique],
-            "orders_email_key",
-            false,
-        )
-        .expect("valid drop")
-        .expect("constraint is present");
-
-        // Assert
-        assert_eq!(plan.constrained_unique_fields, vec!["email"]);
-        assert_eq!(plan.released_unique_fields, vec!["email"]);
-        assert_eq!(plan.removed_indexes, vec!["orders_email_key"]);
-        assert_eq!(plan.remaining_constraints.len(), 1);
-        assert!(plan.remaining_constraints[0].primary_key);
-    }
-
-    #[test]
-    fn should_ignore_missing_constraint_only_when_if_exists_is_set() {
-        // Arrange
-        let existing = vec![FieldConstraint::new("id")];
-
-        // Act
-        let ignored = plan_constraint_drop("orders", existing.clone(), "absent", true);
-        let rejected = plan_constraint_drop("orders", existing, "absent", false);
-
-        // Assert
-        assert!(ignored.expect("IF EXISTS is valid").is_none());
-        assert!(rejected
-            .expect_err("a required constraint must exist")
-            .contains("does not exist"));
-    }
-
-    #[test]
-    fn should_reject_constraint_index_attachment_that_cannot_back_unique_constraint() {
-        // Arrange
-        let existing = Vec::new();
-        let mut additions = vec![unique_constraint("email", "orders_email_key")];
-        let partial_index = IndexMeta {
-            predicate: Some("email IS NOT NULL".to_string()),
-            ..index("orders_email_key", "email", true)
-        };
-
-        // Act
-        let result = validate_constraint_index_attachment(
-            "orders",
-            &existing,
-            &mut additions,
-            Some(&partial_index),
-        );
-
-        // Assert
-        assert!(result
-            .expect_err("partial indexes cannot back UNIQUE constraints")
-            .contains("cannot back a UNIQUE constraint"));
-    }
-
-    #[test]
-    fn should_attach_supported_unique_index_using_its_supplied_catalog_name() {
-        // Arrange
-        let existing = Vec::new();
-        let mut additions = vec![unique_constraint("email", "orders_email_key")];
-        let attached_index = index("email_source", "email", true);
-        additions[0].constraint_index_name = Some("email_source".to_string());
-
-        // Act
-        let attached = validate_constraint_index_attachment(
-            "orders",
-            &existing,
-            &mut additions,
-            Some(&attached_index),
-        )
-        .expect("compatible index can back the constraint");
-
-        // Assert
-        assert_eq!(attached.as_deref(), Some("email_source"));
-        assert_eq!(
-            additions[0].constraint_index_name.as_deref(),
-            Some("email_source")
-        );
-    }
-
-    #[test]
-    fn should_release_only_the_dropped_column_composite_constraints() {
-        // Arrange
-        let constraints = vec![
-            {
-                let mut constraint = FieldConstraint::new("tenant_id");
-                constraint.primary_key = true;
-                constraint.primary_key_name = Some("orders_pkey".to_string());
-                constraint.primary_key_ordinal = Some(0);
-                constraint
-            },
-            {
-                let mut constraint = FieldConstraint::new("order_id");
-                constraint.primary_key = true;
-                constraint.primary_key_name = Some("orders_pkey".to_string());
-                constraint.primary_key_ordinal = Some(1);
-                constraint
-            },
-            {
-                let mut constraint = FieldConstraint::new("email");
-                constraint.unique = true;
-                constraint.unique_name = Some("orders_email_key".to_string());
-                constraint.unique_ordinal = Some(0);
-                constraint
-            },
-            {
-                let mut constraint = FieldConstraint::new("region");
-                constraint.unique = true;
-                constraint.unique_name = Some("orders_email_key".to_string());
-                constraint.unique_ordinal = Some(1);
-                constraint
-            },
-        ];
-
-        // Act
-        let names = composite_constraints_on_field("order_id", &constraints);
-
-        // Assert
-        assert_eq!(names, vec!["orders_pkey"]);
-    }
-
-    #[test]
-    fn should_select_only_referencing_foreign_keys_for_cascade_drop() {
-        // Arrange
-        let tree_constraints = vec![
-            foreign_key("id", "tree_self_fk", "tree", "id"),
-            foreign_key("parent_id", "tree_parent_fk", "tree", "id"),
-        ];
-        let child_constraints = vec![foreign_key("tree_id", "child_tree_fk", "tree", "id")];
-        let relations = [
-            ConstraintRelation {
-                collection: "tree",
-                constraints: &tree_constraints,
-            },
-            ConstraintRelation {
-                collection: "child",
-                constraints: &child_constraints,
-            },
-        ];
-
-        // Act
-        let dropped = foreign_keys_to_drop_for_target("tree", Some("id"), &relations);
-
-        // Assert
-        assert_eq!(
-            dropped,
-            vec![
-                ("tree".to_string(), "tree_parent_fk".to_string()),
-                ("child".to_string(), "child_tree_fk".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn should_find_foreign_key_that_depends_on_a_named_key_constraint() {
-        // Arrange
-        let parent_constraints = vec![unique_constraint("email", "parent_email_key")];
-        let child_constraints = vec![foreign_key(
-            "parent_email",
-            "child_parent_fk",
-            "parents",
-            "email",
-        )];
-        let relations = [
-            ConstraintRelation {
-                collection: "parents",
-                constraints: &parent_constraints,
-            },
-            ConstraintRelation {
-                collection: "children",
-                constraints: &child_constraints,
-            },
-        ];
-
-        // Act
-        let dependency =
-            referenced_constraint_dependency("parents", &["email".to_string()], &relations);
-
-        // Assert
-        let dependency = dependency.expect("foreign key depends on the key field");
-        assert_eq!(dependency.collection, "children");
-        assert_eq!(dependency.constraint_name, "child_parent_fk");
-    }
-
-    #[test]
-    fn should_ignore_self_reference_when_finding_a_blocked_table_drop() {
-        // Arrange
-        let tree_constraints = vec![foreign_key("parent_id", "tree_parent_fk", "tree", "id")];
-        let child_constraints = vec![foreign_key("tree_id", "child_tree_fk", "tree", "id")];
-        let relations = [
-            ConstraintRelation {
-                collection: "tree",
-                constraints: &tree_constraints,
-            },
-            ConstraintRelation {
-                collection: "child",
-                constraints: &child_constraints,
-            },
-        ];
-
-        // Act
-        let dependency = referenced_table_dependency("tree", &relations);
-
-        // Assert
-        let dependency = dependency.expect("external reference blocks the drop");
-        assert_eq!(dependency.collection, "child");
-        assert_eq!(dependency.constraint_name, "child_tree_fk");
-    }
-
-    #[test]
-    fn should_allow_dropping_a_column_that_only_has_its_own_foreign_key() {
-        // Arrange
-        let tree_constraints = vec![foreign_key("id", "tree_fk", "tree", "id")];
-        let relations = [ConstraintRelation {
-            collection: "tree",
-            constraints: &tree_constraints,
-        }];
-
-        // Act
-        let dependency = referenced_column_dependency("tree", "id", &relations);
-
-        // Assert
-        assert!(dependency.is_none());
-    }
-
-    #[test]
-    fn should_keep_a_referenced_unique_index_when_an_alternate_key_exists() {
-        // Arrange
-        let child_constraints = vec![foreign_key(
-            "parent_email",
-            "child_parent_fk",
-            "parents",
-            "email",
-        )];
-        let relations = [ConstraintRelation {
-            collection: "children",
-            constraints: &child_constraints,
-        }];
-        let unique_index = index("email_source", "email", true);
-
-        // Act
-        let without_alternative =
-            referenced_unique_index_dependency("parents", &unique_index, false, &relations);
-        let with_alternative =
-            referenced_unique_index_dependency("parents", &unique_index, true, &relations);
-
-        // Assert
-        assert!(without_alternative.is_some());
-        assert!(with_alternative.is_none());
-    }
-
-    #[test]
-    fn should_rewrite_only_foreign_keys_that_reference_the_renamed_column() {
-        // Arrange
-        let mut constraints = vec![
-            foreign_key("parent_id", "parent_fk", "parents", "ID"),
-            foreign_key("other_id", "other_fk", "other", "id"),
-        ];
-
-        // Act
-        let changed = rewrite_referenced_field(&mut constraints, "parents", "id", "next_id");
-
-        // Assert
-        assert!(changed);
-        assert_eq!(constraints[0].references_field.as_deref(), Some("next_id"));
-        assert_eq!(constraints[1].references_field.as_deref(), Some("id"));
-    }
-
-    #[test]
-    fn should_rewrite_foreign_key_relation_when_referenced_table_is_renamed() {
-        // Arrange
-        let mut constraints = vec![
-            foreign_key("parent_id", "parent_fk", "parents", "id"),
-            foreign_key("other_id", "other_fk", "other", "id"),
-        ];
-
-        // Act
-        let changed = rewrite_referenced_table(&mut constraints, "parents", "archived_parents");
-
-        // Assert
-        assert!(changed);
-        assert_eq!(
-            constraints[0].references_table.as_deref(),
-            Some("archived_parents")
-        );
-        assert_eq!(constraints[1].references_table.as_deref(), Some("other"));
-    }
-
-    #[test]
-    fn should_keep_non_foreign_key_metadata_when_local_foreign_key_is_removed() {
-        // Arrange
-        let mut local_foreign_key = foreign_key("parent_id", "parent_fk", "parents", "id");
-        local_foreign_key.default_value = Some(serde_json::json!(7));
-        let unrelated_foreign_key = foreign_key("owner_id", "owner_fk", "owners", "id");
-        let mut constraints = vec![local_foreign_key, unrelated_foreign_key];
-
-        // Act
-        let changed = clear_foreign_keys_on_column("parent_id", &mut constraints);
-
-        // Assert
-        assert!(changed);
-        assert_eq!(constraints.len(), 1);
-        assert_eq!(constraints[0].field, "parent_id");
-        assert_eq!(constraints[0].default_value, Some(serde_json::json!(7)));
-        assert_eq!(constraints[0].references_table, None);
-    }
-
-    #[test]
-    fn should_allow_dropping_an_index_that_does_not_back_a_constraint() {
-        // Arrange
-        let constraints = vec![unique_constraint("email", "orders_email_key")];
-        let index_name = "email_lookup";
-
-        // Act
-        let error = constraint_index_drop_error("orders", &constraints, index_name);
-
-        // Assert
-        assert!(error.is_none());
-    }
-
-    #[test]
-    fn should_reject_dropping_the_index_that_backs_a_key_constraint() {
-        // Arrange
-        let constraints = vec![unique_constraint("email", "orders_email_key")];
-
-        // Act
-        let error = constraint_index_drop_error("orders", &constraints, "orders_email_key");
-
-        // Assert
-        assert!(error
-            .expect("the unique index backs the constraint")
-            .contains("drop the constraint instead"));
-    }
-}
+mod tests;

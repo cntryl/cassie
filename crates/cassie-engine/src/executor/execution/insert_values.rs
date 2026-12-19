@@ -1,9 +1,9 @@
 //! Materialize scalar VALUES before starting the insertion loop.
-use super::cells::InsertValue;
 use super::{
     check_timeout, filter, insert_expr_to_value, Cassie, CassieSession, Expr, FunctionMeta,
     HashMap, QueryError, QueryExecutionControls, Value,
 };
+use cassie_mutations::InsertValue;
 
 pub(super) struct ValuesContext<'a> {
     pub(super) cassie: &'a Cassie,

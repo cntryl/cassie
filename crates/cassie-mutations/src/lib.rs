@@ -1,6 +1,16 @@
-//! Identity column rules for `INSERT`: `GENERATED ALWAYS` rejects explicit
-//! values unless `OVERRIDING SYSTEM VALUE`, and `OVERRIDING USER VALUE`
-//! discards explicit identity values so the sequence supplies them.
+//! INSERT identity generation, typed payloads and conflict decisions.
+
+mod conflict;
+mod insert_payload;
+
+pub use conflict::{
+    decide_insert_conflict, reject_second_conflict_update, ConflictDecisionError,
+    InsertConflictDecision,
+};
+pub use insert_payload::{
+    build_excluded_arguments, build_insert_payload, InsertValue, InsertValueKind,
+};
+
 use cassie_core::catalog::{declarations::IdentityGeneration, sequence::SequenceError};
 use cassie_sql::ast::InsertOverriding;
 

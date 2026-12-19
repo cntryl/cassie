@@ -17,6 +17,17 @@ pub enum InsertValue {
     UnknownLiteral(Value),
 }
 
+impl InsertValue {
+    /// Returns the supplied value for memory accounting before defaults run.
+    #[must_use]
+    pub fn as_value(&self) -> Option<&Value> {
+        match self {
+            Self::Default => None,
+            Self::Value(value) | Self::UnknownLiteral(value) => Some(value),
+        }
+    }
+}
+
 /// Describes how an INSERT cell reached the value encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsertValueKind {
@@ -36,13 +47,9 @@ pub enum InsertValueKind {
 pub fn build_insert_payload<F, E>(
     fields: &[F],
     row: &[InsertValue],
-    field_name: impl for<'field> Fn(&'field F) -> &'field str,
-    field_type: impl for<'field> Fn(&'field F) -> &'field DataType,
-    mut encode_value: impl for<'field> FnMut(
-        &'field F,
-        &Value,
-        InsertValueKind,
-    ) -> Result<serde_json::Value, E>,
+    field_name: impl Fn(&F) -> &str,
+    field_type: impl Fn(&F) -> &DataType,
+    mut encode_value: impl FnMut(&F, &Value, InsertValueKind) -> Result<serde_json::Value, E>,
     apply_defaults: impl FnOnce(serde_json::Value, &[&str]) -> Result<serde_json::Value, E>,
 ) -> Result<serde_json::Value, E> {
     let mut object = serde_json::Map::with_capacity(fields.len());
@@ -69,11 +76,12 @@ pub fn build_insert_payload<F, E>(
 /// The engine admits this map's memory before calling the function and
 /// supplies the JSON-to-SQL conversion that needs execution-specific typed
 /// value support.
+#[must_use]
 pub fn build_excluded_arguments<F>(
     payload: &serde_json::Value,
     fields: &[F],
-    field_name: impl for<'field> Fn(&'field F) -> &'field str,
-    field_type: impl for<'field> Fn(&'field F) -> &'field DataType,
+    field_name: impl Fn(&F) -> &str,
+    field_type: impl Fn(&F) -> &DataType,
     mut decode_value: impl FnMut(&serde_json::Value, Option<&DataType>) -> Value,
 ) -> HashMap<String, Value> {
     let mut output = HashMap::new();
@@ -92,7 +100,7 @@ pub fn build_excluded_arguments<F>(
         let declared_type = fields
             .iter()
             .find(|field| field_name(field) == name.as_str())
-            .map(field_type);
+            .map(&field_type);
         let value = decode_value(value, declared_type);
         let key = ColumnIdentifierPath::from_field_name(name).lookup_key();
         output.insert(format!("excluded.{key}"), value);

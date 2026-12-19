@@ -64,12 +64,12 @@ pub(super) fn resolve_autocommit_insert_conflict(
                 filter.as_ref(),
             )
         }
-        cassie_mutations::InsertConflictDecision::PropagateUniqueViolation => {
+        cassie_mutations::InsertConflictDecision::PropagateUniqueViolation
+        | cassie_mutations::InsertConflictDecision::Insert => {
             // The violation is on a key other than the ON CONFLICT target, so
             // it stands, and keeps its 23505 SQLSTATE.
             Err(QueryError::from(original_error))
         }
-        cassie_mutations::InsertConflictDecision::Insert => Err(QueryError::from(original_error)),
     }
 }
 

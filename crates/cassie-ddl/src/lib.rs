@@ -1,3 +1,6 @@
+//! Constraint lifecycle, foreign-key references and stored SQL rewrites.
+
+pub mod constraint_lifecycle;
 pub mod domain_view_text;
 pub mod enum_view_text;
 pub mod sql_text_tokens;

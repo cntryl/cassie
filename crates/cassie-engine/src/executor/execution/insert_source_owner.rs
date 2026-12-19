@@ -4,7 +4,8 @@ use std::sync::Arc;
 use crate::executor::batch::{BatchRow, OperatorMemory};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
-use super::{cells::InsertValue, QueryError};
+use super::QueryError;
+use cassie_mutations::InsertValue;
 
 #[cfg(test)]
 #[path = "insert_source_owner_tests.rs"]

@@ -24,8 +24,8 @@ owning workspace packages.
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure, inner join ordering, crossing equalities and join diagnostics |
 | [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed column scan eligibility, validity bitmaps and selected integer lane iteration |
-| [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity generation rules and removal of overridden input values |
-| [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Tokenization and rewriting of stored SQL during type and label changes |
+| [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity rules, typed payloads, EXCLUDED arguments and conflict decisions |
+| [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Constraint naming and lifecycle, foreign-key dependency and rewrite rules, and stored SQL rewrites |
 | [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Canonical SQL for durable rollup aggregates and predicates |
 | [`cassie-engine`](../crates/cassie-engine/src/lib.rs) | Sessions, authorization, statement routing, transaction boundaries and publication, plus the remaining database-dependent implementations described below |
 | [`cassie-server`](../crates/cassie-server/src/lib.rs) | PostgreSQL wire transport, administrative REST and the cassie binary |
@@ -43,6 +43,11 @@ records. It must remain independent of `cassie-storage`. The runtime must
 remain independent of SQL, vector and storage crates. The engine, server and
 E2E fixture library depend directly on the catalog, runtime and storage crates.
 The E2E package enables storage test hooks only for development targets.
+
+The DDL and mutation crates use core values and SQL declarations directly.
+Neither depends on storage. The engine reads the live catalog, authorizes
+operations and publishes changes through Midge. It also owns SQL conversion,
+memory admission, conflict lookup and execution of the selected write.
 
 CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
 One additional ARM64 job exercises platform detection, storage compatibility

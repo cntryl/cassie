@@ -34,7 +34,7 @@ pub(super) fn alter_table_drop_constraint(
         if_exists,
     )
     .map_err(QueryError::General)?;
-    let Some(plan) = plan else {
+    let Some(mut plan) = plan else {
         return Ok(());
     };
     super::schema_foreign_keys::reject_referenced_constraint_drop(
@@ -43,29 +43,34 @@ pub(super) fn alter_table_drop_constraint(
         name,
         &plan.constrained_unique_fields,
     )?;
+    let removed_indexes =
+        ddl::prune_constraint_metadata(table, &mut plan.remaining_constraints, plan.dropped_index);
     crate::executor::execution::property_graph_dependents::reject_unbacked_keys(
         cassie,
         table,
         &plan.remaining_constraints,
-        &plan
-            .removed_indexes
+        &removed_indexes
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )?;
+    let released_unique_fields = ddl::unique_fields_without_constraints(
+        &plan.remaining_constraints,
+        plan.constrained_unique_fields,
+    );
     cassie
         .midge
         .save_constraints_and_release_unique_reservations(
             table,
             &plan.remaining_constraints,
-            &plan.released_unique_fields,
+            &released_unique_fields,
         )
         .map_err(|error| QueryError::General(error.to_string()))?;
     cassie
         .catalog
         .register_constraints(table, plan.remaining_constraints);
 
-    for index in &plan.removed_indexes {
+    for index in &removed_indexes {
         drop_constraint_index(cassie, table, index)?;
     }
     Ok(())

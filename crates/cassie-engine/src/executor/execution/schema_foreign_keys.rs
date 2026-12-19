@@ -12,9 +12,8 @@ pub(super) fn reject_referenced_constraint_drop(
     name: &str,
     fields: &[String],
 ) -> Result<(), QueryError> {
-    let owned_relations = relation_constraint_sets(cassie);
-    let relations = relation_views(&owned_relations);
-    if let Some(dependency) = ddl::referenced_constraint_dependency(table, fields, &relations) {
+    let relations = relation_constraint_sets(cassie, None);
+    if let Some(dependency) = ddl::referenced_constraint_dependency(table, fields, relations) {
         return Err(QueryError::General(format!(
             "cannot drop constraint '{name}' because foreign key on '{}' depends on it",
             dependency.collection
@@ -25,9 +24,8 @@ pub(super) fn reject_referenced_constraint_drop(
 
 /// Refuses to drop a table while a FOREIGN KEY on another table references it.
 pub(super) fn reject_referenced_table_drop(cassie: &Cassie, table: &str) -> Result<(), QueryError> {
-    let owned_relations = relation_constraint_sets(cassie);
-    let relations = relation_views(&owned_relations);
-    let Some(dependency) = ddl::referenced_table_dependency(table, &relations) else {
+    let relations = relation_constraint_sets(cassie, Some(table));
+    let Some(dependency) = ddl::referenced_table_dependency(table, relations) else {
         return Ok(());
     };
     Err(QueryError::General(format!(
@@ -58,10 +56,9 @@ fn drop_referencing_foreign_keys(
     table: &str,
     field: Option<&str>,
 ) -> Result<(), QueryError> {
-    let owned_relations = relation_constraint_sets(cassie);
-    let relations = relation_views(&owned_relations);
+    let relations = relation_constraint_sets(cassie, None);
     for (dependent_table, constraint_name) in
-        ddl::foreign_keys_to_drop_for_target(table, field, &relations)
+        ddl::foreign_keys_to_drop_for_target(table, field, relations)
     {
         super::schema_constraint_helpers::alter_table_drop_constraint(
             cassie,
@@ -89,13 +86,12 @@ pub(super) fn reject_referenced_unique_index_drop(
             .has_unique_key_on(table, field, Some(&index.name)),
         _ => false,
     };
-    let owned_relations = relation_constraint_sets(cassie);
-    let relations = relation_views(&owned_relations);
+    let relations = relation_constraint_sets(cassie, None);
     let Some(dependency) = ddl::referenced_unique_index_dependency(
         table,
-        index,
+        &fields,
         has_alternative_unique_key,
-        &relations,
+        relations,
     ) else {
         return Ok(());
     };
@@ -111,9 +107,8 @@ pub(super) fn reject_referenced_column_drop(
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
-    let owned_relations = relation_constraint_sets(cassie);
-    let relations = relation_views(&owned_relations);
-    let Some(dependency) = ddl::referenced_column_dependency(table, field, &relations) else {
+    let relations = relation_constraint_sets(cassie, None);
+    let Some(dependency) = ddl::referenced_column_dependency(table, field, relations) else {
         return Ok(());
     };
     Err(QueryError::Cassie(
@@ -181,28 +176,21 @@ fn rewrite_references(
     Ok(())
 }
 
-fn relation_constraint_sets(cassie: &Cassie) -> Vec<(String, Vec<FieldConstraint>)> {
-    cassie
-        .catalog
-        .list_collections_canonical()
-        .into_iter()
-        .map(|collection| {
-            let constraints = cassie.catalog.get_constraints(&collection.name);
-            (collection.name, constraints)
+/// Fetch one relation at a time. Alternate keys and composite indexes can
+/// rule out a dependency before even listing catalog relations.
+fn relation_constraint_sets<'a>(
+    cassie: &'a Cassie,
+    skip_table: Option<&'a str>,
+) -> impl Iterator<Item = ConstraintRelation<crate::sql::SubqueryOutcome>> + 'a {
+    std::iter::once_with(move || cassie.catalog.list_collections_canonical())
+        .flatten()
+        .filter(move |collection| {
+            !skip_table.is_some_and(|name| collection.name.eq_ignore_ascii_case(name))
         })
-        .collect()
-}
-
-fn relation_views<A>(
-    relations: &[(String, Vec<FieldConstraint<A>>)],
-) -> Vec<ConstraintRelation<'_, A>> {
-    relations
-        .iter()
-        .map(|(collection, constraints)| ConstraintRelation {
-            collection,
-            constraints,
+        .map(move |collection| ConstraintRelation {
+            constraints: cassie.catalog.get_constraints(&collection.name),
+            collection: collection.name,
         })
-        .collect()
 }
 
 fn save_constraints(

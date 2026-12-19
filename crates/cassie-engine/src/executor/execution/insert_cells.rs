@@ -1,7 +1,7 @@
 //! Engine adapters for the typed INSERT payload owned by `cassie-mutations`.
 use super::{Cassie, FieldMeta, QueryError};
 
-pub(super) use cassie_mutations::InsertValue;
+use cassie_mutations::InsertValue;
 
 pub(super) fn payload(
     cassie: &Cassie,

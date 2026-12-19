@@ -35,7 +35,7 @@ fn should_omit_always_generated_identity_for_user_override() {
 }
 
 #[test]
-fn should_preserve_default_and_explicit_json_null_during_payload_building() {
+fn should_distinguish_default_from_explicit_json_null_during_payload_building() {
     // Arrange
     let fields = vec![
         TestField {
@@ -60,6 +60,7 @@ fn should_preserve_default_and_explicit_json_null_during_payload_building() {
     let mut explicit_json_nulls = Vec::new();
 
     // Act
+    let inputs = cells.iter().map(InsertValue::as_value).collect::<Vec<_>>();
     let payload = build_insert_payload(
         &fields,
         &cells,
@@ -78,8 +79,10 @@ fn should_preserve_default_and_explicit_json_null_during_payload_building() {
             Ok::<_, ()>(json)
         },
         |payload, null_fields| {
-            explicit_json_nulls.extend(null_fields.iter().copied());
+            explicit_json_nulls.extend(null_fields.iter().map(|field| (*field).to_owned()));
             let mut object = payload.as_object().cloned().expect("object payload");
+            assert!(!object.contains_key("defaulted"));
+            assert_eq!(object.get("document"), Some(&serde_json::Value::Null));
             object.insert("defaulted".into(), serde_json::json!("column default"));
             Ok::<_, ()>(serde_json::Value::Object(object))
         },
@@ -87,6 +90,14 @@ fn should_preserve_default_and_explicit_json_null_during_payload_building() {
     .expect("payload is valid");
 
     // Assert
+    assert_eq!(
+        inputs,
+        [
+            None,
+            Some(&Value::Null),
+            Some(&Value::String("plain text".into()))
+        ]
+    );
     assert_eq!(explicit_json_nulls, ["document"]);
     assert!(converted_unknown_literal);
     assert_eq!(payload["defaulted"], "column default");
@@ -116,7 +127,7 @@ fn should_materialize_missing_excluded_columns_as_sql_null() {
         |field| field.name.as_str(),
         |field| &field.data_type,
         |value, data_type| {
-            assert_eq!(data_type, &DataType::Text);
+            assert_eq!(data_type, Some(&DataType::Text));
             match value {
                 serde_json::Value::String(value) => Value::String(value.clone()),
                 _ => Value::Null,

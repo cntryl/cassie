@@ -1,6 +1,7 @@
 //! Pure `INSERT ... ON CONFLICT` row-disposition rules.
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 use cassie_sql::ast::InsertConflictAction;
 
@@ -38,12 +39,12 @@ pub enum ConflictDecisionError {
 /// row was already updated by this INSERT, or
 /// [`ConflictDecisionError::ConflictWithoutClause`] for a row conflict without
 /// an action.
-pub fn decide_insert_conflict<'a, A>(
+pub fn decide_insert_conflict<'a, A, S: BuildHasher>(
     action: Option<&InsertConflictAction<A>>,
     has_target_fields: bool,
     conflict_row_id: Option<&'a str>,
     unique_violation: bool,
-    affected_row_ids: &HashSet<String>,
+    affected_row_ids: &HashSet<String, S>,
 ) -> Result<InsertConflictDecision<'a>, ConflictDecisionError> {
     if let Some(conflict_row_id) = conflict_row_id {
         return match action {
@@ -73,9 +74,9 @@ pub fn decide_insert_conflict<'a, A>(
 /// # Errors
 /// Returns [`ConflictDecisionError::CardinalityViolation`] when that row is
 /// already in `affected_row_ids`.
-pub fn reject_second_conflict_update(
+pub fn reject_second_conflict_update<S: BuildHasher>(
     conflict_row_id: &str,
-    affected_row_ids: &HashSet<String>,
+    affected_row_ids: &HashSet<String, S>,
 ) -> Result<(), ConflictDecisionError> {
     if affected_row_ids.contains(conflict_row_id) {
         return Err(ConflictDecisionError::CardinalityViolation);

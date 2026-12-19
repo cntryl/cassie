@@ -863,6 +863,11 @@ dependencies = [
 [[package]]
 name = "cassie-ddl"
 version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "cassie-sql",
+ "serde_json",
+]
 
 [[package]]
 name = "cassie-e2e"
@@ -1022,6 +1027,7 @@ version = "0.1.0"
 dependencies = [
  "cassie-core",
  "cassie-sql",
+ "serde_json",
 ]
 
 [[package]]

@@ -6,3 +6,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+cassie-core.workspace = true
+cassie-sql.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

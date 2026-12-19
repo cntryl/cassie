@@ -8,6 +8,7 @@ use super::{
     DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
     QueryError, QueryExecutionControls, QuerySource, Value,
 };
+use cassie_mutations::InsertValue;
 use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) use wait_inputs::{
     execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
@@ -254,7 +255,7 @@ fn prepare_insert_source_rows(
         statement,
         target_fields,
         source_rows.take_rows(),
-        |cell| matches!(cell, cells::InsertValue::Default),
+        |cell| matches!(cell, InsertValue::Default),
     )?;
     source_rows.replace_rows(rows);
     Ok((target_fields, source_rows))
@@ -473,7 +474,7 @@ fn payload_from_insert_row(
 }
 
 fn validate_insert_source_rows(
-    source_rows: &[Vec<cells::InsertValue>],
+    source_rows: &[Vec<InsertValue>],
     target_field_count: usize,
 ) -> Result<(), QueryError> {
     for row in source_rows {

@@ -70,6 +70,12 @@ fn should_declare_direct_dependencies_for_sql_semantics() {
     let packages = workspace_packages();
     let required = [
         ("cassie-binder", "cassie-sql"),
+        ("cassie-ddl", "cassie-core"),
+        ("cassie-ddl", "cassie-sql"),
+        ("cassie-engine", "cassie-ddl"),
+        ("cassie-engine", "cassie-mutations"),
+        ("cassie-mutations", "cassie-core"),
+        ("cassie-mutations", "cassie-sql"),
         ("cassie-expressions", "cassie-core"),
         ("cassie-expressions", "cassie-sql"),
         ("cassie-planner", "cassie-core"),
@@ -124,7 +130,7 @@ fn should_keep_subsystems_independent_of_engine() {
 
         // Assert
         let extra_forbidden: &[&str] = match subsystem {
-            "cassie-catalog" => &["cassie-storage"],
+            "cassie-catalog" | "cassie-ddl" | "cassie-mutations" => &["cassie-storage"],
             "cassie-runtime" => &["cassie-storage", "cassie-sql", "cassie-vector"],
             _ => &[],
         };

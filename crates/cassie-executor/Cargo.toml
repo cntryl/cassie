@@ -9,8 +9,5 @@ workspace = true
 
 [dependencies]
 cassie-core.workspace = true
-<<<<<<< HEAD
 num-bigint.workspace = true
-=======
 num-traits.workspace = true
->>>>>>> fleet/aggregate

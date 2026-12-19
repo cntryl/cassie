@@ -1,7 +1,7 @@
 #![allow(unused_imports, dead_code)]
 use cassie::app::CassieError;
 use cassie::catalog::{Catalog, IndexKind, IndexMeta};
-use cassie::planner::{logical, optimizer, physical, physical::Operator};
+use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
     BinaryOp, Expr, InsertSource, JoinKind, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SortDirection,
@@ -9,6 +9,7 @@ use cassie::sql::ast::{
 use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
+use cassie_planner::physical::Operator;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {
@@ -95,8 +96,11 @@ fn should_select_scalar_index_for_equality_filter() {
 
         // Act
         let cardinality_stats = std::collections::HashMap::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, bound.indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, bound.indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -135,8 +139,11 @@ fn should_mark_scalar_index_plan_as_covered() {
         let indexes = catalog.list_indexes("planner_covering_index");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -176,8 +183,11 @@ fn should_leave_noncovered_scalar_index_plan_uncovered() {
         let indexes = catalog.list_indexes("planner_covering_fallback");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -224,8 +234,11 @@ fn should_mark_include_column_plan_as_covered() {
         let indexes = catalog.list_indexes("planner_include_covering");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -281,8 +294,11 @@ fn should_select_partial_index_for_exact_predicate() {
         let indexes = catalog.list_indexes("planner_partial_index");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -328,8 +344,11 @@ fn should_skip_partial_index_for_unsafe_predicate() {
         let indexes = catalog.list_indexes("planner_partial_fallback");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert!(physical_plan.read.selected_index.is_none());
@@ -380,8 +399,11 @@ fn should_select_expression_index_for_matching_predicate() {
         let indexes = catalog.list_indexes("planner_expression_index");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(
@@ -435,8 +457,11 @@ fn should_skip_expression_index_for_non_equivalent_predicate() {
         let indexes = catalog.list_indexes("planner_expression_fallback");
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
-        let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert!(physical_plan.read.selected_index.is_none());
@@ -479,7 +504,7 @@ fn should_keep_scalar_index_selection_deterministic_when_candidates_tie() {
         let cardinality_stats =
             std::collections::HashMap::<String, cassie::catalog::CollectionCardinalityStats>::new();
         let physical_plan =
-            physical::build_with_indexes(logical, indexes.as_slice(), &cardinality_stats);
+            cassie_planner::physical::build_with_indexes::<_, _, cassie_catalog::CollectionSchema>(logical, indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(

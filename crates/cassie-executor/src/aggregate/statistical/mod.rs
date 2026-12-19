@@ -254,7 +254,7 @@ impl StatisticalAccumulator {
     /// # Errors
     /// Returns the accumulator error when the transition cannot be represented.
     pub fn working_bytes(&self, input: Option<&Value>) -> Result<usize, AggregateError> {
-                let mut units = 128;
+        let mut units = 128;
         if let Moments::Exact(state) = &self.moments {
             units = add(units, numeric_work_units(&state.sum)?)?;
             units = add(units, numeric_work_units(&state.sum_squares)?)?;
@@ -425,9 +425,9 @@ impl FloatMoments {
 
 fn merge_moments(left: Moments, right: Moments) -> Result<Moments, AggregateError> {
     match (left, right) {
-        (Moments::PgFloat { .. }, _) | (_, Moments::PgFloat { .. }) => Err(AggregateError::General(
-            "incompatible statistical partial states".into(),
-        )),
+        (Moments::PgFloat { .. }, _) | (_, Moments::PgFloat { .. }) => Err(
+            AggregateError::General("incompatible statistical partial states".into()),
+        ),
         (Moments::Empty, right) | (right, Moments::Empty) => Ok(right),
         (Moments::Exact(mut left), Moments::Exact(right)) => {
             left.merge(&right)?;

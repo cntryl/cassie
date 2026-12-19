@@ -17,8 +17,8 @@ use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 #[path = "aggregate_exec/bitwise.rs"]
 mod bitwise;
 mod boolean;
-mod error_map;
 mod bounded_rollup;
+mod error_map;
 pub(super) use bounded_rollup::IntegerRollupGroups;
 mod collection_json;
 mod group_keys;

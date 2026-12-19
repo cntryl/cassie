@@ -1,6 +1,5 @@
 //! Streaming numeric aggregate boundary over the common typed transport.
 use super::boolean;
-use cassie_executor::aggregate::boolean::BooleanState;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
 use crate::app::{Cassie, CassieSession};
@@ -17,6 +16,7 @@ use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedSet;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
+use cassie_executor::aggregate::boolean::BooleanState;
 use std::mem::size_of;
 use std::sync::Arc;
 

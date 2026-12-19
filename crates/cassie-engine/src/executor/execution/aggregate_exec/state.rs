@@ -9,16 +9,16 @@ use crate::types::Value;
 
 use super::bitwise;
 use super::boolean;
+use super::regression;
+use super::retained_change::{value_retained_bytes, RetainedChange};
+use super::statistical;
+use super::{AggregateExecutionContext, AggregateSpec, QueryError};
 use cassie_executor::aggregate::bitwise::BitwiseState;
 use cassie_executor::aggregate::boolean::BooleanState;
-use super::regression;
-use cassie_executor::aggregate::regression::RegressionAccumulator;
-use super::retained_change::{value_retained_bytes, RetainedChange};
 use cassie_executor::aggregate::numeric::integer_overflow;
 pub(super) use cassie_executor::aggregate::numeric::{AvgSum, NumericSum};
-use super::statistical;
+use cassie_executor::aggregate::regression::RegressionAccumulator;
 use cassie_executor::aggregate::statistical::StatisticalAccumulator;
-use super::{AggregateExecutionContext, AggregateSpec, QueryError};
 
 #[derive(Clone)]
 pub(super) struct PartialAggregateGroup {

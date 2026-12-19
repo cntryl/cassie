@@ -119,7 +119,10 @@ fn physical(
     let parsed = cassie::sql::parse_statement(sql).expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    std::sync::Arc::new(cassie::planner::physical::build(logical))
+    std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical))
 }
 
 #[test]

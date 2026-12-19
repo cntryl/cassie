@@ -117,7 +117,10 @@ fn physical(fixture: &SqlFixture) -> std::sync::Arc<cassie::planner::physical::P
         cassie::sql::parse_statement("SELECT pg_size_bytes($1::TEXT) AS output").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    std::sync::Arc::new(cassie::planner::physical::build(logical))
+    std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical))
 }
 
 #[test]

@@ -178,7 +178,7 @@ fn should_resolve_direct_executor_bounds() {
     let parsed = cassie::sql::parse_statement("SELECT 1 LIMIT $1").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("logical plan");
-    let physical = cassie::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
     // Act
     let result = cassie::executor::run(&fixture.cassie, physical.clone(), vec![Value::Int64(0)]);
@@ -203,7 +203,10 @@ fn should_admit_direct_bound_plan_state() {
     let parsed = cassie::sql::parse_statement("SELECT 1 LIMIT $1").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    let physical = std::sync::Arc::new(cassie::planner::physical::build(logical));
+    let physical = std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical));
     let mut limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
@@ -352,7 +355,10 @@ fn should_reject_direct_constructed_bound_depth_before_temporary_plan_clone() {
         };
     }
     logical.limit = Some(expr);
-    let physical = std::sync::Arc::new(cassie::planner::physical::build(logical));
+    let physical = std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical));
     let limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
@@ -396,7 +402,10 @@ fn should_reject_deep_nested_direct_bound_before_temporary_plan_clone() {
         };
     }
     select.limit = Some(expr);
-    let physical = std::sync::Arc::new(cassie::planner::physical::build(logical));
+    let physical = std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical));
     let limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
@@ -436,7 +445,7 @@ fn should_admit_direct_bounds_at_the_existing_nesting_envelope() {
         };
     }
     logical.limit = Some(expr);
-    let physical = cassie::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
     // Act
     let result = cassie::executor::run(&fixture.cassie, physical, vec![Value::Int64(0)]);
@@ -457,7 +466,8 @@ fn should_guard_deep_direct_expression_before_recursive_bound_detection() {
     let parsed = cassie::sql::parse_statement("SELECT 1 LIMIT $1").expect("parse");
     let bound = cassie::sql::binder::bind(parsed.clone(), &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    let mut physical = cassie::planner::physical::build(logical);
+    let mut physical =
+        cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
     let mut expr = cassie::sql::ast::Expr::Exists(Box::new(parsed));
     for _ in 0..256 {
         expr = cassie::sql::ast::Expr::Case {
@@ -526,7 +536,7 @@ fn should_guard_alternating_subquery_nesting_before_constant_folding() {
         panic!("expression projection");
     };
     *projection = expr;
-    let physical = cassie::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
     // Act
     let result = cassie::executor::run(&fixture.cassie, physical, vec![]);
@@ -546,7 +556,7 @@ fn should_preserve_folding_error_before_invalid_direct_pagination_bound() {
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let mut logical = cassie::planner::logical::plan(&bound).expect("plan");
     logical.limit = Some(cassie::sql::ast::Expr::StringLiteral("invalid".into()));
-    let physical = cassie::planner::physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
     // Act
     let result = cassie::executor::run(&fixture.cassie, physical, vec![]);

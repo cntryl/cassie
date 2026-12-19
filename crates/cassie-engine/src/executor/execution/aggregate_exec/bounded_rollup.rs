@@ -7,9 +7,8 @@ use cassie_executor::aggregate::numeric::NumericSum;
 use super::{
     aggregate_specs,
     collection_json::{AggregateOutput, OutputRow},
-    finish_grouped_output, group_keys,
-    AggregateAccumulator, AggregateExecutionContext, Batch, BatchRow, Entry, FunctionCall,
-    GroupValues, KeyedMap, QueryError, SemanticKey, Value,
+    finish_grouped_output, group_keys, AggregateAccumulator, AggregateExecutionContext, Batch,
+    BatchRow, Entry, FunctionCall, GroupValues, KeyedMap, QueryError, SemanticKey, Value,
 };
 use crate::executor::retained_memory::value_clone_bytes;
 use crate::runtime::QueryMemoryReservation;

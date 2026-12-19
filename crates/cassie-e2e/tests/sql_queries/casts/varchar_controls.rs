@@ -127,7 +127,10 @@ fn should_bound_output_given_a_large_varchar_typmod_when_input_is_short() {
         cassie::sql::parse_statement("SELECT $1::VARCHAR(100000) AS output").expect("parse");
     let bound = cassie::sql::binder::bind(parsed, &fixture.cassie.catalog).expect("bind");
     let logical = cassie::planner::logical::plan(&bound).expect("plan");
-    let plan = std::sync::Arc::new(cassie::planner::physical::build(logical));
+    let plan = std::sync::Arc::new(cassie_planner::physical::build::<
+        _,
+        cassie_catalog::CollectionSchema,
+    >(logical));
     let mut limits = cassie::config::CassieRuntimeConfig::default().limits;
     limits.query_memory_budget_bytes = 16384;
     let controls =

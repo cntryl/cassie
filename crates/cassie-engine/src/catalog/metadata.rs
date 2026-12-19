@@ -8,7 +8,7 @@ use crate::catalog::{
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
 use cassie_catalog::state::CatalogState;
-use cassie_catalog::{CatalogRevisions, CollectionSchema};
+use cassie_catalog::CollectionSchema;
 
 #[path = "metadata/cardinality.rs"]
 mod cardinality;
@@ -100,10 +100,6 @@ impl Catalog {
             record_derived_metadata_derivation();
             derive()
         })
-    }
-
-    fn detached_revisions_at(&self, version: u64) -> Arc<cassie_catalog::CatalogRevisions> {
-        self.state.detached_revisions_at(version)
     }
 
     /// Publishes a private transaction snapshot while the caller holds the

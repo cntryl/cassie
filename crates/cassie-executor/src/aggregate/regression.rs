@@ -25,7 +25,6 @@ pub enum RegressionKind {
     AvgY,
 }
 
-
 /// Youngs-Cramer state in PostgreSQL's `(Y, X)` argument order.
 #[derive(Clone)]
 pub struct RegressionAccumulator {
@@ -182,7 +181,11 @@ impl RegressionAccumulator {
             RegressionKind::CovarSamp if self.count == 1 => None,
             RegressionKind::CovarSamp => Some(self.sxy / (n - 1.0)),
             RegressionKind::Count => unreachable!("count returns before float results"),
-            RegressionKind::Slope | RegressionKind::Intercept | RegressionKind::R2 if self.sxx == 0.0 => None,
+            RegressionKind::Slope | RegressionKind::Intercept | RegressionKind::R2
+                if self.sxx == 0.0 =>
+            {
+                None
+            }
             RegressionKind::Slope => Some(self.sxy / self.sxx),
             RegressionKind::Intercept => Some((self.sum_y - self.sum_x * self.sxy / self.sxx) / n),
             RegressionKind::R2 if self.syy == 0.0 => Some(1.0),
@@ -306,11 +309,15 @@ mod tests {
         // Assert
         assert!(matches!(
             x_result,
-            Err(super::AggregateError::FloatInput(cassie_core::types::FloatInputError::Range))
+            Err(super::AggregateError::FloatInput(
+                cassie_core::types::FloatInputError::Range
+            ))
         ));
         assert!(matches!(
             y_result,
-            Err(super::AggregateError::FloatInput(cassie_core::types::FloatInputError::Range))
+            Err(super::AggregateError::FloatInput(
+                cassie_core::types::FloatInputError::Range
+            ))
         ));
     }
 

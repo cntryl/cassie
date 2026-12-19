@@ -16,6 +16,7 @@ use cassie::config::{
 };
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+
 use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
@@ -52,7 +53,7 @@ pub fn physical_planning(ctx: &BenchContext) -> Ready<usize> {
         parse_statement("SELECT id, title FROM bench_documents WHERE score >= 10").expect("parse");
     let bound = binder::bind(parsed, &ctx.cassie.catalog).expect("bind");
     let logical = logical::plan(&bound).expect("logical plan");
-    let physical = physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
     std::hint::black_box(physical);
     ready(1)
 }
@@ -267,7 +268,7 @@ pub fn simple_10k_query_breakdown(ctx: &BenchContext) -> Ready<QueryBreakdownMic
 
     let plan_started = Instant::now();
     let logical = logical::plan(&bound).expect("logical plan");
-    let physical = physical::build(logical);
+    let physical = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
     let plan_us = micros(plan_started.elapsed());
 
     let cache_started = Instant::now();

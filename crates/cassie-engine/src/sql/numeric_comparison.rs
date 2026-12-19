@@ -29,6 +29,7 @@ impl NumericComparisonDomain {
 
 /// Recognizes native column equality and the binder's paired input coercions.
 /// Explicit SQL casts and arbitrary value expressions retain scalar execution.
+#[cfg(test)]
 pub(crate) fn equality_columns(expression: &Expr) -> Option<(&str, &str, NumericComparisonDomain)> {
     let Expr::Binary {
         op: BinaryOp::Eq, ..

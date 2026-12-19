@@ -1000,11 +1000,8 @@ name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
-<<<<<<< HEAD
  "num-bigint 0.5.1",
-=======
  "num-traits",
->>>>>>> fleet/aggregate
 ]
 
 [[package]]

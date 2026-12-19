@@ -17,6 +17,7 @@ use cassie::config::{
 };
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+
 use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};
 use cassie::shutdown::Shutdown;

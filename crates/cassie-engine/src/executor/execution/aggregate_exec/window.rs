@@ -9,8 +9,8 @@ use crate::sql::ast::{Expr, FunctionCall, WindowFunctionCall};
 use crate::types::Value;
 
 use super::state::AggregateAccumulator;
-use cassie_executor::aggregate::numeric::NumericSum;
 use super::QueryError;
+use cassie_executor::aggregate::numeric::NumericSum;
 
 pub(super) fn evaluate<'a>(
     function: &WindowFunctionCall,

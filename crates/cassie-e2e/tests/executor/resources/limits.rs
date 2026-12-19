@@ -526,7 +526,10 @@ fn should_cleanup_parallel_aggregation_workers_on_timeout() {
         .expect("parse aggregate");
         let bound = binder::bind(parsed, &cassie.catalog).expect("bind aggregate");
         let logical = cassie::planner::logical::plan(&bound).expect("plan aggregate");
-        let physical = Arc::new(cassie::planner::physical::build(logical));
+        let physical = Arc::new(cassie_planner::physical::build::<
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical));
 
         // Act
         let result = executor::run_with_controls(&cassie, &physical, vec![], &controls);

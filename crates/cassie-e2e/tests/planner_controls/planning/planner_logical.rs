@@ -1,7 +1,7 @@
 #![allow(unused_imports, dead_code)]
 use cassie::app::CassieError;
 use cassie::catalog::{Catalog, CollectionStorageMode, IndexKind, IndexMeta};
-use cassie::planner::{logical, optimizer, physical, physical::Operator};
+use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
     BinaryOp, Expr, InsertSource, JoinKind, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SortDirection,
@@ -9,6 +9,7 @@ use cassie::sql::ast::{
 use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
+use cassie_planner::physical::Operator;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {
@@ -156,7 +157,8 @@ fn should_omit_offset_node_without_clause() {
 
         // Act
         let optimized = optimizer::optimize(logical);
-        let physical_plan = physical::build(optimized);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(optimized);
 
         // Assert
         assert_eq!(physical_plan.operators.len(), 4);

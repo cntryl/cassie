@@ -56,8 +56,7 @@ pub fn count_ranks<E: From<AggregateError>>(
         match compare(input, direct) {
             Ordering::Less => {
                 less = checked_increment(less, "hypothetical rank")?;
-                if previous_lower
-                    .is_none_or(|previous| compare(previous, input) != Ordering::Equal)
+                if previous_lower.is_none_or(|previous| compare(previous, input) != Ordering::Equal)
                 {
                     dense_less = checked_increment(dense_less, "hypothetical dense rank")?;
                 }
@@ -112,9 +111,8 @@ fn checked_increment(value: usize, description: &str) -> Result<usize, Aggregate
 }
 
 fn rank_value(preceding_rows: usize) -> Result<i64, AggregateError> {
-    i64::try_from(checked_increment(preceding_rows, "hypothetical rank")?).map_err(|_| {
-        AggregateError::ResourceLimit("hypothetical rank exceeds BIGINT".into())
-    })
+    i64::try_from(checked_increment(preceding_rows, "hypothetical rank")?)
+        .map_err(|_| AggregateError::ResourceLimit("hypothetical rank exceeds BIGINT".into()))
 }
 
 fn ratio(numerator: usize, denominator: usize) -> Result<f64, AggregateError> {

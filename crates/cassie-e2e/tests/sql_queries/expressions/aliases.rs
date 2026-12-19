@@ -1,7 +1,7 @@
 use super::support_sql_fixture::sql_fixture;
-use cassie::planner::physical::ReadAccessPath;
 use cassie::sql::{parse_statement, QuerySource};
 use cassie::types::Value;
+use cassie_planner::physical::ReadAccessPath;
 use cassie_runtime::cache::ExecutionMode;
 
 #[test]

@@ -1,7 +1,7 @@
 #![allow(unused_imports, dead_code)]
 use cassie::app::CassieError;
 use cassie::catalog::{Catalog, IndexKind, IndexMeta};
-use cassie::planner::{logical, optimizer, physical, physical::Operator};
+use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
     BinaryOp, Expr, InsertSource, JoinKind, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SortDirection,
@@ -9,6 +9,7 @@ use cassie::sql::ast::{
 use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
+use cassie_planner::physical::Operator;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {
@@ -83,8 +84,11 @@ fn should_fallback_to_conservative_cardinality_estimates_when_stats_missing() {
         let cardinality_stats = std::collections::HashMap::new();
 
         // Act
-        let physical_plan =
-            physical::build_with_indexes(logical, bound.indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, bound.indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(physical_plan.estimates.scan_rows, 1_000);
@@ -140,8 +144,11 @@ fn should_use_hydrated_cardinality_estimates_for_index_plans() {
         let cardinality_stats = catalog.cardinality_snapshot();
 
         // Act
-        let physical_plan =
-            physical::build_with_indexes(logical, bound.indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, bound.indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(physical_plan.estimates.scan_rows, 42);
@@ -208,8 +215,11 @@ fn should_use_advanced_field_stats_for_selective_filter_estimates() {
         let cardinality_stats = catalog.cardinality_snapshot();
 
         // Act
-        let physical_plan =
-            physical::build_with_indexes(logical, bound.indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, bound.indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(physical_plan.estimates.scan_rows, 100);
@@ -271,8 +281,11 @@ fn should_choose_lower_cost_competing_scalar_index_from_stats() {
         let cardinality_stats = catalog.cardinality_snapshot();
 
         // Act
-        let physical_plan =
-            physical::build_with_indexes(logical, bound.indexes.as_slice(), &cardinality_stats);
+        let physical_plan = cassie_planner::physical::build_with_indexes::<
+            _,
+            _,
+            cassie_catalog::CollectionSchema,
+        >(logical, bound.indexes.as_slice(), &cardinality_stats);
 
         // Assert
         assert_eq!(

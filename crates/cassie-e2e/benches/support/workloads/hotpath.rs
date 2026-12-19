@@ -12,6 +12,7 @@ use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::planner::{logical, physical};
+
 use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parse_statement};

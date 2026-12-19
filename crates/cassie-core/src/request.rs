@@ -618,6 +618,7 @@ impl RequestMemoryReservation {
 }
 
 impl Drop for RequestMemoryReservation {
+    #[inline]
     fn drop(&mut self) {
         release_tracker_memory(&self.tracker, self.bytes);
     }
@@ -736,6 +737,7 @@ fn release_local_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
     tracker.used.fetch_sub(bytes, Ordering::AcqRel);
 }
 
+#[inline]
 fn release_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
     if bytes == 0 {
         return;

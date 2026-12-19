@@ -385,3 +385,28 @@ and scan and fallback checks retain their existing owner.
 Keep parser, identifier and end-to-end operations distinct in the report.
 Issue [#1855](https://github.com/cntryl/cassie/issues/1855) owns repeated
 simple-wire parsing in the engine and protocol path.
+
+### SQL optimization targets
+
+The default-profile survey measured 885.60 µs for a 128-column projection,
+138.41 µs for a 32-column projection, and 27.85 µs per statement in the
+128-statement mixed batch. The profit and loss, balance sheet, and cash
+flow application fixtures parsed in 605.77 µs, 1.195 ms, and 1.168 ms.
+An independent five-second projection profile recorded 919 top frames in
+`pattern_end` and 841 in `find_top_level_span`. The candidate skips a
+top-level search only when neither ASCII spelling of the pattern's first
+non-whitespace byte occurs in the remaining SQL. Possible matches still
+take the original traversal.
+
+| Workload | Target against benchmark checkpoint B |
+| --- | --- |
+| Wide projection at 32 and 128 columns | At least 15% lower median latency per statement |
+| Mixed parser batch | Aim for 10% lower median latency per statement |
+| Financial application fixtures | Aim for 10% lower median latency per statement |
+| Lexical, AST, generated SQL and key controls | Preserve exact behavior, request memory and operation units. Investigate median or p95 slowdowns above 5% on fresh paths |
+
+Claim a gain only after at least five faster pairs of six and a median
+improvement above both 5% and twice its median absolute deviation. Test
+keyword boundaries, byte offsets, nested expressions, comments, quoted
+text, and empty and non-ASCII patterns before retaining the shortcut.
+Evaluate the earlier key change separately against the original checkpoint.

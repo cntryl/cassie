@@ -160,12 +160,21 @@ impl PlanOutputMemo {
     }
 }
 
+/// Serde default for an absent collection schema, without requiring `Schema: Default`.
+fn no_collection_schema<Schema>() -> Option<Schema> {
+    None
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(
+    serialize = "Schema: Serialize",
+    deserialize = "Schema: Deserialize<'de>"
+))]
 pub struct PhysicalPlan<A = (), Schema = ()> {
     pub collection: String,
     pub operators: Vec<Operator>,
     pub logical: LogicalPlan<A>,
-    #[serde(default)]
+    #[serde(default = "no_collection_schema")]
     pub collection_schema: Option<Schema>,
     pub estimates: PlanEstimates,
     #[serde(default)]

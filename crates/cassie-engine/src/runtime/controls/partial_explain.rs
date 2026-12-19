@@ -38,11 +38,9 @@ impl QueryExecutionControls {
     ) -> Result<T, E> {
         let checkpoint = self.request.begin_explain_phase(phase);
         let result = execute();
-        if result.is_err() {
-            if let Some(checkpoint) = checkpoint {
-                self.request
-                    .record_explain_phase_failure(checkpoint, phase, completed_input);
-            }
+        if let (Some(checkpoint), Err(_)) = (checkpoint, &result) {
+            self.request
+                .record_explain_phase_failure(checkpoint, phase, completed_input);
         }
         result
     }

@@ -61,10 +61,11 @@ impl PartialExplain {
     }
 
     pub(super) fn begin_phase(&self, phase: ExplainPhase) -> ExplainPhaseCheckpoint {
+        let revision = self.denial.snapshot().map(|denial| denial.revision);
         if matches!(phase, ExplainPhase::Execution) {
             self.execution_started.store(true, Ordering::Relaxed);
         }
-        ExplainPhaseCheckpoint(self.denial.snapshot().map(|denial| denial.revision))
+        ExplainPhaseCheckpoint(revision)
     }
 
     pub(super) fn record_failure(

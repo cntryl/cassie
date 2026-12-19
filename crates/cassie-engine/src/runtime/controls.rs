@@ -386,7 +386,7 @@ impl QueryExecutionControls {
         let interruption = self.interruption();
         interruption
             .check()
-            .map_err(|error| self.map_interruption_error(error, &interruption))
+            .map_err(|error| Self::map_interruption_error(error, &interruption))
     }
 
     #[must_use]
@@ -396,7 +396,6 @@ impl QueryExecutionControls {
     }
 
     fn map_interruption_error(
-        &self,
         error: InterruptionError,
         interruption: &Interruption<'_>,
     ) -> CassieError {

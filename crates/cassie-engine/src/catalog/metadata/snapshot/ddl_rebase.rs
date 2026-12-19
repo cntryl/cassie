@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::database_scope::{matches_map, name_may_belong_to};
-use super::{sequence_definition_exact_eq, Catalog, CatalogReadGuards, ExactMetadataEq};
+use super::{Catalog, CatalogReadGuards, ExactMetadataEq};
 use crate::app::CassieError;
 use crate::catalog::scope::{RelationId, SchemaId};
 use crate::catalog::{DatabaseMeta, FieldConstraint, IndexKind, ProjectionKind};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_catalog::snapshot::{matches_map, name_may_belong_to, sequence_definition_exact_eq};
 
 impl Catalog {
     /// The scoped base and both candidate catalogs are stable while the caller

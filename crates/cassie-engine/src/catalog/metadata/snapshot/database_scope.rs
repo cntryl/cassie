@@ -1,37 +1,13 @@
 //! Publication dependencies of a single database's staged catalog.
 
-use std::collections::HashMap;
-
-use super::{sequence_definition_exact_eq, Catalog, CatalogReadGuards, ExactMetadataEq};
+use super::{Catalog, CatalogReadGuards};
 use crate::app::CassieError;
-use crate::catalog::{parse_name, DatabaseMeta, ParsedName};
+use crate::catalog::DatabaseMeta;
 use crate::runtime::QueryExecutionControls;
-
-pub(super) fn name_may_belong_to(name: &str, database: &str, namespace: bool) -> bool {
-    // The common canonical spelling has no quoted components. Leave quoted
-    // paths to the identifier parser so dots and case inside quotes survive.
-    if !name.contains('"') {
-        let Some((owner, rest)) = name.split_once('.') else {
-            return true;
-        };
-        if rest.contains('.') != namespace {
-            return owner
-                .bytes()
-                .map(|byte| byte.to_ascii_lowercase())
-                .eq(database.bytes());
-        }
-        return true;
-    }
-    match parse_name(name) {
-        Ok(ParsedName::DatabaseQualified {
-            database: owner, ..
-        }) if !namespace => owner == database,
-        Ok(ParsedName::SchemaQualified { schema: owner, .. }) if namespace => owner == database,
-        // Embedded callers can register names without an owning database in
-        // the key. Treat those records as possible dependencies of any scope.
-        _ => true,
-    }
-}
+use cassie_catalog::snapshot::{
+    filtered_map, matches_map, name_may_belong_to, replace_map, sequence_definition_exact_eq,
+    ExactMetadataEq,
+};
 
 // These are the maps installed by Catalog::publish_transaction_snapshot.
 // Ordinary relation keys are canonical paths; maps with decorated keys use
@@ -78,33 +54,6 @@ macro_rules! table_maps {
             sequence_definition_exact_eq
         );
     };
-}
-
-pub(super) fn matches_map<V>(
-    before: &HashMap<String, V>,
-    after: &HashMap<String, V>,
-    include: impl Fn(&str, &V) -> bool,
-    equal: impl Fn(&V, &V, &QueryExecutionControls) -> Result<bool, CassieError>,
-    controls: &QueryExecutionControls,
-) -> Result<bool, CassieError> {
-    for (key, record) in before {
-        controls.check_interruption()?;
-        if include(key, record) {
-            let Some(latest) = after.get(key) else {
-                return Ok(false);
-            };
-            if !equal(record, latest, controls)? {
-                return Ok(false);
-            }
-        }
-    }
-    for (key, record) in after {
-        controls.check_interruption()?;
-        if include(key, record) && !before.contains_key(key) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 impl CatalogReadGuards<'_> {
@@ -154,31 +103,6 @@ impl CatalogReadGuards<'_> {
         }
         Ok(true)
     }
-}
-
-fn filtered_map<V: Clone>(
-    source: &HashMap<String, V>,
-    include: impl Fn(&str, &V) -> bool,
-) -> HashMap<String, V> {
-    source
-        .iter()
-        .filter(|(key, value)| include(key, value))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
-
-fn replace_map<V: Clone>(
-    live: &mut HashMap<String, V>,
-    staged: &HashMap<String, V>,
-    include: impl Fn(&str, &V) -> bool,
-) {
-    live.retain(|key, value| !include(key, value));
-    live.extend(
-        staged
-            .iter()
-            .filter(|(key, value)| include(key, value))
-            .map(|(key, value)| (key.clone(), value.clone())),
-    );
 }
 
 impl Catalog {

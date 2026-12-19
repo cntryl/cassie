@@ -3,7 +3,6 @@
 use std::alloc::Layout;
 use std::collections::HashMap;
 use std::fmt;
-use std::hash::Hash;
 use std::sync::Arc;
 
 use parking_lot::{RwLock, RwLockReadGuard};
@@ -11,7 +10,10 @@ use parking_lot::{RwLock, RwLockReadGuard};
 use crate::app::CassieError;
 use crate::executor::retained_memory::add;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes, SnapshotControls};
+use cassie_catalog::snapshot::{
+    clone_delta_map, clone_map, delta_map_bytes, sequence_definitions_exact_eq, ExactMetadataEq,
+    HeapBytes, SnapshotControls,
+};
 
 use super::{Catalog, CatalogRevisions};
 
@@ -20,7 +22,7 @@ mod ddl_rebase;
 mod delta;
 mod projection_staleness;
 mod row_wait;
-use delta::{clone_delta_map, delta_map_bytes, is_transaction_map};
+use delta::is_transaction_map;
 
 impl SnapshotControls for QueryExecutionControls {
     type Error = CassieError;
@@ -36,47 +38,10 @@ impl SnapshotControls for QueryExecutionControls {
     ) -> Result<usize, Self::Error> {
         crate::sql::parse_analysis::expression_clone_bytes(expression, 0, self)
     }
-}
 
-fn sequence_definition_exact_eq(
-    left: &crate::catalog::SequenceMeta,
-    right: &crate::catalog::SequenceMeta,
-    controls: &QueryExecutionControls,
-) -> Result<bool, CassieError> {
-    Ok(left.name.exact_eq(&right.name, controls)?
-        && left.data_type.exact_eq(&right.data_type, controls)?
-        && left.start_value.exact_eq(&right.start_value, controls)?
-        && left.increment_by.exact_eq(&right.increment_by, controls)?
-        && left.min_value.exact_eq(&right.min_value, controls)?
-        && left.max_value.exact_eq(&right.max_value, controls)?
-        && left.cache.exact_eq(&right.cache, controls)?
-        && left.cycle.exact_eq(&right.cycle, controls)?
-        && left.owned_by.exact_eq(&right.owned_by, controls)?
-        && left.persistence.exact_eq(&right.persistence, controls)?
-        && left.object_id.exact_eq(&right.object_id, controls)?)
-}
-
-fn sequence_definitions_exact_eq(
-    left: &HashMap<String, crate::catalog::SequenceMeta>,
-    right: &HashMap<String, crate::catalog::SequenceMeta>,
-    controls: &QueryExecutionControls,
-) -> Result<bool, CassieError> {
-    if left.len() != right.len() {
-        return Ok(false);
+    fn delta_map_allocation_error(&self, error: std::collections::TryReserveError) -> Self::Error {
+        CassieError::ResourceLimit(format!("unable to allocate catalog delta map: {error}"))
     }
-    for (index, (name, sequence)) in left.iter().enumerate() {
-        if index % 128 == 0 {
-            controls.check_interruption()?;
-        }
-        let Some(other) = right.get(name) else {
-            return Ok(false);
-        };
-        if !sequence_definition_exact_eq(sequence, other, controls)? {
-            return Ok(false);
-        }
-    }
-    controls.check_interruption()?;
-    Ok(true)
 }
 
 pub(crate) struct ControlledCatalogSnapshot {
@@ -207,22 +172,6 @@ fn arc_bytes<T>() -> Result<usize, CassieError> {
         .map_err(|_| CassieError::ResourceLimit("catalog snapshot layout overflow".to_owned()))
 }
 
-fn clone_map<K: Clone + Eq + Hash, V: Clone>(
-    source: &HashMap<K, V>,
-    controls: &QueryExecutionControls,
-    observer: &mut impl FnMut(CaptureBoundary),
-) -> Result<Arc<RwLock<HashMap<K, V>>>, CassieError> {
-    controls.check_interruption()?;
-    let mut target = HashMap::with_capacity(source.capacity());
-    for (key, value) in source {
-        controls.check_interruption()?;
-        target.insert(key.clone(), value.clone());
-    }
-    observer(CaptureBoundary::MapCloned);
-    controls.check_interruption()?;
-    Ok(Arc::new(RwLock::new(target)))
-}
-
 macro_rules! catalog_maps {
     ($($field:ident: $value:ty),* $(,)?) => {
         struct CatalogReadGuards<'a> {
@@ -254,7 +203,14 @@ macro_rules! catalog_maps {
                 observer: &mut impl FnMut(CaptureBoundary),
             ) -> Result<Catalog, CassieError> {
                 Ok(Catalog {
-                    $($field: clone_map(&self.$field, controls, observer)?),*,
+                    $($field: {
+                        let cloned = clone_map(
+                            &self.$field,
+                            controls,
+                            || observer(CaptureBoundary::MapCloned),
+                        )?;
+                        Arc::new(RwLock::new(cloned))
+                    }),*,
                     revisions,
                 })
             }
@@ -290,9 +246,19 @@ macro_rules! catalog_maps {
             ) -> Result<Catalog, CassieError> {
                 Ok(Catalog {
                     $($field: if is_transaction_map(stringify!($field)) {
-                        clone_delta_map(&self.$field, &base.$field, &staged.$field, controls, observer)?
+                        Arc::new(RwLock::new(clone_delta_map(
+                            &self.$field,
+                            &base.$field,
+                            &staged.$field,
+                            controls,
+                            || observer(CaptureBoundary::MapCloned),
+                        )?))
                     } else {
-                        clone_map(&self.$field, controls, observer)?
+                        Arc::new(RwLock::new(clone_map(
+                            &self.$field,
+                            controls,
+                            || observer(CaptureBoundary::MapCloned),
+                        )?))
                     }),*,
                     revisions,
                 })

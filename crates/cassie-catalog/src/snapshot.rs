@@ -30,6 +30,12 @@ pub trait SnapshotControls {
         &self,
         expression: &cassie_sql::ast::Expr<Self::ExpressionAttachment>,
     ) -> Result<usize, Self::Error>;
+
+    /// Converts an output-map allocation failure into the caller's error type.
+    #[doc(hidden)]
+    fn delta_map_allocation_error(&self, error: std::collections::TryReserveError) -> Self::Error {
+        AccountingError::AccountedAllocation(error).into()
+    }
 }
 
 // Exhaustive destructuring makes a newly added owned metadata field a compile error until its
@@ -93,11 +99,16 @@ macro_rules! unit_enum_heap {
 
 mod exact_eq;
 mod heap;
+mod maps;
 mod metadata_heap;
 mod vector_heap;
 
 pub use exact_eq::ExactMetadataEq;
 pub use heap::HeapBytes;
+pub use maps::{
+    clone_delta_map, clone_map, delta_map_bytes, filtered_map, matches_map, name_may_belong_to,
+    replace_map, sequence_definition_exact_eq, sequence_definitions_exact_eq,
+};
 
 #[cfg(test)]
 mod tests;

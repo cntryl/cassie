@@ -8,6 +8,7 @@ use cassie_core::types::DataType;
 /// equality, so an index probe reaches exactly the matching rows. A type that
 /// is not listed here is not assumed exact: its probes fall back to the SQL
 /// filter until its key encoding is proven order-preserving.
+#[must_use]
 pub fn key_order_matches_value_order(data_type: &DataType) -> bool {
     matches!(
         data_type,
@@ -35,6 +36,7 @@ pub fn key_order_matches_value_order(data_type: &DataType) -> bool {
 
 /// Types whose index key byte order is the SQL sort order, so an ordered index
 /// scan may stand in for `ORDER BY`. Anything not listed is sorted by SQL.
+#[must_use]
 pub fn index_key_order_is_sort_order(data_type: Option<&DataType>) -> bool {
     use cassie_core::types::extended::ExtendedType;
     matches!(

@@ -85,6 +85,7 @@ fn field_after_parenthesis(sql: &str, tokens: &[Token], close: usize, from: &str
 
 /// Whether a dotted reference to `from` other than a parenthesized field
 /// selection or a column of a base table of the view remains.
+#[must_use]
 pub fn names_other_reference(
     sql: &str,
     tokens: &[Token],
@@ -104,6 +105,7 @@ pub fn names_other_reference(
 
 /// Whether `sql` selects `attribute` from a composite value: `(expr).attribute`
 /// or a dotted reference whose qualifier is not a base table of the view.
+#[must_use]
 pub fn selects_attribute(
     sql: &str,
     attribute: &str,

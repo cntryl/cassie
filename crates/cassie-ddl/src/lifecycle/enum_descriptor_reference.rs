@@ -2,6 +2,7 @@
 //! view whose bound definition names the enum is reported as its dependent.
 
 /// Whether a serialized statement embeds the descriptor of the enum `oid`.
+#[must_use]
 pub fn mentions_enum(node: &serde_json::Value, oid: u32) -> bool {
     match node {
         serde_json::Value::Object(object) => {

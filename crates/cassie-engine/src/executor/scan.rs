@@ -20,7 +20,7 @@ use cassie_storage::adapter::{
 use std::collections::HashSet;
 use std::time::Duration;
 
-mod character_arrays;
+use cassie_executor::scan::character_arrays;
 #[doc(hidden)]
 pub mod composite_arrays;
 mod controlled_source;

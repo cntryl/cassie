@@ -478,3 +478,41 @@ fn should_reject_dropping_the_index_that_backs_a_key_constraint() {
         .expect("the unique index backs the constraint")
         .contains("drop the constraint instead"));
 }
+
+#[test]
+fn should_leave_composite_key_untouched_when_last_member_is_named() {
+    // Arrange
+    let mut additions = ["tenant", "note", "id"].map(FieldConstraint::new);
+    additions[0].primary_key = true;
+    additions[2].primary_key = true;
+    additions[2].primary_key_name = Some("explicit".into());
+    // Act
+    assign_composite_primary_key_name("orders", &mut additions);
+    // Assert
+    assert!(additions[0].primary_key_name.is_none());
+    assert!(additions[1].primary_key_name.is_none());
+    assert_eq!(additions[2].primary_key_name.as_deref(), Some("explicit"));
+}
+
+#[test]
+fn should_match_only_the_canonical_generated_constraint_name_when_unnamed() {
+    // Arrange
+    let table = "orders";
+    let field = "café_id";
+    let kind = "FOREIGN KEY";
+    // Act
+    let matches = |name| constraint_name_matches(table, field, kind, None, name);
+    // Assert
+    assert!(matches("ORDERS_CAFé_id_FOREIGN_KEY"));
+    assert!(!matches("orders_café_id_foreign key"));
+    assert!(!matches("orders_café_id_foreign_kéy"));
+    assert!(!matches("orders_café_id_primary_key"));
+    assert!(!matches("KEY"));
+    assert!(!constraint_name_matches(
+        table,
+        field,
+        kind,
+        Some("fk"),
+        "orders_café_id_foreign_key"
+    ));
+}

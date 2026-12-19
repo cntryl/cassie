@@ -28,7 +28,7 @@ pub use cassie_catalog::catalog::maintenance;
 pub use cassie_catalog::catalog::metadata;
 pub mod rest_catalog;
 pub use cassie_catalog::catalog::object_comment;
-pub mod object_identity;
+pub use cassie_catalog::object_identity;
 pub use cassie_catalog::catalog::operational;
 pub use cassie_catalog::catalog::programs;
 pub use cassie_catalog::catalog::property_graph_definition;

@@ -92,3 +92,17 @@ impl super::Catalog {
         })
     }
 }
+
+/// The catalog OID of an index, preserving the assigned identity across a rename.
+///
+/// This is the single rule for index OIDs: the persisted `catalog_oid` when one
+/// is assigned, otherwise the stable hash of `collection.name`.
+#[must_use]
+pub fn catalog_index_oid(index: &IndexMeta) -> u32 {
+    index.catalog_oid().unwrap_or_else(|| {
+        cassie_core::catalog::object_identity::stable_index_oid(&format!(
+            "{}.{}",
+            index.collection, index.name
+        ))
+    })
+}

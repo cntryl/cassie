@@ -1,7 +1,5 @@
 //! Exhaustive owned-field accounting for retained catalog metadata.
 
-use super::HeapBytes;
-
 unit_enum_heap!(cassie_vector::types::DistanceMetric { Cosine, L2, Dot });
 
 metadata_heap!(cassie_vector::types::HnswGraphNode {

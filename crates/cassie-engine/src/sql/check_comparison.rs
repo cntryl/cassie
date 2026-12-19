@@ -2,7 +2,7 @@
 
 use crate::app::CassieError;
 use crate::catalog::ConstraintCheck;
-pub(crate) use cassie_sql::definition_guard::{exact_eq, field_type, literal};
+pub(crate) use cassie_sql::definition_guard::{field_type, literal};
 
 pub(crate) fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
     Ok(cassie_sql::definition_guard::validate(check)?)
@@ -14,6 +14,7 @@ mod tests {
     use crate::catalog::ConstraintOperator;
     use crate::sql::ast::Expr;
     use crate::types::DataType;
+    use cassie_sql::definition_guard::exact_eq;
     #[test]
     fn should_reject_shapes_outside_the_prepared_simple_comparison() {
         // Arrange

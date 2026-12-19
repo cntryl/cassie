@@ -7,6 +7,11 @@ const LEASES: usize = 128;
 const BYTES: usize = 256;
 const BUDGET: usize = LEASES * BYTES;
 
+#[path = "controls/tier2.rs"]
+mod controls;
+#[path = "values/tier2.rs"]
+mod values;
+
 fn main() {
     let mut runner = stress::runner(
         performance_benchmarks::BenchmarkTier::Tier2,
@@ -46,6 +51,8 @@ fn main() {
         assert_eq!(memory.current_bytes(), 0);
         assert_eq!(shared.current_bytes(), 0);
     }
+    controls::run(&mut runner);
+    values::run(&mut runner);
     runner.finish();
 }
 

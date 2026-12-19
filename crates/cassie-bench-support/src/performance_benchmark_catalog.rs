@@ -5,8 +5,8 @@ use super::super::{
 
 macro_rules! scenario {
     (
-        $id:literal, $family:literal, $access:literal,
-        $owner:literal, $workload:literal, $scale:literal, $rows:expr,
+        $id:expr, $family:literal, $access:literal,
+        $owner:literal, $workload:literal, $scale:expr, $rows:expr,
         $tier:ident, $timing:ident, $class:ident, $unit:literal,
         $cache:ident, $clients:expr, $workers:expr $(,)?
     ) => {
@@ -34,6 +34,8 @@ macro_rules! scenario {
     };
 }
 
+#[path = "performance_benchmark_catalog_core.rs"]
+mod core_cases;
 #[path = "performance_benchmark_catalog_tier1.rs"]
 mod tier1;
 #[path = "performance_benchmark_catalog_tier2.rs"]
@@ -54,7 +56,9 @@ mod tier6;
 pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario> {
     tier1::SCENARIOS
         .iter()
+        .chain(core_cases::KERNELS)
         .chain(tier2::SCENARIOS)
+        .chain(core_cases::BATCHES)
         .chain(tier2_application::SCENARIOS)
         .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)

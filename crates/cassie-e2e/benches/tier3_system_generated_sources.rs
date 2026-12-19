@@ -4,21 +4,33 @@ use cassie::types::Value;
 use cassie_bench_support::{performance_benchmarks, stress};
 use std::time::Instant;
 
+#[path = "tier3_system_generated_sources/request_memory.rs"]
+mod request_memory;
+
 const BENCHMARK: &str = "tier3_system_generated_sources";
 const ROWS: usize = 100_000;
 
-fn main() {
-    let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier3, BENCHMARK);
-    let case = stress::StressCase::new("generated_source_filtered_limit", "100k").runtime_contract(
+fn generated_case(workload: &str) -> stress::StressCase {
+    stress::StressCase::new(workload, "100k").runtime_contract(
         stress::FixtureDeclaration::new(
             performance_benchmarks::FixtureClass::Representative,
             ROWS,
             "tier3_system_generated_sources/100k",
         ),
         stress::OperationUnit::Query,
-    );
+    )
+}
+
+fn main() {
+    let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier3, BENCHMARK);
+    filtered_limit(&mut runner);
+    request_memory::run(&mut runner);
+    runner.finish();
+}
+
+fn filtered_limit(runner: &mut stress::CassieStressRunner) {
+    let case = generated_case("generated_source_filtered_limit");
     if !runner.is_enabled(&case) {
-        runner.finish();
         return;
     }
 
@@ -68,5 +80,4 @@ fn main() {
         },
     );
     cassie.shutdown();
-    runner.finish();
 }

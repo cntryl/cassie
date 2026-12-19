@@ -7,6 +7,11 @@ const RESERVATIONS_PER_SAMPLE: u64 = 256;
 const CANCELLATION_CHECKS_PER_SAMPLE: u64 = 256;
 const RESERVATION_BYTES: usize = 128;
 
+#[path = "controls/tier1.rs"]
+mod controls;
+#[path = "values/tier1.rs"]
+mod values;
+
 fn main() {
     let mut runner = stress::runner(
         performance_benchmarks::BenchmarkTier::Tier1,
@@ -71,6 +76,8 @@ fn main() {
             || successful_cancellation_checks(&cancellation),
         );
     }
+    controls::run(&mut runner);
+    values::run(&mut runner);
     runner.finish();
 }
 

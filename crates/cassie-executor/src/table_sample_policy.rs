@@ -87,10 +87,10 @@ impl TableSamplePolicy {
         }
         let seed = sample_seed(self.seed, &mut hash);
         let zero_based = ordinal.get() - 1;
-        let block = zero_based / rows_per_block.get();
+        let block = zero_based / rows_per_block;
         let random_word = match self.method {
             SampleMethod::Bernoulli => {
-                let offset = zero_based % rows_per_block.get() + 1;
+                let offset = zero_based % rows_per_block + 1;
                 hash_words(&[block, offset, seed], &mut hash)
             }
             SampleMethod::System => hash_words(&[block, seed], &mut hash),

@@ -41,7 +41,6 @@ use crate::sql::ast::{
 use crate::sql::binder;
 use crate::types::{Value, Vector};
 use cassie_catalog::CollectionSchema;
-use cassie_runtime::QueryResult;
 use cassie_storage::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
 
 pub(crate) fn field_value_is_sql_null(

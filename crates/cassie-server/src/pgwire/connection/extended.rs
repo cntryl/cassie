@@ -69,7 +69,6 @@ use crate::pgwire::protocol::{Portal, PortalSuspended, PreparedStatement};
 use crate::runtime::{ExecutionMode, RuntimeState};
 use crate::types::Value;
 use cassie_runtime::ColumnMeta;
-use cassie_runtime::QueryResult;
 
 #[path = "extended/bind_parameters.rs"]
 mod bind_parameters;

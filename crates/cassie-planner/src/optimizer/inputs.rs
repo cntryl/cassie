@@ -1,11 +1,11 @@
-//! Resolve statistics and whole-ON dependencies once, before searching orders.
+//! Resolve collection statistics and whole-ON dependencies before searching orders.
 
+use cassie_core::catalog::scope::split_identifier_path;
+use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
+use cassie_sql::ast::{BinaryOp, Expr, IdentifierPath, QuerySource};
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
-
-use crate::catalog::{split_identifier_path, CollectionCardinalityStats};
-use crate::sql::ast::{BinaryOp, Expr, IdentifierPath, QuerySource};
-use crate::sql::ColumnIdentifierPath;
 
 pub(super) struct JoinInputs {
     pub(super) rows: Vec<u64>,
@@ -51,9 +51,9 @@ impl EqualityInput {
     }
 }
 
-pub(super) fn resolve<S: BuildHasher>(
-    relations: &[QuerySource],
-    predicates: &[Expr],
+pub(super) fn resolve<A, S: BuildHasher>(
+    relations: &[QuerySource<A>],
+    predicates: &[Expr<A>],
     statistics: &HashMap<String, CollectionCardinalityStats, S>,
 ) -> JoinInputs {
     let sources = relations
@@ -159,8 +159,8 @@ impl Resolver<'_> {
         if !column.is_qualified() {
             return None;
         }
-        // Remove the component produced by the existing serializer, rather
-        // than splitting raw SQL at a dot inside a delimited field name.
+        // Remove the serialized field component rather than splitting on dots in
+        // a quoted field identifier.
         let namespace = column.namespace_key();
         let field_key = column.field_lookup_key();
         let qualifier = namespace.strip_suffix(&field_key)?.strip_suffix('.')?;
@@ -193,7 +193,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn predicate(&mut self, expr: &Expr) -> PredicateInput {
+    fn predicate<A>(&mut self, expr: &Expr<A>) -> PredicateInput {
         let mut dependencies = Vec::new();
         let mut measurable = true;
         let known = self.dependencies(expr, &mut dependencies, &mut measurable);
@@ -209,9 +209,9 @@ impl Resolver<'_> {
         }
     }
 
-    fn dependencies(
+    fn dependencies<A>(
         &mut self,
-        expr: &Expr,
+        expr: &Expr<A>,
         dependencies: &mut Vec<usize>,
         measurable: &mut bool,
     ) -> bool {
@@ -234,7 +234,7 @@ impl Resolver<'_> {
         known
     }
 
-    fn equalities(&mut self, expr: &Expr, equalities: &mut Vec<EqualityInput>) {
+    fn equalities<A>(&mut self, expr: &Expr<A>, equalities: &mut Vec<EqualityInput>) {
         match expr {
             Expr::Binary {
                 left,

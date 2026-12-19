@@ -27,7 +27,7 @@ impl CheckedPrefix {
         inputs: &JoinInputs,
     ) -> Option<Self> {
         #[cfg(test)]
-        super::cost_observation_tests::record_checked_step();
+        super::tests::record_checked_step();
         let raw = self
             .intermediate
             .checked_mul(u128::from(inputs.rows[index]))?;

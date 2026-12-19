@@ -250,9 +250,9 @@ fn top_k_plan(plan: &LogicalPlan, access_path: &ReadAccessPath) -> PhysicalTopKP
 fn join_plan(plan: &LogicalPlan) -> PhysicalJoinPlan {
     let strategy = join_paths::join_strategy(plan);
     PhysicalJoinPlan {
-        enumeration: crate::planner::optimizer::join_enumeration(&plan.source).to_string(),
-        order: crate::planner::optimizer::join_order(&plan.source),
-        legality_barriers: crate::planner::optimizer::join_legality_barriers(&plan.source),
+        enumeration: cassie_planner::optimizer::join_enumeration(&plan.source).to_string(),
+        order: cassie_planner::optimizer::join_order(&plan.source),
+        legality_barriers: cassie_planner::optimizer::join_legality_barriers(&plan.source),
         properties: join_properties(plan),
         keys: join_paths::join_keys(plan),
         sort_required: join_paths::join_sort_required(plan, strategy.as_deref()),
@@ -266,9 +266,9 @@ fn join_plan(plan: &LogicalPlan) -> PhysicalJoinPlan {
 }
 
 fn join_properties(plan: &LogicalPlan) -> PhysicalJoinProperties {
-    let parameterized = crate::planner::optimizer::join_is_parameterized(&plan.source);
+    let parameterized = cassie_planner::optimizer::join_is_parameterized(&plan.source);
     PhysicalJoinProperties {
-        required_columns: crate::planner::optimizer::join_required_columns(&plan.source),
+        required_columns: cassie_planner::optimizer::join_required_columns(&plan.source),
         required_ordering: plan
             .order
             .iter()

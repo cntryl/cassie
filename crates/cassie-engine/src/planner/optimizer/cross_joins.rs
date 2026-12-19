@@ -1,6 +1,11 @@
 //! Evaluate qualified equijoin filters while joining comma-separated relations.
-use super::{combine_predicates, BinaryOp, Expr, JoinKind, LogicalPlan, QuerySource};
 use crate::planner::lateral_filter::{collect_qualifiers, conjuncts};
+use crate::planner::logical::LogicalPlan;
+use crate::sql::ast::{Expr, JoinKind, QuerySource};
+
+#[cfg(test)]
+#[path = "cross_joins_tests.rs"]
+mod tests;
 
 /// Copy an equality into the cross join that first brings both of its
 /// qualified columns into scope. Keep the entire WHERE as a residual.
@@ -42,35 +47,11 @@ fn bind(source: &mut QuerySource, terms: &[&Expr]) {
     let mut right_names = Vec::new();
     collect_qualifiers(&[left], &mut left_names);
     collect_qualifiers(&[right], &mut right_names);
-    let mut equalities = Vec::new();
-    for term in terms {
-        let Expr::Binary {
-            left,
-            op: BinaryOp::Eq,
-            right,
-        } = term
-        else {
-            continue;
-        };
-        let (Expr::Column(left), Expr::Column(right)) = (&**left, &**right) else {
-            continue;
-        };
-        let (Some((a, _)), Some((b, _))) = (left.rsplit_once('.'), right.rsplit_once('.')) else {
-            continue;
-        };
-        let own = |names: &[String], qualifier: &str| names.iter().any(|name| name == qualifier);
-        let opposite = |a: &str, b: &str| {
-            own(&left_names, a)
-                && !own(&right_names, a)
-                && own(&right_names, b)
-                && !own(&left_names, b)
-        };
-        if opposite(a, b) || opposite(b, a) {
-            equalities.push((*term).clone());
-        }
-    }
-    if !equalities.is_empty() {
-        *kind = JoinKind::Inner;
-        *on = combine_predicates(equalities);
-    }
+    cassie_planner::optimizer::bind_cross_join_equalities(
+        kind,
+        on,
+        terms,
+        &left_names,
+        &right_names,
+    );
 }

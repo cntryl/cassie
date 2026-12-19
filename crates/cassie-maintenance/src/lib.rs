@@ -1,4 +1,5 @@
 //! Rollup definitions, incremental refresh and scheduled retention policy.
+pub mod projections;
 pub mod retention;
 pub mod rollup_expression;
 pub mod rollups;

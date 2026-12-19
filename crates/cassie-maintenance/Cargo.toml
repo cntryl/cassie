@@ -9,3 +9,4 @@ workspace = true
 
 [dependencies]
 cassie-sql.workspace = true
+serde_json.workspace = true

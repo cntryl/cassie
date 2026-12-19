@@ -6,6 +6,8 @@ use std::time::Instant;
 
 #[path = "tier3_system_generated_sources/request_memory.rs"]
 mod request_memory;
+#[path = "tier3_system_generated_sources/runtime.rs"]
+mod runtime;
 
 const BENCHMARK: &str = "tier3_system_generated_sources";
 const ROWS: usize = 100_000;
@@ -25,6 +27,7 @@ fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier3, BENCHMARK);
     filtered_limit(&mut runner);
     request_memory::run(&mut runner);
+    runtime::run(&mut runner);
     runner.finish();
 }
 

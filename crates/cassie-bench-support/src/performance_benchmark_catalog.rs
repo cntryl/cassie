@@ -36,6 +36,8 @@ macro_rules! scenario {
 
 #[path = "performance_benchmark_catalog_core.rs"]
 mod core_cases;
+#[path = "performance_benchmark_catalog_runtime.rs"]
+mod runtime_cases;
 #[path = "performance_benchmark_catalog_tier1.rs"]
 mod tier1;
 #[path = "performance_benchmark_catalog_tier2.rs"]
@@ -57,8 +59,10 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
     tier1::SCENARIOS
         .iter()
         .chain(core_cases::KERNELS)
+        .chain(runtime_cases::KERNELS)
         .chain(tier2::SCENARIOS)
         .chain(core_cases::BATCHES)
+        .chain(runtime_cases::SUBSYSTEMS)
         .chain(tier2_application::SCENARIOS)
         .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)

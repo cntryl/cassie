@@ -1,6 +1,11 @@
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_runtime::{error_class, CassieError};
 
+#[path = "json/tier1.rs"]
+mod json;
+#[path = "lifecycle/tier1.rs"]
+mod lifecycle;
+
 const ERRORS_PER_SAMPLE: u64 = 65_536;
 
 fn main() {
@@ -35,6 +40,8 @@ fn main() {
             ERRORS_PER_SAMPLE
         });
     }
+    lifecycle::run(&mut runner);
+    json::run(&mut runner);
     runner.finish();
 }
 

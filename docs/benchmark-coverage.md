@@ -10,8 +10,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 
 | Order | Crate | Review state |
 | --- | --- | --- |
-| 1 | cassie-core | Measured and awaiting review |
-| 2–5 | cassie-runtime, cassie-sql, cassie-vector, cassie-catalog | Pending |
+| 1 | cassie-core | Reviewed, accepted for the next crate |
+| 2 | cassie-runtime | In progress |
+| 3–5 | cassie-sql, cassie-vector, cassie-catalog | Pending |
 | 6–10 | cassie-ddl, cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
@@ -193,3 +194,85 @@ local workload tiers to evaluate each crate in dependency order.
 
 The [core measurement record](evidence/core-2026-12-19/README.md) includes the
 full scenario survey, original comparison and repeat measurements.
+
+## Runtime audit
+
+The original runtime benchmarks `classify_prebuilt_error` and
+`materialize_result_rows/128` exercise two prebuilt errors and 128
+one-column strings. They do not measure typed rendering, cache admission,
+JSON arena operations or statement lifecycle. The existing engine cache
+owners cover warm plan and result hits and cold plan misses. Runtime owns
+identity and result residency. The engine owns plan caching and SQL routing.
+
+The only production change between the published checkpoints is
+`8c9a9c6f` in `result/rendering.rs`. It avoids taking an empty reservation
+for plain rows and preserves each interruption check. Compare the original
+file from `3d764419` with the `46ba6fa4` version in the current workspace.
+The accepted core changes stay on both sides, including the cheaper empty
+lease. The source test specific to returning `None` belongs to the
+checkpoint implementation.
+
+### Results, control state and cache
+
+Paths in the first column are under `crates/cassie-runtime/src`.
+Paths in the second column identify the production callers. The expanded
+workloads use the existing runtime Tier 1 and Tier 2 targets. Result construction
+and JSON batches vary 8, 128 and 1,024 inputs. The source inventory is complete
+for this bundle. Its cases remain pending executable validation.
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Prebuilt error class, SQLSTATE, transport descriptors and owned diagnostic input, `error/*`, `diagnostic` | engine statement failure counters, server/pgwire and REST error conversion | `classify_prebuilt_error`, `runtime_descriptor_*`, `runtime_retryable_storage`, `runtime_diagnostic_detail` | `runtime_{numeric_diagnostic,explain_denied,result_canceled}` | — | Plain, canceled, deadline, local/shared budget, numeric input, SQLSTATE and message | Missing | Actual response framing belongs to pgwire and REST |
+| Value rendering bounds, `result/rendering` | `result::try_push_values`, server result framing | `runtime_native_{numeric,timestamp,real}_bound` | `runtime_{typed_numeric,typed_temporal,complex_result,typed_denied}` | Typed projection | Narrow and wide plain, native numeric, temporal and binary metadata. Expected text including timezone and failure before allocation | Missing | Formatting kernels under `TypedValue` belong to core. Runtime owns bounds and publication |
+| Result row ownership, cloning, metadata and growth, `result`, `column` | engine/executor/execution/result, app/transport/portal, runtime/execution_result_cache | `runtime_clone_result`, `runtime_column_{text,enum_array}` | `runtime_plain_{mixed,wide}`, `runtime_exposure_{shared,foreign}`, `runtime_{rebuild_result,complex_result}` | Generated LIMIT, retained projection, typed projection | Small and large sets, NULLs, wide rows, exact budgets, same tracker and cross-pool, retained peak and complete release | Missing | Actual portal scheduling and framing live outside runtime |
+| Parameter shape and value fingerprint, `cache/identity` | engine/app/query_cache_keys and plan lookup | `runtime_parameter_shape`, `runtime_hash_*`, `runtime_plan_key_hash` | Existing engine cache owner | — | Primitive values, long text, nested arrays and JSON, stable semantic keys, exact parameter shapes | Missing | SQL fingerprints, authorization and search path policies belong to the engine |
+| Result residency, recency, replacement, invalidation and pressure, `cache/execution_result` | engine/runtime/execution_result_cache, execution-controls reclaim | `runtime_cache_{hit,miss,recent,oldest}` | `runtime_cache_{lru,reclaim,capacity}`, engine result-hit control | — | Different recency positions, reused payloads, staleness and separate structural ownership. Compare hit/miss counters, result answers, readiness and live charge | Missing | Tier 3 has no cache-enabled scenario. Engine plan-cache recency is tracked in #1873 |
+| Cancellation, resource and deadline conversion, `controls/execution*`, `request/control_state`, `request/lane_checks` | engine/app/query_lifecycle, executor batch scans and pgwire delegates | `runtime_lane_*`, `runtime_rest_deadline`, `runtime_query_{reserve,refusal}` | `runtime_result_canceled`, `runtime_typed_denied` | Retained projection and typed projection | Ready, canceled, expired and REST-retired controls. Check exact errors and any partial bytes | Missing | Scheduling and notification latency belong to integration |
+| Statement-local proofs, counters, read binding and phase diagnostics, `statement`, `controls/statement*`, `request/{partial_explain,memory_observation,temporal_slot}` | engine source joins, ordered scans, query lifecycle and EXPLAIN | `runtime_statement_read`, `runtime_storage_counter` | `runtime_{statement_snapshot,explain_denied}`, engine statement pipeline | Checked EXPLAIN evidence | Ordered joins, read snapshots, memory refusal and temporal context. Compare independent counters and exact reporting | Missing | Snapshot creation depends on storage and engine. Timezone logic belongs to core |
+| Worker admission and counters, `engine_support` | engine runtime shared permits and metrics | `runtime_worker_{acquire,denied}`, `runtime_storage_counter` | `runtime_{statement_snapshot,metric_overflow}` | — | Zero and bounded worker occupancy, existing/new labels and saturation. Check exact capacity and release | Missing | Concurrent worker throughput and REST scraping belong to later tiers |
+| Memory wrappers, `memory/*`, `accounted.rs` | engine execution and cache, expressions | `runtime_numeric_input_{radix,exponent}`, `runtime_query_{reserve,refusal}` | `runtime_accounted_rows`, owned/reserved JSON cases | Retained projection | Exact boundaries, source and requesting-query ownership. Verify all charges retire | Missing | Isolated primitive atomics and core retained-value estimates were covered by core |
+
+### Accounted JSON and JSONB
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Escape and validate string carriers, `accounted/json_arena/{cursor,raw_decode,raw_validation,string,row_string}` | engine filter raw extraction, ordered JSON, containment and delete | `runtime_json_raw_{utf8,escaped,invalid}` | `runtime_json_{owned_values,reserved_values,invalid}` | JSON projection path | Unicode, escape sequences, long chunks and malformed input. Exact decoded bytes and SQL errors | Missing | Frontend escaping and protocol framing use other owners |
+| Canonicalize numbers and order arrays/objects, `json_arena/{number,jsonb_number,raw_number,jsonb_order,jsonb_comparison}` | engine JSONB comparisons, containment numbers and deletion | `runtime_jsonb_number_{plain,exponent,overflow}` | `runtime_jsonb_{canonical,compare}` | JSON projection path | Numeric equivalence, negative zero, exponent scaling, nested mismatches. Literal text and independent ordering | Missing | SQL operators surrounding the runtime conversion belong to expressions |
+| Measure and render JSON and JSONB, `accounted/{compact_json,jsonb_text}`, `json/tree_estimate`, `json_arena/{output,jsonb_output,jsonb_array_output}` | engine group state and result conversion, server/COPY | `runtime_json_{serialize,count,estimate}` | `runtime_jsonb_{canonical,array_compact}` | JSON projection path | Capacity, nested object, sparse NULLs, Unicode, escaped strings. Compare serializer bytes and budget before construction | Missing | Measure concrete production adapters to exercise private writer state |
+| Retain documents, arena/forest growth, retirement, pointers and ordering, `json_arena/{value,array,object,directory,slots,forest,sources,retirement,document*}` | REST/BIND, JSON_TABLE, engine JSONB cache/expressions | `runtime_json_raw_*` | `runtime_json_{owned_values,reserved_values,refuse,cancel}`, `runtime_jsonb_{inspect,object_keys,object_keys_map,path,compare}` | JSON projection path | Small/large, depth, duplicates/misses, pre-reserved carriers, failure and cancellation. Check exact values, no incomplete result and final memory release | Missing | Private arena transitions have no independent SQL entry point |
+| Binary and array input conversions, `json_arena/{document_binary,jsonb_array_envelope,document_text_array}` | server pgwire COPY and binding, engine array casts | — | `runtime_json_binary_copy`, `runtime_jsonb_{binary_copy,array_copy,array_compact}` | — | Header version, bad input, NULLs and nondefault dimensions. Verified output and error status | Missing | Header validation runs within the conversion. Binary transport requires pgwire |
+
+The test-hook pause modules, arena cancellation injections and controlled
+parse test shim have no production timing path. Constant-time accessors,
+configuration structures and trait declarations are covered at their owning
+operations. For timed failures, record the completed operation as an
+observed expected error and check the error's classification independently.
+
+### Runtime system mapping and comparison
+
+The embedded generated-source owner already checks `generated_source_filtered_limit`
+and `retained_projection`. The plain projection reaches
+`executor/execution/result::build_select_result_with_shape` and then
+`QueryResultBuilder::try_push_values`. Associate its existing timing with
+plain rendering without changing its budget, input or checks.
+
+The bounded `runtime_numeric_projection` checks the native rendering path.
+The series publishes `Value::Typed(Numeric)`. Check declared NUMERIC OID 1700,
+exact decimal text and the counted output rows. `runtime_jsonb_projection`
+uses generated input through `executor/filter/cast_expr` and `accounted/jsonb_text`.
+Use nested input and a repeated key, and check JSONB OID 3802 and the exact
+canonical result. For both embedded variants record actual access path, shared
+memory peak and retirement. Keep execution-result caching disabled throughout
+Tier 3.
+
+Use the existing `tier2_subsystem_plan_cache` for plan hits, misses and the
+single configured engine result-cache case. The crate's isolated capacity,
+lookups and reclaim cases exercise the state object using prebuilt results.
+No query executes in those cases. The existing
+`tier2_subsystem_statement_pipeline` measures the end-to-end empty statement
+path with result caching disabled. These associations keep statement
+orchestration in its production engine caller.
+
+Jev selected the runtime-only restore for the comparator and direct cache
+state operations alongside the sole existing SQL cache case. The baseline
+survey will rank the measured costs before a new runtime change is selected.

@@ -7,6 +7,11 @@ use cassie_runtime::{
     ColumnMeta, QueryResult,
 };
 
+#[path = "json/tier2.rs"]
+mod json;
+#[path = "lifecycle/tier2.rs"]
+mod lifecycle;
+
 const ROWS: usize = 128;
 
 fn main() {
@@ -49,6 +54,8 @@ fn main() {
         assert!(fixture.controls.peak_query_memory_bytes() > 0);
         assert_eq!(fixture.controls.current_query_memory_bytes(), 0);
     }
+    lifecycle::run(&mut runner);
+    json::run(&mut runner);
     runner.finish();
 }
 

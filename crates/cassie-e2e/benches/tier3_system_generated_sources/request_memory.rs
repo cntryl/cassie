@@ -48,7 +48,7 @@ fn should_refuse_without_leaking_shared_memory(sql: &str, local_bytes: usize) {
     cassie.shutdown();
 }
 
-fn check_retired(cassie: &Cassie, shared_bytes: usize) {
+pub(super) fn check_retired(cassie: &Cassie, shared_bytes: usize) {
     let snapshot = cassie.runtime().snapshot();
     let query = &snapshot.query;
     let cap = u64::try_from(shared_bytes).expect("shared budget fits u64");
@@ -60,7 +60,7 @@ fn check_retired(cassie: &Cassie, shared_bytes: usize) {
     assert_eq!(snapshot.runtime.running_queries, 0);
 }
 
-fn should_materialize_expected_rows(
+pub(super) fn should_materialize_expected_rows(
     cassie: &Cassie,
     session: &CassieSession,
     sql: &str,
@@ -105,7 +105,7 @@ fn should_materialize_expected_rows(
     evidence
 }
 
-fn open(local_bytes: usize, shared_bytes: usize) -> Cassie {
+pub(super) fn open(local_bytes: usize, shared_bytes: usize) -> Cassie {
     let mut config = CassieRuntimeConfig::from_env().expect("request benchmark config");
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     config.limits.parallel_aggregation_workers = 1;
@@ -116,9 +116,9 @@ fn open(local_bytes: usize, shared_bytes: usize) -> Cassie {
     cassie
 }
 
-struct Observation {
-    rows: u64,
-    peak_bytes: u64,
+pub(super) struct Observation {
+    pub(super) rows: u64,
+    pub(super) peak_bytes: u64,
 }
 
 impl stress::BenchmarkObservation for Observation {

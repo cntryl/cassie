@@ -1,4 +1,4 @@
-pub(super) fn equal(left: &str, right: &str) -> Option<bool> {
+pub fn equal(left: &str, right: &str) -> Option<bool> {
     let left = parse(left)?;
     let right = parse(right)?;
     Some(values_equal(left.get(), right.get()))
@@ -37,8 +37,8 @@ fn values_equal(left: &serde_json::Value, right: &serde_json::Value) -> bool {
 }
 
 fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {
-    let left_number = crate::types::extended::numeric::parse_text(left.as_str());
-    let right_number = crate::types::extended::numeric::parse_text(right.as_str());
+    let left_number = cassie_core::types::extended::numeric::parse_text(left.as_str());
+    let right_number = cassie_core::types::extended::numeric::parse_text(right.as_str());
     match (left_number, right_number) {
         (Ok(left), Ok(right)) => left.compare(&right).is_eq(),
         _ => left == right,

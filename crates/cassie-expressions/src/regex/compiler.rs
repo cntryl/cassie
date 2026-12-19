@@ -6,32 +6,32 @@ use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     bounded, constraints, invalid_regular_expression, matcher::Regex, newline_classes,
-    pattern_memory::PatternText, regex_assertions, resource_limit, QueryError,
+    pattern_memory::PatternText, regex_assertions, resource_limit, CassieError,
 };
 
-pub(super) fn compile(
+pub fn compile(
     pattern: &str,
     flags: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Regex, QueryError> {
+) -> Result<Regex, CassieError> {
     compile_with_match_kind(pattern, flags, None, controls)
 }
 
-pub(super) fn compile_with_match_kind(
+pub fn compile_with_match_kind(
     pattern: &str,
     flags: &str,
     match_kind: Option<MatchKind>,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Regex, QueryError> {
+) -> Result<Regex, CassieError> {
     let options = RegexOptions::parse(flags, false)?;
     compile_with_options(pattern, options, match_kind, controls)
 }
 
-pub(super) fn compile_for_replace(
+pub fn compile_for_replace(
     pattern: &str,
     flags: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(Regex, Regex, bool), QueryError> {
+) -> Result<(Regex, Regex, bool), CassieError> {
     let options = RegexOptions::parse(flags, true)?;
     let leftmost = compile_with_options(pattern, options, None, controls)?;
     let longest = compile_with_options(pattern, options, Some(MatchKind::All), controls)?;
@@ -43,12 +43,12 @@ fn compile_with_options(
     options: RegexOptions,
     match_kind: Option<MatchKind>,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Regex, QueryError> {
+) -> Result<Regex, CassieError> {
     match compile_native(pattern, options, match_kind, controls) {
         Ok(regex) => Ok(Regex::Native(super::matcher::NativeRegex::new(
             regex, controls,
         )?)),
-        Err(error) if matches!(&error, QueryError::Cassie(cassie_runtime::CassieError::Diagnostic(diagnostic)) if diagnostic.sql_state == "2201B") =>
+        Err(error) if matches!(&error, cassie_runtime::CassieError::Diagnostic(diagnostic) if diagnostic.sql_state == "2201B") =>
         {
             let (prepared, quoted, advanced) = source_pattern(pattern, options, controls)?;
             if quoted {
@@ -73,7 +73,7 @@ fn source_pattern(
     pattern: &str,
     options: RegexOptions,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(PatternText, bool, bool), QueryError> {
+) -> Result<(PatternText, bool, bool), CassieError> {
     let (pattern, quoted, advanced) = if matches!(options.syntax, PatternSyntax::Quoted) {
         (escape(pattern, controls)?, true, false)
     } else if let Some(literal) = pattern.strip_prefix("***=") {
@@ -101,7 +101,7 @@ fn compile_native(
     options: RegexOptions,
     match_kind: Option<MatchKind>,
     controls: Option<&QueryExecutionControls>,
-) -> Result<bounded::Regex, QueryError> {
+) -> Result<bounded::Regex, CassieError> {
     let (pattern, quoted, advanced) = source_pattern(pattern, options, controls)?;
     let expanded = !quoted && matches!(options.whitespace, WhitespaceMode::Expanded);
     let pattern = if quoted {
@@ -146,7 +146,7 @@ struct RegexOptions {
 }
 
 impl RegexOptions {
-    fn parse(flags: &str, allow_global: bool) -> Result<Self, QueryError> {
+    fn parse(flags: &str, allow_global: bool) -> Result<Self, CassieError> {
         let mut options = Self {
             case: CaseMode::Sensitive,
             newlines: NewlineMode::Default,
@@ -240,7 +240,7 @@ enum WhitespaceMode {
 fn escape(
     pattern: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let capacity = pattern
         .len()
         .checked_mul(2)
@@ -262,7 +262,7 @@ fn escape(
 fn basic_to_extended(
     pattern: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let capacity = pattern
         .len()
         .checked_mul(2)

@@ -1,7 +1,7 @@
 //! PG constraint syntax uses native assertions after AST-accurate context checks.
 
 use super::pattern_memory::{reserve, syntax_scratch, PatternText};
-use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
+use super::{check_interruption, invalid_regular_expression, resource_limit, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 use regex_syntax::ast::{self, Ast, ClassBracketed, ClassSetItem, Visitor};
 
@@ -16,7 +16,7 @@ struct BracketContexts<'a> {
     controls: Option<&'a QueryExecutionControls>,
 }
 impl BracketContexts<'_> {
-    fn bracket(&self, class: &ClassBracketed) -> Result<(), QueryError> {
+    fn bracket(&self, class: &ClassBracketed) -> Result<(), CassieError> {
         check_interruption(self.controls)?;
         let index = self
             .replacements
@@ -35,17 +35,17 @@ impl BracketContexts<'_> {
 }
 impl Visitor for BracketContexts<'_> {
     type Output = ();
-    type Err = QueryError;
-    fn finish(self) -> Result<(), QueryError> {
+    type Err = CassieError;
+    fn finish(self) -> Result<(), CassieError> {
         Ok(())
     }
-    fn visit_pre(&mut self, ast: &Ast) -> Result<(), QueryError> {
+    fn visit_pre(&mut self, ast: &Ast) -> Result<(), CassieError> {
         if let Ast::ClassBracketed(class) = ast {
             self.bracket(class)?;
         }
         Ok(())
     }
-    fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), QueryError> {
+    fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), CassieError> {
         if let ClassSetItem::Bracketed(class) = item {
             self.bracket(class)?;
         }
@@ -53,12 +53,12 @@ impl Visitor for BracketContexts<'_> {
     }
 }
 
-pub(super) fn translate(
+pub fn translate(
     pattern: PatternText,
     advanced: bool,
     expanded: bool,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let capacity = pattern
         .as_str()
         .len()
@@ -128,7 +128,7 @@ fn normalize_tokens(
     replacements: &mut Vec<Replacement>,
     advanced: bool,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(), QueryError> {
+) -> Result<(), CassieError> {
     let mut offset = 0;
     while offset < input.len() {
         check_interruption(controls)?;

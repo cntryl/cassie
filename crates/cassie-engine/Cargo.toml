@@ -51,9 +51,6 @@ time.workspace = true
 jiff.workspace = true
 jiff-tzdb.workspace = true
 url.workspace = true
-regex-automata.workspace = true
-regex-syntax.workspace = true
-fancy-regex.workspace = true
 sql-json-path.workspace = true
 
 [dev-dependencies]

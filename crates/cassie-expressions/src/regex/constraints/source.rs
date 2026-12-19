@@ -4,7 +4,7 @@
 //! preserves ignored contexts while rejecting unselected aliases and constraints
 //! inside classes; it does not build an alternative matching AST.
 
-use super::{check_interruption, invalid_regular_expression, memory::Directory, QueryError};
+use super::{check_interruption, invalid_regular_expression, memory::Directory, CassieError};
 use cassie_runtime::controls::QueryExecutionControls;
 
 struct Bracket {
@@ -12,12 +12,12 @@ struct Bracket {
     negation: bool,
 }
 
-pub(super) fn validate(
+pub fn validate(
     input: &str,
     expanded: bool,
     advanced: bool,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(), QueryError> {
+) -> Result<(), CassieError> {
     let mut guard = Guard {
         input,
         offset: 0,
@@ -41,7 +41,7 @@ struct Guard<'a> {
 }
 
 impl Guard<'_> {
-    fn scan(&mut self) -> Result<(), QueryError> {
+    fn scan(&mut self) -> Result<(), CassieError> {
         while self.offset < self.input.len() {
             check_interruption(self.controls)?;
             let suffix = &self.input[self.offset..];
@@ -78,7 +78,7 @@ impl Guard<'_> {
         Ok(())
     }
 
-    fn escape(&mut self) -> Result<(), QueryError> {
+    fn escape(&mut self) -> Result<(), CassieError> {
         self.offset += 1;
         let Some(character) = self.input[self.offset..].chars().next() else {
             return Ok(());
@@ -131,7 +131,7 @@ impl Guard<'_> {
         Ok(())
     }
 
-    fn bracket(&mut self, character: char) -> Result<(), QueryError> {
+    fn bracket(&mut self, character: char) -> Result<(), CassieError> {
         match character {
             '[' => {
                 if let Some(bracket) = self.brackets.last_mut() {
@@ -164,7 +164,7 @@ impl Guard<'_> {
         Ok(())
     }
 
-    fn group(&mut self) -> Result<(), QueryError> {
+    fn group(&mut self) -> Result<(), CassieError> {
         let suffix = &self.input[self.offset..];
         if suffix.starts_with("(?#") {
             self.offset += 3;
@@ -221,7 +221,7 @@ impl Guard<'_> {
         Ok(())
     }
 
-    fn line_comment(&mut self) -> Result<(), QueryError> {
+    fn line_comment(&mut self) -> Result<(), CassieError> {
         while self.offset < self.input.len() {
             check_interruption(self.controls)?;
             let character = self.input[self.offset..]
@@ -237,6 +237,6 @@ impl Guard<'_> {
     }
 }
 
-fn invalid(message: &str) -> Result<(), QueryError> {
+fn invalid(message: &str) -> Result<(), CassieError> {
     Err(invalid_regular_expression(message))
 }

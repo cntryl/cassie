@@ -1,16 +1,14 @@
 use super::super::super::{compiler, matcher};
 use super::{search, Directory, Input, Regex, Walk};
-use crate::config::CassieRuntimeLimits;
-use crate::executor::filter::QueryError;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 fn controls(bytes: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
+        cassie_runtime::controls::ExecutionSettings {
             query_memory_budget_bytes: bytes,
-            ..CassieRuntimeLimits::default()
+            ..cassie_runtime::controls::ExecutionSettings::default()
         },
         std::time::Instant::now(),
     )
@@ -37,7 +35,7 @@ fn should_admit_regex_directory_replacement_before_allocating() {
     // Assert
     assert!(matches!(
         failure,
-        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+        Err(CassieError::ResourceLimit(_))
     ));
     assert!(success.is_ok());
     assert_eq!(below_retained, 8);
@@ -92,7 +90,7 @@ fn should_release_constraint_search_state_after_failed_admission() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+        Err(CassieError::ResourceLimit(_))
     ));
     assert_eq!(after_error, 8 * 1024 * 1024);
     assert!(recovered.expect("same program recovers after admission failure"));
@@ -104,7 +102,7 @@ fn should_cancel_constraint_work_after_interpreter_progress() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        cassie_runtime::controls::ExecutionSettings::default(),
         std::time::Instant::now(),
         cancellation.clone(),
     );
@@ -119,7 +117,7 @@ fn should_cancel_constraint_work_after_interpreter_progress() {
         if steps == 32 {
             cancellation.cancel();
         }
-        controls.check_interruption().map_err(QueryError::from)
+        controls.check_interruption().map_err(CassieError::from)
     };
 
     // Act
@@ -130,7 +128,7 @@ fn should_cancel_constraint_work_after_interpreter_progress() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(CassieError::QueryCanceled))
+        Err(CassieError::QueryCanceled)
     ));
     assert_eq!(steps, 32);
     assert_eq!(after_error, retained);
@@ -160,7 +158,7 @@ fn should_bound_constraint_execution_when_no_deadline_is_configured() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+        Err(CassieError::ResourceLimit(_))
     ));
 }
 
@@ -204,7 +202,7 @@ fn should_check_interruption_while_skipping_unrelated_priority_tags() {
     let mut check = || {
         checks += 1;
         if checks == 4 {
-            Err(CassieError::QueryCanceled.into())
+            Err(CassieError::QueryCanceled)
         } else {
             Ok(())
         }
@@ -224,7 +222,7 @@ fn should_check_interruption_while_skipping_unrelated_priority_tags() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(CassieError::QueryCanceled))
+        Err(CassieError::QueryCanceled)
     ));
     assert_eq!(offset, 3);
 }
@@ -239,7 +237,7 @@ fn should_reject_large_numeric_targets_without_target_sized_allocation() {
 
     // Assert
     assert!(
-        matches!(result, Err(QueryError::Cassie(CassieError::Diagnostic(ref diagnostic))) if diagnostic.sql_state == "2201B")
+        matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B")
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -255,7 +253,7 @@ fn should_reject_constraint_parser_recursion_above_its_finite_limit() {
 
     // Assert
     assert!(
-        matches!(result, Err(QueryError::Cassie(CassieError::Diagnostic(ref diagnostic))) if diagnostic.sql_state == "2201B")
+        matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B")
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

@@ -8,6 +8,7 @@ pub mod json_unique_keys;
 pub mod like;
 pub mod math;
 pub mod values;
+pub mod regex;
 
 #[cfg(test)]
 mod tests {

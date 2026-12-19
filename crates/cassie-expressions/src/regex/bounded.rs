@@ -19,12 +19,12 @@ use regex_automata::{
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
-use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
+use super::{check_interruption, invalid_regular_expression, resource_limit, CassieError};
 
 const MAX_NFA_BYTES: usize = 10 * 1024 * 1024;
 const MIN_NFA_BYTES: usize = 256;
 
-pub(super) struct Regex {
+pub struct Regex {
     vm: PikeVM,
     cache: RefCell<Cache>,
     // These leases outlive both the immutable NFA and retained mutable cache.
@@ -33,12 +33,12 @@ pub(super) struct Regex {
 }
 
 impl Regex {
-    pub(super) fn build(
+    pub fn build(
         pattern: &str,
         syntax: syntax::Config,
         match_kind: Option<MatchKind>,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Self, QueryError> {
+    ) -> Result<Self, CassieError> {
         let workspace = super::workspace::bytes(pattern, syntax, controls)?;
         let mut limit = if controls.is_some() {
             mul(pattern.len(), 64)?.clamp(MIN_NFA_BYTES, MAX_NFA_BYTES)
@@ -92,21 +92,21 @@ impl Regex {
         }
     }
 
-    pub(super) fn is_match(&self, input: &str) -> bool {
+    pub fn is_match(&self, input: &str) -> bool {
         self.vm.is_match(&mut self.cache.borrow_mut(), input)
     }
 
-    pub(super) fn find(&self, input: Input<'_>) -> Option<Match> {
+    pub fn find(&self, input: Input<'_>) -> Option<Match> {
         self.vm.find(&mut self.cache.borrow_mut(), input)
     }
 
-    pub(super) fn create_captures(&self) -> Captures {
+    pub fn create_captures(&self) -> Captures {
         // ReplacementWalk owns at most one such buffer per live wrapper. Its
         // slots were admitted with the search cache before either allocation.
         self.vm.create_captures()
     }
 
-    pub(super) fn search_captures(&self, input: &Input<'_>, captures: &mut Captures) {
+    pub fn search_captures(&self, input: &Input<'_>, captures: &mut Captures) {
         self.vm
             .search(&mut self.cache.borrow_mut(), input, captures);
     }
@@ -115,7 +115,7 @@ impl Regex {
 fn admitted_cache(
     vm: &PikeVM,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(RefCell<Cache>, Option<QueryMemoryReservation>), QueryError> {
+) -> Result<(RefCell<Cache>, Option<QueryMemoryReservation>), CassieError> {
     let memory = reserve(controls, search_bytes(vm)?)?;
     Ok((RefCell::new(vm.create_cache()), memory))
 }
@@ -123,13 +123,13 @@ fn admitted_cache(
 fn reserve(
     controls: Option<&QueryExecutionControls>,
     bytes: usize,
-) -> Result<Option<QueryMemoryReservation>, QueryError> {
+) -> Result<Option<QueryMemoryReservation>, CassieError> {
     controls
         .map(|controls| controls.reserve_query_memory(bytes).map_err(Into::into))
         .transpose()
 }
 
-fn compilation_bytes(limit: usize, pattern_bytes: usize) -> Result<usize, QueryError> {
+fn compilation_bytes(limit: usize, pattern_bytes: usize) -> Result<usize, CassieError> {
     // The native limit counts intermediate NFA states and transition payloads,
     // not Vec capacity. Cover old/new capacity, simultaneous final states,
     // ID-remapping/empty-state directories and a single transition overshoot.
@@ -137,7 +137,7 @@ fn compilation_bytes(limit: usize, pattern_bytes: usize) -> Result<usize, QueryE
     add(add(mul(limit, 8)?, mul(pattern_bytes, 128)?)?, 4096)
 }
 
-fn retained_bytes(vm: &PikeVM, pattern_bytes: usize) -> Result<usize, QueryError> {
+fn retained_bytes(vm: &PikeVM, pattern_bytes: usize) -> Result<usize, CassieError> {
     // Native NFA memory_usage includes Arc inner, states, boxed transitions and
     // group metadata. Its length-based Vec counts receive capacity allowance;
     // named-capture hash directories receive a source-size allowance.
@@ -150,7 +150,7 @@ fn retained_bytes(vm: &PikeVM, pattern_bytes: usize) -> Result<usize, QueryError
     )
 }
 
-fn search_bytes(vm: &PikeVM) -> Result<usize, QueryError> {
+fn search_bytes(vm: &PikeVM) -> Result<usize, CassieError> {
     let nfa = vm.get_nfa();
     let states = nfa.states().len();
     let slots = nfa.group_info().slot_len();
@@ -178,12 +178,12 @@ fn search_bytes(vm: &PikeVM) -> Result<usize, QueryError> {
     add(add(sparse, tables)?, add(captures, stack)?)
 }
 
-fn add(left: usize, right: usize) -> Result<usize, QueryError> {
+fn add(left: usize, right: usize) -> Result<usize, CassieError> {
     left.checked_add(right)
         .ok_or_else(|| resource_limit("regular-expression admission size overflow"))
 }
 
-fn mul(left: usize, right: usize) -> Result<usize, QueryError> {
+fn mul(left: usize, right: usize) -> Result<usize, CassieError> {
     left.checked_mul(right)
         .ok_or_else(|| resource_limit("regular-expression admission size overflow"))
 }
@@ -191,8 +191,6 @@ fn mul(left: usize, right: usize) -> Result<usize, QueryError> {
 #[cfg(test)]
 mod tests {
     use super::{admitted_cache, compilation_bytes, search_bytes, Regex, MIN_NFA_BYTES};
-    use crate::config::CassieRuntimeLimits;
-    use crate::executor::filter::QueryError;
     use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::controls::QueryExecutionControls;
     use cassie_runtime::CassieError;
@@ -200,9 +198,9 @@ mod tests {
 
     fn controls(bytes: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            cassie_runtime::controls::ExecutionSettings {
                 query_memory_budget_bytes: bytes,
-                ..CassieRuntimeLimits::default()
+                ..cassie_runtime::controls::ExecutionSettings::default()
             },
             std::time::Instant::now(),
         )
@@ -296,7 +294,7 @@ mod tests {
         // Assert
         assert!(matches!(
             rejected,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            Err(CassieError::ResourceLimit(_))
         ));
         assert_eq!(below.current_query_memory_bytes(), 0);
         assert!(admitted.expect("exact admission succeeds").is_match("x"));
@@ -319,7 +317,7 @@ mod tests {
         // Assert
         assert!(matches!(
             rejected,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            Err(CassieError::ResourceLimit(_))
         ));
         assert_eq!(below.current_query_memory_bytes(), 0);
         assert_eq!(exact.current_query_memory_bytes(), bytes);
@@ -367,7 +365,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            Err(CassieError::ResourceLimit(_))
         ));
         assert_eq!(controls.peak_query_memory_bytes(), first_envelope);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -407,7 +405,7 @@ mod tests {
 
         // Assert
         assert!(
-            matches!(result, Err(QueryError::Cassie(CassieError::Diagnostic(ref diagnostic))) if diagnostic.sql_state == "2201B")
+            matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B")
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -440,7 +438,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            cassie_runtime::controls::ExecutionSettings::default(),
             std::time::Instant::now(),
             cancellation.clone(),
         );
@@ -452,7 +450,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(CassieError::QueryCanceled))
+            Err(CassieError::QueryCanceled)
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
         assert_eq!(controls.current_query_memory_bytes(), 0);

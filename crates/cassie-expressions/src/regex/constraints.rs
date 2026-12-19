@@ -8,22 +8,19 @@ use regex_automata::{util::syntax, Input, Match, Span};
 use super::{
     bounded, check_interruption, invalid_regular_expression, newline_classes,
     pattern_memory::{syntax_scratch, PatternText},
-    resource_limit, QueryError,
+    resource_limit, CassieError,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
-#[path = "regex_constraint_memory.rs"]
 mod memory;
-#[path = "regex_constraint_walk.rs"]
 mod walk;
 
-#[path = "regex_constraint_source.rs"]
 mod source;
 
 use memory::Directory;
 
-pub(super) struct Regex {
+pub struct Regex {
     nodes: Directory<Node>,
     groups: usize,
     _syntax_memory: Option<QueryMemoryReservation>,
@@ -61,31 +58,31 @@ enum Kind {
     },
 }
 
-pub(super) struct Captures {
+pub struct Captures {
     spans: Directory<Option<Span>>,
 }
 
 impl Captures {
-    pub(super) fn get_match(&self) -> Option<Match> {
+    pub fn get_match(&self) -> Option<Match> {
         self.spans
             .first()
             .copied()
             .flatten()
             .map(|span| Match::must(0, span))
     }
-    pub(super) fn get_group(&self, group: usize) -> Option<Span> {
+    pub fn get_group(&self, group: usize) -> Option<Span> {
         self.spans.get(group).copied().flatten()
     }
 }
 
 impl Regex {
-    pub(super) fn build(
+    pub fn build(
         pattern: PatternText,
         advanced: bool,
         syntax: syntax::Config,
         exclude_newline: bool,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Option<Self>, QueryError> {
+    ) -> Result<Option<Self>, CassieError> {
         source::validate(
             pattern.as_str(),
             syntax.get_ignore_whitespace(),
@@ -126,30 +123,30 @@ impl Regex {
         Ok(Some(result))
     }
 
-    pub(super) fn create_captures(
+    pub fn create_captures(
         &self,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Captures, QueryError> {
+    ) -> Result<Captures, CassieError> {
         let mut spans = Directory::with_capacity(self.groups, controls)?;
         spans.values.resize(self.groups, None);
         Ok(Captures { spans })
     }
 
-    pub(super) fn find(
+    pub fn find(
         &self,
         input: &Input<'_>,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Option<Match>, QueryError> {
+    ) -> Result<Option<Match>, CassieError> {
         self.search(input, controls)
             .map(|state| state.and_then(|state| state.captures[0].map(|span| Match::must(0, span))))
     }
 
-    pub(super) fn search_captures(
+    pub fn search_captures(
         &self,
         input: &Input<'_>,
         captures: &mut Captures,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<(), QueryError> {
+    ) -> Result<(), CassieError> {
         let state = self.search(input, controls)?;
         captures.spans.fill(None);
         if let Some(state) = state {
@@ -175,7 +172,7 @@ struct Compiler<'a> {
 }
 
 impl Compiler<'_> {
-    fn node(&mut self, expr: &Expr, in_look: bool, depth: usize) -> Result<usize, QueryError> {
+    fn node(&mut self, expr: &Expr, in_look: bool, depth: usize) -> Result<usize, CassieError> {
         check_interruption(self.controls)?;
         if depth >= 64 {
             return Err(invalid_regular_expression(
@@ -203,7 +200,7 @@ impl Compiler<'_> {
         Ok(id)
     }
 
-    fn kind(&mut self, expr: &Expr, in_look: bool, depth: usize) -> Result<Kind, QueryError> {
+    fn kind(&mut self, expr: &Expr, in_look: bool, depth: usize) -> Result<Kind, CassieError> {
         Ok(match expr {
             Expr::Empty => Kind::Empty,
             Expr::Concat(children) | Expr::Alt(children) => {
@@ -276,7 +273,7 @@ impl Compiler<'_> {
         children: &[Expr],
         in_look: bool,
         depth: usize,
-    ) -> Result<Directory<usize>, QueryError> {
+    ) -> Result<Directory<usize>, CassieError> {
         let mut ids = Directory::with_capacity(children.len(), self.controls)?;
         for child in children {
             ids.push(self.node(child, in_look, depth + 1)?, self.controls)?;
@@ -284,7 +281,7 @@ impl Compiler<'_> {
         Ok(ids)
     }
 
-    fn literal(&self, value: &str, casei: bool) -> Result<Kind, QueryError> {
+    fn literal(&self, value: &str, casei: bool) -> Result<Kind, CassieError> {
         let escaped = escape(value, self.controls)?;
         self.atom(
             escaped.as_str(),
@@ -292,7 +289,7 @@ impl Compiler<'_> {
         )
     }
 
-    fn delegate(&self, source: &str, casei: bool) -> Result<Kind, QueryError> {
+    fn delegate(&self, source: &str, casei: bool) -> Result<Kind, CassieError> {
         let source = if self.exclude_newline {
             newline_classes::exclude_newlines_owned(
                 source,
@@ -305,7 +302,7 @@ impl Compiler<'_> {
         self.atom(source.as_str(), self.syntax.case_insensitive(casei))
     }
 
-    fn assertion(&self, assertion: Assertion) -> Result<Kind, QueryError> {
+    fn assertion(&self, assertion: Assertion) -> Result<Kind, CassieError> {
         let (pattern, multiline) = match assertion {
             Assertion::StartText => (r"\A", false),
             Assertion::EndText => (r"\z", false),
@@ -327,7 +324,7 @@ impl Compiler<'_> {
         )
     }
 
-    fn atom(&self, pattern: &str, syntax: syntax::Config) -> Result<Kind, QueryError> {
+    fn atom(&self, pattern: &str, syntax: syntax::Config) -> Result<Kind, CassieError> {
         let mut atom = Directory::with_capacity(1, self.controls)?;
         atom.push(
             bounded::Regex::build(pattern, syntax, None, self.controls)?,
@@ -366,7 +363,7 @@ fn contains_backref(expr: &Expr) -> bool {
 fn escape(
     value: &str,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let capacity = value
         .len()
         .checked_mul(2)
@@ -388,7 +385,7 @@ fn prepare(
     advanced: bool,
     syntax: syntax::Config,
     controls: Option<&QueryExecutionControls>,
-) -> Result<PatternText, QueryError> {
+) -> Result<PatternText, CassieError> {
     let capacity = pattern
         .as_str()
         .len()

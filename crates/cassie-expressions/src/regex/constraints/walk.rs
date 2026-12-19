@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use super::{
-    check_interruption, memory::Directory, resource_limit, Kind, LookAround, Node, QueryError,
+    check_interruption, memory::Directory, resource_limit, Kind, LookAround, Node, CassieError,
     Regex,
 };
 use cassie_runtime::controls::QueryExecutionControls;
@@ -17,9 +17,9 @@ struct Tag {
     span: Span,
 }
 
-pub(super) struct State {
-    pub(super) position: usize,
-    pub(super) captures: Directory<Option<Span>>,
+pub struct State {
+    pub position: usize,
+    pub captures: Directory<Option<Span>>,
     tags: Directory<Tag>,
 }
 
@@ -28,7 +28,7 @@ impl State {
         position: usize,
         groups: usize,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Self, QueryError> {
+    ) -> Result<Self, CassieError> {
         let mut captures = Directory::with_capacity(groups, controls)?;
         captures.values.resize(groups, None);
         Ok(Self {
@@ -38,7 +38,7 @@ impl State {
         })
     }
 
-    fn copy(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, QueryError> {
+    fn copy(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         Ok(Self {
             position: self.position,
             captures: self.captures.copy(controls)?,
@@ -52,11 +52,11 @@ impl State {
 }
 
 impl Regex {
-    pub(super) fn search(
+    pub fn search(
         &self,
         input: &Input<'_>,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<Option<State>, QueryError> {
+    ) -> Result<Option<State>, CassieError> {
         let mut check = || check_interruption(controls);
         search(self, input, controls, &mut check)
     }
@@ -66,8 +66,8 @@ fn search(
     regex: &Regex,
     input: &Input<'_>,
     controls: Option<&QueryExecutionControls>,
-    check: &mut impl FnMut() -> Result<(), QueryError>,
-) -> Result<Option<State>, QueryError> {
+    check: &mut impl FnMut() -> Result<(), CassieError>,
+) -> Result<Option<State>, CassieError> {
     let text = std::str::from_utf8(input.haystack())
         .map_err(|_| resource_limit("constraint input is not UTF-8"))?;
     let mut walk = Walk {
@@ -114,8 +114,8 @@ struct Walk<'a, 'b, F> {
     check: &'b mut F,
 }
 
-impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
-    fn tick(&mut self) -> Result<(), QueryError> {
+impl<F: FnMut() -> Result<(), CassieError>> Walk<'_, '_, F> {
+    fn tick(&mut self) -> Result<(), CassieError> {
         (self.check)()?;
         self.remaining = self
             .remaining
@@ -124,7 +124,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         Ok(())
     }
 
-    fn single(&self, state: State) -> Result<Directory<State>, QueryError> {
+    fn single(&self, state: State) -> Result<Directory<State>, CassieError> {
         let mut states = Directory::with_capacity(1, self.controls)?;
         states.push(state, self.controls)?;
         Ok(states)
@@ -135,7 +135,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         id: usize,
         mut state: State,
         end: usize,
-    ) -> Result<Directory<State>, QueryError> {
+    ) -> Result<Directory<State>, CassieError> {
         self.tick()?;
         let regex = self.regex;
         let node = &regex.nodes[id];
@@ -219,7 +219,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         children: &[usize],
         state: State,
         end: usize,
-    ) -> Result<Directory<State>, QueryError> {
+    ) -> Result<Directory<State>, CassieError> {
         let mut states = self.single(state)?;
         for child in children {
             self.tick()?;
@@ -244,7 +244,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         split_final: bool,
         state: State,
         end: usize,
-    ) -> Result<Directory<State>, QueryError> {
+    ) -> Result<Directory<State>, CassieError> {
         let (lo, hi) = (*bounds.start(), *bounds.end());
         let start = state.position;
         let tag_floor = state.tags.len();
@@ -303,7 +303,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         state: &mut State,
         child: usize,
         floor: usize,
-    ) -> Result<(), QueryError> {
+    ) -> Result<(), CassieError> {
         let end = self.regex.nodes[child].subtree_end;
         let mut retained = 0;
         for index in 0..state.tags.len() {
@@ -323,7 +323,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         child: usize,
         kind: LookAround,
         position: usize,
-    ) -> Result<bool, QueryError> {
+    ) -> Result<bool, CassieError> {
         let behind = matches!(kind, LookAround::LookBehind | LookAround::LookBehindNeg);
         let negative = matches!(kind, LookAround::LookAheadNeg | LookAround::LookBehindNeg);
         let mut start = if behind { 0 } else { position };
@@ -358,7 +358,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         slot: usize,
         casei: bool,
         end: usize,
-    ) -> Result<Option<usize>, QueryError> {
+    ) -> Result<Option<usize>, CassieError> {
         let Some(span) = state.captures[slot] else {
             return Ok(None);
         };
@@ -398,7 +398,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         Ok(Some(after))
     }
 
-    fn better(&mut self, candidate: &State, previous: &State) -> Result<bool, QueryError> {
+    fn better(&mut self, candidate: &State, previous: &State) -> Result<bool, CassieError> {
         match candidate.position.cmp(&previous.position) {
             Ordering::Greater => return Ok(true),
             Ordering::Less => return Ok(false),
@@ -440,7 +440,7 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
         tags: &[Tag],
         node: usize,
         offset: &mut usize,
-    ) -> Result<Option<Tag>, QueryError> {
+    ) -> Result<Option<Tag>, CassieError> {
         while let Some(tag) = tags.get(*offset).copied() {
             self.tick()?;
             *offset += 1;
@@ -453,5 +453,4 @@ impl<F: FnMut() -> Result<(), QueryError>> Walk<'_, '_, F> {
 }
 
 #[cfg(test)]
-#[path = "regex_constraint_tests.rs"]
 mod tests;

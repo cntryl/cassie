@@ -1,10 +1,10 @@
 //! Finite existing-type `generate_series` overload resolution.
-use crate::sql::ast::{Expr, FunctionCall};
-use crate::types::{extended::ExtendedType, DataType};
+use cassie_core::types::{extended::ExtendedType, DataType};
 use cassie_runtime::CassieError;
+use cassie_sql::ast::{Expr, FunctionCall};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Int4,
     Int8,
     Numeric,
@@ -12,15 +12,21 @@ pub(crate) enum Kind {
     TimestampTz,
 }
 
-pub(crate) struct Signature {
-    pub(crate) kind: Kind,
-    pub(crate) inputs: Vec<DataType>,
-    pub(crate) output: DataType,
+/// A resolved generate_series overload.
+pub struct Signature {
+    pub kind: Kind,
+    pub inputs: Vec<DataType>,
+    pub output: DataType,
 }
 
-pub(crate) fn resolve(
-    function: &FunctionCall,
-    mut argument_type: impl FnMut(&Expr) -> Option<DataType>,
+/// Resolves the generate_series overload for a function call.
+///
+/// # Errors
+///
+/// Returns an error when no finite overload matches the argument types.
+pub fn resolve<A>(
+    function: &FunctionCall<A>,
+    mut argument_type: impl FnMut(&Expr<A>) -> Option<DataType>,
 ) -> Result<Signature, CassieError> {
     let types = function
         .args
@@ -36,7 +42,12 @@ pub(crate) fn resolve(
     resolve_types(&types)
 }
 
-pub(crate) fn resolve_types(types: &[Option<DataType>]) -> Result<Signature, CassieError> {
+/// Resolves the generate_series overload for already-typed arguments.
+///
+/// # Errors
+///
+/// Returns an error when the argument count or types match no overload.
+pub fn resolve_types(types: &[Option<DataType>]) -> Result<Signature, CassieError> {
     let count = types.len();
     if !(2..=4).contains(&count) {
         return Err(undefined());
@@ -128,7 +139,9 @@ pub(crate) fn resolve_types(types: &[Option<DataType>]) -> Result<Signature, Cas
     })
 }
 
-pub(crate) fn undefined() -> CassieError {
+/// Returns the error reported for an undefined generate_series overload.
+#[must_use]
+pub fn undefined() -> CassieError {
     CassieError::Execution("function generate_series(...) does not exist".into())
 }
 fn is_timestamp(kind: &DataType) -> bool {

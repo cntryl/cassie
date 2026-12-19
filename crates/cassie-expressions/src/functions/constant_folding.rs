@@ -1,7 +1,9 @@
 //! The existing immutable scalar builtins qualified by constant planning.
 use super::FunctionId;
 
-pub(crate) fn is_immutable_scalar(id: FunctionId) -> bool {
+/// Reports whether a built-in scalar function is immutable for constant folding.
+#[must_use]
+pub fn is_immutable_scalar(id: FunctionId) -> bool {
     super::is_bytea_function(id)
         || matches!(
             id,

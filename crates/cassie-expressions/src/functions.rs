@@ -1,35 +1,41 @@
-//! Engine adapters over the SQL crate's portable builtin declarations.
+//! Built-in function adapters over the SQL crate's portable builtin declarations.
+
+pub use cassie_sql::registry::functions::*;
 
 mod constant_folding;
 mod datum_size;
-pub(crate) mod hashing;
+pub mod hashing;
 mod inputs;
 mod numeric_identity;
 mod percentile_identity;
-pub(crate) mod primitive_casts;
+pub mod primitive_casts;
+pub mod series_signature;
 mod table;
+pub mod timetz_format_signature;
 mod unsupported_server_control;
 mod unsupported_server_files;
 
 pub use cassie_sql::registry::functions::registry;
-pub(crate) use cassie_sql::registry::functions::*;
-pub(crate) use constant_folding::is_immutable_scalar;
-pub(crate) use datum_size::{datum_size_kind, is_column_size, DatumSizeKind};
-pub(crate) use inputs::{
+
+pub use constant_folding::is_immutable_scalar;
+pub use datum_size::{datum_size_kind, is_column_size, DatumSizeKind};
+pub use inputs::{
     aggregate_accepts_input, catalog_oid_input, has_distinct_equality, input_signature,
     FunctionInputSignature,
 };
-pub(crate) use numeric_identity::has_unselected_numeric;
-pub(crate) use percentile_identity::percentile_function_for_column;
-pub(crate) use table::catalog_table_columns;
-pub(crate) use unsupported_server_control::{
+pub use numeric_identity::has_unselected_numeric;
+pub use percentile_identity::percentile_function_for_column;
+pub use table::catalog_table_columns;
+pub use unsupported_server_control::{
     is_server_control_helper, rejection as reject_server_control,
 };
-pub(crate) use unsupported_server_files::rejection as reject_server_file_access;
+pub use unsupported_server_files::rejection as reject_server_file_access;
 
-use crate::sql::ast::{Expr, OrderExpr, SelectItem, WindowFunctionCall};
+use cassie_sql::ast::{Expr, OrderExpr, SelectItem, WindowFunctionCall};
 
-pub(crate) fn window_inputs(function: &WindowFunctionCall) -> impl Iterator<Item = &Expr> {
+/// Yields the direct argument, filter, partition, and ordering expressions of a window call.
+#[must_use]
+pub fn window_inputs<A>(function: &WindowFunctionCall<A>) -> impl Iterator<Item = &Expr<A>> {
     function
         .args
         .iter()
@@ -38,15 +44,19 @@ pub(crate) fn window_inputs(function: &WindowFunctionCall) -> impl Iterator<Item
         .chain(function.order_by.iter().map(|order| &order.expr))
 }
 
-pub(crate) fn contains_aggregate(expr: &Expr) -> bool {
+/// Reports whether an expression contains an aggregate function call.
+#[must_use]
+pub fn contains_aggregate<A>(expr: &Expr<A>) -> bool {
     expr.any_descendant_or_self(&mut |node| {
         matches!(node, Expr::Function(function) if is_aggregate_function(&function.name))
     })
 }
 
-pub(crate) fn projection_or_order_has_aggregate(
-    projection: &[SelectItem],
-    order: &[OrderExpr],
+/// Reports whether a projection or ordering list contains an aggregate.
+#[must_use]
+pub fn projection_or_order_has_aggregate<A>(
+    projection: &[SelectItem<A>],
+    order: &[OrderExpr<A>],
 ) -> bool {
     projection.iter().any(|item| match item {
         SelectItem::Function { function, .. } => {

@@ -1,15 +1,15 @@
-use crate::sql::ast::{
+use cassie_sql::ast::{
     CommonTableExpression, CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
-use crate::sql::ColumnIdentifierPath;
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 
 use super::FunctionId;
 
 /// Identifies a direct percentile-array output column exposed by a CTE or
 /// subquery. General SQL array columns keep their existing private identity.
-pub(crate) fn percentile_function_for_column(
-    source: &QuerySource,
-    ctes: &[CommonTableExpression],
+pub fn percentile_function_for_column<A>(
+    source: &QuerySource<A>,
+    ctes: &[CommonTableExpression<A>],
     column_name: &str,
 ) -> Option<FunctionId> {
     match source {
@@ -51,9 +51,9 @@ pub(crate) fn percentile_function_for_column(
     }
 }
 
-fn direct_percentile_function_for_source_index(
-    source: &QuerySource,
-    ctes: &[CommonTableExpression],
+fn direct_percentile_function_for_source_index<A>(
+    source: &QuerySource<A>,
+    ctes: &[CommonTableExpression<A>],
     index: usize,
 ) -> Option<FunctionId> {
     match source {
@@ -71,8 +71,8 @@ fn direct_percentile_function_for_source_index(
     }
 }
 
-fn projection_function_for_column(
-    projection: &[SelectItem],
+fn projection_function_for_column<A>(
+    projection: &[SelectItem<A>],
     aliases: &[String],
     column_name: &str,
 ) -> Option<FunctionId> {
@@ -89,7 +89,7 @@ fn projection_function_for_column(
         .and_then(|(_, item)| direct_percentile_function(item))
 }
 
-fn cte_select(cte: &CommonTableExpression) -> Option<&SelectStatement> {
+fn cte_select<A>(cte: &CommonTableExpression<A>) -> Option<&SelectStatement<A>> {
     let statement = match &cte.query {
         CteQuery::Simple(statement) => statement,
         CteQuery::Recursive { base, .. } => base,
@@ -100,7 +100,7 @@ fn cte_select(cte: &CommonTableExpression) -> Option<&SelectStatement> {
     Some(select)
 }
 
-fn projection_output_name(item: &SelectItem) -> Option<String> {
+fn projection_output_name<A>(item: &SelectItem<A>) -> Option<String> {
     match item {
         SelectItem::Wildcard => None,
         SelectItem::Column { name, alias } => alias.clone().or_else(|| {
@@ -120,7 +120,7 @@ fn projection_output_name(item: &SelectItem) -> Option<String> {
     }
 }
 
-fn direct_percentile_function(item: &SelectItem) -> Option<FunctionId> {
+fn direct_percentile_function<A>(item: &SelectItem<A>) -> Option<FunctionId> {
     let function = match item {
         SelectItem::Function { function, .. } => function,
         SelectItem::Expr {

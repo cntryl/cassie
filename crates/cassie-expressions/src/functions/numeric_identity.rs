@@ -1,8 +1,10 @@
 //! Preserve unimplemented NUMERIC identity at selected FLOAT8 boundaries.
-use crate::sql::ast::{CastIdentity, Expr};
-use crate::types::DataType;
+use cassie_core::types::DataType;
+use cassie_sql::ast::{CastIdentity, Expr};
 
-pub(crate) fn has_unselected_numeric(expression: &Expr) -> bool {
+/// Reports whether an expression contains an unselected numeric cast.
+#[must_use]
+pub fn has_unselected_numeric<A>(expression: &Expr<A>) -> bool {
     expression.any_descendant_or_self(&mut |node| {
         matches!(
             node,
@@ -13,7 +15,7 @@ pub(crate) fn has_unselected_numeric(expression: &Expr) -> bool {
         )
     }) || uncast_literal(expression)
 }
-fn uncast_literal(expression: &Expr) -> bool {
+fn uncast_literal<A>(expression: &Expr<A>) -> bool {
     if matches!(
         expression,
         Expr::Cast {

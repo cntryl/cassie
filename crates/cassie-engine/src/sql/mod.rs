@@ -14,7 +14,7 @@ pub(crate) mod catalog_scope;
 pub use cassie_sql::column_identifier::ColumnIdentifierPath;
 pub(crate) mod cte_identity;
 pub(crate) mod definition_guard;
-pub mod functions;
+pub use cassie_expressions::functions;
 pub(crate) mod numeric_comparison;
 pub mod pagination;
 mod parameters;
@@ -22,11 +22,11 @@ pub mod parser;
 pub(crate) use cassie_sql::projection_slot;
 pub(crate) mod subquery_outcome;
 pub(crate) use subquery_outcome::{SubqueryExprWidthError, SubqueryOutcome};
-pub(crate) mod series_signature;
+pub(crate) use cassie_expressions::functions::series_signature;
 mod source_identity;
 mod source_types;
 pub(crate) mod table_sources;
-pub(crate) mod timetz_format_signature;
+pub(crate) use cassie_expressions::functions::timetz_format_signature;
 pub(crate) use source_identity::physical_collection;
 pub(crate) use source_types::{
     source_field_type_map_with_ctes, source_field_type_map_with_parameters,

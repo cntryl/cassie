@@ -1,6 +1,7 @@
 //! Scalar SQL functions independent of the executor's row representation.
 
 pub mod encoding;
+pub mod functions;
 pub mod eval;
 pub mod interval_template;
 pub mod json_unique_keys;

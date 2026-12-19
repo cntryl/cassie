@@ -445,9 +445,14 @@ fn typed_function_arguments(
                 continue;
             }
             if let Some(kind) = types.expression_type(argument) {
-                common = super::common_case_type(common, kind).ok_or_else(|| {
-                    cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
-                })?;
+                common = cassie_binder::conditional::common_case_type(common, kind).ok_or_else(
+                    || {
+                        cassie_runtime::DiagnosticError::new(
+                            "42804",
+                            "ARRAY types cannot be matched",
+                        )
+                    },
+                )?;
             }
         }
         if common == DataType::Null {

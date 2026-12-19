@@ -1,10 +1,13 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use super::{float, original_operand, DataType, Expr};
 use crate::executor::batch::RowAccess;
 use crate::executor::filter::evaluate_expr_value;
+use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_binder::conditional::float_carrier;
+use cassie_core::types::DataType;
+use cassie_sql::definition_guard::original_operand;
 
 struct ReadOnceRow {
     entries: [(String, Value); 1],
@@ -37,7 +40,7 @@ fn assert_carrier(actual: &Value, expected: &Value) {
 fn should_preserve_generated_float_wrapper_evaluation() {
     // Arrange
     let operand = Expr::Column("n".into());
-    let generated = float(operand.clone());
+    let generated = float_carrier(operand.clone());
     let manual = Expr::Cast {
         expr: Box::new(Expr::Case {
             operand: None,
@@ -48,7 +51,7 @@ fn should_preserve_generated_float_wrapper_evaluation() {
         source_type: None,
         identity: crate::sql::ast::CastIdentity::Scalar,
     };
-    let repeated = float(generated.clone());
+    let repeated = float_carrier(generated.clone());
     let cases = [
         (
             Value::Int64(9_007_199_254_740_993),

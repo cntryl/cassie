@@ -56,11 +56,10 @@ pub(crate) fn join_equality_columns(
             Some((left, right, NumericComparisonDomain::Exact, nulls_equal))
         }
         (left, right) => {
-            let Expr::Column(left) = super::binder::generated_float_coercion_operand(left)? else {
+            let Expr::Column(left) = cassie_sql::definition_guard::original_operand(left)? else {
                 return None;
             };
-            let Expr::Column(right) = super::binder::generated_float_coercion_operand(right)?
-            else {
+            let Expr::Column(right) = cassie_sql::definition_guard::original_operand(right)? else {
                 return None;
             };
             Some((left, right, NumericComparisonDomain::Float8, nulls_equal))
@@ -76,8 +75,8 @@ pub(crate) fn generated_float_literal_constraint<'a>(
     op: &BinaryOp,
     right: &'a Expr,
 ) -> Option<(&'a str, BinaryOp, f64)> {
-    let left = super::binder::generated_float_coercion_operand(left)?;
-    let right = super::binder::generated_float_coercion_operand(right)?;
+    let left = cassie_sql::definition_guard::original_operand(left)?;
+    let right = cassie_sql::definition_guard::original_operand(right)?;
     let (field, integer, op) = match (left, right) {
         (Expr::Column(field), Expr::IntegerLiteral(integer)) => (field, integer, op.clone()),
         (Expr::IntegerLiteral(integer), Expr::Column(field)) => {

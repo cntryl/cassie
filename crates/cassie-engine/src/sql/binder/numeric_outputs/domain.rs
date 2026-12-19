@@ -72,8 +72,9 @@ impl OutputType {
             let mut next = Vec::new();
             for left in &candidates {
                 for right in &argument.candidates {
-                    let merged = inference::common_case_type(left.clone(), right.clone())
-                        .ok_or_else(|| {
+                    let merged =
+                        cassie_binder::conditional::common_case_type(left.clone(), right.clone())
+                            .ok_or_else(|| {
                             CassieError::Planner("incompatible result types".to_string())
                         })?;
                     push_distinct(&mut next, merged);

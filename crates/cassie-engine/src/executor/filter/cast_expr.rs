@@ -91,7 +91,7 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     }
     if identity == crate::sql::ast::CastIdentity::Scalar
         && *data_type == DataType::Float
-        && crate::sql::binder::generated_float_coercion_case_operand(expr).is_some()
+        && cassie_sql::definition_guard::case_operand(expr).is_some()
     {
         numeric_comparison::float_scalar(&value)
     } else {

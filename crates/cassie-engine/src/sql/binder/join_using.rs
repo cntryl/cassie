@@ -198,7 +198,7 @@ fn common_type(left: &DataType, right: &DataType, name: &str) -> Result<DataType
     if let Some((left, _)) = unbounded_string_type(left).zip(unbounded_string_type(right)) {
         return Ok(left);
     }
-    inference::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
+    cassie_binder::conditional::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
         DiagnosticError::new(
             "42804",
             format!(

@@ -29,7 +29,8 @@ impl Fold<'_, '_> {
             for kind in types {
                 let left = i32::try_from(element.type_oid()).unwrap_or(705);
                 let right = i32::try_from(kind.type_oid()).unwrap_or(705);
-                let Some(common) = binder::common_case_type(element, kind) else {
+                let Some(common) = cassie_binder::conditional::common_case_type(element, kind)
+                else {
                     self.occurrences.array_types(left, right)?;
                     return Ok(Some(Summary::unqualified()));
                 };

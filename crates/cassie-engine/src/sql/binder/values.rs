@@ -229,5 +229,5 @@ fn common_type(left: DataType, right: DataType) -> Option<DataType> {
     ) {
         return Some(left);
     }
-    super::inference::common_case_type(left, right)
+    cassie_binder::conditional::common_case_type(left, right)
 }

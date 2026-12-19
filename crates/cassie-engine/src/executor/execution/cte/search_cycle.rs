@@ -555,7 +555,7 @@ fn cycle_values(cycle: &CteCycle) -> Result<(Value, Value), QueryError> {
         (DataType::Null, other) | (other, DataType::Null) => other,
         (mark, default) if mark == default => mark,
         (mark, default) => {
-            crate::sql::binder::common_case_type(mark, default).ok_or_else(|| {
+            cassie_binder::conditional::common_case_type(mark, default).ok_or_else(|| {
                 QueryError::General("incompatible CYCLE mark and default types".into())
             })?
         }

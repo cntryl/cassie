@@ -426,9 +426,10 @@ impl ResultTypes {
                                 }
                             }
                         }
-                        result = super::inference::common_case_type(result, arg_type).ok_or_else(
-                            || CassieError::Planner("incompatible COALESCE result types".into()),
-                        )?;
+                        result = cassie_binder::conditional::common_case_type(result, arg_type)
+                            .ok_or_else(|| {
+                                CassieError::Planner("incompatible COALESCE result types".into())
+                            })?;
                     }
                 }
             }

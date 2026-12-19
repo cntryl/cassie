@@ -384,7 +384,7 @@ fn common_argument_type(
             ArgumentType::Unknown => continue,
             ArgumentType::Unqualified => return Ok(None),
         };
-        let Some(next) = binder::common_case_type(common, data_type) else {
+        let Some(next) = cassie_binder::conditional::common_case_type(common, data_type) else {
             return Ok(None);
         };
         common = next;

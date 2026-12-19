@@ -251,13 +251,12 @@ pub(super) fn append_search_cycle_fields(
             (DataType::Null, DataType::Null) => DataType::Text,
             (DataType::Null, other) | (other, DataType::Null) => other,
             (mark, default) if mark == default => mark,
-            (mark, default) => {
-                super::inference::common_case_type(mark, default).ok_or_else(|| {
+            (mark, default) => cassie_binder::conditional::common_case_type(mark, default)
+                .ok_or_else(|| {
                     CassieError::Planner(
                         "CYCLE mark and default values have incompatible types".into(),
                     )
-                })?
-            }
+                })?,
         };
         if !cycle_mark_type_has_inequality_operator(&mark_type) {
             return Err(CassieError::Unsupported(format!(

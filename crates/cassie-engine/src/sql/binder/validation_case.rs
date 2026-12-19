@@ -26,7 +26,7 @@ pub(super) fn case_operand_family(
         require_compatible_families(result_family, then_family, "CASE result")?;
         result_family = result_family.or(then_family);
         if let Some(branch_type) = super::super::inference::known_expr_type(then, field_types) {
-            result_type = super::super::inference::common_case_type(result_type, branch_type)
+            result_type = cassie_binder::conditional::common_case_type(result_type, branch_type)
                 .ok_or_else(|| CassieError::Planner("incompatible CASE result types".into()))?;
         }
     }
@@ -36,7 +36,7 @@ pub(super) fn case_operand_family(
         result_family = result_family.or(else_family);
         if let Some(branch_type) = super::super::inference::known_expr_type(else_expr, field_types)
         {
-            let _ = super::super::inference::common_case_type(result_type, branch_type)
+            let _ = cassie_binder::conditional::common_case_type(result_type, branch_type)
                 .ok_or_else(|| CassieError::Planner("incompatible CASE result types".into()))?;
         }
     }

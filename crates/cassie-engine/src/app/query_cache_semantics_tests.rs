@@ -25,7 +25,7 @@ fn strip_float_anchor(expression: &Expr, removed: &mut usize) -> Expr {
     let mut expression = expression.map_children(|child| strip_float_anchor(child, removed));
     if let Expr::Function(function) = &mut expression {
         if function.name.eq_ignore_ascii_case("coalesce")
-            && crate::sql::binder::coalesce_has_float_domain(function)
+            && cassie_binder::conditional::has_float_domain(function)
         {
             function.args.pop();
             *removed += 1;
@@ -139,7 +139,7 @@ fn probe(layer: Layer) -> Evidence {
                     return false;
                 };
                 expr.any_descendant_or_self(&mut |expr| {
-                    matches!(expr, Expr::Function(function) if crate::sql::binder::coalesce_has_float_domain(function))
+                    matches!(expr, Expr::Function(function) if cassie_binder::conditional::has_float_domain(function))
                 })
             }),
         old_plan_still_readable,

@@ -38,7 +38,9 @@ pub(crate) fn infer_window_return_type(
                         parameter_types,
                     )
                 })
-                .and_then(|default| super::inference::common_case_type(value.clone(), default));
+                .and_then(|default| {
+                    cassie_binder::conditional::common_case_type(value.clone(), default)
+                });
             return common.unwrap_or(value);
         }
         "first_value" | "last_value" | "nth_value" => {

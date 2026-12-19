@@ -6,11 +6,10 @@ pub(crate) use expressions::{
     data_type_for_parameter_oid, infer_expr_type, integer_literal_type, known_expr_type,
 };
 
-#[path = "inference_types.rs"]
-mod types;
-pub(crate) use types::common_case_type;
 #[path = "inference_projection.rs"]
 mod projection;
+#[path = "inference_types.rs"]
+mod types;
 use projection::projection_schema;
 #[path = "inference_aliases.rs"]
 mod aliases;

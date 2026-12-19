@@ -96,7 +96,7 @@ pub(super) fn inferred_type(
             .map(|(_, value)| value)
             .chain(else_expr.as_deref())
             .try_fold(DataType::Null, |common, value| {
-                super::super::inference::common_case_type(
+                cassie_binder::conditional::common_case_type(
                     common,
                     inferred_type(value, functions, params)?,
                 )

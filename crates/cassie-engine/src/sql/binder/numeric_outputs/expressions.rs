@@ -4,6 +4,7 @@ use super::{
     OutputType,
 };
 use crate::sql::functions::FunctionReturnType;
+use cassie_sql::definition_guard::original_operand;
 
 impl Analyzer<'_> {
     pub(super) fn expression(
@@ -29,9 +30,7 @@ impl Analyzer<'_> {
                     let mut output = OutputType::fixed(data_type.clone());
                     output.proven_float8 = false;
                     output
-                } else if let Some(original) =
-                    super::super::result_coercion::original_operand(expression)
-                {
+                } else if let Some(original) = original_operand(expression) {
                     self.expression(original, lookup)?
                 } else {
                     OutputType::fixed(data_type.clone())
@@ -230,7 +229,7 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some((left, right)) = elements {
-            if let Some(element) = inference::common_case_type(left, right) {
+            if let Some(element) = cassie_binder::conditional::common_case_type(left, right) {
                 return Ok(Some(OutputType::fixed(DataType::Array(Box::new(element)))));
             }
         }
@@ -290,11 +289,11 @@ impl Analyzer<'_> {
             if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
                 continue;
             }
-            element =
-                inference::common_case_type(element, self.expression(argument, lookup)?.data_type)
-                    .ok_or_else(|| {
-                        CassieError::Execution("ARRAY types cannot be matched".into())
-                    })?;
+            element = cassie_binder::conditional::common_case_type(
+                element,
+                self.expression(argument, lookup)?.data_type,
+            )
+            .ok_or_else(|| CassieError::Execution("ARRAY types cannot be matched".into()))?;
         }
         while let DataType::Array(inner) = element {
             element = *inner;

@@ -337,6 +337,9 @@ impl ExecutionResultCache {
 }
 
 fn touch(order: &mut VecDeque<ExecutionResultCacheKey>, key: &ExecutionResultCacheKey) {
+    if order.back() == Some(key) {
+        return;
+    }
     if let Some(position) = order.iter().position(|entry| entry == key) {
         let owned = order.remove(position).expect("located cache key");
         order.push_back(owned);

@@ -140,6 +140,62 @@ fn should_evict_the_least_recently_used_result_key_after_a_hit() {
 }
 
 #[test]
+fn should_preserve_eviction_order_after_repeated_most_recent_hits() {
+    // Arrange
+    let producer = TestControls::new(RequestMemory::new(65_536));
+    let reader = TestControls::new(RequestMemory::new(65_536));
+    let cache = ExecutionResultCache::default();
+    let settings = CacheSettings {
+        enabled: true,
+        max_entries: 2,
+        max_bytes: 65_536,
+    };
+    let older = key(1);
+    let recent = ExecutionResultCacheKey {
+        params_hash: 7,
+        ..older.clone()
+    };
+    let newest = key(2);
+    let store = |key, text| cache.store(key, result(&producer, text), settings, || 1, || 1);
+    assert_eq!(store(&older, "older").bypass_reason(), None);
+    assert_eq!(store(&recent, "recent").bypass_reason(), None);
+
+    // Act
+    let first = cache.lookup(&recent).expect("most recent hit");
+    let pinned = cache
+        .lookup_with_controls(&recent, &reader, true)
+        .expect("view fits")
+        .expect("repeated hit");
+    let promoted = cache.lookup(&older).expect("older hit");
+    let outcome = store(&newest, "newest");
+
+    // Assert
+    assert_eq!(outcome.bypass_reason(), None);
+    assert_eq!(outcome.evictions(), 1);
+    assert_eq!(cache.size().0, 2);
+    let state = cache.state.lock().expect("cache state");
+    assert!(state.order.iter().eq([&older, &newest]));
+    drop(state);
+    assert!(cache.lookup(&recent).is_none());
+    assert!(cache
+        .lookup(&older)
+        .expect("promoted")
+        .shares_storage(&promoted));
+    assert!(cache.lookup(&newest).is_some());
+    assert!(first.shares_storage(&pinned));
+    drop((first, promoted));
+    cache.invalidate();
+    assert_eq!(cache.size(), (0, 0));
+    assert_eq!(cache.retained_bytes(), 0);
+    assert_eq!(pinned.rows(), &[vec![Value::String("recent".into())]]);
+    assert_eq!(producer.memory.current_bytes(), pinned.retained_bytes());
+    assert_eq!(reader.memory.current_bytes(), pinned.admission().bytes());
+    drop(pinned);
+    assert_eq!(producer.memory.current_bytes(), 0);
+    assert_eq!(reader.memory.current_bytes(), 0);
+}
+
+#[test]
 fn should_reclaim_cache_ownership_before_reacquiring_after_shared_pressure() {
     // Arrange
     let shared = RequestMemory::new(65_536);

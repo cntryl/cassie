@@ -1,14 +1,14 @@
 use crate::app::{Cassie, CassieError};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{
+use crate::runtime::QueryExecutionControls;
+use cassie_core::types::lanes::{LaneValidity, RawLanes};
+use cassie_core::types::Value;
+use cassie_storage::adapter::{
     column_vector_test_support::{
         read_column_vector_batches, read_row_documents, TestColumnVectorBatch,
     },
     query_scan_control_test_guard,
 };
-use crate::runtime::QueryExecutionControls;
-use cassie_core::types::lanes::{LaneValidity, RawLanes};
-use cassie_core::types::Value;
 use std::time::Instant;
 
 const ALL_TYPES: &str = "s SMALLINT, i INT, b BIGINT, f FLOAT, t BOOLEAN, x TEXT, v VARCHAR(8), \

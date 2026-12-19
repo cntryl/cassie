@@ -119,3 +119,9 @@ pub fn decode_column_batch_manifest_for_test(
 ) -> Result<cassie_core::catalog::ColumnBatchMetadata, crate::StorageCodecError> {
     decode_manifest(bytes)
 }
+
+#[cfg(test)]
+mod boolean_tests;
+
+#[cfg(test)]
+mod numeric_tests;

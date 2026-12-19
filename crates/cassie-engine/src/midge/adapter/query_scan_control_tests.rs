@@ -1,6 +1,6 @@
 use std::sync::{Arc, Barrier};
 
-use super::{
+use cassie_storage::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
     should_cancel_controlled_query_scan,
 };

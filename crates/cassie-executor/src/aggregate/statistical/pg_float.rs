@@ -1,12 +1,11 @@
 //! PostgreSQL's FLOAT8 Youngs–Cramer transition for a proven cast carrier.
 
-use crate::app::CassieError;
-use crate::types::extended::TypeInputError;
+use cassie_core::types::extended::TypeInputError;
 
-use super::QueryError;
+use super::AggregateError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum FloatCast {
+pub enum FloatCast {
     Float8,
     Real,
 }
@@ -19,7 +18,7 @@ pub(super) struct PgFloatMoments {
 }
 
 impl PgFloatMoments {
-    pub(super) fn update(&mut self, value: f64) -> Result<(), QueryError> {
+    pub(super) fn update(&mut self, value: f64) -> Result<(), AggregateError> {
         let n = self.count + 1.0;
         let sum = self.sum + value;
         let mut sxx = self.sxx;
@@ -42,7 +41,7 @@ impl PgFloatMoments {
         Ok(())
     }
 
-    pub(super) fn merge(&mut self, other: &Self) -> Result<(), QueryError> {
+    pub(super) fn merge(&mut self, other: &Self) -> Result<(), AggregateError> {
         if other.count == 0.0 {
             return Ok(());
         }
@@ -82,9 +81,9 @@ impl PgFloatMoments {
     }
 }
 
-fn overflow() -> QueryError {
-    QueryError::Cassie(CassieError::TypeInput(TypeInputError {
+fn overflow() -> AggregateError {
+    AggregateError::TypeInput(TypeInputError {
         sqlstate: "22003",
         message: "value out of range: overflow".to_owned(),
-    }))
+    })
 }

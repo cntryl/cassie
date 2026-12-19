@@ -1,4 +1,5 @@
 //! Typed row conversion, sample selection and selection-aware column access.
+pub mod aggregate;
 pub mod column_vector_eligibility;
 pub mod join;
 pub mod ordering;

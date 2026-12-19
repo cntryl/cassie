@@ -1,5 +1,6 @@
 //! Streaming numeric aggregate boundary over the common typed transport.
-use super::boolean::BooleanState;
+use super::boolean;
+use cassie_executor::aggregate::boolean::BooleanState;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
 use crate::app::{Cassie, CassieSession};
@@ -42,7 +43,7 @@ pub(super) enum State {
 
 impl State {
     fn new(name: &str) -> Option<Self> {
-        if let Some(state) = BooleanState::new(name) {
+        if let Some(state) = boolean::state_for(name) {
             return Some(Self::Boolean(state));
         }
         if name.eq_ignore_ascii_case("count") {
@@ -133,9 +134,9 @@ impl State {
         match self {
             Self::Boolean(state) => Ok(state.finish()),
             Self::Count(count) => Ok(Value::Int64(count)),
-            Self::Sum { sum, seen: true } => sum.finish_value(),
+            Self::Sum { sum, seen: true } => sum.finish_value().map_err(QueryError::from),
             Self::Sum { seen: false, .. } | Self::Avg { count: 0, .. } => Ok(Value::Null),
-            Self::Avg { sum, count } => sum.finish_mean(count),
+            Self::Avg { sum, count } => sum.finish_mean(count).map_err(QueryError::from),
             Self::MinMax { selected, .. } => Ok(selected.unwrap_or(Value::Null)),
         }
     }

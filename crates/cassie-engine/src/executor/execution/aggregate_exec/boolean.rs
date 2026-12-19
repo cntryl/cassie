@@ -1,55 +1,14 @@
-//! Boolean aggregate transition and partial-state laws shared by row and typed paths.
+//! Engine lookup of the boolean aggregate family; the fold lives in `cassie-executor`.
 
-use crate::executor::QueryError;
 use crate::sql::functions::{self, FunctionId};
-use crate::types::Value;
+use cassie_executor::aggregate::boolean::BooleanState;
 
-#[derive(Clone)]
-pub(super) struct BooleanState {
-    all: bool,
-    value: Option<bool>,
-}
-
-impl BooleanState {
-    pub(super) fn new(name: &str) -> Option<Self> {
-        let all = match functions::function(name)?.id {
-            FunctionId::BoolAnd => true,
-            FunctionId::BoolOr => false,
-            _ => return None,
-        };
-        Some(Self { all, value: None })
-    }
-
-    pub(super) fn empty_partial(&self) -> Self {
-        Self {
-            all: self.all,
-            value: None,
-        }
-    }
-
-    pub(super) fn update(&mut self, value: bool) {
-        self.value = Some(self.value.map_or(value, |current| {
-            if self.all {
-                current && value
-            } else {
-                current || value
-            }
-        }));
-    }
-
-    pub(super) fn merge(&mut self, later: &Self) -> Result<(), QueryError> {
-        if self.all != later.all {
-            return Err(QueryError::General(
-                "Boolean aggregate states have different operations".to_owned(),
-            ));
-        }
-        if let Some(value) = later.value {
-            self.update(value);
-        }
-        Ok(())
-    }
-
-    pub(super) fn finish(self) -> Value {
-        self.value.map_or(Value::Null, Value::Bool)
-    }
+/// The boolean fold for the aggregate `name`, or `None` when it is not `bool_and`/`bool_or`.
+pub(super) fn state_for(name: &str) -> Option<BooleanState> {
+    let all = match functions::function(name)?.id {
+        FunctionId::BoolAnd => true,
+        FunctionId::BoolOr => false,
+        _ => return None,
+    };
+    Some(BooleanState::new(all))
 }

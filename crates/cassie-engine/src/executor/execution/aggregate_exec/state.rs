@@ -7,13 +7,17 @@ use crate::sql::ast::FunctionCall;
 use crate::types::typed::TypedValue;
 use crate::types::Value;
 
-use super::bitwise::BitwiseState;
-use super::boolean::BooleanState;
-use super::regression::RegressionAccumulator;
+use super::bitwise;
+use super::boolean;
+use cassie_executor::aggregate::bitwise::BitwiseState;
+use cassie_executor::aggregate::boolean::BooleanState;
+use super::regression;
+use cassie_executor::aggregate::regression::RegressionAccumulator;
 use super::retained_change::{value_retained_bytes, RetainedChange};
-use super::state_numeric::integer_overflow;
-pub(super) use super::state_numeric::{AvgSum, NumericSum};
-use super::statistical::StatisticalAccumulator;
+use cassie_executor::aggregate::numeric::integer_overflow;
+pub(super) use cassie_executor::aggregate::numeric::{AvgSum, NumericSum};
+use super::statistical;
+use cassie_executor::aggregate::statistical::StatisticalAccumulator;
 use super::{AggregateExecutionContext, AggregateSpec, QueryError};
 
 #[derive(Clone)]
@@ -106,7 +110,7 @@ pub(super) enum AggregateAccumulator {
         max: bool,
     },
     /// `sum`/`avg` over `interval` inputs.
-    Interval(super::interval_aggregate::IntervalAggregate),
+    Interval(cassie_executor::aggregate::interval::IntervalAggregate),
     Regression(RegressionAccumulator),
     Statistical(StatisticalAccumulator),
 }
@@ -236,16 +240,16 @@ impl AggregateAccumulator {
         function: &FunctionCall,
         arguments: &[crate::sql::ast::Expr],
     ) -> Self {
-        if let Some(state) = RegressionAccumulator::new(function) {
+        if let Some(state) = regression::accumulator_for(function) {
             return Self::Regression(state);
         }
-        if let Some(state) = StatisticalAccumulator::new_with_arguments(function, arguments) {
+        if let Some(state) = statistical::accumulator_for(function, arguments) {
             return Self::Statistical(state);
         }
-        if let Some(state) = BooleanState::new(&function.name) {
+        if let Some(state) = boolean::state_for(&function.name) {
             return Self::Boolean(state);
         }
-        if let Some(state) = BitwiseState::new(function) {
+        if let Some(state) = bitwise::state_for(function) {
             return Self::Bitwise(state);
         }
         if crate::sql::functions::function(&function.name)
@@ -337,7 +341,7 @@ impl AggregateAccumulator {
                 Value::Null => {}
                 value => return Err(non_numeric_input(function, &value)),
             },
-            Self::Bitwise(state) => state.update(function, value)?,
+            Self::Bitwise(state) => state.update(&function.name, value)?,
             Self::AnyValue { selected } => {
                 if selected.is_none() && !matches!(value, Value::Null) {
                     let change = RetainedChange::replaced(selected.as_ref(), &value, None, None);

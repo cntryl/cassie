@@ -1,11 +1,11 @@
 use super::{
-    normalize_relation_name, resolve_relation_path, virtual_views, BindingContext, CassieError,
-    Catalog, HashSet,
+    normalize_relation_name, resolve_relation_path, virtual_views, BindingContext, Catalog, HashSet,
 };
 use super::{schema_alter_constraints, schema_checks, schema_defaults};
 use crate::sql::ast::IdentifierPath;
 use crate::sql::binder::normalize_new_relation_path;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub fn bind_create_table(
     mut statement: crate::sql::ast::CreateTableStatement,

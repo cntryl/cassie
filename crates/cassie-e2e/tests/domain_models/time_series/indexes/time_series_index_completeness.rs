@@ -539,11 +539,11 @@ fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
 fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan() {
     // Arrange
     use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    use cassie_runtime::controls::scan_control::current_query_scan_control_scope;
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
     use cassie_storage::adapter::StorageError;
-    use cassie_storage::adapter::{
-        current_query_scan_control_scope, query_scan_control_test_guard,
-        set_query_scan_cancellation_after_entries, StorageRequestContext,
-    };
+    use cassie_storage::adapter::StorageRequestContext;
 
     let (cassie, path) = fixture("time-series-canceled-repair");
     let original_memberships = membership_entries(&cassie);

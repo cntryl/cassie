@@ -131,7 +131,7 @@ fn should_reject_unselected_postgres_char_type_spelling() {
     let failures = cases
         .iter()
         .filter_map(|sql| match fixture.execute(sql) {
-            Err(cassie::app::CassieError::Unsupported(_)) => None,
+            Err(cassie_runtime::CassieError::Unsupported(_)) => None,
             Err(error) => Some(format!("{sql}: expected unsupported type, got {error}")),
             Ok(result) => Some(format!(
                 "{sql}: expected unsupported type, got {:?} / {}",

@@ -1,7 +1,7 @@
 //! #1363: filtered vector results follow the session snapshot through update, delete, rollback
 //! and a lowered query-memory budget, and never return a forbidden row.
 
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 use crate::support_vector_filtered::{
     assert_exact_page, assert_valid_page, corpus_for, function_sql, is_tenant_a, measured, open,

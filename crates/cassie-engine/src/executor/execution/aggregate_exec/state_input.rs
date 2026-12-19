@@ -230,7 +230,7 @@ impl AggregateAccumulator {
         function: &FunctionCall,
         row: &BatchRow,
         value_context: &AggregateValueContext<'_>,
-        controls: Option<&crate::runtime::QueryExecutionControls>,
+        controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     ) -> Result<Option<RetainedChange>, QueryError> {
         let user_functions = value_context.user_functions;
         let Some(value) = selected_input(function, row, value_context)? else {

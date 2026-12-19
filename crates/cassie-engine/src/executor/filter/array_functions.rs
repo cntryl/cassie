@@ -45,7 +45,7 @@ pub(super) fn evaluate(
 
 fn array_value(
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory_admitted: bool,
 ) -> Result<Value, QueryError> {
     let [Value::String(serialized)] = args else {
@@ -73,7 +73,7 @@ fn array_value(
     drop(parse_memory);
     array
         .map(Value::Array)
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 fn array_storage_parse_error(
@@ -82,7 +82,7 @@ fn array_storage_parse_error(
 ) -> QueryError {
     match error {
         crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-            QueryError::Cassie(crate::app::CassieError::ArrayInput(
+            QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(
                 crate::runtime::accounted::json_arena::syntax_error(input),
             ))
         }
@@ -137,7 +137,7 @@ fn append_or_prepend(
     function: &str,
 ) -> Result<Value, QueryError> {
     if source.dimensions().len() > 1 {
-        return Err(crate::app::CassieError::Unsupported(format!(
+        return Err(cassie_runtime::CassieError::Unsupported(format!(
             "{function} only supports one-dimensional arrays"
         ))
         .into());
@@ -194,18 +194,18 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
         .iter()
         .map(|value| match value {
             Value::Int64(length) if *length >= 0 => i32::try_from(*length).map_err(|_| {
-                crate::app::CassieError::ArrayInput(
+                cassie_runtime::CassieError::ArrayInput(
                     "array_fill dimensions must be nonnegative integers".into(),
                 )
             }),
-            _ => Err(crate::app::CassieError::ArrayInput(
+            _ => Err(cassie_runtime::CassieError::ArrayInput(
                 "array_fill dimensions must be nonnegative integers".into(),
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
     let bounds = if let Some(Value::Array(bounds)) = lower_bounds.first() {
         if bounds.dimensions().len() > 1 || bounds.elements().len() != lengths.len() {
-            return Err(crate::app::CassieError::ArrayInput(
+            return Err(cassie_runtime::CassieError::ArrayInput(
                 "array_fill lower bounds must match dimensions".into(),
             )
             .into());
@@ -215,11 +215,11 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
             .iter()
             .map(|value| match value {
                 Value::Int64(bound) => i32::try_from(*bound).map_err(|_| {
-                    crate::app::CassieError::ArrayInput(
+                    cassie_runtime::CassieError::ArrayInput(
                         "array_fill lower bounds must be integers".into(),
                     )
                 }),
-                _ => Err(crate::app::CassieError::ArrayInput(
+                _ => Err(cassie_runtime::CassieError::ArrayInput(
                     "array_fill lower bounds must be integers".into(),
                 )),
             })
@@ -238,7 +238,7 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
         })
         .collect::<Vec<_>>();
     if dimensions.len() > 6 {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "number of array dimensions exceeds the maximum allowed (6)".into(),
         )
         .into());
@@ -251,7 +251,7 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
                 .and_then(|length| count.checked_mul(length))
         })
         .ok_or_else(|| {
-            crate::app::CassieError::ArrayInput(
+            cassie_runtime::CassieError::ArrayInput(
                 "array_fill dimensions exceed supported size".into(),
             )
         })?;
@@ -260,12 +260,14 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
     }
     let mut elements = Vec::new();
     elements.try_reserve_exact(count).map_err(|_| {
-        crate::app::CassieError::ArrayInput("array_fill dimensions exceed available memory".into())
+        cassie_runtime::CassieError::ArrayInput(
+            "array_fill dimensions exceed available memory".into(),
+        )
     })?;
     elements.resize(count, fill.clone());
     crate::types::SqlArray::new(dimensions, elements)
         .map(Value::Array)
-        .map_err(|message| crate::app::CassieError::ArrayInput(message).into())
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
 fn array_to_string(args: &[Value]) -> Result<Value, QueryError> {
@@ -400,7 +402,7 @@ fn array_length(args: &[Value]) -> Result<Value, QueryError> {
         return Err(invalid_call("array_length"));
     };
     if *dimension <= 0 {
-        return Err(crate::app::CassieError::ArrayInput(
+        return Err(cassie_runtime::CassieError::ArrayInput(
             "array_subscript_error: dimension must be greater than zero".to_string(),
         )
         .into());
@@ -468,7 +470,7 @@ fn array_position(args: &[Value]) -> Result<Value, QueryError> {
     let start = match rest {
         [] => None,
         [Value::Null] => {
-            return Err(crate::app::CassieError::InvalidParameterValue(
+            return Err(cassie_runtime::CassieError::InvalidParameterValue(
                 "initial position must not be null".into(),
             )
             .into());
@@ -542,7 +544,7 @@ fn array_positions(args: &[Value]) -> Result<Value, QueryError> {
         .collect();
     crate::types::SqlArray::from_elements(positions)
         .map(Value::Array)
-        .map_err(|error| crate::app::CassieError::ArrayInput(error).into())
+        .map_err(|error| cassie_runtime::CassieError::ArrayInput(error).into())
 }
 
 fn array_ndims(args: &[Value]) -> Result<Value, QueryError> {
@@ -606,7 +608,7 @@ fn array_sort(args: &[Value]) -> Result<Value, QueryError> {
         return Ok(value.clone());
     };
     if array.dimensions().len() > 1 {
-        return Err(crate::app::CassieError::Unsupported(
+        return Err(cassie_runtime::CassieError::Unsupported(
             "array_sort does not support multidimensional arrays".into(),
         )
         .into());
@@ -667,13 +669,13 @@ fn array_sample(args: &[Value]) -> Result<Value, QueryError> {
         };
     };
     if *count < 0 {
-        return Err(crate::app::CassieError::InvalidParameterValue(
+        return Err(cassie_runtime::CassieError::InvalidParameterValue(
             "sample size must not be negative".into(),
         )
         .into());
     }
     if array.dimensions().len() > 1 {
-        return Err(crate::app::CassieError::Unsupported(
+        return Err(cassie_runtime::CassieError::Unsupported(
             "array_sample does not support multidimensional arrays".into(),
         )
         .into());
@@ -709,7 +711,7 @@ fn trim_array(args: &[Value]) -> Result<Value, QueryError> {
         };
     };
     if *count < 0 {
-        return Err(crate::app::CassieError::InvalidParameterValue(
+        return Err(cassie_runtime::CassieError::InvalidParameterValue(
             "trim length must not be negative".into(),
         )
         .into());
@@ -805,7 +807,7 @@ fn option_bool(value: Option<&Value>, default: bool, function: &str) -> Result<b
     match value {
         None => Ok(default),
         Some(Value::Bool(value)) => Ok(*value),
-        Some(Value::Null) => Err(crate::app::CassieError::InvalidParameterValue(format!(
+        Some(Value::Null) => Err(cassie_runtime::CassieError::InvalidParameterValue(format!(
             "{function} options must not be null"
         ))
         .into()),
@@ -829,7 +831,7 @@ fn shaped_array(
 
 fn check_search_dimensions(array: &crate::types::SqlArray) -> Result<(), QueryError> {
     if array.dimensions().len() > 1 {
-        return Err(crate::app::CassieError::Unsupported(
+        return Err(cassie_runtime::CassieError::Unsupported(
             "searching for elements in multidimensional arrays is not supported".into(),
         )
         .into());
@@ -839,7 +841,7 @@ fn check_search_dimensions(array: &crate::types::SqlArray) -> Result<(), QueryEr
 
 fn dimension_index(dimension: i64) -> Result<usize, QueryError> {
     if dimension <= 0 {
-        return Err(crate::app::CassieError::ArrayInput(
+        return Err(cassie_runtime::CassieError::ArrayInput(
             "array_subscript_error: dimension must be greater than zero".into(),
         )
         .into());
@@ -848,5 +850,5 @@ fn dimension_index(dimension: i64) -> Result<usize, QueryError> {
 }
 
 fn invalid_call(name: &str) -> QueryError {
-    crate::app::CassieError::Execution(format!("{name} requires SQL array arguments")).into()
+    cassie_runtime::CassieError::Execution(format!("{name} requires SQL array arguments")).into()
 }

@@ -1,10 +1,11 @@
 use super::{
     AnalyzerConfig, BatchRow, BinaryHeap, FulltextIndexOptions, HybridTopKSpec, QueryError,
-    QueryExecutionControls, TokenizedFulltextDocument, TokenizedHybridDocument, Value,
+    TokenizedFulltextDocument, TokenizedHybridDocument, Value,
 };
 use cassie_executor::retrieval::ranked_candidate::{push_top_k, RankedCandidate};
+use cassie_runtime::controls::QueryExecutionControls;
 
-type Reservation = crate::runtime::QueryMemoryReservation;
+type Reservation = cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct AccountedScoredCandidates {
     candidates: BinaryHeap<RankedCandidate>,
@@ -217,7 +218,8 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{AccountedScoredCandidates, QueryExecutionControls, RankedCandidate};
+    use super::{AccountedScoredCandidates, RankedCandidate};
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_reserve_before_retaining_a_scored_candidate_given_an_exhausted_budget() {

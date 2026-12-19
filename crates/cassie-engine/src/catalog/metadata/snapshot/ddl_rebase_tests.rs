@@ -4,8 +4,8 @@ use std::time::Instant;
 use super::Catalog;
 use crate::catalog::{canonical_relation_name, DatabaseMeta, IndexKind, IndexMeta};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

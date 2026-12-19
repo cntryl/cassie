@@ -1,8 +1,9 @@
 //! Lifecycle laws of tables mapped by property graphs (#1255).
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::PropertyGraphMeta;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 const SOCIAL: &str = "CREATE PROPERTY GRAPH social
   VERTEX TABLES (people AS person KEY (id) LABEL person PROPERTIES (id, name))

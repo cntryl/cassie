@@ -1,13 +1,16 @@
 //! Admitted COPY descriptor and storage authority across the wire stream.
 
 use super::{
-    Arc, CassieError, CassieSession, Catalog, Mutex, SessionTransactionState,
-    SessionTransactionStatus, StatementMutationBatch,
+    Arc, CassieSession, Catalog, Mutex, SessionTransactionState, SessionTransactionStatus,
+    StatementMutationBatch,
 };
 use crate::app::Cassie;
 use crate::catalog::ControlledCatalogSnapshot;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::CopyStorageSnapshot;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::sync::Weak;
 use std::time::Duration;
 
@@ -203,7 +206,7 @@ fn copy_string(
     let memory = controls.reserve_query_memory(value.len())?;
     let mut text = String::new();
     text.try_reserve_exact(value.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > value.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY identifier capacity".into(),
@@ -231,7 +234,7 @@ fn copy_search_path(
         let base = controls.reserve_query_memory(0)?;
         let mut memory;
         let mut copy;
-        (copy, memory) = crate::runtime::owned_memory::try_reserve_vec(length, &base)?;
+        (copy, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &base)?;
         for index in 0..length {
             controls.check_interruption()?;
             let value = path
@@ -276,7 +279,7 @@ fn copy_canonical_schema(
     let memory = controls.reserve_query_memory(length)?;
     let mut text = String::new();
     text.try_reserve_exact(length)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > length {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY schema capacity".into(),
@@ -320,7 +323,7 @@ fn copy_binding_context(
     let mut memory;
     let mut search_path;
     (search_path, memory) =
-        crate::runtime::owned_memory::try_reserve_vec(raw_path.len().max(1), &base)?;
+        cassie_runtime::memory::owned::try_reserve_vec(raw_path.len().max(1), &base)?;
     for entry in raw_path {
         controls.check_interruption()?;
         let schema = if entry == super::super::USER_SEARCH_PATH_ENTRY {
@@ -642,7 +645,7 @@ impl CassieSession {
 
 fn stale_copy() -> CassieError {
     CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message: "COPY owner no longer matches the active transaction".to_owned(),
     }
 }

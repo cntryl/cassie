@@ -1,5 +1,5 @@
 use super::ServerTls;
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 type Loader = fn(
     Option<&str>,

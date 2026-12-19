@@ -227,13 +227,13 @@ fn canonical_conflict_probe_payload(
     cassie: &Cassie,
     table: &str,
     payload: &serde_json::Value,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<crate::runtime::accounted::Accounted<serde_json::Value>, QueryError> {
-    use crate::app::CassieError;
     use crate::executor::execution::index_probe_canonicalization::{
         canonicalize_typed_index_probe, probe_field_type,
     };
     use crate::runtime::accounted::json::retained_bytes;
+    use cassie_runtime::CassieError;
 
     let mut memory = controls.reserve_query_memory(retained_bytes(payload)?)?;
     let mut canonical = payload.clone();
@@ -275,8 +275,8 @@ fn conflict_probe_workspace(
     value: &serde_json::Value,
     data_type: &crate::types::DataType,
 ) -> Result<usize, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
     use crate::types::{extended::ExtendedType, DataType};
+    use cassie_runtime::memory::retained::{add, mul};
 
     let carrier = value
         .as_str()
@@ -287,7 +287,7 @@ fn conflict_probe_workspace(
             // the carrier, parser limbs, normalized coefficient, and printable
             // negative or positive key can overlap during the rewrite.
             mul(
-                crate::executor::retained_memory::numeric_input_bytes(text)?,
+                cassie_runtime::memory::retained::numeric_input_bytes(text)?,
                 8,
             )?
         }
@@ -310,7 +310,7 @@ pub(super) fn find_insert_conflict_row_id(
     statement: &crate::sql::ast::InsertStatement,
     payload: &serde_json::Value,
     schema: &CollectionSchema,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<String>, QueryError> {
     let Some(on_conflict) = statement.on_conflict.as_ref() else {
         return Ok(None);
@@ -373,15 +373,15 @@ fn conflict_payload_fields(
 
 pub(super) struct ExcludedArgs {
     pub(super) values: HashMap<String, Value>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 pub(super) fn excluded_local_args(
     payload: &serde_json::Value,
     schema: &CollectionSchema,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<ExcludedArgs, QueryError> {
-    use crate::executor::retained_memory::{add, serialized_json_bytes};
+    use cassie_runtime::memory::retained::{add, serialized_json_bytes};
     controls.check_interruption()?;
     let object = payload.as_object();
     let mut bytes = 0;
@@ -436,8 +436,8 @@ pub(super) fn excluded_local_args(
     })
 }
 
-fn excluded_entry_bytes(field: &str) -> Result<usize, crate::app::CassieError> {
-    use crate::executor::retained_memory::{add, mul};
+fn excluded_entry_bytes(field: &str) -> Result<usize, cassie_runtime::CassieError> {
+    use cassie_runtime::memory::retained::{add, mul};
     add(
         mul(field.len(), 6)?,
         std::mem::size_of::<(String, Value)>() * 4 + 64,

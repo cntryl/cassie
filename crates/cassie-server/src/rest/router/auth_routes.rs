@@ -193,7 +193,7 @@ async fn authenticate_rest_request(
         })
         .await
         .map_err(|error| match error {
-            RestBlockingError::Engine(crate::app::CassieError::Unauthorized) => {
+            RestBlockingError::Engine(cassie_runtime::CassieError::Unauthorized) => {
                 (StatusCode::UNAUTHORIZED, "unauthorized".to_string())
             }
             RestBlockingError::TimedOut => (

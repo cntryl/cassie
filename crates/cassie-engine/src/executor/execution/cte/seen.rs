@@ -4,13 +4,11 @@ use std::mem::size_of;
 
 #[cfg(test)]
 use super::retention_tests;
-use super::{
-    check_timeout, row_signature, QueryError, QueryExecutionControls, RetainedRows, SemanticKey,
-    Value,
-};
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
+use super::{check_timeout, row_signature, QueryError, RetainedRows, SemanticKey, Value};
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
 
 pub(super) struct SeenRows<'fields> {
     fields: &'fields [crate::types::FieldSchema],
@@ -65,7 +63,7 @@ impl<'fields> SeenRows<'fields> {
                     Value::Json(value) => mul(serialized_json_bytes(value)?, 2)?.max(128),
                     Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 0,
                     Value::Typed(typed) => typed.heap_bytes(),
-                    Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value)?,
+                    Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 };
                 add(bytes, heap)
             },

@@ -1,8 +1,9 @@
 //! Pattern variables of a `GRAPH_TABLE` and the mappings and properties they select (#1256).
 
-use super::{CassieError, DataType};
+use super::DataType;
 use crate::catalog::{GraphLabelMeta, PropertyGraphMeta};
 use crate::sql::ast::{GraphTable, GraphVariableKind};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 const UNDEFINED_OBJECT: &str = "42704";

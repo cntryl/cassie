@@ -11,13 +11,13 @@ use crate::catalog::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     CreatePropertyGraph, GraphEndpoint, GraphLabel, IdentifierPath, PropertyGraphAction,
     PropertyGraphStatement,
 };
 use crate::types::DataType;
 use cassie_binder::BindingContext;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::DiagnosticError;
 use cassie_runtime::QueryResult;
 
@@ -290,8 +290,8 @@ impl Source {
             ));
         }
         Self::of_table(cassie, &canonical).ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::CatalogObjectNotFound {
-                kind: crate::app::CatalogObjectKind::Relation,
+            QueryError::Cassie(cassie_runtime::CassieError::CatalogObjectNotFound {
+                kind: cassie_runtime::CatalogObjectKind::Relation,
                 name: table.as_str().to_owned(),
             })
         })

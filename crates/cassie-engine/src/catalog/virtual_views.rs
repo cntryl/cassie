@@ -118,7 +118,7 @@ pub fn rows(
     midge: &Midge,
     name: &str,
     session: Option<&CassieSession>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     rows_for_database(
         catalog,
         midge,
@@ -134,7 +134,7 @@ pub(crate) fn rows_with_default_database(
     name: &str,
     session: Option<&CassieSession>,
     default_database: &str,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let current_database = Some(
         session
             .and_then(CassieSession::current_database)
@@ -149,7 +149,7 @@ fn rows_for_database(
     name: &str,
     session: Option<&CassieSession>,
     current_database: Option<&str>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let name = normalize_name(name);
     if name == "pg_catalog.pg_settings" {
         return Some(Ok(pg_settings_rows(session)));
@@ -309,7 +309,7 @@ fn pg_catalog_rows_for(
     midge: &Midge,
     name: &str,
     current_database: Option<&str>,
-) -> Option<Result<Vec<VirtualRow>, crate::app::CassieError>> {
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     if name == "pg_catalog.pg_attribute" {
         return Some(
             virtual_views_pg::pg_attribute(catalog, midge, current_database)

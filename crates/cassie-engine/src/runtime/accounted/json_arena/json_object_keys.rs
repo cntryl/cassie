@@ -1,8 +1,9 @@
 //! Capacity-coupled object-key Value construction from a retained arena.
 use super::{Forest, Kind, NodeId};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "json_object_keys_sort.rs"]
 mod sort;
@@ -11,15 +12,19 @@ pub(crate) use sort::{cancel_object_keys_sort_compare_once, cancel_object_keys_s
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_VISIT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_VISIT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(crate) fn cancel_object_keys_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_object_keys_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
-pub(crate) fn cancel_object_keys_visit_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_object_keys_visit_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_VISIT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
@@ -60,7 +65,7 @@ struct Building {
 impl Building {
     fn new(length: usize, controls: &QueryExecutionControls) -> Result<Self, CassieError> {
         let empty = controls.reserve_query_memory(0)?;
-        let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(length, &empty)?;
+        let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &empty)?;
         drop(empty);
         Ok(Self { values, memory })
     }
@@ -69,7 +74,7 @@ impl Building {
         let text_memory = controls.reserve_query_memory(key.len())?;
         let mut text = String::new();
         text.try_reserve_exact(key.len())
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if text.capacity() > key.len() {
             return Err(CassieError::ResourceLimit(
                 "JSON object key exceeded its admission".into(),

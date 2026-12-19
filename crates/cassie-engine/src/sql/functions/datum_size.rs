@@ -1,7 +1,7 @@
 //! Static argument identity for selected uncompressed PostgreSQL datum sizes.
-use crate::app::CassieError;
 use crate::sql::ast::{CastIdentity, Expr};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy)]
 pub(crate) enum DatumSizeKind {

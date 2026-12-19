@@ -1,10 +1,9 @@
 //! Lower the JOIN USING name scope without discarding either physical input.
 
 use super::super::{inference, BindingContext, DataType, Expr, HashMap, QuerySource, Schema};
-use super::{
-    namespaces, CassieError, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement,
-};
+use super::{namespaces, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement};
 use crate::sql::ast::{BinaryOp, CastIdentity, JoinKind};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 #[derive(Clone)]

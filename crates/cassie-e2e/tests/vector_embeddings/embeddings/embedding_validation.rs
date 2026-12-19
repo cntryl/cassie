@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::support_sql as support;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig, OpenAiRuntimeConfig,
     VoyageRuntimeConfig,
@@ -12,6 +12,7 @@ use cassie::embeddings::{
     Interruption, VectorIndexMetadata, VectorIndexRecord, VectorIndexType, DEFAULT_EMBEDDING_MODEL,
 };
 use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
+use cassie_runtime::CassieError;
 use support::*;
 
 fn openai_runtime(base_url: String) -> CassieRuntimeConfig {

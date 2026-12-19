@@ -55,7 +55,7 @@ impl Catalog {
     pub fn reject_composite_relation_name(
         &self,
         name: &str,
-    ) -> Result<(), crate::app::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         if self.composite_type_exists(name) {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42P07",

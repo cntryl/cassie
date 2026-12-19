@@ -4,12 +4,14 @@ use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
 use std::mem::size_of;
 
 use crate::catalog::DEFAULT_SCHEMA;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::owned_memory::allocation_error;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::allocation_error;
+use cassie_runtime::memory::retained::{add, mul};
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(super) fn admitted_execution_result_cache_key(

@@ -8,13 +8,14 @@
 use super::grouped::{Groups, Shape};
 use super::workers::Diagnostics;
 use super::{consume, consume_spec, predicate, Spec, State};
-use crate::executor::retained_memory::mul;
 use crate::executor::scan::PartitionedScan;
 use crate::executor::typed_batch::{check_controls, TypedBatch};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::mul;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

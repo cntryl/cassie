@@ -3,18 +3,18 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Mutex, Weak};
 use std::time::Duration;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
 type PauseChannels = (SyncSender<usize>, Receiver<()>);
 
 #[derive(Debug)]
-pub(super) struct CopyTestPause {
+pub struct CopyTestPause {
     armed: AtomicBool,
     channels: Mutex<Option<PauseChannels>>,
 }
 
 impl CopyTestPause {
-    pub(super) fn new() -> (Self, Receiver<usize>, SyncSender<()>) {
+    pub fn new() -> (Self, Receiver<usize>, SyncSender<()>) {
         let (staged_tx, staged_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
         (
@@ -27,7 +27,7 @@ impl CopyTestPause {
         )
     }
 
-    pub(super) fn reach(&self, ordinal: usize) -> Result<(), CassieError> {
+    pub fn reach(&self, ordinal: usize) -> Result<(), CassieError> {
         if !self.armed.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
@@ -61,7 +61,7 @@ pub struct CopyTestPauseGuard {
 }
 
 impl CopyTestPauseGuard {
-    pub(super) fn new(
+    pub fn new(
         pause: Weak<CopyTestPause>,
         staged: Receiver<usize>,
         resume: SyncSender<()>,
@@ -109,8 +109,8 @@ impl Drop for CopyTestPauseGuard {
 #[cfg(test)]
 mod tests {
     use super::CopyTestPause;
-    use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::controls::ExecutionSettings;
+    use crate::controls::{QueryCancellationHandle, QueryExecutionControls};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -122,7 +122,7 @@ mod tests {
         let pause = Arc::new(pause);
         owned.attach_copy_test_pause(Arc::clone(&pause));
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             owned,
         );
@@ -158,12 +158,12 @@ mod tests {
         let (pause, staged, resume) = CopyTestPause::new();
         owned.attach_copy_test_pause(Arc::new(pause));
         let owned_controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             owned,
         );
         let unrelated =
-            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+            QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
 
         // Act
         let unrelated_result = unrelated.copy_row_staged(1);
@@ -197,7 +197,7 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let pause_guard = owned.pause_after_copy_row_staged();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             owned,
         );

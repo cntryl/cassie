@@ -1,15 +1,15 @@
 //! Checked comparison of rich values in borrowed native arrays.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{typed::TypedValue, SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::cmp::Ordering;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_RIGHT_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_RIGHT_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(super) fn cancel_right_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_right_copy_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_RIGHT_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]

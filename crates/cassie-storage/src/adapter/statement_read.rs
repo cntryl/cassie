@@ -33,7 +33,7 @@ pub struct StorageRequestContext<'a> {
     deadline: Option<Instant>,
     deadline_origin: DeadlineOrigin,
     memory: RequestMemory,
-    scan_control: Option<&'a super::QueryScanControlScope>,
+    scan_control: Option<&'a cassie_runtime::controls::scan_control::QueryScanControlScope>,
 }
 
 /// Owned request authority retained by the native publication wait scope.
@@ -114,15 +114,16 @@ impl<'a> StorageRequestContext<'a> {
     #[must_use]
     pub const fn with_scan_control(
         mut self,
-        scan_control: Option<&'a super::QueryScanControlScope>,
+        scan_control: Option<&'a cassie_runtime::controls::scan_control::QueryScanControlScope>,
     ) -> Self {
         self.scan_control = scan_control;
         self
     }
 
     pub(super) fn should_cancel_controlled_query_scan(&self) -> bool {
-        self.scan_control
-            .is_some_and(super::QueryScanControlScope::should_cancel)
+        self.scan_control.is_some_and(
+            cassie_runtime::controls::scan_control::QueryScanControlScope::should_cancel,
+        )
     }
 
     #[must_use]

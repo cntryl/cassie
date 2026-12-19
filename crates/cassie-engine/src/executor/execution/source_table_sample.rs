@@ -44,7 +44,7 @@ pub(super) fn execute(
     for row in batches.into_iter().flatten() {
         check_timeout(env.controls)?;
         ordinal = ordinal.checked_add(1).ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit(
+            cassie_runtime::CassieError::ResourceLimit(
                 "TABLESAMPLE row ordinal exceeds the supported range".into(),
             )
         })?;
@@ -82,7 +82,7 @@ fn evaluate_numeric(
     )?;
     match value {
         Value::Int64(value) => value.to_string().parse::<f64>().map_err(|_| {
-            crate::app::CassieError::InvalidParameterValue(
+            cassie_runtime::CassieError::InvalidParameterValue(
                 "TABLESAMPLE argument must be numeric".into(),
             )
             .into()
@@ -90,11 +90,11 @@ fn evaluate_numeric(
         Value::Float64(value) => Ok(value),
         Value::Typed(TypedValue::Real(value)) => Ok(f64::from(value)),
         Value::Typed(TypedValue::Numeric(value)) => Ok(value.to_f64()),
-        Value::Null => Err(crate::app::CassieError::InvalidParameterValue(
+        Value::Null => Err(cassie_runtime::CassieError::InvalidParameterValue(
             "TABLESAMPLE argument must not be null".into(),
         )
         .into()),
-        _ => Err(crate::app::CassieError::InvalidParameterValue(
+        _ => Err(cassie_runtime::CassieError::InvalidParameterValue(
             "TABLESAMPLE argument must be numeric".into(),
         )
         .into()),
@@ -102,7 +102,7 @@ fn evaluate_numeric(
 }
 
 fn invalid_percentage() -> QueryError {
-    crate::app::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
+    cassie_runtime::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
         "2202H",
         "TABLESAMPLE percentage must be between 0 and 100",
     )))

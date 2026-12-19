@@ -7,11 +7,12 @@ use crate::catalog::{
     SequenceMeta,
 };
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::collections::BTreeSet;
 
-use super::{CaptureBoundary, Catalog, QueryExecutionControls};
+use super::{CaptureBoundary, Catalog};
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
@@ -191,7 +192,7 @@ fn should_admit_the_complete_delta_owner_before_cloning_any_map() {
     // Assert
     assert!(matches!(
         rejected,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(copied.get(), 0);
     assert_eq!(below.current_query_memory_bytes(), 0);
@@ -255,7 +256,7 @@ fn should_admit_sparse_nested_delta_backing_before_any_output_copy() {
     // Assert
     assert!(matches!(
         rejected,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(copied.get(), 0);
     assert_eq!(below.current_query_memory_bytes(), 0);
@@ -299,7 +300,7 @@ fn should_release_a_partially_cloned_delta_when_canceled() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(copied.get(), 3);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -425,9 +426,15 @@ fn should_preserve_exact_float_identity_without_allocating_comparison_state() {
     let controls = controls(0);
 
     // Act
-    let same_nan = nan.exact_eq(&same, &controls).expect("same NaN");
-    let changed_nan = nan.exact_eq(&different, &controls).expect("other NaN");
-    let changed_zero = 0.0_f64.exact_eq(&-0.0, &controls).expect("signed zero");
+    let same_nan = nan
+        .exact_eq(&same, &super::SnapshotCaptureControls(&controls))
+        .expect("same NaN");
+    let changed_nan = nan
+        .exact_eq(&different, &super::SnapshotCaptureControls(&controls))
+        .expect("other NaN");
+    let changed_zero = 0.0_f64
+        .exact_eq(&-0.0, &super::SnapshotCaptureControls(&controls))
+        .expect("signed zero");
 
     // Assert
     assert!(same_nan);
@@ -460,7 +467,7 @@ fn should_cancel_metadata_comparison_at_the_actual_map_lock_wait() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

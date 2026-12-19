@@ -4,7 +4,7 @@ use super::{Catalog, ExactMetadataEq};
 use crate::catalog::{
     MaterializedProjectionState, ProjectionFreshness, ProjectionKind, ProjectionMeta,
 };
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 impl Catalog {
     pub(crate) fn publish_materialized_projection_stale_mark(
@@ -21,10 +21,11 @@ impl Catalog {
             collection.clone_into(&mut updated.collection);
         }
         let mut projections = self.state.projections().write();
-        let Some(current) = projections
-            .get_mut(collection)
-            .filter(|current| current.exact_eq(&previous, controls).unwrap_or(false))
-        else {
+        let Some(current) = projections.get_mut(collection).filter(|current| {
+            current
+                .exact_eq(&previous, &super::SnapshotCaptureControls(controls))
+                .unwrap_or(false)
+        }) else {
             // A generic publisher may have installed a new definition or
             // active version while the durable stale mark was finishing.
             self.bump_version();

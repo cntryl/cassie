@@ -2,9 +2,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::observe_next_unique_transaction_wait_for_test;
-use crate::app::{Cassie, CassieError, CassieSession, TransactionErrorKind};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 enum WaitEvent {
     ReachedWait,
@@ -79,7 +81,7 @@ fn should_classify_structured_unique_wait_diagnostics_as_unique_violations() {
     );
 
     // Act
-    let class = crate::runtime::error_class(&error);
+    let class = cassie_runtime::error_class(&error);
 
     // Assert
     assert_eq!(class, "unique_violation");
@@ -842,7 +844,7 @@ fn should_clear_canceled_insert_wait_on_an_update_owner() {
             .expect("stage UPDATE unique value");
     }
     let waiter = cassie.create_session("issue_1465_canceled_waiter", None);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let wait_cancellation = cancellation.clone();
     let _observer = observe_next_unique_transaction_wait_for_test(move || {
         wait_cancellation.cancel();

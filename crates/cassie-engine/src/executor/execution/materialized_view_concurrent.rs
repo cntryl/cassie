@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::{catalog, Cassie, FunctionMeta, QueryError, QueryExecutionControls};
+use super::{catalog, Cassie, FunctionMeta, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 pub(crate) fn refresh_materialized_view_concurrently_external(

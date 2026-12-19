@@ -25,9 +25,9 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::data_type_clone_bytes;
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::data_type_clone_bytes;
+use cassie_runtime::CassieError;
 
 pub(crate) type RowEntries = Vec<(String, Value)>;
 pub(crate) type RowAliases = Vec<(String, usize)>;
@@ -44,7 +44,7 @@ pub(crate) struct BatchRow {
     outer_scope: Option<Arc<Self>>,
     data_types: Option<Arc<Vec<DataType>>>,
     // A clone keeps its origin alive; this lease never admits the clone's new allocations.
-    query_memory: Option<Arc<crate::runtime::QueryMemoryReservation>>,
+    query_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
     // Row-owned allocations must be destroyed before their operator reservation.
     operator_memory: Option<Arc<operator_memory::OperatorMemory>>,
 }
@@ -118,7 +118,7 @@ impl BatchRow {
     pub(crate) fn retained_buffer_spare_bytes(&self) -> Result<usize, CassieError> {
         use std::mem::size_of;
 
-        use crate::executor::retained_memory::{add, mul};
+        use cassie_runtime::memory::retained::{add, mul};
 
         let bytes = add(
             mul(
@@ -172,13 +172,15 @@ impl BatchRow {
         self.data_types.clone()
     }
 
-    pub(crate) fn query_memory(&self) -> Option<Arc<crate::runtime::QueryMemoryReservation>> {
+    pub(crate) fn query_memory(
+        &self,
+    ) -> Option<Arc<cassie_runtime::controls::QueryMemoryReservation>> {
         self.query_memory.clone()
     }
 
     pub(crate) fn with_query_memory(
         mut self,
-        query_memory: Option<Arc<crate::runtime::QueryMemoryReservation>>,
+        query_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
     ) -> Self {
         self.query_memory = query_memory;
         self
@@ -309,7 +311,7 @@ pub(crate) trait RowAccess {
     fn operator_memory(&self) -> Option<Arc<OperatorMemory>> {
         None
     }
-    fn query_memory(&self) -> Option<Arc<crate::runtime::QueryMemoryReservation>> {
+    fn query_memory(&self) -> Option<Arc<cassie_runtime::controls::QueryMemoryReservation>> {
         None
     }
     fn get(&self, name: &str) -> Option<&Value>;
@@ -347,7 +349,7 @@ impl RowAccess for BatchRow {
     fn operator_memory(&self) -> Option<Arc<OperatorMemory>> {
         BatchRow::operator_memory(self)
     }
-    fn query_memory(&self) -> Option<Arc<crate::runtime::QueryMemoryReservation>> {
+    fn query_memory(&self) -> Option<Arc<cassie_runtime::controls::QueryMemoryReservation>> {
         BatchRow::query_memory(self)
     }
     fn maximum_type_heap_bytes(&self) -> Result<usize, CassieError> {
@@ -543,9 +545,14 @@ pub(crate) fn collect_batch_stream(
 
 pub(crate) fn collect_batch_stream_accounted(
     stream: &mut dyn BatchStream,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(Vec<BatchRow>, Vec<crate::runtime::QueryMemoryReservation>), crate::executor::QueryError>
-{
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<
+    (
+        Vec<BatchRow>,
+        Vec<cassie_runtime::controls::QueryMemoryReservation>,
+    ),
+    crate::executor::QueryError,
+> {
     let mut rows = Vec::new();
     let mut reservations = Vec::new();
     while let Some(batch) = stream.next_batch()? {

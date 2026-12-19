@@ -386,7 +386,7 @@ fn should_preserve_indexed_alias_pagination_context() {
     );
     assert!(matches!(
         denied,
-        Err(cassie::app::CassieError::InsufficientPrivilege)
+        Err(cassie_runtime::CassieError::InsufficientPrivilege)
     ));
     assert_eq!(fixture.rows("SELECT score FROM public.records").len(), 4);
 }

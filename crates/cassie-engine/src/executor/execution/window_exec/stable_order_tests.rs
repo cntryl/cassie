@@ -1,8 +1,8 @@
 //! Stable window permutation admission and cancellation witnesses.
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

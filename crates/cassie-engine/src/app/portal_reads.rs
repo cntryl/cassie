@@ -1,5 +1,6 @@
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::sql::ast::{QuerySource, SelectItem};
+use cassie_runtime::CassieError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortalReadSpec {

@@ -27,14 +27,10 @@ use crate::embeddings::{
     openai::{OpenAiProvider, OpenAiProviderConfig},
     tei::{TeiProvider, TeiProviderConfig},
     voyage::{VoyageProvider, VoyageProviderConfig},
-    DistanceMetric, Embedding, EmbeddingError, NormalizedVectorRecord, VectorIndexRecord,
-    VectorIndexType,
+    DistanceMetric, Embedding, NormalizedVectorRecord, VectorIndexRecord, VectorIndexType,
 };
-use crate::executor::{vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError};
-use crate::runtime::{
-    query_cache, QueryCancellationHandle, QueryExecutionControls, RuntimeFeedbackKey,
-    RuntimeFeedbackObservation, RuntimeState,
-};
+use crate::executor::{vector_prefilter_fallback_reason, vector_prefilter_supported};
+use crate::runtime::{query_cache, RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeState};
 use crate::sql::ast::{
     QueryStatement, TransactionAction, TransactionIsolation, TransactionStatement,
 };
@@ -74,7 +70,8 @@ mod copy_csv;
 pub mod copy_decode;
 #[doc(hidden)]
 pub mod enum_parameters;
-mod error;
+mod error_conversions;
+pub(crate) use error_conversions::sql_error;
 mod feedback_pending;
 pub mod network_sessions;
 mod session;
@@ -92,15 +89,6 @@ use cache::{
     current_time_millis, NormalizedVectorCacheEntry, NormalizedVectorCacheKey, PlanCacheProvenance,
     QueryEmbeddingCacheKey, VectorSearchResultCacheKey,
 };
-#[doc(hidden)]
-#[must_use]
-pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
-    error::unsupported_sql_error(sql)
-}
-pub use error::{
-    CassieError, CatalogObjectKind, OwnedNumericLiteralError, RetryableStorageError,
-    StorageRetryKind,
-};
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
 pub(crate) use session::is_projection_write_mode;
 pub use session::CassieSession;
@@ -110,7 +98,7 @@ pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransac
 pub(crate) use session::{
     CommandCatalogScope, ConflictIntentInput, CopyBindingContext, SessionRandom, SessionReadScope,
     SharedCollectionChanges, StagedWriteSnapshot, StatementDataRead, StatementMutationBatch,
-    StatementReadScope, TransactionRowChange,
+    StatementReadControls, StatementReadScope, TransactionRowChange,
 };
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};
@@ -119,8 +107,6 @@ pub(crate) use session::{
     MAX_PREPARED_PER_SESSION,
 };
 pub(crate) use session_objects::parameter_type_display as prepared_parameter_type_display;
-#[doc(hidden)]
-pub use session_objects::SessionObjectError;
 #[doc(hidden)]
 pub use session_settings::{all as all_session_settings, SettingKind, SettingSpec};
 pub use skip_notice::SkipNotice;
@@ -208,7 +194,6 @@ mod composite_unique_keys;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
-mod transaction_error;
 mod transaction_unique_waits;
 pub(crate) use composite_unique_keys::{
     collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,
@@ -224,7 +209,6 @@ pub(crate) use transaction_unique_waits::{
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;
-pub use transaction_error::TransactionErrorKind;
 #[doc(hidden)]
 pub use transaction_semantics::implicit_ddl_supported;
 mod vector_helpers;

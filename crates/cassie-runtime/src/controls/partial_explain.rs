@@ -1,13 +1,13 @@
 use super::QueryExecutionControls;
-use crate::app::CassieError;
-pub(crate) use cassie_runtime::request::ExplainPhase;
+use crate::request::ExplainPhase;
+use crate::CassieError;
 
 impl QueryExecutionControls {
-    pub(crate) fn explain_input_rows<T>(&self, batches: &[Vec<T>]) -> Option<usize> {
+    pub fn explain_input_rows<T>(&self, batches: &[Vec<T>]) -> Option<usize> {
         self.request.explain_input_rows(batches)
     }
 
-    pub(crate) fn with_partial_explain<T>(
+    pub fn with_partial_explain<T>(
         &self,
         analyze: bool,
         execute: impl FnOnce(&Self) -> Result<T, CassieError>,
@@ -30,7 +30,7 @@ impl QueryExecutionControls {
         })
     }
 
-    pub(crate) fn with_explain_phase<T, E>(
+    pub fn with_explain_phase<T, E>(
         &self,
         phase: ExplainPhase,
         completed_input: Option<usize>,
@@ -49,16 +49,16 @@ impl QueryExecutionControls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::CassieRuntimeLimits;
+    use crate::controls::ExecutionSettings;
     use std::time::Instant;
 
     #[test]
     fn should_preserve_memory_admission_at_the_query_budget_boundary() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            &ExecutionSettings {
                 query_memory_budget_bytes: 1024,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             },
             Instant::now(),
         );
@@ -91,10 +91,10 @@ mod tests {
     fn should_preserve_the_deepest_observed_phase_for_a_denied_growth() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            &ExecutionSettings {
                 query_memory_budget_bytes: 1024,
                 query_timeout_ms: 0,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             },
             Instant::now(),
         );
@@ -127,10 +127,10 @@ mod tests {
     fn should_keep_partial_actuals_isolated_between_executions() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
+            &ExecutionSettings {
                 query_memory_budget_bytes: 1024,
                 query_timeout_ms: 0,
-                ..CassieRuntimeLimits::default()
+                ..ExecutionSettings::default()
             },
             Instant::now(),
         );

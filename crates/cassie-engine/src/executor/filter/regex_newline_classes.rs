@@ -4,7 +4,7 @@ use regex_syntax::ast::{self, Ast, ClassBracketed, ClassSetItem, Visitor};
 
 use super::pattern_memory::{syntax_scratch, PatternText};
 use super::{invalid_regular_expression, resource_limit, QueryError};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[derive(Default)]
 struct NegatedClasses {

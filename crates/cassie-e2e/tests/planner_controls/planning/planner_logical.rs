@@ -1,5 +1,4 @@
 #![allow(unused_imports, dead_code)]
-use cassie::app::CassieError;
 use cassie::catalog::{Catalog, CollectionStorageMode, IndexKind, IndexMeta};
 use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
@@ -10,6 +9,7 @@ use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
 use cassie_planner::physical::Operator;
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {

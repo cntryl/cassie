@@ -1,6 +1,6 @@
 use super::sort_iter;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]

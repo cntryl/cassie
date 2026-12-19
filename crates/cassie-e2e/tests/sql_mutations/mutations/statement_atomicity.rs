@@ -1,8 +1,8 @@
 //! PostgreSQL 18.6 mutation and data-modifying CTE gaps for #823, #825 and #834.
 
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::task::JoinHandle;

@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use cassie_runtime::cache::{ExecutionResultCache, PlanCacheKey};
 use serde::{Deserialize, Serialize};
 
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfigError, CassieRuntimeLimits};
 use crate::planner::physical::PhysicalPlan;
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::{error_class, CassieError};
 
 #[path = "runtime/accounted.rs"]
 #[doc(hidden)]
@@ -24,24 +25,21 @@ pub use admission::OverflowGuard;
 #[doc(hidden)]
 pub use admission::PgwireQueryAdmission;
 pub(crate) use admission::{PgwireWorkerAdmission, QueryWorkerPermit};
-#[path = "runtime/aggregate_test_pause.rs"]
-pub(crate) mod aggregate_test_pause;
+#[path = "runtime/aggregate_pause_guard.rs"]
+mod aggregate_pause_guard;
 #[path = "runtime/cache_state.rs"]
 mod cache_state;
 #[path = "runtime/column_batch_metrics.rs"]
 pub(crate) mod column_batch_metrics;
-#[path = "runtime/controls.rs"]
-mod controls;
-#[path = "runtime/execution_control.rs"]
-mod execution_control;
+#[path = "runtime/controls_state.rs"]
+mod controls_state;
 #[doc(hidden)]
-pub use aggregate_test_pause::{
+pub use aggregate_pause_guard::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
 };
-pub(crate) use controls::{memory_budget_error, ExplainPhase};
 #[path = "runtime/statement_work.rs"]
 mod statement_work;
-pub(crate) use cassie_runtime::controls::{StatementWork, StatementWorkCounts};
+pub(crate) use cassie_runtime::controls::StatementWorkCounts;
 #[path = "runtime/pgwire_secret_key.rs"]
 mod pgwire_secret_key;
 #[doc(hidden)]
@@ -49,22 +47,6 @@ pub use pgwire_secret_key::{
     PgwireSecretKey, PGWIRE_SECRET_KEY_LONG_BYTES, PGWIRE_SECRET_KEY_MAX_BYTES,
     PGWIRE_SECRET_KEY_MIN_BYTES,
 };
-#[path = "runtime/sleep_test_pause.rs"]
-mod sleep_test_pause;
-#[doc(hidden)]
-pub use sleep_test_pause::{pause_next_query_at_sleep_entry, QuerySleepTestPauseGuard};
-#[path = "runtime/regex_test_pause.rs"]
-mod regex_test_pause;
-#[doc(hidden)]
-pub use regex_test_pause::{pause_next_query_after_regex_search, QueryRegexTestPauseGuard};
-#[path = "runtime/scoring_test_pause.rs"]
-mod scoring_test_pause;
-#[doc(hidden)]
-pub use scoring_test_pause::QueryScoringTestBoundary;
-#[path = "runtime/copy_test_pause.rs"]
-mod copy_test_pause;
-#[doc(hidden)]
-pub use copy_test_pause::CopyTestPauseGuard;
 #[path = "runtime/dml_metrics.rs"]
 mod dml_metrics;
 #[path = "runtime/execution_result_cache.rs"]
@@ -90,9 +72,6 @@ mod operator_workers;
 #[doc(hidden)]
 pub mod test_sync;
 pub(crate) use operator_workers::OperatorWorkerGuard;
-#[path = "runtime/owned_memory.rs"]
-#[doc(hidden)]
-pub mod owned_memory;
 #[cfg(feature = "replay-benchmark-observation")]
 #[path = "runtime/pgwire_observation.rs"]
 mod pgwire_observation;
@@ -135,7 +114,6 @@ pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRe
 use cassie_runtime::engine_support::{
     adjust_signed, current_time_millis, duration_ms, status_class, touch,
 };
-pub use controls::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{
     normalized_feedback_key, observation_is_outlier, recompute_feedback_confidence,
@@ -143,8 +121,8 @@ pub(crate) use feedback::{
     OPERATOR_FEEDBACK_CONFIDENCE_FLOOR_BPS, OPERATOR_FEEDBACK_MIN_STABLE_SAMPLES,
 };
 pub use fulltext::{FulltextIndexOptions, FulltextIndexOptionsCacheKey};
+pub use helpers::sql_fingerprint;
 use helpers::{apply_feedback_observation, prune_feedback_by_age};
-pub use helpers::{error_class, sql_fingerprint};
 pub(crate) use hybrid_metrics::HybridRetrievalDiagnostics;
 pub(crate) use join_metrics::VectorizedJoinInputRows;
 pub use pgwire_state::PgwireSessionGuard;
@@ -153,14 +131,6 @@ pub use pgwire_state::{PgwireBackendRegistration, PgwireQueryCancellationGuard};
 pub use schema_epochs::RunningQueryGuard;
 use schema_epochs::SchemaEpochTracker;
 pub use snapshots::*;
-
-#[derive(Debug)]
-enum QueryTestPause {
-    Sleep(sleep_test_pause::QuerySleepTestPause),
-    Regex(regex_test_pause::QueryRegexTestPause),
-    Scoring(scoring_test_pause::ScoringTestPause),
-    Copy(Arc<copy_test_pause::CopyTestPause>),
-}
 
 #[derive(Debug, Default)]
 struct RuntimeFeedbackState {

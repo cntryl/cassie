@@ -1,13 +1,13 @@
 use super::OwnedNumericLiteralError;
-use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use crate::controls::ExecutionSettings;
+use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
+        &ExecutionSettings {
             query_memory_budget_bytes: budget,
-            ..CassieRuntimeLimits::default()
+            ..ExecutionSettings::default()
         },
         Instant::now(),
     )
@@ -42,10 +42,7 @@ fn should_reject_numeric_diagnostic_when_its_owner_exceeds_budget() {
     let result = OwnedNumericLiteralError::syntax("invalid", &controls);
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(crate::app::CassieError::ResourceLimit(_))
-    ));
+    assert!(matches!(result, Err(crate::CassieError::ResourceLimit(_))));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
@@ -69,12 +66,12 @@ fn should_hold_numeric_range_diagnostic_with_preserve_its_exact_message() {
 fn should_classify_owned_numeric_errors_like_existing_type_input_errors() {
     // Arrange
     let controls = controls(4096);
-    let error = crate::app::CassieError::OwnedNumericLiteral(
+    let error = crate::CassieError::OwnedNumericLiteral(
         OwnedNumericLiteralError::range(&controls).expect("admitted error"),
     );
 
     // Act
-    let class = crate::runtime::error_class(&error);
+    let class = crate::error_class(&error);
 
     // Assert
     assert_eq!(class, "execution");
@@ -83,9 +80,9 @@ fn should_classify_owned_numeric_errors_like_existing_type_input_errors() {
 #[test]
 fn should_release_owned_numeric_diagnostic_when_canceled_during_copy() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = crate::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -100,9 +97,6 @@ fn should_release_owned_numeric_diagnostic_when_canceled_during_copy() {
 
     // Assert
     assert!(observed);
-    assert!(matches!(
-        result,
-        Err(crate::app::CassieError::QueryCanceled)
-    ));
+    assert!(matches!(result, Err(crate::CassieError::QueryCanceled)));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

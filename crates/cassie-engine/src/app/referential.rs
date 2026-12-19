@@ -2,7 +2,8 @@ use crate::types::semantic_index::KeyedSet;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::foreign_key_checks::{column_value_key, ForeignKeyReferences};
-use super::{Cassie, CassieError, CassieSession, FieldConstraint, TransactionRowChange};
+use super::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
+use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 

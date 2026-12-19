@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_listener_admission_overrides_before_trying_to_bind() {

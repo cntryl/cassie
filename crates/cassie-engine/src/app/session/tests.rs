@@ -6,12 +6,12 @@ use serde_json::json;
 
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
-    BTreeMap, CassieError, CassieSession, CollectionChanges, StagedWriteSnapshot,
-    TransactionRowChange,
+    BTreeMap, CassieSession, CollectionChanges, StagedWriteSnapshot, TransactionRowChange,
 };
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_include_staged_snapshot_btree_nodes_before_retaining_shared_changes() {

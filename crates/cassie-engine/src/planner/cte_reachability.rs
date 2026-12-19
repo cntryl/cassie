@@ -1,23 +1,6 @@
 //! Connect bound plans and query resource limits to the syntax-level dependency walk.
-use crate::app::CassieError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_planner::{Controls, SelectParts};
-
-impl Controls for QueryExecutionControls {
-    type Error = CassieError;
-    type Reservation = QueryMemoryReservation;
-
-    fn check_interruption(&self) -> Result<(), Self::Error> {
-        Self::check_interruption(self)
-    }
-    fn reserve_query_memory(&self, bytes: usize) -> Result<Self::Reservation, Self::Error> {
-        Self::reserve_query_memory(self, bytes)
-    }
-    fn depth_error() -> Self::Error {
-        CassieError::ResourceLimit("CTE dependency nesting exceeds 128 levels".into())
-    }
-}
+use cassie_planner::SelectParts;
 
 pub(crate) fn plan_parts(plan: &LogicalPlan) -> SelectParts<'_, crate::sql::SubqueryOutcome> {
     SelectParts {

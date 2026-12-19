@@ -1,6 +1,7 @@
 use super::support_sql as support;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use support::*;
 
 fn config(password: &str) -> CassieRuntimeConfig {

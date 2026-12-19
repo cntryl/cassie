@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{TransactionIsolation, TransactionModes};
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn fixture() -> (Cassie, CassieSession, ParsedStatement) {
     let cassie =

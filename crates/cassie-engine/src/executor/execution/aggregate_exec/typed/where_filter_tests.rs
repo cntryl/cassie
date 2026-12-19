@@ -4,9 +4,9 @@ use super::WhereFilter;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::operator::testing::scripted;
 use crate::executor::operator::{Demand, Operator};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

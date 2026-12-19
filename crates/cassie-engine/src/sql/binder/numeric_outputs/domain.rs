@@ -1,4 +1,5 @@
-use super::{inference, CassieError, DataType, FieldSchema};
+use super::{inference, DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct OutputType {

@@ -1,8 +1,9 @@
 //! Measured owner charge and materialized-source overlap for portal calibration.
 use super::{direct_plan, execute, Cassie, CassieSession, Value};
+use crate::app::StatementReadControls;
 use crate::executor::QueryError;
 use crate::planner::physical::PhysicalPlan;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -147,7 +148,7 @@ fn assert_memory_denial(run: &SourceRun) {
         .expect_err("peak-minus-one denies overlap");
     assert!(matches!(
         error,
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(error.to_string().contains("memory budget exceeded"));
 }

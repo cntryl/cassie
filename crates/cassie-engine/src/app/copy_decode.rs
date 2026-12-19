@@ -1,10 +1,10 @@
 //! Shared capacity-coupled COPY decoder helpers.
-use super::CassieError;
+use cassie_runtime::CassieError;
 
 #[doc(hidden)]
 pub fn validate_payload_utf8(
     payload: &[u8],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), CassieError> {
     let mut offset = 0;
     while offset < payload.len() {
@@ -24,8 +24,8 @@ pub fn validate_payload_utf8(
 #[doc(hidden)]
 pub fn grow_text_vec<T>(
     values: &mut Vec<T>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
-    controls: &crate::runtime::QueryExecutionControls,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), CassieError> {
     let request = cassie_core::request::text::TextRequest::new(
         controls.interruption(),
@@ -38,8 +38,8 @@ pub fn grow_text_vec<T>(
 #[doc(hidden)]
 pub fn copy_text(
     value: &str,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(String, crate::runtime::QueryMemoryReservation), CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(String, cassie_runtime::controls::QueryMemoryReservation), CassieError> {
     let request = cassie_core::request::text::TextRequest::new(
         controls.interruption(),
         controls.request_memory(),
@@ -47,17 +47,6 @@ pub fn copy_text(
     let (text, memory) = cassie_core::request::text::copy_text(value, &request)?;
     Ok((
         text,
-        crate::runtime::QueryMemoryReservation::from_core(memory),
+        cassie_runtime::controls::QueryMemoryReservation::from_core(memory),
     ))
-}
-
-impl From<cassie_core::request::text::TextError> for CassieError {
-    fn from(error: cassie_core::request::text::TextError) -> Self {
-        use cassie_core::request::{text::TextError, InterruptionError};
-        match error {
-            TextError::Interrupted(InterruptionError::Canceled) => Self::QueryCanceled,
-            TextError::Interrupted(InterruptionError::DeadlineExceeded) => Self::DeadlineExceeded,
-            TextError::ResourceLimit(message) => Self::ResourceLimit(message),
-        }
-    }
 }

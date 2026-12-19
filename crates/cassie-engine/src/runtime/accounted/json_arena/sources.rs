@@ -1,6 +1,6 @@
 //! Borrowed-root and owned-nested sources for the isolated parser foundation.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::cursor::{string::DecodedText, Cursor, CursorError, Position};
 use super::directory::Directory;

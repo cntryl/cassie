@@ -1,7 +1,7 @@
 //! Owned aggregate output directory and direct String-copy probes.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn row(controls: &QueryExecutionControls) -> OutputRow {

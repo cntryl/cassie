@@ -1,6 +1,7 @@
 //! On-demand Value-mode string decoding for the isolated checked cursor.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{Cursor, CursorError, Position};
 
@@ -151,7 +152,7 @@ impl DecodedText {
                 .map_err(CursorError::Interrupted)?;
             let mut replacement = String::new();
             replacement.try_reserve_exact(capacity).map_err(|error| {
-                CursorError::Interrupted(crate::runtime::owned_memory::allocation_error(&error))
+                CursorError::Interrupted(cassie_runtime::memory::owned::allocation_error(&error))
             })?;
             if replacement.capacity() > capacity {
                 return Err(CursorError::Interrupted(CassieError::ResourceLimit(

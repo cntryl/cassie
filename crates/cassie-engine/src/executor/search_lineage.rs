@@ -3,12 +3,13 @@ use std::mem::size_of;
 
 use super::batch::RowAccess;
 use super::lineage_keys::{self, KeyType};
-use super::retained_memory::{add, mul};
 use super::semantic::{RecordKey, SemanticValue};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CteSearchOrder, Expr};
 use crate::types::{typed::TypedKey, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 const PREFIX: &str = "\0cassie_cte_lineage:";
 #[derive(serde::Deserialize)]

@@ -17,7 +17,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 #[test]
 fn should_check_cancellation_before_allocating_a_scalar_input_diagnostic() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

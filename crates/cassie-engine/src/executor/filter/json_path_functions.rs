@@ -1,8 +1,9 @@
 //! Finite variadic TEXT paths over native JSON document identities.
 use super::super::{QueryError, ScalarValue, Value};
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
-use crate::{app::CassieError, runtime::QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_path_raw_function_tests.rs"]
@@ -634,10 +635,9 @@ fn extract_segments(
 #[cfg(test)]
 mod tests {
     use super::{evaluate, sql_json_exists, QueryError, Value};
-    use crate::{
-        config::CassieRuntimeLimits,
-        runtime::{QueryCancellationHandle, QueryExecutionControls},
-    };
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]
@@ -795,13 +795,15 @@ mod tests {
         // Assert
         assert!(matches!(
             denied,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         assert!(matches!(
             interrupted,
-            Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::QueryCanceled
+            ))
         ));
         assert_eq!(scarce.current_query_memory_bytes(), 0);
         assert_eq!(canceled.current_query_memory_bytes(), 0);
@@ -830,9 +832,9 @@ mod tests {
         // Assert
         assert!(matches!(
             denied,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         assert_eq!(scarce.current_query_memory_bytes(), 0);
     }
@@ -864,7 +866,8 @@ mod tests {
 #[cfg(test)]
 mod expansion_tests {
     use super::{evaluate, Value};
-    use crate::{config::CassieRuntimeLimits, runtime::QueryExecutionControls};
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]

@@ -323,7 +323,7 @@ pub(crate) use json_object_keys::{OwnedExpanded, OwnedExpandedIter};
 pub(crate) fn expand_json_object_keys(
     batches: Vec<Batch>,
     projection: &[SelectItem],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<OwnedExpanded, QueryError> {
     json_object_keys::expand(batches, projection, controls)
 }

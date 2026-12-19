@@ -21,7 +21,6 @@ use crate::executor::execution::aggregate_exec::{
     AggregateSpec,
 };
 use crate::executor::execution::source::SourceExecutionEnv;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
@@ -29,6 +28,7 @@ use crate::sql::ast::{Expr, QuerySource};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::Value;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {
@@ -286,7 +286,7 @@ impl Fold<'_> {
 /// Groups found earlier in one batch, by lane identity.
 pub(super) struct Memo {
     slots: std::collections::HashMap<Box<[u64]>, usize>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     entry_bytes: usize,
 }
 
@@ -296,7 +296,7 @@ impl Memo {
     pub(super) const LIMIT: usize = 1_024;
 
     pub(super) fn new(
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         keys: usize,
     ) -> Result<Self, QueryError> {
         Ok(Self {

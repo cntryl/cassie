@@ -1,7 +1,7 @@
 //! Deferred tests of the selected physical SELECT row-directory handoff.
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

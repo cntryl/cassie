@@ -21,7 +21,7 @@ pub(super) fn reject_second_conflict_update(
 pub(super) fn resolve_autocommit_insert_conflict(
     context: &InsertExecutionContext<'_>,
     payload: &serde_json::Value,
-    original_error: crate::app::CassieError,
+    original_error: cassie_runtime::CassieError,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
     let on_conflict = context
@@ -76,7 +76,7 @@ pub(super) fn resolve_autocommit_insert_conflict(
 fn map_conflict_decision_error(error: cassie_mutations::ConflictDecisionError) -> QueryError {
     match error {
         cassie_mutations::ConflictDecisionError::CardinalityViolation => {
-            QueryError::Cassie(crate::app::CassieError::CardinalityViolation(
+            QueryError::Cassie(cassie_runtime::CassieError::CardinalityViolation(
                 "ON CONFLICT DO UPDATE command cannot affect row a second time".to_string(),
             ))
         }

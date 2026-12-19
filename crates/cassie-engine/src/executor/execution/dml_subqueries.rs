@@ -5,8 +5,9 @@
 //! scope. Every subquery reads the data as it was when the statement began.
 use super::{
     filter, BatchRow, Cassie, CassieSession, CteContext, Expr, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QuerySource, Value,
+    QuerySource, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashSet;
 
 pub(super) struct RowSubqueries<'a> {
@@ -144,7 +145,7 @@ fn all_resolved(expr: &Expr) -> bool {
 fn should_defer_correlated_resolution(error: &QueryError) -> bool {
     matches!(
         error,
-        QueryError::Cassie(crate::app::CassieError::DeferredCorrelatedResolution { .. })
+        QueryError::Cassie(cassie_runtime::CassieError::DeferredCorrelatedResolution { .. })
     )
 }
 
@@ -202,7 +203,7 @@ fn resolve_expression_subqueries(
                 Err(error)
             }
             Err(error) if should_defer_correlated_resolution(&error) => Ok(expr.clone()),
-            Err(QueryError::Cassie(crate::app::CassieError::UndefinedColumn(name)))
+            Err(QueryError::Cassie(cassie_runtime::CassieError::UndefinedColumn(name)))
                 if undefined_outer_qualifier(&name, outer_qualifiers) =>
             {
                 Ok(expr.clone())

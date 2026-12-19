@@ -10,7 +10,8 @@ use super::{
     pattern_memory::{syntax_scratch, PatternText},
     resource_limit, QueryError,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[path = "regex_constraint_memory.rs"]
 mod memory;

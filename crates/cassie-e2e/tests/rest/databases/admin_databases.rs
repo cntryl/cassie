@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::canonical_schema_name;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use reqwest::{Client, StatusCode};
 use uuid::Uuid;
 

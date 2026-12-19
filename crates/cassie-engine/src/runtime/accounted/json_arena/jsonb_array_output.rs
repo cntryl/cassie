@@ -1,9 +1,9 @@
 //! Isolated JSONB-array rendering after ordered envelope validation.
 use std::fmt::Write;
 
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::document::diagnostic::{render_fixed, DiagnosticError, FixedError, OwnedDiagnostic};
 use super::document::jsonb::{parse_field, reparse_compact_field, JsonbFieldError};

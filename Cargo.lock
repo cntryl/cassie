@@ -835,6 +835,7 @@ name = "cassie-catalog"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-runtime",
  "cassie-sql",
  "cassie-vector",
  "parking_lot 0.13.0",
@@ -935,6 +936,7 @@ version = "0.1.0"
 dependencies = [
  "cassie-bench-support",
  "cassie-core",
+ "cassie-runtime",
  "reqwest",
  "serde",
  "serde_json",
@@ -1000,6 +1002,7 @@ name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-runtime",
  "num-bigint 0.5.1",
  "num-traits",
 ]
@@ -1039,6 +1042,7 @@ name = "cassie-planner"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-runtime",
  "cassie-sql",
  "serde",
  "serde_json",
@@ -1052,6 +1056,8 @@ dependencies = [
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -1059,6 +1065,7 @@ name = "cassie-search"
 version = "0.1.0"
 dependencies = [
  "cassie-bench-support",
+ "cassie-runtime",
  "rust-stemmers",
  "serde",
  "serde_json",
@@ -1081,6 +1088,7 @@ dependencies = [
  "bytes",
  "cassie-bench-support",
  "cassie-core",
+ "cassie-runtime",
  "cassie-search",
  "cassie-sql",
  "cassie-vector",

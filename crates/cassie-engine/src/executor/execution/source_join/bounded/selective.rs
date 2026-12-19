@@ -4,14 +4,15 @@
 //! left row before either join input is scanned. A matching revision still
 //! drives the same snapshot-bound index reader, one qualified row at a time.
 
+use crate::app::StatementReadControls;
 use std::borrow::Cow;
 
 use crate::executor::execution::exists_projection;
 use crate::planner::lateral_filter::conjuncts;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::ExplainPhase;
 use crate::sql::ast::{BinaryOp, QueryStatement, SelectItem, SubqueryExpr, SubqueryKind};
 use crate::types::DataType;
+use cassie_runtime::request::ExplainPhase;
 
 use super::super::Batch;
 use super::super::{column_belongs_to, finish_retained_join, qualify_column_names, JoinResult};

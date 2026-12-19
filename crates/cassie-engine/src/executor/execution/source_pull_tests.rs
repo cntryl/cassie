@@ -1,9 +1,11 @@
 //! Bounded executable witnesses for consumer stop, cancellation and ownership.
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn fixture() -> Cassie {

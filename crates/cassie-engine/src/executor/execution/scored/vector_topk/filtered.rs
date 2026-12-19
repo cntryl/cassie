@@ -29,9 +29,10 @@ use super::{
     LogicalPlan, QueryError, SortDirection, Value, VectorDistanceTopKSpec, VectorTopKShape,
 };
 use crate::embeddings::VectorIndexRecord;
-use crate::runtime::{
-    FilteredVectorWork, QueryExecutionControls, QueryMemoryReservation, QueryScoringTestBoundary,
-};
+use crate::runtime::FilteredVectorWork;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct FilteredVectorRequest<'a> {
     pub(super) session: Option<&'a CassieSession>,

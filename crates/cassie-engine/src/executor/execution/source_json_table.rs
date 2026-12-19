@@ -11,14 +11,14 @@ use serde_json::Value as Json;
 use super::source_json_fragment::{decode_document, evaluate_argument, reserve_decode};
 use super::source_json_table_columns::{diagnostic, Evaluator};
 use super::{BatchRow, CteContext, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::CassieError;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::sql::ast::{
     FunctionCall, JsonTableColumn, JsonTableRootError, JsonTableSpec, TableFunctionForm,
 };
 use crate::sql::table_sources;
 use crate::types::typed::TypedValue;
 use crate::types::DataType;
+use cassie_runtime::memory::retained::value_clone_bytes;
+use cassie_runtime::CassieError;
 
 pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,
@@ -247,7 +247,7 @@ fn level_rows(
 /// Accumulates rows under the query memory budget.
 struct Sink<'a, 'e> {
     env: &'a SourceExecutionEnv<'e>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     types: Arc<Vec<DataType>>,
     rows: Vec<BatchRow>,
     budget: usize,

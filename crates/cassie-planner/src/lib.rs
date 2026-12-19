@@ -3,6 +3,7 @@
 pub mod logical;
 pub mod optimizer;
 pub mod physical;
+mod runtime_controls;
 
 use cassie_sql::ast::{
     CommonTableExpression, CteQuery, Expr, OrderExpr, ParsedStatement, QuerySource, QueryStatement,

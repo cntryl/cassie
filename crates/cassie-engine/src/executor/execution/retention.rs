@@ -17,14 +17,13 @@ mod explicit_admission_tests;
 #[path = "retention/ownership_tests.rs"]
 mod ownership_tests;
 
-use super::{
-    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls,
-};
-use crate::app::CassieError;
+use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
 use crate::catalog::RetentionPolicyMeta;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 pub(super) fn create_retention_policy(
@@ -406,7 +405,7 @@ pub(super) fn timestamp_from_micros(value: i64) -> Result<OffsetDateTime, QueryE
 fn require_scheduled_policy_admin(session: Option<&CassieSession>) -> Result<(), QueryError> {
     if session.is_some_and(CassieSession::is_authenticated_read_only) {
         return Err(QueryError::from(
-            crate::app::CassieError::InsufficientPrivilege,
+            cassie_runtime::CassieError::InsufficientPrivilege,
         ));
     }
     Ok(())

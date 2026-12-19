@@ -1,6 +1,7 @@
 //! Admitted append-only array edges for the isolated forest.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{NodeId, Progress};
 
@@ -43,7 +44,7 @@ impl ArrayIndex {
             let memory;
             let mut replacement;
             (replacement, memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for previous in self.values.iter().copied() {
                 self.controls.check_interruption()?;
                 replacement.push(previous);

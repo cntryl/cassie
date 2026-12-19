@@ -1,9 +1,10 @@
 use std::future::{ready, Ready};
 use std::sync::Arc;
 
-use cassie_engine::app::{Cassie, CassieError, CassieSession};
+use cassie_engine::app::{Cassie, CassieSession};
 use cassie_engine::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie_engine::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::CassieError;
 
 pub struct BenchContext {
     pub cassie: Arc<Cassie>,

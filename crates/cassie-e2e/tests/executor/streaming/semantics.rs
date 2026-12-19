@@ -1,7 +1,8 @@
 use super::support_executor as support;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use support::*;
 
 #[test]

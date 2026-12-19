@@ -1,9 +1,10 @@
 use std::future::Future;
 
-use cassie::app::{Cassie, CassieError, ProjectionManifestExportOptions};
+use cassie::app::{Cassie, ProjectionManifestExportOptions};
 use cassie::catalog::canonical_relation_name;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use uuid::Uuid;
 
 use super::support_sql as support;

@@ -1,8 +1,9 @@
 //! Controlled numeric literal grammar, exact radix bounds and interruption.
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

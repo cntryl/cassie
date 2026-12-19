@@ -1,10 +1,10 @@
 //! Query-controlled value parsing that depends on Cassie runtime ownership.
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::temporal::{self, TemporalSession};
 use crate::types::extended::{ExtendedType, TypeInputError};
 use crate::types::{TypedValue, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[path = "controlled_temporal.rs"]
 pub(crate) mod controlled_temporal;

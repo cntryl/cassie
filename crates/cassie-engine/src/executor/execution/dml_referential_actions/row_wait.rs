@@ -5,14 +5,14 @@ use std::mem::size_of;
 
 use cassie_mutations::write::referential_action::ForeignKeyAction;
 
-use super::QueryExecutionControls;
-use crate::app::CassieError;
 use crate::catalog::{Catalog, CollectionStorageMode, FieldConstraint, FunctionMeta};
 use crate::executor::filter::catalog_dependencies::expression_uses_live_catalog;
-use crate::executor::retained_memory::add;
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {

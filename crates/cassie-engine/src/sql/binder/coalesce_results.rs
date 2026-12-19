@@ -1,8 +1,9 @@
-use super::{BindingContext, CassieError, Catalog, Expr, SelectItem, SelectStatement};
+use super::{BindingContext, Catalog, Expr, SelectItem, SelectStatement};
 use crate::types::{DataType, Schema};
+use cassie_runtime::CassieError;
 
 pub(super) struct ResultTypes {
-    controls: Option<crate::runtime::QueryExecutionControls>,
+    controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     schema: Schema,
     comparison_types: super::numeric_outputs::ComparisonTypes,
     cte_schemas: std::collections::HashMap<String, Schema>,
@@ -18,7 +19,7 @@ pub(super) struct ResultTypes {
 impl ResultTypes {
     pub(super) fn with_controls(
         mut self,
-        controls: Option<&crate::runtime::QueryExecutionControls>,
+        controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     ) -> Self {
         self.controls = controls.cloned();
         self
@@ -28,7 +29,7 @@ impl ResultTypes {
         self.graph.as_ref()
     }
 
-    pub(super) fn controls(&self) -> Option<&crate::runtime::QueryExecutionControls> {
+    pub(super) fn controls(&self) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
         self.controls.as_ref()
     }
 

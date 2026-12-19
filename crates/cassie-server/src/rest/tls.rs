@@ -8,11 +8,11 @@ use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
 use time::OffsetDateTime;
 
-use crate::app::CassieError;
 use crate::transport::tls_identity::{
     load_file_tls, pem_error_detail, stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity,
     REST_FILE_SETTINGS,
 };
+use cassie_runtime::CassieError;
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,

@@ -399,7 +399,7 @@ mod scalar_index_probes {
     ];
 
     struct FloatIndexObservation {
-        rows: Result<(Vec<Vec<Value>>, u64), cassie::app::CassieError>,
+        rows: Result<(Vec<Vec<Value>>, u64), cassie_runtime::CassieError>,
         seeks: u64,
         prefixes: u64,
         ranges: u64,

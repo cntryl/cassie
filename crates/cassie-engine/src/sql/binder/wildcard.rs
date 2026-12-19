@@ -14,12 +14,13 @@ use super::inference::{
     infer_source_schema_with_outer, relation_output_schema,
 };
 use super::{
-    CassieError, Catalog, CommonTableExpression, CteQuery, DataType, FieldSchema, HashMap, HashSet,
-    QuerySource, Schema, SelectItem, SelectStatement,
+    Catalog, CommonTableExpression, CteQuery, DataType, FieldSchema, HashMap, HashSet, QuerySource,
+    Schema, SelectItem, SelectStatement,
 };
 use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
+use cassie_runtime::CassieError;
 
 type WildcardScope = HashMap<String, Vec<FieldSchema>>;
 

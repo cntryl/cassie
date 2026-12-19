@@ -1,6 +1,8 @@
 //! Finite TEXT[] traversal shared by JSONB mutation functions.
+use crate::executor::QueryError;
 use crate::types::extended::TypeInputError;
-use crate::{app::CassieError, executor::QueryError, runtime::QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use serde_json::Value;
 
 #[derive(Clone, Copy)]

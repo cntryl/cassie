@@ -1,7 +1,8 @@
 //! One private match/capture interface for native regular and owned constraint paths.
 
 use super::{bounded, constraints, QueryError};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use regex_automata::{util::captures::Captures as NativeCaptures, Input, Match, Span};
 
 pub(super) enum Regex {
@@ -107,7 +108,8 @@ impl Captures {
 #[cfg(test)]
 mod tests {
     use super::{bounded, NativeRegex};
-    use crate::{config::CassieRuntimeLimits, runtime::QueryExecutionControls};
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_admit_native_regex_box_at_its_allocation_boundary() {

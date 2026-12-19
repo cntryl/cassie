@@ -2,7 +2,7 @@
 
 use super::pattern_memory::syntax_scratch;
 use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use regex_automata::util::syntax;
 use regex_syntax::ast::{self, Ast, ClassSetItem, Flag, Flags, FlagsItemKind, GroupKind, Visitor};
 

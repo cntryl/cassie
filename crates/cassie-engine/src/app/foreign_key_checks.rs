@@ -1,7 +1,8 @@
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Cassie, CassieError, CassieSession, FieldConstraint};
+use super::{Cassie, CassieSession, FieldConstraint};
+use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 

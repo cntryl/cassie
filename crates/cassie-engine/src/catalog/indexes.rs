@@ -15,20 +15,20 @@ pub use cassie_sql::catalog_declarations::{
 /// Engine error and catalog identity operations kept outside the SQL crate.
 pub(crate) trait EngineIndexMetaExt {
     #[cfg(test)]
-    fn reservation_identity(&self) -> Result<ReservationIdentity<'_>, crate::app::CassieError>;
-    fn unique_violation(&self, collection: &str) -> crate::app::CassieError;
+    fn reservation_identity(&self) -> Result<ReservationIdentity<'_>, cassie_runtime::CassieError>;
+    fn unique_violation(&self, collection: &str) -> cassie_runtime::CassieError;
 }
 
 impl EngineIndexMetaExt for IndexMeta {
     #[cfg(test)]
-    fn reservation_identity(&self) -> Result<ReservationIdentity<'_>, crate::app::CassieError> {
+    fn reservation_identity(&self) -> Result<ReservationIdentity<'_>, cassie_runtime::CassieError> {
         self.reservation_identity_details()
-            .map_err(crate::app::CassieError::Parse)
+            .map_err(cassie_runtime::CassieError::Parse)
     }
 
-    fn unique_violation(&self, collection: &str) -> crate::app::CassieError {
+    fn unique_violation(&self, collection: &str) -> cassie_runtime::CassieError {
         let details = self.unique_violation_details(collection);
-        crate::app::CassieError::UniqueViolation {
+        cassie_runtime::CassieError::UniqueViolation {
             table: details.table,
             column: details.column,
             constraint: details.constraint,

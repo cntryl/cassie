@@ -211,8 +211,10 @@ fn should_admit_direct_bound_plan_state() {
         .expect("limits")
         .limits;
     limits.query_memory_budget_bytes = 1;
-    let controls =
-        cassie::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
 
     // Act
     let result = cassie::executor::run_with_controls(
@@ -362,8 +364,10 @@ fn should_reject_direct_constructed_bound_depth_before_temporary_plan_clone() {
     let limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
-    let controls =
-        cassie::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
 
     // Act
     let result = cassie::executor::run_with_controls(
@@ -409,8 +413,10 @@ fn should_reject_deep_nested_direct_bound_before_temporary_plan_clone() {
     let limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
-    let controls =
-        cassie::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
 
     // Act
     let result = cassie::executor::run_with_controls(
@@ -488,8 +494,10 @@ fn should_guard_deep_direct_expression_before_recursive_bound_detection() {
     let limits = cassie::config::CassieRuntimeConfig::from_env()
         .expect("limits")
         .limits;
-    let controls =
-        cassie::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
 
     // Act
     let result = cassie::executor::run_with_controls(

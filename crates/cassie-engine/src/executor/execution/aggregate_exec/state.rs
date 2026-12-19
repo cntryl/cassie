@@ -1,11 +1,11 @@
 use crate::types::numeric;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::semantic::{compare_values, SemanticValue};
 use crate::sql::ast::FunctionCall;
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 use super::bitwise;
 use super::boolean;
@@ -214,7 +214,7 @@ impl AggregateAccumulator {
                 Self::MinMax { key: Some(key), .. } => key.estimated_bytes(),
                 Self::AnyValue {
                     selected: Some(value),
-                } => crate::executor::retained_memory::value_clone_bytes(value)?,
+                } => cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 Self::Regression(_) => RegressionAccumulator::retained_heap_bytes(),
                 Self::Statistical(state) => state.retained_heap_bytes(),
                 _ => 0,
@@ -547,8 +547,8 @@ impl AggregateAccumulator {
                 selected: Some(value),
                 key,
                 ..
-            } => crate::executor::retained_memory::add(
-                crate::executor::retained_memory::value_clone_bytes(value)?,
+            } => cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 key.as_ref().map_or(0, SemanticValue::estimated_bytes),
             )?,
             Self::StringAgg { value: Some(value) } => value.len(),
@@ -566,7 +566,7 @@ impl AggregateAccumulator {
                 ),
             Self::AnyValue {
                 selected: Some(value),
-            } => crate::executor::retained_memory::value_clone_bytes(value)?,
+            } => cassie_runtime::memory::retained::value_clone_bytes(value)?,
             Self::Regression(_) => RegressionAccumulator::retained_heap_bytes(),
             Self::Statistical(state) => state.retained_heap_bytes(),
             _ => 0,
@@ -623,7 +623,7 @@ fn update_collection_values(
     ) && matches!(value, Value::Null)
     {
         return Err(
-            crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+            cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
                 "22004",
                 "JSON object aggregate key must not be null",
             ))
@@ -660,7 +660,7 @@ fn update_collection_values(
                 )
             };
             return Err(
-                crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+                cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
                     "22030", message,
                 ))
                 .into(),
@@ -861,7 +861,7 @@ pub(super) fn invalid_string_aggregate_input(function: &FunctionCall) -> QueryEr
 }
 
 fn string_aggregate_size_error() -> QueryError {
-    crate::app::CassieError::ResourceLimit(
+    cassie_runtime::CassieError::ResourceLimit(
         "STRING_AGG result exceeds the query memory limit".into(),
     )
     .into()

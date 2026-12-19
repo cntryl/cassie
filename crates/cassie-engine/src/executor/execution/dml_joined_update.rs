@@ -11,9 +11,10 @@ use super::dml_update::{updated_payload_from_row, AdmittedUpdateRows, Assignment
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, row_id_from_batch_row,
     update_assignment_to_json, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
-    Expr, FunctionMeta, HashMap, QueryError, QueryExecutionControls, Value,
+    Expr, FunctionMeta, HashMap, QueryError, Value,
 };
 use crate::sql::ast::{DeleteStatement, UpdateStatement};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 type PreparedJoinedAssignments = (

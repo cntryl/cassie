@@ -9,9 +9,9 @@ use predicate_operands::{validate_like_expression, validate_truth_operand};
 
 use super::coalesce_results::ResultTypes;
 use super::{
-    BinaryOp, BindingContext, CassieError, Catalog, DataType, Expr, QuerySource, SelectItem,
-    SelectStatement,
+    BinaryOp, BindingContext, Catalog, DataType, Expr, QuerySource, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 #[path = "boolean_aggregates.rs"]
 mod boolean_aggregates;

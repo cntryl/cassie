@@ -1,7 +1,7 @@
 //! Finite existing-type `generate_series` overload resolution.
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::types::{extended::ExtendedType, DataType};
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {

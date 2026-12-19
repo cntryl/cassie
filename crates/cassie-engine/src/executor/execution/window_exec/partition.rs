@@ -1,8 +1,8 @@
 //! Scalar window membership and keys own their allocations for as long as they are used.
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::semantic_index::{Entry, KeyedMap};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
 
 use super::{
     check_timeout, evaluate_owned_window_expr, AdmittedWindowBuffer, BatchRow, QueryError,

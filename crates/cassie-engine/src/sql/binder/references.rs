@@ -1,7 +1,8 @@
 //! Native source/projection reference order and controlled literal admission.
-use super::{CassieError, Expr, FunctionCall, HashSet, SelectItem};
-use crate::runtime::QueryExecutionControls;
+use super::{Expr, FunctionCall, HashSet, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Default)]

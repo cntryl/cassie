@@ -1,11 +1,11 @@
 //! Query-owned text input for temporal SQL casts and wire parameters.
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::temporal::tokens::{self, TokenizeError};
 use crate::types::extended::temporal::{self, TemporalSession};
 use crate::types::extended::{ExtendedType, TypeInputError};
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Parses temporal SQL text while accounting for tokenizer storage and
 /// propagating the query's interruption signal through token and zone scans.
@@ -141,12 +141,13 @@ fn parse_date(text: &str, decoded: &temporal::decode::Decoded) -> Result<i32, Ty
 #[cfg(test)]
 mod tests {
     use super::parse_text;
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
     use crate::types::extended::temporal::{self, TemporalSession};
     use crate::types::extended::ExtendedType;
     use crate::types::typed::TypedValue;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     const INPUT: &str = "2024-01-15 12:00:00 UTC";
 

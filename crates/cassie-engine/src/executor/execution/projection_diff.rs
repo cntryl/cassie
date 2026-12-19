@@ -1,6 +1,6 @@
-use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
 use cassie_maintenance::projections::manifest::{hash_metadata_matches, ExpectedHashMetadata};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{RootHashRecord, RowHashRecord, StoredHashState};
 use std::collections::BTreeMap;
 
@@ -72,14 +72,14 @@ pub(super) fn diff_projection(
 
     let left = row_hash_map(cassie, &statement.left.name)?;
     let right = row_hash_map(cassie, &statement.right.name)?;
-    let slots = crate::executor::retained_memory::add(left.len(), right.len())?;
-    let _key_memory = controls.reserve_query_memory(crate::executor::retained_memory::mul(
+    let slots = cassie_runtime::memory::retained::add(left.len(), right.len())?;
+    let _key_memory = controls.reserve_query_memory(cassie_runtime::memory::retained::mul(
         slots,
         std::mem::size_of::<&String>(),
     )?)?;
     let mut row_ids = Vec::new();
     row_ids.try_reserve_exact(slots).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to retain projection diff keys: {error}"
         ))
     })?;

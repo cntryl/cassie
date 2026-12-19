@@ -1,10 +1,11 @@
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use std::mem::size_of;
 
-use crate::executor::retained_memory::mul;
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::mul;
 
 use super::{
     catalog, check_timeout, combine_rows, filter, project_source_row, reserve_probe_key, BatchRow,

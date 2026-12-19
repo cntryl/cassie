@@ -1,8 +1,8 @@
 use std::future::{ready, Ready};
 use std::path::PathBuf;
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 
 use super::context::{

@@ -1,7 +1,7 @@
-use crate::app::CassieError;
 use crate::planner::logical::plan;
 use crate::sql::ast::QueryStatement;
 use crate::sql::binder::BoundStatement;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_map_planner_error_to_the_existing_query_diagnostic_variant() {

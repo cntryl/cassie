@@ -1,10 +1,11 @@
 //! Admitted and interruptible metadata accounting for scalar windows.
 
 use super::BatchRow;
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +40,7 @@ pub(super) fn row_type_bytes_controlled_observed(
         }
     }
     let admission = controls.reserve_query_memory(0)?;
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, &admission)?;
     let mut directory = Directory {
         values,
         _memory: memory,

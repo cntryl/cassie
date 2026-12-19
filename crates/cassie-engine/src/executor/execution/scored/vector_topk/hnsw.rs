@@ -1,10 +1,11 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryExecutionControls;
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::candidate::{candidate_sort_value, vector_rows_from_ranked};
 use super::diagnostics::{
@@ -148,7 +149,13 @@ fn rerank_hnsw_candidates(
     generation: u64,
     stored_vector_field: &str,
     candidates: Vec<crate::vector::hnsw::HnswCandidate>,
-) -> Result<Option<(Vec<RankedCandidate>, crate::runtime::QueryMemoryReservation)>, QueryError> {
+) -> Result<
+    Option<(
+        Vec<RankedCandidate>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    )>,
+    QueryError,
+> {
     let mut reranked = AccountedVec::try_new(controls)?;
     for candidate in candidates {
         super::super::super::check_timeout(controls)?;
@@ -186,7 +193,7 @@ fn rerank_hnsw_candidates(
 
 fn handle_hnsw_storage_error(
     cassie: &Cassie,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let message = error.to_string();
     if let Some(reason) = message

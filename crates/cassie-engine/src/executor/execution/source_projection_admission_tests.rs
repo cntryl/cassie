@@ -29,7 +29,10 @@ fn input(
     name: &str,
     value: Value,
     kind: DataType,
-) -> (BatchRow, Arc<crate::runtime::QueryMemoryReservation>) {
+) -> (
+    BatchRow,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
+) {
     let row = BatchRow::new(vec![(name.into(), value)])
         .with_optional_data_types(Some(Arc::new(vec![kind])));
     let origin = Arc::new(
@@ -126,8 +129,8 @@ fn should_admit_repeated_nested_array_projection_capacity() {
                 &limited,
             );
             assert!(matches!(
-                denied.map_err(crate::app::CassieError::from),
-                Err(crate::app::CassieError::ResourceLimit(_))
+                denied.map_err(cassie_runtime::CassieError::from),
+                Err(cassie_runtime::CassieError::ResourceLimit(_))
             ));
             drop(parent);
             assert_eq!(limited.current_query_memory_bytes(), 0);
@@ -193,8 +196,8 @@ fn should_admit_direct_outer_projection_copies() {
             let denied =
                 reserve_projection_output_before_building(&limited, &batches, &plan.projection);
             if !matches!(
-                denied.map_err(crate::app::CassieError::from),
-                Err(crate::app::CassieError::ResourceLimit(_))
+                denied.map_err(cassie_runtime::CassieError::from),
+                Err(cassie_runtime::CassieError::ResourceLimit(_))
             ) {
                 gaps.push(index + 10);
             }

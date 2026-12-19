@@ -5,8 +5,10 @@ use super::{
     materialized_projection_maintenance, plan_execution_env_with_parameter_oids,
     plan_needs_user_functions, rollups, Arc, Cassie, CassieSession, CteContext,
     ExecutionBreakdownOutput, FunctionMeta, HashMap, Instant, LogicalPlan, PhysicalPlan,
-    QueryError, QueryExecutionControls, Value,
+    QueryError, Value,
 };
+use crate::app::StatementReadControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 /// # Errors

@@ -1,6 +1,6 @@
 use super::reserve_filter_rows;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -77,8 +77,9 @@ fn should_cancel_copy_where_while_predicate_is_executing() {
     let crate::sql::ast::QueryStatement::Copy(statement) = parsed.statement else {
         panic!("COPY")
     };
-    let (_pause_guard, selected, resume) = crate::runtime::pause_next_query_at_sleep_entry();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let (_pause_guard, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -105,7 +106,7 @@ fn should_cancel_copy_where_while_predicate_is_executing() {
     assert!(matches!(
         outcome,
         Err(super::CopyWhereError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
 }
@@ -127,7 +128,7 @@ fn should_use_originating_copy_deadline_for_where_execution() {
     // Assert
     assert!(matches!(
         outcome,
-        Err(crate::app::CassieError::DeadlineExceeded)
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
 }
 
@@ -151,7 +152,7 @@ fn should_use_originating_copy_budget_for_where_execution() {
     // Assert
     assert!(matches!(
         outcome,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -189,7 +190,7 @@ fn should_respect_query_admission_during_copy_where_evaluation() {
     let admitted = cassie.execute_copy_where_with_controls(&session, "SELECT 1", vec![], &controls);
     // Assert
     assert!(
-        matches!(denied, Err(crate::app::CassieError::Execution(message)) if message == "query admission exhausted")
+        matches!(denied, Err(cassie_runtime::CassieError::Execution(message)) if message == "query admission exhausted")
     );
     assert!(admitted.is_ok());
 }
@@ -224,7 +225,7 @@ fn should_reject_copy_where_expression_growth_before_allocating_over_budget() {
 #[test]
 fn should_stop_copy_where_expression_rewrite_when_canceled() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -237,7 +238,7 @@ fn should_stop_copy_where_expression_rewrite_when_canceled() {
     assert!(matches!(
         result,
         Err(super::CopyWhereError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);

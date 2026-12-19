@@ -1,11 +1,13 @@
-use super::super::{Cassie, QueryError, QueryExecutionControls};
+use super::super::{Cassie, QueryError};
 use super::ownership::RetentionOwner;
 use crate::catalog::{RetentionPolicyMeta, RetentionPolicyState, RetentionScheduleState};
 use cassie_maintenance::retention::{
     self as maintenance, CutoffCompletionInput, DueWindowPreparation, FailureProgressInput,
     PendingWindowProgress, ScheduleState,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 
 const BATCH_ROWS: usize = 256;

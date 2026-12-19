@@ -6,9 +6,9 @@ use serde_json::value::RawValue;
 
 use super::source_json_elements::{contains_nul, nul_error, parse_error, OrderedObject};
 use super::{BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
-use crate::app::CassieError;
 use crate::runtime::accounted::json_arena;
 use crate::types::extended::TypeInputError;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 /// A JSON value of either input family.
@@ -200,7 +200,7 @@ pub(super) fn decode_document(
 pub(super) fn reserve_decode(
     env: &SourceExecutionEnv<'_>,
     argument: &Value,
-) -> Result<Option<crate::runtime::QueryMemoryReservation>, QueryError> {
+) -> Result<Option<cassie_runtime::controls::QueryMemoryReservation>, QueryError> {
     match argument {
         Value::String(text) => Ok(Some(
             env.controls.reserve_query_memory(

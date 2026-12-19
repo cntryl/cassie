@@ -1,4 +1,5 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 
 use super::support_sql as support;
 use support::data_dir;

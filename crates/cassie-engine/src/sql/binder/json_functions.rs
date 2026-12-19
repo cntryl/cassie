@@ -1,9 +1,9 @@
 //! Qualify the selected document inspection signatures before scalar erasure.
 use super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::{CastIdentity, Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionId, FunctionInputSignature};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(function: &mut FunctionCall, types: &ResultTypes) -> Result<(), CassieError> {
     if functions::json::is_standard_object(&function.name) {

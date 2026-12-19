@@ -1,14 +1,13 @@
 //! Verification report preparation shared by public VERIFY and private repair work.
 use super::super::command_output::Cell;
 use super::super::{check_timeout, command_output};
-use super::{
-    catalog, now_ms, persist_projection_metadata, Cassie, QueryError, QueryExecutionControls,
-};
+use super::{catalog, now_ms, persist_projection_metadata, Cassie, QueryError};
 use crate::types::DataType;
 use cassie_maintenance::projections::verification::{
     mode_components, resolve_verification_target as resolve_verification_target_facts,
     ProjectionFacts, VerificationTarget, VersionFacts,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::IntegrityCheckReport;
 

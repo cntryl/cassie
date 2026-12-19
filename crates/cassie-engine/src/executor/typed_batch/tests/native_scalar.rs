@@ -1,10 +1,10 @@
 use super::super::capability::Capability;
 use super::super::{capability, operations, TypedBatch};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, Value};
 use cassie_core::types::{IntegerOperation, IntegerWidth};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 

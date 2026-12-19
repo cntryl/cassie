@@ -1,7 +1,7 @@
 //! Validate GROUPING at its own SELECT level, before primary-key dependencies
 //! can introduce extra executor group keys.
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem, SelectStatement};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 pub(super) fn validate(select: &SelectStatement) -> Result<(), CassieError> {

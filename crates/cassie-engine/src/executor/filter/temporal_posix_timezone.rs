@@ -1,9 +1,9 @@
 //! A bounded POSIX duplicate-designation case with statement-owned provenance.
 use super::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::temporal::{zone::Zone, TemporalSession};
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn resolve(
     name: &Value,

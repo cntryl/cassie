@@ -3,9 +3,10 @@ mod json_operators;
 use json_operators::{json_delete_key_family, json_delete_path_family, json_key_operator_family};
 
 use super::{
-    BinaryOp, CassieError, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FunctionCall,
-    HashSet, OrderExpr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    BinaryOp, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FunctionCall, HashSet,
+    OrderExpr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 #[path = "validation_case.rs"]
 mod case;

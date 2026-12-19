@@ -1,5 +1,6 @@
 //! Field selection typing for composite operands.
-use super::{CassieError, DataType};
+use super::DataType;
+use cassie_runtime::CassieError;
 
 /// The type of `field` selected from a value of `operand_type`.
 ///

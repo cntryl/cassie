@@ -1,8 +1,8 @@
 //! Actual collection conversion, output ownership and admission boundaries.
 
 use super::*;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn numeric(value: &str) -> Value {
     Value::Typed(TypedValue::Numeric(
@@ -308,7 +308,9 @@ fn should_release_parsed_jsonb_output_when_cancellation_follows_document_decode(
     assert!(observed);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     drop(memory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -376,9 +378,9 @@ fn should_admit_parsed_jsonb_object_backing_through_its_last_output_alias() {
     );
     assert!(matches!(
         denied,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(alias);
     assert_eq!(exact.current_query_memory_bytes(), 0);

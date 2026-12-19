@@ -3,15 +3,15 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::executor::semantic::compare_values;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, NullsOrder, OrderExpr, SortDirection};
 use crate::sql::functions::FunctionId;
 use crate::types::Value;
 use cassie_executor::aggregate::hypothetical::{count_ranks, rank_result, HypotheticalRank};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::value_clone_bytes;
+use cassie_runtime::CassieError;
 
 use super::super::{check_timeout, AggregateExecutionContext, QueryError};
 use super::inputs::RetainedInputs;

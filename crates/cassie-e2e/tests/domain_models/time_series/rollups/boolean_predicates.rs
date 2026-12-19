@@ -1,10 +1,10 @@
 //! Reuses the current version-1 parseable-SQL rollup definition format.
 
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::catalog::{canonical_relation_name, RollupMeta, RollupState};
 use cassie::sql::ast::{Expr, QueryStatement};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn rollup_fixture(label: &str) -> SqlFixture {
     let fixture = sql_fixture(label, &[]);

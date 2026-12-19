@@ -10,9 +10,10 @@
 
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::{ast, ParsedStatement, QueryStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 // PostgreSQL 18.6 MaxAllocSize (0x3fff_ffff) / sizeof(Oid) (4).
 pub(super) const MAX_PARAMETER_COUNT: usize = 268_435_455;

@@ -1,9 +1,10 @@
 //! Test-only proof probes; no production executor path uses this foundation.
 use super::owned_rows as owned;
 
-use super::{BatchRow, QueryExecutionControls, Value};
+use super::{BatchRow, Value};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -19,7 +20,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 fn rows(controls: &QueryExecutionControls, count: usize, capacity: usize) -> owned::OwnedRows {
     let base = controls.reserve_query_memory(0).expect("tracker");
     let (mut rows, memory) =
-        crate::runtime::owned_memory::try_reserve_vec(capacity, &base).expect("directory");
+        cassie_runtime::memory::owned::try_reserve_vec(capacity, &base).expect("directory");
     for index in 0..count {
         rows.push(BatchRow::new(vec![(
             "n".into(),
@@ -51,7 +52,7 @@ fn should_reject_foreign_tracker_with_undercovered_directory() {
     let other = controls(1024 * 1024);
     let base = source.reserve_query_memory(0).expect("tracker");
     let (directory, memory) =
-        crate::runtime::owned_memory::try_reserve_vec::<BatchRow>(4, &base).expect("directory");
+        cassie_runtime::memory::owned::try_reserve_vec::<BatchRow>(4, &base).expect("directory");
     // Act
     let foreign = owned::OwnedRows::new(directory, memory, &other);
     let directory = Vec::<BatchRow>::with_capacity(4);
@@ -110,7 +111,7 @@ fn should_overlap_independently_admitted_destination_until_input_iterator_drops(
     let base = generous.reserve_query_memory(0).expect("tracker");
     // Act
     let (mut destination, destination_memory) =
-        crate::runtime::owned_memory::try_reserve_vec(1, &base).expect("destination");
+        cassie_runtime::memory::owned::try_reserve_vec(1, &base).expect("destination");
     destination.push(
         iterator
             .next_observing(&generous, || {})
@@ -136,7 +137,7 @@ fn should_enforce_exact_with_below_source_destination_overlap() {
         let iterator = rows(&controls, 1, 4).into_iter();
         let base = controls.reserve_query_memory(0).expect("tracker");
         // Act
-        let destination = crate::runtime::owned_memory::try_reserve_vec::<BatchRow>(1, &base);
+        let destination = cassie_runtime::memory::owned::try_reserve_vec::<BatchRow>(1, &base);
         // Assert
         assert_eq!(destination.is_ok(), succeeds);
         drop(destination);

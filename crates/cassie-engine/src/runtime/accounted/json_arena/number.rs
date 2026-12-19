@@ -1,7 +1,8 @@
 //! On-demand arbitrary-precision Value and strict number tokens.
 use super::string::DecodedText;
 use super::{Cursor, CursorError, Position};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[cfg(test)]
 #[path = "number_tests.rs"]

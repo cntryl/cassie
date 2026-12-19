@@ -1,5 +1,5 @@
 use cassie::app::ServerOpenFailure as OpenFailure;
-use cassie::CassieError;
+use cassie_runtime::CassieError;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -85,7 +85,8 @@ fn storage_task_error(error: &tokio::task::JoinError) -> CassieError {
 
 #[cfg(test)]
 mod tests {
-    use super::{open_with_retry, CassieError, Duration, OpenFailure};
+    use super::{open_with_retry, Duration, OpenFailure};
+    use cassie_runtime::CassieError;
     use std::future::pending;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc, Mutex};

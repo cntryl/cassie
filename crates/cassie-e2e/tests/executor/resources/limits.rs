@@ -1,16 +1,17 @@
 #![allow(unused_imports, dead_code)]
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{openai::OpenAiConfig, DistanceMetric, DEFAULT_EMBEDDING_MODEL};
 use cassie::executor;
 use cassie::planner::logical::LogicalPlan;
 use cassie::planner::physical::PhysicalPlan;
-use cassie::runtime::QueryExecutionControls;
 use cassie::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use cassie::sql::binder;
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

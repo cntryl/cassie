@@ -1,11 +1,12 @@
 use super::{
     point_lookup_read_spec, scan, virtual_views, BatchRow, Cassie, CassieSession,
     ExecutionBreakdownDurations, Expr, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
-    QueryExecutionControls, SelectItem, Value,
+    SelectItem, Value,
 };
 use crate::executor::operator::{Demand, Evaluation, Filter, Limit, Operator, Project, Scan};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -153,7 +154,7 @@ pub(super) fn try_execute(
             break;
         };
         if output.len().saturating_add(projected.len()) > controls.max_result_rows {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "query result row limit exceeded".to_owned(),
             )
             .into());
@@ -275,7 +276,13 @@ fn scan_fields(
     plan: &LogicalPlan,
     schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
-) -> Result<Option<(Vec<String>, crate::runtime::QueryMemoryReservation)>, QueryError> {
+) -> Result<
+    Option<(
+        Vec<String>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    )>,
+    QueryError,
+> {
     let mut fields = Vec::new();
     let mut field_memory = controls.reserve_query_memory(0)?;
     for item in &plan.projection {
@@ -309,7 +316,7 @@ fn scan_fields(
 
 fn push_field(
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     name: &str,
 ) -> Result<(), QueryError> {
     if !fields.iter().any(|field| field == name) {
@@ -327,7 +334,7 @@ fn push_field(
 fn collect_fields(
     expr: &Expr,
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     if matches!(
         expr,

@@ -1,7 +1,8 @@
 //! A qualified reference binds to the innermost FROM item that defines its qualifier, so a
 //! subquery alias that reuses an enclosing alias hides the enclosing table's columns.
-use super::{CassieError, Catalog, CteScope, Expr, HashSet, SelectItem};
+use super::{Catalog, CteScope, Expr, HashSet, SelectItem};
 use crate::sql::ast::{ParsedStatement, QuerySource, QueryStatement};
+use cassie_runtime::CassieError;
 
 /// Rejects a plain qualified column of `statement` whose qualifier names one of its own FROM
 /// items that has no such column. Other qualifiers stay enclosing-scope references.

@@ -2,11 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::canonical_relation_name;
 use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::CassieError;
 use reqwest::{Client, StatusCode};
 
 type QueryEndpointCase = (reqwest::Method, String, Option<serde_json::Value>);

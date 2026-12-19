@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::parameters::{
     checked_parse_parameter_types, declared_parameter_type_conflict,
     parameter_type_oids_with_catalog,
 };
 use crate::sql::{parameter_count, parse_statement};
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

@@ -1,9 +1,10 @@
 //! Bounded scalar text transformation functions.
 
 use super::{require_arg_count_range, signed_integer_arg, text_selection, QueryError, Value};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::extended::TypeInputError;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 pub(super) fn evaluate(
@@ -415,8 +416,9 @@ fn check_interruption(controls: Option<&QueryExecutionControls>) -> Result<(), Q
 #[cfg(test)]
 mod tests {
     use super::{evaluate, QueryError, Value};
-    use crate::app::CassieError;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     fn controls_with_memory_budget(bytes: usize) -> QueryExecutionControls {
         let limits = crate::config::CassieRuntimeLimits {

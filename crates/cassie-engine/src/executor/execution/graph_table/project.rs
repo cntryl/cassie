@@ -10,12 +10,12 @@ use super::store::Store;
 use super::BatchRow;
 use super::QueryError;
 use super::SourceExecutionEnv;
-use crate::executor::retained_memory::{
+use crate::sql::ast::Expr;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::retained::{
     add, data_type_clone_bytes, grown_capacity, lookup_bytes, mul,
 };
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::QueryMemoryReservation;
-use crate::sql::ast::Expr;
 
 /// Final source metadata and the replacement row/chunk directories coexist with
 /// the projected row directory. Names use the ordinary `column{ordinal}` format.

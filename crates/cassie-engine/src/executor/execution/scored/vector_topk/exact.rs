@@ -1,14 +1,16 @@
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use cassie_executor::retrieval::vector_page_rows::{direct_page_rows, exact_page_rows};
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::{self, BatchRow};
-use crate::runtime::{QueryExecutionControls, QueryScoringTestBoundary};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::{
@@ -158,7 +160,7 @@ pub(super) enum StreamOutcome {
     Declined,
     Selected(
         std::collections::BinaryHeap<RankedCandidate>,
-        crate::runtime::QueryMemoryReservation,
+        cassie_runtime::controls::QueryMemoryReservation,
         ScanCounts,
     ),
 }
@@ -173,7 +175,7 @@ pub(super) struct ScanCounts {
 /// Ranked ids selected by a streamed exact scan, with the reservation that still covers them.
 pub(crate) struct ExactCandidates {
     ranked: Vec<RankedCandidate>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     scanned: usize,
 }
 
@@ -184,7 +186,12 @@ impl ExactCandidates {
     }
 
     /// Candidate ids in storage-key order, with the reservation covering them.
-    pub(crate) fn into_sorted_ids(self) -> (Vec<String>, crate::runtime::QueryMemoryReservation) {
+    pub(crate) fn into_sorted_ids(
+        self,
+    ) -> (
+        Vec<String>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ) {
         let mut ids = self
             .ranked
             .into_iter()

@@ -1,10 +1,10 @@
 //! Allocation bounds from the binary parameter shape, before its codec runs.
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
 use crate::types::extended::ExtendedType;
 use crate::types::{ArrayDimension, Value};
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{
     binary_codec_for_oid, builtin_array_element_oid, BinaryCodecKind, OID_ARRAY_BASE,

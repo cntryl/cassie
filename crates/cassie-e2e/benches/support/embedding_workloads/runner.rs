@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use cassie::app::{Cassie, CassieError, StorageRetryKind};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::StorageRetryKind;
 use serde_json::{json, Value as Json};
 
 use crate::embedding_workloads::ground_truth::{distance, recall_at_k, Metric, Truth};

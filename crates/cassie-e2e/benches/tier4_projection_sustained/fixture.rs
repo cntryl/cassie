@@ -9,7 +9,7 @@ use tokio_postgres::{Client, NoTls};
 pub struct Fixture {
     cassie: Arc<Cassie>,
     shutdown: Arc<Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
     pub address: std::net::SocketAddr,
     pub config: CassieRuntimeConfig,
 }

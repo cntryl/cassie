@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
 /// An operator boundary supported by the hidden cancellation test diagnostic.
 #[doc(hidden)]
@@ -25,13 +25,13 @@ pub enum QueryScoringTestBoundary {
 type PauseChannels = (SyncSender<()>, Receiver<()>);
 
 #[derive(Debug)]
-pub(super) struct ScoringTestPause {
+pub struct ScoringTestPause {
     boundary: QueryScoringTestBoundary,
     channels: Mutex<Option<PauseChannels>>,
 }
 
 impl ScoringTestPause {
-    pub(super) fn new(boundary: QueryScoringTestBoundary) -> (Self, Receiver<()>, SyncSender<()>) {
+    pub fn new(boundary: QueryScoringTestBoundary) -> (Self, Receiver<()>, SyncSender<()>) {
         let (selected_tx, selected_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
         (
@@ -44,7 +44,7 @@ impl ScoringTestPause {
         )
     }
 
-    pub(super) fn reach(&self, boundary: QueryScoringTestBoundary) -> Result<(), CassieError> {
+    pub fn reach(&self, boundary: QueryScoringTestBoundary) -> Result<(), CassieError> {
         if self.boundary != boundary {
             return Ok(());
         }
@@ -67,9 +67,9 @@ impl ScoringTestPause {
 #[cfg(test)]
 mod tests {
     use super::QueryScoringTestBoundary::{ExactVector, PersistedFulltext};
-    use crate::app::CassieError;
-    use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::controls::ExecutionSettings;
+    use crate::controls::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::CassieError;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -77,7 +77,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );
@@ -99,12 +99,12 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let (selected, resume) = owned.pause_after_scored_candidate(ExactVector);
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             owned.clone(),
         );
         let unrelated =
-            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+            QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
 
         // Act
         let wrong_operator = controls.scored_candidate(PersistedFulltext);
@@ -137,7 +137,7 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let (selected, resume) = owned.pause_after_scored_candidate(PersistedFulltext);
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             owned,
         );

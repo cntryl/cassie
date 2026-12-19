@@ -2,8 +2,9 @@
 
 use super::{
     canonicalize_boolean_pair, decimal_literals, enum_operands, validate_expression, BinaryOp,
-    BindingContext, CassieError, Catalog, DataType, Expr, ResultTypes,
+    BindingContext, Catalog, DataType, Expr, ResultTypes,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn validate_collation_pair(left: &Expr, right: &Expr) -> Result<(), CassieError> {
     fn explicit_collation(expression: &Expr) -> Option<&str> {

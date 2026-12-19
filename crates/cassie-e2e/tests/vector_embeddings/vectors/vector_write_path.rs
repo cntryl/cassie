@@ -428,7 +428,10 @@ fn should_leave_rows_unchanged_after_vector_backfill_provider_failure() {
     drop(cassie);
 }
 
-fn rest_index(cassie: &Cassie, table: &str) -> Result<serde_json::Value, cassie::app::CassieError> {
+fn rest_index(
+    cassie: &Cassie,
+    table: &str,
+) -> Result<serde_json::Value, cassie_runtime::CassieError> {
     cassie::rest::indexes::create(
         cassie,
         table,

@@ -25,7 +25,8 @@ pub enum TransactionErrorKind {
 }
 
 impl TransactionErrorKind {
-    pub(crate) const fn sql_state(self) -> &'static str {
+    #[must_use]
+    pub const fn sql_state(self) -> &'static str {
         match self {
             Self::InvalidState => "25000",
             Self::ActiveTransaction => "25001",
@@ -39,7 +40,8 @@ impl TransactionErrorKind {
         }
     }
 
-    pub(crate) const fn http_status(self) -> u16 {
+    #[must_use]
+    pub const fn http_status(self) -> u16 {
         match self {
             Self::SerializationFailure | Self::DeadlockDetected | Self::LockNotAvailable => 409,
             Self::InvalidState

@@ -1,5 +1,5 @@
-use crate::app::CassieError;
 use crate::sql::{binder::BoundStatement, SubqueryOutcome};
+use cassie_runtime::CassieError;
 
 mod clone_size;
 pub(crate) use clone_size::plan_clone_bytes;

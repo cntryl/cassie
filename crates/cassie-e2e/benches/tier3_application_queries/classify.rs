@@ -116,7 +116,7 @@ const COMPONENTS: Rules = &[
         "memory_accounting",
         &[
             "cassie_core::request",
-            "cassie_engine::runtime::owned_memory",
+            "cassie_runtime::memory::owned",
             "cassie_engine::runtime::accounted",
         ],
     ),

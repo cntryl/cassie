@@ -9,6 +9,7 @@ use super::exact::{filter_document, ExactVectorRequest, FilterContext, FilterOut
 use super::QueryError;
 use crate::app::Cassie;
 use crate::midge::row_blob::VectorColumn;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, MidgeRowCursor};
 
 /// The cursor, vector column, ranker and scanned-row counter one direct scan advances.

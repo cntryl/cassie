@@ -7,12 +7,13 @@ pub(super) use super::scalar_index_constraints::{
 };
 use super::{
     batch, check_timeout, projected_read, scan, BatchRow, Cassie, CassieSession, Expr,
-    FunctionMeta, HashMap, LogicalPlan, PhysicalPlan, QueryError, QueryExecutionControls,
-    SelectItem, Value,
+    FunctionMeta, HashMap, LogicalPlan, PhysicalPlan, QueryError, SelectItem, Value,
 };
 use crate::catalog::IndexMeta;
 use crate::types::DataType;
 use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
 use std::collections::BTreeMap;
 

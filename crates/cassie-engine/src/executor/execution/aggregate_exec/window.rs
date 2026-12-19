@@ -3,10 +3,11 @@ use std::mem::size_of;
 
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::EvaluationMemory;
-use crate::executor::retained_memory::{add, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, FunctionCall, WindowFunctionCall};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
 use super::state::AggregateAccumulator;
 use super::QueryError;

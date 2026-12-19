@@ -1,11 +1,11 @@
 //! Ordered quantified LIKE/ILIKE/regex matching over the selected TEXT[] carrier.
 
 use super::{check_interruption, regexp_like_text, reserve_output, resource_limit, QueryError};
-use crate::{
-    app::CassieError,
-    runtime::QueryExecutionControls,
-    types::{DataType, SqlArray, Value},
-};
+use crate::types::DataType;
+use crate::types::SqlArray;
+use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(
     arguments: &[Value],

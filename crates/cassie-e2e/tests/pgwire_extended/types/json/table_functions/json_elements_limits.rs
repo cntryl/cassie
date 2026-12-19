@@ -1,8 +1,9 @@
 //! Admission limits and failure atomicity for the JSON element sources, over the embedded API.
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const MEMORY_BUDGET_BYTES: usize = 4 * 1024 * 1024;
 const RESULT_ROW_LIMIT: usize = 3;

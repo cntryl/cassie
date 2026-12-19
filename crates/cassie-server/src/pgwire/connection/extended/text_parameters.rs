@@ -6,12 +6,13 @@
 //! accepts exactly the spellings the PostgreSQL input function accepts.
 
 use super::ExtendedQueryError;
-use crate::executor::retained_memory::{add, mul, numeric_input_bytes, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::builtin::{builtin_for_oid, BuiltinKind};
 use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, numeric_input_bytes, value_clone_bytes};
 use std::mem::size_of;
 
 // Text-only historical numeric adapters; their complete types/codecs remain staged.
@@ -43,7 +44,7 @@ impl DecodedTextParameter {
     ) -> Result<Self, ExtendedQueryError> {
         let retained = retained_parameter_bytes(&value)?;
         if retained > memory.bytes() {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "parameter decoder exceeded its admitted capacity".into(),
             )
             .into());
@@ -56,7 +57,7 @@ impl DecodedTextParameter {
     }
 }
 
-fn retained_parameter_bytes(value: &Value) -> Result<usize, crate::app::CassieError> {
+fn retained_parameter_bytes(value: &Value) -> Result<usize, cassie_runtime::CassieError> {
     let (slots, values) = match value {
         Value::Array(array) => {
             let (dimensions, elements) = array.backing_capacities();
@@ -87,7 +88,7 @@ fn temporal_parameter(
     match crate::types::extended::temporal_parameter_from_text_with_controls(kind, text, controls) {
         Ok(Some(Ok(value))) => Ok(DecodedTextParameter::unaccounted(Value::Typed(value))),
         Ok(Some(Err(error))) => Err(ExtendedQueryError::cassie(
-            &crate::app::CassieError::TypeInput(error),
+            &cassie_runtime::CassieError::TypeInput(error),
         )),
         Ok(None) => admit_owned_text(text, controls),
         Err(error) => Err(ExtendedQueryError::cassie(&error)),
@@ -135,7 +136,7 @@ pub(super) fn decode_text_parameter(
         )) => return temporal_parameter(text, kind, controls),
         Some(BuiltinKind::Extended(kind)) if kind.binds_parameters() => {
             kind.parse_text(text).map(Value::Typed).map_err(|error| {
-                ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
+                ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
             })
         }
         _ if oid == OID_NUMERIC => parse_numeric(text),
@@ -143,7 +144,7 @@ pub(super) fn decode_text_parameter(
         Some(BuiltinKind::JsonPath) => sql_json_path::JsonPath::new(text)
             .map(|path| Value::String(path.to_string()))
             .map_err(|error| {
-                ExtendedQueryError::cassie(&crate::app::CassieError::Parse(error.to_string()))
+                ExtendedQueryError::cassie(&cassie_runtime::CassieError::Parse(error.to_string()))
             }),
         Some(BuiltinKind::Date) => return temporal_parameter(text, ExtendedType::Date, controls),
         Some(BuiltinKind::Time) => {
@@ -195,7 +196,7 @@ fn decode_json_text_parameter(
         Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
             return Err(match crate::types::jsonb::canonical(text) {
                 Err(error) => {
-                    ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
+                    ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
                 }
                 Ok(_) => ExtendedQueryError::protocol("invalid JSONB bind parameter"),
             });
@@ -203,7 +204,7 @@ fn decode_json_text_parameter(
     };
     if oid == OID_JSONB {
         crate::types::jsonb::validate(parsed.get()).map_err(|error| {
-            ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
+            ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
         })?;
     }
     let (value, memory) = parsed.into_parts();
@@ -259,7 +260,7 @@ fn decode_array_or_text(
                         malformed_array(text, &detail)
                     }
                     crate::types::array::TextArrayError::TypeInput(error) => {
-                        ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
+                        ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
                     }
                     crate::types::array::TextArrayError::UnsupportedJsonDocumentNull => {
                         ExtendedQueryError::unsupported(error.to_string())
@@ -307,7 +308,7 @@ fn decode_array_or_text(
     }
 }
 
-pub(super) fn array_text_memory(text: &str) -> Result<usize, crate::app::CassieError> {
+pub(super) fn array_text_memory(text: &str) -> Result<usize, cassie_runtime::CassieError> {
     // The array parser keeps its flat elements, the nested JSON value and a
     // flat JSON copy. SQL carrier conversion builds its own element directory.
     let mut structural = 1;
@@ -341,7 +342,7 @@ fn malformed_array(text: &str, detail: &str) -> ExtendedQueryError {
     } else {
         format!("malformed array literal: \"{text}\"")
     };
-    ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(
+    ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(
         crate::types::extended::TypeInputError::new("22P02", message),
     ))
 }

@@ -1,7 +1,7 @@
 //! Selected one-dimensional SQL TEXT[] input over the logical array carrier.
 use super::{QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::{array::TextArrayError, DataType};
+use cassie_runtime::CassieError;
 
 pub(super) fn cast(
     value: &ScalarValue,

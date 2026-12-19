@@ -1,8 +1,9 @@
 //! Private stable-index AVL object directory; no parser or production caller yet.
 use std::cmp::Ordering;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::cursor::string::DecodedText;
 use super::directory::Directory;
@@ -40,7 +41,7 @@ impl Key {
         let memory = controls.reserve_query_memory(text.len())?;
         let mut copy = String::new();
         copy.try_reserve_exact(text.len())
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if copy.capacity() > text.len() {
             return Err(CassieError::ResourceLimit(
                 "allocator exceeded admitted JSON key capacity".into(),
@@ -114,7 +115,7 @@ impl Path {
             let replacement_memory;
             let mut replacement;
             (replacement, replacement_memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for (index, existing) in self.values.iter().copied().enumerate() {
                 if index.is_multiple_of(128) {
                     controls.check_interruption()?;
@@ -332,7 +333,7 @@ impl<V: Copy> ObjectIndex<V> {
         let admission = self.entries.controls().reserve_query_memory(0)?;
         let memory;
         let mut entries;
-        (entries, memory) = crate::runtime::owned_memory::try_reserve_vec(CHUNK_SIZE, &admission)?;
+        (entries, memory) = cassie_runtime::memory::owned::try_reserve_vec(CHUNK_SIZE, &admission)?;
         for _ in 0..CHUNK_SIZE {
             self.entries.controls().check_interruption()?;
             entries.push(None);

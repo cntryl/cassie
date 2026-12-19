@@ -7,11 +7,11 @@ use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
 use crate::executor::filter;
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes, value_clone_bytes};
 use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes, value_clone_bytes};
 
 struct ScalarRow<'a> {
     entries: Vec<(String, Value)>,
@@ -120,7 +120,7 @@ impl Environment<'_> {
                     bytes,
                     add(
                         mul(name.len(), 64)?,
-                        crate::executor::retained_memory::data_type_clone_bytes(data_type)?,
+                        cassie_runtime::memory::retained::data_type_clone_bytes(data_type)?,
                     )?,
                 )
             },
@@ -153,7 +153,7 @@ fn parameter_oid(value: &Value) -> i32 {
     i32::try_from(data_type.type_oid()).unwrap_or(0)
 }
 
-pub(crate) fn cell_heap(cell: Cell<'_>) -> Result<usize, crate::app::CassieError> {
+pub(crate) fn cell_heap(cell: Cell<'_>) -> Result<usize, cassie_runtime::CassieError> {
     match cell {
         Cell::Text(text) => Ok(text.len()),
         Cell::Scalar(Value::Json(value)) => add(
@@ -174,7 +174,7 @@ fn expression_weight(expr: &Expr) -> usize {
     weight
 }
 
-fn literal_bytes(expr: &Expr, params: &[Value]) -> Result<usize, crate::app::CassieError> {
+fn literal_bytes(expr: &Expr, params: &[Value]) -> Result<usize, cassie_runtime::CassieError> {
     let mut bytes = match expr {
         Expr::StringLiteral(text) | Expr::NumericLiteral(text) => Ok(text.len()),
         Expr::Cast {
@@ -182,10 +182,10 @@ fn literal_bytes(expr: &Expr, params: &[Value]) -> Result<usize, crate::app::Cas
             source_type,
             ..
         } => {
-            let target = crate::executor::retained_memory::data_type_clone_bytes(data_type)?;
+            let target = cassie_runtime::memory::retained::data_type_clone_bytes(data_type)?;
             let source = source_type.as_ref().map_or(
                 Ok(0),
-                crate::executor::retained_memory::data_type_clone_bytes,
+                cassie_runtime::memory::retained::data_type_clone_bytes,
             )?;
             add(target, source)
         }

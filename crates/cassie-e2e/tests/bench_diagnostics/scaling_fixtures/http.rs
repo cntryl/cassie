@@ -282,7 +282,7 @@ fn should_preserve_an_explicit_tier4_bootstrap_password() {
 
 #[test]
 fn should_return_the_typed_http_startup_error_from_the_owned_listener() {
-    use cassie::app::CassieError;
+    use cassie_runtime::CassieError;
     use tokio::net::TcpListener;
 
     // Arrange
@@ -312,7 +312,7 @@ fn should_return_the_typed_http_startup_error_from_the_owned_listener() {
 
 #[test]
 fn should_release_the_http_listener_given_a_client_authentication_failure() {
-    use cassie::app::CassieError;
+    use cassie_runtime::CassieError;
     use tokio::net::TcpListener;
 
     // Arrange

@@ -1,13 +1,14 @@
+use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 
 use super::dml_row_claims::{claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext};
 use super::{
     apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
     inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
-    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, Value,
+    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
 };
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 #[cfg(test)]
@@ -19,7 +20,7 @@ pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) join: Option<super::dml_row_claims::AdmittedJoin>,
     pub(super) expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
-    _target_memory: Option<crate::runtime::QueryMemoryReservation>,
+    _target_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     /// Temporary claim of an autocommit statement, released when the statement ends.
     claim: Option<super::dml_row_claims::RowClaim>,
 }
@@ -499,7 +500,7 @@ fn map_array_error(error: ArrayAssignmentError) -> QueryError {
     match error {
         ArrayAssignmentError::General(message) => QueryError::General(message),
         ArrayAssignmentError::TypeInput(error) => {
-            QueryError::Cassie(crate::app::CassieError::TypeInput(error))
+            QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))
         }
         ArrayAssignmentError::SourceArrayTooSmall => QueryError::Cassie(
             cassie_runtime::DiagnosticError::new("2202E", "source array too small").into(),

@@ -3,8 +3,9 @@ use super::super::{Cassie, CteContext};
 use super::{qualified_outer_row, scoped_outer_row};
 use super::{BatchRow, ExistsResolutionContext, LogicalPlan, QueryError};
 use crate::executor::batch::RowAccess;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -137,9 +138,9 @@ fn should_preserve_ancestor_copy_ownership() {
         assert!(
             matches!(
                 result,
-                Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                    _
-                )))
+                Err(QueryError::Cassie(
+                    cassie_runtime::CassieError::ResourceLimit(_)
+                ))
             ),
             "{result:?}"
         );
@@ -148,7 +149,7 @@ fn should_preserve_ancestor_copy_ownership() {
         drop(row);
         drop(parent);
         assert_eq!(tight.current_query_memory_bytes(), 0);
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let canceled = QueryExecutionControls::with_cancellation(
             &limits(4 * 1024 * 1024),
             Instant::now(),
@@ -162,7 +163,9 @@ fn should_preserve_ancestor_copy_ownership() {
             assert!(
                 matches!(
                     result,
-                    Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+                    Err(QueryError::Cassie(
+                        cassie_runtime::CassieError::QueryCanceled
+                    ))
                 ),
                 "{result:?}"
             );

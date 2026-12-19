@@ -14,10 +14,11 @@ mod literal_input;
 mod occurrence_tests;
 mod occurrences;
 
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use admission::{check_controls, checked_parameter_count, reserve_vector};
 #[doc(hidden)]
 pub use admission::{AdmittedParameterTypes, ParameterAdmissionError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 #[doc(hidden)]
 pub use diagnostics::{BooleanConstruct, ParameterSemanticDiagnostic, ScalarLiteralDiagnostic};
 pub(crate) use occurrences::PrivateParameterTypeInput;

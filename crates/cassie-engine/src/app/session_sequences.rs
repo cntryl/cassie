@@ -8,8 +8,9 @@ mod history_owner_tests;
 
 use std::collections::HashMap;
 
-use super::{CassieError, CassieSession, SessionTransactionStatus};
+use super::{CassieSession, SessionTransactionStatus};
 use crate::catalog::SequenceError;
+use cassie_runtime::CassieError;
 
 #[derive(Default)]
 pub(crate) struct SessionSequenceValues {

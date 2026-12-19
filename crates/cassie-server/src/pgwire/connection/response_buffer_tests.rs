@@ -12,8 +12,8 @@ use crate::pgwire::connection::idle_timeout::{wait_for_next_message, IdleWait};
 use crate::pgwire::connection::writers::{
     write_command_complete, write_copy_in_response, write_simple_query_result,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 

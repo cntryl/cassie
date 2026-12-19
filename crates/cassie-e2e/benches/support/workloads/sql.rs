@@ -10,12 +10,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
 
 use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};
@@ -114,14 +115,14 @@ pub fn recursive_cte_result_rows(upper_bound: usize) -> usize {
 pub fn window_frame_context(
     label: &str,
     dataset_rows: usize,
-) -> Ready<Result<BenchContext, cassie::app::CassieError>> {
+) -> Ready<Result<BenchContext, cassie_runtime::CassieError>> {
     ready(window_frame_context_now(label, dataset_rows))
 }
 
 fn window_frame_context_now(
     label: &str,
     dataset_rows: usize,
-) -> Result<BenchContext, cassie::app::CassieError> {
+) -> Result<BenchContext, cassie_runtime::CassieError> {
     let context =
         super::empty_context::empty_context_with_temp_budget(label, dataset_rows).into_inner()?;
     context.cassie.execute_sql(

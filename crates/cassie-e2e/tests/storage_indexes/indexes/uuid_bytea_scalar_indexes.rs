@@ -1,5 +1,6 @@
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use super::support_sql as support;
 use support::data_dir;

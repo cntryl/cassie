@@ -2,8 +2,8 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::executor::retained_memory::add;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
 
 use super::{
     check_timeout, qualify_batches, qualify_row, source_collection, Batch, BatchRow, QueryError,

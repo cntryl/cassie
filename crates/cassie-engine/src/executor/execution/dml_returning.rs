@@ -11,9 +11,10 @@ use super::{
     Value,
 };
 use crate::executor::batch::OperatorMemory;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_mutations::write::returning_types::returning_data_types;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::QueryResult;
 
 pub(super) struct ProjectionSchema {
@@ -185,7 +186,7 @@ fn prepare_row_types(
     controls.check_interruption()?;
     let mut bytes = size_of::<Vec<DataType>>() + 2 * size_of::<usize>();
     let maximum_type = schema.fields.iter().try_fold(0, |maximum, field| {
-        Ok::<_, crate::app::CassieError>(maximum.max(data_type_clone_bytes(&field.data_type)?))
+        Ok::<_, cassie_runtime::CassieError>(maximum.max(data_type_clone_bytes(&field.data_type)?))
     })?;
     bytes = add(
         bytes,
@@ -255,7 +256,7 @@ pub(super) fn finish(
 ) -> Result<QueryResult, QueryError> {
     let controls = context.controls;
     if rows.len() > controls.max_result_rows {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "query result row limit exceeded".to_owned(),
         )
         .into());
@@ -301,7 +302,7 @@ pub(super) fn finish(
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!(
+    cassie_runtime::CassieError::ResourceLimit(format!(
         "unable to materialize RETURNING result: {error}"
     ))
     .into()

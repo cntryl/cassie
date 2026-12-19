@@ -543,7 +543,7 @@ fn should_release_rejected_ordered_window_on_the_same_session() {
     // Assert
     assert!(matches!(
         rejected,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert_eq!(next.rows(), &[vec![Value::Int64(42)]]);
@@ -618,7 +618,7 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
     // Assert
     assert!(matches!(
         speculative_clone,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(schema_probe.current_query_memory_bytes(), 0);
     assert_eq!(rows.len(), 1);

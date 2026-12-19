@@ -113,11 +113,13 @@ fn should_keep_subsystems_independent_of_engine() {
         "cassie-maintenance",
         "cassie-mutations",
         "cassie-planner",
-        "cassie-runtime",
     ];
 
     // Act
-    for subsystem in subsystems.into_iter().chain(["cassie-storage"]) {
+    for subsystem in subsystems
+        .into_iter()
+        .chain(["cassie-runtime", "cassie-storage"])
+    {
         let mut pending = vec![subsystem];
         let mut seen = HashSet::new();
         while let Some(name) = pending.pop() {
@@ -135,7 +137,13 @@ fn should_keep_subsystems_independent_of_engine() {
         // Assert
         let extra_forbidden: &[&str] = match subsystem {
             "cassie-catalog" | "cassie-ddl" | "cassie-mutations" => &["cassie-storage"],
-            "cassie-runtime" => &["cassie-storage", "cassie-sql", "cassie-vector"],
+            "cassie-runtime" => &[
+                "cassie-storage",
+                "cassie-sql",
+                "cassie-vector",
+                "cassie-search",
+                "cassie-embeddings",
+            ],
             _ => &[],
         };
         for forbidden in ["cassie-engine", "cassie", "cassie-e2e"]
@@ -154,4 +162,26 @@ fn should_keep_subsystems_independent_of_engine() {
             );
         }
     }
+}
+
+#[test]
+fn should_keep_runtime_a_shared_layer_that_depends_only_on_core() {
+    // Arrange
+    let packages = workspace_packages();
+
+    // Act
+    let runtime_dependencies = packages["cassie-runtime"]
+        .dependencies
+        .iter()
+        .filter(|dep| dep.kind.is_none())
+        .map(|dep| dep.name.as_str())
+        .filter(|dep| packages.contains_key(*dep))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        runtime_dependencies,
+        ["cassie-core"],
+        "subsystems share cassie-runtime, so it may depend only on cassie-core"
+    );
 }

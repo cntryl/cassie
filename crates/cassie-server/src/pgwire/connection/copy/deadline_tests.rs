@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use tokio::io::AsyncWriteExt;
 
 use super::{CopyReadOutcome, FrontendMessage};
@@ -10,7 +10,7 @@ async fn read_test(
     deadline: Option<Instant>,
     reader: &mut (impl tokio::io::AsyncRead + Unpin),
 ) -> CopyReadOutcome {
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
     );
@@ -169,7 +169,8 @@ fn should_drain_denied_frame_with_preserve_the_following_copy_frame() {
             query_memory_budget_bytes: 4,
             ..crate::config::CassieRuntimeLimits::default()
         };
-        let controls = crate::runtime::QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls =
+            cassie_runtime::controls::QueryExecutionControls::from_limits(&limits, Instant::now());
         let owner = controls.reserve_query_memory(4).expect("owner admission");
         let (mut writer, mut reader) = tokio::io::duplex(64);
         writer
@@ -200,7 +201,8 @@ fn should_close_if_copy_deadline_interrupts_a_denied_frame_drain() {
             query_memory_budget_bytes: 0,
             ..crate::config::CassieRuntimeLimits::default()
         };
-        let controls = crate::runtime::QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls =
+            cassie_runtime::controls::QueryExecutionControls::from_limits(&limits, Instant::now());
         let (mut writer, mut reader) = tokio::io::duplex(64);
         writer
             .write_all(&[b'd', 0, 0, 0, 6, b'x'])
@@ -221,7 +223,7 @@ fn should_reject_malformed_copy_frame_length_without_leaking_admission() {
     // Arrange
     let runtime = runtime();
     runtime.block_on(async {
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
         );
@@ -243,7 +245,7 @@ fn should_reject_unexpected_copy_frame_without_decoding_with_keep_alignment() {
     // Arrange
     let runtime = runtime();
     runtime.block_on(async {
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
         );
@@ -272,7 +274,7 @@ fn should_charge_copy_fail_decode_until_frame_owner_is_released() {
     // Arrange
     let runtime = runtime();
     runtime.block_on(async {
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
         );
@@ -300,7 +302,7 @@ fn should_reject_copy_fail_with_missing_null_or_invalid_utf8() {
     let runtime = runtime();
     runtime.block_on(async {
         for payload in [b"x".as_slice(), &[0xff, 0][..]] {
-            let controls = crate::runtime::QueryExecutionControls::from_limits(
+            let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
                 &crate::config::CassieRuntimeLimits::default(),
                 Instant::now(),
             );
@@ -340,7 +342,7 @@ fn should_report_invalid_utf8_before_trailing_bytes_in_copy_fail() {
     // Arrange
     let runtime = runtime();
     runtime.block_on(async {
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
         );
@@ -372,7 +374,8 @@ fn should_finish_denied_copy_frame_before_reporting_cancellation() {
             query_memory_budget_bytes: 0,
             ..crate::config::CassieRuntimeLimits::default()
         };
-        let controls = crate::runtime::QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls =
+            cassie_runtime::controls::QueryExecutionControls::from_limits(&limits, Instant::now());
         let cancellation = QueryCancellationHandle::new();
         let reader_cancellation = cancellation.clone();
         let (mut writer, reader) = tokio::io::duplex(64);

@@ -303,7 +303,7 @@ fn should_enforce_unique_given_a_differently_cased_payload_key() {
     assert!(
         matches!(
             duplicate,
-            Err(cassie::app::CassieError::UniqueViolation { .. })
+            Err(cassie_runtime::CassieError::UniqueViolation { .. })
         ),
         "duplicate UNIQUE value with a differently cased key was accepted: {duplicate:?}"
     );
@@ -341,7 +341,7 @@ fn should_reject_payload_keys_that_name_the_same_field() {
     // Assert
     let error = result.expect_err("ambiguous payload keys must be rejected");
     assert!(
-        matches!(&error, cassie::app::CassieError::InvalidVector(_)),
+        matches!(&error, cassie_runtime::CassieError::InvalidVector(_)),
         "unexpected error variant: {error:?}"
     );
     assert!(

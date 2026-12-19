@@ -1,5 +1,5 @@
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use serde_json::json;
 use std::future::Ready;
 

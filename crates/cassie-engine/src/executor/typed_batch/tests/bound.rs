@@ -3,9 +3,9 @@ use super::super::bound::{self, Bound};
 use super::super::{operations, Cell, ChunkVisit, TypedBatch};
 use super::native_scalar::{expressions, expressions_over_two_columns};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -153,8 +153,8 @@ fn should_charge_the_bound_tree_to_the_query_budget() {
 
     // Assert
     assert!(matches!(
-        refused.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        refused.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     drop(pressure);
     assert_eq!(controls.current_query_memory_bytes(), 0);

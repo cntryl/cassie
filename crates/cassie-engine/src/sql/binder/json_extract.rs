@@ -1,7 +1,7 @@
 //! Resolve finite JSON extraction and path-deletion signatures before scalar type erasure.
-use crate::app::CassieError;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(
     left: &mut Expr,

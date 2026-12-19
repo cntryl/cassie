@@ -19,9 +19,10 @@ use super::fulltext_read::{
 use super::{
     filter, order_matches_function_score, BatchRow, BinaryOp, Cassie, CassieSession, CmpOrdering,
     Expr, FulltextFilteredReadSpec, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
-    QueryExecutionControls, SelectItem, SortDirection, Value,
+    SelectItem, SortDirection, Value,
 };
 use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// Label of this path in the search fallback reasons.
 const RANKED_FILTERED_PATH: &str = "ranked_filtered";

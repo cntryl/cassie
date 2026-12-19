@@ -3,13 +3,13 @@
 //! Keep catalog-sensitive calls intact for Describe and Execute. Irrevocable
 //! UNKNOWN parameter type coercions are normalized with the declared Parse OIDs.
 //! The temporary binding-analysis copy has its own query lease.
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     CteQuery, Expr, FunctionCall, ParsedStatement, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_runtime::CassieError;
 use std::cell::Cell;
 
 #[path = "parse_analysis/type_functions.rs"]

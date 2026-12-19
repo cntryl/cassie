@@ -1,7 +1,7 @@
 //! Admitted, ordinal occurrence identities and expression output summaries.
 
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::admission::{check_controls, reserve_vector, ReservedVector};
 use super::diagnostics::{BooleanConstruct, ParameterSemanticDiagnostic};

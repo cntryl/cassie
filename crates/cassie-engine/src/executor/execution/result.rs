@@ -1,9 +1,9 @@
 use super::{
-    aggregate, Cassie, CmpOrdering, FunctionMeta, HashMap, HashSet, PhysicalPlan, QueryError,
-    QueryExecutionControls, Value,
+    aggregate, Cassie, CmpOrdering, FunctionMeta, HashMap, HashSet, PhysicalPlan, QueryError, Value,
 };
 use crate::executor::batch::RowAccess;
 use crate::executor::semantic::{compare_values, SemanticKey};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
@@ -322,7 +322,7 @@ pub(super) fn compare_query_values(left: &Value, right: &Value) -> CmpOrdering {
 
 pub(super) fn row_signature(
     row: &impl RowAccess,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<SemanticKey, QueryError> {
     Ok(SemanticKey::from_semantic_values(
         row.entries()

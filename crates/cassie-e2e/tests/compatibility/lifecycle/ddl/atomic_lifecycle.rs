@@ -851,7 +851,7 @@ fn assert_issue839_numeric_duplicate_rejected(
     assert!(
         matches!(
             &duplicate,
-            Err(cassie::app::CassieError::UniqueViolation { constraint, .. })
+            Err(cassie_runtime::CassieError::UniqueViolation { constraint, .. })
                 if constraint == "compat_issue839_amount_unique"
         ),
         "expected the rewritten unique constraint to reject the duplicate, got {duplicate:?}"

@@ -1,9 +1,9 @@
 //! Len-based semantic group estimate parity and resource probes.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::semantic::{JsonbArrayKey, JsonbKey, RecordKey};
 use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 #[test]

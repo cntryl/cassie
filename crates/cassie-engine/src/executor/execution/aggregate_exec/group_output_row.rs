@@ -3,7 +3,9 @@ use super::super::GroupValues;
 use super::BatchRow;
 #[cfg(test)]
 use super::{super::AggregateSpec, mul, CollectionAggregate, Value};
-use super::{add, OutputRow, QueryError, QueryExecutionControls, QueryMemoryReservation};
+use super::{add, OutputRow, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 impl OutputRow {
     #[cfg(test)]
@@ -47,7 +49,7 @@ impl OutputRow {
             .iter()
             .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
         self.memory.as_mut().expect("group output owner").try_grow(
-            crate::executor::retained_memory::lookup_bytes(self.values.len(), name_bytes)?,
+            cassie_runtime::memory::retained::lookup_bytes(self.values.len(), name_bytes)?,
         )?;
         Ok(self.finish())
     }
@@ -87,7 +89,7 @@ fn row_memory(
             bytes,
             add(
                 name.capacity(),
-                crate::executor::retained_memory::value_clone_bytes(value)?,
+                cassie_runtime::memory::retained::value_clone_bytes(value)?,
             )?,
         )?;
     }

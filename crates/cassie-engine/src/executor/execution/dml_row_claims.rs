@@ -8,6 +8,7 @@
 //! Claims are held until the owning transaction resolves. An autocommit statement waits for
 //! existing owners but retains nothing once it finishes.
 
+use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -21,12 +22,13 @@ use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
 use super::dml_update::matched_dml_rows;
 use super::{
     row_id_from_batch_row, row_id_ref_from_batch_row, BatchRow, Cassie, CassieSession,
-    FunctionMeta, HashMap, QueryError, QueryExecutionControls,
+    FunctionMeta, HashMap, QueryError,
 };
 use crate::app::{FailureAuthorityIdentity, RowKeyClaim, TransactionUniqueWaits};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 #[path = "dml_row_claims/publication.rs"]
 mod publication;

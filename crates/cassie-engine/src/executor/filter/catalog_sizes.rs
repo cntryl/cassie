@@ -1,8 +1,8 @@
 //! PostgreSQL size units over existing bigint/text carriers.
 //! The parser multiplies decimal digits exactly with constant-size scratch.
 use super::{require_arg_count, QueryError, Value};
-use crate::app::CassieError;
 use crate::types::SizeInputError;
+use cassie_runtime::CassieError;
 
 const UNITS: [&str; 6] = ["bytes", "kB", "MB", "GB", "TB", "PB"];
 

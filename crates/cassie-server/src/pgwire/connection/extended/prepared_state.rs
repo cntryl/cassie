@@ -1,9 +1,10 @@
 //! Prepared-statement ownership and parameter admission helpers.
 
 use super::{
-    Cassie, CassieError, CassieSession, ExtendedQueryError, PreparedStatement, RuntimeState,
-    SessionState, OID_UNKNOWN,
+    Cassie, CassieSession, ExtendedQueryError, PreparedStatement, RuntimeState, SessionState,
+    OID_UNKNOWN,
 };
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 
 pub(super) fn unknown_high_bit_projection_oid(

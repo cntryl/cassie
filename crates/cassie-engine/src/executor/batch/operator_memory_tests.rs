@@ -1,7 +1,7 @@
 use super::BatchRow;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -99,7 +99,7 @@ fn should_leave_existing_operator_lease_intact_when_link_admission_fails() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     drop(pressure);
     assert!(controls.current_query_memory_bytes() >= 1536);

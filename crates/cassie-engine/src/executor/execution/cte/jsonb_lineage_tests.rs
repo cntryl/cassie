@@ -4,9 +4,10 @@ use super::{
 };
 use crate::config::CassieRuntimeLimits;
 use crate::executor::lineage_keys::KeyType;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{CteCycle, Expr};
 use crate::types::{ArrayDimension, DataType, FieldSchema, SqlArray, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -133,8 +134,8 @@ fn should_cancel_cycle_comparison_after_actual_typed_equality() {
     // Assert
     assert_eq!(observed, 1);
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -194,7 +195,7 @@ fn should_admit_typed_cycle_metadata_at_the_measured_boundary() {
     assert!(matches!(
         denied,
         Err(super::QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(_)
+            cassie_runtime::CassieError::ResourceLimit(_)
         ))
     ));
     drop(output);
@@ -210,7 +211,7 @@ fn should_release_typed_cycle_metadata_after_a_late_numeric_key_error() {
     let result = recursive_rows_value("1e-16384", &controls);
     // Assert
     assert!(
-        matches!(result,Err(super::QueryError::Cassie(crate::app::CassieError::TypeInput(ref error))) if error.sqlstate=="22003")
+        matches!(result,Err(super::QueryError::Cassie(cassie_runtime::CassieError::TypeInput(ref error))) if error.sqlstate=="22003")
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -254,7 +255,7 @@ fn should_admit_generated_lineage_name_growth_before_encoding_metadata() {
     assert!(matches!(
         denied,
         Err(super::QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(_)
+            cassie_runtime::CassieError::ResourceLimit(_)
         ))
     ));
     drop(output);

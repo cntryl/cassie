@@ -2,7 +2,8 @@
 use super::{evaluate_expr_value_with_context, EvalContext, EvaluationMemory, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 

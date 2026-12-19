@@ -1,9 +1,10 @@
 use std::time::Instant;
 
 use super::{render, render_observed, OutputError, Progress};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn input(value: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();

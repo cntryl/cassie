@@ -1,16 +1,18 @@
 //! Controlled preparation for the existing row-authoritative USING rewrite.
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::executor::filter::{self, EvaluationMemory};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::executor::{scan, QueryError};
 use crate::runtime::accounted::{json, AccountedVec};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{AlterTableOperation, Expr};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, RowDecode};
 
 pub(super) struct Context<'a> {
@@ -221,11 +223,11 @@ fn json_value_bytes(
 }
 
 #[cfg(test)]
-thread_local! { static AFTER_PREPARED: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static AFTER_PREPARED: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
 thread_local! {
     static AT_REWRITE: std::cell::Cell<(usize,usize,usize)> = const { std::cell::Cell::new((0,0,0)) };
-    static BEFORE_REWRITE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_REWRITE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Owned scalar text for the isolated JSON forest.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::super::cursor::number::NumberToken;
 use super::super::cursor::string::DecodedText;
@@ -56,7 +57,7 @@ impl OwnedText {
         let mut value = String::new();
         value
             .try_reserve_exact(input.len())
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if value.capacity() > input.len() {
             return Err(CassieError::ResourceLimit(
                 "allocator exceeded admitted JSON text capacity".into(),

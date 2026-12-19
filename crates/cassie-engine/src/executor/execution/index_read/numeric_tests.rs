@@ -1,7 +1,8 @@
-use super::{execute_scalar_index_read, Cassie, Expr, QueryExecutionControls};
+use super::{execute_scalar_index_read, Cassie, Expr};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::sql::ast::BinaryOp;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 

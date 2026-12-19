@@ -1,7 +1,8 @@
 //! Joined WHERE outer-copy admission and literal alias ownership.
 use super::*;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -141,9 +142,9 @@ fn should_preserve_joined_where_literal_copy_ownership() {
     let denied = copy(&cassie, &source, &row, &tight);
     assert!(matches!(
         denied,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(tight.current_query_memory_bytes(), original);
     assert_eq!(row.get(&format!("{right}.A.B")), Some(&Value::Int64(20)));
@@ -151,7 +152,7 @@ fn should_preserve_joined_where_literal_copy_ownership() {
     drop(parent);
     assert_eq!(tight.current_query_memory_bytes(), 0);
 
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &limits(4 * 1024 * 1024),
         Instant::now(),
@@ -163,7 +164,9 @@ fn should_preserve_joined_where_literal_copy_ownership() {
     let result = copy(&cassie, &source, &row, &canceled);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(canceled.current_query_memory_bytes(), original);
     drop(row);

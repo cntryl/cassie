@@ -288,7 +288,8 @@ fn should_trace_a_canceled_prepared_execute_without_a_terminal_write_child() {
         assert_eq!(wire.read().await.0, b'1');
         assert_eq!(wire.read().await.0, b'2');
         // Bind is complete before the hook is installed, and no Sync has retired the marker.
-        let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         wire.write(&[execute("active", 0), sync()]).await;
         tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
             .await

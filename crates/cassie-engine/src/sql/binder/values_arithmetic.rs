@@ -1,8 +1,9 @@
 //! Resolve existing integer operations without adding expression nesting.
-use super::{CassieError, DataType, Expr, HashMap};
+use super::{DataType, Expr, HashMap};
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::BinaryOp;
 use crate::types::{IntegerWidth, Schema};
+use cassie_runtime::CassieError;
 
 pub(super) fn bind(
     expression: &mut Expr,

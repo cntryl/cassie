@@ -6,7 +6,7 @@ pub(crate) mod tree_estimate;
 
 use cassie_core::request::accounted::json;
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 pub(crate) use json::JSON_MAP_ENTRY_BYTES;
 

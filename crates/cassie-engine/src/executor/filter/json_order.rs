@@ -41,7 +41,7 @@ pub(super) fn evaluate_controlled(
     left: &super::ScalarValue,
     op: crate::sql::ast::RowComparisonOp,
     right: &super::ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<super::ScalarValue, super::QueryError> {
     use super::ScalarValue;
     use crate::sql::ast::RowComparisonOp;
@@ -74,8 +74,8 @@ pub(super) fn evaluate_controlled(
 pub(super) fn compare_controlled(
     left: &str,
     right: &str,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<Option<Ordering>, crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<Option<Ordering>, cassie_runtime::CassieError> {
     crate::runtime::accounted::json_arena::compare_jsonb_candidate(left, right, controls)
 }
 

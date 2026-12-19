@@ -3,10 +3,11 @@ use super::{
     aggregate, batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, projection,
     reserve_projection_output_before_building, resolve_exists_expr, scan, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
-    FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError,
-    QueryExecutionControls, QuerySource, SelectItem, Value,
+    FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
+    SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
@@ -98,7 +99,7 @@ pub(super) fn value_to_json_for_field(
         )
         .map_err(|error| match error {
             crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-                crate::app::CassieError::Parse(format!(
+                cassie_runtime::CassieError::Parse(format!(
                     "field '{field}' expects JSON: {}",
                     crate::runtime::accounted::json_arena::syntax_error(text.as_bytes())
                 ))
@@ -107,7 +108,7 @@ pub(super) fn value_to_json_for_field(
         })?;
         if *data_type == DataType::Jsonb {
             crate::types::jsonb::format(parsed.get())
-                .map_err(crate::app::CassieError::TypeInput)?;
+                .map_err(cassie_runtime::CassieError::TypeInput)?;
         }
         return Ok(parsed.get().clone());
     }

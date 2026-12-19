@@ -1,6 +1,7 @@
 //! Borrowed, bounded validation of the existing SQL NUMERIC input grammar.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::extended::numeric::{MAX_DSCALE, MAX_INTEGER_DIGITS};
 

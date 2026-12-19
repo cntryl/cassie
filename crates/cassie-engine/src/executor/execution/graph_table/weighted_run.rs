@@ -21,10 +21,11 @@ use super::weighted_search::{Candidate, Query, Search};
 use super::weighted_validate;
 use super::{QueryError, SourceExecutionEnv};
 use crate::catalog::{GraphKeyColumn, PropertyGraphMeta};
-use crate::runtime::{GraphReadCounts, QueryMemoryReservation};
+use crate::runtime::GraphReadCounts;
 use crate::sql::ast::GraphEdgeDirection;
 use crate::types::graph::ElementRef;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 fn uuids(ids: impl Iterator<Item = String>) -> Vec<Uuid> {
     ids.map(|id| Uuid::parse_str(&id).unwrap_or_default())

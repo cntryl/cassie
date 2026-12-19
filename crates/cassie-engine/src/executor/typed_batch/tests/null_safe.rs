@@ -12,7 +12,7 @@ fn null_safe(left: Expr, op: BinaryOp, right: Expr) -> Expr {
     }
 }
 
-fn numeric_batch(controls: &crate::runtime::QueryExecutionControls) -> TypedBatch {
+fn numeric_batch(controls: &cassie_runtime::controls::QueryExecutionControls) -> TypedBatch {
     TypedBatch::from_columns(
         controls,
         &[

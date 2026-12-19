@@ -2,8 +2,9 @@
 use std::sync::Arc;
 
 use crate::executor::batch::{BatchRow, OperatorMemory};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::QueryError;
 
@@ -38,7 +39,7 @@ fn encode_observing(
     controls: &QueryExecutionControls,
     mut observe_field: impl FnMut(usize, usize),
 ) -> Result<OwnedProjectionDocuments, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
     let count = rows.len();
     let bytes = add(
         mul(count, std::mem::size_of::<Document>())?,
@@ -97,9 +98,9 @@ fn encode_observing(
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {
     values
         .try_reserve_exact(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     if values.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "materialized projection directory allocation exceeded its admission".into(),
         )
         .into());

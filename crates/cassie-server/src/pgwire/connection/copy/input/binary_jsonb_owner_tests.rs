@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_copy_binary_jsonb_with_reserved_looking_keys_as_ordinary_objects() {

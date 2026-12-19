@@ -1,9 +1,10 @@
 //! Candidate checked decimal rendering for NUMERIC tie values.
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::extended::numeric::Numeric;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 use num_bigint::Sign;
 
 const DECIMAL_BASE: u128 = 10_000_000_000_000_000_000;
@@ -30,11 +31,13 @@ enum NumericPhase {
 
 #[cfg(test)]
 thread_local! {
-    static NEXT_ARITHMETIC_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static NEXT_ARITHMETIC_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_next_arithmetic(cancellation: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_next_arithmetic(
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) {
     NEXT_ARITHMETIC_CANCEL.with(|slot| *slot.borrow_mut() = Some(cancellation));
 }
 
@@ -90,7 +93,7 @@ fn format_observing(
             let mut output = String::new();
             output
                 .try_reserve_exact(text.len())
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if output.capacity() > text.len() {
                 return Err(overflow().into());
             }
@@ -120,7 +123,7 @@ fn format_finite_observing(
     let mut limbs = Vec::new();
     limbs
         .try_reserve_exact(limb_capacity)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if limbs.capacity() > limb_capacity {
         return Err(overflow().into());
     }
@@ -207,7 +210,7 @@ fn write_decimal_text(
     let output_memory = controls.reserve_query_memory(capacity)?;
     let mut text = String::new();
     text.try_reserve_exact(capacity)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > capacity {
         return Err(overflow().into());
     }

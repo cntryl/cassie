@@ -1,9 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use reqwest::{Client, StatusCode};
 use tokio_postgres::NoTls;
 

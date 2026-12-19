@@ -3,12 +3,14 @@
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::metadata::RestCatalogSource;
 use crate::catalog::{FunctionArgMeta, IndexKind, PropertyGraphMeta, RelationId};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{QuerySchemaColumn, QuerySchemaItem, QuerySchemaResponse, QuerySchemaSection};
 

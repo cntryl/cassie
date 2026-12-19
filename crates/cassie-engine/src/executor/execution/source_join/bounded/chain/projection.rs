@@ -1,15 +1,16 @@
 //! Collect exact bound field demand for the ordinary aliased join chain.
 //! Unsupported references leave the existing full-row representation in place.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::HashSet;
 use std::mem::size_of;
 
 use crate::catalog::collections::CollectionStorageMode;
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, SelectItem};
 use cassie_executor::typed_read_policy::ProvenLayout;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 use cassie_storage::adapter::fulltext_retrieval::PointRow;
 use cassie_storage::adapter::{DocumentRef, ProvenValue, RowDecode};
 

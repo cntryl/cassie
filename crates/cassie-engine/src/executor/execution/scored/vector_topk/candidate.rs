@@ -2,10 +2,11 @@ use std::collections::BinaryHeap;
 
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{SortDirection, VectorDistanceTopKSpec};
 

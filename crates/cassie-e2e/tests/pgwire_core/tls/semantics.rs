@@ -206,7 +206,8 @@ fn should_cancel_active_query_over_required_tls_when_session_capacity_is_full() 
         let (mut query_reader, mut query_writer) = tokio::io::split(query_tls);
         let (process_id, secret_key) =
             support::complete_startup_with_backend_key(&mut query_reader, &mut query_writer).await;
-        let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause_guard, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         query_writer
             .write_all(&support::simple_query_frame("SELECT pg_sleep(30)"))
             .await

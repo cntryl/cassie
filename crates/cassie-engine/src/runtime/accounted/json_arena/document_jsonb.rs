@@ -1,7 +1,7 @@
 //! Isolated scalar binary JSONB decode-to-text pipeline.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::OwnedJsonText;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::forest::jsonb_output::{self, SerializeError};
 use super::diagnostic::{self, DiagnosticError, FixedError, OwnedDiagnostic};

@@ -1,7 +1,7 @@
 //! Fold admitted integer bound constants at planning time without applying bounds.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(crate) fn check(
     expression: &Expr,

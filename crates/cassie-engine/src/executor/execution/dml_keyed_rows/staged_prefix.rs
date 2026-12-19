@@ -1,14 +1,16 @@
 //! Discover staged composite probes without allocating their predicate values.
 
 use super::{eligible_composite_index, DmlRowRequest, Expr};
-use crate::app::CassieError;
 use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};
-use crate::runtime::{accounted::AccountedVec, QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::accounted::AccountedVec;
 use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::{row_identity::is_row_identity_column, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_mutations::write::equality::equality_parts;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(super) struct Prefix<'a> {
     pub(super) index: IndexMeta,
@@ -223,9 +225,9 @@ mod tests {
     use cntryl_lexkey::LexKey;
 
     use super::{reserve_probe_key_scratch, Literal};
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     fn controls_with_budget(bytes: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(

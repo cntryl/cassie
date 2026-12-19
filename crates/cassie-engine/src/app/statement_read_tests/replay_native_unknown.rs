@@ -1,6 +1,7 @@
 use super::{execute, Cassie, Value};
 use crate::app::{ProjectionManifestExportOptions, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
+use cassie_storage::adapter::QueryStorageRequest;
 
 #[test]
 fn should_reconcile_committed_native_unknown_after_restart() {

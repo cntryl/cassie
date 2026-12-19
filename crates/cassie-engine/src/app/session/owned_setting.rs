@@ -1,10 +1,10 @@
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::add;
 use crate::runtime::accounted::Accounted;
-use crate::runtime::owned_memory::allocation_error;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::owned::allocation_error;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 
 use super::CassieSession;
 

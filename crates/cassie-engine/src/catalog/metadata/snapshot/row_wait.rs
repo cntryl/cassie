@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use super::{CassieError, Catalog, ExactMetadataEq, HeapBytes};
+use super::{Catalog, ExactMetadataEq, HeapBytes};
 use crate::catalog::{name_matches, CollectionMeta, FieldConstraint};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 impl Catalog {
     pub(crate) fn visit_referencing_constraints(
@@ -35,7 +37,7 @@ impl Catalog {
         constraint: &FieldConstraint,
         controls: &QueryExecutionControls,
     ) -> Result<usize, CassieError> {
-        constraint.heap_bytes(controls)
+        constraint.heap_bytes(&super::SnapshotCaptureControls(controls))
     }
 
     pub(crate) fn shares_row_constraint_store(&self, other: &Self) -> bool {
@@ -51,7 +53,9 @@ impl Catalog {
         controls: &QueryExecutionControls,
     ) -> Result<(Vec<FieldConstraint>, QueryMemoryReservation), CassieError> {
         self.with_row_constraints(collection, controls, |constraints| {
-            let bytes = constraints.map_or(Ok(0), |items| items.heap_bytes(controls))?;
+            let bytes = constraints.map_or(Ok(0), |items| {
+                items.heap_bytes(&super::SnapshotCaptureControls(controls))
+            })?;
             let memory = controls.reserve_query_memory(bytes)?;
             Ok((constraints.cloned().unwrap_or_default(), memory))
         })
@@ -69,7 +73,7 @@ impl Catalog {
                 return Ok(false);
             }
             for (left, right) in expected.iter().zip(current) {
-                if !left.exact_eq(right, controls)? {
+                if !left.exact_eq(right, &super::SnapshotCaptureControls(controls))? {
                     return Ok(false);
                 }
             }

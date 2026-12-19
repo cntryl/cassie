@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use crate::catalog::{Catalog, FunctionArgMeta, FunctionMeta, Volatility};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::{
     checked_parse_parameter_types_in_scope, parse_statement, AdmittedParameterTypes,
     ParameterAdmissionError,
 };
 use crate::types::DataType;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::FunctionInputScope;
 

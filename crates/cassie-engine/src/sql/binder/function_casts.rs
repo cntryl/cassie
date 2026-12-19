@@ -1,7 +1,8 @@
 //! Resolve type-function notation without hiding exact catalog routine signatures.
-use super::{coalesce_results::ResultTypes, CassieError, DataType, Expr, FunctionCall, SelectItem};
+use super::{coalesce_results::ResultTypes, DataType, Expr, FunctionCall, SelectItem};
 use crate::sql::ast::CastIdentity;
 use crate::sql::functions::primitive_casts;
+use cassie_runtime::CassieError;
 
 pub(super) fn lower(
     function: &mut FunctionCall,

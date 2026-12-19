@@ -1,12 +1,12 @@
 //! COPY text-format payload decoding: record splitting, the `\.` end-of-data
 //! marker, and backslash escape decoding.
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 type CopyRowsWithMemory = (
     Vec<Vec<Option<String>>>,
-    crate::runtime::QueryMemoryReservation,
+    cassie_runtime::controls::QueryMemoryReservation,
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub(super) fn parse_text_payload(
     payload: &[u8],
     delimiter: char,
     null_marker: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowsWithMemory, CassieError> {
     let mut memory = controls.reserve_query_memory(0)?;
     let mut row_memory = controls.reserve_query_memory(0)?;
@@ -166,10 +166,10 @@ pub(super) fn parse_text_payload(
 
 fn push_text_field(
     row: &mut Vec<Option<String>>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     raw: &[u8],
     null_marker: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), CassieError> {
     controls.check_interruption()?;
     // Only consumed fields need encoding validation. Check the raw field
@@ -197,7 +197,7 @@ fn push_text_field(
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(raw.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if bytes.capacity() > raw.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY field capacity".into(),
@@ -229,7 +229,7 @@ fn nul_error() -> CassieError {
 fn decode_escapes(
     raw: &[u8],
     out: &mut Vec<u8>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), CassieError> {
     let mut index = 0;
     let mut next_check = 0;

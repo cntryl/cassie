@@ -1,8 +1,9 @@
 //! Document ingress diagnostics use the corresponding PostgreSQL 18.6 SQLSTATE.
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::catalog::{canonical_relation_name, DEFAULT_SCHEMA};
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use serde_json::json;
 
 fn document_error(column_type: &str, invalid_value: &serde_json::Value) -> CassieError {

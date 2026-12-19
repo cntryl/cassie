@@ -688,7 +688,7 @@ fn should_fall_back_with_the_unsupported_transport_budget_label() {
         |pair| {
             pair.create("t", COLUMNS, "");
             for mode in [ROW, COL] {
-                let setup = cassie::runtime::QueryExecutionControls::from_limits(
+                let setup = cassie_runtime::controls::QueryExecutionControls::from_limits(
                     &cassie::config::CassieRuntimeLimits::default(),
                     std::time::Instant::now(),
                 );

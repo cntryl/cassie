@@ -1,9 +1,11 @@
 use std::time::Instant;
 
 use super::{Directory, Progress};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{accounted::Accounted, QueryCancellationHandle, QueryExecutionControls};
+use crate::runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

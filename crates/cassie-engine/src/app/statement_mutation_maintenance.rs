@@ -1,10 +1,11 @@
 //! Keep delayed maintenance inside its original relation's lifetime.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
-use super::{
-    Cassie, CassieError, CommittedCollection, CommittedWriteBatch, QueryExecutionControls,
-};
+use super::{Cassie, CommittedCollection, CommittedWriteBatch};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(super) fn invalidate_acknowledged_copy_hints(&self, committed: &CommittedWriteBatch) {

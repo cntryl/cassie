@@ -1,9 +1,10 @@
 use super::{build_array_query, evaluate, retain_builder_output, EvalContext, FunctionCall, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::Expr;
 use crate::types::{DataType, SqlArray};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn controls(budget: usize) -> QueryExecutionControls {

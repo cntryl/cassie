@@ -16,6 +16,7 @@ scratch-held-write-test-hooks = [
 
 [dependencies]
 cassie-core.workspace = true
+cassie-runtime.workspace = true
 cassie-search.workspace = true
 cassie-sql.workspace = true
 cassie-vector.workspace = true

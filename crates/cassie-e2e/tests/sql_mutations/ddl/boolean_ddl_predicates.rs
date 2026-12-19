@@ -1,10 +1,10 @@
 //! Scalar partial indexes retain their existing serialized Expr format.
 
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::catalog::canonical_relation_name;
 use cassie::sql::ast::Expr;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn index_fixture(label: &str) -> SqlFixture {
     let fixture = sql_fixture(label, &[]);

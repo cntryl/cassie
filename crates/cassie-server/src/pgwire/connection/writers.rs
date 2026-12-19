@@ -680,8 +680,10 @@ pub(super) fn is_backend_frame_too_large(error: &io::Error) -> bool {
     error.to_string() == "pgwire backend frame exceeds 16777216 bytes"
 }
 
-pub(super) fn query_memory_error(error: &io::Error) -> Option<&crate::app::CassieError> {
-    error.get_ref()?.downcast_ref::<crate::app::CassieError>()
+pub(super) fn query_memory_error(error: &io::Error) -> Option<&cassie_runtime::CassieError> {
+    error
+        .get_ref()?
+        .downcast_ref::<cassie_runtime::CassieError>()
 }
 
 fn backend_frame_too_large_error() -> io::Error {

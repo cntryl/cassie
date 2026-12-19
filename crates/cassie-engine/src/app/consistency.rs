@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
-use super::{current_time_millis, Cassie, CassieError};
+use super::{current_time_millis, Cassie};
 use crate::catalog::{
     ProjectionConsistencyReportMeta, ProjectionManifestHashMetadata,
     ProjectionManifestRangeSummary, ProjectionManifestRootSummary,
     ProjectionManifestRowHashSummary, ProjectionVerificationManifest,
 };
+use cassie_runtime::CassieError;
 
 const PROJECTION_MANIFEST_VERSION: u16 = 1;
 const DEFAULT_MANIFEST_TTL_MS: u64 = 86_400_000;

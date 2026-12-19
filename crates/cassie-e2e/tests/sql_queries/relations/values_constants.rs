@@ -1,8 +1,8 @@
 //! Single-row VALUES propagation, scope and resource contracts under #800.
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config};
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_prune_unused_constant_errors_given_single_values_rows_when_only_literals_are_selected() {

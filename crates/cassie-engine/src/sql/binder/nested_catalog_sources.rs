@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
-use super::{BindingContext, CassieError, Catalog};
+use super::{BindingContext, Catalog};
 use crate::sql::ast::{CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement};
+use cassie_runtime::CassieError;
 
 pub(in crate::sql::binder) fn resolve_nested_sources(
     select: &mut SelectStatement,

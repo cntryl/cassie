@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::sql::ast::{Expr, QueryStatement, SelectItem};
 use cassie::sql::parser::parse_statement;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::CassieError;
 use tokio_postgres::{NoTls, SimpleQueryMessage};
 
 use super::support_sql as support;

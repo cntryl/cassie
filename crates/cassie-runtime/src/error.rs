@@ -1,17 +1,22 @@
-#[path = "error/owned_numeric.rs"]
+//! The query error every subsystem reports, with its SQLSTATE and HTTP status.
+
+mod class;
+mod diagnostic;
+mod execution;
 mod owned_numeric;
 #[cfg(test)]
-#[path = "error/owned_numeric_tests.rs"]
 mod owned_numeric_tests;
-pub use owned_numeric::OwnedNumericLiteralError;
+mod session_object;
+mod transaction;
 
-#[path = "error/diagnostic.rs"]
-mod diagnostic;
-#[path = "error/execution.rs"]
-mod execution;
-use super::{EmbeddingError, QueryError, TransactionErrorKind};
-use crate::catalog::local_name;
-use cassie_runtime::{CassieErrorDescriptor, DiagnosticError};
+pub use class::error_class;
+pub use execution::BIGINT_OUT_OF_RANGE;
+pub use owned_numeric::OwnedNumericLiteralError;
+pub use session_object::SessionObjectError;
+pub use transaction::TransactionErrorKind;
+
+use crate::{CassieErrorDescriptor, DiagnosticError};
+use cassie_core::catalog::scope::local_name;
 use execution::execution_descriptor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,33 +83,33 @@ pub enum CassieError {
     AmbiguousColumn(String),
 
     #[error(transparent)]
-    BooleanInput(#[from] crate::types::BooleanInputError),
+    BooleanInput(#[from] cassie_core::types::BooleanInputError),
 
     #[error(transparent)]
-    FloatInput(#[from] crate::types::FloatInputError),
+    FloatInput(#[from] cassie_core::types::FloatInputError),
 
     #[error(transparent)]
-    IntegerBytea(#[from] crate::types::IntegerByteaError),
+    IntegerBytea(#[from] cassie_core::types::IntegerByteaError),
 
     #[error(transparent)]
-    ByteaInput(#[from] crate::types::ByteaInputError),
+    ByteaInput(#[from] cassie_core::types::ByteaInputError),
 
     #[error(transparent)]
-    ObjectIdentifier(#[from] crate::types::ObjectIdentifierError),
+    ObjectIdentifier(#[from] cassie_core::types::ObjectIdentifierError),
 
     #[error(transparent)]
-    TypeInput(#[from] crate::types::extended::TypeInputError),
+    TypeInput(#[from] cassie_core::types::extended::TypeInputError),
 
     /// A controlled NUMERIC input error that retains its diagnostic reservation.
     #[error(transparent)]
     OwnedNumericLiteral(Box<OwnedNumericLiteralError>),
 
     #[error(transparent)]
-    Sequence(#[from] crate::catalog::SequenceError),
+    Sequence(#[from] cassie_core::catalog::sequence::SequenceError),
 
     /// A prepared statement, cursor or session-reset failure.
     #[error(transparent)]
-    SessionObject(#[from] super::session_objects::SessionObjectError),
+    SessionObject(#[from] SessionObjectError),
 
     #[error("collection not found: {0}")]
     CollectionNotFound(String),
@@ -210,7 +215,7 @@ pub enum CassieError {
     NullArrayElement,
 
     #[error(transparent)]
-    SizeInput(#[from] crate::types::SizeInputError),
+    SizeInput(#[from] cassie_core::types::SizeInputError),
 
     #[error("invalid parameter value: {0}")]
     InvalidParameterValue(String),
@@ -691,7 +696,8 @@ fn pagination_sql_state(message: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
+#[must_use]
+pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
     let keyword = sql.split_whitespace().next()?;
     let keyword = keyword.trim_matches(|character: char| !character.is_ascii_alphabetic());
     let keyword = keyword.to_ascii_uppercase();
@@ -704,104 +710,51 @@ pub(crate) fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
     }
 }
 
-impl From<QueryError> for CassieError {
-    fn from(value: QueryError) -> Self {
-        match value {
-            QueryError::FloatPowerOverflow => {
-                CassieError::TypeInput(crate::types::extended::TypeInputError::new(
-                    "22003",
-                    "value out of range: overflow".into(),
-                ))
-            }
-            QueryError::FloatPowerUnderflow => {
-                CassieError::TypeInput(crate::types::extended::TypeInputError::new(
-                    "22003",
-                    "value out of range: underflow".into(),
-                ))
-            }
-            QueryError::General(message)
-                if message.eq_ignore_ascii_case("query timeout exceeded") =>
-            {
-                CassieError::DeadlineExceeded
-            }
-            QueryError::General(message) if message.eq_ignore_ascii_case("query canceled") => {
-                CassieError::QueryCanceled
-            }
-            QueryError::General(message)
-                if message.starts_with("query memory budget exceeded:") =>
-            {
-                CassieError::ResourceLimit(message)
-            }
-            QueryError::General(message)
-                if message.starts_with("query result row limit exceeded:") =>
-            {
-                CassieError::ResourceLimit(message)
-            }
-            QueryError::General(message) => CassieError::Execution(message),
-            QueryError::SortRunWorkspaceRefused(error) => {
-                crate::runtime::memory_budget_error(error)
-            }
-            QueryError::Cassie(error) => error,
-        }
+impl From<cassie_core::request::accounted::AccountingError> for CassieError {
+    fn from(error: cassie_core::request::accounted::AccountingError) -> Self {
+        Self::ResourceLimit(error.to_string())
     }
 }
 
-impl From<cassie_storage::StorageCodecError> for CassieError {
-    fn from(error: cassie_storage::StorageCodecError) -> Self {
+impl From<cassie_core::request::text::TextError> for CassieError {
+    fn from(error: cassie_core::request::text::TextError) -> Self {
+        use cassie_core::request::{text::TextError, InterruptionError};
         match error {
-            cassie_storage::StorageCodecError::InvalidEncoding(message) => Self::Parse(message),
-            cassie_storage::StorageCodecError::UnsupportedValue(message) => {
-                Self::Unsupported(message)
-            }
-            cassie_storage::StorageCodecError::InvalidValue(message) => {
-                Self::InvalidVector(message)
-            }
+            TextError::Interrupted(InterruptionError::Canceled) => Self::QueryCanceled,
+            TextError::Interrupted(InterruptionError::DeadlineExceeded) => Self::DeadlineExceeded,
+            TextError::ResourceLimit(message) => Self::ResourceLimit(message),
         }
     }
 }
 
-impl From<cassie_storage::row_blob::RowSchemaError> for CassieError {
-    fn from(error: cassie_storage::row_blob::RowSchemaError) -> Self {
-        Self::Unsupported(error.to_string())
+impl CassieError {
+    /// `PostgreSQL` 25P02 for work attempted inside a failed transaction block.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn failed_transaction() -> Self {
+        Self::Transaction {
+            kind: TransactionErrorKind::FailedTransaction,
+            message:
+                "current transaction is aborted, commands ignored until end of transaction block"
+                    .to_owned(),
+        }
     }
-}
 
-impl From<crate::config::CassieRuntimeConfigError> for CassieError {
-    fn from(value: crate::config::CassieRuntimeConfigError) -> Self {
-        CassieError::Configuration(value.to_string())
+    /// `PostgreSQL` 25P01 for a savepoint control outside a transaction block.
+    #[must_use]
+    pub fn savepoint_outside_transaction(command: &str) -> Self {
+        Self::Transaction {
+            kind: TransactionErrorKind::NoActiveTransaction,
+            message: format!("{command} can only be used in transaction blocks"),
+        }
     }
-}
 
-impl From<EmbeddingError> for CassieError {
-    fn from(value: EmbeddingError) -> Self {
-        match value {
-            EmbeddingError::Canceled { .. } => CassieError::QueryCanceled,
-            EmbeddingError::InvalidConfiguration(message) | EmbeddingError::ParseError(message) => {
-                CassieError::InvalidEmbedding(message)
-            }
-            EmbeddingError::Unavailable { provider, reason } => {
-                CassieError::EmbeddingUnavailable(format!("{provider}: {reason}"))
-            }
-            EmbeddingError::NotImplemented { provider } => CassieError::EmbeddingUnavailable(
-                format!("embedding provider '{provider}' is not implemented"),
-            ),
-            EmbeddingError::Timeout { provider, message } => {
-                CassieError::EmbeddingUnavailable(format!("{provider}: {message}"))
-            }
-            EmbeddingError::RetryExhausted {
-                provider,
-                attempts,
-                message,
-            } => CassieError::EmbeddingUnavailable(format!(
-                "{provider}: exhausted retry attempts ({attempts}) after: {message}"
-            )),
-            EmbeddingError::RequestError(message) => CassieError::EmbeddingUnavailable(message),
-            EmbeddingError::ResponseTooLarge {
-                provider,
-                limit_bytes,
-            } => CassieError::EmbeddingUnavailable(format!(
-                "{provider}: response exceeds {limit_bytes} bytes"
-            )),
+    /// `PostgreSQL` 3B001 for a savepoint name absent from the current block.
+    #[must_use]
+    pub fn missing_savepoint(name: &str) -> Self {
+        Self::Transaction {
+            kind: TransactionErrorKind::InvalidSavepoint,
+            message: format!("savepoint \"{name}\" does not exist"),
         }
     }
 }
@@ -811,46 +764,6 @@ impl From<std::string::FromUtf8Error> for CassieError {
         CassieError::Parse(value.to_string())
     }
 }
-
-impl From<crate::sql::SqlError> for CassieError {
-    fn from(value: crate::sql::SqlError) -> Self {
-        match value.kind() {
-            crate::sql::SqlErrorKind::Syntax => value.position().map_or_else(
-                || CassieError::InvalidQuery(value.to_string()),
-                |position| {
-                    DiagnosticError::new("42601", value.to_string())
-                        .with_position(position)
-                        .into()
-                },
-            ),
-            crate::sql::SqlErrorKind::NumericRange
-            | crate::sql::SqlErrorKind::DuplicateColumn
-            | crate::sql::SqlErrorKind::UndefinedFunction => {
-                CassieError::Execution(value.to_string())
-            }
-            crate::sql::SqlErrorKind::UndefinedObject => {
-                CassieError::from(DiagnosticError::new("42704", value.to_string()))
-            }
-            crate::sql::SqlErrorKind::Unsupported => diagnostic::unsupported_sql_error(&value),
-            crate::sql::SqlErrorKind::ResourceLimit => {
-                CassieError::ResourceLimit(value.to_string())
-            }
-            crate::sql::SqlErrorKind::InvalidParameterValue => {
-                CassieError::InvalidParameterValue(value.to_string())
-            }
-            crate::sql::SqlErrorKind::DatatypeMismatch => {
-                CassieError::from(DiagnosticError::new("42804", value.to_string()))
-            }
-            crate::sql::SqlErrorKind::Diagnostic(sql_state) => {
-                CassieError::from(DiagnosticError::new(sql_state, value.to_string()))
-            }
-        }
-    }
-}
-
-const STORAGE_WRITE_CONFLICT_PREFIX: &str = "midge write conflict: ";
-const STORAGE_WRITE_STALL_PREFIX: &str = "midge write stalled: ";
-const STORAGE_FENCED_PREFIX: &str = "midge fenced: ";
 
 /// Kind of a [`CassieError::StorageRetryable`] storage failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -916,15 +829,17 @@ impl std::fmt::Display for RetryableStorageError {
 
 impl CassieError {
     /// Returns the typed kind of a retryable storage error.
-    #[cfg(test)]
-    pub(crate) fn storage_retry_kind(&self) -> Option<StorageRetryKind> {
+    #[must_use]
+    pub fn storage_retry_kind(&self) -> Option<StorageRetryKind> {
         let Self::StorageRetryable(error) = self else {
             return None;
         };
         Some(error.kind())
     }
 
-    fn storage_retryable(kind: StorageRetryKind, prefix: &str, message: &str) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn storage_retryable(kind: StorageRetryKind, prefix: &str, message: &str) -> Self {
         Self::StorageRetryable(RetryableStorageError::new(
             kind,
             format!("{prefix}{message}"),
@@ -932,50 +847,5 @@ impl CassieError {
     }
 }
 
-impl From<cassie_storage::native::MidgeError> for CassieError {
-    fn from(value: cassie_storage::native::MidgeError) -> Self {
-        let message = value.to_string();
-        match value {
-            cassie_storage::native::MidgeError::OutcomeUnknown(detail) => CassieError::Storage(format!(
-                "midge write outcome unknown: {detail}; reconcile the transaction after recovery before retrying"
-            )),
-            cassie_storage::native::MidgeError::WriteStall(message) => CassieError::storage_retryable(
-                StorageRetryKind::WriteStall,
-                STORAGE_WRITE_STALL_PREFIX,
-                &message,
-            ),
-            cassie_storage::native::MidgeError::Fenced(message) => CassieError::storage_retryable(
-                StorageRetryKind::Fenced,
-                STORAGE_FENCED_PREFIX,
-                &message,
-            ),
-            cassie_storage::native::MidgeError::NotFound => {
-                CassieError::StorageMissingFamily("midge key not found".to_string())
-            }
-            cassie_storage::native::MidgeError::InvalidArgument(message) => {
-                if message.to_ascii_lowercase().contains("does not exist") {
-                    CassieError::StorageMissingFamily(format!(
-                        "midge family missing or invalid argument: {message}"
-                    ))
-                } else {
-                    CassieError::Storage(message)
-                }
-            }
-            cassie_storage::native::MidgeError::WriteConflict(_) => {
-                CassieError::storage_retryable(
-                    StorageRetryKind::WriteConflict,
-                    STORAGE_WRITE_CONFLICT_PREFIX,
-                    &message,
-                )
-            }
-            cassie_storage::native::MidgeError::ResourceLimit(detail) => {
-                CassieError::ResourceLimit(detail)
-            }
-            _ => CassieError::Storage(message),
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "error/tests.rs"]
 mod tests;

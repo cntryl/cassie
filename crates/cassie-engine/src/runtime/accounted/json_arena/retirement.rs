@@ -1,6 +1,7 @@
 //! Flat, planned retirement for the isolated ownership forest.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{invalid_owner, Forest, Kind, NodeId, Owner, Progress};
 
@@ -36,7 +37,7 @@ impl Plan {
             let memory;
             let mut replacement;
             (replacement, memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for previous in self.ids.iter().copied() {
                 controls.check_interruption()?;
                 replacement.push(previous);

@@ -141,7 +141,7 @@ fn enter_user_function_depth() -> Result<UserFunctionDepthGuard, QueryError> {
     USER_FUNCTION_DEPTH.with(|depth| {
         let previous = depth.get();
         if previous >= MAX_USER_FUNCTION_DEPTH {
-            return Err(crate::app::CassieError::from(
+            return Err(cassie_runtime::CassieError::from(
                 cassie_runtime::DiagnosticError::new("54001", "stack depth limit exceeded")
                     .with_hint("Increase the configuration parameter max_stack_depth"),
             )
@@ -187,15 +187,15 @@ pub(super) fn evaluate_user_defined_function<R: RowAccess + ?Sized>(
                 completed: false,
             });
     if let Some(memory) = context.memory {
-        memory.grow(crate::executor::retained_memory::add(
-            crate::executor::retained_memory::mul(metadata.body.len(), 128)?,
+        memory.grow(cassie_runtime::memory::retained::add(
+            cassie_runtime::memory::retained::mul(metadata.body.len(), 128)?,
             1024,
         )?)?;
     }
     let body = crate::sql::parser::parse_expression(&metadata.body).map_err(|error| {
         let message = format!("invalid function body for '{name}': {error}");
         if error.kind() == crate::sql::SqlErrorKind::ResourceLimit {
-            QueryError::Cassie(crate::app::CassieError::ResourceLimit(message))
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(message))
         } else {
             QueryError::General(message)
         }
@@ -248,9 +248,9 @@ mod tests {
     use crate::config::CassieRuntimeLimits;
     use crate::executor::batch::BatchRow;
     use crate::executor::filter::{evaluate_expr_value_with_context, EvaluationMemory};
-    use crate::runtime::QueryExecutionControls;
     use crate::sql::parser::parse_expression;
     use crate::types::DataType;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::{collections::HashMap, time::Instant};
 
     fn recursive_functions() -> HashMap<String, FunctionMeta> {
@@ -315,7 +315,7 @@ mod tests {
         // Assert
         assert!(matches!(
             error,
-            QueryError::Cassie(crate::app::CassieError::Diagnostic(ref diagnostic))
+            QueryError::Cassie(cassie_runtime::CassieError::Diagnostic(ref diagnostic))
                 if diagnostic.sql_state == "54001"
                     && diagnostic.message == "stack depth limit exceeded"
         ));
@@ -349,7 +349,7 @@ mod tests {
         // Assert
         assert!(matches!(
             error,
-            QueryError::Cassie(crate::app::CassieError::Diagnostic(ref diagnostic))
+            QueryError::Cassie(cassie_runtime::CassieError::Diagnostic(ref diagnostic))
                 if diagnostic.sql_state == "54001"
                     && diagnostic.message == "stack depth limit exceeded"
         ));
@@ -439,7 +439,7 @@ mod tests {
         // Assert
         assert!(matches!(
             error,
-            QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(memory.bytes(), 0);
     }

@@ -1,9 +1,9 @@
-use cassie::app::CassieError;
 use cassie::sql::ast::{
     QueryStatement, SelectItem, WindowFrameBound, WindowFrameExclusion, WindowFrameUnit,
 };
 use cassie::sql::parse_statement;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use tokio_postgres::{Config, NoTls};
 
 use super::support_sql as support;

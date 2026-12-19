@@ -2,7 +2,8 @@
 use super::{evaluate, evaluate_with_owner, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -320,7 +321,7 @@ fn should_count_selected_object_input_exactly_like_legacy_serde_writer() {
     // Act / Assert
     for value in cases {
         let expected =
-            crate::executor::retained_memory::serialized_json_bytes(&value).expect("legacy count");
+            cassie_runtime::memory::retained::serialized_json_bytes(&value).expect("legacy count");
         let actual = super::selected_object_key_size(&value, &controls).expect("checked count");
         // Assert
         assert_eq!(actual, expected);

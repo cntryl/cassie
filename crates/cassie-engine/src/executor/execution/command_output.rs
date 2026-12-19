@@ -2,9 +2,10 @@
 use std::fmt::{self, Write};
 use std::mem::size_of;
 
-use super::{DataType, QueryError, QueryExecutionControls, Value};
-use crate::executor::retained_memory::{add, mul};
+use super::{DataType, QueryError, Value};
 use crate::runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::{ColumnMeta, QueryResult, QueryResultBuilder};
 
 pub(super) enum Cell<'a> {
@@ -82,7 +83,7 @@ pub(super) fn push_row(
     let _scratch = controls.reserve_query_memory(bytes)?;
     let mut row = Vec::new();
     row.try_reserve_exact(cells.len()).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to construct command result row: {error}"
         ))
     })?;
@@ -94,7 +95,7 @@ pub(super) fn push_row(
 }
 
 impl Cell<'_> {
-    fn heap_bytes(&self) -> Result<usize, crate::app::CassieError> {
+    fn heap_bytes(&self) -> Result<usize, cassie_runtime::CassieError> {
         match self {
             Self::Text(text) => Ok(text.len()),
             Self::OptionalText(text) => Ok(text.map_or(0, str::len)),
@@ -120,7 +121,7 @@ impl Cell<'_> {
     }
 }
 
-fn type_name_scratch_bytes(data_type: &DataType) -> Result<usize, crate::app::CassieError> {
+fn type_name_scratch_bytes(data_type: &DataType) -> Result<usize, cassie_runtime::CassieError> {
     match data_type {
         // Each array formatting step retains its input while constructing its output.
         DataType::Array(inner) => add(mul(type_name_scratch_bytes(inner)?, 3)?, 4),

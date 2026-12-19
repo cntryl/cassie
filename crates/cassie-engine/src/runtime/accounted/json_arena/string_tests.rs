@@ -2,9 +2,10 @@ use std::time::Instant;
 
 use super::super::{Cursor, CursorError, Position};
 use super::{Diagnostic, ErrorKind};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

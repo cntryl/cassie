@@ -2,9 +2,9 @@ use std::mem::size_of;
 use std::time::Instant;
 
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 fn window(select: &str) -> WindowFunctionCall {
     let parsed = crate::sql::parse_statement(select).expect("window SQL");

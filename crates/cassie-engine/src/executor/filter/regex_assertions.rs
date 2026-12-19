@@ -2,7 +2,7 @@
 
 use super::pattern_memory::{reserve, syntax_scratch, PatternText};
 use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use regex_syntax::ast::{self, Ast, ClassBracketed, ClassSetItem, Visitor};
 
 struct Replacement {

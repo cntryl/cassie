@@ -5,11 +5,11 @@ use std::sync::Arc;
 use super::{
     check_cancellation, check_controls, check_lane_controls, invalid, owner_bytes, QueryError,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
 use cassie_executor::validity::Validity;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Column(Arc<Accounted<ColumnData>>);
@@ -268,7 +268,10 @@ fn validate_values(data_type: &DataType, values: &[Value]) -> Result<(), QueryEr
     Ok(())
 }
 
-fn payload_bytes(data_type: &DataType, values: &[Value]) -> Result<usize, crate::app::CassieError> {
+fn payload_bytes(
+    data_type: &DataType,
+    values: &[Value],
+) -> Result<usize, cassie_runtime::CassieError> {
     if matches!(data_type, DataType::Float)
         && values.iter().any(|value| matches!(value, Value::Int64(_)))
     {

@@ -1,8 +1,10 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-use super::{QueryCancellationHandle, QueryExecutionControls, RuntimeState};
-use crate::app::CassieError;
+use super::RuntimeState;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 /// The statement controls and its pre-worker admission outcome travel together.
@@ -331,7 +333,9 @@ mod tests {
         use std::task::Poll;
         use std::time::Instant;
 
-        use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
+        use cassie_runtime::controls::QueryCancellationHandle;
+        use cassie_runtime::controls::QueryExecutionControls;
+        use cassie_runtime::CassieError;
 
         // Arrange
         let limits = CassieRuntimeLimits {
@@ -387,7 +391,9 @@ mod tests {
     fn should_end_a_worker_wait_at_the_query_deadline() {
         use std::time::Instant;
 
-        use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
+        use cassie_runtime::controls::QueryCancellationHandle;
+        use cassie_runtime::controls::QueryExecutionControls;
+        use cassie_runtime::CassieError;
 
         // Arrange
         let limits = CassieRuntimeLimits {

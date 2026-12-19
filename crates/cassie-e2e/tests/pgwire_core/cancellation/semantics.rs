@@ -38,7 +38,8 @@ fn should_cancel_an_active_backend_when_normal_session_capacity_is_full() {
         let mut query_reader = BufReader::new(query_read);
         let (process_id, secret_key) =
             support::complete_startup_with_backend_key(&mut query_reader, &mut query_write).await;
-        let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause_guard, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         query_write
             .write_all(&support::simple_query_frame("SELECT pg_sleep(30)"))
             .await

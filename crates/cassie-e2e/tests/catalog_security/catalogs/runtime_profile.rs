@@ -1,8 +1,9 @@
 //! Runtime metadata reports Cassie's actual profile and SQL value representation.
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_report_actual_unicode_tables_given_the_rust_runtime_when_unicode_version_is_selected() {

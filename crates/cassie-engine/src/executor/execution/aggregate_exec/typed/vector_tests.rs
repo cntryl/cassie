@@ -1,9 +1,9 @@
 //! Column-table aggregates over the vector path: memory is flat in the input,
 //! and parallel waves honor the worker budget, cancellation and the snapshot.
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeConfig;
 use crate::executor::scan::{Partitioning, TypedScanStream};
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 const GROUPS: usize = 8;
@@ -151,7 +151,7 @@ fn should_cancel_between_waves_without_partial_output_or_leaked_workers() {
     let (cassie, session) = fixture(2);
     insert_rows(&cassie, 0..2_000);
     segment(&cassie);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         Instant::now(),

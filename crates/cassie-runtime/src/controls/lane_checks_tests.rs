@@ -1,16 +1,16 @@
 use std::time::{Duration, Instant};
 
-use super::DEADLINE_CHECK_LANES;
-use crate::app::CassieError;
-use crate::config::CassieRuntimeLimits;
-use crate::runtime::aggregate_test_pause::pause_direct_handle_after_aggregate_input;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use crate::controls::test_pause::aggregate::pause_direct_handle_after_aggregate_input;
+use crate::controls::ExecutionSettings;
+use crate::controls::{QueryCancellationHandle, QueryExecutionControls};
+use crate::request::DEADLINE_CHECK_LANES;
+use crate::CassieError;
 
 fn controls_started(ago: Duration) -> QueryExecutionControls {
     let started_at = Instant::now()
         .checked_sub(ago)
         .expect("monotonic clock covers the test interval");
-    QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), started_at)
+    QueryExecutionControls::from_limits(&ExecutionSettings::default(), started_at)
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn should_report_cancellation_between_check_intervals() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -79,7 +79,7 @@ fn should_read_the_deadline_on_every_lane_while_a_test_pause_is_configured() {
         .checked_sub(Duration::from_secs(60))
         .expect("monotonic clock covers the test interval");
     let controls = QueryExecutionControls::with_cancellation(
-        &CassieRuntimeLimits::default(),
+        &ExecutionSettings::default(),
         started_at,
         cancellation,
     );

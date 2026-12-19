@@ -15,7 +15,6 @@ use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::source::SelectedRows;
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::executor::execution::{aggregate_signature, statement_snapshot};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{self, TypedScanStream};
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
@@ -25,6 +24,7 @@ use crate::sql::functions::is_aggregate_function;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// Wider joins stay on the general executor.
 const MAX_RELATIONS: usize = 4;
@@ -93,7 +93,7 @@ struct Star<'p> {
     /// Specs whose finished values an output expression reads by signature.
     hidden: Vec<usize>,
     outputs: Vec<Output>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 pub(in crate::executor::execution) fn try_execute(
@@ -517,7 +517,7 @@ impl<'p> Star<'p> {
 
     fn finish(self, env: &SourceExecutionEnv<'_>) -> Result<Vec<BatchRow>, QueryError> {
         if env.controls.max_result_rows == 0 {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "query result row limit exceeded".to_owned(),
             )
             .into());

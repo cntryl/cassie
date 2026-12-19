@@ -1,8 +1,8 @@
 //! Checked selection of borrowed spans from a syntax-validated raw document.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
 use crate::runtime::accounted::json_arena::raw_decode;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{object, render, scan, scan_observing, Progress};
 
@@ -12,18 +12,18 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_FUNCTION_SCAN: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_FUNCTION_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_FUNCTION_SCAN: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_FUNCTION_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_function_scan_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_FUNCTION_SCAN.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_function_copy_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_FUNCTION_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }

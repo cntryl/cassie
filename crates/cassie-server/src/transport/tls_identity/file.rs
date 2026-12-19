@@ -14,7 +14,7 @@ use super::{
     pem_error_detail, stage_identity, ActiveIdentity, BlockingValidation, ServerTls,
     ValidatedIdentity,
 };
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileSettings {

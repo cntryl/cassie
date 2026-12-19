@@ -1,9 +1,9 @@
 //! Admission for the unpublished logical copy and every expanded expression.
 use super::LogicalPlan;
-use crate::app::CassieError;
-use crate::executor::retained_memory::add;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::parse_analysis as ast;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 pub(crate) fn plan_clone_bytes(

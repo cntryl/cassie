@@ -18,10 +18,11 @@ use super::super::{search_predicate_args_with_params, HybridTopKSpec};
 use super::{
     fetch_hybrid_candidate_rows, filter, is_query_control_error, persisted_search_context,
     BoundedHybridContext, BoundedHybridRows, Cassie, CassieSession, HybridCandidateFetch,
-    HybridSelectionDiagnostics, QueryError, QueryExecutionControls, Value,
+    HybridSelectionDiagnostics, QueryError, Value,
 };
 use crate::runtime::FilteredVectorWork;
 use crate::sql::ast::{BinaryOp, Expr};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_search::query::SearchSyntax;
 
 fn decline(cassie: &Cassie, reason: &str) -> Option<BoundedHybridRows> {
@@ -181,12 +182,18 @@ pub(super) fn filtered_hybrid_rows(
 fn collect_ids(
     controls: &QueryExecutionControls,
     ids: &std::collections::HashSet<String>,
-) -> Result<(BTreeSet<String>, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<
+    (
+        BTreeSet<String>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    QueryError,
+> {
     let mut memory = controls.reserve_query_memory(0)?;
     let mut collected = BTreeSet::new();
     for id in ids {
         if controls.is_canceled() {
-            return Err(QueryError::from(crate::app::CassieError::QueryCanceled));
+            return Err(QueryError::from(cassie_runtime::CassieError::QueryCanceled));
         }
         memory.try_grow(
             id.len()

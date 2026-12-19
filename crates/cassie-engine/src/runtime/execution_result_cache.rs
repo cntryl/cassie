@@ -3,7 +3,8 @@ use std::sync::Arc;
 use cassie_runtime::cache::{CacheSettings, ExecutionResultCacheKey};
 use cassie_runtime::QueryResult;
 
-use super::{QueryExecutionControls, RuntimeState};
+use super::RuntimeState;
+use cassie_runtime::controls::QueryExecutionControls;
 
 impl RuntimeState {
     pub(crate) fn install_shared_cache_reclaimer(
@@ -25,7 +26,7 @@ impl RuntimeState {
         &self,
         key: &ExecutionResultCacheKey,
         controls: &QueryExecutionControls,
-    ) -> Result<Option<QueryResult>, crate::app::CassieError> {
+    ) -> Result<Option<QueryResult>, cassie_runtime::CassieError> {
         let result = self.execution_result_cache.lookup_with_controls(
             key,
             controls,

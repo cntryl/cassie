@@ -1,7 +1,8 @@
 //! Bounded JSONB rows for the selected `jsonb_path_query` table function.
 use super::{BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
-use crate::runtime::{accounted::AccountedVec, QueryMemoryReservation};
+use crate::runtime::accounted::AccountedVec;
 use crate::sql::ast::FunctionCall;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,
@@ -38,7 +39,7 @@ pub(super) fn execute(
     let mut rows = AccountedVec::try_new(env.controls)?;
     for value in values {
         env.controls.check_interruption()?;
-        let bytes = crate::executor::retained_memory::serialized_json_bytes(&value)?
+        let bytes = cassie_runtime::memory::retained::serialized_json_bytes(&value)?
             .saturating_add("value".len())
             .saturating_add(std::mem::size_of::<BatchRow>());
         rows.try_push_with(bytes, || {

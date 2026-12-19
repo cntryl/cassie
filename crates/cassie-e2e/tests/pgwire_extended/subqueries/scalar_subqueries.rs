@@ -298,7 +298,8 @@ async fn run_sleeping_scalar_cancellation() -> SleepCancellationOutcome {
         .as_u64()
         .expect("running query metric");
 
-    let (_pause_guard, selected, resume) = ::cassie::runtime::pause_next_query_at_sleep_entry();
+    let (_pause_guard, selected, resume) =
+        ::cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
 
     wire::write_frames(
         &mut writer,

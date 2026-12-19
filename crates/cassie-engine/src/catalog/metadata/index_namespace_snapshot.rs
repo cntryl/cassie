@@ -1,6 +1,7 @@
 //! Small, admitted name snapshots for phased catalog scans.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(super) struct IndexName {
     pub(super) collection: String,
@@ -95,7 +96,7 @@ impl Snapshot<IndexName> {
 mod tests {
     use super::Snapshot;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]
@@ -141,7 +142,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(crate::app::CassieError::ResourceLimit(_))
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }

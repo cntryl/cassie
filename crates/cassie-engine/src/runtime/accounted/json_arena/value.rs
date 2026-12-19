@@ -1,7 +1,7 @@
 //! Ordinary JSON parsing into the existing public `serde_json::Value` carrier.
-use crate::app::CassieError;
 use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::cursor::CursorError;
 use super::document::{Document, DocumentError, ObjectPolicy, WrappedCause};

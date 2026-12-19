@@ -1,5 +1,4 @@
 use super::{text_arg, CassieSession, QueryError, Value};
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
     normalize_role_name, Catalog, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
@@ -7,6 +6,8 @@ use crate::catalog::{
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use crate::types::ObjectIdKind;
 use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 #[derive(Clone, Copy)]
 enum ObjectKind {

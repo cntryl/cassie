@@ -1,8 +1,9 @@
 //! Isolated binary JSONB-array envelope with ordered element validation.
 use std::ops::Range;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "jsonb_array_envelope_tests.rs"]
@@ -111,7 +112,7 @@ pub fn decode<'a, E>(
         .map_err(DecodeError::Control)?;
     let memory;
     let mut elements;
-    (elements, memory) = crate::runtime::owned_memory::try_reserve_vec(element_count, &empty)
+    (elements, memory) = cassie_runtime::memory::owned::try_reserve_vec(element_count, &empty)
         .map_err(DecodeError::Control)?;
     let mut document_null = false;
     for _ in 0..element_count {

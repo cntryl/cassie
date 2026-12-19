@@ -3,14 +3,16 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::app::{relation_readable, Cassie, CassieError, CassieSession};
+use crate::app::{relation_readable, Cassie, CassieSession};
 use crate::catalog::controlled_name::{name_matches_controlled, parse_parts};
 use crate::catalog::{
     Catalog, FieldConstraint, FunctionMeta, IndexMeta, ProcedureMeta, PropertyGraphMeta, ViewMeta,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
 use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[doc(hidden)]
 pub enum RestCatalogSource<'a> {

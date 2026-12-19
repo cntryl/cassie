@@ -1,5 +1,6 @@
 //! Resolve selected textual LIKE operands and native helper coercions.
-use super::{coalesce_results::ResultTypes, CassieError, DataType, Expr};
+use super::{coalesce_results::ResultTypes, DataType, Expr};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     expr: &mut Expr,

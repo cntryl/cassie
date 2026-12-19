@@ -1,7 +1,8 @@
 //! Isolated row-cell-to-DataRow experiment; not wired to a result or socket.
-use crate::app::CassieError;
 use crate::runtime::accounted::json_arena::{PlainCell, PlainIdentity};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "raw_json_frame_tests.rs"]
 mod tests;
@@ -53,7 +54,7 @@ impl RawFrame {
         frame
             .bytes
             .try_reserve_exact(total)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if frame.bytes.capacity() > total {
             return Err(invalid());
         }

@@ -2,10 +2,11 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::app::CassieError;
 use crate::runtime::accounted::json_arena::raw_decode::{self, DecodeError, RawPosition};
 use crate::runtime::accounted::Accounted;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{ScanError, Scanner};
 
@@ -149,7 +150,7 @@ impl<'a> Fields<'a> {
             replacement
                 .entries
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.entries.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "JSON object directory exceeded its admission".into(),
@@ -231,7 +232,7 @@ impl<'a> Fields<'a> {
 }
 
 #[cfg(test)]
-pub(super) fn cancel_lexical_sort_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_lexical_sort_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     order::cancel_lexical_sort_once(handle);
 }
 

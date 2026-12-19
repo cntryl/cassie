@@ -4,10 +4,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use super::{Cassie, CassieError, DatabaseRestoreSession};
+use super::{Cassie, DatabaseRestoreSession};
 use crate::app::CassieSession;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 const RESTORED: &str = "restored";

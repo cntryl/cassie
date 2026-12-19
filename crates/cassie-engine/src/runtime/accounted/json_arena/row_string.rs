@@ -1,6 +1,7 @@
 //! Test-only SliceRead-style deferred UTF-8 validation for row strings.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{Cursor, CursorError, DecodedText, Diagnostic, ErrorKind};
 
@@ -46,7 +47,9 @@ impl ByteBuffer {
                 .bytes
                 .try_reserve_exact(capacity)
                 .map_err(|error| {
-                    CursorError::Interrupted(crate::runtime::owned_memory::allocation_error(&error))
+                    CursorError::Interrupted(cassie_runtime::memory::owned::allocation_error(
+                        &error,
+                    ))
                 })?;
             if replacement.bytes.capacity() > capacity {
                 return Err(overflow());

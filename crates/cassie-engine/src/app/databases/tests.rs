@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 const DATABASE: &str = "create_publication_race";
 const PUBLIC_SCHEMA: &str = "create_publication_race.public";

@@ -1,5 +1,6 @@
-use super::{encode_row, CassieError, RowSchema, FORMAT_VERSION, MAGIC, TYPE_JSON};
+use super::{encode_row, RowSchema, FORMAT_VERSION, MAGIC, TYPE_JSON};
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::CassieError;
 
 #[path = "controlled_directory.rs"]
 mod controlled_directory;
@@ -11,7 +12,7 @@ mod controlled_directory_tests;
 pub fn owned_row_cell(
     source: &str,
     identity: crate::runtime::accounted::json_arena::PlainIdentity,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<crate::runtime::accounted::json_arena::PlainCell, CassieError> {
     use crate::runtime::accounted::json_arena::{PlainCellError, PlainIdentity};
     use controlled_directory::{Directory, HandoffError};
@@ -55,7 +56,7 @@ pub fn owned_row_cell(
 
 #[doc(hidden)]
 pub fn owned_row_diagnostic(
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<crate::runtime::accounted::json_arena::JsonbDiagnostic, CassieError> {
     use crate::runtime::accounted::json_arena::PlainCellError;
     use controlled_directory::{Directory, HandoffError};

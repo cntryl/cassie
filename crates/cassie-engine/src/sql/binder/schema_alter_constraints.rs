@@ -1,7 +1,8 @@
 use super::{
-    resolve_relation_name, AlterTableOperation, BindingContext, CassieError, Catalog,
-    CatalogObjectKind, CollectionSchema,
+    resolve_relation_name, AlterTableOperation, BindingContext, Catalog, CollectionSchema,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 /// Binds the constraints of `ALTER TABLE ... ADD CONSTRAINT` to stored names.
 ///

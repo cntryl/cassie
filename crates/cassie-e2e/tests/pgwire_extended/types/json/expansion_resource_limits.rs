@@ -6,7 +6,8 @@ mod recordset_midstream_cancellation;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
+use cassie_runtime::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use tokio::io::AsyncWriteExt;
 

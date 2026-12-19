@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::app::CassieSession;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn owned(session: &CassieSession) -> CassieSession {
     let operation = session.with_new_wire_operation();
@@ -127,7 +127,7 @@ fn should_report_jsonb_frame_admission_with_cancellation_failures_with_fail_tran
         },
         Instant::now(),
     );
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
@@ -193,7 +193,7 @@ fn should_preserve_retryable_worker_failure_with_jsonb_copy_error_type() {
     assert!(matches!(
         result,
         Err(super::filter::CopyWhereError::Cassie(
-            crate::app::CassieError::StorageRetryable(_)
+            cassie_runtime::CassieError::StorageRetryable(_)
         ))
     ));
 }

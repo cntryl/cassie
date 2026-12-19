@@ -1,10 +1,11 @@
 use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryExecutionControls, RuntimeState};
+use crate::runtime::RuntimeState;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
@@ -304,7 +305,7 @@ fn should_preserve_existing_cache_owners_when_new_key_admission_fails() {
 #[test]
 fn should_charge_only_shared_cache_view_headers_to_the_pool() {
     // Arrange
-    use crate::runtime::QueryMemoryReservation;
+    use cassie_runtime::controls::QueryMemoryReservation;
     use std::num::NonZeroUsize;
 
     let budget = 64 * 1024;

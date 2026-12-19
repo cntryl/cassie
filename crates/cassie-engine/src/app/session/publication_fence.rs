@@ -6,8 +6,9 @@
 //! guard, then this fence, then the session transaction mutex. The fence is
 //! re-entrant per thread so nested execution on one session cannot deadlock.
 
-use super::{CassieError, CassieSession};
-use crate::runtime::QueryExecutionControls;
+use super::CassieSession;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use parking_lot::{ArcReentrantMutexGuard, RawMutex, RawThreadId, ReentrantMutex};
 use std::sync::Arc;
 use std::time::Duration;

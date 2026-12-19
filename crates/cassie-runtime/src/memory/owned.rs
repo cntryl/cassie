@@ -2,9 +2,9 @@
 
 use cassie_core::request::accounted::allocation;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
-use super::QueryMemoryReservation;
+use crate::controls::QueryMemoryReservation;
 
 /// Reserves a fresh directory before allocation. The returned lease follows the backing buffer.
 ///

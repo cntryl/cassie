@@ -1,6 +1,7 @@
 //! Owned pending and indexed row copies for the lazy graph read path.
 
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use std::collections::HashSet;
 use std::mem::size_of;
@@ -11,10 +12,10 @@ use super::cache::{reserve_map, with_cache, Pending};
 use super::keys::{key_of, KeyPart};
 use super::store::Reads;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, hash_table_bytes, mul, value_clone_bytes};
-use crate::runtime::owned_memory::{allocation_error, grow_vec};
-use crate::runtime::QueryMemoryReservation;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::{allocation_error, grow_vec};
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul, value_clone_bytes};
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, ScalarIndexScanRequest};
 
 pub(super) fn row_copy(

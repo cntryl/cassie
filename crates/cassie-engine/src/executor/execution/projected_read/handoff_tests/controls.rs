@@ -1,8 +1,8 @@
 //! Capacity and control laws for the finite specialized projection handoff.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
     let path =
@@ -87,7 +87,7 @@ fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
         Err(error) => assert!(
             matches!(
                 error,
-                QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))
+                QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
             ),
             "controlled denial: {error:?}"
         ),

@@ -2,7 +2,8 @@
 use super::primitive_copy::{copy_primitive_array, PrimitiveCopyProgress};
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -147,7 +148,7 @@ fn should_cancel_during_actual_dimension_with_element_copy() {
         assert!(seen);
         assert!(matches!(
             result,
-            Err(crate::app::CassieError::QueryCanceled)
+            Err(cassie_runtime::CassieError::QueryCanceled)
         ));
         assert_eq!(controls.current_query_memory_bytes(), 64);
         drop(source);
@@ -168,7 +169,7 @@ fn should_reject_a_foreign_array_source_tracker() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(left.current_query_memory_bytes(), 32);
     assert_eq!(right.current_query_memory_bytes(), 0);
@@ -202,7 +203,7 @@ fn should_cancel_during_eligibility_before_later_nonprimitive_fallback() {
     assert!(seen);
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 32);
     drop(source);

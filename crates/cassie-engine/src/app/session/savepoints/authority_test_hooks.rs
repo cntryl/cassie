@@ -1,8 +1,9 @@
 //! Scoped observations at real savepoint failure boundaries.
 
-use super::super::{CassieError, CassieSession, FailureAuthority};
-use crate::app::TransactionErrorKind;
-use crate::runtime::QueryCancellationHandle;
+use super::super::{CassieSession, FailureAuthority};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::Duration;

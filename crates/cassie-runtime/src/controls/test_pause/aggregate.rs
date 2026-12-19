@@ -1,20 +1,20 @@
 //! Request-scoped synchronization for aggregate cancellation tests.
 
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
 type PauseChannels = (SyncSender<()>, Receiver<()>);
 
 #[derive(Debug)]
-pub(super) struct QueryAggregateTestPause {
+pub struct QueryAggregateTestPause {
     channels: Mutex<Option<PauseChannels>>,
 }
 
 impl QueryAggregateTestPause {
-    pub(super) fn new() -> (Self, Receiver<()>, SyncSender<()>) {
+    pub fn new() -> (Self, Receiver<()>, SyncSender<()>) {
         let (selected_tx, selected_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
         (
@@ -26,7 +26,7 @@ impl QueryAggregateTestPause {
         )
     }
 
-    pub(super) fn reach(&self) -> Result<(), CassieError> {
+    pub fn reach(&self) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("aggregate test pause").take();
         if let Some((selected, resume)) = channels {
             selected.send(()).map_err(|error| {
@@ -42,45 +42,10 @@ impl QueryAggregateTestPause {
     }
 }
 
-/// Owns a pending pause on one backend until the backend claims it.
+/// Attaches a retained-input pause directly to one cancellation handle.
 #[doc(hidden)]
-#[must_use]
-pub struct QueryAggregateTestPauseGuard {
-    pub(super) runtime: Weak<super::RuntimeState>,
-    pub(super) process_id: i32,
-    pub(super) pause: Arc<QueryAggregateTestPause>,
-}
-
-impl Drop for QueryAggregateTestPauseGuard {
-    fn drop(&mut self) {
-        if let Some(runtime) = self.runtime.upgrade() {
-            runtime.clear_backend_aggregate_pause(self.process_id, &self.pause);
-        }
-    }
-}
-
-/// Install a one-shot retained-input pause for a specific Cassie backend.
-///
-/// This existing diagnostic hook targets the supplied instance and backend
-/// identity. A claimed pause follows its query handle and its clones.
-///
-/// # Errors
-///
-/// Returns an error if the backend identity is invalid or already has a pause.
-#[doc(hidden)]
-pub fn pause_next_query_after_aggregate_input(
-    cassie: &crate::app::Cassie,
-    process_id: i32,
-    secret_key: impl Into<super::PgwireSecretKey>,
-) -> Result<(QueryAggregateTestPauseGuard, Receiver<()>, SyncSender<()>), CassieError> {
-    cassie
-        .runtime
-        .pause_backend_after_aggregate_input(process_id, &secret_key.into())
-}
-
-#[cfg(test)]
-pub(crate) fn pause_direct_handle_after_aggregate_input(
-    cancellation: &mut super::QueryCancellationHandle,
+pub fn pause_direct_handle_after_aggregate_input(
+    cancellation: &mut crate::controls::QueryCancellationHandle,
 ) -> (Receiver<()>, SyncSender<()>) {
     let (pause, selected, resume) = QueryAggregateTestPause::new();
     assert!(cancellation.attach_aggregate_test_pause(Arc::new(pause)));
@@ -90,8 +55,8 @@ pub(crate) fn pause_direct_handle_after_aggregate_input(
 #[cfg(test)]
 mod tests {
     use super::pause_direct_handle_after_aggregate_input;
-    use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::controls::ExecutionSettings;
+    use crate::controls::{QueryCancellationHandle, QueryExecutionControls};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -101,7 +66,7 @@ mod tests {
         let (selected, _resume) = pause_direct_handle_after_aggregate_input(&mut cancellation);
         drop(selected);
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         );
@@ -119,7 +84,7 @@ mod tests {
         let mut cancellation = QueryCancellationHandle::new();
         let (selected, resume) = pause_direct_handle_after_aggregate_input(&mut cancellation);
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         );

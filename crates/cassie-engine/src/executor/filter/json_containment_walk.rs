@@ -4,17 +4,19 @@ use std::collections::{btree_map, BTreeMap};
 
 use serde_json::value::RawValue;
 
-use super::{json_document, kind_text, CassieError, JsonKind, QueryError};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use super::{json_document, kind_text, JsonKind, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_PAIR: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_PAIR: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_pair_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_pair_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_PAIR.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -25,17 +27,21 @@ pub(super) use numbers::{cancel_after_number_compare_once, cancel_after_number_f
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_STRING_COPY: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_AFTER_STRING_COMPARE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_STRING_COPY: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_STRING_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_string_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_string_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_STRING_COPY.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_string_compare_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_string_compare_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_STRING_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 

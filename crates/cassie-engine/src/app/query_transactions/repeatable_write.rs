@@ -1,9 +1,11 @@
 //! Current descriptor ownership around a repeatable-write commit attempt.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
-use super::{Cassie, CassieError};
-use crate::runtime::QueryExecutionControls;
+use super::Cassie;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(super) enum CatalogCommitGuard<'a> {
     Read(parking_lot::RecursiveRwLockReadGuard<'a, ()>),

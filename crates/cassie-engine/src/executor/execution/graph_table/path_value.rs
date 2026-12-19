@@ -12,11 +12,11 @@ use super::bindings::Candidate;
 use super::store::Store;
 use super::{failure, QueryError, SourceExecutionEnv};
 use crate::catalog::PropertyGraphMeta;
-use crate::executor::retained_memory::{add, grown_capacity, mul};
 use crate::runtime::accounted::Accounted;
 use crate::types::graph::{Direction, ElementKind, ElementRef, GraphDescriptors, KeyPart, Path};
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 
 /// Builds the path values of one `GRAPH_TABLE` source.
 pub(super) struct PathBuilder {

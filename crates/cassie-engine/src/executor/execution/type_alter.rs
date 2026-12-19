@@ -19,10 +19,10 @@ use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, local_name,
     CompositeTypeMeta, ViewMeta, DEFAULT_SCHEMA,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{DomainAlteration, TypeAlteration};
 use cassie_catalog::object_identity::quote_identifier;
 use cassie_ddl::lifecycle::composite_field_rename::rename_field_selections;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 /// The session context a type name resolves in.
@@ -238,7 +238,7 @@ fn reject_drop_under_views(
         return Ok(());
     }
     let type_name = current.local_name();
-    Err(QueryError::from(crate::app::CassieError::from(
+    Err(QueryError::from(cassie_runtime::CassieError::from(
         cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
@@ -427,7 +427,7 @@ pub(super) fn reject_row_type_dependents(
             ),
         ));
     }
-    Err(QueryError::from(crate::app::CassieError::from(
+    Err(QueryError::from(cassie_runtime::CassieError::from(
         cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(

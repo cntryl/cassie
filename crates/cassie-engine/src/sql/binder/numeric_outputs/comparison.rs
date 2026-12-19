@@ -1,8 +1,9 @@
 //! Private float8 input facts, independent of the output descriptor ABI.
 use super::{
-    Analyzer, CassieError, Catalog, CommonTableExpression, CteScope, Expr, HashMap, OutputField,
-    OutputFields, QuerySource, Schema,
+    Analyzer, Catalog, CommonTableExpression, CteScope, Expr, HashMap, OutputField, OutputFields,
+    QuerySource, Schema,
 };
+use cassie_runtime::CassieError;
 
 #[derive(Default)]
 pub(in crate::sql::binder) struct ComparisonTypes {

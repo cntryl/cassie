@@ -66,7 +66,7 @@ fn should_only_admit_fresh_shared_count_slots_into_unknown_bucket_inference() {
 #[test]
 fn should_detect_an_earlier_unqualified_parameter_demand() {
     // Arrange
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -93,7 +93,7 @@ fn should_detect_an_earlier_unqualified_parameter_demand() {
 #[test]
 fn should_report_a_fresh_shared_parameter_as_an_inconsistent_type() {
     // Arrange
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -265,7 +265,7 @@ fn should_limit_mixed_bucket_count_inference_to_distinct_unknown_slots() {
 #[test]
 fn should_preserve_a_prior_count_cast_when_an_operand_snapshot_was_unknown() {
     // Arrange
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -303,7 +303,7 @@ fn should_preserve_a_prior_count_cast_when_an_operand_snapshot_was_unknown() {
 #[test]
 fn should_preserve_a_prior_smallint_count_cast_when_operand_snapshot_was_unknown() {
     // Arrange
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

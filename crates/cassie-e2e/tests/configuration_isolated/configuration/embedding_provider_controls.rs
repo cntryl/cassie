@@ -12,7 +12,8 @@ use cassie::embeddings::provider::active_controlled_request_workers_for_diagnost
 use cassie::embeddings::tei::{TeiProvider, TeiProviderConfig};
 use cassie::embeddings::voyage::{VoyageProvider, VoyageProviderConfig};
 use cassie::embeddings::{EmbeddingError, EmbeddingProvider};
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 static CONTROLLED_REQUEST_WORKER_GUARD: Mutex<()> = Mutex::new(());
 

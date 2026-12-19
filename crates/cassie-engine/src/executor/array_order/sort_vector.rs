@@ -1,9 +1,9 @@
 //! Engine adapter for the proven ARRAY(Vector) sort key bound and builder in `cassie-executor`.
-use crate::app::CassieError;
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
 use cassie_executor::ordering::sort_vector;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "sort_vector_tests.rs"]

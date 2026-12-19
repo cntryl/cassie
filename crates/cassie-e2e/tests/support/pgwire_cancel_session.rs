@@ -157,7 +157,8 @@ impl CancelSession {
     ///
     /// Panics when the statement never reaches the controlled sleep boundary.
     pub async fn cancel_at_sleep(&mut self, frames: Vec<Vec<u8>>, probe: &str) -> (Frames, Frames) {
-        let (_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_guard, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         wire::write_frames(&mut self.owner_writer, frames).await;
         tokio::task::spawn_blocking(move || selected.recv_timeout(READ_LIMIT))
             .await

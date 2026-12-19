@@ -2,12 +2,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::PublicationControlScope;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::QueryStatement;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::documents::copy_retry_test_hooks::{self, Boundary};
 use cassie_storage::adapter::{set_document_write_storage_failures, DocumentWriteStorageFailure};
 

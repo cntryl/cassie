@@ -1,9 +1,11 @@
 use super::support_sql as support;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
 use cassie::types::Value;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -515,7 +517,7 @@ fn scoring_fixture_setup(cassie: &Cassie, sql: &str, parameters: Vec<Value>) {
     let plan = cassie
         .compile_sql_physical_plan_for_diagnostics(sql)
         .expect("compile scoring fixture setup");
-    let controls = cassie::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &cassie::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -558,7 +560,7 @@ fn should_enforce_memory_budget_during_persisted_fulltext_scoring() {
     let plan = cassie
         .compile_sql_physical_plan_for_diagnostics(query)
         .expect("compile persisted scoring control");
-    let controls = cassie::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &cassie::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -605,7 +607,7 @@ fn should_enforce_memory_budget_during_persisted_fulltext_scoring() {
         query_memory_budget_bytes: 1_024,
         ..cassie::config::CassieRuntimeLimits::default()
     };
-    let restricted = cassie::runtime::QueryExecutionControls::from_limits(
+    let restricted = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &restricted_limits,
         std::time::Instant::now(),
     );

@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::app::{CassieError, SharedCollectionChanges, TransactionRowChange};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::app::{SharedCollectionChanges, TransactionRowChange};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentWriteRef, StorageOverlay};
 
 pub(super) struct WriteOperations<'a> {
@@ -48,7 +50,7 @@ pub(in crate::app) fn borrow_operations<'a>(
     memory: &mut QueryMemoryReservation,
 ) -> Result<Vec<DocumentWriteRef<'a>>, CassieError> {
     let (mut ops, directory) =
-        crate::runtime::owned_memory::try_reserve_vec(changes.len(), memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(changes.len(), memory)?;
     // Keep deletes ahead of replacements without allocating a sort buffer.
     for deletes in [true, false] {
         for (id, change) in changes {

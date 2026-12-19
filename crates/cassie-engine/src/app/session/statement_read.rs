@@ -1,14 +1,17 @@
 //! Copy-on-write overlay ownership for a single statement read scope.
 
 use super::{
-    staged_snapshot_accounting_overflow, CassieError, CassieSession, CollectionChanges, Mutex,
+    staged_snapshot_accounting_overflow, CassieSession, CollectionChanges, Mutex,
     SessionTransactionState, SessionTransactionStatus, SharedCollectionChanges,
     SharedTransactionWrites, StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
 };
-use crate::executor::retained_memory::add;
 use crate::runtime::accounted::json;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_core::request::RequestMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{
     Midge, NativeStatementReadScope, NativeStatementSnapshot, StorageRequestContext,
 };
@@ -720,4 +723,25 @@ pub(super) fn collection_snapshot_bytes(changes: &CollectionChanges) -> Result<u
             .and_then(|bytes| bytes.checked_add(payload_bytes))
             .ok_or_else(staged_snapshot_accounting_overflow)
     })
+}
+
+/// Typed access to the statement read binding carried by query controls.
+pub(crate) trait StatementReadControls: Sized {
+    /// The statement's bound data read, if the controls carry one.
+    fn statement_read(&self) -> Option<&Arc<StatementDataRead>>;
+
+    /// Controls that carry `owner` as the statement's data read.
+    #[must_use]
+    fn with_statement_read(&self, owner: Option<Arc<StatementDataRead>>) -> Self;
+}
+
+impl StatementReadControls for QueryExecutionControls {
+    fn statement_read(&self) -> Option<&Arc<StatementDataRead>> {
+        self.statement_read_owner()
+            .and_then(cassie_runtime::controls::StatementReadOwner::downcast_ref)
+    }
+
+    fn with_statement_read(&self, owner: Option<Arc<StatementDataRead>>) -> Self {
+        self.with_statement_read_owner(owner.map(cassie_runtime::controls::StatementReadOwner::new))
+    }
 }

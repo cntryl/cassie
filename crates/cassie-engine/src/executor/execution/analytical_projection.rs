@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use cassie_storage::{row_blob::RowSchema, StorageError};
 
-use crate::app::CassieError;
 use crate::catalog::metadata::AnalyticalOutputSchema;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{
     catalog, BatchRow, Cassie, CteContext, Expr, LogicalPlan, PlanExecutionEnv, QueryError,

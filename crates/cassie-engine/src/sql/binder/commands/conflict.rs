@@ -1,10 +1,11 @@
 //! `INSERT ... ON CONFLICT` target inference and `DO UPDATE` validation.
 
 use super::super::{
-    validate_expression, validate_function_calls, BindingContext, CassieError, Catalog,
-    CollectionSchema, Expr, HashSet,
+    validate_expression, validate_function_calls, BindingContext, Catalog, CollectionSchema, Expr,
+    HashSet,
 };
 use crate::sql::ast::IdentifierPath;
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_on_conflict(
     on_conflict: Option<&mut crate::sql::ast::InsertConflictClause>,

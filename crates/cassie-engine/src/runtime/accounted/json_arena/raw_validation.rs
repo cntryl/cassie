@@ -6,8 +6,8 @@ use serde::de::value::{BorrowedStrDeserializer, MapDeserializer};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{DocumentError, Position};
 

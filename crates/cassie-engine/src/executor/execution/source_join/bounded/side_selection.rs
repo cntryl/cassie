@@ -7,6 +7,7 @@ use super::{
 use crate::executor::semantic::SemanticKey;
 use crate::runtime::accounted::AccountedVec;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
+use cassie_storage::adapter::QueryStorageRequest;
 
 const FANOUT_BUILD_SIDE_COST_RATIO: u64 = 2;
 const ROW_COUNT_SAMPLE_BUILD_SIDE_RATIO: u64 = 2;

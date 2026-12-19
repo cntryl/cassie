@@ -1,8 +1,8 @@
 //! Declared JSONB families in private, query-local SEARCH/CYCLE lineage.
 use super::semantic::SemanticValue;
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

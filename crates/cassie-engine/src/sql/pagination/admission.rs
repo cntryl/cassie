@@ -2,9 +2,10 @@
 
 use std::io::{self, Write};
 
-use crate::app::CassieError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 struct CountingWriter<'a> {
     bytes: usize,
@@ -100,7 +101,8 @@ pub(super) fn reserve_plan_clone(
 
 #[cfg(test)]
 mod tests {
-    use super::{CountingWriter, QueryExecutionControls};
+    use super::CountingWriter;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::io::Write;
 
     #[test]

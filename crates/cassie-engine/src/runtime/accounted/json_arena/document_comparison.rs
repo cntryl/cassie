@@ -1,7 +1,7 @@
 //! Value-mode parsing for controlled JSONB comparison.
 use super::{CursorError, Document, DocumentError, Parsed, SourceStack, WrappedCause};
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::cmp::Ordering;
 
 fn parse(input: &str, controls: &QueryExecutionControls) -> Result<Option<Parsed>, CassieError> {

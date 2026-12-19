@@ -22,9 +22,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, Expr, FunctionCall,
-    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QuerySource, QueryStatement,
-    Schema, SelectItem,
+    FunctionMeta, LogicalPlan, QueryError, QuerySource, QueryStatement, Schema, SelectItem,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::RootHashRecord;
 

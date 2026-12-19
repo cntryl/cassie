@@ -71,8 +71,10 @@ pub(super) fn filter_rows_per_outer_row(
             },
         )
         .map_err(|error| {
-            if let QueryError::Cassie(error @ crate::app::CassieError::UndefinedColumn(_)) = error {
-                QueryError::Cassie(crate::app::CassieError::Execution(error.to_string()))
+            if let QueryError::Cassie(error @ cassie_runtime::CassieError::UndefinedColumn(_)) =
+                error
+            {
+                QueryError::Cassie(cassie_runtime::CassieError::Execution(error.to_string()))
             } else {
                 error
             }
@@ -199,7 +201,7 @@ pub(super) fn scoped_outer_row(
     subquery: &LogicalPlan,
     row: &BatchRow,
 ) -> Result<BatchRow, QueryError> {
-    use crate::executor::retained_memory::{add, lookup_bytes, mul, value_clone_bytes};
+    use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
     use std::mem::size_of;
     super::check_timeout(context.controls)?;
     let mut inner_columns = crate::runtime::accounted::AccountedVec::try_new(context.controls)?;
@@ -231,13 +233,13 @@ pub(super) fn scoped_outer_row(
     )?;
     bytes = add(
         bytes,
-        size_of::<crate::runtime::QueryMemoryReservation>() + 2 * size_of::<usize>(),
+        size_of::<cassie_runtime::controls::QueryMemoryReservation>() + 2 * size_of::<usize>(),
     )?;
     let memory = std::sync::Arc::new(context.controls.reserve_query_memory(bytes)?);
     let mut aliases = Vec::new();
     aliases
         .try_reserve_exact(alias_count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     // An explicit SQL label owns its bare name before inferred row suffixes.
     for (name, index) in row.aliases() {
         super::check_timeout(context.controls)?;
@@ -283,10 +285,12 @@ fn collect_source_columns(
                 .checked_mul(2)
                 .and_then(|bytes| bytes.checked_add(2))
                 .ok_or_else(|| {
-                    crate::app::CassieError::ResourceLimit("EXISTS field spelling overflow".into())
+                    cassie_runtime::CassieError::ResourceLimit(
+                        "EXISTS field spelling overflow".into(),
+                    )
                 })?;
             columns.try_push_with_result(bytes, || {
-                Ok::<_, crate::app::CassieError>(
+                Ok::<_, cassie_runtime::CassieError>(
                     crate::sql::ColumnIdentifierPath::stored_field_key(name),
                 )
             })?;

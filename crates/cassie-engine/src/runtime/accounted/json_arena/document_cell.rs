@@ -1,7 +1,8 @@
 //! Test-only schema-typed raw JSON cell; no production representation change.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress, Sink};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::diagnostic::{self, DiagnosticError, OwnedDiagnostic};
 use super::{CursorError, Document, DocumentError, WrappedCause};

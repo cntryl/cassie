@@ -1,8 +1,9 @@
 use super::{
-    FulltextFilteredReadSpec, FulltextIndexOptions, QueryError, QueryExecutionControls,
-    QueryMemoryReservation, TokenizedFulltextReadDocument,
+    FulltextFilteredReadSpec, FulltextIndexOptions, QueryError, TokenizedFulltextReadDocument,
 };
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn reserve_analyzed_text(
     controls: &QueryExecutionControls,

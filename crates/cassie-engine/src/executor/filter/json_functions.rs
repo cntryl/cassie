@@ -1,8 +1,8 @@
 //! Bounded JSON inspection, preserving SQL NULL versus document null.
 use super::super::{json_key_exists, scalar_from_value, BinaryOp, QueryError, ScalarValue, Value};
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -108,10 +108,10 @@ fn sql_input(
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_OBJECT_KEY_COUNT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_OBJECT_KEY_COUNT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-fn cancel_object_key_count_scan_once(handle: crate::runtime::QueryCancellationHandle) {
+fn cancel_object_key_count_scan_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_OBJECT_KEY_COUNT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -170,12 +170,12 @@ fn inspect(
                 {
                     selected_object_key_size(value, controls)?
                 } else {
-                    crate::executor::retained_memory::serialized_json_bytes(value)?
+                    cassie_runtime::memory::retained::serialized_json_bytes(value)?
                 }
             }
             _ => 64,
         };
-        crate::executor::retained_memory::add(bytes, size)
+        cassie_runtime::memory::retained::add(bytes, size)
     })?;
     let scratch = crate::runtime::accounted::json::serialized_decode_bytes(bytes)?;
     let _memory = controls
@@ -334,7 +334,7 @@ fn inspect_exists(
 
 struct PendingObjectKeys {
     value: Value,
-    memory: Option<crate::runtime::QueryMemoryReservation>,
+    memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 fn controlled_object_keys(
@@ -481,7 +481,8 @@ pub(super) fn json_text(value: &Value) -> Result<String, QueryError> {
 #[cfg(test)]
 mod tests {
     use super::{evaluate, Value};
-    use crate::{config::CassieRuntimeLimits, runtime::QueryExecutionControls};
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]
@@ -521,10 +522,9 @@ mod tests {
 #[cfg(test)]
 mod interrupted_tests {
     use super::{evaluate, Value};
-    use crate::{
-        config::CassieRuntimeLimits,
-        runtime::{QueryCancellationHandle, QueryExecutionControls},
-    };
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]

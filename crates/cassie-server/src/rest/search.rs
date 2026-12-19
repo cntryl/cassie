@@ -1,7 +1,7 @@
 use crate::app::Cassie;
-use crate::app::CassieError;
 use crate::embeddings::DistanceMetric;
 use crate::rest::query::RestQueryResult;
+use cassie_runtime::CassieError;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -42,7 +42,7 @@ pub(crate) fn vector_search_converted<T>(
     body: &[u8],
     convert: impl FnOnce(
         RestQueryResult,
-        &crate::runtime::QueryExecutionControls,
+        &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<T, CassieError>,
 ) -> Result<T, CassieError> {
     let request: SearchRequest =

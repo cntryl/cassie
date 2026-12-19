@@ -3,7 +3,7 @@ use std::fmt;
 use std::mem::size_of;
 
 use super::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::controls::{QueryExecutionControls, QueryMemoryReservation};
 
 /// A NUMERIC input error that retains the query-memory lease for its message.
 ///
@@ -26,7 +26,7 @@ impl OwnedNumericLiteralError {
         Self::syntax_observing(input, controls, || {})
     }
 
-    pub(super) fn syntax_observing(
+    pub fn syntax_observing(
         input: &str,
         controls: &QueryExecutionControls,
         mut progress: impl FnMut(),

@@ -5,7 +5,7 @@ use super::{
     diagnostic, ColumnSelection, CopyDirection, CopyHeader, CopyOnError, CopyOptions,
     CopyWireFormat, ForceQuote,
 };
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 fn requires_csv(name: &str) -> CassieError {
     diagnostic("0A000", format!("COPY {name} requires CSV mode"))

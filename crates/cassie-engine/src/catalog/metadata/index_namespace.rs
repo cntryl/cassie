@@ -1,9 +1,9 @@
 //! Logical relation namespace for index naming.
 use super::Catalog;
-use crate::app::CassieError;
 use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
-use crate::runtime::QueryExecutionControls;
 use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[path = "index_namespace_snapshot.rs"]
 mod snapshot;

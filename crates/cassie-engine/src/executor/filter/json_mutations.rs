@@ -1,10 +1,11 @@
 //! Bounded JSON formatting and finite TEXT[] mutations.
 use super::super::json_delete::{format_ordered_document, DocumentFormat};
 use super::{QueryError, Value};
-use crate::executor::retained_memory::{add, mul};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use crate::types::{extended::TypeInputError, DataType};
-use crate::{app::CassieError, runtime::QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[path = "json_mutation_paths.rs"]
 mod paths;
@@ -65,7 +66,7 @@ fn run(
     for (index, value) in args.iter().enumerate() {
         let bytes = match value {
             Value::String(text) => text.len(),
-            Value::Json(value) => crate::executor::retained_memory::serialized_json_bytes(value)?,
+            Value::Json(value) => cassie_runtime::memory::retained::serialized_json_bytes(value)?,
             _ => 64,
         };
         bound = add(bound, bytes)?;

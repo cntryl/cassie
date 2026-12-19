@@ -5,9 +5,10 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{compare_sql_arrays, SemanticValue};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 struct Owned {

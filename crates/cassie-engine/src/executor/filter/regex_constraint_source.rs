@@ -5,7 +5,7 @@
 //! inside classes; it does not build an alternative matching AST.
 
 use super::{check_interruption, invalid_regular_expression, memory::Directory, QueryError};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 struct Bracket {
     first: bool,

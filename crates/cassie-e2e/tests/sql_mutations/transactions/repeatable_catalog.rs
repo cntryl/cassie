@@ -1,7 +1,7 @@
 //! The bounded old-plus-own catalog profile excludes stale DDL dependencies.
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 
@@ -102,7 +102,7 @@ fn should_reject_stale_catalog_dependencies_before_every_ddl_attempt() {
             matches!(
                 failure,
                 Err(CassieError::Transaction {
-                    kind: cassie::app::TransactionErrorKind::SerializationFailure,
+                    kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
                     ..
                 })
             ),
@@ -148,7 +148,7 @@ fn should_keep_current_descriptors_separate_from_old_catalog_rows() {
     assert!(matches!(
         failure,
         Err(CassieError::Transaction {
-            kind: cassie::app::TransactionErrorKind::SerializationFailure,
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             ..
         })
     ));

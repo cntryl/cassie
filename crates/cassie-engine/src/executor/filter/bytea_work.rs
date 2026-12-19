@@ -1,7 +1,8 @@
 //! Scratch admission shared by codecs, bit scans and hash updates.
 use super::{QueryError, Value};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_expressions::eval::bytea_codec::{base64_capacity, encoding_error_capacity};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct Work<'a> {
     controls: Option<&'a QueryExecutionControls>,
@@ -20,7 +21,7 @@ impl<'a> Work<'a> {
         // buffer and this operation's simultaneously live output allocation.
         // Output collectors separately own retained result memory.
         let input = scratch_bytes(name, args).ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
                 "BYTEA function scratch overflow".into(),
             ))
         })?;

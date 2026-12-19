@@ -93,7 +93,7 @@ fn evaluate_slice<R: RowAccess + ?Sized>(
         .collect();
     SqlArray::new(dimensions, elements)
         .map(ScalarValue::Array)
-        .map_err(|message| crate::app::CassieError::ArrayInput(message).into())
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
 fn dimension_bounds(dimension: ArrayDimension) -> (i32, i32) {
@@ -114,11 +114,11 @@ fn slice_bound<R: RowAccess + ?Sized>(
     };
     match eval_scalar_with_context(row, expression, context)? {
         ScalarValue::Int(value) => i32::try_from(value).map(Some).map_err(|_| {
-            crate::app::CassieError::ArrayInput("array subscript is out of range".to_string())
+            cassie_runtime::CassieError::ArrayInput("array subscript is out of range".to_string())
                 .into()
         }),
         ScalarValue::Null => Ok(None),
-        _ => Err(crate::app::CassieError::ArrayInput(
+        _ => Err(cassie_runtime::CassieError::ArrayInput(
             "array subscript must be an integer".to_string(),
         )
         .into()),

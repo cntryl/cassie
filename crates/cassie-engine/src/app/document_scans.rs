@@ -1,7 +1,6 @@
-use super::{
-    BTreeMap, Cassie, CassieError, CassieSession, DocumentRef, RowDecode, TransactionRowChange,
-};
-use crate::runtime::QueryExecutionControls;
+use super::{BTreeMap, Cassie, CassieSession, DocumentRef, RowDecode, TransactionRowChange};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[path = "document_scans/session_cursor.rs"]
 mod session_cursor;

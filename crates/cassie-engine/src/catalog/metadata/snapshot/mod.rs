@@ -4,10 +4,11 @@ use std::alloc::Layout;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes, SnapshotControls, SnapshotReservation};
+use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes, SnapshotControls};
 use cassie_catalog::state::capture::{self, CaptureBoundary};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::Catalog;
 
@@ -17,20 +18,23 @@ mod delta;
 mod projection_staleness;
 mod row_wait;
 
-impl SnapshotControls for QueryExecutionControls {
+/// Query controls bound to the engine's expression sizing and name parsing.
+pub(super) struct SnapshotCaptureControls<'a>(pub(super) &'a QueryExecutionControls);
+
+impl SnapshotControls for SnapshotCaptureControls<'_> {
     type Error = CassieError;
     type ExpressionAttachment = crate::sql::SubqueryOutcome;
     type Reservation = QueryMemoryReservation;
 
     fn check_interruption(&self) -> Result<(), Self::Error> {
-        QueryExecutionControls::check_interruption(self)
+        self.0.check_interruption()
     }
 
     fn expression_clone_bytes(
         &self,
         expression: &cassie_sql::ast::Expr<Self::ExpressionAttachment>,
     ) -> Result<usize, Self::Error> {
-        crate::sql::parse_analysis::expression_clone_bytes(expression, 0, self)
+        crate::sql::parse_analysis::expression_clone_bytes(expression, 0, self.0)
     }
 
     fn delta_map_allocation_error(&self, error: std::collections::TryReserveError) -> Self::Error {
@@ -38,7 +42,7 @@ impl SnapshotControls for QueryExecutionControls {
     }
 
     fn reserve(&self, bytes: usize) -> Result<Self::Reservation, Self::Error> {
-        self.reserve_query_memory(bytes)
+        self.0.reserve_query_memory(bytes)
     }
 
     fn snapshot_layout_overflow(&self) -> Self::Error {
@@ -49,15 +53,7 @@ impl SnapshotControls for QueryExecutionControls {
         &self,
         raw: &str,
     ) -> Result<Option<cassie_core::catalog::controlled_name::Parts>, Self::Error> {
-        crate::catalog::controlled_name::parse_parts(raw, self)
-    }
-}
-
-impl SnapshotReservation for QueryMemoryReservation {
-    type Error = CassieError;
-
-    fn try_grow(&mut self, additional_bytes: usize) -> Result<(), Self::Error> {
-        QueryMemoryReservation::try_grow(self, additional_bytes)
+        crate::catalog::controlled_name::parse_parts(raw, self.0)
     }
 }
 
@@ -115,7 +111,7 @@ impl Catalog {
     ) -> Result<Arc<ControlledCatalogSnapshot>, CassieError> {
         let (state, memory) = capture::capture_snapshot(
             &self.state,
-            controls,
+            &SnapshotCaptureControls(controls),
             arc_bytes::<ControlledCatalogSnapshot>,
             observer,
         )?;

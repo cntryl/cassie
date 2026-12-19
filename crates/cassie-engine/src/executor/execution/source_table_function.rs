@@ -209,10 +209,10 @@ fn execute_pg_input_error_info(
         });
     if let Err(
         error @ QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(_)
-            | crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded,
+            cassie_runtime::CassieError::ResourceLimit(_)
+            | cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded,
         ),
     ) = result
     {
@@ -227,7 +227,7 @@ fn execute_pg_input_error_info(
         ])],
         Err(error) => {
             let message = error.to_string();
-            let cassie_error = crate::app::CassieError::from(error);
+            let cassie_error = cassie_runtime::CassieError::from(error);
             let code = cassie_error.descriptor().sql_state;
             vec![BatchRow::new(vec![
                 ("message".into(), Value::String(message)),
@@ -251,19 +251,19 @@ pub(super) fn evaluate_args(
     function: &crate::sql::ast::FunctionCall,
     outer_row: Option<&BatchRow>,
     ctes: &super::CteContext,
-) -> Result<(Vec<Value>, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<(Vec<Value>, cassie_runtime::controls::QueryMemoryReservation), QueryError> {
     env.controls.check_interruption()?;
     let empty = BatchRow::new(Vec::new());
     let row = outer_row.unwrap_or(&empty);
     let memory = filter::EvaluationMemory::new(env.controls)?;
-    memory.grow(crate::executor::retained_memory::mul(
+    memory.grow(cassie_runtime::memory::retained::mul(
         function.args.len(),
         std::mem::size_of::<Value>(),
     )?)?;
     let mut arguments = Vec::new();
     arguments
         .try_reserve_exact(function.args.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     for argument in &function.args {
         arguments.push(super::source_set_function::argument_value(
             env, argument, row, ctes, &memory,

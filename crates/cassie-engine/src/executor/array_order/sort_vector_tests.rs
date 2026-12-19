@@ -1,8 +1,8 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::sort::accounting;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::{ArrayDimension, SqlArray, Vector};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn controls(budget: usize, cancel: QueryCancellationHandle) -> QueryExecutionControls {
@@ -98,7 +98,7 @@ fn should_cancel_after_an_actual_component_with_release_reservation() {
     assert_eq!(moved, 1);
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     drop(memory);
     assert_eq!(controls.current_query_memory_bytes(), 0);

@@ -3,8 +3,8 @@
 //! reads no rows. Row-dependent expressions stay lazy, and CASE, AND/OR and
 //! COALESCE prune constant inputs in argument order exactly as the folding does.
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 fn planning_fixture(label: &str) -> SqlFixture {

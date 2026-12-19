@@ -1,13 +1,13 @@
 //! Casts into composite types: text literals and anonymous `ROW(...)` records.
 
 use super::{cast_scalar, scalar_from_value, EvalContext, Expr, RowAccess, ScalarValue};
-use crate::app::CassieError;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{RowComparison, RowComparisonOp, ROW_CONSTRUCTOR_FUNCTION};
 use crate::types::composite::{parse_record_text, RecordInputError};
 use crate::types::typed::TypedValue;
 use crate::types::{CompositeRef, DataType, RecordValue, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 enum CastFailure {

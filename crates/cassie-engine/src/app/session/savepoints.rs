@@ -4,9 +4,11 @@
 mod authority_test_hooks;
 
 use super::{
-    BTreeSet, CassieError, CassieSession, Catalog, SessionSavepoint, SessionTransactionStatus,
+    BTreeSet, CassieSession, Catalog, SessionSavepoint, SessionTransactionStatus,
     MAX_SAVEPOINTS_PER_TRANSACTION,
 };
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 
 impl CassieSession {
     #[cfg(any(test, feature = "transport-test-hooks"))]

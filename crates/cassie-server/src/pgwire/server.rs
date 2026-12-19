@@ -27,7 +27,7 @@ pub async fn run(
     addr: String,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_with_shutdown(addr, cassie, config, Arc::new(Shutdown::new())).await
 }
 
@@ -39,7 +39,7 @@ pub async fn run_with_shutdown(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
     shutdown: Arc<Shutdown>,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     config.limits.validate_admission_limits()?;
     if let Ok(requested_address) = addr.parse::<std::net::SocketAddr>() {
         cassie.validate_network_listener(requested_address)?;
@@ -48,7 +48,7 @@ pub async fn run_with_shutdown(
     let tls_config = local_pgwire_tls_config(&config)?;
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .map_err(|e| crate::app::CassieError::Execution(e.to_string()))?;
+        .map_err(|e| cassie_runtime::CassieError::Execution(e.to_string()))?;
     serve(listener, cassie, config, tls_config, shutdown).await
 }
 
@@ -61,7 +61,7 @@ pub async fn run_with_listener(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_with_listener_and_shutdown(listener, cassie, config, Arc::new(Shutdown::new())).await
 }
 
@@ -78,11 +78,11 @@ pub async fn run_with_listener_and_shutdown(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
     shutdown: Arc<Shutdown>,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     config.limits.validate_admission_limits()?;
     let address = listener
         .local_addr()
-        .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::Execution(error.to_string()))?;
     cassie.validate_network_listener(address)?;
     crate::config::validate_pgwire_listener_transport(&config, address)?;
     let tls_config = local_pgwire_tls_config(&config)?;
@@ -91,7 +91,7 @@ pub async fn run_with_listener_and_shutdown(
 
 fn local_pgwire_tls_config(
     config: &CassieRuntimeConfig,
-) -> Result<Option<ServerTls>, crate::app::CassieError> {
+) -> Result<Option<ServerTls>, cassie_runtime::CassieError> {
     crate::config::validate_pgwire_tls_source(config)?;
     if config.pgwire_tls_acm_cert_arn.is_some() {
         return Ok(None);
@@ -118,10 +118,10 @@ async fn prepare_bound_listener(
     config: &CassieRuntimeConfig,
     tls_config: Option<ServerTls>,
     shutdown: &Shutdown,
-) -> Result<Option<ListenerStartup>, crate::app::CassieError> {
+) -> Result<Option<ListenerStartup>, cassie_runtime::CassieError> {
     let listen_address = listener
         .local_addr()
-        .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::Execution(error.to_string()))?;
     cassie.validate_network_listener(listen_address)?;
     crate::config::validate_pgwire_listener_transport(config, listen_address)?;
     let require_tls =
@@ -155,7 +155,7 @@ async fn serve(
     config: CassieRuntimeConfig,
     tls_config: Option<ServerTls>,
     shutdown: Arc<Shutdown>,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     let Some(startup) =
         prepare_bound_listener(&listener, &cassie, &config, tls_config, &shutdown).await?
     else {
@@ -238,7 +238,7 @@ async fn serve(
                     Err(e) => {
                         if !crate::transport::transient_accept_error(&e) {
                             shutdown.request();
-                            break Err(crate::app::CassieError::Execution(e.to_string()));
+                            break Err(cassie_runtime::CassieError::Execution(e.to_string()));
                         }
                         tokio::select! {
                             () = shutdown.wait() => break Ok(()),

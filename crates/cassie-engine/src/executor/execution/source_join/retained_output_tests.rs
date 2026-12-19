@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::{ExplainPhase, QueryExecutionControls};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::request::ExplainPhase;
 
 use super::{
     execute_lateral_join, execute_loaded_join, finish_retained_join, reserve_join_rows, BatchRow,

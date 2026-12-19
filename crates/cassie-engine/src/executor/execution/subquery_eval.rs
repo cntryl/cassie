@@ -73,7 +73,7 @@ fn run(
     logical: &LogicalPlan,
     outer_row: Option<&super::BatchRow>,
     subquery: &SubqueryExpr,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<SubqueryRows, QueryError> {
     let mut subquery_context = context.cte_context.copy(controls)?;
     let env = if let Some(binding_context) = context.binding_context {
@@ -103,11 +103,11 @@ fn run(
 fn retain_rows_observing(
     rows: Vec<super::BatchRow>,
     subquery: &SubqueryExpr,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     mut observe_move: impl FnMut(usize, usize),
 ) -> Result<SubqueryRows, QueryError> {
-    use crate::executor::retained_memory::{add, mul, value_clone_bytes};
     use crate::types::Value;
+    use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
     use std::mem::size_of;
 
     let width = subquery.required_width();
@@ -116,7 +116,7 @@ fn retain_rows_observing(
         SubqueryKind::Scalar | SubqueryKind::Row { .. }
     );
     if violates_single_row(single_row, rows.len()) {
-        return Err(crate::app::CassieError::CardinalityViolation(MULTIPLE_ROWS.into()).into());
+        return Err(cassie_runtime::CassieError::CardinalityViolation(MULTIPLE_ROWS.into()).into());
     }
     // The rows stay attached to the expression for every outer row that
     // evaluates it. Admit both directories and the Arc header as well as the
@@ -160,9 +160,9 @@ fn retain_rows_observing(
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {
     values
         .try_reserve_exact(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     if values.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "subquery directory allocation exceeded its admission".into(),
         )
         .into());
@@ -197,9 +197,9 @@ pub(super) fn is_interruption(error: &QueryError) -> bool {
         }
         QueryError::Cassie(error) => matches!(
             error,
-            crate::app::CassieError::QueryCanceled
-                | crate::app::CassieError::DeadlineExceeded
-                | crate::app::CassieError::RestDeadlineExceeded
+            cassie_runtime::CassieError::QueryCanceled
+                | cassie_runtime::CassieError::DeadlineExceeded
+                | cassie_runtime::CassieError::RestDeadlineExceeded
         ),
     }
 }

@@ -1,21 +1,25 @@
 //! Checked equality of validated finite JSON number tokens.
 use crate::executor::QueryError;
 use crate::runtime::accounted::{json_arena::raw_number, Accounted};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_FORMAT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_AFTER_COMPARE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_FORMAT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_after_number_format_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_after_number_format_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_FORMAT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_after_number_compare_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_after_number_compare_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 

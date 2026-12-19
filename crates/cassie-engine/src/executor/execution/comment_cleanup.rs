@@ -8,7 +8,7 @@ pub(in crate::executor::execution) fn cleanup_relation_comments(
     let database = crate::catalog::relation_database_name(relation)
         .unwrap_or_else(|| cassie.default_database.clone());
     let object_oid = crate::catalog::object_identity::normal_oid(relation_id).ok_or_else(|| {
-        QueryError::Cassie(crate::app::CassieError::Unsupported(
+        QueryError::Cassie(cassie_runtime::CassieError::Unsupported(
             "comment cleanup requires a stable table catalog identity".to_owned(),
         ))
     })?;
@@ -29,7 +29,7 @@ pub(in crate::executor::execution) fn cleanup_schema_comment(
 ) -> Result<(), QueryError> {
     let object_oid = crate::catalog::object_identity::stored_namespace_oid(&cassie.catalog, schema)
         .ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::Unsupported(
+            QueryError::Cassie(cassie_runtime::CassieError::Unsupported(
                 "comment cleanup requires a stable schema catalog identity".to_owned(),
             ))
         })?;

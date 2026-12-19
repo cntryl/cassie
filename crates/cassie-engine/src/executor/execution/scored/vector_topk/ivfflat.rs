@@ -1,9 +1,10 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryExecutionControls;
 use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::{
@@ -206,7 +207,7 @@ fn rerank_ivfflat_candidates(
 ) -> Result<
     Option<(
         std::collections::BinaryHeap<RankedCandidate>,
-        crate::runtime::QueryMemoryReservation,
+        cassie_runtime::controls::QueryMemoryReservation,
         usize,
     )>,
     QueryError,
@@ -260,7 +261,7 @@ fn rerank_ivfflat_candidates(
 
 fn handle_ivfflat_storage_error(
     cassie: &Cassie,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let message = error.to_string();
     if let Some(reason) = message

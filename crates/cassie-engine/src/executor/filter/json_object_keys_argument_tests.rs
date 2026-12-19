@@ -2,8 +2,9 @@
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{evaluate_expr_value_with_context, EvalContext, EvaluationMemory};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn controls() -> QueryExecutionControls {

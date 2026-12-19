@@ -1,9 +1,9 @@
 //! Scoped temporal overload diagnostics on the legacy binder path.
 
 use super::super::coalesce_results::ResultTypes;
-use crate::app::CassieError;
 use crate::sql::ast::FunctionCall;
 use crate::sql::ParameterSemanticDiagnostic;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 pub(super) fn validate(function: &FunctionCall, types: &ResultTypes) -> Result<(), CassieError> {

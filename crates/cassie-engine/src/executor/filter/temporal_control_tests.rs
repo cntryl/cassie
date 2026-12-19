@@ -1,9 +1,10 @@
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::QueryError;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::extended::temporal::TemporalSession;
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_propagate_query_cancellation_through_temporal_function_input_coercion() {

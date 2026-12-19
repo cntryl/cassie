@@ -1,9 +1,9 @@
 //! The selected integer-only LIMIT/OFFSET contract.
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr, ParsedStatement};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 mod admission;
 mod constants;
@@ -37,7 +37,7 @@ pub(crate) fn resolve_plan(
 ) -> Result<
     (
         crate::planner::logical::LogicalPlan,
-        crate::runtime::QueryMemoryReservation,
+        cassie_runtime::controls::QueryMemoryReservation,
     ),
     CassieError,
 > {

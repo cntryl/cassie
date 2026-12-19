@@ -109,8 +109,8 @@ fn should_preserve_cte_scalar_boundary_budget_failure_cleanup() {
         );
         // Assert
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(
             crate::executor::typed_batch::relational_diagnostics::last_path(),

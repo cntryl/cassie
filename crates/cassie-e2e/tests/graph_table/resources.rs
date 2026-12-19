@@ -1,9 +1,9 @@
 //! Memory budget and cancellation of a graph traversal.
 
 use crate::world::{link, node, Link, Node, World};
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 const BUDGET_BYTES: usize = 1024 * 1024;
 
@@ -122,7 +122,8 @@ fn should_cancel_a_traversal_at_an_inline_predicate_boundary() {
     let sql = "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) \
                -[IS link WHERE pg_sleep(0) IS NOT NULL]->{1,3} (t IS node) \
                COLUMNS (s.num AS s, t.num AS t)) AS t";
-    let (_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    let (_guard, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
     let cancellation = QueryCancellationHandle::new();
 
     // Act

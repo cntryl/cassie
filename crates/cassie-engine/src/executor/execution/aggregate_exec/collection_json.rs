@@ -1,16 +1,17 @@
 //! Contextual collection JSON conversion and its physical output owner.
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::json_construction as json;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::FunctionCall;
 use crate::sql::functions::CollectionAggregate;
 use crate::types::primitive_copy::{
     copy_primitive_array, OwnedPrimitiveArray, PrimitiveCopyProgress,
 };
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{AggregateExecutionContext, QueryError};
 
@@ -99,7 +100,7 @@ pub(super) fn string_array_output<'a>(
         .into());
     }
     super::check_timeout(controls)?;
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(count, source)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, source)?;
     let mut pending = PendingJsonArray { values, memory };
     for index in 0..count {
         super::check_timeout(controls)?;
@@ -206,7 +207,7 @@ pub(super) fn null_array_output(
         .into());
     }
     super::check_timeout(controls)?;
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(count, source)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, source)?;
     let mut pending = PendingJsonArray { values, memory };
     for index in 0..count {
         super::check_timeout(controls)?;
@@ -486,7 +487,7 @@ pub(super) fn finish_with_observer(
     if let Some(memory) = memory.as_mut() {
         let retained = match &value {
             Value::String(text) => text.capacity(),
-            _ => crate::executor::retained_memory::value_clone_bytes(&value)?,
+            _ => cassie_runtime::memory::retained::value_clone_bytes(&value)?,
         };
         memory.shrink_to(retained);
     }
@@ -637,7 +638,7 @@ fn push_output_mode_observing(
         }
         (OutputCopyMode::PrimitiveArray, Value::Array(_)) => 0,
         (OutputCopyMode::Ordinary, _) => {
-            crate::executor::retained_memory::value_clone_bytes(value)?
+            cassie_runtime::memory::retained::value_clone_bytes(value)?
         }
         (
             OutputCopyMode::NullArray
@@ -714,7 +715,7 @@ fn prepare_output_directory(
         replacement
             .values
             .try_reserve_exact(capacity)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if replacement.values.capacity() > capacity {
             return Err(output_overflow().into());
         }
@@ -751,7 +752,7 @@ fn copy_string_array(
     let mut output = Vec::new();
     output
         .try_reserve_exact(values.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > values.len() {
         return Err(output_overflow().into());
     }
@@ -783,7 +784,7 @@ fn copy_null_array(
     let mut output = Vec::new();
     output
         .try_reserve_exact(values.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > values.len() {
         return Err(output_overflow().into());
     }
@@ -810,7 +811,7 @@ fn copy_output_string(
     let mut output = String::new();
     output
         .try_reserve_exact(text.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > admitted {
         return Err(output_overflow().into());
     }

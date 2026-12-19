@@ -1,26 +1,33 @@
 //! Checked traversal of two owned Value-mode forests for scalar JSONB ordering.
 use super::super::raw_number::{self, RawNumberError};
 use super::{jsonb_order, Forest, Kind, NodeId};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::cmp::Ordering;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_WORK: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_MOVE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_REVERSE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_WORK: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_MOVE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_REVERSE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(crate) fn cancel_comparison_work_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_comparison_work_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_WORK.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
-pub(crate) fn cancel_comparison_frame_move_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_comparison_frame_move_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_MOVE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
-pub(crate) fn cancel_comparison_reverse_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_comparison_reverse_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_REVERSE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
@@ -95,7 +102,7 @@ impl Stack {
                     CassieError::ResourceLimit("JSONB comparison stack overflow".into())
                 })?;
             let (tasks, memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             let mut next = Replacement { tasks, memory };
             while let Some(previous) = self.tasks.pop() {
                 controls.check_interruption()?;

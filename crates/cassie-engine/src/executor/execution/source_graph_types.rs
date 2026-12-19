@@ -5,13 +5,13 @@ use super::{
     batch, finalize_source_batches, BatchRow, QueryError, SourceExecution, SourceExecutionEnv,
     Value,
 };
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, grown_capacity, lookup_bytes, mul, value_clone_bytes};
-use crate::runtime::QueryMemoryReservation;
 use crate::types::extended::numeric::math;
 use crate::types::extended::numeric::Numeric;
 use crate::types::graph::{ElementRef, GraphDescriptors, KeyPart, Path};
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, lookup_bytes, mul, value_clone_bytes};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 use std::mem::size_of;
 use std::sync::Arc;

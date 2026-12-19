@@ -3,12 +3,13 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
 use cassie_executor::scan::char_array_width::character_array_width;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 fn plan(text: &str, width: u32) -> Result<crate::types::char_text::CharacterPlan, CassieError> {
     crate::types::char_text::conversion_plan(text, Some(width), true, false)
@@ -148,7 +149,7 @@ fn hydrate(
         let mut output = String::new();
         output
             .try_reserve_exact(plan.output_bytes)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if output.capacity() > plan.output_bytes {
             return Err(CassieError::ResourceLimit(
                 "allocator exceeded admitted logical character padding".into(),
@@ -180,7 +181,7 @@ fn hydrate(
 thread_local! {
     static DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HYDRATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static AFTER_CHUNK: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static AFTER_CHUNK: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

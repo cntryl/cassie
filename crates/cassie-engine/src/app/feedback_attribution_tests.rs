@@ -201,8 +201,10 @@ fn should_record_memory_pressure_when_the_statement_is_refused_memory() {
     );
     let mut limits = cassie.runtime.limits().clone();
     limits.query_memory_budget_bytes = 4 * 1024;
-    let controls =
-        crate::runtime::QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
 
     // Act
     let outcome = cassie.execute_sql_with_controls(
@@ -238,7 +240,7 @@ fn should_charge_a_canceled_read_only_for_its_own_failure() {
     let reader = cassie.create_session("reader", None);
     let other = cassie.create_session("other", None);
     rows(&cassie, &other, OTHER);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let probe = {
         let (cassie, cancellation) = (Arc::clone(&cassie), cancellation.clone());
         crate::executor::JoinReadProbe::install(move || {

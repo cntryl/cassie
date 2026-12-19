@@ -15,8 +15,9 @@ use ring::rand::{SecureRandom, SystemRandom};
 use tokio::sync::Semaphore;
 use url::Url;
 
-use crate::app::{Cassie, CassieError, ExternalRoleAuthority};
+use crate::app::{Cassie, ExternalRoleAuthority};
 use crate::rest::router::{RestRequestExecution, REST_REQUEST_TIMEOUT};
+use cassie_runtime::CassieError;
 
 pub(super) const CALLBACK_PATH: &str = "/api/v1/auth/oidc/callback";
 pub(super) const BROWSER_COOKIE: &str = "__Host-cassie_oidc";

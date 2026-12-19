@@ -3,9 +3,10 @@ use std::ops::Deref;
 
 #[cfg(test)]
 use super::retention_tests;
-use super::{check_timeout, retention, CteRelation, HashMap, QueryError, QueryExecutionControls};
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::runtime::QueryMemoryReservation;
+use super::{check_timeout, retention, CteRelation, HashMap, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 
 pub(in crate::executor::execution) struct CteContext {
     relations: HashMap<String, CteRelation>,

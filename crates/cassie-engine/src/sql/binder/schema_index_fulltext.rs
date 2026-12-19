@@ -2,9 +2,10 @@
 //! one fulltext index per field, and the BM25 and analyzer options.
 
 use super::{
-    bm25, parse_fulltext_index_float_option, CassieError, Catalog, CollectionSchema,
-    CreateIndexStatement, DataType,
+    bm25, parse_fulltext_index_float_option, Catalog, CollectionSchema, CreateIndexStatement,
+    DataType,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_fulltext_index_options(
     statement: &mut CreateIndexStatement,

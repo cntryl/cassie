@@ -143,7 +143,10 @@ impl Catalog {
     /// # Errors
     ///
     /// Returns the diagnostic when a domain owns `name`.
-    pub fn reject_domain_relation_name(&self, name: &str) -> Result<(), crate::app::CassieError> {
+    pub fn reject_domain_relation_name(
+        &self,
+        name: &str,
+    ) -> Result<(), cassie_runtime::CassieError> {
         if self.domain_owns_relation_name(name) || self.enum_owns_relation_name(name) {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42710",
@@ -163,7 +166,10 @@ impl Catalog {
     /// # Errors
     ///
     /// Returns the diagnostic when a domain or composite type owns `name`.
-    pub fn reject_relation_move_target(&self, name: &str) -> Result<(), crate::app::CassieError> {
+    pub fn reject_relation_move_target(
+        &self,
+        name: &str,
+    ) -> Result<(), cassie_runtime::CassieError> {
         self.reject_domain_relation_name(name)?;
         self.reject_composite_relation_name(name)
     }

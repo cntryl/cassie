@@ -1,5 +1,6 @@
 //! Keep newly admitted symmetric predicates inside selected scalar contracts.
-use super::{coalesce_results::ResultTypes, CassieError, DataType, Expr};
+use super::{coalesce_results::ResultTypes, DataType, Expr};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     operands: [&Expr; 3],

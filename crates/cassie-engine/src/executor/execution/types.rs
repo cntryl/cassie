@@ -89,7 +89,7 @@ pub enum QueryError {
     SortRunWorkspaceRefused(cassie_core::request::MemoryBudgetError),
 
     #[error(transparent)]
-    Cassie(#[from] crate::app::CassieError),
+    Cassie(#[from] cassie_runtime::CassieError),
 }
 
 impl From<cassie_storage::StorageError> for QueryError {

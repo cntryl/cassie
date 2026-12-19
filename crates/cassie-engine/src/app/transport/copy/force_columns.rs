@@ -1,7 +1,7 @@
 //! `FORCE_NULL` and `FORCE_NOT_NULL` column-list validation.
 
 use super::{CopyColumn, CopyForceSelection, CopyStatement};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "force_columns_tests.rs"]

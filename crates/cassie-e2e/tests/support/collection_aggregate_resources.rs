@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::support_pgwire as wire;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie_runtime::CassieError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
@@ -228,7 +229,7 @@ pub fn assert_aggregate_pause_targets_one_backend() {
             cassie::runtime::pause_next_query_after_aggregate_input(&first, process_id, secret_key)
                 .expect("arm selected backend");
 
-        let _bare = cassie::runtime::QueryCancellationHandle::new();
+        let _bare = cassie_runtime::controls::QueryCancellationHandle::new();
         let sql = "SELECT array_agg(n) FROM (VALUES (1), (2)) AS input(n)";
         for (reader, writer) in [
             (&mut sibling_reader, &mut sibling_writer),

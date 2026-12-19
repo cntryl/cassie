@@ -1,9 +1,9 @@
 //! Allocate collision-free private row carriers before source references lower.
 use super::{
-    nested, CassieError, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem,
-    SelectStatement,
+    nested, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem, SelectStatement,
 };
 use crate::sql::ast::{CteQuery, QueryStatement};
+use cassie_runtime::CassieError;
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> {

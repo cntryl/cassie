@@ -1,6 +1,7 @@
 use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;
+use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) const FORWARD: &str = "
     SELECT DISTINCT p.id, p.code

@@ -1,10 +1,10 @@
 //! Engine entry point for conflict scopes of ordinary transactional table and schema publication.
 
 use super::Catalog;
-use crate::app::CassieError;
 use crate::catalog::DatabaseMeta;
-use crate::runtime::QueryExecutionControls;
 use cassie_catalog::state::capture;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 impl Catalog {
     /// The scoped base and both candidate catalogs are stable while the caller
@@ -24,7 +24,7 @@ impl Catalog {
             &staged.state,
             owner,
             row_collections,
-            controls,
+            &super::SnapshotCaptureControls(controls),
         )
     }
 }

@@ -1,9 +1,9 @@
 //! Operation-specific scratch boundaries use small native PostgreSQL witnesses.
 use super::{evaluate as evaluate_with_context, Value};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::FunctionCall;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn evaluate(
     name: &str,

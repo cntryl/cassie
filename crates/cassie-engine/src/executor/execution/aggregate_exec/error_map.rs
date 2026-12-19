@@ -1,8 +1,8 @@
 //! Maps `cassie-executor` aggregate failures to the engine query error.
 
-use crate::app::CassieError;
 use crate::executor::QueryError;
 use cassie_executor::aggregate::AggregateError;
+use cassie_runtime::CassieError;
 
 impl From<AggregateError> for QueryError {
     fn from(error: AggregateError) -> Self {

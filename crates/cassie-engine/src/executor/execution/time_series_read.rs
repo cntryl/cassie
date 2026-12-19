@@ -1,13 +1,15 @@
 use super::{
     batch, catalog, check_timeout, ensure_query_memory_budget, filter, projection, sort, BatchRow,
     BinaryOp, Cassie, CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, RowDecode, Value,
+    LogicalPlan, QueryError, QuerySource, RowDecode, Value,
 };
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
 };
 use cassie_storage::adapter::DocumentRef;
+use cassie_storage::adapter::QueryStorageRequest;
 use time::Duration as TimeDuration;
 
 use super::projected_read::json_to_query_value;
@@ -431,18 +433,18 @@ fn time_series_error_fallback(
     cassie: &Cassie,
     request: &TimeSeriesScanRequest<'_>,
     controls: &QueryExecutionControls,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<TimeSeriesDocuments, QueryError> {
     if matches!(
         error,
-        crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded
-            | crate::app::CassieError::ResourceLimit(_)
+        cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded
+            | cassie_runtime::CassieError::ResourceLimit(_)
     ) {
         return Err(QueryError::from(error));
     }
-    let reason = if matches!(error, crate::app::CassieError::Unsupported(_)) {
+    let reason = if matches!(error, cassie_runtime::CassieError::Unsupported(_)) {
         "unsupported-bucket-width"
     } else {
         "corrupt-bucket-metadata"

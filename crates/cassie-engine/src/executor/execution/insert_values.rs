@@ -1,9 +1,10 @@
 //! Materialize scalar VALUES before starting the insertion loop.
 use super::{
     check_timeout, filter, insert_expr_to_value, Cassie, CassieSession, Expr, FunctionMeta,
-    HashMap, QueryError, QueryExecutionControls, Value,
+    HashMap, QueryError, Value,
 };
 use cassie_mutations::InsertValue;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) struct ValuesContext<'a> {
     pub(super) cassie: &'a Cassie,
@@ -50,7 +51,7 @@ fn value(expression: &Expr, context: &ValuesContext<'_>) -> Result<Value, QueryE
     if expression.any_descendant_or_self(&mut |child| {
         matches!(child, Expr::Function(function) if crate::sql::functions::is_aggregate_function(&function.name))
     }) {
-        return Err(QueryError::Cassie(crate::app::CassieError::Execution(
+        return Err(QueryError::Cassie(cassie_runtime::CassieError::Execution(
             "aggregate functions are not allowed in VALUES".into(),
         )));
     }

@@ -1,10 +1,11 @@
 //! Query controls remain active when constant checks run before portal creation.
 use super::check_plan;
-use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn logical(sql: &str) -> LogicalPlan {

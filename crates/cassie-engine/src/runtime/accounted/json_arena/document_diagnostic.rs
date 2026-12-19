@@ -1,8 +1,9 @@
 //! Bounded, owned rendering of structured JSONB COPY parse diagnostics.
 use std::fmt::{self, Write};
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{CursorError, DocumentError, Position, SyntaxKind, WrappedCause};
 
@@ -169,7 +170,7 @@ fn finish_observing(
     let memory = controls.reserve_query_memory(source.len())?;
     let mut text = String::new();
     text.try_reserve_exact(source.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > source.len() {
         return Err(overflow(fmt::Error));
     }

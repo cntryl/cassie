@@ -79,7 +79,7 @@ impl Fold<'_, '_> {
             .collect::<Vec<_>>();
         let signature = match series_signature::resolve_types(&types) {
             Ok(signature) => signature,
-            Err(crate::app::CassieError::AmbiguousFunction(_)) => {
+            Err(cassie_runtime::CassieError::AmbiguousFunction(_)) => {
                 self.occurrences.ambiguous_function("generate_series")?;
                 return Ok(Some(Summary::unqualified()));
             }

@@ -15,7 +15,7 @@ use pgwire_support::{
 
 type PgwireReader<'a> = tokio::io::BufReader<tokio::net::tcp::ReadHalf<'a>>;
 type PgwireWriter<'a> = tokio::net::tcp::WriteHalf<'a>;
-type PgwireServer = tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>;
+type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 
 async fn read_auth_frame(
     reader: &mut tokio::io::BufReader<tokio::net::tcp::ReadHalf<'_>>,

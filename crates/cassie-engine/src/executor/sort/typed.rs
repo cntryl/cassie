@@ -6,13 +6,13 @@ use super::{
     accounting, check_query_controls, chunk_rows_controlled, output_index, output_sort_key,
     row_tie_key, sort_rows_by_key, sort_rows_with_controls, sort_set_rows_scalar,
     top_k_batches_with_context, top_k_by_key, Batch, EvalInput, Expr, KeyPart, OrderExpr,
-    QueryExecutionControls, RowAccess, RowKey, SelectItem, SemanticValue, SortRetentionContext,
-    Value, DEFAULT_BATCH_SIZE,
+    RowAccess, RowKey, SelectItem, SemanticValue, SortRetentionContext, Value, DEFAULT_BATCH_SIZE,
 };
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, lookup_bytes, mul};
 use crate::executor::typed_batch::{relational_diagnostics, row_bridge, Cell, TypedBatch};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 pub(super) fn sort_batches(
     batches: Vec<Batch>,

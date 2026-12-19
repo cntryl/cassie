@@ -7,10 +7,11 @@
 
 use std::collections::BTreeSet;
 
-use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls};
+use super::{check_timeout, Cassie, CassieSession, QueryError};
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
 use cassie_mutations::write::truncate::expand_truncated_tables;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::DiagnosticError;
 use cassie_runtime::QueryResult;
 

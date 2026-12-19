@@ -120,10 +120,10 @@ fn should_route_an_uncontended_covered_expression_to_its_analytical_output() {
 
 #[test]
 fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
-    use crate::runtime::QueryExecutionControls;
     use crate::types::{DataType, Schema};
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use cassie_storage::row_blob::RowSchema;
 
     // Arrange
@@ -175,9 +175,9 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
 #[test]
 fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
-    use crate::app::CassieError;
     use crate::app::{StatementDataRead, StatementReadScope};
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use std::{cell::Cell, collections::HashMap, rc::Rc, time::Instant};
 
     // Arrange

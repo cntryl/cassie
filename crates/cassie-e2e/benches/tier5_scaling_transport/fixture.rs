@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::with_test_root_password;
 use tokio::runtime::Runtime;
 

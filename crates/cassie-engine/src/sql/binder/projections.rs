@@ -3,9 +3,10 @@ use super::{
     bind_refresh_rollup_statement, normalize_new_relation_name, parsed_statement,
     resolve_existing_name, BindingContext,
 };
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::Catalog;
 use crate::sql::ast::{ParsedStatement, ProjectionStatement, QueryStatement};
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 pub(super) fn bind_create_materialized_projection_statement(
     mut statement: crate::sql::ast::CreateMaterializedProjectionStatement,

@@ -1,7 +1,6 @@
 use std::mem::size_of;
 
 use super::{check_controls, InputBatch, Request, Shape};
-use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
 use crate::runtime::accounted::json;
@@ -10,6 +9,7 @@ use crate::types::row_identity::{
 };
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::DocumentRef;
 
 pub(super) fn identifier_scratch(

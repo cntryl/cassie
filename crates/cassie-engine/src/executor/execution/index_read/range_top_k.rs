@@ -1,4 +1,6 @@
 //! Bound the SQL page over an exact, uncovered scalar range on a pinned `RowStore`.
+use crate::app::StatementReadControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -13,15 +15,17 @@ use crate::executor::execution::projected_read::{
     finish_projected_top_k, projected_scan_limit, ProjectedReadFinalization,
     ProjectedReadIndexUsage,
 };
-use crate::executor::retained_memory::add;
 use crate::executor::sort::{EvalInput, StreamingTopK};
 use crate::executor::{scan, QueryError};
-use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, OrderExpr, QuerySource, TransactionIsolation};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_identity_reference;
 use cassie_catalog::CollectionSchema;
 use cassie_planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::memory::retained::add;
 use cassie_storage::adapter::StatementRowStoreIndex;
 
 type Finalization<'a> = ProjectedReadFinalization<'a>;

@@ -1,4 +1,5 @@
-use super::{QueryExecutionControls, RuntimeState};
+use super::RuntimeState;
+use cassie_runtime::controls::QueryExecutionControls;
 impl RuntimeState {
     /// Records a storage operation engine-wide and for the statement that made it.
     pub(crate) fn record_statement_storage_access(

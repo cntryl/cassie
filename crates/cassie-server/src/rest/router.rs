@@ -57,7 +57,7 @@ pub(super) const REST_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// # Errors
 ///
 /// Returns an error when validation, storage, or execution fails.
-pub async fn run(addr: String, cassie: Cassie) -> Result<(), crate::app::CassieError> {
+pub async fn run(addr: String, cassie: Cassie) -> Result<(), cassie_runtime::CassieError> {
     run_with_shutdown(addr, cassie, Arc::new(Shutdown::new())).await
 }
 
@@ -68,7 +68,7 @@ pub async fn run_with_shutdown(
     addr: String,
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_with_shutdown_and_admin_ui_dir(addr, cassie, shutdown, default_admin_ui_dir()).await
 }
 
@@ -80,7 +80,7 @@ pub async fn run_with_shutdown_and_admin_ui_dir(
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     request_execution::run_server(addr, cassie, shutdown, admin_ui_dir).await
 }
 
@@ -93,7 +93,7 @@ pub async fn run_with_shutdown_and_admin_ui_dir(
 pub async fn run_with_listener(
     listener: TcpListener,
     cassie: Cassie,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_with_listener_and_shutdown(listener, cassie, Arc::new(Shutdown::new())).await
 }
 
@@ -107,7 +107,7 @@ pub async fn run_with_listener_and_shutdown(
     listener: TcpListener,
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     run_with_listener_and_admin_ui_dir(listener, cassie, shutdown, default_admin_ui_dir()).await
 }
 
@@ -122,7 +122,7 @@ pub async fn run_with_listener_and_admin_ui_dir(
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     request_execution::run_bound_server(listener, cassie, shutdown, admin_ui_dir).await
 }
 
@@ -245,7 +245,7 @@ fn method_not_allowed_response(allow: &'static str) -> Response<RestBody> {
     response
 }
 
-fn map_error(error: &crate::app::CassieError) -> (StatusCode, String) {
+fn map_error(error: &cassie_runtime::CassieError) -> (StatusCode, String) {
     let descriptor = error.descriptor();
     (
         StatusCode::from_u16(descriptor.http_status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
@@ -258,7 +258,7 @@ fn record_rest_error(
     method: &str,
     route: &str,
     started_at: Instant,
-    error: &crate::app::CassieError,
+    error: &cassie_runtime::CassieError,
 ) -> (StatusCode, String) {
     let mapped = map_error(error);
     cassie
@@ -673,15 +673,15 @@ async fn run_admin_query_operation(
             &Cassie,
             &CassieSession,
             &[u8],
-            &crate::runtime::QueryCancellationHandle,
-        ) -> Result<Response<RestBody>, crate::app::CassieError>
+            &cassie_runtime::controls::QueryCancellationHandle,
+        ) -> Result<Response<RestBody>, cassie_runtime::CassieError>
         + Send
         + 'static,
 ) -> Result<Option<Response<RestBody>>, (StatusCode, String)> {
     let body = body.clone();
     let database = body_database(body.as_ref())?;
     let session = database_scoped_session(&cassie, context.request_context, &database)?;
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let registration = admin_query_operation_id(body.as_ref())?
         .map(|id| {
             crate::rest::query_operations::register(
@@ -753,7 +753,7 @@ fn database_scoped_session(
     cassie
         .network_database_session(&context.session, context.role.as_ref(), database)
         .map_err(|error| {
-            if matches!(error, crate::app::CassieError::InsufficientPrivilege) {
+            if matches!(error, cassie_runtime::CassieError::InsufficientPrivilege) {
                 (StatusCode::FORBIDDEN, "forbidden".to_string())
             } else {
                 (

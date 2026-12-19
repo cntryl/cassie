@@ -1,9 +1,9 @@
 //! Engine-owned, query-controlled JSONB input.
 
 use super::extended::TypeInputError;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub use cassie_core::types::jsonb_format::{format, input_text_len, text_len, validate};
 

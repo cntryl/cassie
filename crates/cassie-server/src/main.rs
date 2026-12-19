@@ -1,6 +1,7 @@
 use cassie::app::ServerOpenFailure;
 use cassie::shutdown::Shutdown;
-use cassie::{Cassie, CassieError, CassieRuntimeConfig};
+use cassie::{Cassie, CassieRuntimeConfig};
+use cassie_runtime::CassieError;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
@@ -334,9 +335,10 @@ fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, Ca
 #[cfg(test)]
 mod server_shutdown_tests {
     use super::{
-        process_status, run, supervise_listeners, Arc, Cassie, CassieError, CassieRuntimeConfig,
-        ExitCode, Future, Pin, ServerFailure, Shutdown,
+        process_status, run, supervise_listeners, Arc, Cassie, CassieRuntimeConfig, ExitCode,
+        Future, Pin, ServerFailure, Shutdown,
     };
+    use cassie_runtime::CassieError;
     use std::future::{pending, poll_fn, ready};
     use std::task::Poll;
     use std::time::Duration;

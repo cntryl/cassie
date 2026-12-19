@@ -5,11 +5,12 @@ use crate::graph_oracle::model::{
     vertex_ref, Edge, ElementRef, Graph, KeyPart, Scalar, Vertex, SCALE,
 };
 use crate::graph_oracle::weighted::{WeightedPath, WeightedQuery};
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeLimits;
-use cassie::runtime::QueryExecutionControls;
 use cassie::types::Value;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 /// How a world reads its graph: through the lazy indexed store or forced onto the exact full

@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 #[test]
 fn should_preserve_duplicate_with_empty_group_results_at_measured_budget() {
@@ -60,7 +60,9 @@ fn should_release_partial_groups_after_actual_next_group_count_cancellation() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -84,9 +86,9 @@ fn should_charge_subtotal_expression_storage_before_reading_input() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

@@ -4,7 +4,7 @@ use super::{
     occurrences::{Occurrences, Summary},
     ParameterAdmissionError,
 };
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::fmt::Write;
 
 pub(super) fn admit(

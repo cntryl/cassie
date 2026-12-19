@@ -1,12 +1,12 @@
 //! Evaluation for the selected JSON/JSONB SQL/JSON path operators.
 use super::{BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     let exists = match op {
         BinaryOp::JsonPathExists => true,
@@ -20,7 +20,7 @@ fn evaluate_path(
     left: &ScalarValue,
     right: &ScalarValue,
     exists: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return Ok(ScalarValue::Null);

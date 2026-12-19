@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{ArcRwLockReadGuard, Condvar, Mutex, RawRwLockRecursive, RecursiveRwLock};
 
-use super::{Cassie, CassieError};
-use crate::runtime::QueryExecutionControls;
+use super::Cassie;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Longest a new statement defers to waiting writers before it proceeds.
 const STATEMENT_YIELD_LIMIT: Duration = Duration::from_secs(5);
@@ -209,7 +210,7 @@ impl Drop for StatementEntry {
 mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryCancellationHandle;
 
     fn canceled_controls() -> QueryExecutionControls {
         let cancellation = QueryCancellationHandle::new();

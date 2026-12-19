@@ -1,6 +1,6 @@
 //! Owned Value-mode document used for checked top-level existence lookup.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{
     CursorError, Document, DocumentError, DocumentProgress, Parsed, SourceStack, WrappedCause,
@@ -12,10 +12,12 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_EXISTENCE_PARSE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_EXISTENCE_PARSE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(crate) fn cancel_existence_parse_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_existence_parse_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_EXISTENCE_PARSE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 

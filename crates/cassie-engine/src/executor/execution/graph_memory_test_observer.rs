@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 thread_local! {
     static EVENTS: RefCell<Option<Vec<(&'static str, usize)>>> = const { RefCell::new(None) };
-    static OWNER: RefCell<Option<crate::runtime::QueryExecutionControls>> = const { RefCell::new(None) };
+    static OWNER: RefCell<Option<cassie_runtime::controls::QueryExecutionControls>> = const { RefCell::new(None) };
 }
 
 pub(crate) struct Guard;
@@ -43,13 +43,13 @@ pub(crate) fn events() -> Vec<(&'static str, usize)> {
     EVENTS.with(|events| events.borrow().clone().expect("active observations"))
 }
 
-pub(crate) fn expect_owner(controls: &crate::runtime::QueryExecutionControls) {
+pub(crate) fn expect_owner(controls: &cassie_runtime::controls::QueryExecutionControls) {
     OWNER.with(|owner| owner.replace(Some(controls.clone())));
 }
 
 pub(crate) fn record_owner(
     boundary: &'static str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) {
     OWNER.with(|owner| {
         if let Some(expected) = owner.borrow().as_ref() {

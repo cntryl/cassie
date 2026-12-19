@@ -2,10 +2,11 @@
 
 use regex_automata::{Anchored, Input, Match, MatchKind};
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::functions::FunctionId;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::QueryError;
 
@@ -597,10 +598,11 @@ mod tests {
         find_leftmost_longest, increment_match_count, regexp_count, regexp_like, regexp_replace,
         ReplacementWalk,
     };
-    use crate::app::CassieError;
     use crate::executor::filter::QueryError;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
     use crate::types::Value;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use regex_automata::MatchKind;
 
     fn compile(pattern: &str, flags: &str) -> Result<super::Regex, QueryError> {
@@ -747,7 +749,8 @@ mod tests {
         ];
 
         for (pattern, expected) in cases {
-            let (guard, selected, resume) = crate::runtime::pause_next_query_after_regex_search();
+            let (guard, selected, resume) =
+                cassie_runtime::controls::test_pause::regex::pause_next_query_after_regex_search();
             let (controls, cancellation) = canceled_controls();
             drop(guard);
             let arguments = [

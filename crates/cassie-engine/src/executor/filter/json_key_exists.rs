@@ -1,7 +1,7 @@
 //! Selected JSONB key-existence operators over Cassie's existing JSON carrier.
 use super::{BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::{array, DataType};
+use cassie_runtime::CassieError;
 use serde_json::Value as JsonValue;
 
 #[cfg(test)]
@@ -12,7 +12,7 @@ pub(super) fn evaluate_controlled(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return Ok(Some(ScalarValue::Null));
@@ -102,7 +102,7 @@ fn lookup_keys<'a>(
     length: usize,
     mut key: impl FnMut(usize) -> Result<Option<&'a str>, CassieError>,
     all: bool,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     mut contains: impl FnMut(&str) -> Result<bool, CassieError>,
 ) -> Result<bool, CassieError> {
     for index in 0..length {

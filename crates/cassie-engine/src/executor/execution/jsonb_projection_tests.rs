@@ -80,9 +80,9 @@ fn should_admit_outer_jsonb_projection_at_the_measured_boundary() {
     assert!(admitted.is_ok());
     assert!(matches!(
         denied,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(admitted);
     assert_eq!(exact.current_query_memory_bytes(), 0);

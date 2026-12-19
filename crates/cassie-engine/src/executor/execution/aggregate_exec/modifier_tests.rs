@@ -141,7 +141,7 @@ fn should_release_retained_modifier_owners_given_cancellation_when_distinct_and_
     // Arrange
     let plan = aggregate_plan("SELECT MIN(DISTINCT payload ORDER BY payload) FROM events");
     let functions = HashMap::new();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -286,7 +286,7 @@ fn should_release_string_aggregate_memory_given_cancellation_after_a_row_transit
     // Arrange
     let plan = aggregate_plan("SELECT STRING_AGG(payload, '') FROM events");
     let functions = HashMap::new();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

@@ -252,7 +252,7 @@ fn should_preserve_nested_scope_folding_boundaries() {
     );
     let error = empty_uncorrelated.expect_err("true uncorrelated occurrence still folds eagerly");
     assert!(
-        matches!(error,cassie::app::CassieError::Execution(ref message) if message.contains("division by zero")),
+        matches!(error,cassie_runtime::CassieError::Execution(ref message) if message.contains("division by zero")),
         "{error}"
     );
 }

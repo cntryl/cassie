@@ -2,9 +2,10 @@
 
 use std::fmt::{self, Write as _};
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{extended::network::NetAddr, typed::TypedValue, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 struct Output {
     bytes: [u8; 48],
@@ -120,7 +121,7 @@ pub(super) fn decode(
     let memory = controls.reserve_query_memory(output.len)?;
     let mut text = String::new();
     text.try_reserve_exact(output.len)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > output.len {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY inet capacity".into(),

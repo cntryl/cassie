@@ -1,9 +1,9 @@
 use super::validate_force_columns;
 use crate::app::transport::copy::CopyForceSelection;
-use crate::app::CassieError;
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
+use cassie_runtime::CassieError;
 
 fn field(name: &str) -> FieldMeta {
     FieldMeta {

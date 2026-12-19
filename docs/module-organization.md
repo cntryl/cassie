@@ -18,7 +18,7 @@ owning workspace packages.
 | [`cassie-search`](../crates/cassie-search/src/lib.rs) | Lexical analysis, tokenization, BM25 and inverted indexes |
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
-| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Request controls, statement counters, cache keys, SQL result cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
+| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Shared execution layer below every subsystem: the query error and its SQLSTATE mapping, query execution controls (deadlines, cancellation, memory admission, test boundaries), memory helpers, statement counters, cache keys, SQL result cache and observation lifetimes, diagnostic fields, column metadata and owned query results |
 | [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Stored metadata maps and their synchronization, lookup scope, field and collection schemas, object names, built-in identities, user-defined types, revisions, derived metadata caching, snapshot record accounting and scoped map operations |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | Scalar math and overload selection, LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, alias resolution, conditional type selection and result coercion |
@@ -34,13 +34,17 @@ owning workspace packages.
 ### Engine extraction boundaries
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
-walks transitive workspace dependencies for the nine extracted crates and
-storage. All ten must remain independent of the engine, server and integration
-harness. Storage must also remain independent of the nine subsystems.
+walks transitive workspace dependencies for the eight subsystems, the runtime
+and storage. All ten must remain independent of the engine, server and
+integration harness. Storage must also remain independent of the eight
+subsystems. The runtime is the shared execution layer below every subsystem:
+it owns the query error, diagnostics, execution controls, memory accounting
+and result builders, any subsystem or storage may depend on it, and it depends
+only on `cassie-core`.
 The binder can depend on the catalog for lookup scope. The catalog uses
 `cassie-sql` for index metadata and `cassie-vector` for retained vector index
 records. It must remain independent of `cassie-storage`. The runtime must
-remain independent of SQL, vector and storage crates. The engine, server and
+remain independent of SQL, vector, search, embedding and storage crates. The engine, server and
 E2E fixture library depend directly on the catalog, runtime and storage crates.
 The E2E package enables storage test hooks only for development targets.
 

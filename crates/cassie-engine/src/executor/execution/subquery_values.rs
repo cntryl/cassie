@@ -26,7 +26,7 @@ pub(super) fn resolve(
     let mut resolved = Vec::new();
     resolved
         .try_reserve_exact(rows.len())
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     for row in rows {
         check_timeout(env.controls)?;
         resolved.push(

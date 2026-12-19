@@ -1,22 +1,22 @@
 //! JSON construction and conversion with admitted document/output scratch.
 use super::{EvalContext, FunctionCall, QueryError, Value};
-use crate::app::CassieError;
 use crate::executor::batch::RowAccess;
 use crate::executor::json_construction::{self as values, check, finish, reserve};
-use crate::executor::retained_memory::{add, mul};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use crate::types::DataType;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
-fn cancel_after_finish_once(handle: crate::runtime::QueryCancellationHandle) {
+fn cancel_after_finish_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     super::json_result_owner::cancel_after_output_once(handle);
 }
 
 fn retain_builder_output(
     value: Value,
-    memory: Option<crate::runtime::QueryMemoryReservation>,
+    memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let owner = if context.memory.is_none() {
         context.deletion_memory
@@ -131,13 +131,13 @@ fn build_standard_object(
         [pairs] => {
             let pairs = text_array(pairs, kinds.first().and_then(Option::as_ref))?;
             if !pairs.len().is_multiple_of(2) {
-                return Err(
-                    crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+                return Err(cassie_runtime::CassieError::from(
+                    cassie_runtime::DiagnosticError::new(
                         "2202E",
                         "argument array must have even number of elements",
-                    ))
-                    .into(),
-                );
+                    ),
+                )
+                .into());
             }
             let (pairs, _) = pairs.as_chunks::<2>();
             let (keys, values): (Vec<_>, Vec<_>) = pairs
@@ -150,13 +150,13 @@ fn build_standard_object(
             let keys = text_array(key_values, kinds.first().and_then(Option::as_ref))?;
             let values = text_array(value_values, kinds.get(1).and_then(Option::as_ref))?;
             if keys.len() != values.len() {
-                return Err(
-                    crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+                return Err(cassie_runtime::CassieError::from(
+                    cassie_runtime::DiagnosticError::new(
                         "2202E",
                         "JSON object keys and values arrays must have the same length",
-                    ))
-                    .into(),
-                );
+                    ),
+                )
+                .into());
             }
             (keys, values)
         }
@@ -182,7 +182,7 @@ fn build_standard_object(
         check(controls)?;
         let Some(key) = key else {
             return Err(
-                crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+                cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
                     "22004",
                     "JSON object keys must not be NULL",
                 ))
@@ -424,8 +424,8 @@ fn admit_types<R: RowAccess + ?Sized>(
     function: &FunctionCall,
     row: &R,
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
-) -> Result<Option<crate::runtime::QueryMemoryReservation>, QueryError> {
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Option<cassie_runtime::controls::QueryMemoryReservation>, QueryError> {
     check(controls)?;
     let bytes = function.args.iter().try_fold(0, |bytes, expr| {
         add(

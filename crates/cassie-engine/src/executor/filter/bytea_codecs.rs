@@ -7,7 +7,7 @@ use cassie_expressions::eval::bytea_codec::{self, CodecError};
 fn into_query(error: CodecError<QueryError>) -> QueryError {
     match error {
         CodecError::Invalid(message) => {
-            QueryError::Cassie(crate::app::CassieError::InvalidParameterValue(message))
+            QueryError::Cassie(cassie_runtime::CassieError::InvalidParameterValue(message))
         }
         CodecError::Bytea(error) => QueryError::Cassie(error.into()),
         CodecError::Check(error) => error,
@@ -29,8 +29,9 @@ pub(super) fn encode(bytes: &[u8], format: &str, work: &Work<'_>) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::{decode, encode, Work};
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
     use crate::types::Value;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
     #[test]
     fn should_interrupt_codec_given_cancellation_after_admission_when_bytes_are_consumed() {
         // Arrange
@@ -43,11 +44,11 @@ mod tests {
         let work = Work::admit("decode", &[], Some(&controls)).unwrap();
         cancellation.cancel();
         // Act
-        let result = decode("00ff", "hex", &work).map_err(crate::app::CassieError::from);
+        let result = decode("00ff", "hex", &work).map_err(cassie_runtime::CassieError::from);
         // Assert
         assert!(matches!(
             result,
-            Err(crate::app::CassieError::QueryCanceled)
+            Err(cassie_runtime::CassieError::QueryCanceled)
         ));
         drop(work);
         assert_eq!(controls.current_query_memory_bytes(), 0);

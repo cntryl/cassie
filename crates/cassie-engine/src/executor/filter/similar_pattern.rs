@@ -1,6 +1,8 @@
 //! Controlled PostgreSQL 18 lexical SIMILAR-pattern translation.
 
-use crate::{app::CassieError, runtime::QueryExecutionControls, types::Value};
+use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 use super::pattern_memory::PatternText;
@@ -136,13 +138,12 @@ fn translate(
 #[cfg(test)]
 mod tests {
     use super::evaluate;
-    use crate::{
-        app::CassieError,
-        config::CassieRuntimeLimits,
-        executor::filter::QueryError,
-        runtime::{QueryCancellationHandle, QueryExecutionControls},
-        types::Value,
-    };
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::filter::QueryError;
+    use crate::types::Value;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     #[test]
     fn should_preserve_oracle_similar_bracket_escape_translations() {

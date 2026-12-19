@@ -2,7 +2,8 @@
 //! for the friends-of-friends and weighted-route workloads. Shared by the Tier 2 and Tier 3
 //! graph benchmarks.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 
 pub const GRAPH: &str = "bench_social";
 const MULTIPLIER: i64 = 7919;

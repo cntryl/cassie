@@ -1,12 +1,13 @@
 //! Session transaction characteristics and ownership boundaries.
 
 use super::{
-    Arc, CassieError, CassieSession, DeferredFailure, Mutex, SessionTransactionStatus,
-    SharedTransactionWrites, TransactionIsolation,
+    Arc, CassieSession, DeferredFailure, Mutex, SessionTransactionStatus, SharedTransactionWrites,
+    TransactionIsolation,
 };
-use crate::app::TransactionErrorKind;
 use crate::catalog::Catalog;
 use crate::sql::ast::TransactionModes;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 impl CassieSession {
     /// Observe root status under the transaction mutex. Detached forks have

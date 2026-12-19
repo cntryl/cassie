@@ -2,13 +2,14 @@
 
 use super::pattern_memory::{reserve, PatternText};
 use super::{check_interruption, resource_limit, QueryError};
+use crate::executor::batch::RowAccess;
 use crate::executor::filter::{EvalContext, EvaluationMemory};
-use crate::{
-    executor::{batch::RowAccess, retained_memory::value_clone_bytes},
-    runtime::{QueryExecutionControls, QueryMemoryReservation},
-    sql::ast::{Expr, FunctionCall},
-    types::Value,
-};
+use crate::sql::ast::Expr;
+use crate::sql::ast::FunctionCall;
+use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::value_clone_bytes;
 use std::mem::size_of;
 
 pub(super) struct Arguments {
@@ -166,13 +167,13 @@ fn clone_value(
 #[cfg(test)]
 mod tests {
     use super::collect;
-    use crate::{
-        config::CassieRuntimeLimits,
-        executor::{batch::BatchRow, filter::EvalContext},
-        runtime::QueryExecutionControls,
-        sql::ast::{Expr, FunctionCall},
-        types::Value,
-    };
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::batch::BatchRow;
+    use crate::executor::filter::EvalContext;
+    use crate::sql::ast::Expr;
+    use crate::sql::ast::FunctionCall;
+    use crate::types::Value;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_skip_pattern_directories_for_canceled_zero_budget_requests() {
@@ -181,7 +182,7 @@ mod tests {
             query_memory_budget_bytes: 0,
             ..CassieRuntimeLimits::default()
         };
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &limits,
             std::time::Instant::now(),
@@ -217,7 +218,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(crate::executor::filter::QueryError::Cassie(
-                crate::app::CassieError::QueryCanceled
+                cassie_runtime::CassieError::QueryCanceled
             ))
         ));
         assert_eq!(controls.peak_query_memory_bytes(), 0);
@@ -330,7 +331,7 @@ mod tests {
                     assert!(matches!(
                         result,
                         Err(crate::executor::filter::QueryError::Cassie(
-                            crate::app::CassieError::ResourceLimit(_)
+                            cassie_runtime::CassieError::ResourceLimit(_)
                         ))
                     ));
                 }

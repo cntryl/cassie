@@ -6,12 +6,14 @@ pub(crate) mod authority_test_hooks;
 
 use std::time::Instant;
 
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{AlterSchemaOperation, AlterTableOperation, ParsedStatement, QueryStatement};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
-use super::{Cassie, CassieError, CassieSession, QueryExplainOutput};
+use super::{Cassie, CassieSession, QueryExplainOutput};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     /// Embedded standalone dependent renames use the existing transactional

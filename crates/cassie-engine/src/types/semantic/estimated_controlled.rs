@@ -1,15 +1,18 @@
 //! Checked len-equivalent semantic-key estimates for aggregate accounting.
 use super::{SemanticKey, SemanticValue};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 thread_local! {
-    static NEXT_FRAME_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static NEXT_FRAME_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_next_estimate_frame(cancel: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_next_estimate_frame(
+    cancel: cassie_runtime::controls::QueryCancellationHandle,
+) {
     NEXT_FRAME_CANCEL.with(|slot| *slot.borrow_mut() = Some(cancel));
 }
 
@@ -69,7 +72,7 @@ impl<'a> Stack<'a> {
             replacement
                 .frames
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.frames.capacity() > capacity {
                 return Err(overflow());
             }

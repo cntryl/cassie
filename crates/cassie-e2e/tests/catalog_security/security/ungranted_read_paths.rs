@@ -1,6 +1,7 @@
 //! A non-root role cannot read an ungranted table through any statement kind (#831).
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 
 fn run_as_reader(sql: &str) -> Result<cassie_runtime::QueryResult, CassieError> {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");

@@ -1,8 +1,9 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{DataType, Schema, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 

@@ -68,7 +68,7 @@ pub fn execute_on(
     session: &cassie::app::CassieSession,
     fixture: &SqlFixture,
     sql: &str,
-) -> Result<cassie_runtime::QueryResult, cassie::app::CassieError> {
+) -> Result<cassie_runtime::QueryResult, cassie_runtime::CassieError> {
     fixture.cassie.execute_sql(session, sql, vec![])
 }
 

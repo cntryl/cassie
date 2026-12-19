@@ -4,8 +4,8 @@ use super::json_document::{
     parse_value, raw_value,
 };
 use super::{QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::{array, extended::TypeInputError, DataType};
+use cassie_runtime::CassieError;
 use serde_json::value::RawValue;
 use serde_json::Value as JsonValue;
 
@@ -29,7 +29,7 @@ pub(super) fn controlled_extraction(
     path: bool,
     as_text: bool,
     jsonb: bool,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<Option<ScalarValue>, QueryError> {
     raw_scan::extract::evaluate(document, selector, path, as_text, jsonb, controls, owner)
@@ -40,38 +40,46 @@ pub(super) fn controlled_function_extraction(
     segments: &[crate::types::Value],
     as_text: bool,
     jsonb: bool,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<ScalarValue, QueryError> {
     raw_scan::extract::evaluate_function_path(document, segments, as_text, jsonb, controls, owner)
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_raw_scan_once(handle: Option<crate::runtime::QueryCancellationHandle>) {
+pub(crate) fn cancel_raw_scan_once(
+    handle: Option<cassie_runtime::controls::QueryCancellationHandle>,
+) {
     raw_scan::cancel_scan_once(handle);
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_function_path_scan_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_function_path_scan_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::extract::cancel_function_scan_once(handle);
 }
 #[cfg(test)]
-pub(super) fn cancel_function_path_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_function_path_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::extract::cancel_function_copy_once(handle);
 }
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_OWNED_PATH: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_OWNED_PATH: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_owned_path_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_owned_path_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_AFTER_OWNED_PATH.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
 pub(super) fn after_owned_path(
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), QueryError> {
     #[cfg(test)]
     CANCEL_AFTER_OWNED_PATH.with(|slot| {
@@ -84,7 +92,7 @@ pub(super) fn after_owned_path(
 
 fn controlled_head(
     document: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<char>, QueryError> {
     for character in document.chars() {
         controls.check_interruption()?;
@@ -98,7 +106,7 @@ fn controlled_head(
 pub(super) fn adopt_output(
     output: crate::runtime::accounted::compact_json::OwnedJsonText,
     owner: &super::EvaluationMemory,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<ScalarValue, QueryError> {
     let (text, memory) = output.into_parts();
     if !memory.belongs_to(controls) || !owner.belongs_to(controls) {
@@ -116,7 +124,7 @@ pub(super) fn adopt_output(
 pub(super) fn controlled_concatenation(
     left: &str,
     right: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<ScalarValue, QueryError> {
     let output = raw_scan::concat::concatenate(left, right, controls)
@@ -127,7 +135,7 @@ pub(super) fn controlled_concatenation(
 pub(super) fn controlled_containment_objects(
     candidate: &str,
     required: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     after_scalar: &mut impl FnMut(bool),
 ) -> Result<Option<bool>, QueryError> {
     raw_scan::containment::evaluate(candidate, required, controls, after_scalar)
@@ -137,13 +145,15 @@ pub(super) use raw_scan::array_containment::{ArrayPair, ArrayStep};
 pub(super) use raw_scan::containment_token::copy as containment_raw_copy;
 
 #[cfg(test)]
-pub(super) fn cancel_containment_token_scan_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_containment_token_scan_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::containment_token::cancel_scan_once(handle);
 }
 
 #[cfg(test)]
 pub(super) fn cancel_containment_token_copy_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
     copy_number: usize,
 ) {
     raw_scan::containment_token::cancel_copy_once(handle, copy_number);
@@ -151,34 +161,44 @@ pub(super) fn cancel_containment_token_copy_once(
 pub(super) use raw_scan::nested_containment::{ObjectPair, ObjectStep};
 
 #[cfg(test)]
-pub(super) fn cancel_containment_array_move_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_containment_array_move_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::array_containment::cancel_move_once(handle);
 }
 
 #[cfg(test)]
-pub(super) fn cancel_nested_object_index_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_nested_object_index_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::containment::cancel_sort_once(handle);
 }
 
 #[cfg(test)]
-pub(super) fn cancel_containment_key_sort_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_containment_key_sort_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::containment::cancel_sort_once(handle);
 }
 
 #[cfg(test)]
-pub(super) fn cancel_containment_key_compare_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_containment_key_compare_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::containment::cancel_compare_once(handle);
 }
 
 #[cfg(test)]
-pub(super) fn cancel_concat_after_copy_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_concat_after_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     raw_scan::concat::cancel_after_copy_once(handle);
 }
 
 pub(super) fn controlled_operator(
     left: &ScalarValue,
     right: &ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<Option<ScalarValue>, QueryError> {
     use raw_scan::render;
@@ -254,7 +274,7 @@ pub(super) fn controlled_operator(
 pub(super) fn controlled_path(
     left: &ScalarValue,
     right: &ScalarValue,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {

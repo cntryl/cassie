@@ -1,8 +1,9 @@
 //! Selected SQL object comments and description catalogs for #845.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use std::path::PathBuf;
 
 use crate::support_sql_fixture::sql_fixture;

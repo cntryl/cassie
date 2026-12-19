@@ -337,12 +337,12 @@ fn should_require_an_explicit_database_grant_for_non_admin_roles() {
     // Assert
     assert!(matches!(
         before_grant,
-        Err(cassie::app::CassieError::InsufficientPrivilege)
+        Err(cassie_runtime::CassieError::InsufficientPrivilege)
     ));
     assert!(after_grant.is_ok());
     assert!(matches!(
         after_revoke,
-        Err(cassie::app::CassieError::InsufficientPrivilege)
+        Err(cassie_runtime::CassieError::InsufficientPrivilege)
     ));
 
     let _ = std::fs::remove_dir_all(path);

@@ -1,17 +1,18 @@
 //! Retain an existing JSON construction workspace through its returned value.
-use crate::app::CassieError;
 use crate::executor::filter::EvaluationMemory;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_OUTPUT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_OUTPUT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_after_output_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_after_output_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_OUTPUT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 

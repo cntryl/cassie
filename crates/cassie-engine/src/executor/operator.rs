@@ -18,9 +18,9 @@ use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::TypedBatch;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "operator/testing.rs"]

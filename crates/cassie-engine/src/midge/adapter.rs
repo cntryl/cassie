@@ -22,41 +22,42 @@ mod native_memory_tests;
 #[path = "adapter/unique_constraint_publication_tests.rs"]
 mod unique_constraint_publication_tests;
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::cell::RefCell;
 
 thread_local! {
-    static CURRENT_ENGINE_QUERY_CONTROLS: RefCell<Option<crate::runtime::QueryExecutionControls>> = const { RefCell::new(None) };
+    static CURRENT_ENGINE_QUERY_CONTROLS: RefCell<Option<cassie_runtime::controls::QueryExecutionControls>> = const { RefCell::new(None) };
 }
 
 /// Engine compatibility scope that installs the same request authority in the
 /// Engine and the concrete storage publication coordinator.
 #[doc(hidden)]
 pub struct PublicationControlScope {
-    previous: Option<crate::runtime::QueryExecutionControls>,
+    previous: Option<cassie_runtime::controls::QueryExecutionControls>,
     restore_engine_controls: bool,
     _storage: cassie_storage::adapter::NativePublicationControlScope,
 }
 
 impl PublicationControlScope {
     pub(crate) fn check_interruption(
-        controls: &crate::runtime::QueryExecutionControls,
-    ) -> Result<(), crate::app::CassieError> {
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<(), cassie_runtime::CassieError> {
         if let Some(current) = Self::current_query_controls() {
             current.check_interruption()?;
         }
         cassie_storage::adapter::NativePublicationControlScope::check_current()
-            .map_err(crate::app::CassieError::from)?;
+            .map_err(cassie_runtime::CassieError::from)?;
         controls.check_interruption()
     }
 
     pub(crate) fn for_request(
         limits: &crate::config::CassieRuntimeLimits,
-        cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+        cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
     ) -> Self {
         if let Some(controls) = Self::current_query_controls() {
             return Self::enter(Some(&controls));
         }
-        let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+        let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
             limits,
             std::time::Instant::now(),
             cancellation.cloned().unwrap_or_default(),
@@ -67,7 +68,7 @@ impl PublicationControlScope {
     #[doc(hidden)]
     #[must_use]
     pub fn enter_for_rest(
-        cancellation: &crate::runtime::QueryCancellationHandle,
+        cancellation: &cassie_runtime::controls::QueryCancellationHandle,
         deadline: std::time::Instant,
     ) -> Self {
         Self {
@@ -80,7 +81,9 @@ impl PublicationControlScope {
         }
     }
 
-    pub(crate) fn enter_for_replay(cancellation: &crate::runtime::QueryCancellationHandle) -> Self {
+    pub(crate) fn enter_for_replay(
+        cancellation: &cassie_runtime::controls::QueryCancellationHandle,
+    ) -> Self {
         Self {
             previous: None,
             restore_engine_controls: false,
@@ -90,7 +93,7 @@ impl PublicationControlScope {
         }
     }
 
-    pub(crate) fn check_current() -> Result<(), crate::app::CassieError> {
+    pub(crate) fn check_current() -> Result<(), cassie_runtime::CassieError> {
         if let Some(controls) = Self::current_query_controls() {
             controls.check_interruption()?;
         }
@@ -99,17 +102,17 @@ impl PublicationControlScope {
 
     #[doc(hidden)]
     #[must_use]
-    pub fn current_query_controls() -> Option<crate::runtime::QueryExecutionControls> {
+    pub fn current_query_controls() -> Option<cassie_runtime::controls::QueryExecutionControls> {
         CURRENT_ENGINE_QUERY_CONTROLS.with(|current| current.borrow().clone())
     }
 
     #[doc(hidden)]
-    pub fn enter(controls: Option<&crate::runtime::QueryExecutionControls>) -> Self {
+    pub fn enter(controls: Option<&cassie_runtime::controls::QueryExecutionControls>) -> Self {
         let previous = CURRENT_ENGINE_QUERY_CONTROLS.with(|current| current.borrow().clone());
         let active = previous.clone().or_else(|| controls.cloned());
         let storage_context = active
             .as_ref()
-            .map(crate::runtime::QueryExecutionControls::storage_request);
+            .map(cassie_runtime::controls::QueryExecutionControls::storage_request);
         let storage =
             cassie_storage::adapter::NativePublicationControlScope::enter(storage_context.as_ref());
         CURRENT_ENGINE_QUERY_CONTROLS.with(|current| current.replace(active));
@@ -152,182 +155,6 @@ pub(crate) mod query_scan_control {
     mod tests;
 }
 
-impl From<cassie_storage::adapter::AdapterCommitError> for crate::app::CassieError {
-    fn from(error: cassie_storage::adapter::AdapterCommitError) -> Self {
-        cassie_storage::StorageError::from(error).into()
-    }
-}
-
-impl From<cassie_storage::adapter::AdapterMutationError> for crate::app::CassieError {
-    fn from(error: cassie_storage::adapter::AdapterMutationError) -> Self {
-        cassie_storage::StorageError::from(error).into()
-    }
-}
-
-impl From<cassie_storage::StorageError> for crate::app::CassieError {
-    fn from(error: cassie_storage::StorageError) -> Self {
-        use cassie_storage::StorageError;
-
-        match error {
-            StorageError::Native(error) => Self::from(error),
-            StorageError::Codec(error) => Self::from(error),
-            StorageError::Parse(message) => Self::Parse(message),
-            StorageError::Execution(message) => Self::Execution(message),
-            StorageError::InvalidQuery(message) => Self::InvalidQuery(message),
-            StorageError::InvalidParameterValue(message) => Self::InvalidParameterValue(message),
-            StorageError::LegacyJsonbIndex(name) => cassie_runtime::DiagnosticError::new(
-                "55000",
-                format!("JSONB index '{name}' uses legacy keys; REINDEX it before writing"),
-            )
-            .into(),
-            StorageError::Unsupported(message) => Self::Unsupported(message),
-            StorageError::InvalidVector(message) => Self::InvalidVector(message),
-            StorageError::ResourceLimit(message) => Self::ResourceLimit(message),
-            StorageError::QueryCanceled => Self::QueryCanceled,
-            StorageError::Sequence(error) => Self::Sequence(error),
-            StorageError::DeadlineExceeded => Self::DeadlineExceeded,
-            StorageError::CopyWritePressureDeadlineExceeded => {
-                Self::CopyWritePressureDeadlineExceeded
-            }
-            StorageError::RestDeadlineExceeded => Self::RestDeadlineExceeded,
-            StorageError::CollectionNotFound(name) => Self::CollectionNotFound(name),
-            StorageError::NotFound(message) => Self::NotFound(message),
-            StorageError::Storage(message) => Self::Storage(message),
-            StorageError::StorageBootstrap(message) => Self::StorageBootstrap(message),
-            StorageError::StorageMissingFamily(message) => Self::StorageMissingFamily(message),
-            StorageError::OutcomeUnknown(message) | StorageError::RecoveryRequired(message) => {
-                Self::Storage(message)
-            }
-            StorageError::StorageRetryable(error) => Self::StorageRetryable(
-                crate::app::RetryableStorageError::new(error.kind().into(), error.to_string()),
-            ),
-            StorageError::CatalogObjectNotFound { kind, name } => Self::CatalogObjectNotFound {
-                kind: kind.into(),
-                name,
-            },
-            StorageError::CatalogObjectAlreadyExists { kind, name } => {
-                Self::CatalogObjectAlreadyExists {
-                    kind: kind.into(),
-                    name,
-                }
-            }
-            StorageError::UniqueViolation {
-                table,
-                column,
-                constraint,
-            } => Self::UniqueViolation {
-                table,
-                column,
-                constraint,
-            },
-            StorageError::Transaction { kind, message } => Self::Transaction {
-                kind: kind.into(),
-                message,
-            },
-            StorageError::Diagnostic {
-                sql_state,
-                message,
-                detail,
-                hint,
-            } => {
-                let mut diagnostic = cassie_runtime::DiagnosticError::new(sql_state, message);
-                if let Some(detail) = detail {
-                    diagnostic = diagnostic.with_detail(detail);
-                }
-                if let Some(hint) = hint {
-                    diagnostic = diagnostic.with_hint(hint);
-                }
-                Self::from(diagnostic)
-            }
-            StorageError::EngineCallback(error) => {
-                match error.downcast::<crate::app::CassieError>() {
-                    Ok(error) => *error,
-                    Err(error) => Self::Execution(error.to_string()),
-                }
-            }
-        }
-    }
-}
-
-impl From<cassie_storage::adapter::error::CatalogObjectKind> for crate::app::CatalogObjectKind {
-    fn from(kind: cassie_storage::adapter::error::CatalogObjectKind) -> Self {
-        match kind {
-            cassie_storage::adapter::error::CatalogObjectKind::Database => Self::Database,
-            cassie_storage::adapter::error::CatalogObjectKind::Relation => Self::Relation,
-            cassie_storage::adapter::error::CatalogObjectKind::Schema => Self::Schema,
-            cassie_storage::adapter::error::CatalogObjectKind::Index => Self::Index,
-            cassie_storage::adapter::error::CatalogObjectKind::View => Self::View,
-            cassie_storage::adapter::error::CatalogObjectKind::Role => Self::Role,
-            cassie_storage::adapter::error::CatalogObjectKind::Sequence => Self::Sequence,
-            cassie_storage::adapter::error::CatalogObjectKind::Rollup => Self::Rollup,
-            cassie_storage::adapter::error::CatalogObjectKind::RetentionPolicy => {
-                Self::RetentionPolicy
-            }
-            cassie_storage::adapter::error::CatalogObjectKind::ProjectionVersion => {
-                Self::ProjectionVersion
-            }
-        }
-    }
-}
-
-impl From<cassie_storage::adapter::error::TransactionErrorKind>
-    for crate::app::TransactionErrorKind
-{
-    fn from(kind: cassie_storage::adapter::error::TransactionErrorKind) -> Self {
-        match kind {
-            cassie_storage::adapter::error::TransactionErrorKind::InvalidState => {
-                Self::InvalidState
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::ActiveTransaction => {
-                Self::ActiveTransaction
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::NoActiveTransaction => {
-                Self::NoActiveTransaction
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::FailedTransaction => {
-                Self::FailedTransaction
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::ReadOnlyTransaction => {
-                Self::ReadOnlyTransaction
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::InvalidSavepoint => {
-                Self::InvalidSavepoint
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::SerializationFailure => {
-                Self::SerializationFailure
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::DeadlockDetected => {
-                Self::DeadlockDetected
-            }
-            cassie_storage::adapter::error::TransactionErrorKind::LockNotAvailable => {
-                Self::LockNotAvailable
-            }
-        }
-    }
-}
-
-impl From<cassie_storage::adapter::error::StorageRetryKind> for crate::app::StorageRetryKind {
-    fn from(kind: cassie_storage::adapter::error::StorageRetryKind) -> Self {
-        match kind {
-            cassie_storage::adapter::error::StorageRetryKind::WriteConflict => Self::WriteConflict,
-            cassie_storage::adapter::error::StorageRetryKind::WriteStall => Self::WriteStall,
-            cassie_storage::adapter::error::StorageRetryKind::Fenced => Self::Fenced,
-            cassie_storage::adapter::error::StorageRetryKind::Unavailable => Self::Unavailable,
-        }
-    }
-}
-
-impl crate::runtime::QueryExecutionControls {
-    pub(crate) fn storage_request(&self) -> cassie_storage::adapter::StorageRequestContext<'_> {
-        cassie_storage::adapter::StorageRequestContext::new(
-            None,
-            self.interruption(),
-            self.request_memory(),
-        )
-        .with_scan_control(self.query_scan_control_scope())
-    }
-}
-
 pub(crate) fn engine_storage_value_hooks() -> cassie_storage::adapter::StorageValueHooks {
     cassie_storage::adapter::StorageValueHooks::new(
         decode_storage_json,
@@ -341,13 +168,15 @@ pub(crate) fn engine_storage_value_hooks() -> cassie_storage::adapter::StorageVa
 
 fn decode_storage_json(bytes: &[u8]) -> Result<serde_json::Value, cassie_storage::StorageError> {
     crate::midge::row_blob::decode_engine_json(bytes).map_err(|error| match error {
-        crate::app::CassieError::Parse(message) => cassie_storage::StorageError::Parse(message),
-        crate::app::CassieError::ResourceLimit(message) => {
+        cassie_runtime::CassieError::Parse(message) => cassie_storage::StorageError::Parse(message),
+        cassie_runtime::CassieError::ResourceLimit(message) => {
             cassie_storage::StorageError::ResourceLimit(message)
         }
-        crate::app::CassieError::QueryCanceled => cassie_storage::StorageError::QueryCanceled,
-        crate::app::CassieError::DeadlineExceeded => cassie_storage::StorageError::DeadlineExceeded,
-        crate::app::CassieError::RestDeadlineExceeded => {
+        cassie_runtime::CassieError::QueryCanceled => cassie_storage::StorageError::QueryCanceled,
+        cassie_runtime::CassieError::DeadlineExceeded => {
+            cassie_storage::StorageError::DeadlineExceeded
+        }
+        cassie_runtime::CassieError::RestDeadlineExceeded => {
             cassie_storage::StorageError::RestDeadlineExceeded
         }
         other => engine_callback_error(other),
@@ -369,13 +198,13 @@ fn validate_storage_graph_fields(
         .map_err(engine_callback_error)
 }
 
-fn engine_callback_error(error: crate::app::CassieError) -> cassie_storage::StorageError {
+fn engine_callback_error(error: cassie_runtime::CassieError) -> cassie_storage::StorageError {
     cassie_storage::StorageError::EngineCallback(Box::new(error))
 }
 
 #[cfg(test)]
 mod error_roundtrip_tests {
-    use crate::app::CassieError;
+    use cassie_runtime::CassieError;
     use cassie_storage::StorageError;
 
     #[test]
@@ -394,7 +223,7 @@ mod error_roundtrip_tests {
 
 #[cfg(test)]
 mod storage_codec_error_tests {
-    use crate::app::CassieError;
+    use cassie_runtime::CassieError;
 
     #[test]
     fn should_keep_malformed_chunk_sqlstate_after_storage_conversion() {

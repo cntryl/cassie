@@ -1,7 +1,7 @@
 //! Value-mode binary COPY JSON decoding to an owned compact document.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::OwnedJsonText;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::forest::{output, Forest};
 use super::super::slots::NodeId;

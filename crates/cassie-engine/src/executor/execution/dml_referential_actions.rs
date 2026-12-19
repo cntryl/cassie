@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use cassie_mutations::write::referential_action::{referenced_row_message, ForeignKeyAction};
 
-use super::{check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls};
+use super::{check_timeout, Cassie, CassieSession, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn stored_value_is_sql_null(
     cassie: &Cassie,
@@ -19,15 +20,15 @@ pub(super) fn delete_document_with_referential_actions(
     table: &str,
     row_id: &str,
     payload: &serde_json::Value,
-    cancellation: crate::runtime::QueryCancellationHandle,
-) -> Result<bool, crate::app::CassieError> {
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<bool, cassie_runtime::CassieError> {
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         std::time::Instant::now(),
         cancellation,
     );
     match delete_existing_row(cassie, None, table, row_id, payload, &controls)
-        .map_err(crate::app::CassieError::from)?
+        .map_err(cassie_runtime::CassieError::from)?
     {
         DeleteOutcome::Deleted(deleted) => Ok(deleted),
         DeleteOutcome::Restricted(error) => Err(error.into()),
@@ -594,7 +595,7 @@ fn referencing_constraints(
     cassie: &Cassie,
     referenced_table: &str,
     controls: &QueryExecutionControls,
-) -> Result<Vec<(String, crate::catalog::FieldConstraint)>, crate::app::CassieError> {
+) -> Result<Vec<(String, crate::catalog::FieldConstraint)>, cassie_runtime::CassieError> {
     let mut out = Vec::new();
     cassie.catalog.visit_referencing_constraints(
         referenced_table,

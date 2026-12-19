@@ -176,7 +176,7 @@ impl Midge {
             controls.check_interruption()?;
             let (key, value) = entry.map_err(CassieError::from)?;
             self.record_query_scan_entry();
-            if super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            if super::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
             let selected = match overlay.and_then(|owner| owner.get(&key)) {
@@ -696,9 +696,9 @@ mod checkpoint_snapshot_tests {
     #[test]
     fn should_cancel_checkpoint_scan_at_entry_boundary() {
         // Arrange
-        let _guard = super::super::query_scan_control::query_scan_control_test_guard();
+        let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let midge = fixture();
-        super::super::query_scan_control::set_query_scan_cancellation_after_entries(Some(1));
+        cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(1));
         let controls = TestRequest::default();
 
         // Act

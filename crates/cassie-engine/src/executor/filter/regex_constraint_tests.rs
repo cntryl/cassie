@@ -1,11 +1,10 @@
 use super::super::super::{compiler, matcher};
 use super::{search, Directory, Input, Regex, Walk};
-use crate::{
-    app::CassieError,
-    config::CassieRuntimeLimits,
-    executor::filter::QueryError,
-    runtime::{QueryCancellationHandle, QueryExecutionControls},
-};
+use crate::config::CassieRuntimeLimits;
+use crate::executor::filter::QueryError;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn controls(bytes: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

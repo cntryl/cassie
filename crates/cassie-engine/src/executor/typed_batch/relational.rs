@@ -2,12 +2,13 @@
 use std::mem::size_of;
 
 use super::{check_controls, invalid, owner_bytes, Cell, QueryError, TypedBatch};
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::semantic::SemanticValue;
 use crate::runtime::accounted::Accounted;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::SetOperator;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 pub(crate) fn native_type(data_type: &DataType) -> bool {
     matches!(
@@ -279,17 +280,17 @@ pub(crate) fn set_positions(
     Ok(super::admitted(output, memory))
 }
 
-fn scalar_heap_bytes(value: &Value) -> Result<usize, crate::app::CassieError> {
+fn scalar_heap_bytes(value: &Value) -> Result<usize, cassie_runtime::CassieError> {
     match value {
         Value::String(text) => mul(text.len().max(27), 2),
         Value::Vector(vector) => mul(vector.values.len(), size_of::<u32>()),
         Value::Json(value) => Ok(mul(
-            crate::executor::retained_memory::serialized_json_bytes(value)?,
+            cassie_runtime::memory::retained::serialized_json_bytes(value)?,
             2,
         )?
         .max(128)),
         Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => Ok(0),
         Value::Typed(typed) => Ok(typed.heap_bytes()),
-        Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value),
+        Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value),
     }
 }

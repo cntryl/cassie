@@ -72,7 +72,7 @@ pub(super) fn concatenate_operand(
 
 fn one_element(value: Value) -> Result<SqlArray, QueryError> {
     SqlArray::from_elements(vec![value])
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 fn parse_array_text(text: &str, array: &SqlArray) -> Result<SqlArray, QueryError> {
@@ -82,10 +82,10 @@ fn parse_array_text(text: &str, array: &SqlArray) -> Result<SqlArray, QueryError
         .find(|value| !matches!(value, Value::Null))
         .map_or(crate::types::DataType::Text, element_type);
     let parsed = crate::types::array::parse_text_array(text, &element_type).map_err(|error| {
-        QueryError::Cassie(crate::app::CassieError::ArrayInput(error.to_string()))
+        QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error.to_string()))
     })?;
     SqlArray::from_nested_json(&parsed, element_type.is_json())
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 fn parse_json_array(text: &str) -> Result<SqlArray, String> {
@@ -324,7 +324,7 @@ pub(super) fn concatenate(left: &SqlArray, right: &SqlArray) -> Result<SqlArray,
         .cloned()
         .collect::<Vec<Value>>();
     SqlArray::new(dimensions, elements)
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 /// Concatenate a lower-rank array as one slice of the higher-rank value.
@@ -364,13 +364,13 @@ fn concatenate_slice(
             .collect()
     };
     SqlArray::new(dimensions, elements)
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 fn extend_scalar(array: &SqlArray, value: Value, prepend: bool) -> Result<SqlArray, QueryError> {
     if array.is_empty() {
         return SqlArray::from_elements(vec![value])
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)));
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)));
     }
     if array.dimensions().len() != 1 {
         return Err(unsupported(&BinaryOp::Concat));
@@ -394,11 +394,11 @@ fn extend_scalar(array: &SqlArray, value: Value, prepend: bool) -> Result<SqlArr
         }],
         elements,
     )
-    .map_err(|error| QueryError::Cassie(crate::app::CassieError::ArrayInput(error)))
+    .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::ArrayInput(error)))
 }
 
 fn unsupported(op: &BinaryOp) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::Execution(format!(
+    QueryError::Cassie(cassie_runtime::CassieError::Execution(format!(
         "array operator {} requires compatible SQL arrays",
         match op {
             BinaryOp::Concat => "||",

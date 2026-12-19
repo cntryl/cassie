@@ -236,9 +236,9 @@ fn should_recheck_storage_recovery_when_a_queued_rest_worker_starts() {
     assert!(!called.load(Ordering::Acquire));
     assert!(matches!(
         result,
-        Err(RestBlockingError::Engine(crate::app::CassieError::Storage(
-            _
-        )))
+        Err(RestBlockingError::Engine(
+            cassie_runtime::CassieError::Storage(_)
+        ))
     ));
 }
 

@@ -1,8 +1,9 @@
 //! Enum DDL laws: lifecycle, errors, dependents and transaction visibility.
 //! Written before the implementation.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =

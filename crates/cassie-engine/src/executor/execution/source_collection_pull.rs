@@ -1,7 +1,7 @@
 //! Stream schema-backed source rows through the existing controlled Midge transport.
 use super::{BatchRow, QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 
 pub(super) struct Cursor<'a> {

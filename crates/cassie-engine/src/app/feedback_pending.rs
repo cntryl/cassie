@@ -9,8 +9,9 @@
 
 use std::collections::HashMap;
 
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::runtime::{RuntimeFeedbackKey, RuntimeFeedbackMutation, RuntimeFeedbackRecord};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "feedback_pending_tests.rs"]

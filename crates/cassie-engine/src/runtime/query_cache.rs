@@ -6,10 +6,10 @@ use cassie_storage::native::TransactionMode;
 use cntryl_lexkey::{Encoder, LexKey};
 use serde::{Deserialize, Serialize};
 
-use crate::app::CassieError;
 use crate::executor::filter::SearchContext;
 use crate::planner::physical::PhysicalPlan;
 use crate::runtime::{stable_fingerprint, RuntimeState};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{Midge, StorageFamily};
 
 const TEMP_ROOT: &[u8] = b"cassie";

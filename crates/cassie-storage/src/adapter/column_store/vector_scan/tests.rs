@@ -4,12 +4,13 @@ use super::{
     ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReadSnapshot, COLUMN_VECTOR_BATCH_ROWS,
 };
 use crate::adapter::{
-    query_scan_control_test_guard, CassieError, Midge, RowDecode, RowTraversal, StorageError,
-    StorageFamily, StorageRequestContext, StorageValueHooks,
+    CassieError, Midge, RowDecode, RowTraversal, StorageError, StorageFamily,
+    StorageRequestContext, StorageValueHooks,
 };
 use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
 use cassie_core::types::lanes::{LaneValidity, RawLanes};
 use cassie_core::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 use std::sync::Arc;
 
 struct Fixture {
@@ -69,7 +70,7 @@ fn vector_test_hooks() -> StorageValueHooks {
 struct TestRequest {
     cancellation: RequestCancellation,
     memory: RequestMemory,
-    scan_control: Option<Arc<crate::adapter::QueryScanControlScope>>,
+    scan_control: Option<Arc<cassie_runtime::controls::scan_control::QueryScanControlScope>>,
 }
 
 impl TestRequest {
@@ -77,7 +78,8 @@ impl TestRequest {
         Self {
             cancellation: RequestCancellation::new(),
             memory: RequestMemory::new(budget),
-            scan_control: crate::adapter::current_query_scan_control_scope(),
+            scan_control: cassie_runtime::controls::scan_control::current_query_scan_control_scope(
+            ),
         }
     }
 

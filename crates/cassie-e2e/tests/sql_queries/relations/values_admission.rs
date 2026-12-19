@@ -1,9 +1,9 @@
 //! VALUES source admission and existing primitive parameter identities.
 //! Native character and arithmetic obligations remain tracked by #796/#800.
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config};
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_preserve_parameter_identities_given_typed_values_columns_when_boolean_and_bigint_results_are_described(
@@ -215,7 +215,7 @@ fn should_validate_nested_ctes_given_a_values_body_when_a_declared_relation_is_m
         .execute("SELECT * FROM (WITH unused AS (SELECT missing FROM absent) VALUES (1)) AS v");
     // Assert
     assert!(
-        matches!(outcome, Err(CassieError::CatalogObjectNotFound { kind: cassie::app::CatalogObjectKind::Relation, ref name }) if name == "absent"),
+        matches!(outcome, Err(CassieError::CatalogObjectNotFound { kind: cassie_runtime::CatalogObjectKind::Relation, ref name }) if name == "absent"),
         "{outcome:?}"
     );
 }

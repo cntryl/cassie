@@ -7,11 +7,12 @@ use crate::types::{DataType, FieldSchema, Schema};
 fn decode_directory_value(
     type_tag: u8,
     bytes: &[u8],
-) -> Result<serde_json::Value, crate::app::CassieError> {
+) -> Result<serde_json::Value, cassie_runtime::CassieError> {
     debug_assert_eq!(type_tag, TYPE_JSON);
     decode_engine_json(bytes)
 }
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {

@@ -1,6 +1,7 @@
 //! Engine adapters for conditional type selection and AST normalization.
 use super::coalesce_results::ResultTypes;
-use super::{CassieError, DataType, Expr, FunctionCall, SelectItem};
+use super::{DataType, Expr, FunctionCall, SelectItem};
+use cassie_runtime::CassieError;
 
 use cassie_binder::conditional::is_conditional;
 

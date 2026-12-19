@@ -2,10 +2,12 @@
 
 use super::write_memory::{self, row_bytes, WriteMap};
 use super::{
-    Arc, CassieError, CassieSession, Catalog, DeferredFailure, Mutex, SessionTransactionState,
+    Arc, CassieSession, Catalog, DeferredFailure, Mutex, SessionTransactionState,
     SessionTransactionStatus, SharedTransactionWrites, StatementMutationBatch,
     StatementMutationDelta, StatementRowMutation, StorageOverlay,
 };
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 
 impl CassieSession {
     pub(crate) fn fork_statement_batch(&self) -> Result<StatementMutationBatch, CassieError> {
@@ -96,7 +98,7 @@ impl CassieSession {
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
         let request = controls
             .as_ref()
-            .map(crate::runtime::QueryExecutionControls::storage_request);
+            .map(cassie_runtime::controls::QueryExecutionControls::storage_request);
         storage_overlay.attach_sequence_fork_lease(request.as_ref())?;
         Ok(SessionTransactionState {
             status: SessionTransactionStatus::InTransaction,
@@ -198,7 +200,7 @@ impl CassieSession {
     pub(crate) fn with_unique_statement_publication<T>(
         &self,
         batch: &StatementMutationBatch,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         attempt: impl FnOnce(&mut dyn FnMut() -> Result<(), CassieError>) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
         let mut transaction = self.transaction.lock();
@@ -264,7 +266,7 @@ impl CassieSession {
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
         let request = controls
             .as_ref()
-            .map(crate::runtime::QueryExecutionControls::storage_request);
+            .map(cassie_runtime::controls::QueryExecutionControls::storage_request);
         {
             let parent = transaction.storage_overlay.lock();
             published.inherit_sequence_fork_lease(&parent, request.as_ref())?;
@@ -401,12 +403,12 @@ impl StatementMutationBatch {
 
 fn push_row_mutation(
     rows: &mut Vec<StatementRowMutation>,
-    memory: &mut Option<crate::runtime::QueryMemoryReservation>,
+    memory: &mut Option<cassie_runtime::controls::QueryMemoryReservation>,
     collection: &str,
     id: &str,
 ) -> Result<(), CassieError> {
     if let Some(memory) = memory {
-        crate::runtime::owned_memory::grow_vec(rows, 1, memory)?;
+        cassie_runtime::memory::owned::grow_vec(rows, 1, memory)?;
         memory.try_grow(collection.len().checked_add(id.len()).ok_or_else(|| {
             CassieError::ResourceLimit("statement write delta accounting overflow".to_owned())
         })?)?;
@@ -421,7 +423,7 @@ fn push_row_mutation(
 fn merged_write_delta(
     current: &SharedTransactionWrites,
     delta: &StatementMutationDelta,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<SharedTransactionWrites, CassieError> {
     let mut merged = current.clone();
     for mutation in &delta.rows {

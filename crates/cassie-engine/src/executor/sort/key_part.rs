@@ -5,9 +5,10 @@ use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
 use crate::executor::semantic::SemanticValue;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::accounting;
 
@@ -37,12 +38,12 @@ pub(crate) fn convert<R: RowAccess>(
         data_type.as_ref(),
         controls,
     )? {
-        admitted = crate::executor::retained_memory::add(admitted, extra)?;
+        admitted = cassie_runtime::memory::retained::add(admitted, extra)?;
         vector_type = data_type;
     } else if let Some(extra) =
         crate::executor::array_order::sort_numeric::bound(&pending.value, data_type.as_ref())?
     {
-        admitted = crate::executor::retained_memory::add(admitted, extra)?;
+        admitted = cassie_runtime::memory::retained::add(admitted, extra)?;
         numeric_type = data_type;
     } else if crate::executor::array_order::sort_bit::eligible(&pending.value, data_type.as_ref()) {
         bit_type = data_type;
@@ -93,7 +94,7 @@ pub(crate) fn convert<R: RowAccess>(
         None => accounting::semantic_heap(&semantic)?,
     };
     if retained > admitted {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "sort key exceeded its admitted allocation shape".into(),
         )
         .into());
@@ -132,7 +133,7 @@ pub(crate) fn convert_group_key<R: RowAccess>(
         crate::executor::array_order::key(row, expression, value, functions, Some(controls))?;
     let retained = accounting::semantic_heap(&semantic)?;
     if retained > backing {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "group key exceeded its admitted allocation shape".into(),
         )
         .into());

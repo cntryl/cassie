@@ -1,7 +1,9 @@
-use cassie::app::{Cassie, CassieError, CassieSession, CatalogObjectKind};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::sql;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 fn cassie() -> Cassie {
     let config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());

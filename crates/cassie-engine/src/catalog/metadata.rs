@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use crate::app::CassieError;
 use crate::catalog::{
     local_name, name_matches, parse_name, CollectionCardinalityStats, CollectionMeta,
     CollectionStorageMode, FieldConstraint, IndexKind, IndexMeta, ProjectionMeta,
@@ -9,6 +8,7 @@ use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
 use cassie_catalog::state::CatalogState;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
 #[path = "metadata/cardinality.rs"]
 mod cardinality;

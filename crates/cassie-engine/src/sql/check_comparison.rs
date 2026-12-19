@@ -1,11 +1,12 @@
 //! Engine diagnostics for the persisted CHECK shape.
 
-use crate::app::CassieError;
 use crate::catalog::ConstraintCheck;
+use cassie_runtime::CassieError;
 pub(crate) use cassie_sql::definition_guard::{field_type, literal};
 
 pub(crate) fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
-    Ok(cassie_sql::definition_guard::validate(check)?)
+    cassie_sql::definition_guard::validate(check)
+        .map_err(crate::sql::definition_guard::definition_error)
 }
 
 #[cfg(test)]

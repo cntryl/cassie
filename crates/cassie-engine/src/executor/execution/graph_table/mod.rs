@@ -39,7 +39,7 @@ use crate::sql::ast::{Expr, QuerySource, SelectItem, TableFunctionForm};
 use crate::types::DataType;
 
 fn failure(message: &str) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::Execution(message.to_owned()))
+    QueryError::Cassie(cassie_runtime::CassieError::Execution(message.to_owned()))
 }
 
 /// Runs the `GRAPH_TABLE` source `source`; `outer_row` supplies the correlated columns of a
@@ -192,7 +192,7 @@ pub(super) fn try_execute_count(
         .record_graph_branches(vec![expansions], vec![count]);
     let value = i64::try_from(count)
         .map_err(|_| QueryError::General("graph path count overflow".to_owned()))?;
-    let bytes = crate::executor::retained_memory::add(
+    let bytes = cassie_runtime::memory::retained::add(
         std::mem::size_of::<BatchRow>() + 2 * std::mem::size_of::<usize>(),
         output_name.len(),
     )?;

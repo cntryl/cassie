@@ -139,7 +139,7 @@ fn should_reject_stale_root_mutations_without_changing_the_replacement() {
     let operation = session.with_operation_failure_authority(Some(&authority));
     session.rollback_transaction();
     session.begin_transaction(None).unwrap();
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -185,7 +185,7 @@ fn should_not_export_a_replacements_mutable_catalog_alias_to_an_old_operation() 
     let operation = session.with_operation_failure_authority(Some(&authority));
     session.rollback_transaction();
     session.begin_transaction(None).unwrap();
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -549,7 +549,7 @@ fn should_preserve_the_captured_owner_when_recovery_latches_after_admission() {
                     captured_tx,
                     resume_rx,
                 );
-            let cancellation = crate::runtime::QueryCancellationHandle::new();
+            let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
             match route {
                 0 => worker_cassie.execute_sql(&worker_session, "ROLLBACK", vec![]),
                 1 => worker_cassie.execute_pgwire_sql_with_cancellation(
@@ -623,13 +623,13 @@ fn should_not_fail_a_replacement_after_old_quarantine_conversion_fails() {
             &worker_session,
             "ROLLBACK",
             vec![],
-            &crate::runtime::QueryCancellationHandle::new(),
-            |_, _| -> Result<(), crate::app::CassieError> {
+            &cassie_runtime::controls::QueryCancellationHandle::new(),
+            |_, _| -> Result<(), cassie_runtime::CassieError> {
                 entered_tx.send(()).unwrap();
                 resume_rx
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
-                Err(crate::app::CassieError::QueryCanceled)
+                Err(cassie_runtime::CassieError::QueryCanceled)
             },
         )
     });
@@ -882,8 +882,8 @@ fn should_not_export_a_replacements_repeatable_read_alias_to_an_old_operation() 
     for error in [statement.unwrap_err(), committed.unwrap_err()] {
         assert!(matches!(
             error,
-            crate::app::CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::InvalidState,
+            cassie_runtime::CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::InvalidState,
                 ..
             }
         ));

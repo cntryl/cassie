@@ -58,9 +58,9 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
     use crate::types::DataType;
+    use cassie_runtime::CassieError;
 
     fn catalog_with_collection(name: &str) -> Catalog {
         let catalog = Catalog::new();

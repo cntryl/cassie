@@ -7,7 +7,8 @@ use std::{
 
 use super::super::pattern_memory::reserve;
 use super::{check_interruption, resource_limit, QueryError};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct Directory<T> {
     pub(super) values: Vec<T>,

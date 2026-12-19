@@ -1,6 +1,7 @@
 //! Isolated recoverable directory migration; no arena consumer is wired yet.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "directory_tests.rs"]
@@ -128,7 +129,7 @@ impl<T> Directory<T> {
         let memory;
         let mut items;
         (items, memory) =
-            crate::runtime::owned_memory::try_reserve_vec(capacity, &self.current.memory)?;
+            cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.current.memory)?;
         for index in 0..length {
             self.controls.check_interruption()?;
             items.push(None);

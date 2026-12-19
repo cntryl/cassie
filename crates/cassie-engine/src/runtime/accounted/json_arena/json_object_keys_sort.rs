@@ -1,6 +1,7 @@
 //! Admitted stable lexical sorting of borrowed serde object keys.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_object_keys_sort_tests.rs"]
@@ -9,17 +10,19 @@ use std::cmp::Ordering;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_COMPARE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_MOVE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COMPARE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_MOVE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(crate) fn cancel_object_keys_sort_compare_once(
-    handle: crate::runtime::QueryCancellationHandle,
+    handle: cassie_runtime::controls::QueryCancellationHandle,
 ) {
     CANCEL_COMPARE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
-pub(crate) fn cancel_object_keys_sort_move_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(crate) fn cancel_object_keys_sort_move_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+) {
     CANCEL_MOVE.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]
@@ -80,12 +83,12 @@ fn sort_iter<'a>(
     controls: &QueryExecutionControls,
 ) -> Result<Keys<'a>, CassieError> {
     let empty = controls.reserve_query_memory(0)?;
-    let (first, first_memory) = crate::runtime::owned_memory::try_reserve_vec(length, &empty)?;
+    let (first, first_memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &empty)?;
     let mut first = Keys {
         values: first,
         _memory: first_memory,
     };
-    let (second, second_memory) = crate::runtime::owned_memory::try_reserve_vec(length, &empty)?;
+    let (second, second_memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &empty)?;
     let mut second = Keys {
         values: second,
         _memory: second_memory,

@@ -4,14 +4,15 @@ use std::cmp::Ordering;
 use std::mem::size_of;
 use std::time::Duration;
 
-use crate::app::CassieError;
 use crate::catalog::{
     canonical_schema_name, name_matches, parse_name, FunctionArgMeta, FunctionMeta, ParsedName,
     ProcedureMeta, DEFAULT_SCHEMA, INFORMATION_SCHEMA, PG_CATALOG_SCHEMA,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
 use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::Catalog;
 

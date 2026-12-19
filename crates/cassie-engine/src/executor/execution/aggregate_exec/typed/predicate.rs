@@ -2,14 +2,14 @@
 use super::{PreparedSpecs, QueryError};
 use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::operator::{Demand, Operator};
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::field_data_type;
 use crate::executor::typed_batch::{capability, TypedBatch};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 struct Folded {
     expression: Expr,
     parameters: Vec<Value>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 type FoldedPredicates = std::collections::HashMap<String, Arc<Folded>>;
@@ -88,7 +88,7 @@ fn collect_between_where_fields(
     schema: &CollectionSchema,
     params: &[Value],
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     let kind = |expr: &Expr| simple_operand(expr, schema, params);
     match expression {
@@ -251,7 +251,7 @@ pub(super) fn collect_fields(
     expression: &Expr,
     schema: &CollectionSchema,
     fields: &mut Vec<String>,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     match expression {
         Expr::Column(name) => {
@@ -452,7 +452,7 @@ fn fold_expression(
     expression: &mut Expr,
     parameters: &mut Vec<Value>,
     controls: &QueryExecutionControls,
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     if matches!(expression, Expr::Between { .. }) {
         // Preserve operand evaluation order in the bounded scalar evaluator.

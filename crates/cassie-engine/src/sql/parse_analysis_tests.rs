@@ -1,11 +1,12 @@
 //! Resource and raw-tree ownership at semantic Parse analysis.
 use super::parse_analysis::validate;
-use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::parse_statement;
 use cassie_binder::BindingContext;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

@@ -1,10 +1,8 @@
 //! Owned candidates survive a unique-owner wait without reevaluating SQL expressions.
-use super::{
-    Cassie, CassieSession, CollectionSchema, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, Value,
-};
-use crate::executor::retained_memory::{add, mul};
+use super::{Cassie, CassieSession, CollectionSchema, FunctionMeta, HashMap, QueryError, Value};
 use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::QueryResult;
 
 pub(in crate::executor::execution) struct WaitingInsert {
@@ -27,10 +25,9 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
     functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<WaitingInsert, QueryError> {
-    let schema = cassie
-        .catalog
-        .get_schema(&statement.table)
-        .ok_or_else(|| crate::app::CassieError::CollectionNotFound(statement.table.to_string()))?;
+    let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
+        cassie_runtime::CassieError::CollectionNotFound(statement.table.to_string())
+    })?;
     let (has_exists_returning, returning_read_controls) =
         super::prepare_insert_returning_read_controls(
             cassie,
@@ -61,7 +58,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
             fixed = add(
                 fixed,
                 cassie_core::request::accounted::json::retained_bytes(value)
-                    .map_err(crate::app::CassieError::from)?,
+                    .map_err(cassie_runtime::CassieError::from)?,
             )?;
         }
     }
@@ -84,7 +81,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
         payloads.try_push_with_result(variable, || {
             let payload =
                 super::cells::payload(cassie, Some(session), &statement.table, &fields, row)
-                    .map_err(crate::app::CassieError::from)?;
+                    .map_err(cassie_runtime::CassieError::from)?;
             cassie.prepare_upsert_candidate(&statement.table, payload)
         })?;
     }
@@ -99,7 +96,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
 fn value_bytes(
     value: &Value,
     data_type: &crate::types::DataType,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     use crate::types::{extended::numeric::Numeric, typed::TypedValue};
     match value {
         Value::String(text) if data_type.is_json() => add(
@@ -109,7 +106,7 @@ fn value_bytes(
         Value::String(text) => add(mul(text.len(), 2)?, 64),
         Value::Json(value) => mul(
             cassie_core::request::accounted::json::retained_bytes(value)
-                .map_err(crate::app::CassieError::from)?,
+                .map_err(cassie_runtime::CassieError::from)?,
             2,
         ),
         Value::Typed(TypedValue::Numeric(Numeric::Finite { mantissa, scale })) => add(

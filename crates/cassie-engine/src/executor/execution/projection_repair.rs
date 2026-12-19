@@ -1,4 +1,4 @@
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::command_output::Cell;

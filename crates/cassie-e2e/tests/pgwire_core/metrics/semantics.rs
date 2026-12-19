@@ -9,7 +9,7 @@ use cassie::types::{DataType, FieldSchema, Schema};
 use pgwire_support::{data_dir, simple_query_frame, startup_frame};
 
 type WireFrame = (u8, Vec<u8>);
-type PgwireServer = tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>;
+type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 
 fn password_frame(password: &str) -> Vec<u8> {
     pgwire_support::password_message(password)

@@ -1,5 +1,6 @@
-use crate::app::{Cassie, CassieError};
-use crate::runtime::QueryCancellationHandle;
+use crate::app::Cassie;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use serde_json::Value;
 
 fn resolve_collection(cassie: &Cassie, collection: &str) -> Result<String, CassieError> {

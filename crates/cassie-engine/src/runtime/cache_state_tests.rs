@@ -20,7 +20,7 @@ fn key(id: u64) -> ExecutionResultCacheKey {
 }
 
 fn result(width: usize) -> QueryResult {
-    let controls = super::super::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -113,7 +113,7 @@ fn should_preserve_returned_result_ownership_after_cache_retirement() {
     let mut returned = runtime
         .execution_result_cache_lookup(&first)
         .expect("actual hit");
-    let controls = super::super::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

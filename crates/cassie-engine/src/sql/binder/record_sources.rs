@@ -1,9 +1,10 @@
 //! Validation of `json[b]_to_record[set]`, `json[b]_populate_record[set]` and `JSON_TABLE`.
-use super::{validate_expression, CassieError, DataType, Expr, FunctionCall, HashSet};
+use super::{validate_expression, DataType, Expr, FunctionCall, HashSet};
 use crate::sql::ast::{
     JsonBehavior, JsonQuotes, JsonTableColumn, JsonTableValueColumn, JsonWrapper, TableFunctionForm,
 };
 use crate::sql::table_sources::{self, RecordSource};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 fn diagnostic(state: &'static str, message: impl Into<String>) -> CassieError {

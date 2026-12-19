@@ -11,7 +11,7 @@ pub(super) struct RowWaitWorkerGuard<T> {
     cassie: Cassie,
     owner: CassieSession,
     worker: Option<std::thread::JoinHandle<T>>,
-    cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     armed: bool,
 }
 
@@ -54,7 +54,7 @@ pub(super) fn wait_for_row_or_cleanup<T: Send + 'static>(
     cassie: &Cassie,
     owner: &CassieSession,
     worker: std::thread::JoinHandle<T>,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> RowWaitWorkerGuard<T> {
     let guard = arm_row_wait_worker(cassie, owner, worker, cancellation);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -73,7 +73,7 @@ fn arm_row_wait_worker<T: Send + 'static>(
     cassie: &Cassie,
     owner: &CassieSession,
     worker: std::thread::JoinHandle<T>,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> RowWaitWorkerGuard<T> {
     RowWaitWorkerGuard {
         cassie: cassie.clone(),
@@ -470,7 +470,7 @@ fn should_cancel_a_read_committed_row_wait_with_57014() {
         .expect("first update");
     let (wait_reached, wait_reached_rx) = std::sync::mpsc::channel();
     let _wait_observer = crate::app::install_row_wait_observer(wait_reached);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let worker_cassie = cassie.clone();
     let worker_cancellation = cancellation.clone();
     let worker_second = second.clone();

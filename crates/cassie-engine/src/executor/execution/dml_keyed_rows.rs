@@ -5,6 +5,7 @@
 //! composite prefix can merge committed hits with the captured staged row changes.
 //! The caller still applies the full original filter to each fetched row.
 
+use crate::app::StatementReadControls;
 use std::collections::{BTreeSet, HashMap};
 
 use super::super::scalar_equality_probe::{
@@ -13,7 +14,7 @@ use super::super::scalar_equality_probe::{
 };
 use super::{
     batch, check_timeout, ensure_query_memory_budget, scan, BatchRow, Cassie, CassieSession,
-    CollectionSchema, Expr, QueryError, QueryExecutionControls, Value,
+    CollectionSchema, Expr, QueryError, Value,
 };
 use crate::app::{StagedWriteSnapshot, TransactionRowChange};
 use crate::catalog::{collections::CollectionStorageMode, IndexMeta};
@@ -22,6 +23,7 @@ use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
 use cassie_mutations::write::equality::{collect_conjuncts, column_equality};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "dml_keyed_rows/staged_prefix.rs"]
 mod staged_prefix;

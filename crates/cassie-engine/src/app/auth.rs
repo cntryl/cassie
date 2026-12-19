@@ -1,7 +1,8 @@
 use super::{
-    normalize_role_name, Arc, Argon2, Cassie, CassieError, CassieSession, Mutex, PasswordHash,
-    PasswordHasher, PasswordVerifier, RoleMeta,
+    normalize_role_name, Arc, Argon2, Cassie, CassieSession, Mutex, PasswordHash, PasswordHasher,
+    PasswordVerifier, RoleMeta,
 };
+use cassie_runtime::CassieError;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};

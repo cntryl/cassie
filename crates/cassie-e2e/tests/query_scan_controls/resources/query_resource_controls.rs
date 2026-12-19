@@ -2,14 +2,14 @@ use cassie_runtime::cache::ExecutionMode;
 use std::time::Instant;
 
 use super::support_pgwire as wire;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use cassie::executor::projection::set_projection_build_failure_point;
-use cassie::runtime::QueryExecutionControls;
 use cassie::types::Value;
-use cassie_storage::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn configured_cassie(memory_budget: usize) -> Cassie {
     let mut config = crate::support_sql::with_test_root_password(

@@ -1,10 +1,11 @@
 use cassie_core::request::accounted::{
-    Accounted as CoreAccounted, AccountedVec as CoreAccountedVec, AccountingError,
+    Accounted as CoreAccounted, AccountedVec as CoreAccountedVec,
 };
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
-use super::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[path = "accounted/compact_json.rs"]
 pub(crate) mod compact_json;
@@ -15,12 +16,6 @@ pub mod json;
 #[path = "accounted/json_arena.rs"]
 #[doc(hidden)]
 pub mod json_arena;
-
-impl From<AccountingError> for CassieError {
-    fn from(error: AccountingError) -> Self {
-        Self::ResourceLimit(error.to_string())
-    }
-}
 
 /// A retained value paired with the query-memory reservation that owns its budget.
 #[doc(hidden)]
@@ -152,7 +147,9 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{Accounted, AccountedVec, CassieError, QueryExecutionControls};
+    use super::{Accounted, AccountedVec};
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     fn controls_with_budget(query_memory_budget_bytes: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(

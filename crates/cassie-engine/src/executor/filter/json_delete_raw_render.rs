@@ -1,8 +1,9 @@
 //! Owned output for a raw object deletion, preserving lazy child decoding.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
 use crate::runtime::accounted::json_arena::{raw_decode, raw_number};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::object::{self, ObjectError, OrderedFields};
 use super::{scan, Progress as ScanProgress, ScanError, Scanner};
@@ -150,7 +151,7 @@ impl<'a> Stack<'a> {
             replacement
                 .frames
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.frames.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "JSON output frame exceeded its admission".into(),

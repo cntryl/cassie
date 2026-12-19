@@ -66,9 +66,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use serde::Serialize;
 use tokio_postgres::NoTls;
 

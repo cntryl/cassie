@@ -1,7 +1,8 @@
 //! Owned, interruptible flat PostgreSQL text-array operand; other shapes fall back.
-use crate::app::CassieError;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "json_delete_owned_dimension.rs"]
 mod dimension;
@@ -61,7 +62,7 @@ impl TextBuffer {
             let mut replacement = String::new();
             replacement
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.capacity() > capacity {
                 return Err(overflow().into());
             }
@@ -126,7 +127,7 @@ impl OwnedPath {
             replacement
                 .values
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.values.capacity() > capacity {
                 return Err(overflow().into());
             }

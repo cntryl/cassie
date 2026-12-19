@@ -1,7 +1,8 @@
-use super::{BatchRow, BinaryHeap, QueryError, QueryExecutionControls, Value};
+use super::{BatchRow, BinaryHeap, QueryError, Value};
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_runtime::controls::QueryExecutionControls;
 
-type Reservation = crate::runtime::QueryMemoryReservation;
+type Reservation = cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn scored_candidates_to_rows(
     top: BinaryHeap<RankedCandidate>,
@@ -61,7 +62,8 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{scored_candidates_to_rows, BinaryHeap, QueryExecutionControls, RankedCandidate};
+    use super::{scored_candidates_to_rows, BinaryHeap, RankedCandidate};
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_reject_scored_rows_before_output_construction_given_a_late_stage_budget() {

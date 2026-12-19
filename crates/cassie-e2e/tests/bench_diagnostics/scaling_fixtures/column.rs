@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use super::owned_benchmark_storage::OwnedBenchmarkStorage;
 use super::workloads::{BenchContext, COLUMN_SCALING_SQL};

@@ -1,11 +1,12 @@
 use super::{
     batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
     BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
-    HashMap, Instant, LogicalPlan, QueryError, QueryExecutionControls, SelectItem, Value,
+    HashMap, Instant, LogicalPlan, QueryError, SelectItem, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 
-use crate::executor::retained_memory::{add, grown_capacity, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 use std::mem::size_of;
 
 mod breakdown;

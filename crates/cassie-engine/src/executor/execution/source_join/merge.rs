@@ -213,7 +213,7 @@ fn merge_equal_key_groups(
     spec: &MergeGroupsSpec<'_>,
     retention: &JoinRetentionContext<'_>,
 ) -> Result<usize, QueryError> {
-    let bitmap_bytes = crate::executor::retained_memory::add(spec.left.len(), spec.right.len())?;
+    let bitmap_bytes = cassie_runtime::memory::retained::add(spec.left.len(), spec.right.len())?;
     let _bitmap_memory = env.controls.reserve_query_memory(bitmap_bytes)?;
     let mut left_matched = vec![false; spec.left.len()];
     let mut right_matched = vec![false; spec.right.len()];
@@ -315,6 +315,8 @@ fn append_unmatched(
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain merge join state: {error}"))
-        .into()
+    cassie_runtime::CassieError::ResourceLimit(format!(
+        "unable to retain merge join state: {error}"
+    ))
+    .into()
 }

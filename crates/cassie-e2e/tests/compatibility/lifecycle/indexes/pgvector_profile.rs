@@ -704,7 +704,7 @@ fn should_restore_vector_view_dependency_after_local_restart() {
     assert!((retained_distance - 2.0_f64.sqrt()).abs() < 1e-12);
     assert!(matches!(
         restrict_error,
-        cassie::app::CassieError::Diagnostic(error) if error.sql_state == "2BP01"
+        cassie_runtime::CassieError::Diagnostic(error) if error.sql_state == "2BP01"
     ));
     assert_eq!(remaining_views, cassie::types::Value::Int64(0));
 }

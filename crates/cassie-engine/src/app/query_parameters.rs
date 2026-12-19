@@ -5,10 +5,11 @@
 //! bound `Value::String` parameter must match the same rows, so each one
 //! whose type the statement implies is rewritten to the same canonical text.
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::catalog::Catalog;
 use crate::sql::ast::ParsedStatement;
 use crate::types::{DataType, Value};
+use cassie_runtime::CassieError;
 
 #[path = "query_parameters/admission.rs"]
 mod admission;

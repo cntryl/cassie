@@ -87,8 +87,8 @@ pub(crate) fn compare_sql_arrays(
 pub(crate) fn compare_sql_arrays_controlled(
     left: &crate::types::SqlArray,
     right: &crate::types::SqlArray,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<Option<std::cmp::Ordering>, crate::app::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<Option<std::cmp::Ordering>, cassie_runtime::CassieError> {
     array_operators::compare_arrays_controlled(left, right, controls)
 }
 #[path = "filter/array_subscript.rs"]
@@ -155,7 +155,7 @@ pub(super) struct EvalContext<'a> {
     local_args: Option<&'a HashMap<String, Value>>,
     session: Option<&'a CassieSession>,
     exists: Option<&'a ExistsResolver<'a>>,
-    controls: Option<&'a crate::runtime::QueryExecutionControls>,
+    controls: Option<&'a cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&'a evaluation::EvaluationMemory>,
     deletion_memory: Option<&'a evaluation::EvaluationMemory>,
 }
@@ -442,7 +442,7 @@ fn eval_scalar_with_context<R: RowAccess + ?Sized>(
         Expr::IntegerLiteral(value) => Ok(ScalarValue::Int(*value)),
         Expr::NumericLiteral(text) => crate::types::extended::numeric::parse_text(text)
             .map(|value| ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(value)))
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error))),
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))),
         Expr::BoolLiteral(value) => Ok(ScalarValue::Bool(*value)),
         Expr::Null => Ok(ScalarValue::Null),
         Expr::Case {
@@ -549,7 +549,7 @@ fn cast_temporal_scalar(
 fn cast_vector_scalar(
     value: &ScalarValue,
     expected_dimensions: Option<usize>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if let Some(controls) = controls {
         controls.check_interruption()?;
@@ -569,7 +569,7 @@ fn cast_vector_scalar(
                     "VECTOR component is outside finite f32 range".to_string()
                 }
             };
-            QueryError::Cassie(crate::app::CassieError::InvalidVector(message))
+            QueryError::Cassie(cassie_runtime::CassieError::InvalidVector(message))
         })?;
     if let Some(controls) = controls {
         controls.check_interruption()?;
@@ -593,13 +593,13 @@ fn cast_jsonpath(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
                 parsed.to_string()
             })
         })
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::Parse(error.to_string())))
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::Parse(error.to_string())))
 }
 
 fn cast_scalar(
     value: &ScalarValue,
     data_type: &DataType,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if matches!(value, ScalarValue::Null) {
         return match data_type {
@@ -624,7 +624,7 @@ fn cast_scalar(
         DataType::Extended(kind) => kind
             .cast_from(&value.to_value())
             .map(ScalarValue::Typed)
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error))),
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))),
         DataType::Float => value
             .to_f64()
             .filter(|value| value.is_finite())
@@ -737,7 +737,7 @@ fn cast_boolean_scalar(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
 
 fn cast_json_text(
     value: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<String, QueryError> {
     let text = match value {
         ScalarValue::Bool(value) => value.to_string(),

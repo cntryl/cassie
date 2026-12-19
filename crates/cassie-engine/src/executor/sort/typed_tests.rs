@@ -248,8 +248,8 @@ fn should_deny_small_winner_with_insufficient_parent_overlap_budget() {
     let result = top_k_batches_with_controls(vec![input], &eval, 1, &controls);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(relational_diagnostics::last_path(), completed);
     assert_eq!(controls.current_query_memory_bytes(), 65_536);
@@ -360,8 +360,8 @@ fn should_admit_rich_array_keys_with_bounded_overlap() {
     let completed = relational_diagnostics::last_path();
     let result = sort_batches_with_controls(vec![rich_rows()], &eval, &denied);
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(relational_diagnostics::last_path(), completed);
     assert_eq!(denied.current_query_memory_bytes(), 0);
@@ -381,7 +381,7 @@ fn should_cancel_native_ordering_before_transferring_source_parent() {
         session: None,
     };
     for heap in [false, true] {
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),
             Instant::now(),
@@ -402,8 +402,8 @@ fn should_cancel_native_ordering_before_transferring_source_parent() {
         };
         // Assert
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::QueryCanceled)
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::QueryCanceled)
         ));
         assert_eq!(relational_diagnostics::last_path(), completed);
         assert_eq!(controls.current_query_memory_bytes(), 128);

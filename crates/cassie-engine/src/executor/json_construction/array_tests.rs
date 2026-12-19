@@ -1,9 +1,9 @@
 //! Admission and actual-element interruption on the private native-array path.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, SqlArray};
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

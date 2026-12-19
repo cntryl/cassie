@@ -3,7 +3,10 @@ use super::{
     bad_request_descriptor, cancellation_descriptor, pagination_sql_state,
     resource_limit_descriptor, service_unavailable_descriptor, timeout_descriptor,
 };
-use cassie_runtime::CassieErrorDescriptor;
+use crate::CassieErrorDescriptor;
+
+/// Message for a BIGINT result outside the 64-bit signed range.
+pub const BIGINT_OUT_OF_RANGE: &str = "bigint out of range";
 pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
     if jsonpath_error(message) {
         return bad_request_descriptor("22039", message.to_owned());
@@ -70,8 +73,8 @@ pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
             message,
             "smallint out of range" | "integer out of range" | "value overflows numeric format"
         )
-        || message.eq_ignore_ascii_case(crate::types::numeric::FLOAT_OVERFLOW)
-        || message.eq_ignore_ascii_case(crate::executor::filter::BIGINT_OUT_OF_RANGE)
+        || message.eq_ignore_ascii_case(cassie_core::types::numeric::FLOAT_OVERFLOW)
+        || message.eq_ignore_ascii_case(BIGINT_OUT_OF_RANGE)
     {
         return bad_request_descriptor("22003", message.to_string());
     }

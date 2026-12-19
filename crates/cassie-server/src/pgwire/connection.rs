@@ -17,10 +17,11 @@ mod wire_lifecycle_tests;
 use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
 use crate::transport::TimedWriteTransport;
+use cassie_runtime::CassieError;
 
 const PROTOCOL_MAJOR_3: i32 = 3;
 /// Newest protocol 3 minor version Cassie speaks (3.2).

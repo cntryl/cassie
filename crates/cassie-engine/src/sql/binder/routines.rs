@@ -1,8 +1,9 @@
 use super::{
-    normalize_relation_name, BindingContext, CallProcedureStatement, CassieError, Catalog,
+    normalize_relation_name, BindingContext, CallProcedureStatement, Catalog,
     CreateFunctionStatement, CreateProcedureStatement, DropFunctionStatement,
     DropProcedureStatement, Expr, HashSet, QueryStatement,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_create_function(
     mut statement: CreateFunctionStatement,

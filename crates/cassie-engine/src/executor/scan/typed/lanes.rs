@@ -1,11 +1,11 @@
 //! Typed scan columns built from storage lanes that need a logical conversion.
 
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::typed_batch::{check_lane_controls, Column};
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::lanes::{LaneValidity, RawLanes};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
 
 /// A DATE column from its stored text lanes, converted exactly as the
 /// document path converts each stored string.

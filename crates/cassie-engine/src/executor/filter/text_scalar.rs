@@ -2,7 +2,7 @@
 
 use super::text_selection::text;
 use super::{require_arg_count_range, signed_integer_arg, QueryError, Value};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, QueryError>> {
     let range = match name {

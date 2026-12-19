@@ -1,8 +1,9 @@
 //! Deferred probes for native array JSONB comparison.
 use super::{compare_arrays, compare_arrays_controlled};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{ArrayDimension, SqlArray, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

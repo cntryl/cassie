@@ -1,15 +1,17 @@
-use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
+use crate::app::{Cassie, CassieSession, SessionRowCursor};
 use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
-use crate::runtime::{
-    column_batch_metrics::ColumnBatchScanMetrics, QueryExecutionControls, QueryMemoryReservation,
-};
+use crate::runtime::column_batch_metrics::ColumnBatchScanMetrics;
 use crate::types::row_identity::{
     is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
 };
 use crate::types::{DataType, Value, Vector};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::RowFilter;
 use cassie_storage::adapter::{
     ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
@@ -143,7 +145,7 @@ impl ProjectedScanStream<'_> {
         let Some(row) = batch.last() else {
             return Ok(None);
         };
-        let retained = crate::executor::retained_memory::add(
+        let retained = cassie_runtime::memory::retained::add(
             extra_bytes(row)?,
             std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
         )?;

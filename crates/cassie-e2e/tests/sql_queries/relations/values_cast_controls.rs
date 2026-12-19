@@ -1,8 +1,9 @@
 //! Resource ownership and cached parameter identity for typed VALUES.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn physical(
     fixture: &SqlFixture,

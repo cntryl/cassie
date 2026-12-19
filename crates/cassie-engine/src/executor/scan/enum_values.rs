@@ -3,9 +3,9 @@
 //! A stored enum is `{"$cassie_enum_v1": member_id}`; the label and the order
 //! come from the column's descriptor. A member id the descriptor does not know
 //! is data corruption (`XX001`).
-use crate::app::CassieError;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, EnumRef, EnumValue, SqlArray, Value};
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 /// Whether `data_type` is an enum or an array of enums.

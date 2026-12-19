@@ -1,11 +1,15 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, Uuid};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
@@ -86,7 +90,7 @@ struct CopyRowsContext<'a, 'guard, 'options> {
     options: CopyIngestOptions<'options>,
     owner: Option<&'a crate::app::CopyCommandOwner>,
     publication: Option<&'a parking_lot::RecursiveRwLockReadGuard<'guard, ()>>,
-    controls: &'a crate::runtime::QueryExecutionControls,
+    controls: &'a cassie_runtime::controls::QueryExecutionControls,
 }
 
 impl Cassie {
@@ -379,7 +383,7 @@ impl Cassie {
                     {
                         return Err(reject_limit_error(options.reject_limit));
                     }
-                    crate::runtime::owned_memory::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
+                    cassie_runtime::memory::owned::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
                     skipped.push(rejected);
                     continue;
                 }

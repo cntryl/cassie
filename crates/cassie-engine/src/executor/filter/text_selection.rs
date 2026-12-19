@@ -1,7 +1,7 @@
 //! Character-indexed text selection without materializing character directories.
 
 use super::{require_arg_count_range, signed_integer_arg, QueryError, Value};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 pub(super) fn literal_argument(
     name: &str,

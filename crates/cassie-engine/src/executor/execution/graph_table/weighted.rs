@@ -21,12 +21,12 @@ use super::weighted_search::Candidate;
 use super::{batch, BatchRow, QueryError, SourceExecutionEnv};
 use crate::catalog::property_graphs::{GraphEdgeMeta, GraphLabelMeta, PropertyGraphMeta};
 use crate::catalog::Catalog;
-use crate::executor::retained_memory::{add, value_clone_bytes};
 use crate::sql::ast::FunctionCall;
 use crate::types::extended::ExtendedType;
 use crate::types::graph::{ElementRef, KeyPart};
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, SqlArray, Value};
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
 /// The vertex mapping of `graph` a reference points at, by index.
 fn vertex_mapping(
@@ -294,7 +294,7 @@ fn rows(
     env: &SourceExecutionEnv<'_>,
     descriptors: &crate::types::graph::GraphDescriptors,
     found: &[Candidate],
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<Vec<BatchRow>, QueryError> {
     let mut out = Vec::with_capacity(found.len());
     for (index, candidate) in found.iter().enumerate() {

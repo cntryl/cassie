@@ -1,9 +1,7 @@
 use super::domain::{integer, push_distinct};
-use super::{
-    inference, Analyzer, BinaryOp, CassieError, DataType, Expr, FunctionCall, OutputField,
-    OutputType,
-};
+use super::{inference, Analyzer, BinaryOp, DataType, Expr, FunctionCall, OutputField, OutputType};
 use crate::sql::functions::FunctionReturnType;
+use cassie_runtime::CassieError;
 use cassie_sql::definition_guard::original_operand;
 
 impl Analyzer<'_> {

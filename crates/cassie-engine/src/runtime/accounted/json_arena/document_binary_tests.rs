@@ -1,10 +1,11 @@
 use std::time::Instant;
 
 use super::{binary_json_text, binary_json_text_observed, BinaryJsonError, DocumentProgress};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::accounted::json_arena::forest::output::OutputProgress;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

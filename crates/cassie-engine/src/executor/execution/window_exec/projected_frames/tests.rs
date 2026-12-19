@@ -1,9 +1,9 @@
 use super::*;
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::execution::entrypoints::{enter_statement_read, statement_read_controls};
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::WindowFrameBound;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession, String) {

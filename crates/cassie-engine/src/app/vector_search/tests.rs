@@ -2,12 +2,14 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
-use super::{AccountedVectorResult, Cassie, CassieError, VectorSearchDiagnostics};
+use super::{AccountedVectorResult, Cassie, VectorSearchDiagnostics};
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_vector_result_canceled_during_final_conversion() {

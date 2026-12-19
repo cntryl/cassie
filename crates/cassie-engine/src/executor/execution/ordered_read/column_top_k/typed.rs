@@ -11,15 +11,16 @@ use std::sync::Arc;
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::{Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 
 use super::super::check_timeout;
 
@@ -586,7 +587,7 @@ fn grow_heap(
     let additional = target.saturating_sub(old_capacity);
     memory.try_grow(mul(additional, size_of::<Candidate>())?)?;
     top.try_reserve_exact(additional).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to retain ordered top-k heap: {error}"
         ))
         .into()
@@ -603,7 +604,7 @@ fn finish(
     ranked.sort_unstable();
     let output_len = ranked.len().saturating_sub(spec.offset).min(spec.limit);
     if output_len > controls.max_result_rows {
-        return Err(crate::app::CassieError::ResourceLimit(format!(
+        return Err(cassie_runtime::CassieError::ResourceLimit(format!(
             "query result row limit exceeded: {output_len} > {}",
             controls.max_result_rows
         ))
@@ -616,7 +617,7 @@ fn finish(
     let operator_memory = Arc::new(output_memory);
     let mut rows = Vec::new();
     rows.try_reserve_exact(output_len).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to retain ordered query output: {error}"
         ))
     })?;

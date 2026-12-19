@@ -8,7 +8,7 @@ use super::plan_inspection::SearchFields;
 use super::{
     BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecutionEnv,
 };
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 enum Cursor<'a> {
     Collection(Box<super::source_collection_pull::Cursor<'a>>),
@@ -129,7 +129,7 @@ impl<'a> Cursor<'a> {
             } if matches!(kind, JoinKind::Cross | JoinKind::Inner | JoinKind::Left) => {
                 let memory =
                     env.controls
-                        .reserve_query_memory(crate::executor::retained_memory::add(
+                        .reserve_query_memory(cassie_runtime::memory::retained::add(
                             size_of::<JoinCursor<'_>>(),
                             crate::sql::parse_analysis::source_clone_bytes(source, env.controls)?,
                         )?)?;
@@ -180,7 +180,7 @@ impl<'a> Cursor<'a> {
         let bytes = crate::sql::parse_analysis::select_clone_bytes(select, env.controls)?;
         let mut memory =
             env.controls
-                .reserve_query_memory(crate::executor::retained_memory::add(
+                .reserve_query_memory(cassie_runtime::memory::retained::add(
                     bytes,
                     size_of::<QueryCursor<'_>>(),
                 )?)?;
@@ -219,7 +219,7 @@ impl<'a> Cursor<'a> {
                     .map(Box::new);
             let outer = if *lateral { outer } else { None };
             if let Some(row) = outer {
-                memory.try_grow(crate::executor::retained_memory::add(
+                memory.try_grow(cassie_runtime::memory::retained::add(
                     row.owned_body_bytes()?,
                     row.pending_lookup_bytes()?,
                 )?)?;
@@ -620,7 +620,7 @@ pub(super) fn try_execute(
             }
             memory.try_grow(size_of::<BatchRow>())?;
             output.try_reserve_exact(1).map_err(|error| {
-                crate::app::CassieError::ResourceLimit(format!(
+                cassie_runtime::CassieError::ResourceLimit(format!(
                     "unable to retain generated result: {error}"
                 ))
             })?;
@@ -632,7 +632,7 @@ pub(super) fn try_execute(
     // The loop stops one row past the cap. A consumer that is not the client result, such as
     // INSERT ... SELECT, must not receive that truncated source as if it were complete.
     if output.len() > env.controls.max_result_rows {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "query result row limit exceeded".to_owned(),
         )
         .into());

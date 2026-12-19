@@ -1,7 +1,7 @@
 //! Canonical JSONB output from a completely parsed isolated arena.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::directory::Directory;
 use super::jsonb_number::{format_number_with_observer, FormatError, Progress as NumberProgress};

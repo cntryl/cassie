@@ -115,7 +115,7 @@ fn should_retain_the_logical_character_row_memory_until_release() {
 #[test]
 fn should_cancel_logical_character_padding_at_the_owned_chunk_boundary() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),

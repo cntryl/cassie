@@ -1,9 +1,9 @@
 //! Engine adapter for the normalized finite NUMERIC sort key builder in `cassie-executor`.
-use crate::app::CassieError;
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
 use cassie_executor::ordering::sort_numeric::{self, NumericProgress};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "sort_numeric_tests.rs"]

@@ -1,7 +1,8 @@
 //! Property graph DDL laws: definition validation, drop and rename (#1255).
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 const PEOPLE: &str = "CREATE TABLE people (id BIGINT PRIMARY KEY, name TEXT, nick TEXT)";
 const FOLLOWS: &str = "CREATE TABLE follows (id BIGINT PRIMARY KEY, follower_id BIGINT NOT NULL, \

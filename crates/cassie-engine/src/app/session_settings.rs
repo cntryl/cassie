@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::CassieError;
+use cassie_runtime::CassieError;
 
 #[path = "session_settings/compat.rs"]
 mod compat;

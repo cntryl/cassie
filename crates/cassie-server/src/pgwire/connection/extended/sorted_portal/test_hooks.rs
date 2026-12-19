@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::app::Cassie;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation, RuntimeState};
+use crate::runtime::RuntimeState;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 enum Kind {

@@ -6,9 +6,10 @@ use super::{
     filter, inserted_row_to_batch_row, integral_json_number, json_to_value,
     value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
     DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QueryExecutionControls, QuerySource, Value,
+    QueryError, QuerySource, Value,
 };
 use cassie_mutations::InsertValue;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) use wait_inputs::{
     execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
@@ -603,7 +604,7 @@ fn execute_insert_payload(
                 }
                 Ok(Some(row_id))
             }
-            Err(error @ crate::app::CassieError::UniqueViolation { .. })
+            Err(error @ cassie_runtime::CassieError::UniqueViolation { .. })
                 if context.statement.on_conflict.is_some()
                     && !context
                         .session

@@ -1,7 +1,8 @@
 //! Common-column typing for flat VALUES sources over existing scalar identities.
 
-use super::{CassieError, DataType, Expr, FieldSchema, HashMap, Schema};
+use super::{DataType, Expr, FieldSchema, HashMap, Schema};
 use crate::catalog::FunctionMeta;
+use cassie_runtime::CassieError;
 
 pub(crate) fn names(rows: &[Vec<Expr>]) -> impl Iterator<Item = String> {
     (0..rows.first().map_or(0, Vec::len)).map(|index| format!("column{}", index + 1))
@@ -72,7 +73,7 @@ pub(super) fn coerce_with_controls(
     rows: &mut [Vec<Expr>],
     functions: &HashMap<String, FunctionMeta>,
     params: &[i32],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     for expression in rows.iter_mut().flatten() {
         validate(expression, false, controls)?;
@@ -114,7 +115,7 @@ pub(crate) fn bind_input_types(
 fn validate(
     expression: &Expr,
     float_context: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     if let Expr::Cast {
         expr,

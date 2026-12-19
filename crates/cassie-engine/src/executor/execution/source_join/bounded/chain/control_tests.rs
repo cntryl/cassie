@@ -1,12 +1,16 @@
 //! Interrupt the active join at an actual candidate boundary on this test thread.
+use crate::app::StatementReadControls;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use crate::app::{Cassie, CassieSession};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::tests::indexed_facts_fixture;
 

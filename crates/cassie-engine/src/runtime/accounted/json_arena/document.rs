@@ -1,6 +1,6 @@
 //! Isolated ordinary JSON grammar; sentinel and consumer semantics are pending.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::cursor::{
     literal::Literal, number::NumberDiagnostic, string::DecodedText, Cursor, CursorError, Position,

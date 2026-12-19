@@ -7,12 +7,13 @@
 //! deterministically treats that default as `NO SCROLL`.
 
 use super::fetch_plan::plan_fetch;
-use super::{command_result, SessionObjectCall, SessionObjectError};
-use crate::app::{
-    Cassie, CassieError, CassieSession, CursorOptions, QueryExecutionControls, SessionCursor,
-    TransactionErrorKind, MAX_CURSORS_PER_SESSION,
-};
+use super::{command_result, SessionObjectCall};
+use crate::app::{Cassie, CassieSession, CursorOptions, SessionCursor, MAX_CURSORS_PER_SESSION};
 use crate::sql::ast::{DeclareCursorStatement, FetchStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::SessionObjectError;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 impl Cassie {

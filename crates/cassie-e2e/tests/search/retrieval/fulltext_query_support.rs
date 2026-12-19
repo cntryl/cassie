@@ -2,8 +2,9 @@
 
 use super::support_sql as support;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 pub(super) fn run(cassie: &Cassie, sql: &str, params: Vec<Value>) -> Vec<Vec<Value>> {
     let session = cassie.create_session("tester", None);

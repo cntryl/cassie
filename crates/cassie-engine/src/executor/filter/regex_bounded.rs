@@ -16,7 +16,8 @@ use regex_automata::{
     Input, Match, MatchKind,
 };
 
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::{check_interruption, invalid_regular_expression, resource_limit, QueryError};
 
@@ -190,12 +191,11 @@ fn mul(left: usize, right: usize) -> Result<usize, QueryError> {
 #[cfg(test)]
 mod tests {
     use super::{admitted_cache, compilation_bytes, search_bytes, Regex, MIN_NFA_BYTES};
-    use crate::{
-        app::CassieError,
-        config::CassieRuntimeLimits,
-        executor::filter::QueryError,
-        runtime::{QueryCancellationHandle, QueryExecutionControls},
-    };
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::filter::QueryError;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use regex_automata::{nfa::thompson::pikevm::PikeVM, util::syntax, Input};
 
     fn controls(bytes: usize) -> QueryExecutionControls {

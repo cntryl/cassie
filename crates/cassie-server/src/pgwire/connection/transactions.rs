@@ -10,11 +10,11 @@ mod sync_memory_tests;
 use super::state::SessionState;
 #[cfg(test)]
 use crate::app::SessionTransactionStatus;
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::runtime::{
-    PgwireBackendRegistration, PgwireQueryCancellationGuard, QueryExecutionControls, RuntimeState,
-};
+use crate::app::{Cassie, CassieSession};
+use crate::runtime::{PgwireBackendRegistration, PgwireQueryCancellationGuard, RuntimeState};
 use crate::sql::ast::{ParsedStatement, QueryStatement, StatementFamily};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::AsyncWrite;

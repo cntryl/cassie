@@ -1,18 +1,20 @@
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::vector_helpers::{
     compare_scored_vector_candidates, vector_distance_for_metric, vector_from_json,
     vector_search_columns, vector_search_row, ScoredVectorCandidate,
 };
 use super::{
-    cosine_distance_from_normalized_query, normalize_vector, Arc, Cassie, CassieError,
-    CollectionSchema, DistanceMetric, Embedding, Instant, NormalizedVectorCacheEntry,
-    NormalizedVectorCacheKey, NormalizedVectorRecord, QueryEmbeddingCacheKey, RowDecode,
-    VectorIndexRecord, VectorIndexType, VectorSearchResultCacheKey,
+    cosine_distance_from_normalized_query, normalize_vector, Arc, Cassie, CollectionSchema,
+    DistanceMetric, Embedding, Instant, NormalizedVectorCacheEntry, NormalizedVectorCacheKey,
+    NormalizedVectorRecord, QueryEmbeddingCacheKey, RowDecode, VectorIndexRecord, VectorIndexType,
+    VectorSearchResultCacheKey,
 };
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 use std::mem::size_of;
 

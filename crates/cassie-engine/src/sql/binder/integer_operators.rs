@@ -1,7 +1,7 @@
 //! Select the shared checked integer kernel from known operand domains.
-use crate::app::CassieError;
 use crate::sql::ast::BinaryOp;
 use crate::types::{DataType, IntegerOperation, IntegerWidth};
+use cassie_runtime::CassieError;
 
 pub(super) fn resolve(
     op: &mut BinaryOp,

@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
+use cassie_runtime::CassieError;
 
 mod entry;
 mod ordered;
@@ -403,7 +404,7 @@ fn grow<T>(
             .ok_or_else(|| CassieError::ResourceLimit("semantic directory overflow".into()))?;
         let old_bytes = mul(values.capacity(), size_of::<T>())?;
         let (mut replacement, replacement_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(capacity, memory)?;
+            cassie_runtime::memory::owned::try_reserve_vec(capacity, memory)?;
         replacement.append(values);
         let old = std::mem::replace(values, replacement);
         drop(old);
@@ -437,7 +438,7 @@ fn grow<T>(
     Ok(())
 }
 fn allocation(error: &std::collections::TryReserveError) -> CassieError {
-    crate::runtime::owned_memory::allocation_error(error)
+    cassie_runtime::memory::owned::allocation_error(error)
 }
 
 #[cfg(test)]

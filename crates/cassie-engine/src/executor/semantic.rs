@@ -1,12 +1,12 @@
 pub(crate) use crate::types::semantic::*;
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{
     composite,
     typed::{TypedKey, TypedValue},
     DataType, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Declared identities select semantic adapters; a JSON-looking TEXT stays TEXT.
 pub(crate) fn typed_value(
@@ -71,7 +71,7 @@ pub(super) fn record_value_key(
     let mut memory = controls
         .filter(|_| composite::RecordKey::needs_jsonb_key_admission(record))
         .map(|controls| {
-            let bytes = super::retained_memory::add(
+            let bytes = cassie_runtime::memory::retained::add(
                 composite::RecordKey::allocation_bound_with_check(record, &|| {
                     controls.check_interruption()
                 })?,
@@ -84,8 +84,10 @@ pub(super) fn record_value_key(
         controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
     })?;
     if let Some(lease) = memory.as_mut() {
-        let retained =
-            super::retained_memory::add(key.retained_bytes(), composite::RecordKey::owner_bytes())?;
+        let retained = cassie_runtime::memory::retained::add(
+            key.retained_bytes(),
+            composite::RecordKey::owner_bytes(),
+        )?;
         if retained > lease.bytes() {
             return Err(CassieError::ResourceLimit(
                 "JSONB record key exceeded its admitted shape".into(),

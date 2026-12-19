@@ -3,8 +3,8 @@
 use super::*;
 use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 

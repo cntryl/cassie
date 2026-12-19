@@ -225,7 +225,7 @@ fn prefix_terms(prefix: &str, count: usize) -> Vec<String> {
         .collect()
 }
 
-fn assert_limit(error: &cassie::app::CassieError, limit_name: &str) {
+fn assert_limit(error: &cassie_runtime::CassieError, limit_name: &str) {
     assert_eq!(error.sql_state(), "54000");
     assert!(
         error.to_string().contains(limit_name),

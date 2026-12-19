@@ -1,9 +1,10 @@
 use super::trace_parent::RemoteParent;
-use super::{CassieError, CassieSession, ReadyState};
+use super::{CassieSession, ReadyState};
 use crate::pgwire::protocol::{Portal, PreparedStatement};
-use crate::runtime::{
-    PgwireSecretKey, QueryExecutionControls, QueryMemoryReservation, RuntimeState,
-};
+use crate::runtime::{PgwireSecretKey, RuntimeState};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 #[path = "state/portal_directory.rs"]
@@ -273,10 +274,10 @@ impl SessionState {
         mut binding: Option<PortalBinding>,
         runtime: &RuntimeState,
         limit: usize,
-    ) -> Result<(), crate::app::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         let replaced = self.portals.contains_key(&portal.name);
         if !replaced && self.portals.len() >= limit {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "portal limit exceeded".to_owned(),
             ));
         }
@@ -416,7 +417,7 @@ impl SessionState {
     }
 
     pub(super) fn admit_prepared_directory(&mut self, name: &str) -> Result<(), CassieError> {
-        use crate::executor::retained_memory::{add, hash_table_bytes};
+        use cassie_runtime::memory::retained::{add, hash_table_bytes};
 
         if self.prepared_statements.contains_key(name) {
             return Ok(());
@@ -498,7 +499,7 @@ impl SessionState {
 
     pub(super) fn clear_query_cancellation(
         &self,
-        cancellation: &crate::runtime::QueryCancellationHandle,
+        cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     ) {
         if let Some(registration) = self.backend_registration.as_ref() {
             registration.clear_query(cancellation);

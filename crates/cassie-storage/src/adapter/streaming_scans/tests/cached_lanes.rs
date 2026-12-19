@@ -6,7 +6,8 @@ use cassie_core::types::{DataType, FieldSchema, Schema};
 use serde_json::json;
 
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{query_scan_control_test_guard, LaneCacheMetrics, MidgeRowCursor};
+use crate::adapter::{LaneCacheMetrics, MidgeRowCursor};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::{Midge, RowDecode};
 

@@ -247,11 +247,11 @@ fn should_cancel_insert_select_without_retaining_source_owners() {
         &reader,
         "CREATE TABLE destination (a INT, b INT)",
     );
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let cancel = cancellation.clone();
     let mut limits = fixture.cassie.runtime.limits();
     limits.query_memory_budget_bytes = 64 * 1024;
-    let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+    let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
         cancellation,
@@ -285,7 +285,7 @@ fn should_cancel_insert_select_without_retaining_source_owners() {
         "cancellation followed the first source read"
     );
     assert!(
-        matches!(result, Err(crate::app::CassieError::QueryCanceled)),
+        matches!(result, Err(cassie_runtime::CassieError::QueryCanceled)),
         "canceled DML source must return QueryCanceled"
     );
     assert_eq!(copied, Vec::<Vec<Value>>::new());

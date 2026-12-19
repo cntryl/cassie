@@ -2,7 +2,7 @@
 
 use regex_automata::{util::syntax, MatchKind};
 
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     bounded, constraints, invalid_regular_expression, matcher::Regex, newline_classes,
@@ -48,7 +48,7 @@ fn compile_with_options(
         Ok(regex) => Ok(Regex::Native(super::matcher::NativeRegex::new(
             regex, controls,
         )?)),
-        Err(error) if matches!(&error, QueryError::Cassie(crate::app::CassieError::Diagnostic(diagnostic)) if diagnostic.sql_state == "2201B") =>
+        Err(error) if matches!(&error, QueryError::Cassie(cassie_runtime::CassieError::Diagnostic(diagnostic)) if diagnostic.sql_state == "2201B") =>
         {
             let (prepared, quoted, advanced) = source_pattern(pattern, options, controls)?;
             if quoted {

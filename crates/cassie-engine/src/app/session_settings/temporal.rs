@@ -1,10 +1,10 @@
 //! Validation of `TimeZone`, `DateStyle`, `IntervalStyle` and
 //! `timezone_abbreviations`, canonicalized as PostgreSQL shows them.
-use crate::app::CassieError;
 use crate::types::extended::temporal::session::{
     datestyle_text, parse_datestyle, DateOrder, DateOutput, IntervalStyle,
 };
 use crate::types::extended::temporal::zone::{fixed_zone, lookup_zone, AbbreviationSet};
+use cassie_runtime::CassieError;
 
 fn invalid(display: &str, value: &str) -> CassieError {
     CassieError::InvalidParameterValue(format!(

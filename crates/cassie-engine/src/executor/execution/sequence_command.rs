@@ -1,7 +1,7 @@
 use super::command_output::empty as empty_command;
 use super::{Cassie, QueryError};
 use crate::catalog::DefaultSequenceOwnership;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 pub(super) fn create_sequence(
@@ -323,7 +323,7 @@ pub(super) fn alter_column_set_not_null(
         let value = document.payload.get(field);
         if value.is_none_or(serde_json::Value::is_null) {
             return Err(QueryError::Cassie(
-                crate::app::CassieError::NotNullViolation {
+                cassie_runtime::CassieError::NotNullViolation {
                     table: table.to_string(),
                     column: field.to_string(),
                     constraint: Some(crate::catalog::generated_constraint_name(

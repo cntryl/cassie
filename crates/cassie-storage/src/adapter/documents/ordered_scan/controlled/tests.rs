@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{query_scan_control_test_guard, RowDecode, StorageFamily};
+use crate::adapter::{RowDecode, StorageFamily};
 use cassie_core::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::{Midge, OrderedRowBound, OrderedRowScanRequest};
 

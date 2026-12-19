@@ -2,13 +2,15 @@
 use super::{
     controlled_storage_error, conversion, field_data_type, is_identity_reference,
     is_row_identity_column, projected_field_value, try_json_to_typed_value, Cassie, CassieSession,
-    DataType, QueryError, QueryExecutionControls, QueryMemoryReservation, RowDecode,
-    SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
+    DataType, QueryError, RowDecode, SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
 use crate::types::lanes::RawLanes;
 use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 mod authoritative;
@@ -562,7 +564,7 @@ mod tests {
     #[test]
     fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {
         // Arrange
-        let _guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let cassie =
             Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
                 .expect("memory fixture");
@@ -634,7 +636,8 @@ mod tests {
     #[test]
     fn should_retain_validated_encoded_backing_after_advancing_the_scan() {
         // Arrange
-        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _scan_control_guard =
+            cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let path =
             std::env::temp_dir().join(format!("cassie-typed-encoded-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("Cassie");
@@ -715,7 +718,8 @@ mod tests {
     #[test]
     fn should_read_controlled_midge_documents_directly_into_typed_columns() {
         // Arrange
-        let _scan_control_guard = cassie_storage::adapter::query_scan_control_test_guard();
+        let _scan_control_guard =
+            cassie_runtime::controls::scan_control::query_scan_control_test_guard();
         let path = std::env::temp_dir().join(format!("cassie-typed-scan-{}", uuid::Uuid::new_v4()));
         let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("cassie");
         let schema = Schema {

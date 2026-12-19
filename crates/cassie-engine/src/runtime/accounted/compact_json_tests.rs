@@ -1,7 +1,7 @@
 //! Compact JSON output parity, interruption and ownership probes.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 #[test]

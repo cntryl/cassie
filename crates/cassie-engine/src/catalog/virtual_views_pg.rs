@@ -255,7 +255,7 @@ pub(super) fn pg_attribute(
     catalog: &Catalog,
     midge: &Midge,
     current_database: Option<&str>,
-) -> Result<Vec<VirtualRow>, crate::app::CassieError> {
+) -> Result<Vec<VirtualRow>, cassie_runtime::CassieError> {
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
         if current_database

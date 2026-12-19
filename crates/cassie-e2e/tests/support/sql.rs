@@ -77,7 +77,7 @@ pub fn use_local_storage() {
 /// # Errors
 ///
 /// Returns the underlying Cassie error if executing the fixture query fails.
-pub fn new_in_memory_cassie() -> Result<Cassie, cassie::app::CassieError> {
+pub fn new_in_memory_cassie() -> Result<Cassie, cassie_runtime::CassieError> {
     let config = with_test_root_password(CassieRuntimeConfig::from_env()?);
     Cassie::new_in_memory_with_config(config)
 }
@@ -88,7 +88,7 @@ pub fn new_in_memory_cassie() -> Result<Cassie, cassie::app::CassieError> {
 /// # Errors
 ///
 /// Returns the underlying Cassie error if the configuration or storage fails.
-pub fn new_local_cassie(path: &str) -> Result<Cassie, cassie::app::CassieError> {
+pub fn new_local_cassie(path: &str) -> Result<Cassie, cassie_runtime::CassieError> {
     let config = with_test_root_password(CassieRuntimeConfig::from_env()?);
     Cassie::new_local_with_data_dir_and_config(path, config)
 }

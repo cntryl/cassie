@@ -6,10 +6,11 @@ use super::{
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::ExplainPhase;
 #[cfg(test)]
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::{join_equality_columns, NumericComparisonDomain};
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::request::ExplainPhase;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -95,7 +96,7 @@ pub(in crate::executor::execution) fn authoritative_fact_join_eligible(
     session: Option<&CassieSession>,
     plan: &LogicalPlan,
     params: &[Value],
-    controls: &super::QueryExecutionControls,
+    controls: &QueryExecutionControls,
 ) -> Result<bool, QueryError> {
     let QuerySource::Join {
         left,
@@ -751,7 +752,7 @@ fn prepare_join_rows(
     env: &SourceExecutionEnv<'_>,
     batches: Vec<Batch>,
     phase: ExplainPhase,
-) -> Result<(Vec<BatchRow>, crate::runtime::QueryMemoryReservation), QueryError> {
+) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
     let input = env.controls.explain_input_rows(&batches);
     env.controls
         .with_explain_phase(phase, input, || flatten_join_rows(env, batches))
@@ -760,8 +761,8 @@ fn prepare_join_rows(
 fn flatten_join_rows(
     env: &SourceExecutionEnv<'_>,
     batches: Vec<Batch>,
-) -> Result<(Vec<BatchRow>, crate::runtime::QueryMemoryReservation), QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
 
     check_timeout(env.controls)?;
@@ -779,7 +780,7 @@ fn flatten_join_rows(
     check_timeout(env.controls)?;
     let mut rows = Vec::new();
     rows.try_reserve_exact(row_count).map_err(|error| {
-        crate::app::CassieError::ResourceLimit(format!(
+        cassie_runtime::CassieError::ResourceLimit(format!(
             "unable to retain loaded join inputs: {error}"
         ))
     })?;
@@ -800,13 +801,13 @@ fn reserve_join_rows<'a>(
     env: &SourceExecutionEnv<'_>,
     left: impl IntoIterator<Item = &'a BatchRow>,
     right: impl IntoIterator<Item = &'a BatchRow>,
-) -> Result<crate::runtime::QueryMemoryReservation, QueryError> {
+) -> Result<QueryMemoryReservation, QueryError> {
     let bytes =
         left.into_iter()
             .chain(right)
             .try_fold(0, |bytes, row| -> Result<usize, QueryError> {
                 check_timeout(env.controls)?;
-                Ok(crate::executor::retained_memory::add(
+                Ok(cassie_runtime::memory::retained::add(
                     bytes,
                     accounting::moved_row_bytes(row)?,
                 )?)

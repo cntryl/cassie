@@ -7,15 +7,16 @@ mod producer;
 #[cfg(test)]
 mod tests;
 
-use crate::app::CassieError;
 use crate::catalog::Catalog;
-use crate::executor::retained_memory::{add, mul};
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{
     CommonTableExpression, CteMaterialization, CteQuery, Expr, QuerySource, QueryStatement,
     SelectItem, SelectStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 use input::Input;
 
 pub(crate) fn inline(

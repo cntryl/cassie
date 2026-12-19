@@ -2,8 +2,8 @@
 use cassie_core::catalog::controlled_name;
 use cassie_core::request::text::TextRequest;
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(super) use controlled_name::Parts;
 

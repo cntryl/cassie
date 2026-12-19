@@ -7,10 +7,11 @@
 use std::borrow::Cow;
 
 use super::{
-    bind_delete, bind_insert, bind_update, BindingContext, CassieError, Catalog,
-    CommonTableExpression, CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
+    bind_delete, bind_insert, bind_update, BindingContext, Catalog, CommonTableExpression,
+    CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
 use crate::sql::ast::{DeleteStatement, InsertStatement, SelectItem, UpdateStatement};
+use cassie_runtime::CassieError;
 
 pub(super) fn bind_simple_body(
     mut statement: ParsedStatement,

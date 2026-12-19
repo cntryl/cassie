@@ -1,8 +1,9 @@
 //! Keep the ordered filter's survivor rows and their slot reservation together.
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::CassieError;
 
 pub(super) struct OrderedSurvivors {
     rows: Vec<BatchRow>,

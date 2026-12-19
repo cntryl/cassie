@@ -1,7 +1,8 @@
 //! Private text owners for pattern preparation and nested scalar handoff.
 
 use super::{check_interruption, resource_limit, QueryError};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct PatternText {
     text: String,
@@ -121,10 +122,10 @@ pub(super) fn syntax_scratch(
 #[cfg(test)]
 mod tests {
     use super::PatternText;
-    use crate::{
-        app::CassieError, config::CassieRuntimeLimits, executor::filter::QueryError,
-        runtime::QueryExecutionControls,
-    };
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::filter::QueryError;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     #[test]
     fn should_keep_pattern_translation_overlap_charged() {

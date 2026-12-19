@@ -1,6 +1,6 @@
 //! Owned Value-mode JSON array whose strings can be borrowed as path elements.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::super::forest::TextArrayElement;
 use super::{

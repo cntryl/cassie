@@ -8,6 +8,7 @@ use super::{
 use crate::executor::semantic::SemanticKey;
 use crate::runtime::accounted::AccountedVec;
 use crate::types::semantic_index::KeyedMap;
+use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) fn execute_left_build_streaming_bounded_inner_join(
     env: &SourceExecutionEnv<'_>,
@@ -36,7 +37,7 @@ pub(super) fn execute_left_build_streaming_bounded_inner_join(
             &spec.keys.left,
         ))
         .map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain bounded join build: {error}"
             ))
         })?;

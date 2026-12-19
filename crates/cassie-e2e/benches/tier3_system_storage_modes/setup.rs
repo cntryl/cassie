@@ -2,9 +2,9 @@
 //! not establish qualification and never retry a failed COPY automatically.
 
 use super::{data, Db, FACT_ROWS};
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
+use cassie_runtime::CassieError;
 use serde_json::{json, Value};
 
 #[path = "readback.rs"]

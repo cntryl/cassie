@@ -1,7 +1,7 @@
 //! Checked recognition of the single explicit dimension supported by owned paths.
 use super::Progress;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 struct Cursor<'a, 'b, F> {
     input: &'a str,

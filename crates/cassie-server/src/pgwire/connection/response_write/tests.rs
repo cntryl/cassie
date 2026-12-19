@@ -13,8 +13,8 @@ use tracing_subscriber::prelude::*;
 
 use super::super::writers::write_simple_query_result;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 

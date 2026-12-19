@@ -14,9 +14,10 @@ use crate::types::{DataType, FieldSchema, Schema, Value};
 use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
     aggregate_exec, check_timeout, filter, projection, reserve_projection_output_before_building,
-    scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls,
+    scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError,
 };
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::check_rollup_maintenance_failure_point;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;

@@ -18,7 +18,7 @@ use pgwire_support::{
 type WireFrame = (u8, Vec<u8>);
 type PgwireReader<'a> = tokio::io::BufReader<tokio::net::tcp::ReadHalf<'a>>;
 type PgwireWriter<'a> = tokio::net::tcp::WriteHalf<'a>;
-type PgwireServer = tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>;
+type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 
 fn close_frame(target: u8, name: &str) -> Vec<u8> {
     match target {

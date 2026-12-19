@@ -1,10 +1,9 @@
 //! Actual scalar phase invocation admits its carrier while retaining ancestor owners.
-use super::{
-    BatchRow, Cassie, CteContext, Expr, QueryError, QueryExecutionControls, QuerySource, Value,
-};
+use super::{BatchRow, Cassie, CteContext, Expr, QueryError, QuerySource, Value};
 use crate::executor::batch::RowAccess;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -170,7 +169,7 @@ fn should_preserve_input_owners_after_phase_carrier_rejection() {
     let tight = QueryExecutionControls::from_limits(&limits(peak - 1), Instant::now());
     let (row, parent) = input(&tight);
     let original = tight.current_query_memory_bytes();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &limits(4 * 1024 * 1024),
         Instant::now(),
@@ -186,9 +185,9 @@ fn should_preserve_input_owners_after_phase_carrier_rejection() {
     assert!(
         matches!(
             denied,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ),
         "{denied:?}"
     );

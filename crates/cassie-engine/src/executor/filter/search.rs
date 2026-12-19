@@ -253,14 +253,14 @@ impl SearchContext {
         &mut self,
         field: &str,
         terms: Vec<String>,
-        memory: &mut crate::runtime::QueryMemoryReservation,
-    ) -> Result<(), crate::app::CassieError> {
+        memory: &mut cassie_runtime::controls::QueryMemoryReservation,
+    ) -> Result<(), cassie_runtime::CassieError> {
         let vocabulary = self.doc_frequency.entry(field.to_owned()).or_default();
         for term in terms {
             if vocabulary.contains_key(term.as_str()) {
                 continue;
             }
-            let bytes = crate::executor::retained_memory::hash_table_bytes::<(String, usize)>(1)?;
+            let bytes = cassie_runtime::memory::retained::hash_table_bytes::<(String, usize)>(1)?;
             memory.try_grow(bytes.saturating_add(term.capacity()))?;
             vocabulary.insert(term, 1);
         }
@@ -589,9 +589,9 @@ pub(crate) fn prepare_query_terms_with_analyzer(
 #[cfg(test)]
 mod snippet_vocabulary_tests {
     use super::{HashMap, SearchContext};
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     #[test]
     fn should_preserve_snippet_vocabulary_capacity_when_term_admission_fails() {

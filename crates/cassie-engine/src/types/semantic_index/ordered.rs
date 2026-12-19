@@ -1,4 +1,4 @@
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(crate) struct OrderedEntries<K, V> {
     pub(super) values: Vec<(K, V)>,

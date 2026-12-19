@@ -18,9 +18,10 @@ mod set;
 pub(super) use set::{common_set_numeric_type, resolve_set_types, resolved_set_type};
 
 use super::{
-    virtual_views, BinaryOp, CassieError, Catalog, CommonTableExpression, CteQuery, DataType, Expr,
-    FieldSchema, FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
+    virtual_views, BinaryOp, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FieldSchema,
+    FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 /// # Errors
 ///

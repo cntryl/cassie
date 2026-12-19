@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use crate::catalog::{DatabaseMeta, RoleMeta};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
 
-use super::{CaptureBoundary, Catalog, QueryExecutionControls};
+use super::{CaptureBoundary, Catalog};
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
@@ -81,7 +82,7 @@ fn should_reject_a_catalog_clone_before_copying_when_one_byte_below_its_admissio
     // Assert
     assert!(matches!(
         rejected,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(copied.get(), 0);
     assert_eq!(insufficient.current_query_memory_bytes(), 0);
@@ -126,7 +127,7 @@ fn should_admit_complete_sparse_snapshot_backing() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(!copying_started.get());
     assert_eq!(budget.current_query_memory_bytes(), 0);
@@ -159,7 +160,7 @@ fn should_retire_partial_catalog_snapshot_ownership_when_capture_is_canceled() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(copied.get(), 1);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -191,7 +192,7 @@ fn should_check_cancellation_while_waiting_for_catalog_read_guards() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert!(earlier_guards_released.get());
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -275,7 +276,7 @@ fn should_admit_nested_vector_backing_without_sparse_root_capacity() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(!copying_started.get());
     assert_eq!(budget.current_query_memory_bytes(), 0);
@@ -294,7 +295,7 @@ fn should_reject_an_expired_capture_without_retaining_memory() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::DeadlineExceeded)
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

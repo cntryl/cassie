@@ -1,11 +1,11 @@
 //! Check visible SQL qualifiers before private alias references are generated.
 use super::BindingContext;
 use super::{
-    CassieError, Expr, HashSet, ParsedStatement, QuerySource, QueryStatement, SelectItem,
-    SelectStatement,
+    Expr, HashSet, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
 use crate::catalog::Catalog;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Default)]
 struct Names {
@@ -17,7 +17,7 @@ pub(super) fn validate(
     statement: &ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     let result = Walk {
         catalog,
@@ -48,7 +48,7 @@ pub(super) fn validate(
 struct Walk<'a> {
     catalog: &'a Catalog,
     context: &'a BindingContext,
-    controls: Option<&'a crate::runtime::QueryExecutionControls>,
+    controls: Option<&'a cassie_runtime::controls::QueryExecutionControls>,
     depth: usize,
 }
 
@@ -71,11 +71,8 @@ impl Walk<'_> {
     }
     /// Re-parses a stored body with the catalog's type and domain names in scope.
     fn reparse(&self, query: &str) -> Result<ParsedStatement, CassieError> {
-        Ok(crate::sql::parse_statement_in_catalog(
-            self.catalog,
-            self.context,
-            query,
-        )?)
+        crate::sql::parse_statement_in_catalog(self.catalog, self.context, query)
+            .map_err(crate::app::sql_error)
     }
 
     fn child(&self) -> Self {

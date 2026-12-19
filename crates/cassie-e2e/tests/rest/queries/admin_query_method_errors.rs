@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 use reqwest::{Client, StatusCode};
 
 fn data_dir(label: &str) -> PathBuf {

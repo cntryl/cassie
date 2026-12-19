@@ -14,60 +14,12 @@ pub(crate) use prepared::parameter_type_display;
 #[path = "session_objects/ownership_tests.rs"]
 mod ownership_tests;
 
-use super::{Cassie, CassieError, CassieSession, QueryExecutionControls};
+use super::{Cassie, CassieSession};
 use crate::sql::ast::SessionObjectStatement;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
-
-/// A prepared statement, cursor or session-reset failure with its
-/// PostgreSQL SQLSTATE.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{message}")]
-pub struct SessionObjectError {
-    pub(crate) sqlstate: &'static str,
-    pub(crate) message: String,
-}
-
-impl SessionObjectError {
-    fn new(sqlstate: &'static str, message: String) -> Self {
-        Self { sqlstate, message }
-    }
-
-    pub(crate) fn missing_prepared(name: &str) -> Self {
-        Self::new(
-            "26000",
-            format!("prepared statement \"{name}\" does not exist"),
-        )
-    }
-
-    #[doc(hidden)]
-    #[must_use]
-    pub fn duplicate_prepared(name: &str) -> Self {
-        Self::new(
-            "42P05",
-            format!("prepared statement \"{name}\" already exists"),
-        )
-    }
-
-    fn missing_cursor(name: &str) -> Self {
-        Self::new("34000", format!("cursor \"{name}\" does not exist"))
-    }
-
-    fn duplicate_cursor(name: &str) -> Self {
-        Self::new("42P03", format!("cursor \"{name}\" already exists"))
-    }
-
-    fn scan_forward_only() -> Self {
-        Self::new("55000", "cursor can only scan forward".to_string())
-    }
-
-    fn wrong_parameter_count(name: &str) -> Self {
-        Self::new(
-            "42601",
-            format!("wrong number of parameters for prepared statement \"{name}\""),
-        )
-    }
-}
 
 /// How a session-object statement was submitted.
 #[derive(Clone, Copy)]

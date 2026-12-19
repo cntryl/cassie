@@ -1,9 +1,9 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{
-    QueryCancellationHandle, QueryExecutionControls, RuntimeMetricsSnapshot, RuntimeState,
-};
+use super::{RuntimeMetricsSnapshot, RuntimeState};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 impl RuntimeState {
     pub fn query_controls(&self, started_at: Instant) -> QueryExecutionControls {

@@ -6,7 +6,8 @@ use crate::sql::ast::IdentifierPath;
 use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
 use crate::sql::ColumnIdentifierPath;
 
-use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     select: &SelectStatement,

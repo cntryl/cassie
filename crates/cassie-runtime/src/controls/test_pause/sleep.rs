@@ -7,12 +7,12 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
 type PauseChannels = (SyncSender<()>, Receiver<()>);
 
 #[derive(Debug)]
-pub(super) struct QuerySleepTestPause {
+pub struct QuerySleepTestPause {
     channels: Mutex<Option<PauseChannels>>,
 }
 
@@ -29,7 +29,7 @@ impl QuerySleepTestPause {
         )
     }
 
-    pub(super) fn reach(&self) -> Result<(), CassieError> {
+    pub fn reach(&self) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("sleep test pause").take();
         if let Some((selected, resume)) = channels {
             selected.send(()).map_err(|error| {
@@ -83,7 +83,7 @@ impl Drop for QuerySleepTestPauseGuard {
 pub fn pause_next_query_at_sleep_entry() -> (QuerySleepTestPauseGuard, Receiver<()>, SyncSender<()>)
 {
     assert!(
-        !super::regex_test_pause::has_pending_query_pause(),
+        !super::regex::has_pending_query_pause(),
         "sleep and regex test pauses must not overlap"
     );
     let (pause, selected, resume) = QuerySleepTestPause::new();
@@ -103,10 +103,10 @@ pub fn pause_next_query_at_sleep_entry() -> (QuerySleepTestPauseGuard, Receiver<
     )
 }
 
-pub(super) fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
+pub fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow_mut().take())
 }
 
-pub(super) fn has_pending_query_pause() -> bool {
+pub fn has_pending_query_pause() -> bool {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow().is_some())
 }

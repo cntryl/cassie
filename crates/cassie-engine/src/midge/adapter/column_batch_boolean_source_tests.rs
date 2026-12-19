@@ -2,8 +2,9 @@
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::{ColumnBatchMetadata, IndexMeta};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::ColumnBatchScanFallbackReason;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::column_batch_format_v1::{self as format, Codec};
 use std::time::Instant;
 

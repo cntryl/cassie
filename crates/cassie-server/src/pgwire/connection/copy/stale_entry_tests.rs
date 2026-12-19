@@ -51,8 +51,8 @@ fn should_reject_stale_copy_owner_before_predicate_sequence_effect() {
     // Assert
     assert!(matches!(
         result,
-        Err(filter::CopyWhereError::Cassie(crate::app::CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::SerializationFailure,
+        Err(filter::CopyWhereError::Cassie(cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             message,
         })) if message == "COPY owner no longer matches the active transaction"
     ));
@@ -167,13 +167,16 @@ struct EntryFixture {
 }
 
 impl EntryFixture {
-    fn new(sql: &str, cancellation: Option<crate::runtime::QueryCancellationHandle>) -> Self {
+    fn new(
+        sql: &str,
+        cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
+    ) -> Self {
         Self::new_with_savepoint(sql, cancellation, false)
     }
 
     fn new_with_savepoint(
         sql: &str,
-        cancellation: Option<crate::runtime::QueryCancellationHandle>,
+        cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
         savepoint: bool,
     ) -> Self {
         let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
@@ -238,8 +241,8 @@ fn should_preserve_failed_transaction_error_for_current_copy_owner() {
     assert!(matches!(
         result,
         Err(filter::CopyWhereError::Cassie(
-            crate::app::CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::FailedTransaction,
+            cassie_runtime::CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::FailedTransaction,
                 ..
             }
         ))
@@ -249,7 +252,7 @@ fn should_preserve_failed_transaction_error_for_current_copy_owner() {
 #[test]
 fn should_preserve_cancellation_before_rejecting_stale_copy_owner() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let fixture = EntryFixture::new(ENTRY_COPY_SQL, Some(cancellation.clone()));
     fixture.retire();
     cancellation.cancel();
@@ -261,7 +264,7 @@ fn should_preserve_cancellation_before_rejecting_stale_copy_owner() {
     assert!(matches!(
         result,
         Err(filter::CopyWhereError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
 }
@@ -280,7 +283,7 @@ fn should_preserve_deadline_before_rejecting_stale_copy_owner() {
     assert!(matches!(
         result,
         Err(filter::CopyWhereError::Cassie(
-            crate::app::CassieError::DeadlineExceeded
+            cassie_runtime::CassieError::DeadlineExceeded
         ))
     ));
 }
@@ -320,8 +323,8 @@ fn should_reject_copy_owner_from_another_active_session() {
     // Assert
     assert!(matches!(
         result,
-        Err(filter::CopyWhereError::Cassie(crate::app::CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::SerializationFailure,
+        Err(filter::CopyWhereError::Cassie(cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             message,
         })) if message == "COPY owner no longer matches the active transaction"
     ));
@@ -369,8 +372,8 @@ fn should_reject_copy_owner_when_session_database_changes() {
     // Assert
     assert!(matches!(
         result,
-        Err(filter::CopyWhereError::Cassie(crate::app::CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::SerializationFailure,
+        Err(filter::CopyWhereError::Cassie(cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             message,
         })) if message == "COPY owner no longer matches the active transaction"
     ));
@@ -408,8 +411,8 @@ fn should_reject_copy_predicate_after_savepoint_restoration() {
     // Assert
     assert!(matches!(
         result,
-        Err(filter::CopyWhereError::Cassie(crate::app::CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::SerializationFailure,
+        Err(filter::CopyWhereError::Cassie(cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             message,
         })) if message == "COPY owner no longer matches the active transaction"
     ));
@@ -482,8 +485,8 @@ fn should_report_stale_entry_before_failed_transaction_after_savepoint_restore()
 
     // Assert
     assert!(matches!(result, Err(filter::CopyWhereError::Cassie(
-        crate::app::CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::SerializationFailure,
+        cassie_runtime::CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
             message,
         })) if message == "COPY owner no longer matches the active transaction"));
 }
@@ -574,10 +577,12 @@ fn should_reject_copy_binding_across_savepoint_restore() {
         .expect("rows");
 
     // Assert
-    assert!(matches!(stale, Err(crate::app::CassieError::Transaction {
-        kind: crate::app::TransactionErrorKind::SerializationFailure,
+    assert!(
+        matches!(stale, Err(cassie_runtime::CassieError::Transaction {
+        kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
         message,
-    }) if message == "COPY owner no longer matches the active transaction"));
+    }) if message == "COPY owner no longer matches the active transaction")
+    );
     assert_eq!(first.rows(), &[vec![Value::Int64(1)]]);
     assert_eq!(before.rows(), &[] as &[Vec<Value>]);
     assert!(matches!(fresh, Ok(ref completion) if completion.command == "COPY 1"));
@@ -588,7 +593,7 @@ fn should_reject_copy_binding_across_savepoint_restore() {
 #[test]
 fn should_preserve_cancellation_before_savepoint_stale_owner() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let fixture =
         EntryFixture::new_with_savepoint(ENTRY_COPY_SQL, Some(cancellation.clone()), true);
     fixture
@@ -604,7 +609,7 @@ fn should_preserve_cancellation_before_savepoint_stale_owner() {
     assert!(matches!(
         result,
         Err(filter::CopyWhereError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
 }
@@ -626,7 +631,7 @@ fn should_preserve_deadline_before_savepoint_stale_owner() {
     assert!(matches!(
         result,
         Err(filter::CopyWhereError::Cassie(
-            crate::app::CassieError::DeadlineExceeded
+            cassie_runtime::CassieError::DeadlineExceeded
         ))
     ));
 }

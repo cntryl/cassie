@@ -2,9 +2,10 @@
 
 use super::{
     controls, replay_snapshot_batch, replay_snapshot_has_event, replay_snapshot_index_ids, Arc,
-    Cassie, CassieRuntimeConfig, QueryExecutionControls, StatementDataRead, StatementReadScope,
+    Cassie, CassieRuntimeConfig, StatementDataRead, StatementReadScope,
 };
 use crate::catalog::IndexMeta;
+use cassie_runtime::controls::QueryExecutionControls;
 
 struct ReplayFixture {
     cassie: Arc<Cassie>,

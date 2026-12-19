@@ -2,9 +2,10 @@
 
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{ArrayDimension, SqlArray, Value};
 
@@ -70,11 +71,11 @@ pub(crate) fn copy_primitive_array(
     pending
         .dimensions
         .try_reserve_exact(array.dimensions().len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     pending
         .elements
         .try_reserve_exact(array.elements().len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if pending.dimensions.capacity() > array.dimensions().len()
         || pending.elements.capacity() > array.elements().len()
     {

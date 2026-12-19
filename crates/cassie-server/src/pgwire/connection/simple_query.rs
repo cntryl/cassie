@@ -1,8 +1,8 @@
 use std::mem::size_of;
 use std::str::Chars;
 
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SplitError {
@@ -60,7 +60,7 @@ pub(super) fn split_admitted_query(
     Ok(statements)
 }
 
-pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, crate::app::CassieError> {
+pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, cassie_runtime::CassieError> {
     let max_statements = sql.matches(';').count() + 1;
     // Growing a temporary String and the directory can briefly overlap their
     // replacement. The normalized output also owns at most the source text size.
@@ -73,9 +73,9 @@ pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, crate::app::Cass
     )
 }
 
-fn split_resource_error(error: crate::app::CassieError) -> SplitError {
+fn split_resource_error(error: cassie_runtime::CassieError) -> SplitError {
     let message = match error {
-        crate::app::CassieError::ResourceLimit(message) => message,
+        cassie_runtime::CassieError::ResourceLimit(message) => message,
         other => other.to_string(),
     };
     SplitError::ResourceLimit(message)

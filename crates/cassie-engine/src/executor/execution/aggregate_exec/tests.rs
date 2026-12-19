@@ -382,7 +382,7 @@ fn should_preserve_nan_with_overflow_order_before_parallel_partial_folds() {
     let rows = batch::flatten_batches(nan_first);
     assert!(matches!(rows[0].get("var_pop"), Some(Value::Float64(value)) if value.is_nan()));
     assert!(
-        matches!(overflow_first, Err(QueryError::Cassie(crate::app::CassieError::TypeInput(ref error))) if error.sqlstate == "22003")
+        matches!(overflow_first, Err(QueryError::Cassie(cassie_runtime::CassieError::TypeInput(ref error))) if error.sqlstate == "22003")
     );
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -393,7 +393,7 @@ fn should_cancel_statistical_aggregate_before_publishing_a_partial_result() {
     // Arrange
     let plan = aggregate_plan("SELECT var_pop(value) FROM events");
     let functions = HashMap::new();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -761,7 +761,7 @@ fn should_cancel_boolean_aggregate_after_the_final_filtered_row() {
     let plan = aggregate_plan("SELECT BOOL_AND(flag) FILTER (WHERE included) FROM records");
     let functions = HashMap::new();
     for included in [Value::Bool(false), Value::Null] {
-        let cancellation = crate::runtime::QueryCancellationHandle::new();
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),
             Instant::now(),

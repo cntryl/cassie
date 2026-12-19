@@ -1,8 +1,11 @@
 //! Commit of a staged catalog and the writes of its exact database owner.
 
-use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
+use super::{Cassie, CassieSession};
 use crate::catalog::{Catalog, ControlledCatalogSnapshot, DatabaseMeta};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::StorageOverlay;
 use std::sync::Arc;
 

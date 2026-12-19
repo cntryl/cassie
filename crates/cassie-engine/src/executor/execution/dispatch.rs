@@ -16,9 +16,9 @@ use super::types::ExecutionBreakdownDurations;
 use super::{
     analytical_projection, batch, execute_cte, index_read, ordered_read, projected_read, rollups,
     scored, source, BatchRow, Cassie, CassieSession, CteContext, Expr, FunctionMeta, HashMap,
-    Instant, LogicalPlan, PhysicalPlan, QueryError, QueryExecutionControls, QuerySource,
-    SelectItem, Value,
+    Instant, LogicalPlan, PhysicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 
 type ExprResolution = Result<Expr, QueryError>;
 type AccessPathResult = Result<Option<Vec<BatchRow>>, QueryError>;
@@ -750,30 +750,30 @@ pub(super) fn resolve_exists_expr_with_local_args(
         (0_usize, 0_usize, 0_usize),
         |(entries, names, values), (name, value)| {
             Ok::<_, QueryError>((
-                crate::executor::retained_memory::add(
+                cassie_runtime::memory::retained::add(
                     entries,
                     std::mem::size_of::<(String, Value)>(),
                 )?,
-                crate::executor::retained_memory::add(names, name.capacity())?,
-                crate::executor::retained_memory::add(
+                cassie_runtime::memory::retained::add(names, name.capacity())?,
+                cassie_runtime::memory::retained::add(
                     values,
-                    crate::executor::retained_memory::value_clone_bytes(value)?,
+                    cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 )?,
             ))
         },
     )?;
-    let memory_bytes = crate::executor::retained_memory::add(
-        crate::executor::retained_memory::add(
+    let memory_bytes = cassie_runtime::memory::retained::add(
+        cassie_runtime::memory::retained::add(
             std::mem::size_of::<BatchRow>(),
-            crate::executor::retained_memory::add(
+            cassie_runtime::memory::retained::add(
                 entries_bytes,
-                crate::executor::retained_memory::hash_table_bytes::<(String, usize)>(
+                cassie_runtime::memory::retained::hash_table_bytes::<(String, usize)>(
                     local_args.len(),
                 )?,
             )?,
         )?,
-        crate::executor::retained_memory::add(
-            crate::executor::retained_memory::mul(names_bytes, 2)?,
+        cassie_runtime::memory::retained::add(
+            cassie_runtime::memory::retained::mul(names_bytes, 2)?,
             values_bytes,
         )?,
     )?;
@@ -1010,7 +1010,7 @@ pub(super) fn check_timeout(controls: &QueryExecutionControls) -> Result<(), Que
 pub(super) fn ensure_query_memory_budget(
     controls: &QueryExecutionControls,
     batches: &[batch::Batch],
-) -> Result<crate::runtime::QueryMemoryReservation, QueryError> {
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
     let bytes = estimate_batch_bytes(batches);
     controls
         .reserve_query_memory(bytes)
@@ -1021,7 +1021,7 @@ pub(super) fn reserve_projection_output_before_building(
     controls: &QueryExecutionControls,
     batches: &[batch::Batch],
     projection: &[SelectItem],
-) -> Result<crate::runtime::QueryMemoryReservation, QueryError> {
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
     let row_count = batches.iter().map(Vec::len).sum::<usize>();
     let baseline = estimate_batch_bytes(batches).max(row_count.saturating_mul(64));
     let expansion = projection
@@ -1030,7 +1030,7 @@ pub(super) fn reserve_projection_output_before_building(
         .max()
         .unwrap_or(1)
         .max(1);
-    let bytes = crate::executor::retained_memory::add(
+    let bytes = cassie_runtime::memory::retained::add(
         baseline.saturating_mul(expansion),
         projection_memory::state_bytes(batches, projection, controls)?,
     )?;

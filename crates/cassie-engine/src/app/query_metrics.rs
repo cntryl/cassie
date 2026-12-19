@@ -1,7 +1,8 @@
 use super::query_explain::{
     QueryPlanAnalyze, QueryPlanAnalyzeDiagnostics, QueryPlanOperatorActual,
 };
-use crate::app::{CassieError, RuntimeFeedbackObservation};
+use crate::app::RuntimeFeedbackObservation;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 pub(crate) struct RuntimeFeedbackDeltas {
@@ -27,7 +28,7 @@ pub(crate) struct StatementWindow {
 }
 
 impl StatementWindow {
-    pub(crate) fn open(controls: &crate::runtime::QueryExecutionControls) -> Self {
+    pub(crate) fn open(controls: &cassie_runtime::controls::QueryExecutionControls) -> Self {
         Self {
             work: controls.statement_work().counts(),
             refusals: controls.request_memory().budget_refusal_revision(),
@@ -38,7 +39,7 @@ impl StatementWindow {
     /// spill path; only the caller that chose the path knows.
     pub(crate) fn close(
         &self,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         spilled: bool,
     ) -> RuntimeFeedbackDeltas {
         let work = controls.statement_work().counts().since(self.work);
@@ -74,7 +75,7 @@ impl RuntimeFeedbackDeltas {
             result_count: self.result_count,
             error_class: execution
                 .err()
-                .map(|error| crate::runtime::error_class(error).to_string()),
+                .map(|error| cassie_runtime::error_class(error).to_string()),
             spilled: self.spilled,
             memory_pressure: self.memory_pressure,
         }
@@ -259,8 +260,8 @@ pub(crate) fn append_explain_analyze(
     plan: &mut super::query_explain::PlanText,
     physical: &crate::planner::physical::PhysicalPlan,
     report: &ExplainAnalyzeReport,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(), super::CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(), cassie_runtime::CassieError> {
     plan.try_append(controls, |allocation| {
     let actual_operators = actual_operator_diagnostics(physical, report, allocation)?;
     let deltas = &report.deltas;
@@ -331,7 +332,7 @@ fn actual_operator_diagnostics(
     physical: &crate::planner::physical::PhysicalPlan,
     report: &ExplainAnalyzeReport,
     allocation: &mut super::query_explain::allocation::PlanAllocation<'_>,
-) -> Result<String, super::CassieError> {
+) -> Result<String, cassie_runtime::CassieError> {
     if physical.operators.is_empty() {
         return allocation.text("Command");
     }
@@ -355,7 +356,7 @@ pub(crate) fn structured_analyze(
     physical: &crate::planner::physical::PhysicalPlan,
     report: &ExplainAnalyzeReport,
     allocation: &mut super::query_explain::allocation::PlanAllocation<'_>,
-) -> Result<QueryPlanAnalyze, super::CassieError> {
+) -> Result<QueryPlanAnalyze, cassie_runtime::CassieError> {
     let mut operator_actuals = allocation.vector(physical.operators.len().max(1))?;
     if physical.operators.is_empty() {
         operator_actuals.push(operator_actual(

@@ -183,8 +183,8 @@ fn should_admit_source_serialization_scratch_before_copy_handoff() {
     // Assert
     assert!(
         matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ),
         "escaped row serializer scratch must be admitted before finalization"
     );
@@ -217,8 +217,8 @@ fn should_admit_recursive_working_key_before_copying_name() {
     let result = store_working_rows(&mut context, &name, &Vec::new(), &Vec::new(), &controls);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     KEY_COPY_ADMISSION.with(|observed| {
         if let Some((admitted, bytes)) = observed.get() {
@@ -265,7 +265,7 @@ fn should_retain_copied_cte_descriptor_namespace_until_drop() {
 }
 
 std::thread_local! {
-    static COPY_CANCELLATION: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static COPY_CANCELLATION: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 pub(super) fn after_copy_row() {
@@ -279,7 +279,7 @@ pub(super) fn after_copy_row() {
 #[test]
 fn should_release_partial_context_copy_when_canceled_after_first_row() {
     // Arrange
-    let handle = crate::runtime::QueryCancellationHandle::new();
+    let handle = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
@@ -309,8 +309,8 @@ fn should_release_partial_context_copy_when_canceled_after_first_row() {
     let result = context.copy(&controls);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(context["c"].rows, rows);
     assert_eq!(controls.current_query_memory_bytes(), before);
@@ -319,6 +319,6 @@ fn should_release_partial_context_copy_when_canceled_after_first_row() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
-pub(super) fn arm_copy_cancellation(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn arm_copy_cancellation(handle: cassie_runtime::controls::QueryCancellationHandle) {
     COPY_CANCELLATION.with_borrow_mut(|target| *target = Some(handle));
 }

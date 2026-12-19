@@ -245,7 +245,7 @@ fn should_validate_columns_before_skipping_an_existing_index() {
     for result in [key, include, predicate] {
         assert!(matches!(
             result.expect_err("missing column is validated"),
-            cassie::app::CassieError::UndefinedColumn(_)
+            cassie_runtime::CassieError::UndefinedColumn(_)
         ));
     }
     assert_eq!(
@@ -286,7 +286,7 @@ fn should_preserve_missing_column_diagnostics_for_nonduplicate_indexes() {
 
     // Assert
     assert!(
-        matches!(&error, cassie::app::CassieError::UndefinedColumn(column)
+        matches!(&error, cassie_runtime::CassieError::UndefinedColumn(column)
         if column == "missing")
     );
     assert_eq!(error.sql_state(), "42703");
@@ -309,10 +309,10 @@ fn should_report_predicate_then_key_then_include_for_invalid_duplicate_indexes()
 
     // Assert
     assert!(
-        matches!(predicate, cassie::app::CassieError::UndefinedColumn(name) if name == "missing_predicate")
+        matches!(predicate, cassie_runtime::CassieError::UndefinedColumn(name) if name == "missing_predicate")
     );
     assert!(
-        matches!(key, cassie::app::CassieError::UndefinedColumn(name) if name == "missing_key")
+        matches!(key, cassie_runtime::CassieError::UndefinedColumn(name) if name == "missing_key")
     );
 }
 
@@ -370,7 +370,7 @@ fn should_report_missing_unqualified_predicate_columns_on_either_side() {
         // Assert
         assert!(matches!(
             error,
-            cassie::app::CassieError::UndefinedColumn(_)
+            cassie_runtime::CassieError::UndefinedColumn(_)
         ));
     }
 }

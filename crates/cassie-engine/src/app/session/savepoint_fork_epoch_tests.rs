@@ -1,6 +1,7 @@
 //! Detached statement publication across savepoint restoration.
 
-use super::{CassieError, CassieSession};
+use super::CassieSession;
+use cassie_runtime::CassieError;
 use serde_json::json;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -92,7 +93,7 @@ fn should_preserve_fork_after_missing_savepoint_error() {
     assert!(matches!(
         restore,
         Err(CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::InvalidSavepoint,
+            kind: cassie_runtime::error::TransactionErrorKind::InvalidSavepoint,
             ..
         })
     ));
@@ -125,13 +126,13 @@ fn should_leave_savepoint_unchanged_when_rollback_epoch_is_exhausted() {
 fn transaction_with_private_sequence() -> (
     cassie_storage::adapter::Midge,
     CassieSession,
-    crate::runtime::QueryExecutionControls,
+    cassie_runtime::controls::QueryExecutionControls,
 ) {
     let midge = cassie_storage::adapter::Midge::new_in_memory("postgres").expect("memory Midge");
     midge.bootstrap_families().expect("bootstrap");
     let session = CassieSession::new("root".to_owned(), Some("postgres".to_owned()));
     session.begin_transaction(None).expect("begin");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -169,8 +170,8 @@ fn should_preserve_fork_when_savepoint_cursor_pruning_is_canceled() {
         let _normal_scope = crate::midge::adapter::PublicationControlScope::enter(Some(&normal));
         stage_fork(&session, "kept")
     };
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
-    let canceled = crate::runtime::QueryExecutionControls::with_cancellation(
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
+    let canceled = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
         cancellation.clone(),
@@ -244,7 +245,7 @@ fn should_reject_old_fork_when_owner_key_restore_fails_after_savepoint_restore()
     assert!(matches!(
         restore,
         Err(CassieError::Transaction {
-            kind: crate::app::TransactionErrorKind::DeadlockDetected,
+            kind: cassie_runtime::error::TransactionErrorKind::DeadlockDetected,
             ..
         })
     ));

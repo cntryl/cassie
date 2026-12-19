@@ -1,13 +1,15 @@
 #[cfg(test)]
-use crate::app::CassieError;
-#[cfg(test)]
 use crate::app::{Cassie, CassieSession, CopyColumn};
-#[cfg(test)]
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 #[cfg(test)]
 use crate::sql::ast::CopyStatement;
 #[cfg(test)]
 use crate::types::{DataType, Value};
+#[cfg(test)]
+use cassie_runtime::controls::QueryExecutionControls;
+#[cfg(test)]
+use cassie_runtime::controls::QueryMemoryReservation;
+#[cfg(test)]
+use cassie_runtime::CassieError;
 
 pub(super) use crate::app::transport::copy::CopyOperationError as CopyWhereError;
 
@@ -25,7 +27,7 @@ fn reserve_filter_rows(
 ) -> Result<CopyRowsWithMemory, CassieError> {
     controls.check_interruption()?;
     let base = controls.reserve_query_memory(0)?;
-    crate::runtime::owned_memory::try_reserve_vec(count, &base)
+    cassie_runtime::memory::owned::try_reserve_vec(count, &base)
 }
 
 #[cfg(test)]
@@ -68,7 +70,7 @@ pub(super) fn filter_rows_for_operation(
     let base = controls.reserve_query_memory(0)?;
     let _names_memory;
     let mut names;
-    (names, _names_memory) = crate::runtime::owned_memory::try_reserve_vec(columns.len(), &base)?;
+    (names, _names_memory) = cassie_runtime::memory::owned::try_reserve_vec(columns.len(), &base)?;
     for column in &columns {
         controls.check_interruption()?;
         names.push(match column {
@@ -107,7 +109,7 @@ pub(super) fn filter_rows_for_operation(
         let directory_memory;
         let mut values;
         (values, directory_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(columns.len(), &parameter_memory)?;
+            cassie_runtime::memory::owned::try_reserve_vec(columns.len(), &parameter_memory)?;
         parameter_memory.absorb(directory_memory);
         for (column, raw) in columns.iter().zip(&row) {
             controls.check_interruption()?;

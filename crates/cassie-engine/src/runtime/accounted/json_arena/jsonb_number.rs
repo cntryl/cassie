@@ -1,7 +1,8 @@
 //! Controlled decimal output for already validated JSON number tokens.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::extended::numeric::{MAX_DSCALE, MAX_INTEGER_DIGITS};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "jsonb_number_tests.rs"]

@@ -1,6 +1,7 @@
 use super::{Cursor, CursorError};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -122,7 +123,7 @@ fn should_release_row_string_buffers_after_actual_byte_copy_cancellation() {
     assert!(matches!(
         result,
         Err(CursorError::Interrupted(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -151,7 +152,7 @@ fn should_release_buffers_after_actual_growth_move_cancellation() {
     assert!(matches!(
         result,
         Err(CursorError::Interrupted(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);

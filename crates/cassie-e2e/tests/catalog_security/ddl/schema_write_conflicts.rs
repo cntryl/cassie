@@ -2,9 +2,10 @@ use super::support_sql as support;
 
 use std::sync::{Arc, Barrier};
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::DatabaseMeta;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
     set_schema_write_commit_barriers, SchemaWritePausePoint,

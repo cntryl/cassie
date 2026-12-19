@@ -2,8 +2,9 @@
 
 use std::fmt::Write as _;
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_catalog_directory::CatalogDirectory;
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};

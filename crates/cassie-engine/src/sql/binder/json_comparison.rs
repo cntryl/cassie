@@ -1,7 +1,7 @@
 //! Select native JSONB comparison signatures before scalar identity is erased.
-use crate::app::CassieError;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr, RowComparisonOp};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn qualify(
     left: &mut Expr,

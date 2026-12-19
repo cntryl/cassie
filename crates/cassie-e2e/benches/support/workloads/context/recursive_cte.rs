@@ -1,6 +1,6 @@
 use std::future::{ready, Ready};
 
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 use super::{
     context_with_index_options_and_runtime, BenchContext, BenchIndexOptions, BenchmarkStorageMode,

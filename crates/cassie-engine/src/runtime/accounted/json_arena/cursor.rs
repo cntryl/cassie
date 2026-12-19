@@ -1,6 +1,6 @@
 //! Checked, on-demand source cursor; no tokenizer or consumer is wired yet.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[path = "literal.rs"]
 pub(super) mod literal;

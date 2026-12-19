@@ -7,8 +7,10 @@ use std::time::Instant;
 use crate::app::transport::portal::sorted::{
     ActiveSortSpillMemory, SortSpillCancellation, SortedPortal,
 };
-use crate::app::CassieError;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::worker_lease::RetirementLease;
 
@@ -41,7 +43,7 @@ impl Owner {
     ) -> Result<(), CassieError> {
         if self.name.is_none() {
             let bytes =
-                crate::executor::retained_memory::add(std::mem::size_of::<Self>(), name.len())?;
+                cassie_runtime::memory::retained::add(std::mem::size_of::<Self>(), name.len())?;
             let memory = controls.reserve_query_memory(bytes)?;
             self.name = Some(PortalName {
                 value: name.to_owned(),

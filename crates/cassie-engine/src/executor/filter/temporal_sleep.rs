@@ -14,7 +14,7 @@ pub(super) fn evaluate(
     name: &str,
     args: &[Value],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<Value, QueryError>> {
     let deadline = match (name, args) {
         ("pg_sleep", [seconds]) => {
@@ -58,7 +58,7 @@ pub(super) fn evaluate(
 
 fn sleep_until(
     deadline: i64,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), QueryError> {
     if let Some(controls) = controls {
         controls.sleep_function_entered()?;

@@ -1,11 +1,11 @@
 //! Read-only admission before any temporary plan counting or cloning.
 
-use crate::app::CassieError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     CteQuery, Expr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(in crate::sql::pagination) fn plan_needs_resolution(
     plan: &LogicalPlan,

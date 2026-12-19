@@ -2,7 +2,8 @@
 
 use crate::world::{fast, slow, vertex, Wg};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn complete(count: i64) -> Wg {
     Wg::new(count, &links(count))

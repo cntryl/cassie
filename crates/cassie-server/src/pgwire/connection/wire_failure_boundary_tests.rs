@@ -463,7 +463,7 @@ fn should_cleanup_an_own_implicit_origin_when_the_worker_slot_is_saturated() {
     let result = cassie.execute_pgwire_sql_with_cancellation(
         &operation,
         ("SELECT 7", "SELECT 7"),
-        &crate::runtime::QueryCancellationHandle::new(),
+        &cassie_runtime::controls::QueryCancellationHandle::new(),
     );
     let retained = operation
         .operation_failure_authority()
@@ -501,7 +501,7 @@ fn should_not_fail_b_when_a_captured_operation_later_hits_saturation() {
     let result = cassie.execute_pgwire_sql_with_cancellation(
         &operation,
         ("SELECT 7", "SELECT 7"),
-        &crate::runtime::QueryCancellationHandle::new(),
+        &cassie_runtime::controls::QueryCancellationHandle::new(),
     );
     operation.fail_operation_transaction();
     drop(occupied);
@@ -547,7 +547,7 @@ fn should_return_an_uncaptured_saturation_error_while_the_root_is_contended() {
         let result = worker_cassie.execute_pgwire_sql_with_cancellation(
             &operation,
             ("SELECT 7", "SELECT 7"),
-            &crate::runtime::QueryCancellationHandle::new(),
+            &cassie_runtime::controls::QueryCancellationHandle::new(),
         );
         operation.fail_operation_transaction();
         done_tx

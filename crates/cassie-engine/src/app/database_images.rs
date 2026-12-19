@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Cassie, CassieError};
+use super::Cassie;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::StagedDatabaseFamily;
 
 mod restore_publication;

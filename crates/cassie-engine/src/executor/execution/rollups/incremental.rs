@@ -1,3 +1,4 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 
@@ -15,7 +16,8 @@ use cassie_storage::adapter::time_series_indexes::{
 };
 use cassie_storage::adapter::{DocumentRef, DocumentWriteOp};
 
-use super::{Cassie, QueryError, QueryExecutionControls};
+use super::{Cassie, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 
 enum Attempt {
     Refreshed(Vec<RollupGroupSnapshot>),
@@ -308,7 +310,7 @@ fn recompute_group(
     context: RefreshContext<'_>,
     group: &GroupKey,
     count_delta: i64,
-    operation_memory: &mut crate::runtime::QueryMemoryReservation,
+    operation_memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<RecomputedGroup, QueryError> {
     let RefreshContext {
         cassie,

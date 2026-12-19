@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError};
+use super::Cassie;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     /// # Errors

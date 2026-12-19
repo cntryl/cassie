@@ -11,12 +11,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
 
 use cassie::rest::{documents, search};
 use cassie::search::{bm25, tokenizer};

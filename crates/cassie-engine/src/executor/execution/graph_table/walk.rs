@@ -15,10 +15,11 @@ use super::eval::{combine_entries, element_entries, Evaluator};
 use super::plan::{Plan, Source};
 use super::store::Store;
 use super::{QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::owned_memory::{allocation_error, grow_vec};
-use crate::runtime::{QueryMemoryReservation, QueryScoringTestBoundary};
 use crate::sql::ast::{GraphEdgeDirection, GraphPathMode};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::{allocation_error, grow_vec};
+use cassie_runtime::memory::retained::{add, mul};
 
 struct Hop {
     edge: usize,
@@ -373,7 +374,7 @@ impl<'a> Walk<'a> {
             .try_reserve_exact(capacity)
             .map_err(|error| allocation_error(&error))?;
         if choices.capacity() > capacity || allowed.capacity() > capacity {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "allocator exceeded admitted graph frontier capacity".to_owned(),
             )
             .into());
@@ -429,7 +430,7 @@ impl<'a> Walk<'a> {
             step_hops,
         };
         if candidate.bytes() > candidate_bytes {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "candidate exceeded admitted graph path capacity".to_owned(),
             )
             .into());

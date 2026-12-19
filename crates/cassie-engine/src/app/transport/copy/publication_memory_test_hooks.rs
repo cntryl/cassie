@@ -1,6 +1,6 @@
 //! Synchronous observation of admitted COPY memory immediately before ingest.
 
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 

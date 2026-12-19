@@ -2,10 +2,11 @@
 use super::{
     batch, heap_top_k_collection, projection, record_covering_index_usage, slice_batches_for_plan,
     sort_projected_batches, BatchRow, ExecutionBreakdownDurations, Instant,
-    ProjectedReadFinalization, QueryError, QueryMemoryReservation,
+    ProjectedReadFinalization, QueryError,
 };
 use crate::executor::execution::dispatch::estimate_batch_bytes;
 use crate::executor::execution::projection_handoff::ProjectionOutputMemory;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn finish_projected_batches(
     finalization: ProjectedReadFinalization<'_>,

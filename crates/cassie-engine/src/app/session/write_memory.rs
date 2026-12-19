@@ -8,9 +8,11 @@ use std::mem::size_of;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use super::{CassieError, CassieSession, SharedTransactionWrites, TransactionRowChange};
+use super::{CassieSession, SharedTransactionWrites, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct WriteMap<V> {

@@ -77,27 +77,29 @@ pub(super) fn sort(
     };
     if !plan.distinct_on.is_empty() || (plan.set.is_none() && !plan.order.is_empty()) {
         let input = env.controls.explain_input_rows(&batches);
-        batches =
-            env.controls
-                .with_explain_phase(crate::runtime::ExplainPhase::Sort, input, || {
-                    let sorted = if sort::requires_resolver(&eval) {
-                        let evaluate = |row: &BatchRow, expr: &Expr| {
-                            super::super::exists_phase::evaluate(
-                                env,
-                                ctes,
-                                &plan.source,
-                                row,
-                                expr,
-                                search,
-                            )
-                        };
-                        sort::sort_batches_resolving(batches, &eval, env.controls, &evaluate)?
-                    } else {
-                        sort::sort_batches_with_controls(batches, &eval, env.controls)?
+        batches = env.controls.with_explain_phase(
+            cassie_runtime::request::ExplainPhase::Sort,
+            input,
+            || {
+                let sorted = if sort::requires_resolver(&eval) {
+                    let evaluate = |row: &BatchRow, expr: &Expr| {
+                        super::super::exists_phase::evaluate(
+                            env,
+                            ctes,
+                            &plan.source,
+                            row,
+                            expr,
+                            search,
+                        )
                     };
-                    ensure_query_memory_budget(env.controls, &sorted)?;
-                    Ok::<_, QueryError>(sorted)
-                })?;
+                    sort::sort_batches_resolving(batches, &eval, env.controls, &evaluate)?
+                } else {
+                    sort::sort_batches_with_controls(batches, &eval, env.controls)?
+                };
+                ensure_query_memory_budget(env.controls, &sorted)?;
+                Ok::<_, QueryError>(sorted)
+            },
+        )?;
     }
     if !plan.distinct_on.is_empty() {
         let grouped_keys = if plan_uses_aggregate(plan)
@@ -114,7 +116,7 @@ pub(super) fn sort(
                     0,
                     env.controls,
                 )?)?;
-                crate::runtime::owned_memory::grow_vec(&mut keys, 1, &mut memory)?;
+                cassie_runtime::memory::owned::grow_vec(&mut keys, 1, &mut memory)?;
                 keys.push(aggregate_exec::rewrite_aggregate_expr(expr, &plan.group_by));
             }
             Some((keys, memory))
@@ -187,12 +189,12 @@ pub(super) fn prepare_subtotal(
 
 type GroupedWindows = (
     Vec<crate::sql::ast::SelectItem>,
-    crate::runtime::QueryMemoryReservation,
+    cassie_runtime::controls::QueryMemoryReservation,
 );
 
 fn grouped_window_inputs(
     plan: &LogicalPlan,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<GroupedWindows>, QueryError> {
     use crate::sql::ast::SelectItem;
     if !plan_uses_aggregate(plan)
@@ -209,11 +211,11 @@ fn grouped_window_inputs(
         if !matches!(item, SelectItem::WindowFunction { .. }) {
             continue;
         }
-        memory.try_grow(crate::executor::retained_memory::mul(
+        memory.try_grow(cassie_runtime::memory::retained::mul(
             crate::sql::parse_analysis::item_clone_bytes(item, 0, controls)?,
             2,
         )?)?;
-        crate::runtime::owned_memory::grow_vec(&mut windows, 1, &mut memory)?;
+        cassie_runtime::memory::owned::grow_vec(&mut windows, 1, &mut memory)?;
         let mut window = item.clone();
         if let SelectItem::WindowFunction { function, .. } = &mut window {
             for expr in function

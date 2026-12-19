@@ -132,6 +132,7 @@ mod exact_eq;
 mod heap;
 mod maps;
 mod metadata_heap;
+mod runtime_reservation;
 mod vector_heap;
 
 pub use exact_eq::ExactMetadataEq;

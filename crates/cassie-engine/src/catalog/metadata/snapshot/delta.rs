@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use super::{CaptureBoundary, Catalog, ControlledCatalogSnapshot};
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use cassie_catalog::state::capture;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 impl Catalog {
     /// Inputs are stable under the caller's publication/session ownership.
@@ -30,7 +30,7 @@ impl Catalog {
             &self.state,
             &base.state,
             &overlay.state,
-            controls,
+            &super::SnapshotCaptureControls(controls),
             super::arc_bytes::<ControlledCatalogSnapshot>,
             observer,
         )?;
@@ -56,7 +56,7 @@ impl Catalog {
             &other.state,
             database,
             check_shared_dependencies,
-            controls,
+            &super::SnapshotCaptureControls(controls),
             |_| {},
         )
     }
@@ -75,6 +75,11 @@ impl Catalog {
         controls: &QueryExecutionControls,
         observer: impl FnMut(CaptureBoundary),
     ) -> Result<bool, CassieError> {
-        capture::matches_transaction_metadata(&self.state, &other.state, controls, observer)
+        capture::matches_transaction_metadata(
+            &self.state,
+            &other.state,
+            &super::SnapshotCaptureControls(controls),
+            observer,
+        )
     }
 }

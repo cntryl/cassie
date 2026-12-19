@@ -2,8 +2,8 @@
 use super::retain_ordered_rows;
 use crate::executor::batch::BatchRow;
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 

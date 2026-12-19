@@ -1,8 +1,10 @@
 //! Private generation-checked value slots; no parser or production caller yet.
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::app::CassieError;
-use crate::runtime::{accounted::Accounted, QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::directory::Directory;
 
@@ -222,7 +224,7 @@ impl<T> ValueSlots<T> {
         let admission = self.controls.reserve_query_memory(0)?;
         let memory;
         let mut slots;
-        (slots, memory) = crate::runtime::owned_memory::try_reserve_vec(CHUNK_SIZE, &admission)?;
+        (slots, memory) = cassie_runtime::memory::owned::try_reserve_vec(CHUNK_SIZE, &admission)?;
         for _ in 0..CHUNK_SIZE {
             self.controls.check_interruption()?;
             slots.push(None);

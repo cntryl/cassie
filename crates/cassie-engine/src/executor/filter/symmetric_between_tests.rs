@@ -55,7 +55,7 @@ fn should_interrupt_nested_constant_ranges_given_deadline_when_comparisons_repea
             symmetric: true,
         };
     }
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits {
             query_timeout_ms: 10,
             ..crate::config::CassieRuntimeLimits::default()
@@ -64,11 +64,11 @@ fn should_interrupt_nested_constant_ranges_given_deadline_when_comparisons_repea
     );
     // Act
     let result = super::constants::constant_scalar_with_parameters(&expression, &[], &controls)
-        .map_err(crate::app::CassieError::from);
+        .map_err(cassie_runtime::CassieError::from);
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::DeadlineExceeded)
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -102,7 +102,7 @@ fn should_interrupt_runtime_constants_given_session_deadline_when_comparisons_re
             symmetric: true,
         };
     }
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits {
             query_timeout_ms: 10,
             ..crate::config::CassieRuntimeLimits::default()
@@ -123,11 +123,11 @@ fn should_interrupt_runtime_constants_given_session_deadline_when_comparisons_re
         None,
         Some(&session),
     )
-    .map_err(crate::app::CassieError::from);
+    .map_err(cassie_runtime::CassieError::from);
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::DeadlineExceeded)
+        Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     drop(session);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -145,6 +145,6 @@ fn should_reject_unselected_symmetric_arrays_given_typed_operands_when_bound() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::Unsupported(_))
+        Err(cassie_runtime::CassieError::Unsupported(_))
     ));
 }

@@ -2,9 +2,10 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::super::{
     expected_type_tag, field_bit, Cursor, RowFieldMeta, FORMAT_VERSION, MAGIC, TYPE_JSON,
@@ -41,7 +42,7 @@ impl Buffer {
         result
             .values
             .try_reserve_exact(capacity)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if result.values.capacity() > capacity {
             return Err(overflow());
         }

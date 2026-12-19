@@ -2,16 +2,16 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::ops::ControlFlow;
 
-use crate::app::CassieError;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
-use crate::executor::retained_memory::{
-    add, data_type_clone_bytes, mul, serialized_json_bytes, value_clone_bytes,
-};
 use crate::executor::semantic::SemanticValue;
 use crate::runtime::accounted::json;
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{
+    add, data_type_clone_bytes, mul, serialized_json_bytes, value_clone_bytes,
+};
+use cassie_runtime::CassieError;
 
 pub(crate) fn type_scratch<R: RowAccess>(
     row: &R,
@@ -101,7 +101,7 @@ pub(crate) fn conversion_bytes(
 pub(super) fn grouping_conversion_bytes(
     value: &Value,
     data_type: Option<&DataType>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<usize, CassieError> {
     if let Value::Array(array) = value {
         let expand_vectors = matches!(
@@ -117,7 +117,7 @@ pub(super) fn grouping_conversion_bytes(
 fn native_array_key_bytes(
     array: &crate::types::SqlArray,
     expand_vectors: bool,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<usize, CassieError> {
     let directories = add(
         mul(array.dimensions().len(), size_of::<(i32, i32)>())?,
@@ -153,7 +153,7 @@ fn ordinary_bytes(value: &Value) -> Result<usize, CassieError> {
             }
         }
         Value::Typed(typed) => Ok(typed.heap_bytes().max(64)),
-        Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value),
+        Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value),
         Value::Null | Value::Bool(_) | Value::Int64(_) => Ok(0),
     }
 }
@@ -252,8 +252,8 @@ pub(crate) fn tie_bytes(row: &impl RowAccess) -> Result<usize, CassieError> {
                 typed.text().len()
             }
             Value::Array(array) => {
-                scratch = scratch.max(crate::executor::retained_memory::value_clone_bytes(value)?);
-                crate::executor::retained_memory::serialized_json_bytes(&array.to_nested_json())?
+                scratch = scratch.max(cassie_runtime::memory::retained::value_clone_bytes(value)?);
+                cassie_runtime::memory::retained::serialized_json_bytes(&array.to_nested_json())?
             }
         };
         text_bytes = add(text_bytes, length)?;

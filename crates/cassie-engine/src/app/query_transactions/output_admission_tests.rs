@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 thread_local! {
     static CANCEL_BEFORE_INDEX_GUARD: std::cell::RefCell<Option<QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };

@@ -1,6 +1,6 @@
 //! Static inspection scratch has its own pre-allocation admission and cancellation boundary.
 use super::*;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 struct Directory(std::path::PathBuf);
@@ -67,12 +67,12 @@ fn should_admit_ancestor_inspection_before_allocating_names() {
     let tight = QueryExecutionControls::from_limits(&limits(peak - 1), Instant::now());
     assert!(matches!(
         inspect(&cassie, &statement, &fields, &tight),
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(tight.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &limits(4 * 1024 * 1024),
         Instant::now(),
@@ -81,7 +81,9 @@ fn should_admit_ancestor_inspection_before_allocating_names() {
     cancellation.cancel();
     assert!(matches!(
         inspect(&cassie, &statement, &fields, &canceled),
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(canceled.current_query_memory_bytes(), 0);
 }

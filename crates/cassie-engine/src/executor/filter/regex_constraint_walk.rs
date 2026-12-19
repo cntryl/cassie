@@ -6,7 +6,7 @@ use super::{
     check_interruption, memory::Directory, resource_limit, Kind, LookAround, Node, QueryError,
     Regex,
 };
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use regex_automata::{Anchored, Input, Span};
 
 const MAX_STEPS: usize = 10_000_000;

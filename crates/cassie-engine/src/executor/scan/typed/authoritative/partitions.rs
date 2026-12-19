@@ -14,12 +14,14 @@
 
 use super::{lane_batch, AuthoritativeSource};
 use crate::app::Cassie;
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::conversion;
 use crate::executor::typed_batch::TypedBatch;
 use crate::executor::QueryError;
-use crate::runtime::{OperatorWorkerGuard, QueryExecutionControls};
+use crate::runtime::OperatorWorkerGuard;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{ColumnPartitionReader, COLUMN_VECTOR_BATCH_ROWS};
 use std::mem::size_of;
 

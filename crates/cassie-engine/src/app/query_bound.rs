@@ -1,9 +1,12 @@
 //! Bound query execution; wire output is validated before cache hits or writes.
 
-use super::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement, Value};
+use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::app::session::PublicationFenceScope;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
+use crate::app::StatementReadControls;
 use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 type OutputScope<'a> = (

@@ -27,15 +27,17 @@ impl std::ops::Deref for SessionRef {
 }
 
 /// The temporal session of the executing statement.
-pub(crate) fn session_of(controls: Option<&crate::runtime::QueryExecutionControls>) -> SessionRef {
+pub(crate) fn session_of(
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> SessionRef {
     controls
-        .and_then(crate::runtime::QueryExecutionControls::temporal_session)
+        .and_then(cassie_runtime::controls::QueryExecutionControls::temporal_session)
         .map_or(SessionRef::Default, SessionRef::Statement)
 }
 
 pub(super) fn context_controls(
     context: EvalContext<'_>,
-) -> Option<&crate::runtime::QueryExecutionControls> {
+) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
     context.controls.or_else(|| {
         context
             .session
@@ -44,7 +46,7 @@ pub(super) fn context_controls(
 }
 
 pub(crate) fn type_error(error: TypeInputError) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::TypeInput(error))
+    QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))
 }
 
 fn temporal(value: &ScalarValue) -> Option<&TypedValue> {
@@ -116,7 +118,7 @@ pub(super) fn binary_or_scalar(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     binary_with_controls(left, op, right, controls)
         .unwrap_or_else(|| super::binary::binary_scalar_with_controls(left, op, right, controls))
@@ -126,7 +128,7 @@ fn binary_with_controls(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     let partner = temporal(left).or_else(|| temporal(right))?.clone();
     let session = &*session_of(controls);
@@ -171,7 +173,7 @@ fn binary_with_controls(
             Some(Ok(Outcome::Typed(value))) => Ok(Some(ScalarValue::Typed(value))),
             Some(Ok(Outcome::Int(value))) => Ok(Some(ScalarValue::Int(value))),
             Some(Err(error)) => Err(type_error(error)),
-            None => Err(QueryError::Cassie(crate::app::CassieError::Execution(
+            None => Err(QueryError::Cassie(cassie_runtime::CassieError::Execution(
                 format!(
                     "operator does not exist: {} {} {}",
                     operand_type(&left),
@@ -292,7 +294,7 @@ const fn temporal_target(data_type: &DataType) -> Option<ExtendedType> {
 pub(super) fn cast(
     value: &ScalarValue,
     data_type: &DataType,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if temporal_target(data_type).is_none() && temporal(value).is_none() {
         return None;
@@ -311,7 +313,7 @@ pub(super) fn cast(
         let cast = controls.map_or_else(
             || {
                 kind.cast_from_in(&source, session)
-                    .map_err(crate::app::CassieError::TypeInput)
+                    .map_err(cassie_runtime::CassieError::TypeInput)
             },
             |controls| {
                 crate::types::context::cast_from_with_controls(kind, &source, session, controls)

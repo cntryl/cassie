@@ -1,9 +1,10 @@
 //! Checked size counting for derived serde SQL Array values.
-use crate::app::CassieError;
-use crate::executor::retained_memory::mul;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::mul;
+use cassie_runtime::CassieError;
 
 use super::{non_array_value_bytes, scalar_json_bytes, supported_typed};
 
@@ -68,7 +69,7 @@ impl<'a> Stack<'a> {
             replacement
                 .frames
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.frames.capacity() > capacity {
                 return Err(overflow().into());
             }

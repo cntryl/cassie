@@ -2,7 +2,8 @@
 use std::sync::Arc;
 
 use crate::executor::batch::{BatchRow, OperatorMemory};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::QueryError;
 use cassie_mutations::InsertValue;
@@ -57,7 +58,7 @@ fn from_select_observing(
     mut observe_row: impl FnMut(usize),
 ) -> Result<OwnedInsertSource, QueryError> {
     let count = rows.len();
-    let bytes = crate::executor::retained_memory::mul(count, std::mem::size_of::<SourceOwners>())?;
+    let bytes = cassie_runtime::memory::retained::mul(count, std::mem::size_of::<SourceOwners>())?;
     let memory = controls.reserve_query_memory(bytes)?;
     let mut source = OwnedInsertSource {
         rows: Vec::with_capacity(count),
@@ -67,9 +68,9 @@ fn from_select_observing(
     source
         .owners
         .try_reserve_exact(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     if source.owners.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "INSERT source owner directory exceeded its admission".into(),
         )
         .into());

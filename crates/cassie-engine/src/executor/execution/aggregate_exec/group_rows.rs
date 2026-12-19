@@ -1,12 +1,12 @@
 //! Ownership of the row directories used by scalar aggregation.
 use std::mem::size_of;
 
-use super::{check_timeout, group_memory, Batch, BatchRow, QueryError, QueryExecutionControls};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{
-    owned_memory::{grow_vec, try_reserve_vec},
-    QueryMemoryReservation,
-};
+use super::{check_timeout, group_memory, Batch, BatchRow, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::owned::try_reserve_vec;
+use cassie_runtime::memory::retained::{add, mul};
 
 #[cfg(test)]
 #[path = "group_rows_tests.rs"]

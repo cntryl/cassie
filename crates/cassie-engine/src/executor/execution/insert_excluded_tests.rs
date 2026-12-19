@@ -1,8 +1,9 @@
 use super::excluded_local_args;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{DataType, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn schema() -> CollectionSchema {
@@ -118,7 +119,7 @@ fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
     assert!(matches!(
         denied,
         Err(crate::executor::QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(_)
+            cassie_runtime::CassieError::ResourceLimit(_)
         ))
     ));
     assert_eq!(tight.current_query_memory_bytes(), 0);

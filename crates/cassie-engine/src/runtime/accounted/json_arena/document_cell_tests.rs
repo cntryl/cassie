@@ -1,6 +1,7 @@
 use super::{Cell, CellError, Identity};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -56,9 +57,9 @@ fn should_reject_foreign_tracker_when_cloning_a_cell() {
     // Assert
     assert!(matches!(
         result,
-        Err(CellError::Control(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(CellError::Control(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(second.current_query_memory_bytes(), 0);
     drop(cell);
@@ -104,7 +105,9 @@ fn should_release_partial_clone_after_actual_copy_cancellation() {
     assert_eq!(copies, 1);
     assert!(matches!(
         result,
-        Err(CellError::Control(crate::app::CassieError::QueryCanceled))
+        Err(CellError::Control(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), original);
     drop(cell);

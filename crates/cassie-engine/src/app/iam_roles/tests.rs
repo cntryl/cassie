@@ -1,5 +1,6 @@
-use super::super::{Cassie, CassieError};
+use super::super::Cassie;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 const ISSUER: &str = "https://example-account.tokens.sts.global.api.aws";
 const ROLE: &str = "arn:aws:iam::123456789012:role/projector";

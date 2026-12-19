@@ -4,7 +4,7 @@
 //! the parenthesized option list uses, so both spellings share one semantic
 //! path.
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

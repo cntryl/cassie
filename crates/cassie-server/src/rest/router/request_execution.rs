@@ -17,9 +17,10 @@ use tokio::sync::Semaphore;
 use tokio::task;
 use tokio_rustls::TlsAcceptor;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::rest::static_files::AdminUiStaticFiles;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 use super::{
     record_rest_error, route, too_many_connections_response, MAX_REST_HEADER_BYTES,

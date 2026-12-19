@@ -17,8 +17,8 @@ pub(super) fn execute_decoded_operation(
     request: &CopyRequest,
     operation: &crate::app::transport::copy::CopyFromOperation,
     payload: &[u8],
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
-    controls: &crate::runtime::QueryExecutionControls,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyCompletion, crate::app::transport::copy::CopyOperationError> {
     use crate::app::transport::copy::{CopyExecutionOptions, CopyHeaderMode};
 
@@ -143,7 +143,7 @@ pub(super) fn execute_bound_copy_payload(
     session: &CassieSession,
     request: &CopyRequest,
     payload: &[u8],
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<CopyCompletion, filter::CopyWhereError> {
     binding.operation.with_publication_scope(|controls| {
         execute_decoded_operation(

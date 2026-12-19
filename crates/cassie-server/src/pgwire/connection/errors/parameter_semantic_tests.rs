@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWrite;
 
 use super::PgWireError;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ParameterSemanticDiagnostic;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
@@ -538,7 +539,13 @@ fn should_admit_jsonb_copy_diagnostic_with_frame_with_source_overlap() {
     fn prepare(
         controls: &QueryExecutionControls,
         message: &str,
-    ) -> Result<(crate::runtime::QueryMemoryReservation, PgWireError), CassieError> {
+    ) -> Result<
+        (
+            cassie_runtime::controls::QueryMemoryReservation,
+            PgWireError,
+        ),
+        CassieError,
+    > {
         let source_memory = controls.reserve_query_memory(message.len())?;
         let frame = PgWireError::controlled_diagnostic(
             super::PgWireSeverity::Error,
@@ -668,7 +675,7 @@ fn should_hold_owned_numeric_error_with_encoded_frame_through_delivery() {
     // Arrange
     let controls = controls(1_048_576);
     let input = format!("{}é!", "1".repeat(4095));
-    let owned = crate::app::OwnedNumericLiteralError::syntax(&input, &controls)
+    let owned = cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &controls)
         .expect("admitted diagnostic");
     let source = CassieError::OwnedNumericLiteral(owned);
 
@@ -698,7 +705,7 @@ fn should_retain_owned_numeric_frame_while_writer_is_pending() {
         let controls = controls(1_048_576);
         let input = format!("{}é!", "1".repeat(4095));
         let source = CassieError::OwnedNumericLiteral(
-            crate::app::OwnedNumericLiteralError::syntax(&input, &controls)
+            cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &controls)
                 .expect("admitted diagnostic"),
         );
         let error = Box::new(super::cassie_pg_error(&source));
@@ -729,7 +736,7 @@ fn should_preserve_fatal_severity_in_owned_numeric_error_frame() {
     // Arrange
     let controls = controls(65_536);
     let source = CassieError::OwnedNumericLiteral(
-        crate::app::OwnedNumericLiteralError::range(&controls).expect("source"),
+        cassie_runtime::error::OwnedNumericLiteralError::range(&controls).expect("source"),
     );
 
     // Act
@@ -750,7 +757,7 @@ fn should_admit_owned_numeric_frame_at_exact_overlap_budget() {
     let input = "invalid".repeat(128);
     let generous = controls(1_048_576);
     let source = CassieError::OwnedNumericLiteral(
-        crate::app::OwnedNumericLiteralError::syntax(&input, &generous).expect("source"),
+        cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &generous).expect("source"),
     );
     let measured = PgWireError::controlled_diagnostic(
         super::PgWireSeverity::Error,
@@ -767,10 +774,10 @@ fn should_admit_owned_numeric_frame_at_exact_overlap_budget() {
     drop(source);
     let exact = controls(peak);
     let below = controls(peak - 1);
-    let exact_source =
-        crate::app::OwnedNumericLiteralError::syntax(&input, &exact).expect("exact source");
-    let below_source =
-        crate::app::OwnedNumericLiteralError::syntax(&input, &below).expect("below source");
+    let exact_source = cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &exact)
+        .expect("exact source");
+    let below_source = cassie_runtime::error::OwnedNumericLiteralError::syntax(&input, &below)
+        .expect("below source");
 
     // Act
     let exact_frame = PgWireError::controlled_diagnostic(

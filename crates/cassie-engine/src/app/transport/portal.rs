@@ -1,14 +1,16 @@
 //! Retained document-cursor operations for streaming portal transports.
 
 use crate::app::StatementReadScope;
-use crate::app::{Cassie, CassieError, CassieSession, PortalReadSpec};
+use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
+use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{MidgeRowCursor, RowDecode};
 
 #[doc(hidden)]
@@ -199,7 +201,7 @@ fn portal_document_result(
     while let Some(document) = documents.pop_document() {
         controls.check_interruption()?;
         let document = document.document();
-        let scratch = crate::executor::retained_memory::add(
+        let scratch = cassie_runtime::memory::retained::add(
             crate::executor::scan::projected_row_bytes(
                 document,
                 &spec.source_fields,
@@ -224,7 +226,7 @@ fn portal_identifier_bytes(
     select: &SelectStatement,
     schema: Option<&cassie_catalog::CollectionSchema>,
 ) -> Result<usize, CassieError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
 
     let catalog_longest = schema
         .into_iter()

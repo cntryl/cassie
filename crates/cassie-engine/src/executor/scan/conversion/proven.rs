@@ -7,10 +7,11 @@
 //! what [`super::own_full_document`] would for that document.
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_executor::typed_read_policy::{direct_proven_value, ProvenLayout, ProvenValue};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::ProvenValue as StorageProvenValue;
 
 use super::accounting::{proven_full_row_bytes, proven_identifier_scratch};

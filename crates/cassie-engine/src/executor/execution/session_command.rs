@@ -1,7 +1,7 @@
 use super::{CassieSession, QueryError};
 use crate::catalog::DEFAULT_SCHEMA;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::SettingAction;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
@@ -158,7 +158,7 @@ pub(super) fn execute_set(
 fn default_setting(
     name: &str,
     controls: &QueryExecutionControls,
-) -> Result<crate::runtime::accounted::Accounted<String>, crate::app::CassieError> {
+) -> Result<crate::runtime::accounted::Accounted<String>, cassie_runtime::CassieError> {
     CassieSession::new("root".to_string(), None).accounted_setting(name, controls)
 }
 

@@ -3,10 +3,11 @@
 use super::graph_table_scope::{
     consistent_properties, diagnostic, property_type, unsupported, Variable,
 };
-use super::{CassieError, DataType, Expr, HashMap, HashSet, Schema};
+use super::{DataType, Expr, HashMap, HashSet, Schema};
 use crate::sql::ast::GraphVariableKind;
 use crate::sql::{ColumnIdentifierPath, FieldTypeMap};
 use crate::types::FieldSchema;
+use cassie_runtime::CassieError;
 
 const UNDEFINED_COLUMN: &str = "42703";
 const SYNTAX_ERROR: &str = "42601";

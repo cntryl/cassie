@@ -1,6 +1,8 @@
-use super::{Cassie, QueryError, QueryExecutionControls};
+use super::{Cassie, QueryError};
 use crate::catalog::RetentionPolicyMeta;
 use cassie_maintenance::retention::CollectionOwner as PolicyOwner;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 
 /// The exact published owner whose write gates an operation will acquire.
 pub(super) struct RetentionOwner {

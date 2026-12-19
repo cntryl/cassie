@@ -1,9 +1,9 @@
 //! Apply borrowed input signatures to already transformed argument occurrences.
 
-use crate::app::CassieError;
 use crate::sql::functions::FunctionInputSignature;
 use crate::sql::{ast, functions};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 use super::check_controls;
 use super::expressions::{common, oid};
@@ -798,7 +798,7 @@ impl Fold<'_, '_> {
 
     fn reject_nonaggregate_modifier(
         function: &ast::FunctionCall,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), ParameterAdmissionError> {
         let modifier = if function.is_distinct() {
             Some("DISTINCT")

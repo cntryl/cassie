@@ -6,7 +6,9 @@ use super::{
     CassieSession, FulltextCandidateScoringRequest, FulltextSearchTuning, FulltextTopKSpec,
     HashSet, Instant, QueryError, TokenizedFulltextDocument,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation, QueryScoringTestBoundary};
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn execute_fulltext_top_k(
     cassie: &Cassie,
@@ -117,7 +119,7 @@ pub(super) fn execute_fulltext_top_k(
 enum PersistedFulltextTopK {
     Selected {
         rows: Vec<BatchRow>,
-        memory: crate::runtime::QueryMemoryReservation,
+        memory: cassie_runtime::controls::QueryMemoryReservation,
     },
     Exact(&'static str),
 }
@@ -130,7 +132,7 @@ fn scan_exact_fulltext_documents(
 ) -> Result<
     (
         Vec<cassie_storage::adapter::DocumentRef>,
-        Vec<crate::runtime::QueryMemoryReservation>,
+        Vec<cassie_runtime::controls::QueryMemoryReservation>,
     ),
     QueryError,
 > {

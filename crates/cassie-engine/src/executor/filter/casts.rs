@@ -5,7 +5,7 @@ pub(super) fn scalar(
     value: &ScalarValue,
     target: &DataType,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if let Some(value) = super::character_arrays::cast(value, target, source, controls, None, true)
     {
@@ -36,7 +36,7 @@ fn text_cast(
     value: &ScalarValue,
     target: &DataType,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if source == Some(&DataType::Jsonb)
         && matches!(target, DataType::Text | DataType::Varchar { .. })
@@ -77,7 +77,7 @@ fn bytea_integer_cast(
 fn integer_text_cast(
     value: &ScalarValue,
     target: &DataType,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if let (ScalarValue::Str(input), Some(width)) =
         (value, crate::types::IntegerWidth::from_data_type(target))
@@ -92,7 +92,7 @@ fn special_scalar_cast(
     value: &ScalarValue,
     target: &DataType,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     // Explicit typmod casts truncate; assignment and function coercion still
     // use cast_scalar's bounded validation. Format the source before applying
@@ -139,7 +139,7 @@ fn special_scalar_cast(
             return crate::types::boolean::parse_text(input)
                 .map(ScalarValue::Bool)
                 .ok_or_else(|| {
-                    QueryError::Cassie(crate::app::CassieError::from(
+                    QueryError::Cassie(cassie_runtime::CassieError::from(
                         crate::types::BooleanInputError,
                     ))
                 })
@@ -158,7 +158,7 @@ fn formatted_text_cast(
     value: &ScalarValue,
     target: &DataType,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if matches!(target, DataType::Text | DataType::Varchar { .. }) {
         if source == Some(&DataType::Float) {
@@ -196,7 +196,9 @@ fn float_input(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {
         ScalarValue::Str(text) => Some(
             crate::types::float_input::parse(text)
                 .map(ScalarValue::Float)
-                .map_err(|error| QueryError::Cassie(crate::app::CassieError::FloatInput(error))),
+                .map_err(|error| {
+                    QueryError::Cassie(cassie_runtime::CassieError::FloatInput(error))
+                }),
         ),
         _ => None,
     }
@@ -204,7 +206,7 @@ fn float_input(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {
 
 fn jsonb_text(
     value: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let document = super::json_concat::as_json_document(value)?;
     let ScalarValue::Json(text) = document else {
@@ -217,7 +219,7 @@ fn jsonb_text(
 
 fn json_text(
     value: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     validate: bool,
 ) -> Result<ScalarValue, QueryError> {
     let text = match value {
@@ -245,7 +247,7 @@ fn json_text(
 fn format_array_text(
     value: &ScalarValue,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Option<ScalarValue> {
     let Some(DataType::Array(element_type)) = source else {
         return None;
@@ -269,7 +271,7 @@ fn varchar(
     value: &ScalarValue,
     width: u32,
     source: Option<&DataType>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let value = scalar(value, &DataType::Text, source, controls)?;
     Ok(match value {
@@ -290,7 +292,7 @@ pub(super) fn numeric_literal(
     input: &str,
     target: &DataType,
     identity: crate::sql::ast::CastIdentity,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if identity != crate::sql::ast::CastIdentity::Scalar
         || matches!(
@@ -299,7 +301,7 @@ pub(super) fn numeric_literal(
         )
     {
         let value = crate::types::extended::numeric::parse_text(input)
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)))?;
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?;
         return super::cast_scalar(
             &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(value)),
             target,
@@ -312,7 +314,7 @@ pub(super) fn numeric_literal(
     if *target == DataType::Float {
         return crate::types::float_input::parse(input)
             .map(ScalarValue::Float)
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::FloatInput(error)));
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::FloatInput(error)));
     }
     match target {
         DataType::Text | DataType::Varchar { length: None } => {
@@ -331,7 +333,7 @@ pub(super) fn numeric_literal(
         _ => {}
     }
     let value = crate::types::extended::numeric::parse_text(input)
-        .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)))?;
+        .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?;
     super::cast_scalar(
         &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(value)),
         target,
@@ -362,7 +364,7 @@ pub(super) const fn character_width(target: &DataType, source: Option<&DataType>
 pub(super) fn character(
     value: &ScalarValue,
     width: Option<u32>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let Some(text) = super::cast_to_text(value) else {
         return Ok(ScalarValue::Null);
@@ -371,17 +373,17 @@ pub(super) fn character(
         return Ok(ScalarValue::Str(text));
     }
     let plan = crate::types::char_text::conversion_plan(&text, width, true, true)
-        .map_err(crate::app::CassieError::TypeInput)?;
+        .map_err(cassie_runtime::CassieError::TypeInput)?;
     let mut result = String::new();
     result
         .try_reserve_exact(plan.output_bytes)
         .map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to allocate character output: {error}"
             ))
         })?;
     if result.capacity() > plan.output_bytes {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "allocator exceeded admitted character output capacity".into(),
         )
         .into());
@@ -417,7 +419,7 @@ pub(super) fn bounded_varchar(
 
 /// Upper bound for simultaneously retained expanding cast intermediates.
 pub(crate) fn cast_scratch_bytes(expr: &crate::sql::ast::Expr) -> Result<usize, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
     let mut bytes = match expr {
         crate::sql::ast::Expr::Cast {
             data_type: DataType::Char {
@@ -447,7 +449,7 @@ pub(crate) fn cast_scratch_bytes(expr: &crate::sql::ast::Expr) -> Result<usize, 
 /// both evaluator/result copies before conversion; bound parameters already
 /// reserve their reached copies through the lazy constant resolver.
 pub(super) fn bytea_literal_scratch(expr: &crate::sql::ast::Expr) -> Result<usize, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
     let crate::sql::ast::Expr::Cast {
         expr,
         data_type: DataType::Bytea,

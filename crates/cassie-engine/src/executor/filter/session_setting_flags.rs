@@ -15,7 +15,7 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
                 Ok(Value::Json(serde_json::json!(["EXPLAIN"])))
             }
             Some(Value::Null | Value::String(_)) => Ok(Value::Null),
-            _ => Err(crate::app::CassieError::Execution(
+            _ => Err(cassie_runtime::CassieError::Execution(
                 "function pg_settings_get_flags(text) does not exist".into(),
             )
             .into()),

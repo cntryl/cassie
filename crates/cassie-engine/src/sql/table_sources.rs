@@ -7,9 +7,9 @@ pub(crate) use cassie_sql::registry::table_sources::{
     JsonElementSource, RecordSource,
 };
 
-use crate::app::CassieError;
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 /// The executor supplies selected argument types because resolution depends on the engine's
 /// binding context. SQL source identities and their static shapes live in `cassie-sql`.

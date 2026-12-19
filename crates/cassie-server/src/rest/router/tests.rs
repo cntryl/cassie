@@ -108,7 +108,7 @@ fn should_drain_streamed_oversized_body_before_rejecting() {
     };
 
     // Act
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
     );
@@ -135,7 +135,7 @@ fn should_collect_rest_body_with_an_idle_deadline() {
         let body = Full::from(Bytes::from_static(b"{}"));
 
         // Act
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             Instant::now(),
         );
@@ -480,7 +480,7 @@ fn should_reject_encoded_collection_separators_with_traversal() {
     // Assert
     for (requested, result) in invalid.into_iter().zip(errors) {
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(_))),
+            matches!(result, Err(cassie_runtime::CassieError::Parse(_))),
             "{requested} was accepted"
         );
     }
@@ -494,7 +494,7 @@ fn should_reject_a_rest_body_that_stalls_between_frames() {
         .build()
         .expect("runtime");
 
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         Instant::now(),
     );
@@ -805,7 +805,7 @@ fn should_wait_for_worker_exit_before_acknowledging_a_dropped_query_handler() {
                 held.recv_timeout(hang_guard).expect("release worker");
                 assert!(cancellation.is_canceled());
                 worker_exited.send(()).expect("waiting for worker exit");
-                Err(crate::app::CassieError::QueryCanceled)
+                Err(cassie_runtime::CassieError::QueryCanceled)
             },
         ));
         tokio::select! {

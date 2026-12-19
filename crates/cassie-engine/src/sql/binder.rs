@@ -71,7 +71,6 @@ pub(crate) use boolean_bindings::bind_boolean_parameters;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::{virtual_views, Catalog, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
@@ -88,6 +87,7 @@ use crate::sql::ast::{
 };
 use crate::types::{DataType, FieldSchema, Schema};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
 #[derive(Clone)]
 struct CteBinding {
@@ -504,7 +504,7 @@ fn bind_catalog_route(
     catalog: &Catalog,
     raw_sql: &str,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ParsedStatement, CassieError> {
     match statement {
         CatalogStatement::CommentOn(statement) => bind_catalog_statement(
@@ -709,7 +709,7 @@ fn bind_catalog_routine_or_index_route(
     catalog: &Catalog,
     statement: CatalogRoutineOrIndexStatement,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ParsedStatement, CassieError> {
     match statement {
         CatalogRoutineOrIndexStatement::CreateFunction(statement) => bind_catalog_statement(

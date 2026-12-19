@@ -1,9 +1,9 @@
 //! Decode one reached raw JSON string while retaining its admitted owner.
 use std::fmt;
 
-use crate::app::CassieError;
 use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::cursor::{Cursor, CursorError, Position};
 

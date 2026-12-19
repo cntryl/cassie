@@ -17,7 +17,7 @@ const GSSENC_REQUEST: i32 = 80_877_104;
 pub(crate) struct Served {
     pub(crate) address: SocketAddr,
     shutdown: Arc<cassie::shutdown::Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
 }
 
 impl Served {

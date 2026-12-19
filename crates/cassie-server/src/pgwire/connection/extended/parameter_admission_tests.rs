@@ -4,9 +4,9 @@ use std::time::Instant;
 
 use super::{decode_parameter, ExtendedQueryError};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::{ParameterAdmissionError, ParameterSemanticDiagnostic};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_preserve_parse_out_of_memory_when_semantic_error_admission_is_denied() {

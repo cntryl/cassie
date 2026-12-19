@@ -1,9 +1,10 @@
 //! CTE expansion cannot publish a partial tree or escape query controls.
 use super::inline;
-use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn logical(sql: &str) -> crate::planner::logical::LogicalPlan {

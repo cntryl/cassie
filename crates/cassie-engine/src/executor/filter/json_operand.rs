@@ -1,7 +1,8 @@
 //! Temporary, independently owned JSON operands for controlled expressions.
 use super::{as_json_document, QueryError, ScalarValue};
 use crate::runtime::accounted::compact_json::{Progress, Sink};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[cfg(test)]
 #[path = "json_operand_tests.rs"]
@@ -9,11 +10,11 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_COPY: std::cell::RefCell<Option<(crate::runtime::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COPY: std::cell::RefCell<Option<(cassie_runtime::controls::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-fn cancel_copy_once(handle: crate::runtime::QueryCancellationHandle, number: usize) {
+fn cancel_copy_once(handle: cassie_runtime::controls::QueryCancellationHandle, number: usize) {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = Some((handle, number)));
 }
 

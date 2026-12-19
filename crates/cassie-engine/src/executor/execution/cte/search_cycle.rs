@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use super::{check_timeout, retention, QueryError, QueryExecutionControls, RetainedRows};
+use super::{check_timeout, retention, QueryError, RetainedRows};
 use crate::executor::lineage_keys::{self, KeyType};
 use crate::sql::ast::{
     CteCycle, CteSearch, CteSearchOrder, Expr, ParsedStatement, QueryStatement, SelectItem,
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "search_cycle_tests.rs"]
@@ -365,7 +366,7 @@ fn shrink_expansion(rows: &mut RetainedRows) -> Result<(), QueryError> {
 }
 
 fn allocation_overflow() -> QueryError {
-    crate::app::CassieError::ResourceLimit("recursive CTE metadata size overflow".into()).into()
+    cassie_runtime::CassieError::ResourceLimit("recursive CTE metadata size overflow".into()).into()
 }
 
 fn key_values(row: &[(String, Value)], names: &[String]) -> Result<Vec<Value>, QueryError> {

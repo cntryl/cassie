@@ -1,6 +1,6 @@
 use super::KeyedMap;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,7 +89,7 @@ fn should_reject_index_growth_before_retaining_a_partial_record() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(length, 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -127,7 +127,7 @@ fn should_preadmit_the_entire_collision_build_at_the_exact_limit() {
     // Assert
     assert!(matches!(
         &outcomes[0].0,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(outcomes[0].1, 0);
     assert_eq!(outcomes[1].0.as_ref().expect("exact admission"), &3);

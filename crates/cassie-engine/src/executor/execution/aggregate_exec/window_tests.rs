@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{QueryStatement, SelectItem};
 use crate::types::extended::numeric::parse_text;
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::executor::execution) struct WindowWork {
@@ -202,9 +202,9 @@ fn should_admit_numeric_workspace_before_the_first_frame_transition() {
     assert_eq!(transitions, 1);
     assert!(matches!(
         rejected,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(denied_transitions, 0);
     assert_eq!(denied.current_query_memory_bytes(), 0);
@@ -235,7 +235,9 @@ fn should_release_frame_state_given_cancellation_after_a_selected_transition() {
     assert_eq!(transitions, 1);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

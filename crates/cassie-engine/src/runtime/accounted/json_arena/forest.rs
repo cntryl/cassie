@@ -1,6 +1,7 @@
 //! Isolated ownership forest; tokenizer, subtree retirement and consumers are pending.
-use crate::app::CassieError;
-use crate::runtime::{accounted::Accounted, QueryExecutionControls};
+use crate::runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::cursor::number::NumberToken;
 use super::cursor::string::DecodedText;
@@ -107,7 +108,7 @@ impl Forest {
                 let mut values = Vec::new();
                 values
                     .try_reserve_exact(array.len())
-                    .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                    .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
                 for position in 0..array.len() {
                     self.controls.check_interruption()?;
                     let child = array.get(position).ok_or_else(invalid_owner)?;
@@ -138,7 +139,7 @@ impl Forest {
         let mut copied = String::new();
         copied
             .try_reserve_exact(text.len())
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if copied.capacity() > text.len() {
             return Err(CassieError::ResourceLimit(
                 "allocator exceeded admitted JSON string capacity".into(),

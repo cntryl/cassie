@@ -1,8 +1,9 @@
 //! Admitted, interruptible JSONB object-key ordering.
 use std::cmp::Ordering;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{NodeId, ObjectIndex};
 
@@ -26,7 +27,7 @@ pub(super) fn sorted(
     let first_memory;
     let mut first;
     (first, first_memory) =
-        crate::runtime::owned_memory::try_reserve_vec(index.values_len(), &empty_memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(index.values_len(), &empty_memory)?;
     let mut next = index.first_index()?;
     while let Some(position) = next {
         controls.check_interruption()?;
@@ -36,7 +37,7 @@ pub(super) fn sorted(
     let second_memory;
     let mut second;
     (second, second_memory) =
-        crate::runtime::owned_memory::try_reserve_vec(first.len(), &empty_memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(first.len(), &empty_memory)?;
     let mut width = 1_usize;
     while width < first.len() {
         second.clear();

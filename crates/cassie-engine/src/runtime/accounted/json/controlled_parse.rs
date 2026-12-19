@@ -1,8 +1,9 @@
 //! Partial checked-reader JSON Value ownership for binary COPY.
 use std::io::{self, Read};
 
-use crate::app::CassieError;
-use crate::runtime::{accounted::Accounted, QueryExecutionControls};
+use crate::runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "controlled_parse_tests.rs"]
@@ -13,7 +14,7 @@ pub(crate) enum ParseError {
     InvalidUtf8,
     InvalidJson {
         error: serde_json::Error,
-        _memory: crate::runtime::QueryMemoryReservation,
+        _memory: cassie_runtime::controls::QueryMemoryReservation,
     },
     Controlled(CassieError),
 }

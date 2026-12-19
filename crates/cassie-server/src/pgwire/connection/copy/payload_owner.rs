@@ -1,7 +1,8 @@
 //! Request-admitted ownership for the retained COPY input stream.
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::request::CopyWireFormat;
 
@@ -46,7 +47,7 @@ impl CopyPayload {
             let replacement_memory;
             let mut replacement;
             (replacement, replacement_memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for part in self.bytes.chunks(4096) {
                 controls.check_interruption()?;
                 replacement.extend_from_slice(part);
@@ -85,7 +86,7 @@ pub(super) fn copy_fail_message(
     let memory = controls.reserve_query_memory(length)?;
     let mut text = String::new();
     text.try_reserve_exact(length)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > length {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY error capacity".into(),
@@ -132,7 +133,7 @@ pub(super) fn decode_latin1(
     let base = controls.reserve_query_memory(0)?;
     let memory;
     let mut bytes;
-    (bytes, memory) = crate::runtime::owned_memory::try_reserve_vec(length, &base)?;
+    (bytes, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &base)?;
     for chunk in payload.chunks(4096) {
         controls.check_interruption()?;
         for byte in chunk {
@@ -173,7 +174,7 @@ pub(super) fn decode_copy_payload(
     payload: &[u8],
     format: CopyWireFormat,
     encoding: Option<&str>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<DecodedPayload>, CassieError> {
     let Some(encoding) = encoding else {
         return Ok(None);

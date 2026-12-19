@@ -1,5 +1,6 @@
-use super::{Cassie, CassieError};
+use super::Cassie;
 use crate::runtime::ProjectionWriteStats;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(crate) fn refresh_document_write_metadata(

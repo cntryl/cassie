@@ -1,8 +1,9 @@
 use std::fmt::Display;
 use std::time::Instant;
 
-use super::{catalog, Cassie, QueryError, QueryExecutionControls};
+use super::{catalog, Cassie, QueryError};
 use crate::config::CassieRuntimeLimits;
+use cassie_runtime::controls::QueryExecutionControls;
 
 const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
 

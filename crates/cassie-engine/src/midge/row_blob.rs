@@ -1,4 +1,4 @@
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 #[cfg(any(test, feature = "transport-test-hooks"))]
 pub(crate) use cassie_storage::row_blob::expected_type_tag;
 #[cfg(any(test, feature = "transport-test-hooks"))]

@@ -9,8 +9,8 @@ use observer::{Record, Records};
 use support::{assert_resource_limit, assert_result, dml_run, helper_run, projection, Fixture};
 
 use super::{QueryError, Value};
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
+use cassie_runtime::CassieError;
 
 fn ample_budget() -> usize {
     CassieRuntimeLimits::default().query_memory_budget_bytes

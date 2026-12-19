@@ -5,12 +5,13 @@ use super::{consume, consume_spec, Spec, State};
 use crate::app::Cassie;
 use crate::executor::batch::DEFAULT_BATCH_SIZE;
 use crate::executor::operator::{Demand, Operator, Scan};
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::typed_batch::{check_controls, TypedBatch};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 
 pub(super) struct Diagnostics {
@@ -269,13 +270,13 @@ fn fold_partition(
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_AFTER_WAVE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AFTER_WAVE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(super) struct WaveCancellationProbe;
 #[cfg(test)]
 impl WaveCancellationProbe {
-    pub(super) fn arm(handle: crate::runtime::QueryCancellationHandle) -> Self {
+    pub(super) fn arm(handle: cassie_runtime::controls::QueryCancellationHandle) -> Self {
         CANCEL_AFTER_WAVE.with(|slot| {
             assert!(slot.borrow().is_none(), "wave probes must not nest");
             slot.replace(Some(handle));

@@ -2,9 +2,11 @@
 use cassie_runtime::cache::ExecutionMode;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use super::{Cassie, CassieSession};
 use crate::sql::{ParsedStatement, QueryStatement};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct BoundReadData {

@@ -10,11 +10,11 @@ use std::mem::size_of;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
 use crate::types::extended::numeric::Numeric;
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 use super::{
     evaluate_owned_window_expr, filter, peer_groups, AdmittedWindowBuffer, BatchRow, CmpOrdering,

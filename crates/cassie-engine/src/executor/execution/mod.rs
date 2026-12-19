@@ -26,7 +26,7 @@ use crate::executor::{aggregate, filter, projection, scan, sort};
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
 use crate::planner::physical::PhysicalPlan;
 use crate::runtime::query_cache;
-use crate::runtime::{FulltextIndexOptions, FulltextIndexOptionsCacheKey, QueryExecutionControls};
+use crate::runtime::{FulltextIndexOptions, FulltextIndexOptionsCacheKey};
 use crate::search::analyzer::AnalyzerConfig;
 use crate::sql::ast::{
     BinaryOp, CommonTableExpression, CteQuery, Expr, FunctionCall, InsertSource, JoinKind,
@@ -135,8 +135,8 @@ pub(crate) fn delete_document_with_referential_actions(
     table: &str,
     row_id: &str,
     payload: &serde_json::Value,
-    cancellation: crate::runtime::QueryCancellationHandle,
-) -> Result<bool, crate::app::CassieError> {
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<bool, cassie_runtime::CassieError> {
     dml_referential_actions::delete_document_with_referential_actions(
         cassie,
         table,

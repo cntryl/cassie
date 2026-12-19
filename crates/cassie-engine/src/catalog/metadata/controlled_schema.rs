@@ -5,9 +5,11 @@ use cassie_storage::row_blob::RowSchema;
 use crate::types::Schema;
 use cassie_catalog::FieldMeta;
 
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
-use super::{name_matches, CassieError, Catalog, CollectionSchema, DataType};
+use super::{name_matches, Catalog, CollectionSchema, DataType};
+use cassie_runtime::CassieError;
 
 pub(crate) struct AnalyticalOutputSchema {
     schemas: *const (),

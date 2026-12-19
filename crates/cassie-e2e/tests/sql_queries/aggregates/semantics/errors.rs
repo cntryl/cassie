@@ -74,7 +74,7 @@ fn should_reject_float_sum_that_overflows_to_infinity() {
 
     // Assert
     assert!(
-        matches!(&error, cassie::app::CassieError::Execution(message) if message == "value out of range: overflow"),
+        matches!(&error, cassie_runtime::CassieError::Execution(message) if message == "value out of range: overflow"),
         "float overflow must be an execution error"
     );
 }
@@ -89,7 +89,7 @@ fn should_reject_float_avg_that_overflows_to_infinity() {
 
     // Assert
     assert!(
-        matches!(&error, cassie::app::CassieError::Execution(message) if message == "value out of range: overflow"),
+        matches!(&error, cassie_runtime::CassieError::Execution(message) if message == "value out of range: overflow"),
         "float overflow must be an execution error"
     );
 }
@@ -274,7 +274,7 @@ fn should_reject_having_column_that_is_not_grouped_or_aggregated() {
         assert!(
             matches!(
                 &error,
-                cassie::app::CassieError::Diagnostic(diagnostic)
+                cassie_runtime::CassieError::Diagnostic(diagnostic)
                     if diagnostic.sql_state == "42803"
                         && diagnostic.message.contains(
                             "must appear in the GROUP BY clause or be used in an aggregate function"

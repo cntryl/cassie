@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeConfigError};
+use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::install_vector_extension;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use tokio::net::TcpListener;

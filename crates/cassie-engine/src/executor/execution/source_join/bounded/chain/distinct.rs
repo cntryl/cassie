@@ -4,11 +4,13 @@
 //! input keys then visit identical suffixes in this statement snapshot. The
 //! first visit still checks every hit, including nonunique terminal payloads.
 
-use crate::app::CassieError;
-use crate::runtime::{accounted::Accounted, owned_memory::try_reserve_vec, QueryMemoryReservation};
+use crate::runtime::accounted::Accounted;
 use crate::sql::ast::SelectItem;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::KeyedSet;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::try_reserve_vec;
+use cassie_runtime::CassieError;
 
 use super::compact::{Action, Shape};
 use super::{

@@ -2,9 +2,10 @@
 mod null_safe_checks;
 use super::vector_helpers::project_payload_fields;
 use super::{
-    BTreeMap, Cassie, CassieError, CassieSession, ConstraintCheck, ConstraintOperator, DocumentRef,
+    BTreeMap, Cassie, CassieSession, ConstraintCheck, ConstraintOperator, DocumentRef,
     FieldConstraint, Instant, MidgeScanTimings, RowDecode, RowFilter, TransactionRowChange, Uuid,
 };
+use cassie_runtime::CassieError;
 
 mod canonical_values;
 #[cfg(test)]
@@ -224,7 +225,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         id: &str,
-        cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+        cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
     ) -> Result<bool, CassieError> {
         self.check_storage_recovery_required()?;
         let _publication_controls = crate::midge::adapter::PublicationControlScope::for_request(
@@ -247,7 +248,7 @@ impl Cassie {
         &self,
         collection: &str,
         id: &str,
-        cancellation: &crate::runtime::QueryCancellationHandle,
+        cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     ) -> Result<bool, CassieError> {
         self.check_storage_recovery_required()?;
         let _publication_controls = crate::midge::adapter::PublicationControlScope::for_request(
@@ -275,7 +276,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         id: &str,
-        cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+        cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
     ) -> Result<bool, CassieError> {
         controlled::check_document_cancellation(cancellation)?;
         if let Some(session) = session {

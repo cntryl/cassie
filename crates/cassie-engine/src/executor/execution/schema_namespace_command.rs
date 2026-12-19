@@ -4,11 +4,11 @@ use super::super::schema_sql_rewrite::rewrite_schema_qualified_sql;
 use super::super::{catalog, Cassie, QueryError};
 use super::{schema_foreign_keys, schema_sequence_rename};
 use crate::app::CassieSession;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     AlterSchemaOperation, AlterSchemaStatement, CreateDatabaseStatement, CreateSchemaStatement,
     DropDatabaseStatement, DropSchemaStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 #[cfg(test)]

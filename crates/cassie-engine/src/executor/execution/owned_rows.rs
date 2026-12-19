@@ -1,7 +1,8 @@
 //! Private result-source row directory owner.
-use super::{BatchRow, QueryExecutionControls};
-use crate::app::CassieError;
-use crate::runtime::QueryMemoryReservation;
+use super::BatchRow;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 type ResultObservation = (
@@ -127,11 +128,11 @@ impl std::ops::Deref for OwnedRows {
 }
 #[cfg(test)]
 thread_local! {
-    static CANCEL_RESULT: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_RESULT: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
     static OBSERVE_RESULT: std::cell::RefCell<Option<ResultObservation>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(super) fn cancel_result_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_result_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_RESULT.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 #[cfg(test)]

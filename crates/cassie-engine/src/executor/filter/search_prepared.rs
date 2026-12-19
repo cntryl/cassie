@@ -6,30 +6,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::search::{prepare_query_terms_with_analyzer, SearchContext, SearchTermStats};
-use crate::app::CassieError;
 use crate::search::analyzer::{AnalyzerConfig, TokenOccurrence};
+use cassie_runtime::CassieError;
 use cassie_search::query::{
-    matching_terms_in, CompiledQuery, DocumentPositions, ResolveError, ResolvedQuery,
-    SearchQueryError, SearchQueryInput, SearchSyntax, TermMatcher, Vocabulary,
+    matching_terms_in, CompiledQuery, DocumentPositions, ResolvedQuery, SearchQueryInput,
+    SearchSyntax, TermMatcher, Vocabulary,
 };
-
-impl From<SearchQueryError> for CassieError {
-    fn from(error: SearchQueryError) -> Self {
-        match error {
-            SearchQueryError::InvalidParameter(message) => Self::InvalidParameterValue(message),
-            SearchQueryError::ResourceLimit(message) => Self::ResourceLimit(message),
-        }
-    }
-}
-
-impl From<ResolveError<CassieError>> for CassieError {
-    fn from(error: ResolveError<CassieError>) -> Self {
-        match error {
-            ResolveError::Query(error) => Self::from(error),
-            ResolveError::Vocabulary(error) => error,
-        }
-    }
-}
 
 const PREPARED_QUERY_CACHE_LIMIT: usize = 64;
 

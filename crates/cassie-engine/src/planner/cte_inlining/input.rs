@@ -1,9 +1,9 @@
 //! Bind a CTE's exported column names to borrowed producer expressions.
-use crate::app::CassieError;
-use crate::executor::retained_memory::add;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CommonTableExpression, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::{parse_analysis, ColumnIdentifierPath};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 pub(super) struct Input<'a> {

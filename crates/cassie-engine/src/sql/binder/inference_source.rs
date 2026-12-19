@@ -1,6 +1,7 @@
 //! Keep the fields exported by a source distinct from name lookup aliases.
 use super::{infer_select_schema_with_outer, relation_output_schema};
-use super::{CassieError, Catalog, DataType, FieldSchema, HashMap, QuerySource, Schema};
+use super::{Catalog, DataType, FieldSchema, HashMap, QuerySource, Schema};
+use cassie_runtime::CassieError;
 
 pub(super) struct SourceSchemas {
     pub(super) output: Schema,

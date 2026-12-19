@@ -8,12 +8,12 @@ use super::{
     ParameterAdmissionError, ParameterInference, ParameterSemanticDiagnostic,
     UNKNOWN_PARAMETER_TYPE_OID,
 };
-use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::sql::ast::{CallProcedureStatement, Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionInputSignature, FunctionReturnType};
 use crate::sql::{binder, FieldTypeMap};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn infer_function_parameter_type_oids(
     function: &FunctionCall,

@@ -1,8 +1,8 @@
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use cassie_runtime::{ColumnMeta, QueryResult};
 
@@ -87,7 +87,7 @@ fn should_keep_admitted_directory_charged_after_row_construction_is_denied() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(empty);
     assert_eq!(live, header + directory);
@@ -153,7 +153,7 @@ fn should_preserve_existing_rows_when_overlapping_directory_growth_is_denied() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(preserved);
     assert_eq!(count, 4);
@@ -166,7 +166,7 @@ fn should_preserve_existing_rows_when_overlapping_directory_growth_is_denied() {
 struct InterruptingValues<'a> {
     values: std::slice::Iter<'a, Value>,
     visits: &'a std::cell::Cell<usize>,
-    cancellation: &'a crate::runtime::QueryCancellationHandle,
+    cancellation: &'a cassie_runtime::controls::QueryCancellationHandle,
 }
 
 impl<'a> Iterator for InterruptingValues<'a> {
@@ -186,7 +186,7 @@ impl<'a> Iterator for InterruptingValues<'a> {
 #[test]
 fn should_cancel_during_admission_prepass_before_allocating_row_capacity() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits {
             query_memory_budget_bytes: 1_048_576,
@@ -213,7 +213,7 @@ fn should_cancel_during_admission_prepass_before_allocating_row_capacity() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(
         visits.get(),

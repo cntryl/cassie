@@ -4,9 +4,10 @@
 //! upsert replaces or inserts a row, a delete drops it.
 
 use crate::runtime::accounted::{Accounted, AccountedVec};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use super::super::{CassieError, CassieSession, TransactionRowChange};
+use super::super::{CassieSession, TransactionRowChange};
+use cassie_runtime::CassieError;
 
 /// A stable snapshot of a session's staged changes for one collection.
 pub(crate) struct StagedRowSet {

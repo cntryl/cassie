@@ -6,7 +6,7 @@ use super::{
     filter, load_fulltext_index_options, AnalyzerConfig, Batch, Cassie, HashMap, HashSet,
     LogicalPlan, QueryError, QuerySource,
 };
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn snippet_context(
     cassie: &Cassie,

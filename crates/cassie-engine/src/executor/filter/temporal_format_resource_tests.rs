@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls_with_budget(bytes: usize) -> QueryExecutionControls {
@@ -30,9 +31,9 @@ fn should_admit_temporal_to_char_workspace_before_rendering() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(result);
     drop(memory);
@@ -54,9 +55,9 @@ fn should_admit_temporal_parse_workspace_before_to_date_parsing() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(result);
     drop(memory);
@@ -77,9 +78,9 @@ fn should_admit_temporal_parse_workspace_without_an_expression_owner() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(result);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -154,7 +155,9 @@ fn should_stop_temporal_formatting_when_its_request_is_canceled() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     drop(result);
     drop(memory);
@@ -188,7 +191,7 @@ fn should_check_cancellation_while_scanning_long_temporal_fraction_input() {
     assert!(matches!(
         result,
         Err(format::ParseExecutionError::Check(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert_eq!(checkpoints, 90);

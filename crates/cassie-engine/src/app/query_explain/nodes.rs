@@ -1,5 +1,6 @@
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::planner::physical::PhysicalPlan;
+use cassie_runtime::CassieError;
 
 use super::allocation::PlanAllocation;
 use super::{QueryPlanMetric, QueryPlanNode};

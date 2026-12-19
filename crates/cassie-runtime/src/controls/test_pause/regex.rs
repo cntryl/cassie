@@ -7,12 +7,12 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::CassieError;
+use crate::CassieError;
 
 type PauseChannels = (SyncSender<bool>, Receiver<()>);
 
 #[derive(Debug)]
-pub(super) struct QueryRegexTestPause {
+pub struct QueryRegexTestPause {
     channels: Mutex<Option<PauseChannels>>,
 }
 
@@ -29,7 +29,7 @@ impl QueryRegexTestPause {
         )
     }
 
-    pub(super) fn reach(&self, matched: bool) -> Result<(), CassieError> {
+    pub fn reach(&self, matched: bool) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("regex test pause").take();
         if let Some((selected, resume)) = channels {
             selected.send(matched).map_err(|error| {
@@ -88,7 +88,7 @@ impl Drop for QueryRegexTestPauseGuard {
 pub fn pause_next_query_after_regex_search(
 ) -> (QueryRegexTestPauseGuard, Receiver<bool>, SyncSender<()>) {
     assert!(
-        !super::sleep_test_pause::has_pending_query_pause(),
+        !super::sleep::has_pending_query_pause(),
         "regex and sleep test pauses must not overlap"
     );
     let (pause, selected, resume) = QueryRegexTestPause::new();
@@ -108,25 +108,25 @@ pub fn pause_next_query_after_regex_search(
     )
 }
 
-pub(super) fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
+pub fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow_mut().take())
 }
 
-pub(super) fn has_pending_query_pause() -> bool {
+pub fn has_pending_query_pause() -> bool {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow().is_some())
 }
 
 #[cfg(test)]
 mod tests {
     use super::pause_next_query_after_regex_search;
-    use crate::app::CassieError;
-    use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::controls::ExecutionSettings;
+    use crate::controls::{QueryCancellationHandle, QueryExecutionControls};
+    use crate::CassieError;
     use std::time::{Duration, Instant};
 
     fn controls(cancellation: QueryCancellationHandle) -> QueryExecutionControls {
         QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits::default(),
+            &ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         )

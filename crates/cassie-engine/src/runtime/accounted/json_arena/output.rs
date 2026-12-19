@@ -1,7 +1,8 @@
 //! Compact serialization of the isolated, immutable JSON arena forest.
-use crate::app::CassieError;
 use crate::runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 use super::{Forest, Kind, NodeId};
 
@@ -62,7 +63,7 @@ impl<'a> Stack<'a> {
             let memory;
             let mut replacement;
             (replacement, memory) =
-                crate::runtime::owned_memory::try_reserve_vec(capacity, &self.memory)?;
+                cassie_runtime::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for old in self.frames.iter().copied() {
                 self.controls.check_interruption()?;
                 replacement.push(old);

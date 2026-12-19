@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use super::{Cassie, CassieError, PlanCacheProvenance};
+use super::{Cassie, PlanCacheProvenance};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(crate) fn describe_parsed_statement(

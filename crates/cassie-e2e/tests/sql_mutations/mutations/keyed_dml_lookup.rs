@@ -239,7 +239,7 @@ fn should_intersect_a_composite_prefix_with_an_independent_index_before_fetching
     use std::time::Instant;
 
     use cassie::config::CassieRuntimeLimits;
-    use cassie::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     // Arrange
     let fixture = fixture("keyed_composite_intersection", None);
@@ -685,7 +685,7 @@ fn should_keep_the_composite_delete_within_budget_with_wide_unrelated_staged_dat
     use std::time::Instant;
 
     use cassie::config::CassieRuntimeLimits;
-    use cassie::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     // Arrange
     let fixture = small_composite_fixture("keyed_composite_wide_staging");
@@ -778,7 +778,7 @@ fn should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter() {
     use std::time::Instant;
 
     use cassie::config::CassieRuntimeLimits;
-    use cassie::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     // Arrange
     let fixture = small_composite_fixture("keyed_composite_wide_residual");

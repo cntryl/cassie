@@ -260,8 +260,8 @@ fn owned_rows(
     controls: &QueryExecutionControls,
 ) -> (
     Vec<BatchRow>,
-    Arc<crate::runtime::QueryMemoryReservation>,
-    Arc<crate::runtime::QueryMemoryReservation>,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
 ) {
     let parent = Arc::new(controls.reserve_query_memory(4096).expect("source body"));
     let prior = Arc::new(controls.reserve_query_memory(2048).expect("prior operator"));
@@ -317,8 +317,8 @@ fn should_release_window_owner_chain_after_budget_denial() {
         &denied,
     );
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(relational_diagnostics::last_path(), completed);
     assert_eq!(denied.current_query_memory_bytes(), 6144);
@@ -355,7 +355,7 @@ fn should_preserve_unselected_window_boundaries() {
 #[test]
 fn should_cancel_selected_windows_before_owner_transfer() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -377,8 +377,8 @@ fn should_cancel_selected_windows_before_owner_transfer() {
     );
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(relational_diagnostics::last_path(), completed);
     assert_eq!(controls.current_query_memory_bytes(), 6144);

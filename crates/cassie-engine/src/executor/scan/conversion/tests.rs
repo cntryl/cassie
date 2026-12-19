@@ -1,3 +1,4 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::path::PathBuf;
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -5,9 +6,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::{DataType, Value};
 use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 struct Fixture {
     cassie: Cassie,

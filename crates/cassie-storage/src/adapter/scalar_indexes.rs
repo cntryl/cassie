@@ -589,13 +589,14 @@ impl Midge {
         evaluate: impl FnOnce(&str, &str, Vec<(String, Value)>) -> Result<bool, E>,
     ) -> Result<bool, E>
     where
-        E: From<cassie_sql::definition_guard::DefinitionError>,
+        E: From<crate::StorageError>,
     {
         cassie_sql::definition_guard::index(
             index.definition_semantics_version,
             &index.expressions,
             index.predicate.as_deref(),
-        )?;
+        )
+        .map_err(|error| E::from(crate::StorageError::from(error)))?;
         let Some(raw_predicate) = index.predicate.as_ref() else {
             return Ok(true);
         };

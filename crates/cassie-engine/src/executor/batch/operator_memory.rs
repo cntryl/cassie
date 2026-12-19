@@ -3,9 +3,10 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::BatchRow;
-use crate::app::CassieError;
 use crate::runtime::accounted::AccountedVec;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct OperatorMemory {
@@ -71,7 +72,7 @@ impl BatchRow {
 
     /// Owned plain entries survive materialization after the row's source owners drop.
     pub(crate) fn plain_entries_bytes(&self) -> Result<usize, CassieError> {
-        use crate::executor::retained_memory::{add, mul, value_clone_bytes};
+        use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
         let mut bytes = mul(
             self.values.capacity(),
             size_of::<(String, crate::types::Value)>(),
@@ -89,17 +90,17 @@ impl BatchRow {
         }
         let mut bytes = self.owned_body_bytes()?;
         if let Some(outer) = &self.outer_scope {
-            bytes = crate::executor::retained_memory::add(bytes, outer.unleased_body_bytes()?)?;
+            bytes = cassie_runtime::memory::retained::add(bytes, outer.unleased_body_bytes()?)?;
         }
         Ok(bytes)
     }
 
     /// Actual allocations owned by this row, independently of its inherited lease roots.
     pub(crate) fn owned_body_bytes(&self) -> Result<usize, CassieError> {
-        use crate::executor::retained_memory::{
+        use crate::types::{DataType, Value};
+        use cassie_runtime::memory::retained::{
             add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
         };
-        use crate::types::{DataType, Value};
         let mut bytes = add(
             mul(self.values.capacity(), size_of::<(String, Value)>())?,
             mul(self.aliases.capacity(), size_of::<(String, usize)>())?,
@@ -136,7 +137,7 @@ impl BatchRow {
 
     /// Projected rows build their lookup lazily; retain admission for that future cache.
     pub(crate) fn pending_lookup_bytes(&self) -> Result<usize, CassieError> {
-        use crate::executor::retained_memory::{add, lookup_bytes};
+        use cassie_runtime::memory::retained::{add, lookup_bytes};
         if self.lookup.get().is_some() {
             return Ok(0);
         }
@@ -153,8 +154,8 @@ impl BatchRow {
         if self.values.len() < self.values.capacity() {
             return Ok(0);
         }
-        crate::executor::retained_memory::mul(
-            crate::executor::retained_memory::add(self.values.len(), 1)?,
+        cassie_runtime::memory::retained::mul(
+            cassie_runtime::memory::retained::add(self.values.len(), 1)?,
             size_of::<(String, crate::types::Value)>(),
         )
     }

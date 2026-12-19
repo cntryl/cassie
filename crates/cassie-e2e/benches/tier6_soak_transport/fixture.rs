@@ -1,5 +1,5 @@
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 use super::tier6_bootstrap_config::resolve_config;
 use super::workloads::{

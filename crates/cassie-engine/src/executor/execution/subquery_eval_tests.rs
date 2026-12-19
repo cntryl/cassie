@@ -1,8 +1,9 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn make_controls(budget: usize, cancellation: QueryCancellationHandle) -> QueryExecutionControls {
@@ -36,7 +37,7 @@ fn should_check_scalar_cardinality_before_destination_budget() {
     assert!(matches!(
         result,
         Err(QueryError::Cassie(
-            crate::app::CassieError::CardinalityViolation(_)
+            cassie_runtime::CassieError::CardinalityViolation(_)
         ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -177,7 +178,9 @@ fn should_release_destination_with_source_owners_on_move_cancellation_with_width
     let result = retain_rows_observing(rows, &subquery(SubqueryKind::Array), &controls, |_, _| {});
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::Diagnostic(_)))
+        Err(QueryError::Cassie(cassie_runtime::CassieError::Diagnostic(
+            _
+        )))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -196,9 +199,9 @@ fn should_treat_float_power_range_failures_as_non_interruptions() {
         assert!(!is_interruption(error));
     }
     assert!(is_interruption(&QueryError::Cassie(
-        crate::app::CassieError::QueryCanceled
+        cassie_runtime::CassieError::QueryCanceled
     )));
     assert!(is_interruption(&QueryError::Cassie(
-        crate::app::CassieError::DeadlineExceeded
+        cassie_runtime::CassieError::DeadlineExceeded
     )));
 }

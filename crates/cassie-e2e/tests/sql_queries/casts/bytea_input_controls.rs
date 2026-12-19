@@ -1,8 +1,9 @@
 //! BYTEA input on stored rows, cached plans and owned query results.
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_decode_stored_text_given_escape_input_when_a_row_is_cast_to_bytea() {

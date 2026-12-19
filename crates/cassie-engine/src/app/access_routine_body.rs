@@ -3,7 +3,8 @@
 //! A user function runs with the caller's privileges, so its body may touch
 //! only what the caller could touch directly: a body that calls `nextval` or
 //! reads a table is refused for a role that could not issue that call itself.
-use super::{CassieError, CassieSession};
+use super::CassieSession;
+use cassie_runtime::CassieError;
 use std::cell::RefCell;
 
 thread_local! {

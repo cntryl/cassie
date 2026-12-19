@@ -1,9 +1,9 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::accounting::{check_controls, checked_mul, AccountedCandidates, AccountedVectorResult};
-use super::{
-    Cassie, CassieError, DistanceMetric, Instant, ProjectedVectorSearch, VectorIndexRecord,
-};
+use super::{Cassie, DistanceMetric, Instant, ProjectedVectorSearch, VectorIndexRecord};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(super) fn try_hnsw_vector_search_controlled(

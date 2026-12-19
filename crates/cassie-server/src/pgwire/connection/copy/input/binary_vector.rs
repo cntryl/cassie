@@ -1,6 +1,7 @@
 //! Two-pass admitted VECTOR output for binary COPY fields.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::fmt::{self, Write as _};
 
 #[cfg(test)]
@@ -115,7 +116,7 @@ fn decode_with_observer(
     let memory = controls.reserve_query_memory(length)?;
     let mut text = String::new();
     text.try_reserve_exact(length)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if text.capacity() > length {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY vector capacity".into(),

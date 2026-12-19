@@ -4,11 +4,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::app::{
-    Cassie, CassieError, CassieSession, CopyColumn, CopyCommandOwner, CopyIngestOptions,
-    CopyIngestResult, FailureAuthority,
+    Cassie, CassieSession, CopyColumn, CopyCommandOwner, CopyIngestOptions, CopyIngestResult,
+    FailureAuthority,
 };
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CopyStatement, QueryStatement};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(any(test, feature = "transport-test-hooks"))]
 #[path = "copy/binding_accounting_test_hooks.rs"]
@@ -349,7 +352,7 @@ impl CopyFromOperation {
             self.statement.columns.len()
         };
         let (mut metadata, _metadata_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(count, &base)?;
+            cassie_runtime::memory::owned::try_reserve_vec(count, &base)?;
         let declares_id =
             crate::types::row_identity::declares_id(fields.iter().map(|field| field.name.as_str()));
         if self.statement.columns.is_empty() {

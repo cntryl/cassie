@@ -1,7 +1,7 @@
 //! Checked serialized-size accounting for aggregate entry slices.
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "group_array_size.rs"]
 mod group_array_size;
@@ -29,11 +29,11 @@ pub(super) fn json_bytes_controlled(
 
 #[cfg(test)]
 thread_local! {
-    static NEXT_COUNT_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static NEXT_COUNT_CANCEL: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_next_chunk(cancel: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_next_chunk(cancel: cassie_runtime::controls::QueryCancellationHandle) {
     NEXT_COUNT_CANCEL.with(|slot| *slot.borrow_mut() = Some(cancel));
 }
 
@@ -301,7 +301,7 @@ pub(super) fn escaped_payload_bytes_observing(
             0..=0x1f => 6,
             _ => 1,
         };
-        length = crate::executor::retained_memory::add(length, encoded)?;
+        length = cassie_runtime::memory::retained::add(length, encoded)?;
     }
     if value.len() > 1024 {
         controls.check_interruption()?;

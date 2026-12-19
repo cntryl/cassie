@@ -1,8 +1,8 @@
 //! PostgreSQL 18 pattern and regular-expression behavior tracked by #799.
 
-use cassie::app::CassieError;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config, SqlFixture};
 

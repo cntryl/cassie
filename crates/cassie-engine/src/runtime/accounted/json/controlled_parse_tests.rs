@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_match_owned_json_value_parse_with_retain_its_reservation() {
@@ -72,7 +73,7 @@ fn should_admit_owned_json_at_exact_budget_with_deny_below() {
     assert!(matches!(
         super::parse(input, &denied),
         Err(super::ParseError::Controlled(
-            crate::app::CassieError::ResourceLimit(_)
+            cassie_runtime::CassieError::ResourceLimit(_)
         ))
     ));
     assert_eq!(denied.current_query_memory_bytes(), 0);
@@ -94,7 +95,7 @@ fn should_interrupt_owned_json_during_actual_reader_consumption() {
     assert!(matches!(
         result,
         Err(super::ParseError::Controlled(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert!(controls.peak_query_memory_bytes() > 0);
@@ -125,7 +126,7 @@ fn should_report_cancellation_observed_while_serde_unwinds_a_prior_visitor_error
     assert!(matches!(
         result,
         Err(super::ParseError::Controlled(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);

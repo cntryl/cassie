@@ -1,8 +1,8 @@
 //! Engine-owned resource admission and diagnostics for scalar math.
 use super::{QueryError, Value};
-use crate::app::CassieError;
 use crate::types::extended::numeric::{math, Numeric};
 use crate::types::extended::TypeInputError;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "math_power_resource_tests.rs"]
@@ -37,7 +37,7 @@ fn map_error<E>(
 pub(super) fn evaluate(
     name: &str,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::super::EvaluationMemory>,
 ) -> Option<Result<Value, QueryError>> {
     cassie_expressions::math::evaluate(name, args, |base, exponent| {
@@ -49,7 +49,7 @@ pub(super) fn evaluate(
 fn numeric_power(
     base: &Numeric,
     exponent: &Numeric,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::super::EvaluationMemory>,
 ) -> Result<Numeric, QueryError> {
     if let Some(controls) = controls {
@@ -85,7 +85,7 @@ fn numeric_power(
     let mut check = || {
         controls.map_or(
             Ok(()),
-            crate::runtime::QueryExecutionControls::check_interruption,
+            cassie_runtime::controls::QueryExecutionControls::check_interruption,
         )
     };
     let result =

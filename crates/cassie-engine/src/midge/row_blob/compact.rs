@@ -1,7 +1,7 @@
 //! Compact authoritative-field codecs, mapping storage codec errors to engine errors.
 
-use crate::app::CassieError;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(crate) fn encode_compact_value(
     data_type: &DataType,

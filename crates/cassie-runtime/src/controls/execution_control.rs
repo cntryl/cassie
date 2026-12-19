@@ -1,8 +1,9 @@
-//! Engine query controls as the generic subsystem execution control.
+//! Query controls as the generic subsystem execution control.
 
 use cassie_core::request::ExecutionControl;
 
-use super::{CassieError, QueryExecutionControls, QueryMemoryReservation};
+use super::{QueryExecutionControls, QueryMemoryReservation};
+use crate::CassieError;
 
 impl ExecutionControl for QueryExecutionControls {
     type Error = CassieError;

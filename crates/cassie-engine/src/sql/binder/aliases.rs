@@ -3,9 +3,10 @@
 //! Single-relation lowering preserves Collection access paths. Join wrappers
 //! retain the underlying source and supply distinct runtime row qualifiers.
 
-use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
+use cassie_runtime::CassieError;
 
 /// Ordered visible-to-physical fields, including the existing implicit id.
 pub(super) fn columns(

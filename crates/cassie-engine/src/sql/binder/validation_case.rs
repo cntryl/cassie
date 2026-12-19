@@ -1,7 +1,8 @@
 use super::{
-    expression_operand_family, require_compatible_families, require_family, CassieError, DataType,
-    Expr, OperandFamily,
+    expression_operand_family, require_compatible_families, require_family, DataType, Expr,
+    OperandFamily,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn case_operand_family(
     operand: Option<&Expr>,

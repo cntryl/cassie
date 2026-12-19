@@ -949,6 +949,18 @@ the harness works, not an advantage measurement.
 
 When a scenario changes owners without changing behavior, it keeps its existing scenario ID. When a Tier 3 representative case is intentionally repeated as part of a Tier 5 curve, the scale case uses a distinct `perf.scale.*` ID.
 
+In `tier3_system_query`, the exact vector, HNSW, IVFFlat and vectorized join
+closures each execute one query. The join must return 50 distinct in-range
+`user-N` names, each paired with the fixture total `N % 100`. The SQL has
+no ordering requirement. The column aggregate executes 32 queries per
+closure and records one result row per query.
+
+These Tier 3 scenarios retain their IDs, SQL, fixtures and query units.
+Discard earlier rates and normalized counters for the four single-query
+cases. The old accounting reported 2, 4, 4 and 4 operations respectively.
+Discard earlier column cardinality values of 32 as well. Capture fresh
+baselines before using `--baseline` or `STRESS_BASELINE` for these cases.
+
 ## Typed Runners and Timing
 
 Every benchmark declares a typed `BenchmarkTier`; generic tier constructors are not part of the contract.

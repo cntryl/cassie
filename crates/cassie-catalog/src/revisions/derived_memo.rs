@@ -1,27 +1,17 @@
-//! Per-revision memo of metadata the planner and executor derive from the
-//! catalog maps on every statement: each relation's query indexes and its
-//! NOT NULL fields.
-//!
-//! Each [`CatalogRevisions`](super::CatalogRevisions) instance owns one memo,
-//! so a detached or forked catalog, whose maps can differ under the same
-//! binding revision number, never reads another catalog's entries. Every
-//! writer of the maps these derivations read bumps the binding revision, and
-//! a lookup reads the revision before deriving: a concurrent change leaves
-//! the result under the older revision, which no later lookup asks for.
+//! Per-revision memo of metadata derived from one catalog view.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use cassie_sql::catalog_declarations::IndexMeta;
 use parking_lot::RwLock;
-
-use crate::catalog::IndexMeta;
 
 /// Relations remembered per revision; lookups past this derive without
 /// storing, so names that resolve to nothing cannot grow the memo.
 const MAX_RELATIONS: usize = 1_024;
 
-pub(super) type QueryIndexes = Arc<[IndexMeta]>;
-pub(super) type NotNullFields = Arc<BTreeSet<String>>;
+type QueryIndexes = Arc<[IndexMeta]>;
+type NotNullFields = Arc<BTreeSet<String>>;
 
 #[derive(Debug, Default)]
 pub(super) struct DerivedMemo {
@@ -55,10 +45,7 @@ impl DerivedMemo {
             relation,
             |entries| &entries.query_indexes,
             |entries| &mut entries.query_indexes,
-            || {
-                record_derivation();
-                derive().into()
-            },
+            || derive().into(),
         )
     }
 
@@ -73,10 +60,7 @@ impl DerivedMemo {
             relation,
             |entries| &entries.not_null_fields,
             |entries| &mut entries.not_null_fields,
-            || {
-                record_derivation();
-                Arc::new(derive())
-            },
+            || Arc::new(derive()),
         )
     }
 
@@ -102,7 +86,7 @@ impl DerivedMemo {
             entries.reset_to(revision);
         }
         // A newer revision already in the memo means the catalog changed
-        // after this derivation read it.
+        // after this derivation read.
         if entries.revision == revision {
             let stored = map_mut(&mut entries);
             if stored.len() < MAX_RELATIONS {
@@ -112,25 +96,3 @@ impl DerivedMemo {
         derived
     }
 }
-
-#[cfg(test)]
-thread_local! {
-    static DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn derivations() -> usize {
-    DERIVATIONS.with(std::cell::Cell::get)
-}
-
-#[cfg(test)]
-fn record_derivation() {
-    DERIVATIONS.with(|count| count.set(count.get() + 1));
-}
-
-#[cfg(not(test))]
-const fn record_derivation() {}
-
-#[cfg(test)]
-#[path = "derived_memo_tests.rs"]
-mod tests;

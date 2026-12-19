@@ -1,5 +1,5 @@
 //! Derived catalog metadata stays in step with each catalog's own maps.
-use super::super::derived_metadata_derivations as derivations;
+use super::derived_metadata_derivations as derivations;
 use crate::catalog::{Catalog, FieldConstraint, IndexKind, IndexMeta};
 use crate::types::DataType;
 

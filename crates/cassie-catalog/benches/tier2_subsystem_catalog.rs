@@ -4,6 +4,8 @@ use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_catalog::state::CatalogState;
 use cassie_core::catalog::scope::DatabaseMeta;
 
+mod catalog_subsystem_workloads;
+
 const DATABASES: usize = 128;
 
 fn main() {
@@ -48,6 +50,7 @@ fn main() {
             },
         );
     }
+    catalog_subsystem_workloads::measure(&mut runner);
     runner.finish();
 }
 

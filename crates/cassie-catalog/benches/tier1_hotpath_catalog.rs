@@ -1,6 +1,8 @@
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_catalog::LookupScope;
 
+mod catalog_kernel_workloads;
+
 const LOOKUPS_PER_SAMPLE: u64 = 4_096;
 
 fn main() {
@@ -34,6 +36,7 @@ fn main() {
             count
         });
     }
+    catalog_kernel_workloads::run(&mut runner);
     runner.finish();
 }
 

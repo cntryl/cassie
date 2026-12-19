@@ -4,6 +4,8 @@ use cassie::types::Value;
 use cassie_bench_support::{performance_benchmarks, stress};
 use std::time::Instant;
 
+#[path = "tier3_system_generated_sources/catalog.rs"]
+mod catalog;
 #[path = "tier3_system_generated_sources/request_memory.rs"]
 mod request_memory;
 #[path = "tier3_system_generated_sources/runtime.rs"]
@@ -31,6 +33,7 @@ fn main() {
     request_memory::run(&mut runner);
     runtime::run(&mut runner);
     sql::run(&mut runner);
+    catalog::run(&mut runner);
     runner.finish();
 }
 

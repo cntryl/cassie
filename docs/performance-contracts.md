@@ -949,6 +949,8 @@ the harness works, not an advantage measurement.
 
 When a scenario changes owners without changing behavior, it keeps its existing scenario ID. When a Tier 3 representative case is intentionally repeated as part of a Tier 5 curve, the scale case uses a distinct `perf.scale.*` ID.
 
+### Tier 3 query accounting
+
 In `tier3_system_query`, the exact vector, HNSW, IVFFlat and vectorized join
 closures each execute one query. The join must return 50 distinct in-range
 `user-N` names, each paired with the fixture total `N % 100`. The SQL has

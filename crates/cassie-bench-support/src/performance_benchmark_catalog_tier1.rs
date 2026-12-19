@@ -470,17 +470,33 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.sql.identifier_key_lookup",
+        "perf.sql.prebuilt_identifier_key",
         "core_read",
         "identifier_key",
         "tier1_hotpath_sql",
-        "identifier_reference_key",
+        "prebuilt_identifier_key",
         "micro",
         0,
         Tier1,
         Micro,
         Kernel,
         "key",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
+        "perf.sql.dollar_quoted_content",
+        "core_read",
+        "dollar_quoted_content",
+        "tier1_hotpath_sql",
+        "dollar_quoted_content",
+        "micro",
+        0,
+        Tier1,
+        Micro,
+        Kernel,
+        "text",
         Disabled,
         None,
         None
@@ -518,11 +534,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.runtime.error_classification",
+        "perf.runtime.classify_prebuilt_error",
         "core_read",
         "runtime_error",
         "tier1_hotpath_runtime",
-        "error_classification",
+        "classify_prebuilt_error",
         "micro",
         0,
         Tier1,
@@ -582,11 +598,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.ddl.composite_primary_key_name",
+        "perf.ddl.assign_prebuilt_key_name",
         "core_read",
         "ddl",
         "tier1_hotpath_ddl",
-        "composite_primary_key_name",
+        "assign_prebuilt_key_name",
         "micro",
         0,
         Tier1,

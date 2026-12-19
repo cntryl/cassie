@@ -1,45 +1,75 @@
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_core::request::RequestMemory;
+use cassie_core::request::{RequestMemory, RequestMemoryRefusal, RequestMemoryReservation};
 
-const RESERVATIONS_PER_SAMPLE: usize = 128;
+const LEASES: usize = 128;
+const BYTES: usize = 256;
+const BUDGET: usize = LEASES * BYTES;
 
 fn main() {
     let mut runner = stress::runner(
         performance_benchmarks::BenchmarkTier::Tier2,
         "tier2_subsystem_core",
     );
-    let case = stress::StressCase::new("request_memory_reserve_release_batch", "128")
-        .runtime_contract(
-            stress::FixtureDeclaration::new(
-                performance_benchmarks::FixtureClass::Subsystem,
-                128,
-                "tier2_subsystem_core/request_memory",
-            ),
-            stress::OperationUnit::Request,
-        );
+    let case = stress::StressCase::new("shared_lease_batch", "128").runtime_contract(
+        stress::FixtureDeclaration::new(
+            performance_benchmarks::FixtureClass::Subsystem,
+            LEASES,
+            "tier2_subsystem_core/request_memory",
+        ),
+        stress::OperationUnit::Batch,
+    );
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
-        let memory = RequestMemory::new(128 * 1024);
-        runner.measure_counted(
+        should_bound_overlapping_leases_and_release_both_budgets();
+        let shared = RequestMemory::new(BUDGET);
+        let memory = RequestMemory::with_shared_budget(BUDGET + 1, &shared);
+        let mut leases = Vec::with_capacity(LEASES);
+        runner.measure_counted_batch(
             case.metadata(
                 "setup_time_ns",
                 setup_started.elapsed().as_nanos().max(1).to_string(),
-            ),
+            )
+            .parameter("bytes_per_lease", BYTES.to_string()),
+            128,
             || {
-                let mut reserved = 0_u64;
-                for _ in 0..RESERVATIONS_PER_SAMPLE {
-                    let lease = memory
-                        .reserve(256)
-                        .expect("benchmark request reservation should fit");
-                    reserved = reserved.saturating_add(u64::try_from(lease.bytes()).unwrap_or(0));
-                    drop(lease);
-                }
-                std::hint::black_box(reserved);
-                u64::try_from(RESERVATIONS_PER_SAMPLE).unwrap_or(0)
+                reserve_batch(&memory, &mut leases);
+                std::hint::black_box(&leases);
+                leases.clear();
+                1
             },
         );
+        assert_eq!(memory.current_bytes(), 0);
+        assert_eq!(shared.current_bytes(), 0);
     }
     runner.finish();
+}
+
+fn reserve_batch(memory: &RequestMemory, leases: &mut Vec<RequestMemoryReservation>) {
+    for _ in 0..LEASES {
+        leases.push(memory.reserve(BYTES).expect("shared reservation fits"));
+    }
+}
+
+fn should_bound_overlapping_leases_and_release_both_budgets() {
+    // Arrange
+    let shared = RequestMemory::new(BUDGET);
+    let memory = RequestMemory::with_shared_budget(BUDGET + 1, &shared);
+    let mut leases = Vec::with_capacity(LEASES);
+    // Act
+    reserve_batch(&memory, &mut leases);
+    // Assert
+    assert_eq!(leases.len(), LEASES);
+    assert!(matches!(
+        memory.reserve_classified(1),
+        Err(RequestMemoryRefusal::Shared(_))
+    ));
+    for tracker in [&memory, &shared] {
+        assert_eq!(tracker.peak_bytes(), BUDGET);
+        assert_eq!(tracker.current_bytes(), BUDGET);
+    }
+    leases.clear();
+    assert_eq!(memory.current_bytes(), 0);
+    assert_eq!(shared.current_bytes(), 0);
 }

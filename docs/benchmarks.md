@@ -90,9 +90,8 @@ a six-hour job limit. Smoke results are diagnostic. Each timed owner gets its
 own job and report. Manual Bench Smoke runs each timed and product owner
 once at the smoke profile.
 
-Existing benchmark target names and artifact identities are preserved. The
-internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
-respectively.
+The workflows use the registered Cargo target names. The internal registry
+tiers 4, 5, and 6 map to Integration, Endurance, and Soak, respectively.
 
 The registry classifies `relevance_cranfield`, `tier3_application_queries`,
 `tier3_replay_durability` and `tier4_pgwire_fixture_profile` as diagnostics.
@@ -109,6 +108,41 @@ the benchmark owner. Corpus inputs and the downloaded archive are never
 uploaded as workflow artifacts; only product results are retained. Missing
 private input blocks hosted full vector measurement without affecting other
 product or timed runs.
+
+## Compare a kernel with its subsystem
+
+Run a single crate's Tier 1 and Tier 2 owners, then choose a relevant embedded
+case from [the Tier 3 catalog](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier3.rs).
+For example, these commands check SQL identifier and literal handling, parsing,
+and a query that joins two tables.
+
+```sh
+STRESS_PROFILE=smoke cargo bench --locked -p cassie-sql --bench 'tier[12]_*'
+STRESS_PROFILE=smoke cargo bench --locked -p cassie-e2e --bench tier3_system_query -- --workload vectorized_join_query
+```
+
+Read the `operation_unit` and `fixture_rows` metadata together. One core
+batch includes admission and release of all 128 leases. One catalog batch
+creates a detached snapshot and looks up all 128 databases. Runtime reports
+each row materialized into a tracked query result. DDL reports each drop
+plan, including the owned copy of the 128 declarations it consumes.
+
+The following workloads replace older measurements. Capture a fresh
+baseline for each replacement. The [Tier 1](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier1.rs)
+and [Tier 2](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier2.rs)
+catalogs list the corresponding scenario IDs.
+
+| Crate | Retired workload | Current workload |
+| --- | --- | --- |
+| Core | `request_memory_reserve_release_batch` | `shared_lease_batch` |
+| Runtime | `error_classification`, `error_classification_batch` | `classify_prebuilt_error`, `materialize_result_rows` |
+| SQL | `identifier_reference_key` | `prebuilt_identifier_key` |
+| Catalog | `catalog_database_map_batch` | `snapshot_database_lookups` |
+| DDL | `composite_primary_key_name`, `constraint_drop_plan` | `assign_prebuilt_key_name`, `owned_constraint_drop_plan` |
+
+The additional SQL kernel `dollar_quoted_content` isolates matching delimiters.
+For system measurements, follow the [Tier 3 accounting rules](performance-contracts.md#tier-3-query-accounting)
+before comparing historical results.
 
 ## Find application query hotspots
 

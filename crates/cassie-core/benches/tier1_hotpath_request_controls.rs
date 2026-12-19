@@ -23,6 +23,7 @@ fn main() {
         );
     if runner.is_enabled(&memory_case) {
         let setup_started = Instant::now();
+        should_charge_only_live_reservations();
         let memory = RequestMemory::new(RESERVATION_BYTES);
         runner.measure_micro_batch(
             memory_case
@@ -108,4 +109,16 @@ fn verify_cancellation_check_kernel(active: &RequestCancellation) {
         canceled_count, 0,
         "the check kernel observes the canceled handle",
     );
+}
+
+fn should_charge_only_live_reservations() {
+    // Arrange
+    let memory = RequestMemory::new(RESERVATION_BYTES);
+    // Act
+    let lease = memory.reserve(RESERVATION_BYTES).expect("reservation fits");
+    // Assert
+    assert_eq!(memory.current_bytes(), RESERVATION_BYTES);
+    assert!(memory.reserve(1).is_err());
+    drop(lease);
+    assert_eq!(memory.current_bytes(), 0);
 }

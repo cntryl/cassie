@@ -23,6 +23,7 @@ fn main() {
             search_path: &search_path,
             enforce_database_scope: true,
         };
+        should_prepend_only_implicit_catalog(scope);
         runner.measure_micro_batch(case, LOOKUPS_PER_SAMPLE, || {
             let mut count = 0_u64;
             for _ in 0..LOOKUPS_PER_SAMPLE {
@@ -34,4 +35,19 @@ fn main() {
         });
     }
     runner.finish();
+}
+
+fn should_prepend_only_implicit_catalog(scope: LookupScope<'_>) {
+    // Arrange
+    let explicit = vec!["app".into(), "pg_catalog".into()];
+    // Act
+    let implicit_order = scope.relation_search_order();
+    let explicit_order = LookupScope {
+        search_path: &explicit,
+        ..scope
+    }
+    .relation_search_order();
+    // Assert
+    assert_eq!(implicit_order, ["pg_catalog", "app", "public"]);
+    assert_eq!(explicit_order, ["app", "pg_catalog"]);
 }

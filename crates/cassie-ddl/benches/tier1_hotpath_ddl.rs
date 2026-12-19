@@ -9,7 +9,7 @@ fn main() {
         performance_benchmarks::BenchmarkTier::Tier1,
         "tier1_hotpath_ddl",
     );
-    let case = stress::StressCase::new("composite_primary_key_name", "micro").runtime_contract(
+    let case = stress::StressCase::new("assign_prebuilt_key_name", "micro").runtime_contract(
         stress::FixtureDeclaration::new(
             performance_benchmarks::FixtureClass::Kernel,
             0,
@@ -18,22 +18,37 @@ fn main() {
         stress::OperationUnit::Operation,
     );
     if runner.is_enabled(&case) {
+        should_assign_one_generated_name_to_both_fields();
+        let mut fields = primary_key_fields();
         runner.measure_micro_batch(case, ASSIGNMENTS_PER_SAMPLE, || {
-            let mut count = 0_u64;
             for _ in 0..ASSIGNMENTS_PER_SAMPLE {
-                let mut fields = vec![
-                    FieldConstraint::<()>::new("id"),
-                    FieldConstraint::<()>::new("tenant"),
-                ];
-                fields[0].primary_key = true;
-                fields[1].primary_key = true;
                 assign_composite_primary_key_name("bench_table", &mut fields);
                 std::hint::black_box(&fields);
-                count =
-                    count.saturating_add(u64::from(fields.iter().all(|field| field.primary_key)));
+                for field in &mut fields {
+                    field.primary_key_name = None;
+                }
             }
-            count
+            ASSIGNMENTS_PER_SAMPLE
         });
     }
     runner.finish();
+}
+
+fn should_assign_one_generated_name_to_both_fields() {
+    // Arrange
+    let mut fields = primary_key_fields();
+    // Act
+    assign_composite_primary_key_name("bench_table", &mut fields);
+    // Assert
+    assert!(fields
+        .iter()
+        .all(|field| field.primary_key_name.as_deref() == Some("bench_table_pkey")));
+}
+
+fn primary_key_fields() -> [FieldConstraint<()>; 2] {
+    ["id", "tenant"].map(|name| {
+        let mut field = FieldConstraint::new(name);
+        field.primary_key = true;
+        field
+    })
 }

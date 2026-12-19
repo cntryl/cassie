@@ -11,7 +11,7 @@ fn main() {
         performance_benchmarks::BenchmarkTier::Tier2,
         "tier2_subsystem_ddl",
     );
-    let case = stress::StressCase::new("constraint_drop_plan", "128").runtime_contract(
+    let case = stress::StressCase::new("owned_constraint_drop_plan", "128").runtime_contract(
         stress::FixtureDeclaration::new(
             performance_benchmarks::FixtureClass::Subsystem,
             CONSTRAINTS,
@@ -29,27 +29,50 @@ fn main() {
                 field
             })
             .collect::<Vec<_>>();
+        let names = (0..CONSTRAINTS)
+            .map(|index| format!("bench_unique_{index}"))
+            .collect::<Vec<_>>();
+        should_drop_only_the_requested_unique_constraint(&constraints, &names);
         runner.measure_counted(
             case.metadata(
                 "setup_time_ns",
                 setup_started.elapsed().as_nanos().max(1).to_string(),
             ),
             || {
-                let mut planned = 0_u64;
-                for index in 0..CONSTRAINTS {
-                    let name = format!("bench_unique_{index}");
+                for name in &names {
+                    // The planner consumes and mutates an owned copy of the declarations.
                     let plan =
-                        plan_constraint_drop("bench_table", constraints.clone(), &name, false)
+                        plan_constraint_drop("bench_table", constraints.clone(), name, false)
                             .expect("constraint drop plan should succeed")
                             .expect("named constraint should exist");
-                    planned = planned.saturating_add(
-                        u64::try_from(plan.remaining_constraints.len()).unwrap_or(0),
-                    );
+                    std::hint::black_box(plan);
                 }
-                std::hint::black_box(planned);
-                u64::try_from(CONSTRAINTS).unwrap_or(0)
+                u64::try_from(names.len()).expect("operation count fits")
             },
         );
     }
     runner.finish();
+}
+
+fn should_drop_only_the_requested_unique_constraint(
+    constraints: &[FieldConstraint<()>],
+    names: &[String],
+) {
+    // Arrange
+    let index = CONSTRAINTS / 2;
+    let name = &names[index];
+    // Act
+    let plan = plan_constraint_drop("bench_table", constraints.to_vec(), name, false)
+        .expect("valid drop")
+        .expect("named constraint");
+    // Assert
+    assert_eq!(plan.constrained_unique_fields, [format!("field_{index}")]);
+    assert_eq!(plan.remaining_constraints.len(), CONSTRAINTS);
+    for (position, field) in plan.remaining_constraints.iter().enumerate() {
+        assert_eq!(field.unique, position != index);
+        assert_eq!(
+            field.unique_name.as_ref(),
+            (position != index).then_some(&names[position])
+        );
+    }
 }

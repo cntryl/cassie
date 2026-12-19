@@ -187,7 +187,7 @@ fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<Aggreg
             DataType::SmallInt | DataType::Int | DataType::BigInt
         ),
     });
-    maintenance::supported_aggregates(stored, fields)
+    maintenance::supported_aggregates(stored, &fields)
 }
 
 fn affected_groups(

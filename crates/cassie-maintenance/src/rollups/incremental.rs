@@ -387,7 +387,7 @@ pub fn affected_groups<T>(
 #[must_use]
 pub fn supported_aggregates<'a>(
     stored: impl ExactSizeIterator<Item = StoredAggregate<'a>>,
-    fields: impl Clone + Iterator<Item = AggregateField<'a>>,
+    fields: &(impl Clone + Iterator<Item = AggregateField<'a>>),
 ) -> Option<Vec<AggregateSpec>> {
     let mut aggregates = Vec::with_capacity(stored.len());
     let mut has_count = false;
@@ -583,7 +583,7 @@ mod tests {
         }];
 
         // Act
-        let aggregates = supported_aggregates(stored.into_iter(), fields.into_iter());
+        let aggregates = supported_aggregates(stored.into_iter(), &fields.into_iter());
 
         // Assert
         assert_eq!(

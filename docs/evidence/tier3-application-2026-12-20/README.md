@@ -158,6 +158,8 @@ instrumented runtime counters.
    common-expression work against the current versions of those queries.
    [Current expression reuse PR](https://github.com/cntryl/cassie/pull/1945)
 
+   [Tier 3 typed join map results](../tier3-join-maps-2026-12-20/README.md)
+
 3. **Deliver the RBAC terminal result once.** `users_with_permission`
    has the largest historical p95 gap, 442.791 µs. It logged 202 seeks and
    405 right-side inputs for 194 final rows, peaking at 1,814,925 tracked

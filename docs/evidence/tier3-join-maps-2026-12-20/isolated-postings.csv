@@ -1,0 +1,4 @@
+query,metric,baseline_ns,candidate_ns,median_pct,mad_pp,faster,paired_pct
+large_posting_totals,p50_ns,34895.5,33947.5,-1.96523,2.08625,4,-2.53952 -5.90278 -1.39095 0.0 -6.10873 0.24204
+large_posting_totals,p95_ns,36958.0,36875.0,-0.51969,5.84264,3,-4.5956 1.11572 -2.1551 13.68289 -8.12906 13.37429
+large_posting_totals,first_ns,582479.5,590375.0,1.37008,7.17019,2,6.80835 0.04245 -13.29222 2.6977 16.15545 -7.53203

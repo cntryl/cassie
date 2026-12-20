@@ -1,0 +1,15 @@
+query,matched_lanes,output_batches,old_retained_owners,new_retained_owners,old_entries_copied,new_entries_copied,old_peak_bytes,new_peak_bytes
+regional_quarter_rollup,5988,94,564,329,35928,8982,134765,134765
+monthly_sales_trend,1449,6,30,12,7245,0,68330,61538
+regional_category_sales,348,1,7,2,2436,0,115388,101188
+quarter_fact_scan,0,0,0,0,0,0,15487,15487
+effective_permissions,0,0,0,0,0,0,386555,386555
+permission_granted,0,0,0,0,0,0,366538,366538
+permission_ungranted,0,0,0,0,0,0,366540,366540
+user_without_membership,0,0,0,0,0,0,366528,366528
+users_with_permission,0,0,0,0,0,0,1814925,1814925
+profit_and_loss,741,12,78,36,4744,596,277202,273410
+balance_sheet,3760,16,110,60,25784,6448,389246,376622
+cash_flow,1691,16,117,60,12321,2900,237575,230631
+unbalanced_journals,0,0,0,0,0,0,979234,979234
+large_posting_totals,0,0,0,0,0,0,19635,19635

@@ -201,3 +201,86 @@ fn should_reject_other_terminal_keys_without_binding_an_unrelated_index_suffix()
         4
     );
 }
+
+#[test]
+fn should_discharge_distinct_after_ordering_by_the_second_projected_column() {
+    // Arrange
+    let (cassie, session) = repeated_paths();
+    let sql = REVERSE
+        .replace("u.id, u.name", "u.name, u.id")
+        .replace("ORDER BY u.name, u.id", "ORDER BY u.id DESC, u.name");
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]).expect("query");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::String("Bea".into()), Value::Int64(2)],
+            vec![Value::String("Ada".into()), Value::Int64(1)],
+        ]
+    );
+    assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "verified_terminal_order"))
+    );
+}
+
+#[test]
+fn should_use_generic_distinct_when_the_terminal_key_is_omitted() {
+    // Arrange
+    let (cassie, session) = repeated_paths();
+    cassie
+        .execute_sql(
+            &session,
+            "UPDATE chain_users SET name = 'Ada' WHERE id = 2",
+            vec![],
+        )
+        .expect("repeated payload");
+    let sql = REVERSE.replace("u.id, u.name", "u.name");
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]).expect("query");
+
+    // Assert
+    assert_eq!(result.rows(), &[vec![Value::String("Ada".into())]]);
+    assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "bounded_semantic_keys"))
+    );
+}
+
+#[test]
+fn should_keep_generic_distinct_for_a_nonunique_terminal_index() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE final_names (k INT NOT NULL, label TEXT NOT NULL)",
+        "CREATE INDEX names_by_key ON final_names (k)",
+        "INSERT INTO final_names VALUES (101, 'one'), (102, 'two')",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT DISTINCT l.k, l.label
+        FROM chain_grants AS a
+        JOIN chain_permissions AS p ON p.id = a.permission_id
+        JOIN final_names AS l ON l.k = p.id
+        WHERE a.role_id = 30 ORDER BY l.k, l.label";
+
+    // Act
+    let result = cassie.execute_sql(&session, sql, vec![]).expect("query");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::Int64(101), Value::String("one".into())],
+            vec![Value::Int64(102), Value::String("two".into())],
+        ]
+    );
+    assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "bounded_semantic_keys"))
+    );
+}

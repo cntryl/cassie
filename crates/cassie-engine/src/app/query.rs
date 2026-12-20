@@ -152,7 +152,6 @@ impl Cassie {
             || self.catalog_owner.is_some()
             || session.transaction_catalog_overlay().is_some()
             || session.transaction_catalog_snapshot().is_some()
-            || session.current_command_catalog().is_some()
         {
             return None;
         }
@@ -165,6 +164,7 @@ impl Cassie {
             database,
             search_path,
         );
+        // A physical DML plan is independent of row data epochs.
         key.data_epoch = 0;
         key.dml_target = Some(target);
         key.dml_target_identity = identity;
@@ -211,7 +211,6 @@ impl Cassie {
         controls.check_interruption()?;
         if session.transaction_catalog_overlay().is_some()
             || session.transaction_catalog_snapshot().is_some()
-            || session.current_command_catalog().is_some()
         {
             return Ok(false);
         }

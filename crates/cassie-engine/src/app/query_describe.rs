@@ -74,7 +74,6 @@ impl Cassie {
     ) -> Option<cassie_runtime::cache::PlanCacheKey> {
         if session.transaction_catalog_overlay().is_some()
             || session.transaction_catalog_snapshot().is_some()
-            || session.current_command_catalog().is_some()
         {
             return None;
         }

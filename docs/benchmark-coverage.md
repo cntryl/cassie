@@ -752,12 +752,49 @@ or correctness coverage.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Numeric template parsing and Roman conversion, `eval/number_format` | Engine `temporal_functions::evaluate` dispatch for `to_number` | Short signed decimal, parentheses with and without PR, folded Roman, wide values and long templates, invalid input | Inherited signed decimal batch and composed masked numeric evaluation | Numeric projection and mixed grouped SQL over qualifying rows | Exact mantissa/scale or decimal spelling, sign and diagnostic, ASCII directive matches within Unicode templates | Planned | The NUMERIC representation and generic arithmetic belong to core |
 | Numeric and lexical comparison, `values/{semantic,numeric_comparison,numeric_validation}` | Engine predicates, sorting and join comparisons; binder/planner classification | Integer/float boundaries, mixed decimals and scale, signed zero, special floats, text length and Unicode | Numeric projection and semantic grouping | Projected and grouped SQL | Exact ordering and equivalent decimal keys; validation errors in numeric cast and typing tests | Planned | The core comparison kernel has its own audit. Binder and planner own the AST classification paths |
-| SQL mathematical operations, `math`, `math/special` | Scalar function dispatch and admitted numeric-power callback | Numeric rounding, floating power and width buckets | Math after numeric template conversion | Existing SQL function and resource tests | Exact outputs where representable, IEEE special cases and typed errors | Planned | Big-number power scratch and query ownership use the engine callback, with correctness coverage there |
+| SQL mathematical operations, `math`, `math/special` | Scalar function dispatch and admitted numeric-power callback | Numeric rounding, floating power and width buckets | — | Existing SQL function and resource tests | Exact outputs where representable, IEEE special cases and typed errors | Planned | Big-number power scratch and query ownership use the engine callback, with correctness coverage there |
 | Text-family matching, `like`; binary conversions, `encoding`, `eval/bytea_codec` | LIKE predicates, encoding metadata and bytea functions | Exact, prefix, suffix, contains, multibyte escape and multiple wildcards; hex decode and base64 encode | LIKE and numeric projection composition | LIKE predicate in grouped SQL | Exact hits and misses, Unicode and varying string lengths; bytea escape diagnostics in SQL integration tests | Planned | General case conversion, string dispatch and collation live in the engine. Encoding-name lookup is a bounded metadata mapping |
-| Regex compilation, matching, count, replace, SIMILAR translation and resources, `regex` | Regex scalar functions and planner-lowered quantified predicates | Unicode match, flagged counts, captured replacement, SIMILAR translation and budget refusal | — | Existing SQL regex, escape, cancellation and resource integration tests | Exact matches, count, captures and replacement, bounded error and release | Planned | Compiler backends are exercised through the scalar calls. Nullable arguments and cancellation also have semantic tests |
+| Regex compilation, matching, count, replace, SIMILAR translation and resources, `regex` | Regex scalar functions and planner-lowered quantified predicates | Flagged Unicode predicates, start-position counts, captured replacement, SIMILAR translation and budget refusal | — | Existing SQL regex, escape, cancellation and resource integration tests | Exact matches, count, captures and replacement, bounded error and release | Planned | Compiler backends are exercised through the scalar calls. Nullable arguments and cancellation also have semantic tests |
 | JSON documents, numeric containment and mutation paths, `json`, `json_unique_keys` | Engine JSON constructors/functions, containment number comparisons and deletion | Text equality, duplicate-key checks, raw lookup, numeric equivalence and mutation | Document projection and semantic grouping | Existing JSONB numeric and semantic-key SQL tests | Object order, number scale, nested arrays, missing fields and exact errors | Planned | Whole JSON containment and SQL path dispatch live in the engine. Canonical output uses accepted core/runtime formatting |
 | Arrays, typed coercion and copying, `values/{array,context,primitive_copy}` | Bind parameters, casts, array I/O and semantic sorting | Text arrays, multidimensional bounds, NULL elements, quoting, typed comparison and primitive copy | Mixed semantic grouping and coercion | Existing typed array SQL and wire tests | Exact lower bounds, element order, NULL and retained byte checks | Planned | Wire conversion and row materialization have separate runtime/server owners |
 | Temporal parsing, casts and interval template validation, `values/controlled_temporal`, `values/context`, `interval_template` | Query-controlled casts and binds, engine format functions | UTC and shifted timestamps, interval parsing and template validation | Mixed temporal casts and resource checks | Existing wire and temporal SQL contract tests | Equivalent instants, session-sensitive values, budget/refusal and returned type | Planned | Calendar interpretation and format rendering are core/engine operations |
 | Semantic key construction, retained size, hashing/grouping and ordering, `values/{semantic,semantic_index,executor_semantic}` | Grouping, aggregate DISTINCT, sort and join, record and JSONB keys | Scalar, record, JSONB and array keys; estimates, comparison and set lookup | Mixed grouping with duplicates and distinct keys, resource retirement | Grouping and exact ordered results over mixed projected SQL | Cross-type equality and order, exact group cardinality, retained bytes and release | Planned | Generic SQL sorting algorithms and executor dispatch belong to a later crate |
 | CASE, COALESCE, Boolean short-circuit and NULL propagation | Engine predicate and projection dispatch | — | Composed filtered rows and nullable projections | CASE/COALESCE and mixed predicates in embedded grouping | Guard an invalid branch, verify selected values, NULL identity and exact sorted groups | Planned | Embedded SQL exercises the engine's conditional dispatch |
 | Scalar function signatures and eligibility, `functions` | SQL declarations, binding, aggregate classification and planner folding | — | — | Existing binder, scalar dispatch and integration coverage | Selection and diagnostic unit tests | Excluded | The crate's signature tables and AST inspection select functions. Recursive binding and planning use their own benchmark owners. Hash primitive execution lives outside this crate |
+
+### Expressions optimization targets
+
+Six alternating pairs on identical fixtures found that B sped up short
+numeric templates by 24.32% at the paired median. It slowed the long
+Unicode template by 72.54% and the long template with parenthesized input
+by 159.47%. Each long case was slower in all six pairs. Both SQL cases
+had changes below 1% at the paired median and p95. The target is to keep
+the common-input gains and recover the original long-template cost.
+
+| Workload and unit | A median | B median | Candidate median goal |
+| --- | ---: | ---: | ---: |
+| Short decimal, per operation | 51.08 ns | 38.77 ns | ≤32.95 ns |
+| Parenthesized decimal with PR, per operation | 54.04 ns | 39.61 ns | ≤34.85 ns |
+| Long Unicode template, per operation | 63.52 ns | 109.76 ns | ≤63.52 ns |
+| Long template with PR, per operation | 71.16 ns | 184.73 ns | ≤71.16 ns |
+| Inherited decimal batch, per operation | 64.90 ns | 54.42 ns | ≤48.98 ns |
+| 512-row mixed numeric projection, per row | 48.64 ns | 43.18 ns | ≤41.02 ns |
+
+Count a performance gain when at least five of six pairs improve and
+the paired median effect reaches 5% and exceeds twice the median
+absolute deviation. Repeat inconclusive results at fresh matched
+executable paths. Guard wide numeric parsing, invalid input and both
+embedded SQL workloads against a repeatable median or p95 slowdown
+above 5%. The embedded B medians were 2.037 ms and 2.234 ms. Preserve
+256 indexed candidates, 256 and three returned rows, identical peak
+query memory, and zero cache hits or fallbacks.
+
+Stack samples put the long-template cost in `to_number` and the common
+decimal cost in that function, allocator calls and BigInt radix parsing.
+Jev favored keeping the short template check, finding candidate letters
+with standard-library string search on long templates, and accumulating
+coefficients in a machine integer when the input length proves they fit
+(0.60). Keep arbitrary-precision parsing for longer inputs and retain
+the existing Roman converter. The focused probes cover adjacent and
+overlapping directives, UTF-8, the short-input length boundary, sign,
+scale, large coefficients and the established error text.

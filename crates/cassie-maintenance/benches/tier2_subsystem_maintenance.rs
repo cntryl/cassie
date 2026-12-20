@@ -1,3 +1,16 @@
+#[path = "maintenance_workloads/projection_decision_oracles.rs"]
+mod projection_decision_oracles;
+#[path = "maintenance_workloads/projection_reference_oracles.rs"]
+mod projection_reference_oracles;
+#[path = "maintenance_workloads/retention_oracles.rs"]
+mod retention_oracles;
+#[path = "maintenance_workloads/rollup_fixture.rs"]
+mod rollup_fixture;
+#[path = "maintenance_workloads/rollup_subsystem_oracles.rs"]
+mod rollup_subsystem_oracles;
+#[path = "maintenance_workloads/tier2.rs"]
+mod tier2;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -44,6 +57,7 @@ fn main() {
             },
         );
     }
+    tier2::run(&mut runner);
     runner.finish();
 }
 

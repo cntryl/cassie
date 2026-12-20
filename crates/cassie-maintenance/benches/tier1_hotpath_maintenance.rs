@@ -1,3 +1,16 @@
+#[path = "maintenance_workloads/duration_oracles.rs"]
+mod duration_oracles;
+#[path = "maintenance_workloads/projection_hotpath_oracles.rs"]
+mod projection_hotpath_oracles;
+#[path = "maintenance_workloads/retention_failure_oracle.rs"]
+mod retention_failure_oracle;
+#[path = "maintenance_workloads/rollup_fixture.rs"]
+mod rollup_fixture;
+#[path = "maintenance_workloads/rollup_hotpath_oracles.rs"]
+mod rollup_hotpath_oracles;
+#[path = "maintenance_workloads/tier1.rs"]
+mod tier1;
+
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_maintenance::retention::{due_window_preparation, DueWindowPreparation, ScheduleState};
 
@@ -30,6 +43,7 @@ fn main() {
             WINDOWS_PER_SAMPLE
         });
     }
+    tier1::run(&mut runner);
     runner.finish();
 }
 

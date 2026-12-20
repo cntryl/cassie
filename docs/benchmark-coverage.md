@@ -20,8 +20,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 8 | cassie-expressions | Reviewed, accepted for the next crate |
 | 9 | cassie-planner | Reviewed, accepted for the next crate |
 | 10 | cassie-search | Reviewed, accepted for the next crate |
-| 11 | cassie-binder | Measured, awaiting review |
-| 12–15 | cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
+| 11 | cassie-binder | Accepted |
+| 12 | cassie-maintenance | In qualification |
+| 13–15 | cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
 
@@ -1041,3 +1042,38 @@ peaks of 28,292 and 815,550 bytes. Three type-selection kernels were
 about 1–2 ns slower in C. The report records the disassembly and
 fresh-path controls, including +0.30% for whole-statement binding
 and +4.15% for mixed conditional coercion.
+
+## Maintenance audit
+
+The original schedule kernel exercises five dispatch states through
+`due_window_preparation`. It never parses a retention duration. The
+inherited window batch composes timestamp conversion, duration parsing,
+cutoff subtraction, millisecond conversion, and completion. It is
+the inherited benchmark on the changed production path.
+
+The sole maintenance production change between `3d764419` and
+`46ba6fa4` is in `retention/window.rs`. The original implementation
+allocates a lowercase copy of the unit. The checkpoint trims one
+ASCII plural suffix and compares units case-insensitively without
+that allocation. The comparison restores only the original production
+body and retains the current regression tests. Both implementations
+must keep the same Unicode whitespace, integer parsing, checked
+arithmetic, and diagnostic order.
+
+Existing `tier5_scaling_lifecycle` cases exercise explicit retention
+and full rollup refresh at 100k source rows. The projection rebuild
+cases use 10k, 100k, and 250k source rows, and full verification and
+repair each use 100k. These disk cases use their own source-row cadence.
+They provide capacity coverage for lifecycle operations. The embedded
+retention and incremental cases count completed SQL statements and
+verify the work performed per statement.
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Duration and cutoff conversion, `retention::window` | Policy enforcement, scheduled cutoff and progress | Valid, mixed-case and plural, Unicode whitespace, invalid amount and unit, overflow, timestamp conversion | Inherited window batch | Stationary explicit enforcement at a fixed UTC instant | Exact durations, cutoff, retained rows, skipped NULLs and error messages | Implemented | CREATE validates the policy with separate SQL-side rules. Explicit enforcement reaches the maintenance parser on every invocation |
+| Dispatch, pending windows, and policy state, `retention` | External DUE tick, explicit enforcement, committed and failed batch bookkeeping | Inherited schedule states and isolated failure progress | Small and batch-sized policy compositions | Explicit enforcement and existing scheduled/recovery integration tests | Early tick, resumable work, legacy duration, scoped ownership, cursor and timestamps | Implemented | Scheduled deletion advances durable progress. The recovery suites exercise that changing state. The stationary timing requires the same scan on every invocation |
+| Canonical aggregate and predicate SQL, `rollup_expression`, `rollups` | Bind, create, persist, reload, and match eligible rollup rewrites | Aggregate and predicate rendering, definition comparison, result type and order-column lookup | Existing definition and rewrite tests | Incremental-update fixture verifies a query using the published result | Quoted identifiers, escaped literals, supported shapes, deterministic definition and result columns | Implemented | Engine binding and SQL rewrite own the full query setup. The rendering kernel isolates the crate's SQL construction |
+| Incremental admission and affected groups, `rollups::incremental` | Mutation-triggered refresh and publication | Refresh eligibility and fallback reason | Small, capped, and overflow group decisions and aggregate admission | Incremental update on a known UTC-day group | Old and new keys, duplicates, nulls, negative time and eligible versus rejected changes. Existing unit tests cover the 64 KiB retained-key boundary | Implemented | Engine owns native-index matching and publication generation. The maintenance crate owns the 256-group and retained-key byte limits |
+| Aggregate state, result payload, and persisted identity, `rollups::{incremental,group_payload,row_identity}` | Per-group indexed refresh, rebuild and rollup output | Stable bucket and group identity | Small and larger mixed COUNT, SUM, MIN and MAX payloads | Incremental update with exact rollup result plus existing full-refresh capacity workload | Null inputs, order independence, integer overflow, JSON payload and exact identity | Implemented | Disk refresh has a separate Tier 5 source-row cadence and retention configuration |
+| Materialized projection schema, output, definitions, and index eligibility, `projections` | Generation build, update, index matching and reload | Projection metadata and identity decisions | Small and wide reference, schema and output batches | Existing materialized projection SQL and lifecycle suites | Traversal order, duplicate references, output relabeling, type and index admission, identity sensitivity to case and position | Implemented | Publication and storage are engine-owned lifecycle operations. Existing integration suites verify their coupled result |
+| Manifest admission, verification scope, and repair, `projections::{manifest,verification,repair_plan}` | Engine generation verification, administrative repair and output selection | Metadata decision fixture | Small and wide projection decision batches | Existing verification and repair suites plus full-verification capacity workload | Exact version, generation and collection checks, refusal paths, repair scope and consent | Implemented | The crate validates metadata and plans bounded work. Reading storage, executing repair, and publishing generations use existing engine owners |

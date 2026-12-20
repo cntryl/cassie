@@ -1,3 +1,6 @@
+#[path = "support/alp_workloads.rs"]
+mod alp_workloads;
+
 #[path = "support/sales_rows.rs"]
 mod sales_rows;
 
@@ -99,6 +102,7 @@ fn main() {
             });
         }
     }
+    alp_workloads::measure(&mut runner);
     runner.finish();
 }
 

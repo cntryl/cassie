@@ -1,3 +1,6 @@
+#[path = "support/snapshot_range.rs"]
+mod snapshot_range;
+
 #[path = "support/heap_lanes.rs"]
 mod heap_lanes;
 
@@ -16,6 +19,7 @@ const WORKLOAD: &str = "tier2_subsystem_storage";
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier2, WORKLOAD);
     measure_heap_lanes(&mut runner);
+    snapshot_range::measure(&mut runner);
     let lookup = declared_case("prepared_index_lookup", stress::OperationUnit::Lookup);
     let batch = declared_case("prepared_write_batch", stress::OperationUnit::Batch);
     let read = runner.is_enabled(&lookup);

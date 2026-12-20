@@ -60,6 +60,8 @@ mod planner;
 mod queries;
 #[path = "tier3_system_query/search.rs"]
 mod search;
+#[path = "tier3_system_query/storage.rs"]
+mod storage;
 #[path = "support/stress.rs"]
 pub mod stress;
 #[path = "support/workloads.rs"]
@@ -75,6 +77,7 @@ fn main() {
     binder::run(&mut runner);
     maintenance::run(&mut runner);
     mutations::run(&mut runner);
+    storage::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

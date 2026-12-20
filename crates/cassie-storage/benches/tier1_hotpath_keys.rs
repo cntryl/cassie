@@ -1,3 +1,6 @@
+#[path = "support/key_frames.rs"]
+mod key_frames;
+
 use cassie_bench_support::{performance_benchmarks, stress};
 
 use cassie_storage::adapter::benchmark_row_key_round_trip;
@@ -31,6 +34,7 @@ fn main() {
             KEYS_PER_SAMPLE
         });
     }
+    key_frames::measure(&mut runner);
     runner.finish();
 }
 

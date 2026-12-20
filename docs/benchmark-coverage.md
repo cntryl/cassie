@@ -22,8 +22,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 10 | cassie-search | Reviewed, accepted for the next crate |
 | 11 | cassie-binder | Accepted |
 | 12 | cassie-maintenance | Accepted |
-| 13 | cassie-mutations | Measured, awaiting review |
-| 14–15 | cassie-storage, cassie-executor | Pending |
+| 13 | cassie-mutations | Accepted |
+| 14 | cassie-storage | In qualification |
+| 15 | cassie-executor | Pending |
 
 ## Core audit
 
@@ -1255,3 +1256,36 @@ identity and TRUNCATE measurements within the guard. The initial
 12-table reference-proof p95 increase of 6.64% did not recur in
 its focused repeat, which measured −3.26% at p95.
 [Candidate pairs](evidence/mutations-2026-12-20/candidate.csv) · [Focused reference-proof pairs](evidence/mutations-2026-12-20/composed-controls.csv)
+
+## Storage audit
+
+This pass holds published Midge 0.11.2 and previously accepted crates
+fixed. The historical production diff changes the borrowed component
+framing in key_codec.rs and the scaled float conversion in
+column_batch_format_v1/alp.rs. A restores production code from
+3d764419 in those two files and retains the current semantic tests.
+B keeps the changes from 46ba6fa4.
+
+The inherited targets cover twelve kernels and ten subsystem cases.
+The new suite adds ten kernels, one native snapshot scenario and two
+embedded ALP statements. The compact indexed upsert from the mutations
+checkpoint supplies a third embedded control. The ALP fixture uses a
+secondary column index on a heap table. The existing storage-mode
+campaign covers primary column tables.
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Key and prefix framing, key_codec and adapter::key_encoding | Row lookup, catalog and artifact addresses, native prefix bounds | Row-key round trip and empty, binary, ordered and multi-part framing | Prepared point lookup and native snapshot range | Indexed upsert and existing mixed-order scalar query | Flat published LexKey bytes, prefix termination and order | Implemented | Namespaces and individual artifact families share the framing |
+| Scalar keys, bounds and reservations, scalar_index and adapter::scalar_indexes | SQL equality and range probes, unique writes and expression indexes | Signed numeric and text key correctness | Bounded range/snapshot and prepared read/write | Upsert, binder index seek and mixed-direction scalar scan | Exact owner, native bounds, scan counts and SQL/reopened ordering | Implemented and associated | Eligibility belongs to planner and binder |
+| Heap codec, row_blob and adapter::storage_conversion | Row publication, materialization and projected reads | Small typed round trip and four sales kernels | Eight typed heap lane variants | Paired heap/column, typed primitive and replay read fixtures | Narrow, wide, nullable and text data, typed row equivalence | Associated | Per-field SQL coercion is covered in expressions and executor |
+| Column codecs, column_batch_format_v1 | Secondary index builds and selected or typed reads | Integer, ALP and FSST chunks plus ALP scale, nullable decode and plain fallback | Existing paired automatic/plain column codec cases | 100k ALP creation/projection and primary column workloads | Exact float bits, NULLs, partial blocks, chosen codecs and work | Implemented | Midge compression is native. Corruption and recovery retain their own tests |
+| Point reads, snapshots, bounds and caches, adapter::transactions and streaming_scans | Pinned snapshots, typed pages, bounded document and index scans | Shared key and row kernels | Prepared reads, typed lanes and pinned native range | Ordered dashboard, replay read campaign and storage modes | Exact range order, held versus fresh values, typed read and memory evidence | Implemented and associated | Native cache saturation is part of product capacity profiles |
+| Write batches, overlays, sidecars and publication, adapter::documents and publication | INSERT/COPY, replay, derived index maintenance and atomic commits | Shared row, key and column kernels | Prepared transaction batch and snapshot visibility | ALP creation, upsert, replay durability and sustained projection writes | Exact source/returned row counts, stable generations and encoded bytes | Implemented and associated | Native fault injection and concurrency scheduling stay in deterministic correctness tests |
+| Retrieval sidecars and metadata, adapter::vector_indexes, fulltext_retrieval, time_series_indexes, graph_catalog_entries and cardinality_stats | Retrieval, ordered time-series scans, graph scans and statistics | Existing codec and retrieval kernels | Existing retrieval and catalog subsystems | Accepted search, vector, graph, time-series and maintenance workloads | Independent result and candidate checks, fallback and source generation | Associated | Algorithm, ranking and optimizer changes belong to their owning crates |
+| Lifecycle, layout and recovery, adapter::core, databases, storage_compatibility and verification | Open or retire families, cleanup, reopen and recovery | — | Native storage lifecycle tests | Replay durability and existing recovery profiles | Real persisted layout, reopen and exact committed state | Associated | Restart, cloud, corruption and writer handoff require their own environments and tests |
+
+Issues [#1862](https://github.com/cntryl/cassie/issues/1862),
+[#1863](https://github.com/cntryl/cassie/issues/1863) and
+[#1872](https://github.com/cntryl/cassie/issues/1872) cover separate
+read, executor and write orchestration work. The published parent
+lookup in [#1914](https://github.com/cntryl/cassie/pull/1914) stays fixed.

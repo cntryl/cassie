@@ -17,9 +17,9 @@ pub(super) type Statistics = HashMap<String, CollectionCardinalityStats>;
 
 pub(super) const JOIN_CASES: [(&str, usize, usize); 6] = [
     ("3-selective", 3, 48),
-    ("6-connected", 6, 4),
-    ("6-deferred-on", 6, 4),
-    ("8-exhaustive", 8, 1),
+    ("6-connected", 6, 256),
+    ("6-deferred-on", 6, 256),
+    ("8-exhaustive", 8, 64),
     ("9-greedy", 9, 24),
     ("3-ineligible", 3, 128),
 ];

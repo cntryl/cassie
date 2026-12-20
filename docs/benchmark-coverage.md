@@ -22,7 +22,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 10 | cassie-search | Reviewed, accepted for the next crate |
 | 11 | cassie-binder | Accepted |
 | 12 | cassie-maintenance | Accepted |
-| 13 | cassie-mutations | In qualification |
+| 13 | cassie-mutations | Measured, awaiting review |
 | 14–15 | cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -1161,6 +1161,11 @@ pairs moved −0.15% at the median and +0.08% at p95.
 
 ## Mutations audit
 
+All 27 cases ran on the three comparison builds. The local evidence
+includes baseline, candidate and focused control pairs, with exact
+work and memory observations for both embedded upserts.
+[Mutation benchmark evidence](evidence/mutations-2026-12-20/README.md)
+
 The inherited microbenchmark classifies 65,536 conflicts per
 invocation. The inherited batch builds 4,096 INSERT payloads per
 sample with 32 invocations of 128 rows. Its three selected columns
@@ -1189,12 +1194,12 @@ conflict and EXCLUDED route in the engine on stationary tables.
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| INSERT cells and payload, `insert_payload::build_insert_payload` | INSERT VALUES and SELECT engine adapters before default evaluation and constraints | Typed and unknown literals, DEFAULT, SQL NULL and failed encoding | Inherited three-field batch and mixed typed payload pipelines | Indexed upsert through normal INSERT | Exact JSON keys and values, omitted defaults, explicit JSON SQL NULL, callback ordering and failure propagation | Implemented | Engine owns type coercion, evaluation, default lookup, memory admission and publication |
-| EXCLUDED values and conflict state, `insert_payload::build_excluded_arguments`, `conflict` | INSERT conflict filter and assignment, duplicate target enforcement | Narrow and wide name maps, unsupported payload, insert/skip/update/refusal | Sparse and wide EXCLUDED pipeline | Indexed conflicting upsert with typed RETURNING | Exact keys for dots and quotes, absent-field SQL NULL, typed JSON and array values, first field match, one update per source target | Implemented | Engine resolves index arbiters and the target row and owns statement staging. Separate atomicity and conflict suites exercise those contracts |
-| Source width and generated identity admission, `insert_source`, `apply_identity_policy` | INSERT VALUES/SELECT shape checks and identity changes before defaults | — | Source width, identity rejection and multi-row projection | Existing INSERT SELECT and identity suites | First mismatched width, wildcard width, user and system overrides, output fields in source order and SQLSTATE 428C9 | Implemented | Sequences and query execution are engine-owned. The crate owns which values reach them |
-| Predicate classification and RETURNING types, `write::{equality,returning_types}` | Keyed UPDATE/DELETE candidate selection, staged composite equality, and array-aware RETURNING input preparation | Conjunction and equality extraction, exact and parsed field names | Wider predicate and output schemas | Existing keyed UPDATE and array RETURNING tests. New upserts verify adjacent typed results | Top-level AND order, OR and NULL refusal, reverse equality, exact name precedence, typed misses | Implemented | The upsert fixture returns scalar and text values from proposals with a JSON field. The crate's RETURNING type helper attaches input metadata for schemas with array columns. Engine owns the final projected column types and row admission |
-| Array update shape, `write::array_assignment` | UPDATE array elements and slices after binding | In-bounds advance, growth and refusal | Decode, grow and replace stored arrays | Existing UPDATE array suites | Nonstandard lower bounds, NULL gaps, JSON array element shape, source length and resource SQLSTATE | Implemented | Core owns stored array codec and absolute dimension limits. Engine owns assignment expression evaluation and staged writes |
-| Referential actions, row-wait witness capture, and truncate scope, `write::{referential_action,referential_row_wait,truncate}` | DELETE/UPDATE constraint handling, wait and recheck for shared publication, TRUNCATE dependencies | Stored action admission and default policy | Catalog-backed reverse witnesses and cyclic graph expansion | Existing cascade, staged DELETE/UPDATE, row-wait and TRUNCATE suites | Exact action, changed versus unchanged witness, reservation release, cycle and case deduplication, first missing reference | Implemented | Engine owns parent lookups, locking, waits and Midge commit. The batch parent lookup in #1872 is separate engine/storage work |
+| INSERT cells and payload, `insert_payload::build_insert_payload` | INSERT VALUES and SELECT engine adapters before default evaluation and constraints | Typed and unknown literals, DEFAULT, SQL NULL and failed encoding | Inherited three-field batch and mixed typed payload pipelines | Indexed upsert through normal INSERT | Exact JSON keys and values, omitted defaults, explicit JSON SQL NULL, callback ordering and failure propagation | Measured | Engine owns type coercion, evaluation, default lookup, memory admission and publication |
+| EXCLUDED values and conflict state, `insert_payload::build_excluded_arguments`, `conflict` | INSERT conflict filter and assignment, duplicate target enforcement | Narrow and wide name maps, unsupported payload, insert/skip/update/refusal | Sparse and wide EXCLUDED pipeline | Indexed conflicting upsert with typed RETURNING | Exact keys for dots and quotes, absent-field SQL NULL, typed JSON and array values, first field match, one update per source target | Measured and optimized | Engine resolves index arbiters and the target row and owns statement staging. Separate atomicity and conflict suites exercise those contracts |
+| Source width and generated identity admission, `insert_source`, `apply_identity_policy` | INSERT VALUES/SELECT shape checks and identity changes before defaults | — | Source width, identity rejection and multi-row projection | Existing INSERT SELECT and identity suites | First mismatched width, wildcard width, user and system overrides, output fields in source order and SQLSTATE 428C9 | Measured | Sequences and query execution are engine-owned. The crate owns which values reach them |
+| Predicate classification and RETURNING types, `write::{equality,returning_types}` | Keyed UPDATE/DELETE candidate selection, staged composite equality, and array-aware RETURNING input preparation | Conjunction and equality extraction, exact and parsed field names | Wider predicate and output schemas | Existing keyed UPDATE and array RETURNING tests. New upserts verify adjacent typed results | Top-level AND order, OR and NULL refusal, reverse equality, exact name precedence, typed misses | Measured | The upsert fixture returns scalar and text values from proposals with a JSON field. The crate's RETURNING type helper attaches input metadata for schemas with array columns. Engine owns the final projected column types and row admission |
+| Array update shape, `write::array_assignment` | UPDATE array elements and slices after binding | In-bounds advance, growth and refusal | Decode, grow and replace stored arrays | Existing UPDATE array suites | Nonstandard lower bounds, NULL gaps, JSON array element shape, source length and resource SQLSTATE | Measured | Core owns stored array codec and absolute dimension limits. Engine owns assignment expression evaluation and staged writes |
+| Referential actions, row-wait witness capture, and truncate scope, `write::{referential_action,referential_row_wait,truncate}` | DELETE/UPDATE constraint handling, wait and recheck for shared publication, TRUNCATE dependencies | Stored action admission and default policy | Catalog-backed reverse witnesses and cyclic graph expansion | Existing cascade, staged DELETE/UPDATE, row-wait and TRUNCATE suites | Exact action, changed versus unchanged witness, reservation release, cycle and case deduplication, first missing reference | Measured | Engine owns parent lookups, locking, waits and Midge commit. The batch parent lookup in #1872 is separate engine/storage work |
 
 ### Mutations optimization targets
 
@@ -1231,3 +1236,22 @@ encoder diagnostics and unrelated mutation paths against a
 repeatable median or p95 increase above 5%. Preserve exact
 rows, lookup and publication counters, cache behavior and
 tracked query memory.
+
+### Mutations results
+
+Pre-sizing the EXCLUDED map met all three local goals. Paired
+medians fell 15.35% to 0.958 µs for eight fields, 15.36% to
+7.461 µs for 64 dense fields, and 9.67% to 28.627 µs per
+composed dense row. Each target improved in all six pairs. The
+sparse shapes moved less than the 5% minimum gain threshold.
+
+The 100,000-row compact and wide upserts stayed within the
+regression guard. Their paired medians moved −0.72% and −1.49%,
+and their p95s moved −0.37% and −0.89%. Each operation updated
+and returned one source row with zero timed native scan entries,
+zero result-cache hits, and unchanged tracked peaks of 8,927 and
+53,532 bytes. Fresh six-pair controls kept the predicate, array,
+identity and TRUNCATE measurements within the guard. The initial
+12-table reference-proof p95 increase of 6.64% did not recur in
+its focused repeat, which measured −3.26% at p95.
+[Candidate pairs](evidence/mutations-2026-12-20/candidate.csv) · [Focused reference-proof pairs](evidence/mutations-2026-12-20/composed-controls.csv)

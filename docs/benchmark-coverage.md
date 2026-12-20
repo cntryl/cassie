@@ -1396,3 +1396,36 @@ seeding. Issues [#1674](https://github.com/cntryl/cassie/issues/1674),
 [#1862](https://github.com/cntryl/cassie/issues/1862) and
 [#1863](https://github.com/cntryl/cassie/issues/1863) concern separate
 feature or orchestration scopes.
+
+### Executor optimization targets
+
+Six alternating comparisons show the historical word-at-a-time
+change reduced the inherited 2,048-flag benchmark by 82.51%.
+The three-flag case increased 17.17% in the same comparisons.
+The two nullable heap aggregates improved by 6.22% and 5.28%.
+The skewed merge fixture gives a separate baseline for the
+unchanged merge walk. Its 8,192 lower distinct keys repeatedly
+encounter one stationary run of 512 equal keys.
+
+The sparse bitmap profile put 3,462 samples in the collection
+loop that assembles words. The skewed merge profile put 3,789
+samples in the measured merge closure with the run walk inlined.
+Source and independent probes confirm that eight Boolean lanes
+can be gathered in their existing bit order, and that a merge
+step needs run boundaries only for the side or sides it advances.
+
+| Workload | Measured baseline | Candidate median goal |
+| --- | ---: | ---: |
+| Mixed bitmap, 2,048 flags | 364.837 ns | ≤255.386 ns |
+| Sparse bitmap, 2,048 flags | 391.714 ns | ≤274.200 ns |
+| Three mixed flags versus original | 9.640 ns | ≤10.122 ns |
+| Skewed merge walk, 2,048 input rows | 273.094 µs | ≤27.309 µs |
+| Embedded skewed merge | 168.284 ms | ≤156.504 ms |
+
+Claim a gain only with at least five faster pairs out of six,
+a paired median reduction of at least 5% and a reduction beyond
+twice the median absolute deviation. Check both median and p95
+for the three-flag case against A. Use a 5% regression guard
+against B for homogeneous flags, balanced merge, the typed heap
+queries and unrelated controls. Preserve raw validity words,
+nullable results, operator paths, exact counts and memory limits.

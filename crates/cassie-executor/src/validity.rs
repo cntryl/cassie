@@ -66,20 +66,145 @@ impl Validity {
 
     #[must_use]
     pub fn from_flags(flags: &[bool]) -> Self {
+        if flags.len() < 8 {
+            let packed = pack_tail(flags);
+            return if packed == (1_u8 << flags.len()) - 1 {
+                Self::AllValid
+            } else if packed == 0 {
+                Self::AllNull
+            } else {
+                Self::Bitmap(vec![u64::from(packed)])
+            };
+        }
         if flags.iter().all(|valid| *valid) {
             return Self::AllValid;
         }
         if flags.iter().all(|valid| !*valid) {
             return Self::AllNull;
         }
-        let words = flags
-            .chunks(64)
-            .map(|chunk| {
-                chunk.iter().enumerate().fold(0_u64, |word, (bit, &valid)| {
-                    word | (u64::from(valid) << bit)
-                })
-            })
-            .collect();
+
+        let (full_words, tail) = flags.as_chunks::<64>();
+        let mut words = Vec::with_capacity(flags.len().div_ceil(64));
+        words.extend(full_words.iter().map(|flags| {
+            let (octets, _) = flags.as_chunks::<8>();
+            u64::from_le_bytes(std::array::from_fn(|index| pack_octet(octets[index])))
+        }));
+        if !tail.is_empty() {
+            words.push(pack_partial_word(tail));
+        }
         Self::Bitmap(words)
+    }
+}
+
+fn pack_octet(flags: [bool; 8]) -> u8 {
+    // Each input byte is zero or one. The multiplier moves those low
+    // bits into their respective lane positions in the high byte.
+    u64::from_le_bytes(flags.map(u8::from))
+        .wrapping_mul(0x0102_0408_1020_4080)
+        .to_le_bytes()[7]
+}
+
+fn pack_tail(flags: &[bool]) -> u8 {
+    flags
+        .iter()
+        .rev()
+        .fold(0, |byte, &valid| (byte << 1) | u8::from(valid))
+}
+
+fn pack_partial_word(flags: &[bool]) -> u64 {
+    let (octets, tail) = flags.as_chunks::<8>();
+    let mut bytes = [0; 8];
+    for (byte, flags) in bytes.iter_mut().zip(octets) {
+        *byte = pack_octet(*flags);
+    }
+    if !tail.is_empty() {
+        bytes[octets.len()] = pack_tail(tail);
+    }
+    u64::from_le_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_pack_every_octet_across_word_boundaries() {
+        // Arrange
+        for byte in 0..=u8::MAX {
+            for octet in 0..9 {
+                let mut flags = [false; 73];
+                flags[72] = true;
+                for bit in 0..8 {
+                    flags[octet * 8 + bit] = byte & (1 << bit) != 0;
+                }
+                let mut expected = [0_u64, 1_u64 << 8];
+                expected[octet / 8] |= u64::from(byte) << ((octet % 8) * 8);
+
+                // Act
+                let actual = Validity::from_flags(&flags);
+
+                // Assert
+                let Validity::Bitmap(words) = actual else {
+                    panic!("one mixed octet fixture must retain bitmap words");
+                };
+                assert_eq!(words, expected, "octet {octet}, input {byte:#04x}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_keep_mixed_tail_bits_in_lane_order() {
+        // Arrange
+        for len in [3_usize, 7, 8, 9, 63, 64, 65, 127, 128, 129] {
+            let mut flags = vec![false; len];
+            let last = len - 1;
+            flags[0] = true;
+            flags[last] = true;
+            let mut expected = vec![0_u64; len.div_ceil(64)];
+            expected[0] = 1;
+            expected[last / 64] |= 1_u64 << (last % 64);
+
+            // Act
+            let actual = Validity::from_flags(&flags);
+
+            // Assert
+            assert!(flags
+                .iter()
+                .enumerate()
+                .all(|(lane, expected)| { actual.is_valid(lane) == *expected }));
+            let Validity::Bitmap(words) = actual else {
+                panic!("nonhomogeneous lanes require a bitmap");
+            };
+            assert_eq!(words, expected, "{len} flags");
+        }
+    }
+
+    #[test]
+    fn should_preserve_canonical_constructor_rules() {
+        // Arrange
+        let valid = [true; 129];
+        let null = [false; 129];
+
+        // Act
+        let empty_flags = Validity::from_flags(&[]);
+        let empty_values = Validity::from_values(&[]);
+        let empty_words = Validity::from_words(&[], 0);
+        let invalid_words = Validity::from_words(&[0, 2], 65);
+
+        // Assert
+        assert!(matches!(empty_flags, Validity::AllValid));
+        assert!(matches!(empty_values, Validity::AllNull));
+        assert!(matches!(empty_words, Some(Validity::AllValid)));
+        assert!(invalid_words.is_none());
+        for len in [1, 7, 8, 9, 63, 64, 65, 127, 128, 129] {
+            assert!(matches!(
+                Validity::from_flags(&valid[..len]),
+                Validity::AllValid
+            ));
+            assert!(matches!(
+                Validity::from_flags(&null[..len]),
+                Validity::AllNull
+            ));
+        }
     }
 }

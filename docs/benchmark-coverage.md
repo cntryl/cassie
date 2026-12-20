@@ -692,6 +692,37 @@ establish provider generation costs.
 | Deterministic local generation, output conversion and normalization, `local/provider.rs` | Source-derived vectors and uncached query embeddings | Existing 768-dimension query plus single-output, partial-output, short and long input, Unicode and both domains | Existing 32-document case plus small, mixed large and controlled batches | Embedded source-derived SQL UPDATE on a populated table | Check bit representation against the original one-shot reference, exact order, dimension and finite unit length | Planned | Every generated vector exercises normalization. Its private degenerate-output fallback is suitable for a focused correctness oracle if normalization changes |
 | Provider setup and empty input, `local/provider.rs`, `{openai,compatible,tei,ollama,voyage,cohere}/provider.rs` | Cassie startup and provider trait calls | Local empty-text input and untimed admission control | Empty-batch preflight and live loopback providers with explicit configuration and request counts | Engine startup and configuration tests | Invalid models, dimensions and batch limits use existing correctness tests; an empty batch produces no requests | Planned | Client construction and wiring run at startup. Fixture setup remains outside request timing |
 | Request preparation, chunking and response mapping, remote provider modules | Embedding provider trait dispatch for query and document generation | — | Deterministic bound loopback requests for all six adapters | Embedded provider integration tests exercise routing and write admission | Payload options, uneven final batch, order, independent known vectors, exact request counts, response format families | Planned | Shape construction, serialization, HTTP and decoding are private pieces of the process. Tier 2 exercises them together. Third-party inference and WAN latency are outside the host comparison |
-| Response body bounds, lossy UTF-8, error excerpts and value validation, `response.rs` and remote provider modules | Every remote success or error path | — | Size and shape variation, indexed reordering, malformed or over-limit outcome, exact error semantics | Existing response-limit and provider integration tests | Content-Length and streamed bodies, valid and rejected count/index/dimensions, finite values, capped and sanitized text | Planned | The reader depends on the HTTP response stream. Full response handling is measured on loopback. Authentication and TLS correctness use existing provider contracts |
-| Retry classification, deadline, backoff and active work retirement, `provider.rs` and remote provider modules | Controlled query calls and provider retries, inherited trait defaults | Pre-canceled or expired local entry points | Controlled remote operation, observed request counts, retry/exhaustion and response limits | Existing synchronized remote cancellation and deadline tests | Distinguish no network work on admission denial, exact result/error, worker count retired | Planned | Active cancellation and deliberate timeouts use synchronization-based semantic tests. External wait time and transport scheduling make them unsuitable as kernel speed claims |
+| Response body bounds, lossy UTF-8, error excerpts and value validation, `response.rs` and remote provider modules | Every remote success or error path | — | Body size, indexed reordering, duplicate-index and over-limit failures, sanitized excerpt | Existing response-limit and provider integration tests | Declared and streamed bounds, exact returned vector order, duplicate index, complete capped excerpt | Planned | The reader depends on the HTTP response stream. Existing correctness cases exercise dimension, count and finiteness rules. The loopback suite exercises UTF-8 conversion as part of body decoding and excerpt formatting |
+| Retry classification, deadline, backoff and active work retirement, `provider.rs` and remote provider modules | Controlled query calls and provider retries, inherited trait defaults | Untimed local admission oracle | Controlled remote operation, request counts, admission and retirement | Existing synchronized remote cancellation and deadline tests | Distinguish no network work on admission denial, exact result or error, worker count retired | Planned | The measured loopback scenarios use zero retries. Existing semantic tests cover retry exhaustion, deadline clamping and active cancellation. These wait-based behaviors lack an independent kernel timing |
 | Typed error bridge, `error.rs`, `runtime_error.rs`, and payload wrapper, `types.rs` | Provider callers, query and REST error reporting | — | Exact success and failure oracles above | Integration tests assert the exposed error | Preserve error category, message and dimension metadata | Excluded | The wrappers have no independent processing loop. Conversion occurs on the measured or verified provider paths |
+
+### Embeddings optimization targets
+
+Targets were set from six alternating default-profile pairs on A
+`117e2f6c` and B `a15d8642`. The existing prefix reuse improved the
+long embedded write by 31.22%. The short one-block query changed 0.43%
+and the short embedded write changed −1.51%. The previous optimization
+is retained while the candidate removes redundant work in local vector
+construction.
+
+| Workload | A median | B median | C median goal |
+| --- | ---: | ---: | ---: |
+| One digest group, 8 dimensions | 46.936 ns | 47.184 ns | ≤43.409 ns (8% lower) |
+| Medium query, 768 dimensions | 16.173 µs | 2.470 µs | ≤2.223 µs (10% lower) |
+| Long query, 1,536 dimensions | 227.022 µs | 6.075 µs | ≤5.589 µs (8% lower) |
+| Long document batch, per document | 108.386 µs | 5.355 µs | ≤5.087 µs (5% lower) |
+
+The remaining local CPU includes producing coordinate groups and
+normalizing the finished vector. The candidate writes complete groups
+as groups, truncates only the final group and moves the existing digest
+state into that final calculation. It keeps the original scalar
+normalization and library input bytes. Jev favored this scope with
+probability 0.72. The compatibility lead calls for an explicit oracle
+for whole and partial groups across both domains.
+
+Require five faster pairs out of six and a paired median effect above
+5% and twice the median absolute deviation for performance claims. Both
+embedded updates serve as controls on overall latency and query memory.
+Repeat controls with more than 5% median or p95 slowdown or inconsistent
+quality. The embedded path includes indexed write preparation and result
+construction, so the local generation targets stand on their own.

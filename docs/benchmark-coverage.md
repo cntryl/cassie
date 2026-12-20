@@ -20,7 +20,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 8 | cassie-expressions | Reviewed, accepted for the next crate |
 | 9 | cassie-planner | Reviewed, accepted for the next crate |
 | 10 | cassie-search | Reviewed, accepted for the next crate |
-| 11 | cassie-binder | Baseline measured, optimization in progress |
+| 11 | cassie-binder | Measured, awaiting review |
 | 12–15 | cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -963,6 +963,11 @@ bytes respectively, with zero result-cache hits and zero fallbacks.
 
 ## Binder audit
 
+The suite adds 20 isolated kernels, seven subsystem cases and two
+embedded queries. Two inherited crate cases and two associated engine
+controls bring the measured inventory to 33. The [binder report](evidence/binder-2026-12-19/README.md)
+records the three source checkpoints, paired results and timing controls.
+
 The original crate kernels time one `INT` and `BIGINT` common-type
 selection and resolve 128 qualified references across two 64-field
 namespaces. The alias workload performs 32 complete fixture invocations
@@ -985,12 +990,12 @@ and retains the current duplicate-identity regression.
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Qualifier encoding and positional field maps, `aliases::{qualifier,ordered_fields}` | Engine alias admission, source namespaces, result-shape and execution lowering | Identifier encoding, positional prefix and overflow | — | Wide aliased cold read | Exact visible-to-physical pairs, declaration order, quoted case, unchanged row spelling and typed overflow | In qualification | Subsystem rewrites consume prebuilt namespace maps. Identifier grammar and canonical SQL spelling are covered by the SQL crate |
-| Qualified, bare and outer reference resolution, `aliases::{resolve_reference,resolve_reference_with_outer}` | Engine `aliases` projection, predicate and join lowering, nested-query scope | Narrow and wide lookups, first and late matches, miss, ambiguity, hidden, local and correlated paths | Inherited qualified batch, join and correlated rewrite | Cold indexed alias read and correlated query | Exact physical names, typed errors, duplicate reserved identity, passthrough spelling and local qualifier precedence | In qualification | The engine discovers concrete sources and catalog-owned names. The crate decides the alias namespace behavior |
-| Expression traversal and row expansion, `aliases/rewrite` | Aliased SELECT, JOIN ON, projection slots and nested statements | Leaf resolution above | Mixed and wide JOIN expressions, row comparison, correlated callback and rejection | Cold indexed alias read and correlated query | Complete rewritten AST, retained projection slots, ordered row fields, nested callback and error classification | In qualification | Concrete nested source discovery, set and aggregate planning, and SQL evaluation use their own owners |
-| CASE-like type policy and conditional carriers, `conditional` | Engine type inference, CASE, COALESCE, NULLIF, GREATEST, LEAST, set and join outputs, typed executor | Common numeric and character types, equal descriptors and invalid domains | Mixed CASE-like and COALESCE coercion | Correlated conditional projection and existing SQL suites | Null propagation, numeric widening, exact typed carriers, arity and incompatible type diagnostics | In qualification | Full function and operator overload resolution, parameter constraints and run-time conversion are engine policy |
-| Database and type scope, `BindingContext`, `catalog_scope`, `parser` | Session entitlements, stored view and projection reparse, catalog-scoped composite, domain and enum resolution | — | Scoped parsing with real catalog, prebuilt contexts and type shadowing | Existing stored definition suites | Ordered path, database selection, exact qualified type name and category, and refusal of a type outside the active database | In qualification | The parser and attachment conversion have SQL-crate measurements. The embedded runtime catalog owns SQL session and stored-query orchestration |
-| Persisted definition and CHECK admission, `definition_guard`, `check_comparison` | New and reloaded index, view, rollup, routine and CHECK definitions | Accepted and rejected parsed definitions and CHECK shapes | Published and legacy definition batch | Existing schema and constraint suites | Exact supported syntax, typed failure and original cast/operand metadata at the binder boundary | In qualification | The guarded AST traversal lives in the SQL crate. Publication, storage and execution belong to their existing owners |
+| Qualifier encoding and positional field maps, `aliases::{qualifier,ordered_fields}` | Engine alias admission, source namespaces, result-shape and execution lowering | Identifier encoding, positional prefix and overflow | — | Wide aliased cold read | Exact visible-to-physical pairs, declaration order, quoted case, unchanged row spelling and typed overflow | Measured | Subsystem rewrites consume prebuilt namespace maps. Identifier grammar and canonical SQL spelling are covered by the SQL crate |
+| Qualified, bare and outer reference resolution, `aliases::{resolve_reference,resolve_reference_with_outer}` | Engine `aliases` projection, predicate and join lowering, nested-query scope | Narrow and wide lookups, first and late matches, miss, ambiguity, hidden, local and correlated paths | Inherited qualified batch, join and correlated rewrite | Cold indexed alias read and correlated query | Exact physical names, typed errors, duplicate reserved identity, passthrough spelling and local qualifier precedence | Measured | The engine discovers concrete sources and catalog-owned names. The crate decides the alias namespace behavior |
+| Expression traversal and row expansion, `aliases/rewrite` | Aliased SELECT, JOIN ON, projection slots and nested statements | Leaf resolution above | Mixed and wide JOIN expressions, row comparison, correlated callback and rejection | Cold indexed alias read and correlated query | Complete rewritten AST, retained projection slots, ordered row fields, nested callback and error classification | Measured | Concrete nested source discovery, set and aggregate planning, and SQL evaluation use their own owners |
+| CASE-like type policy and conditional carriers, `conditional` | Engine type inference, CASE, COALESCE, NULLIF, GREATEST, LEAST, set and join outputs, typed executor | Common numeric and character types, equal descriptors and invalid domains | Mixed CASE-like and COALESCE coercion | Correlated conditional projection and existing SQL suites | Null propagation, numeric widening, exact typed carriers, arity and incompatible type diagnostics | Measured | Full function and operator overload resolution, parameter constraints and run-time conversion are engine policy |
+| Database and type scope, `BindingContext`, `catalog_scope`, `parser` | Session entitlements, stored view and projection reparse, catalog-scoped composite, domain and enum resolution | — | Scoped parsing with real catalog, prebuilt contexts and type shadowing | Existing stored definition suites | Ordered path, database selection, exact qualified type name and category, and refusal of a type outside the active database | Measured | The parser and attachment conversion have SQL-crate measurements. The embedded runtime catalog owns SQL session and stored-query orchestration |
+| Persisted definition and CHECK admission, `definition_guard`, `check_comparison` | New and reloaded index, view, rollup, routine and CHECK definitions | Accepted and rejected parsed definitions and CHECK shapes | Published and legacy definition batch | Existing schema and constraint suites | Exact supported syntax, typed failure and original cast/operand metadata at the binder boundary | Measured | The guarded AST traversal lives in the SQL crate. Publication, storage and execution belong to their existing owners |
 | CTE identity, physical collection identity and concrete AST attachments, `cte_identity`, `source_identity`, `ast` | Engine CTE resolution, physical source admission, typed planner and executor AST aliases | — | — | Correlated CTE and indexed alias SQL | One-component versus qualified identities, quoted labels, aliased source shape | Associated | Type aliases add no runtime work. Identity helpers delegate spelling or peel a source wrapper. Source discovery and CTE planning have separate owners |
 
 ### Binder optimization targets
@@ -1026,3 +1031,13 @@ fresh matched paths. Guard direct lookups, early outer returns, quoted
 and shadowed inputs, and both embedded statements against a repeatable
 median or p95 slowdown above 5%. Preserve exact rewritten names, typed
 errors, compiler and seek counts, output rows and peak query memory.
+
+The candidate reached 379.56 ns on the local outer-aware lookup and
+15.49 µs on the wide rewrite. Paired medians fell 13.64% and 19.67%,
+with six faster pairs each. Cold SQL medians moved +0.46% for the
+wide alias and −0.53% for the correlated CTE. They kept one compile,
+one index seek, eight inputs and results, and the same query-memory
+peaks of 28,292 and 815,550 bytes. Three type-selection kernels were
+about 1–2 ns slower in C. The report records the disassembly and
+fresh-path controls, including +0.30% for whole-statement binding
+and +4.15% for mixed conditional coercion.

@@ -1,8 +1,8 @@
-use super::{capture_typed_work, CaptureData};
-use serde_json::json;
-
 #[test]
 fn should_capture_only_typed_work_on_the_request_thread() {
+    use super::{capture_typed_work, CaptureData};
+    use serde_json::json;
+
     // Arrange
     fn transport(rows: u64) {
         tracing::trace!(target: "cassie::typed_profile", event = "typed_transport_batch", rows);

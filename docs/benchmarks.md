@@ -180,12 +180,12 @@ before comparing historical results.
 
 ## Find application query hotspots
 
-Run one embedded row-store query from the repository root with Python 3.10+
-and the Rust toolchain. The [fixture builders](../crates/cassie-e2e/benches/tier3_application_queries/)
-use only the Python standard library. The benchmark verifies the seed 42,
-scale 1 inputs, SQL and ordered answers against the SHA-256 of the 14-query
-comparison fixture before creating a database. It needs no exported file,
-PostgreSQL server or downloaded data.
+Run the embedded diagnostic from the repository root with the Rust
+toolchain. It checks the SHA-256 of the committed seed 42, scale 1
+fixture before creating a database, then verifies answers against the
+exact same inputs and SQL used in the 14-query comparison. See the
+[fixture regeneration command](../tools/parity/README.md) and the
+[Tier 3 application baseline](evidence/tier3-application-2026-12-20/README.md).
 
 ```sh
 BENCH_APPLICATION_FILTER=regional_quarter_rollup BENCH_APPLICATION_QUERY_MIB=256 BENCH_APPLICATION_WARMUPS=2 BENCH_APPLICATION_SAMPLES=5 CASSIE_STORAGE_MODE=memory cargo bench --locked -p cassie-e2e --bench tier3_application_queries
@@ -230,9 +230,10 @@ measured repetition runs the embedded request, then the same SQL over the
 wire. The wire answer is checked as text against the same expected rows,
 with integers compared as numbers. A query line keeps the embedded fields
 and adds a `pgwire` object with `first_ns`, `samples_ns`, `p50_ns`,
-`p95_ns` and `overhead_p50_ns`. The overhead is the wire median minus the
-embedded median: what each statement pays for protocol handling, row
-encoding and the client read.
+`p95_ns` and `overhead_p50_ns`. That last field is the difference between
+the two interleaved medians, clamped at zero. It includes differences
+between the embedded and loopback paths. All work counters in the
+query event describe the embedded statement.
 
 The work counters also cover access that is not a row scan: aggregate
 acceleration, column batches, covering indexes, time-series buckets,

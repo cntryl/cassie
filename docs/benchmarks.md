@@ -213,8 +213,9 @@ sample. `sample_work` follows the order of `samples_ns`. The benchmark
 captures access, plan-cache, join and storage counters immediately around
 each statement, outside the timer. A join strategy requires a positive
 execution delta and reports the last strategy within that statement.
-Memory comes from that request's tracker. Storage reads
-count runtime storage operations. SQL result caching is disabled.
+Memory comes from that request's tracker. `storage_data.reads` is the
+runtime's data-read counter. One read count does not describe the entries
+a scan visits or physical I/O. SQL result caching is disabled.
 
 Use the same filter, storage mode, budget and sample counts before and
 after a change. Repeat the unchanged binary first to estimate local
@@ -241,6 +242,38 @@ uses a path the runtime does not count yet. `fallback_reasons` names the
 runtime's last fallback reason for parallel aggregation, column batches,
 time series, rollups and joins, only when that fallback counter moved during
 the statement.
+
+### Work observed for a single statement
+
+Run the embedded observation mode on the same pinned fixture and ordered
+answers. Omit the filter to observe all 14 queries. The mode runs the
+configured warmups without a trace collector, checks one additional
+execution, and then obtains the plan with plain `EXPLAIN`.
+
+```sh
+BENCH_APPLICATION_OBSERVE=1 BENCH_APPLICATION_FILTER=users_with_permission \
+CASSIE_STORAGE_MODE=memory cargo bench --locked -p cassie-e2e --bench tier3_application_queries
+```
+
+The `observation_profile` JSON line identifies the fixture, settings and
+selection. Each `query_observation` line has separate `execution` and
+`planned` objects. Execution includes the verified row count, request
+memory after result drop, runtime counter deltas, statement work counts and
+the adapter's instrumented scan entries. Statement data-read counts track
+operations charged to the request. Instrumented scan entries count visits
+reported by participating native cursors. These counts have different
+units and neither counts physical disk I/O.
+
+The typed profile captures transport batches and scalar or grouped
+aggregate completions emitted on the calling thread during the observed
+request. An empty event list cannot rule out typed execution or decoding.
+An event only describes its own batch or operator. The plan comes from a
+separate plain `EXPLAIN` request and is serialized as structured data by
+the embedded API. It describes the planned work.
+
+Observation mode emits no latency samples and rejects combinations with
+`BENCH_APPLICATION_CLIENT=pgwire` or `BENCH_APPLICATION_PROFILE`.
+The receipt is part of the work tracked in [#1869](https://github.com/cntryl/cassie/issues/1869).
 
 ### Where the time goes
 

@@ -306,6 +306,102 @@ fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
 }
 
 #[test]
+fn should_reject_prepared_dml_same_search_path_target_replacement_at_authoritative_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE prepared_dml_replaced_target (id INT PRIMARY KEY, n BIGINT)",
+            Vec::new(),
+        )
+        .expect("create original target");
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO prepared_dml_replaced_target VALUES (1, 10)",
+            Vec::new(),
+        )
+        .expect("seed original target");
+    let parsed =
+        crate::sql::parse_statement("UPDATE prepared_dml_replaced_target SET n = n + $1 WHERE id = 1")
+            .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+        .describe_pgwire_parsed_statement_for_session(
+            &session,
+            parsed.clone(),
+            fingerprint,
+            &[20],
+        )
+        .expect("describe original target");
+    let describe_key = cassie
+        .prepared_dml_plan_cache_key_for_session(
+            &session,
+            &parsed,
+            fingerprint,
+            &[20],
+        )
+        .expect("Describe replacement key");
+
+    // Act
+    cassie
+        .execute_sql(
+            &session,
+            "DROP TABLE prepared_dml_replaced_target",
+            Vec::new(),
+        )
+        .expect("drop original target");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE prepared_dml_replaced_target (id INT PRIMARY KEY, replacement BIGINT)",
+            Vec::new(),
+        )
+        .expect("replace target at the same search path");
+    let before_bind = cassie.runtime.snapshot().plan_cache;
+    let error = cassie
+        .validate_pgwire_bind_with_controls_and_describe_key(
+            &session,
+            parsed,
+            fingerprint,
+            &[20],
+            &[Value::Int64(3)],
+            &controls,
+            Some(&describe_key),
+        )
+        .expect_err("same-name replacement must fail authoritative Bind");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(
+        after_bind.hits - before_bind.hits,
+        0,
+        "target replacement must not reuse the old target plan"
+    );
+    assert_eq!(
+        after_bind.entries - before_bind.entries,
+        0,
+        "target replacement must not publish a stale replacement plan"
+    );
+    assert_eq!(
+        cassie
+            .execute_sql(
+                &session,
+                "SELECT COUNT(*) FROM prepared_dml_replaced_target",
+                Vec::new(),
+            )
+            .expect("replacement target remains unchanged")
+            .rows(),
+        &[vec![Value::Int64(0)]]
+    );
+}
+
+#[test]
 fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
     // Arrange
     let fixture = Fixture::new();

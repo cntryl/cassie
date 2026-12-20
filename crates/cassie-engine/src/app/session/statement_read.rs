@@ -128,7 +128,10 @@ impl StatementDataRead {
         controls: &QueryExecutionControls,
         overlay: Option<Arc<StatementOverlay>>,
     ) -> Result<Arc<Self>, CassieError> {
-        Self::capture_with_authority(midge, database, controls, overlay, true)
+        // Retain both row data and row descriptors from the repeatable-read
+        // snapshot. Publishing a same-name replacement must not displace the
+        // snapshot's relation identity or make the old rows disappear.
+        Self::capture_with_authority(midge, database, controls, overlay, false)
     }
 
     fn capture_with_authority(

@@ -126,11 +126,10 @@ impl Cassie {
         if meta.storage_id == 0 {
             return Ok(None);
         }
-        let catalog_epoch = crate::runtime::stable_fingerprint(&(
-            self.runtime.schema_epoch(),
-            self.publication_catalog.version(),
-            self.publication_catalog.binding_revision(),
-        ));
+        // Row-only writes update data epochs and derived catalog bookkeeping,
+        // but not the live SQL catalog epoch used for physical plan authority.
+        // Schema/DDL publication advances runtime.schema_epoch instead.
+        let catalog_epoch = self.runtime.schema_epoch();
         Ok(Some((
             resolved,
             meta.storage_id,

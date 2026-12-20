@@ -294,7 +294,7 @@ async fn assert_connection_reusable(client: &mut Client) {
 
 async fn send_parameter_parse(client: &mut Client, sql: &[u8], parameter_oids: &[i32]) {
     let mut body = Vec::new();
-    body.push(0);
+    body.extend_from_slice(b"pgwire_dml_stmt\0");
     body.extend_from_slice(sql);
     body.push(0);
     body.extend_from_slice(
@@ -309,7 +309,7 @@ async fn send_parameter_parse(client: &mut Client, sql: &[u8], parameter_oids: &
 }
 
 async fn send_statement_describe(client: &mut Client) {
-    client.send(b'D', b"S\0".as_slice()).await;
+    client.send(b'D', b"Spgwire_dml_stmt\0".as_slice()).await;
 }
 
 async fn send_bind(
@@ -320,7 +320,7 @@ async fn send_bind(
 ) {
     let mut body = Vec::new();
     body.push(0);
-    body.push(0);
+    body.extend_from_slice(b"pgwire_dml_stmt\0");
     body.extend_from_slice(
         &i16::try_from(parameter_formats.len())
             .expect("parameter format count")

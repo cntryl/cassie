@@ -278,7 +278,8 @@ async fn handle_describe(
                 .cloned()
                 .ok_or_else(|| missing_statement_error(&name))?;
             let catalog_version = current_catalog_version(&cassie, session);
-            let columns = describe_prepared(cassie, session.clone(), prepared.clone()).await?;
+            let columns =
+                describe_prepared(cassie.clone(), session.clone(), prepared.clone()).await?;
             reject_result_describe_in_failed_transaction(session, &columns)?;
             let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
             validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;

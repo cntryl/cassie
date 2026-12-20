@@ -26,7 +26,7 @@ pub(super) async fn validate(
     let session = session.clone();
     let retention = state.portal_memory_controls.clone();
     let describe_key = if session.transaction_catalog_overlay().is_none()
-        && session.transaction_catalog_snapshot().is_none()
+        && !session.has_transaction_catalog_snapshot()
     {
         state.dml_plan_cache_keys.get(&prepared.id).cloned()
     } else {

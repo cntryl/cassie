@@ -670,6 +670,19 @@ fn should_reuse_prepared_dml_plan_across_repeated_data_epochs() {
             .expect("first live DML execution");
     let after_first = cassie.runtime.snapshot().plan_cache;
     let after_first_data_epoch = cassie.runtime.data_epoch();
+    let key_after_first = cassie
+            .prepared_dml_plan_cache_key_for_session(
+                &session,
+                &parsed,
+                fingerprint,
+                &[20],
+            )
+            .expect("live key after first DML execution");
+    assert_eq!(
+            &describe_key,
+            &key_after_first,
+            "DML physical plan key must remain stable across row-only data epochs"
+    );
     cassie
             .execute_sql_with_controls(
                 &session,
@@ -716,6 +729,7 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
     let fixture = Fixture::new();
     let cassie = fixture.cassie.as_ref().expect("live Cassie");
     let session = cassie.create_session("tester", None);
+    let controls = cassie.runtime.query_controls(Instant::now());
     for sql in [
         "CREATE TABLE prepared_dml_repeatable_snapshot (id INT PRIMARY KEY, n BIGINT)",
         "INSERT INTO prepared_dml_repeatable_snapshot VALUES (1, 10)",
@@ -725,6 +739,16 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
         cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
     }
     assert!(session.transaction_catalog_snapshot().is_some());
+    let snapshot_owner = session
+        .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
+        .expect("capture repeatable snapshot owner");
+    let snapshot_row_before = {
+        let _scope = crate::app::StatementReadScope::enter(Some(&snapshot_owner));
+        cassie
+            .midge
+            .scan_documents("prepared_dml_repeatable_snapshot")
+            .expect("read old snapshot row")
+    };
     let writer = cassie.create_session("tester", None);
     cassie
         .execute_sql(
@@ -740,12 +764,18 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
             Vec::new(),
         )
         .expect("replace published target outside transaction");
+    let snapshot_row_after = {
+        let _scope = crate::app::StatementReadScope::enter(Some(&snapshot_owner));
+        cassie
+            .midge
+            .scan_documents("prepared_dml_repeatable_snapshot")
+            .expect("read old snapshot row after replacement")
+    };
     let parsed = crate::sql::parse_statement(
         "UPDATE prepared_dml_repeatable_snapshot SET n = n + $1 WHERE id = 1",
     )
     .expect("parse snapshot DML");
     let fingerprint = crate::runtime::sql_fingerprint(&parsed);
-    let controls = cassie.runtime.query_controls(Instant::now());
     let before = cassie.runtime.snapshot().plan_cache;
 
     // Act
@@ -797,6 +827,18 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
         after.entries - before.entries,
         0,
         "snapshot-bound DML must not publish a live plan key"
+    );
+    assert_eq!(
+        snapshot_row_before
+            .first()
+            .map(|row| row.payload["n"].clone()),
+        Some(serde_json::json!(10))
+    );
+    assert_eq!(
+        snapshot_row_after
+            .first()
+            .map(|row| row.payload["n"].clone()),
+        Some(serde_json::json!(10))
     );
     assert_eq!(snapshot_rows, vec![vec![Value::Int64(10)]]);
 }

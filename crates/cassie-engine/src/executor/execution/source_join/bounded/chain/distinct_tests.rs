@@ -266,7 +266,7 @@ fn should_keep_generic_distinct_for_a_nonunique_terminal_index() {
         FROM chain_grants AS a
         JOIN chain_permissions AS p ON p.id = a.permission_id
         JOIN final_names AS l ON l.k = p.id
-        WHERE a.role_id = 30 ORDER BY l.k, l.label";
+        WHERE a.role_id = 40 ORDER BY l.k, l.label";
 
     // Act
     let result = cassie.execute_sql(&session, sql, vec![]).expect("query");

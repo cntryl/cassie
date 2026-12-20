@@ -928,6 +928,10 @@ fn should_restart_distinct_traversal_from_scratch_on_memory_refusal() {
 
     // Assert
     assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "bounded_semantic_keys"))
+    );
+    assert_eq!(
         result,
         [
             vec![Value::Int64(101), Value::String("read".into())],

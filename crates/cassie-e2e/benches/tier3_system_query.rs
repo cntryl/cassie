@@ -52,6 +52,8 @@ pub mod performance_benchmarks;
 mod planner;
 #[path = "tier3_system_query/queries.rs"]
 mod queries;
+#[path = "tier3_system_query/search.rs"]
+mod search;
 #[path = "support/stress.rs"]
 pub mod stress;
 #[path = "support/workloads.rs"]
@@ -63,6 +65,7 @@ fn main() {
     embeddings::run(&mut runner);
     expressions::run(&mut runner);
     planner::run(&mut runner);
+    search::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

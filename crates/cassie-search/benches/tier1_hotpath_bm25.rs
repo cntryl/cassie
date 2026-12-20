@@ -1,3 +1,8 @@
+#[path = "search_workloads/search_bm25_oracles.rs"]
+mod search_bm25_oracles;
+#[path = "search_workloads/search_bm25_workloads.rs"]
+mod search_bm25_workloads;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -48,6 +53,7 @@ fn main() {
             bm25_score_batch,
         );
     }
+    search_bm25_workloads::run(&mut runner);
     runner.finish();
 }
 

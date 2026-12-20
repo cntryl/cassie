@@ -1,3 +1,8 @@
+#[path = "search_workloads/search_lexical_oracles.rs"]
+mod search_lexical_oracles;
+#[path = "search_workloads/search_lexical_workloads.rs"]
+mod search_lexical_workloads;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -40,6 +45,7 @@ fn main() {
             tokenization_batch,
         );
     }
+    search_lexical_workloads::run(&mut runner);
     runner.finish();
 }
 

@@ -1,3 +1,8 @@
+#[path = "search_workloads/search_subsystem_oracles.rs"]
+mod search_subsystem_oracles;
+#[path = "search_workloads/search_subsystem_workloads.rs"]
+mod search_subsystem_workloads;
+
 use std::time::Instant;
 
 use cassie_bench_support::stress::{BenchmarkObservation, CountedObservation};
@@ -36,6 +41,7 @@ fn main() {
             || fixture.merge_batch(INVOCATIONS_PER_SAMPLE),
         );
     }
+    search_subsystem_workloads::run(&mut runner);
     runner.finish();
 }
 

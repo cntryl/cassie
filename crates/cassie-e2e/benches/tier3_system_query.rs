@@ -44,6 +44,8 @@ mod column_diagnostics;
 mod ddl;
 #[path = "tier3_system_query/embeddings.rs"]
 mod embeddings;
+#[path = "tier3_system_query/executor.rs"]
+mod executor;
 #[path = "tier3_system_query/expressions.rs"]
 mod expressions;
 #[path = "support/fixture_dir.rs"]
@@ -78,6 +80,7 @@ fn main() {
     maintenance::run(&mut runner);
     mutations::run(&mut runner);
     storage::run(&mut runner);
+    executor::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

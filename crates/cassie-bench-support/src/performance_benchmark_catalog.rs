@@ -44,6 +44,8 @@ mod core_cases;
 mod ddl_cases;
 #[path = "performance_benchmark_catalog_embeddings.rs"]
 mod embedding_cases;
+#[path = "performance_benchmark_catalog_executor.rs"]
+mod executor_cases;
 #[path = "performance_benchmark_catalog_expressions.rs"]
 mod expression_cases;
 #[path = "performance_benchmark_catalog_maintenance.rs"]
@@ -96,6 +98,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(maintenance_cases::KERNELS)
         .chain(mutations_cases::KERNELS)
         .chain(storage_cases::KERNELS)
+        .chain(executor_cases::KERNELS)
         .chain(tier2::SCENARIOS)
         .chain(core_cases::BATCHES)
         .chain(runtime_cases::SUBSYSTEMS)
@@ -111,6 +114,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(maintenance_cases::SUBSYSTEMS)
         .chain(mutations_cases::SUBSYSTEMS)
         .chain(storage_cases::SUBSYSTEMS)
+        .chain(executor_cases::SUBSYSTEMS)
         .chain(tier2_application::SCENARIOS)
         .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)
@@ -124,6 +128,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(maintenance_cases::EMBEDDED)
         .chain(mutations_cases::EMBEDDED)
         .chain(storage_cases::EMBEDDED)
+        .chain(executor_cases::EMBEDDED)
         .chain(tier4::SCENARIOS)
         .chain(tier5::SCENARIOS)
         .chain(tier5::LEGACY_SCENARIOS)

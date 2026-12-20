@@ -23,8 +23,8 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 11 | cassie-binder | Accepted |
 | 12 | cassie-maintenance | Accepted |
 | 13 | cassie-mutations | Accepted |
-| 14 | cassie-storage | Measured, awaiting review |
-| 15 | cassie-executor | Pending |
+| 14 | cassie-storage | Accepted |
+| 15 | cassie-executor | In qualification |
 
 ## Core audit
 
@@ -1356,3 +1356,43 @@ published all 100 ALP score chunks. The native observations,
 encoded byte counts and accounted query peaks matched. The
 compact indexed upsert median moved +0.26% and its p95 +0.01%.
 [Candidate pairs](evidence/storage-2026-12-20/candidate.csv) · [Original full decode comparison](evidence/storage-2026-12-20/full-decode.csv)
+
+## Executor audit
+
+The historical executor production change from `3d764419` to
+`46ba6fa4` is confined to `Validity::from_flags`. It builds a word
+at a time from borrowed Boolean lanes. A restores that original
+implementation and retains the current regressions. B uses the
+current implementation. Both retain the same earlier crate changes
+and published Midge 0.11.2.
+
+The inherited microbenchmark packs 2,048 mixed flags 128 times per
+iteration. The inherited subsystem folds a 256-position integer column
+over 128 selected positions, with 85 valid values. It builds validity
+outside the timed loop. The expanded suite times that construction
+separately and inside representative folds, then follows nullable heap
+lanes and skewed merge runs through embedded SQL.
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Validity representation, validity | Native heap and column lane admission, typed dictionary and generic values | Inherited mixed bitmap, Boolean flag shapes, prepacked words and Value carriers | Integer pipeline builds the mask before visiting lanes | Nullable heap primitive rows. Existing column and indexed arms are distinct transport routes | Exact bitmap words, canonical homogeneous cases, tail validation, empty-carrier semantics | Implemented | Heap produces Boolean flags. Authoritative column lanes can hand over packed words |
+| Integer lane selection and arithmetic, IntegerLanes and aggregate::numeric | Typed SUM, COUNT and other lane consumers | Validity kernels above | Inherited selected sum and full pipeline with dense, null, gapped and duplicate positions | Primitive nullable heap SUM and COUNT. Existing typed group and aggregation campaigns | Logical callback order, physical validity, repeated positions, numeric promotion and first errors | Implemented | SQL comparisons and cancellation policy belong to engine orchestration; the lane walk preserves its callback contract |
+| Exact aggregate helpers, aggregate | Typed and scalar SUM, count, Boolean, interval, bitwise, statistics and regression operators | Existing numeric and typed kernels in upstream audits | NumericSum with real mask and typed visits | Existing analytics, typed primitive and expression aggregation queries | Empty groups, all NULL, wide result types, aggregate diagnostics and arithmetic behavior covered by owning suites | Associated | Group table building, SQL aggregate dispatch, cross-batch combination and operators live in the engine |
+| Merge walk and join eligibility, join | Sorted merge, scalar subquery cardinality and EXISTS admission | Existing exact API tests for merge steps and bounds | Interleaved and skewed merge walks | Embedded skewed merge, existing five-relation planner query and relational SQL tests | End-exclusive runs, equal multiplicity and exact join output. Branch and row counts from real SQL | Implemented | Sorting and retaining inputs and matches, vectorized joins, nested loops and side selection are engine-owned |
+| Sorting and bounded ranking, ordering and retrieval | Engine sort-key construction, exact vector candidates, full-text and top-k retrieval | Existing value/type sort kernels. Rankings use production comparator | Bounded ranking and controlled NUMERIC sort keys plus existing engine projection/top-k | Dedicated vector and search checkpoints. Ordinary ordered SQL workloads | Ties, order, limits, exact priority, NUMERIC key scratch admission, refusal and release, and path counters | Implemented and associated | The engine owns sorting, spill policy, query output, and cancellation. Midge owns storage |
+| Row and batch lifecycle, batch and operator memory | Projection row lookup, joins, windows and collection of pull streams | Existing retained-size, lookup and accounted value kernels | Existing filter and projection operators | Embedded joins, runtime projection, windows and ordering | Alias lookup, row and batch bounds, reservation release, cancellation and documented memory peaks | Associated | Batch construction is a shared engine path. The core and runtime audits cover common accounting primitives |
+| Typed transport capability and scan policy, typed_batch, typed_read_policy, scan and column_vector_eligibility | Column admission, selective reads, schema resolution, alias-sensitive fallback and explain | Existing type admission and signature probes | Existing heap and column scan cases plus new fold cases | Nullable heap, authoritative column and covering column fixtures, generated source and scalar-index seeks | Proven field mapping, safe fallback, compatible scalar conversion and exact descriptors | Associated | Capability functions are admission and diagnostic checks. Their caller paths provide system evidence |
+| Sampling and small policy helpers, table_sample_policy and scan | TABLESAMPLE, sort order and schema-scoped character and enum access | Existing focused invariant tests | TABLESAMPLE/scan and execution policy integration | Existing sample and scan correctness coverage | Repeatable seed, bounds, method semantics, NULL/empty and order contracts | Covered by owning suites | Hash threshold and policy cost cannot be selected independently through SQL. Full I/O and materialization sit outside these helpers |
+
+The reference Tier 2 engine owners already exercise a composed filter,
+projection and top-k at 2,000 rows. The embedded nullable heap benchmark
+supplies typed transport and aggregate receipts for row_true and
+row_not_false. Its existing preflight runs against the timed fixture,
+so plans and lanes may already be warm. The separate embedded executor fixture verifies merge
+strategy and exact matched rows with 8,192 lower distinct keys and a
+512-row duplicate run at the match key. Its timed engine is fresh from
+seeding. Issues [#1674](https://github.com/cntryl/cassie/issues/1674),
+[#1602](https://github.com/cntryl/cassie/issues/1602),
+[#1862](https://github.com/cntryl/cassie/issues/1862) and
+[#1863](https://github.com/cntryl/cassie/issues/1863) concern separate
+feature or orchestration scopes.

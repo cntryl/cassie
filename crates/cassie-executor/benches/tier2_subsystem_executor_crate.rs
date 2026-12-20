@@ -1,3 +1,12 @@
+#[path = "support/integer_lanes.rs"]
+mod integer_lanes;
+#[path = "support/merge_walk.rs"]
+mod merge_walk;
+#[path = "support/numeric_keys.rs"]
+mod numeric_keys;
+#[path = "support/ranked_top_k.rs"]
+mod ranked_top_k;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -43,7 +52,22 @@ fn main() {
             },
         );
     }
+    integer_lanes::measure(&mut runner);
+    merge_walk::measure(&mut runner);
+    numeric_keys::measure(&mut runner);
+    ranked_top_k::measure(&mut runner);
     runner.finish();
+}
+
+fn subsystem_case(workload: &str, scale: &str, rows: usize) -> stress::StressCase {
+    stress::StressCase::new(workload, scale).runtime_contract(
+        stress::FixtureDeclaration::new(
+            performance_benchmarks::FixtureClass::Subsystem,
+            rows,
+            format!("tier2_subsystem_executor_crate/{workload}/{scale}"),
+        ),
+        stress::OperationUnit::Batch,
+    )
 }
 
 fn should_sum_only_selected_non_null_integers(lanes: &IntegerLanes<'_>) {

@@ -1,3 +1,6 @@
+#[path = "support/validity.rs"]
+mod validity;
+
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_executor::validity::Validity;
 
@@ -33,6 +36,7 @@ fn main() {
             },
         );
     }
+    validity::measure(&mut runner);
     runner.finish();
 }
 

@@ -131,6 +131,7 @@ async fn validate_bind_result(
     if !result_formats.is_empty() || descriptor_is_stale {
         let columns =
             describe_prepared(Arc::clone(cassie), session.clone(), prepared.clone()).await?;
+        validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
         if let Some(parsed) = prepared.parsed.as_deref() {
             if let Some(key) = cassie.prepared_dml_plan_cache_key_for_session(
                 session,
@@ -145,7 +146,6 @@ async fn validate_bind_result(
         } else {
             state.dml_plan_cache_keys.remove(&prepared.id);
         }
-        validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
         if let Some(descriptor) = previous_descriptor {
             descriptor.set_catalog_version(catalog_version);
         }

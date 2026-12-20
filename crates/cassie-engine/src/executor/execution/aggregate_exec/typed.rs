@@ -3,7 +3,7 @@ use super::boolean;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
 use crate::app::{Cassie, CassieSession};
-use crate::executor::batch::BatchRow;
+use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
     check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
@@ -434,10 +434,7 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     }
     check_controls(controls)?;
-    let floor = mul(
-        crate::executor::batch::DEFAULT_BATCH_SIZE,
-        size_of::<Value>(),
-    )?;
+    let floor = mul(DEFAULT_BATCH_SIZE, size_of::<Value>())?;
     if controls
         .query_memory_budget_bytes
         .saturating_sub(controls.current_query_memory_bytes())

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustls::client::Resumption;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::net::TcpStream;
@@ -45,7 +46,13 @@ pub(crate) async fn connect_with_expected_leaf(
 ) -> TlsStream<TcpStream> {
     let mut roots = RootCertStore::empty();
     roots.add(expected.clone()).expect("test root certificate");
-    let mut config = ClientConfig::builder()
+    if CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+    let provider = CryptoProvider::get_default().expect("process TLS crypto provider");
+    let mut config = ClientConfig::builder_with_provider(Arc::clone(provider))
+        .with_safe_default_protocol_versions()
+        .expect("process TLS provider supports safe default protocols")
         .with_root_certificates(roots)
         .with_no_client_auth();
     config.resumption = Resumption::disabled();

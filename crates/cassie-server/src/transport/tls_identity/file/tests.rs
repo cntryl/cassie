@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use rustls::{RootCertStore, ServerConfig};
 use time::OffsetDateTime;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use super::{FilePaths, OpenedPair, PGWIRE_FILE_SETTINGS};
-use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
+use crate::transport::tls_identity::{client_config_builder, ExpiryObserver, ServerTls};
 use cassie_runtime::CassieError;
 
 type Loader = fn(
@@ -313,7 +313,7 @@ async fn handshake(
     for root in roots {
         trust.add(root.clone()).unwrap();
     }
-    let client = ClientConfig::builder()
+    let client = client_config_builder()
         .with_root_certificates(trust)
         .with_no_client_auth();
     let acceptor = TlsAcceptor::from(Arc::clone(config));

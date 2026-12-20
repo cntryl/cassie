@@ -330,6 +330,25 @@ pub(super) fn project_rows_to_schema(
     Ok(projected)
 }
 
+/// Runs the whole-plan projection's DISTINCT and reports completed work.
+pub(super) fn apply_projected_distinct(
+    projected: &mut crate::executor::projection::OwnedExpanded,
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    let row_count = |batches: &[Batch]| batches.iter().map(Vec::len).sum::<usize>();
+    let input_rows = tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE)
+        .then(|| row_count(projected.batches()));
+    projected.transform(|batches| distinct_batches(batches, controls))?;
+    super::ensure_query_memory_budget(controls, projected.batches())?;
+    if let Some(input_rows) = input_rows {
+        tracing::trace!(target: "cassie::typed_profile", event = "projection_distinct_work",
+            path = "generic", input_rows, generic_input_rows = input_rows,
+            output_rows = row_count(projected.batches()),
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn distinct_batches(
     batches: Vec<Batch>,
     controls: &QueryExecutionControls,

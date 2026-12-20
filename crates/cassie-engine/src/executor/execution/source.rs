@@ -850,8 +850,7 @@ fn apply_projection_phase(
     let _output_memory = output_memory.retain(controls, expanded.batches_mut())?;
     ensure_query_memory_budget(controls, expanded.batches())?;
     if plan.distinct {
-        expanded.transform(|batches| distinct_batches(batches, controls))?;
-        ensure_query_memory_budget(controls, expanded.batches())?;
+        source_rows::apply_projected_distinct(&mut expanded, controls)?;
     }
     Ok(expanded)
 }

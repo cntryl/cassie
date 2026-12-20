@@ -25,7 +25,13 @@ pub(super) async fn validate(
     let handle = cancellation.handle();
     let session = session.clone();
     let retention = state.portal_memory_controls.clone();
-    let describe_key = state.dml_plan_cache_keys.get(&prepared.id).cloned();
+    let describe_key = if session.transaction_catalog_overlay().is_none()
+        && session.transaction_catalog_snapshot().is_none()
+    {
+        state.dml_plan_cache_keys.get(&prepared.id).cloned()
+    } else {
+        None
+    };
     run_pgwire_blocking(cassie, "pgwire_bind_plan", move |cassie| {
         let retained = prepared;
         let owned_parameters = parameters;

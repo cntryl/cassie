@@ -174,13 +174,68 @@ impl Cassie {
         Some(key)
     }
 
+    pub fn validate_prepared_dml_describe_authority(
+        &self,
+        session: &CassieSession,
+        parsed: &crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_type_oids: &[i32],
+        describe_key: Option<&PlanCacheKey>,
+    ) -> Result<(), CassieError> {
+        if session.transaction_catalog_overlay().is_some()
+            || session.transaction_catalog_snapshot().is_some()
+        {
+            return Ok(());
+        }
+        let Some(describe) = describe_key else {
+            return Ok(());
+        };
+        if describe.dml_target.is_none() {
+            return Ok(());
+        }
+        let live = self.dml_plan_cache_key_from_fingerprint(
+            parsed,
+            sql_fingerprint,
+            parameter_type_oids,
+            session.database.clone(),
+            &session.search_path(),
+            session,
+        );
+        let live = match live {
+            Some(live) => live,
+            None => {
+                return Err(CassieError::Planner(
+                    "prepared DML target relation changed before authoritative Bind".to_owned(),
+                ));
+            }
+        };
+        if describe.dml_target.as_deref() != live.dml_target.as_deref()
+            || describe.dml_target_identity != live.dml_target_identity
+            || describe.dml_target_revision != live.dml_target_revision
+            || describe.database != live.database
+            || describe.search_path != live.search_path
+            || describe.dml_parameter_oids != live.dml_parameter_oids
+        {
+            return Err(CassieError::Planner(
+                "prepared DML target relation changed before authoritative Bind".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn revalidate_prepared_dml_plan_authority(
         &self,
         describe_key: Option<&PlanCacheKey>,
         live_key: Option<&PlanCacheKey>,
+        session: &CassieSession,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
         controls.check_interruption()?;
+        if session.transaction_catalog_overlay().is_some()
+            || session.transaction_catalog_snapshot().is_some()
+        {
+            return Ok(());
+        }
         let (Some(describe), Some(live)) = (describe_key, live_key) else {
             if describe_key.is_some() && live_key.is_none() {
                 return Err(CassieError::Planner(
@@ -192,6 +247,9 @@ impl Cassie {
         if describe.dml_target.as_deref() != live.dml_target.as_deref()
             || describe.dml_target_identity != live.dml_target_identity
             || describe.dml_target_revision != live.dml_target_revision
+            || describe.database != live.database
+            || describe.search_path != live.search_path
+            || describe.dml_parameter_oids != live.dml_parameter_oids
         {
             return Err(CassieError::Planner(
                 "prepared DML target relation changed before authoritative Bind".to_owned(),

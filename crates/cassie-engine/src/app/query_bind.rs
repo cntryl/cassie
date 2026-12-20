@@ -179,6 +179,8 @@ impl Cassie {
             scoped_cassie.catalog = owner.catalog().clone();
         } else if let Some(catalog) = catalog_overlay.as_ref() {
             scoped_cassie.catalog = catalog.clone();
+        } else if let Some(snapshot) = session.transaction_catalog_snapshot() {
+            scoped_cassie.catalog = snapshot.catalog().clone();
         }
         let physical =
             if matches!(parsed.statement, QueryStatement::Select(_)) && catalog_overlay.is_none() {
@@ -213,6 +215,7 @@ impl Cassie {
                 scoped_cassie.revalidate_prepared_dml_plan_authority(
                     describe_key,
                     live_key.as_ref(),
+                    session,
                     controls,
                 )?;
                 if let Some(key) = live_key {

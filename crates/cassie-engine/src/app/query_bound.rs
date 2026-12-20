@@ -378,10 +378,12 @@ impl Cassie {
                     guarded_table,
                     controls,
                 )?
+            } else if let Some(catalog) = session.transaction_catalog_overlay() {
+                catalog
+            } else if let Some(snapshot) = session.transaction_catalog_snapshot() {
+                snapshot.catalog().clone()
             } else {
-                session
-                    .transaction_catalog_overlay()
-                    .unwrap_or_else(|| self.publication_catalog.clone())
+                self.publication_catalog.clone()
             }
         } else {
             self.publication_catalog.clone()

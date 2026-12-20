@@ -211,12 +211,19 @@ impl Cassie {
 
     fn catalog_scope_for_session(&self, session: Option<&super::CassieSession>) -> (Self, bool) {
         let catalog_overlay = session.and_then(super::CassieSession::transaction_catalog_overlay);
+        let catalog_snapshot =
+            session.and_then(super::CassieSession::transaction_catalog_snapshot);
         let mut scoped_cassie = self.clone();
         scoped_cassie.catalog = self.publication_catalog.clone();
         if let Some(catalog) = catalog_overlay.as_ref() {
             scoped_cassie.catalog = catalog.clone();
+        } else if let Some(snapshot) = catalog_snapshot.as_ref() {
+            scoped_cassie.catalog = snapshot.catalog().clone();
         }
-        (scoped_cassie, catalog_overlay.is_none())
+        (
+            scoped_cassie,
+            catalog_overlay.is_none() && catalog_snapshot.is_none(),
+        )
     }
 
     pub(super) fn columns_for_plan(

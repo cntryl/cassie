@@ -4,7 +4,7 @@ use super::eval::{element_entries, push_entry, Entries};
 use super::plan::{Plan, Source};
 use super::store::Store;
 use super::{QueryError, SourceExecutionEnv};
-use crate::runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::accounted::{Accounted, AccountedVec};
 
 /// A complete path match: interleaved vertices, edges and direction values (1 forward,
 /// 2 reverse), and the hop count of each pattern step.

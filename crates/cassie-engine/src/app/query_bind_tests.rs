@@ -3,6 +3,7 @@ use super::*;
 use crate::runtime::query_cache;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -65,7 +66,9 @@ fn probe(persisted: bool) -> Evidence {
             *expr = without_integer_signature(expr);
         }
     }
-    let legacy = Arc::new(crate::planner::physical::build(logical));
+    let legacy = Arc::<crate::planner::physical::PhysicalPlan>::new(
+        cassie_planner::physical::build(logical),
+    );
     let legacy_rows = cassie
         .execute_physical_statement(&session, &legacy, Vec::new(), &controls)
         .expect("old int8 behavior")

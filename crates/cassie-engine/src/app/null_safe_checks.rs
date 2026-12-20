@@ -1,9 +1,9 @@
 //! Evaluate prepared simple CHECKs using the query comparator and request owner.
-use crate::app::CassieError;
 use crate::catalog::ConstraintCheck;
 use crate::executor::filter::{evaluate_expr_value, evaluate_source_argument, EvaluationMemory};
 use crate::sql::ast::Expr;
 use crate::types::{DataType, Value};
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
 pub(super) fn evaluate(
@@ -19,11 +19,11 @@ pub(super) fn evaluate(
         .transpose()
         .map_err(CassieError::from)?;
     if let Some(memory) = &memory {
-        let bytes = crate::runtime::accounted::json::retained_bytes(value)?;
+        let bytes = cassie_runtime::accounted::json::retained_bytes(value)?;
         memory
-            .grow(crate::executor::retained_memory::add(
-                crate::executor::retained_memory::mul(bytes, 4)?,
-                crate::executor::retained_memory::add(check.field.len(), 512)?,
+            .grow(cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::mul(bytes, 4)?,
+                cassie_runtime::memory::retained::add(check.field.len(), 512)?,
             )?)
             .map_err(CassieError::from)?;
     }
@@ -103,7 +103,7 @@ mod tests {
             bound_expression: Some(Box::new(expression.clone())),
         };
         for (budget, accepted) in [(0, false), (4096, true)] {
-            let controls = crate::runtime::QueryExecutionControls::from_limits(
+            let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
                 &crate::config::CassieRuntimeLimits {
                     query_memory_budget_bytes: budget,
                     ..Default::default()

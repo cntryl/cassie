@@ -1,6 +1,6 @@
 use super::*;
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn nested_key() -> SemanticKey {
     let mut value = SemanticValue::String("payload".into());
@@ -51,7 +51,9 @@ fn should_release_estimator_scratch_after_cancellation_during_group_key_walk() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

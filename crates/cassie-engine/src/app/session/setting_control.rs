@@ -1,7 +1,8 @@
 //! Connection reset defaults are independent from transactional rollback snapshots.
 
-use super::{CassieError, CassieSession};
+use super::CassieSession;
 use crate::app::session_settings::SETTINGS;
+use cassie_runtime::CassieError;
 
 impl CassieSession {
     #[doc(hidden)]
@@ -65,7 +66,7 @@ impl CassieSession {
     #[doc(hidden)]
     pub fn apply_statement_timeout(
         &self,
-        controls: &mut crate::runtime::QueryExecutionControls,
+        controls: &mut cassie_runtime::controls::QueryExecutionControls,
         started: std::time::Instant,
     ) {
         let millis = self

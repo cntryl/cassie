@@ -1,9 +1,10 @@
 //! `random`, `random_normal` and `setseed` over the session's sequence.
 use super::{CassieSession, QueryError, Value};
-use crate::app::{CassieError, SessionRandom};
+use crate::app::SessionRandom;
 use crate::types::extended::numeric::Numeric;
 use crate::types::extended::TypeInputError;
 use crate::types::typed::TypedValue;
+use cassie_runtime::CassieError;
 use num_bigint::BigInt;
 use num_traits::Zero;
 

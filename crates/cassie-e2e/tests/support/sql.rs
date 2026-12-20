@@ -3,7 +3,7 @@ use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::NormalizedVectorRecord;
 use cassie::embeddings::{openai::OpenAiConfig, DEFAULT_EMBEDDING_MODEL};
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -77,7 +77,7 @@ pub fn use_local_storage() {
 /// # Errors
 ///
 /// Returns the underlying Cassie error if executing the fixture query fails.
-pub fn new_in_memory_cassie() -> Result<Cassie, cassie::app::CassieError> {
+pub fn new_in_memory_cassie() -> Result<Cassie, cassie_runtime::CassieError> {
     let config = with_test_root_password(CassieRuntimeConfig::from_env()?);
     Cassie::new_in_memory_with_config(config)
 }
@@ -88,7 +88,7 @@ pub fn new_in_memory_cassie() -> Result<Cassie, cassie::app::CassieError> {
 /// # Errors
 ///
 /// Returns the underlying Cassie error if the configuration or storage fails.
-pub fn new_local_cassie(path: &str) -> Result<Cassie, cassie::app::CassieError> {
+pub fn new_local_cassie(path: &str) -> Result<Cassie, cassie_runtime::CassieError> {
     let config = with_test_root_password(CassieRuntimeConfig::from_env()?);
     Cassie::new_local_with_data_dir_and_config(path, config)
 }
@@ -234,7 +234,7 @@ pub fn clear_time_series_sidecars(cassie: &Cassie, collection: &str, index_name:
 ///
 /// Panics if the supplied test data is invalid or a required fixture operation fails.
 #[must_use]
-pub fn explain_plan_text(result: &cassie::executor::QueryResult) -> &str {
+pub fn explain_plan_text(result: &cassie_runtime::QueryResult) -> &str {
     match &result.rows()[0][0] {
         cassie::types::Value::String(plan) => plan,
         _ => panic!("expected textual plan"),

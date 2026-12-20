@@ -3,13 +3,13 @@ use cassie::app::Cassie;
 use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{openai::OpenAiConfig, DistanceMetric, DEFAULT_EMBEDDING_MODEL};
-use cassie::executor;
 use cassie::planner::logical::LogicalPlan;
 use cassie::planner::physical::PhysicalPlan;
 use cassie::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use cassie::sql::binder;
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::QueryResult;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -70,7 +70,7 @@ fn seed_alias_query_docs(cassie: &Cassie, collection: &str) {
     }
 }
 
-fn assert_alias_query_result(result: executor::QueryResult) {
+fn assert_alias_query_result(result: QueryResult) {
     assert_eq!(result.columns()[0].name, "title_out");
     assert_eq!(result.columns()[1].name, "score");
     assert_eq!(result.rows().len(), 2);
@@ -84,7 +84,7 @@ fn assert_alias_query_result(result: executor::QueryResult) {
     drop(result);
 }
 
-fn assert_parameterized_alias_result(result: &executor::QueryResult) {
+fn assert_parameterized_alias_result(result: &QueryResult) {
     assert_eq!(result.rows().len(), 1);
     match &result.rows()[0][0] {
         Value::String(value) => assert_eq!(value, "alpha"),

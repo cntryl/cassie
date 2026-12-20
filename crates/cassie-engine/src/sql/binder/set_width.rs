@@ -5,7 +5,8 @@
 //! check must not depend on either branch producing rows.
 
 use super::wildcard::wildcard_output_fields;
-use super::{CassieError, Catalog, CommonTableExpression, HashMap, SelectItem, SelectStatement};
+use super::{Catalog, CommonTableExpression, HashMap, SelectItem, SelectStatement};
+use cassie_runtime::CassieError;
 
 #[path = "set_enum_types.rs"]
 mod enum_types;

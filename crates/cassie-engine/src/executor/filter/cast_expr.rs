@@ -59,8 +59,8 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
                 _ => None,
             };
             if let Some(input) = input {
-                memory.grow(crate::executor::retained_memory::mul(
-                    crate::executor::retained_memory::value_clone_bytes(input)?,
+                memory.grow(cassie_runtime::memory::retained::mul(
+                    cassie_runtime::memory::retained::value_clone_bytes(input)?,
                     4,
                 )?)?;
             }
@@ -80,8 +80,8 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     }
     if let (DataType::Array(_), Some(memory)) = (data_type, context.memory) {
         if let ScalarValue::Str(text) | ScalarValue::Json(text) = &value {
-            memory.grow(crate::executor::retained_memory::add(
-                crate::executor::retained_memory::mul(text.len(), 128)?,
+            memory.grow(cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::mul(text.len(), 128)?,
                 1024,
             )?)?;
         }
@@ -91,7 +91,7 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     }
     if identity == crate::sql::ast::CastIdentity::Scalar
         && *data_type == DataType::Float
-        && crate::sql::binder::generated_float_coercion_case_operand(expr).is_some()
+        && cassie_sql::definition_guard::case_operand(expr).is_some()
     {
         numeric_comparison::float_scalar(&value)
     } else {
@@ -216,7 +216,8 @@ fn collection_aggregate_json_text(
             }
         }
         crate::sql::functions::CollectionAggregate::JsonObject { binary: true, .. } => {
-            crate::types::jsonb::format(&document).map_err(crate::app::CassieError::TypeInput)?
+            crate::types::jsonb::format(&document)
+                .map_err(cassie_runtime::CassieError::TypeInput)?
         }
         crate::sql::functions::CollectionAggregate::Array => {
             unreachable!("SQL arrays are not JSON aggregates")
@@ -298,7 +299,7 @@ mod array_admission_tests {
     use super::*;
     use crate::executor::batch::BatchRow;
     use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]
@@ -339,9 +340,9 @@ mod array_admission_tests {
             if !accepted {
                 assert!(matches!(
                     result,
-                    Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                        _
-                    )))
+                    Err(QueryError::Cassie(
+                        cassie_runtime::CassieError::ResourceLimit(_)
+                    ))
                 ));
             }
             assert_eq!(ARRAY_CAST_CALLS.with(std::cell::Cell::get), calls);

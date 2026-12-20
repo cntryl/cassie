@@ -2,11 +2,11 @@
 use super::{
     local_argument_ref, scalar_from_value, EvalContext, QueryError, RowAccess, ScalarValue,
 };
-use crate::app::CassieError;
-use crate::runtime::accounted::compact_json;
-#[cfg(test)]
-use crate::runtime::accounted::compact_json::Progress;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::compact_json;
+#[cfg(test)]
+use cassie_runtime::accounted::compact_json::Progress;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_scalar_leaf_tests.rs"]
@@ -14,11 +14,14 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_COPY: std::cell::RefCell<Option<(crate::runtime::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_COPY: std::cell::RefCell<Option<(cassie_runtime::controls::QueryCancellationHandle, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn cancel_copy_once(handle: crate::runtime::QueryCancellationHandle, number: usize) {
+pub(crate) fn cancel_copy_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+    number: usize,
+) {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = Some((handle, number)));
 }
 

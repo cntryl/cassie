@@ -504,11 +504,11 @@ fn should_reject_invalid_width_bucket_threshold_arrays() {
 
     // Assert
     assert!(
-        matches!(&multidimensional, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "2202E"),
+        matches!(&multidimensional, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "2202E"),
         "{multidimensional:?}"
     );
     assert!(
-        matches!(&null_element, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22004"),
+        matches!(&null_element, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22004"),
         "{null_element:?}"
     );
 }
@@ -771,7 +771,7 @@ fn should_reject_float_bucket_bounds_that_differ_only_by_zero_sign() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "lower bound cannot equal upper bound")
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "lower bound cannot equal upper bound")
         );
     }
 }
@@ -794,7 +794,7 @@ fn should_reject_four_argument_width_bucket_results_above_int4() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22003" && error.message == "integer out of range"),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22003" && error.message == "integer out of range"),
             "{query}"
         );
         assert_eq!(
@@ -825,7 +825,7 @@ fn should_preserve_width_bucket_error_priority() {
         ]]
     );
     assert!(
-        matches!(invalid_count, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "count must be greater than zero")
+        matches!(invalid_count, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "count must be greater than zero")
     );
 }
 
@@ -851,11 +851,11 @@ fn should_reject_undefined_width_bucket_count_types_before_null_evaluation() {
     // Assert
     for result in rejected {
         assert!(
-            matches!(result, Err(cassie::app::CassieError::Execution(message)) if message.starts_with("function width_bucket(") && message.ends_with(" does not exist"))
+            matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message.starts_with("function width_bucket(") && message.ends_with(" does not exist"))
         );
     }
     assert!(
-        matches!(qualified, Err(cassie::app::CassieError::Execution(message)) if message.contains("width_bucket(") && message.ends_with(" does not exist"))
+        matches!(qualified, Err(cassie_runtime::CassieError::Execution(message)) if message.contains("width_bucket(") && message.ends_with(" does not exist"))
     );
     assert_eq!(
         controls.expect("valid sibling overloads").rows(),
@@ -883,7 +883,7 @@ fn should_preserve_width_bucket_resolution_when_a_distinct_arity_routine_is_visi
     assert_eq!(builtin.expect("four-argument builtin").rows(), &[vec![Value::Int64(1)]]);
     assert!(matches!(
         unsupported_count,
-        Err(cassie::app::CassieError::Execution(message))
+        Err(cassie_runtime::CassieError::Execution(message))
             if message.starts_with("function width_bucket(") && message.ends_with(" does not exist")
     ));
 }
@@ -910,10 +910,10 @@ fn should_coerce_unknown_width_bucket_count_literals_as_int4_before_nulls() {
         ]]
     );
     assert!(
-        matches!(bad, Err(cassie::app::CassieError::Execution(message)) if message == "invalid input syntax for type integer: \"bad\"")
+        matches!(bad, Err(cassie_runtime::CassieError::Execution(message)) if message == "invalid input syntax for type integer: \"bad\"")
     );
     assert!(
-        matches!(overflow, Err(cassie::app::CassieError::Execution(message)) if message == "value \"2147483648\" is out of range for type integer")
+        matches!(overflow, Err(cassie_runtime::CassieError::Execution(message)) if message == "value \"2147483648\" is out of range for type integer")
     );
 }
 
@@ -931,7 +931,7 @@ fn should_validate_width_bucket_count_literal_for_a_visible_distinct_arity_routi
     // Assert
     assert!(matches!(
         result,
-        Err(cassie::app::CassieError::Execution(message))
+        Err(cassie_runtime::CassieError::Execution(message))
             if message == "invalid input syntax for type integer: \"bad\""
     ));
 }
@@ -959,9 +959,9 @@ fn should_use_float_width_bucket_for_integer_operands() {
         ]]
     );
     assert!(
-        matches!(invalid_count, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "count must be greater than zero")
+        matches!(invalid_count, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "2201G" && error.message == "count must be greater than zero")
     );
     assert!(
-        matches!(overflow, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22003" && error.message == "integer out of range")
+        matches!(overflow, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22003" && error.message == "integer out of range")
     );
 }

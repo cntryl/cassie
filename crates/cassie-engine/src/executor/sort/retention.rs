@@ -72,7 +72,7 @@ impl SortRetentionContext<'_> {
         right: &std::collections::VecDeque<(super::RowKey, R)>,
         merged: &std::collections::VecDeque<(super::RowKey, R)>,
     ) -> Result<(), QueryError> {
-        use crate::executor::retained_memory::{add, mul};
+        use cassie_runtime::memory::retained::{add, mul};
 
         if let Some(probe) = self.run_probe {
             let deque_slots = [

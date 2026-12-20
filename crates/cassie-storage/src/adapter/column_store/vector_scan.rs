@@ -292,7 +292,7 @@ impl ColumnVectorScan {
             let (key, value) = entry.map_err(CassieError::from)?;
             seen += 1;
             midge.record_query_scan_entry();
-            if crate::adapter::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            if crate::adapter::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
             let Some(id) = key_encoding::utf8_suffix_after_prefix(&key, &prefix) else {

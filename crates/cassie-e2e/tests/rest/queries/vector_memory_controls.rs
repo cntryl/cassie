@@ -1,7 +1,7 @@
 use super::support_retrieval::{circle_fixture, circle_fixture_with_row_limit, create_index};
 use super::support_retrieval_provider::CountingEmbeddingProvider;
-use cassie::app::CassieError;
 use cassie::embeddings::EmbeddingProvider;
+use cassie_runtime::CassieError;
 
 fn assert_bruteforce_index(cassie: &cassie::app::Cassie, metric: &str) {
     let index = cassie

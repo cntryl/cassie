@@ -1,5 +1,6 @@
 //! Captured source rows cannot use statistics from a newer committed corpus.
 use super::{direct_plan, execute, CaptureHook, Cassie};
+use crate::app::StatementReadControls;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

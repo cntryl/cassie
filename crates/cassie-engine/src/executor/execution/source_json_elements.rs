@@ -12,12 +12,13 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::{CassieError, DiagnosticError};
-use crate::runtime::accounted::json_arena::{self, ValueParseError};
 use crate::sql::ast::FunctionCall;
 use crate::sql::table_sources::{self, JsonElementSource};
 use crate::types::extended::TypeInputError;
 use crate::types::DataType;
+use cassie_runtime::accounted::json_arena::{self, ValueParseError};
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 /// Object members in input order, retaining duplicate keys (`json` semantics).
 pub(super) struct OrderedObject(pub(super) Vec<(String, Box<RawValue>)>);
@@ -83,7 +84,7 @@ pub(super) fn execute(
     let _decode = match &argument {
         Value::String(text) => Some(
             env.controls.reserve_query_memory(
-                crate::runtime::accounted::json::serialized_decode_bytes(text.len())?
+                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?
                     .saturating_add(text.len()),
             )?,
         ),
@@ -336,7 +337,7 @@ fn entry_bytes(
         Element::Raw(raw) => raw.get().len(),
         Element::Tree(value) if source.text => crate::types::jsonb::text_len(value)
             .map_err(|error| QueryError::from(CassieError::TypeInput(error)))?,
-        Element::Tree(value) => crate::runtime::accounted::json::retained_bytes(value)?,
+        Element::Tree(value) => cassie_runtime::accounted::json::retained_bytes(value)?,
     };
     let key = entry.key.as_ref().map_or(0, String::capacity);
     let slots = columns.saturating_mul(size_of::<(String, Value)>() + 32);

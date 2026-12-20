@@ -10,20 +10,11 @@ use super::{
 };
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
-
-#[cfg(test)]
-std::thread_local! {
-    static PROJECTED_EXPRESSION_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static PROJECTION_PRE_COLUMN_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FILTER_SCALAR_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FILTER_FIRST_SCALAR_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FILTER_LAST_SCALAR_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
     projection
@@ -39,50 +30,6 @@ fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
 }
 
 impl TypedBatch {
-    #[cfg(test)]
-    pub(crate) fn reset_projection_probe_for_test() {
-        PROJECTED_EXPRESSION_EVALUATIONS.with(|evaluations| evaluations.set(0));
-        PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(|bytes| bytes.set(0));
-        PROJECTION_PRE_COLUMN_BYTES.with(|bytes| bytes.set(0));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn projected_expression_evaluations_for_test() -> usize {
-        PROJECTED_EXPRESSION_EVALUATIONS.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn projection_pre_column_bytes_for_test() -> usize {
-        PROJECTION_PRE_COLUMN_BYTES.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn projected_expression_evaluation_peak_for_test() -> usize {
-        PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn reset_filter_probe_for_test() {
-        FILTER_SCALAR_EVALUATIONS.with(|evaluations| evaluations.set(0));
-        FILTER_FIRST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(0));
-        FILTER_LAST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(0));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn filter_scalar_evaluations_for_test() -> usize {
-        FILTER_SCALAR_EVALUATIONS.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn filter_first_lane_peak_for_test() -> usize {
-        FILTER_FIRST_SCALAR_PEAK_BYTES.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn filter_last_lane_peak_for_test() -> usize {
-        FILTER_LAST_SCALAR_PEAK_BYTES.with(std::cell::Cell::get)
-    }
-
     pub(crate) fn filter(
         &self,
         controls: &QueryExecutionControls,
@@ -137,16 +84,6 @@ impl TypedBatch {
                 truth(bound.eval(self, lane)?)?
             } else {
                 let value = env.evaluate(self, lane, expression)?;
-                #[cfg(test)]
-                FILTER_SCALAR_EVALUATIONS.with(|evaluations| {
-                    let count = evaluations.get();
-                    let peak = controls.peak_query_memory_bytes();
-                    if count == 0 {
-                        FILTER_FIRST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(peak));
-                    }
-                    FILTER_LAST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(peak));
-                    evaluations.set(count.saturating_add(1));
-                });
                 truth(Cell::Scalar(value.get()))?
             };
             if selected == Some(true) {
@@ -283,15 +220,7 @@ impl TypedBatch {
                 memory.try_grow(super::scalar::cell_heap(value)?)?;
                 values.push(value.to_owned());
             } else {
-                #[cfg(test)]
-                PROJECTED_EXPRESSION_EVALUATIONS.with(|evaluations| {
-                    evaluations.set(evaluations.get().saturating_add(1));
-                });
                 let value = env.evaluate(self, lane, expr)?;
-                #[cfg(test)]
-                PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(|peak| {
-                    peak.set(peak.get().max(controls.peak_query_memory_bytes()));
-                });
                 memory.try_grow(value_clone_bytes(value.get())?)?;
                 values.push(value.get().clone());
             }
@@ -300,8 +229,6 @@ impl TypedBatch {
         drop(bound_memory);
         drop(date_literals);
         drop(literal_memory);
-        #[cfg(test)]
-        PROJECTION_PRE_COLUMN_BYTES.with(|bytes| bytes.set(controls.current_query_memory_bytes()));
         let column = Column::from_values(controls, type_owner.get(), &values)?;
         let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
         Ok((column, label, type_owner.get().clone()))
@@ -332,33 +259,6 @@ impl TypedBatch {
         drop(date_literals);
         drop(literal_memory);
         Ok(true)
-    }
-
-    /// Key for a side-effect-free native aggregate argument eligible for reuse.
-    pub(crate) fn reusable_expression_key(expr: &Expr) -> Option<String> {
-        bound::memo_key(expr)
-    }
-
-    /// Exact byte length of a reusable key, without allocating it.
-    pub(crate) fn reusable_expression_key_len(expr: &Expr) -> Option<usize> {
-        bound::memo_key_len(expr)
-    }
-
-    /// Whether `expr` has a side-effect-free native shape that can be keyed for reuse.
-    pub(crate) fn has_reusable_expression_shape(expr: &Expr) -> bool {
-        bound::memo_candidate(expr)
-    }
-
-    /// Test assertion that the ordinary native binding chooses its dictionary
-    /// table kernel for `expr` on this batch.
-    #[cfg(test)]
-    pub(crate) fn native_uses_dictionary_table(&self, expr: &Expr, params: &[Value]) -> bool {
-        Bound::bind(expr, self, params, &UNPREPARED).contains_dictionary_table()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn integer_kernel_scratch_bytes(expr: &Expr) -> Result<usize, QueryError> {
-        bound::integer_kernel_scratch_bytes(expr)
     }
 
     /// [`Self::visit_native`] for a consumer that only needs the integers: an
@@ -400,7 +300,6 @@ impl TypedBatch {
                     break;
                 };
                 visit(ChunkVisit::Chunk {
-                    start,
                     values: &values,
                     valid: &valid,
                 })?;
@@ -550,8 +449,6 @@ pub(super) fn native_value_with_date_literals<'a>(
 pub(crate) enum ChunkVisit<'a> {
     /// The values a chunk answered, with `valid` false for a NULL.
     Chunk {
-        /// The first lane in the batch view answered by this chunk.
-        start: usize,
         values: &'a [i64],
         valid: &'a [bool],
     },
@@ -748,7 +645,7 @@ fn collect_date_literals(
                 text,
                 crate::types::extended::temporal::default_session(),
             )
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
             .map_err(QueryError::from)?;
             output.push((
                 std::ptr::from_ref(literal) as usize,

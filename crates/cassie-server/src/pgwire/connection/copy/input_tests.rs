@@ -1,6 +1,6 @@
 use super::parse_text_payload;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -130,7 +130,7 @@ fn should_reject_binary_row_directory_when_budget_is_exhausted() {
 #[test]
 fn should_stop_binary_column_lookup_when_copy_is_canceled() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -146,7 +146,7 @@ fn should_stop_binary_column_lookup_when_copy_is_canceled() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -188,7 +188,7 @@ fn should_preserve_invalid_binary_text_codec_error() {
         // Assert
         // PostgreSQL's binary COPY reports malformed text as 22021.
         assert!(
-            matches!(result, Err(crate::app::CassieError::TypeInput(input)) if input.sqlstate == "22021" && input.message == original.to_string())
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(input)) if input.sqlstate == "22021" && input.message == original.to_string())
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -229,7 +229,7 @@ fn should_preserve_binary_utf8_at_chunk_boundary_with_reject_truncated_sequence(
     bytes.pop();
     assert!(matches!(
         super::binary_text::decode(25, &bytes, 0, &controls),
-        Err(crate::app::CassieError::TypeInput(input)) if input.sqlstate == "22021"
+        Err(cassie_runtime::CassieError::TypeInput(input)) if input.sqlstate == "22021"
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -237,7 +237,7 @@ fn should_preserve_binary_utf8_at_chunk_boundary_with_reject_truncated_sequence(
 #[test]
 fn should_release_binary_output_when_canceled_during_conversion() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -249,7 +249,7 @@ fn should_release_binary_output_when_canceled_during_conversion() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -329,7 +329,7 @@ fn should_preserve_fixed_width_short_with_excess_errors() {
         let result = super::binary_fixed::decode(oid, &bytes, 2, &controls);
         // Assert
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(result, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -351,7 +351,7 @@ fn should_enforce_binary_fixed_text_overlap_budget_with_cancellation() {
     assert_eq!(controls.current_query_memory_bytes(), 2);
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -360,7 +360,7 @@ fn should_enforce_binary_fixed_text_overlap_budget_with_cancellation() {
     cancellation.cancel();
     assert!(matches!(
         super::binary_fixed::decode(16, &[1], 0, &canceled),
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 
@@ -388,7 +388,7 @@ fn should_match_uuid_binary_text_with_length_errors() {
             super::super::super::codecs::binary_to_value(&bytes, 2950).expect_err("invalid width");
         let decoded = super::binary_uuid::decode(2950, &bytes, 2, &controls);
         assert!(
-            matches!(decoded, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(decoded, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -458,7 +458,7 @@ fn should_match_name_binary_width_utf8_with_nul_behavior() {
                 drop((text, memory));
             }
             Err(error) => assert!(
-                matches!(direct, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {error}"))
+                matches!(direct, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {error}"))
             ),
         }
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -501,7 +501,7 @@ fn should_admit_name_binary_at_exact_budget_with_honor_cancellation() {
     drop((text, memory));
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -510,7 +510,7 @@ fn should_admit_name_binary_at_exact_budget_with_honor_cancellation() {
     cancellation.cancel();
     assert!(matches!(
         super::binary_name::decode(19, b"name", 0, &controls),
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 
@@ -550,7 +550,7 @@ fn should_match_binary_mac_with_lsn_text_with_width_errors() {
                 super::super::super::codecs::binary_to_value(&bytes, oid).expect_err("width");
             let result = super::binary_network::decode(oid, &bytes, 2, &controls);
             assert!(
-                matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+                matches!(result, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
             );
             assert_eq!(controls.current_query_memory_bytes(), 0);
         }
@@ -687,7 +687,7 @@ fn should_match_binary_inet_with_cidr_formatting_with_errors() {
             super::super::super::codecs::binary_to_value(&bytes, oid).expect_err("invalid");
         let result = super::binary_inet::decode(oid, &bytes, 2, &controls);
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(result, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -732,7 +732,7 @@ fn should_deny_binary_inet_below_overlap_budget_with_honor_cancellation() {
     assert_eq!(controls.current_query_memory_bytes(), 8);
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -741,7 +741,7 @@ fn should_deny_binary_inet_below_overlap_budget_with_honor_cancellation() {
     cancellation.cancel();
     assert!(matches!(
         super::binary_inet::decode(869, &bytes, 0, &canceled),
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 
@@ -818,7 +818,7 @@ fn should_match_binary_real_text_with_error_order() {
             super::super::super::codecs::binary_to_value(&bytes, 700).expect_err("invalid");
         let result = super::binary_real::decode(700, &bytes, 2, &controls);
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(result, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
         );
     }
 }
@@ -842,7 +842,7 @@ fn should_enforce_binary_real_input_output_overlap_with_cancellation() {
     drop((text, memory));
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -851,7 +851,7 @@ fn should_enforce_binary_real_input_output_overlap_with_cancellation() {
     cancellation.cancel();
     assert!(matches!(
         super::binary_real::decode(700, &0.1_f32.to_be_bytes(), 0, &canceled),
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 
@@ -916,7 +916,7 @@ fn should_match_binary_float8_formatting_with_error_order() {
             super::super::super::codecs::binary_to_value(&bytes, 701).expect_err("invalid");
         let result = super::binary_float8::decode(701, &bytes, 2, &controls);
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(result, Err(cassie_runtime::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
         );
     }
 }
@@ -940,7 +940,7 @@ fn should_enforce_binary_float8_input_output_budget_with_cancellation() {
     drop((text, memory));
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -949,7 +949,7 @@ fn should_enforce_binary_float8_input_output_budget_with_cancellation() {
     cancellation.cancel();
     assert!(matches!(
         super::binary_float8::decode(701, &0.1_f64.to_be_bytes(), 0, &canceled),
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
 }
 

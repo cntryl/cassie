@@ -1,7 +1,7 @@
 use cassie::app::{Cassie, CassieSession};
 use cassie::catalog::{ColumnBatchMetadata, ColumnBatchSegmentMeta};
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::Duration;
 

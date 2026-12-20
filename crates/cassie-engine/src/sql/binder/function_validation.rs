@@ -1,5 +1,6 @@
 //! Builtin and SQL routine validation before planning evaluates constants.
-use super::{CassieError, Catalog, FunctionCall};
+use super::{Catalog, FunctionCall};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate_function_calls(
     functions: Vec<FunctionCall>,
@@ -126,14 +127,14 @@ fn validate_pgcrypto_digest_call(
         .resolve_pgcrypto_digest(&context.database, &function.name, &context.search_path)
         .is_none()
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {} does not exist", function.name),
         )
         .into());
     }
     if function.args.len() != 2 {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {} expects 2 arguments", function.name),
         )

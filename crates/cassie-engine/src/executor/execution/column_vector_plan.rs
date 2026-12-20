@@ -8,14 +8,14 @@
 //! opens its source, so plan text and execution agree.
 
 use super::{
-    aggregate_exec, ordered_read, projected_read, scan, virtual_views, Cassie, LogicalPlan,
-    QueryExecutionControls, Value,
+    aggregate_exec, ordered_read, projected_read, scan, virtual_views, Cassie, LogicalPlan, Value,
 };
-use crate::executor::typed_batch::column_vector_eligibility::type_eligibility;
-use crate::executor::typed_batch::ColumnVectorEligibility;
 use crate::executor::QueryError;
 use crate::sql::ast::{QuerySource, SelectItem};
 use crate::types::row_identity::is_row_identity_column;
+use cassie_executor::column_vector_eligibility::type_eligibility;
+use cassie_executor::column_vector_eligibility::ColumnVectorEligibility;
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// Whether `plan` would read vector batches from its column-authoritative table.
 ///

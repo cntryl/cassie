@@ -7,7 +7,7 @@ use crate::types::DataType;
 pub(super) fn validate_argument_types(
     function: &FunctionCall,
     types: &ResultTypes,
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     let Some(declaration) = types
         .declared_function(&function.name)
         .filter(|declaration| {

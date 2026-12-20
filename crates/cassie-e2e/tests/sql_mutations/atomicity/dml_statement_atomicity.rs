@@ -1,6 +1,7 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::runtime::QueryCancellationHandle;
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::path::PathBuf;
 
 fn data_dir(label: &str) -> PathBuf {

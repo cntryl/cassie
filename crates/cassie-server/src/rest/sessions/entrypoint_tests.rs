@@ -9,8 +9,8 @@ use crate::app::network_sessions::{
 };
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::StorageFamily;
 use crate::shutdown::Shutdown;
+use cassie_storage::adapter::StorageFamily;
 use reqwest::{Client, StatusCode};
 
 fn test_root_password() -> &'static str {

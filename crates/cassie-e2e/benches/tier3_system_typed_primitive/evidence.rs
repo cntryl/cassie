@@ -202,8 +202,7 @@ pub fn observe(db: &Db, case: Case, explain: &str) -> Value {
                     .columns()
                     .iter()
                     .map(|column| column.type_oid)
-                    .collect::<Vec<_>>()
-                    == case.expected_column_oids();
+                    .eq(case.expected_column_oids().iter().copied());
                 (
                     true,
                     exact,
@@ -255,7 +254,7 @@ pub fn observe(db: &Db, case: Case, explain: &str) -> Value {
         "timed_collection":false,
     })
 }
-pub fn assert_valid(receipt: &Value) {
+pub fn assert_valid(case: Case, receipt: &Value) {
     assert_eq!(
         receipt["query_success"], true,
         "diagnostic SQL must succeed: {receipt}"
@@ -275,6 +274,48 @@ pub fn assert_valid(receipt: &Value) {
     assert_eq!(
         receipt["after"]["metrics"]["query"]["current_accounted_memory_bytes"], 0,
         "released diagnostic query owners"
+    );
+    if case.requires_typed_completion() {
+        assert_typed_case(case, receipt);
+    }
+}
+
+fn assert_typed_case(case: Case, receipt: &Value) {
+    assert_eq!(
+        receipt["typed_operator_completions"], 1,
+        "typed CASE must complete: {receipt}"
+    );
+    let completion = receipt["events"]
+        .as_array()
+        .expect("diagnostic events")
+        .iter()
+        .find(|event| event["event"] == "typed_aggregate_complete")
+        .expect("observed aggregate completion");
+    assert_eq!(completion["selected_input_rows"], super::fixture::ROWS);
+    assert_eq!(completion["workers"], 1);
+    assert_eq!(
+        completion["aggregate_fields"],
+        case.expected_column_oids().len()
+    );
+    let peak = completion["peak_admitted_query_bytes"]
+        .as_u64()
+        .expect("query peak");
+    let retained = completion["current_admitted_query_bytes"]
+        .as_u64()
+        .expect("query admission");
+    assert!(
+        (1..=peak).contains(&retained),
+        "admitted typed aggregate output"
+    );
+    assert!(
+        receipt["completed_transport_batches"]
+            .as_u64()
+            .expect("typed batch count")
+            > 0
+    );
+    assert_eq!(
+        receipt["counter_deltas"]["/metrics/aggregate_acceleration/scans"],
+        0
     );
 }
 pub fn write(mode: &str, records: &[Value]) {

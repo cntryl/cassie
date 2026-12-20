@@ -4,10 +4,10 @@ use super::*;
 use crate::executor::batch::BatchRow;
 use crate::executor::execution::graph_memory_test_observer as observer;
 use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, SqlArray};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 

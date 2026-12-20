@@ -139,7 +139,7 @@ fn should_reject_stale_root_mutations_without_changing_the_replacement() {
     let operation = session.with_operation_failure_authority(Some(&authority));
     session.rollback_transaction();
     session.begin_transaction(None).unwrap();
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -185,7 +185,7 @@ fn should_not_export_a_replacements_mutable_catalog_alias_to_an_old_operation() 
     let operation = session.with_operation_failure_authority(Some(&authority));
     session.rollback_transaction();
     session.begin_transaction(None).unwrap();
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -334,19 +334,27 @@ fn should_not_retire_a_replacement_when_an_owning_nested_statement_fails() {
         "WITH inserted AS (INSERT INTO owned_nested_rows VALUES (7) RETURNING id) SELECT id / (id - id) FROM inserted",
     ] {
         // Arrange
-        let cassie = crate::app::Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default()).unwrap();
+        let cassie = crate::app::Cassie::new_in_memory_with_config(
+            crate::config::CassieRuntimeConfig::default(),
+        )
+        .unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("owned_nested", None);
-        cassie.execute_sql(&session, "CREATE TABLE owned_nested_rows (id INT)", vec![]).unwrap();
+        cassie
+            .execute_sql(&session, "CREATE TABLE owned_nested_rows (id INT)", vec![])
+            .unwrap();
         let worker_cassie = cassie.clone();
         let worker_session = session.clone();
         let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let _pause = CassieSession::pause_owned_transaction_start_for_test(entered_tx, resume_rx);
+            let _pause =
+                CassieSession::pause_owned_transaction_start_for_test(entered_tx, resume_rx);
             worker_cassie.execute_sql(&worker_session, sql, vec![])
         });
-        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         session.rollback_transaction();
         session.begin_transaction(None).unwrap();
         let owner_b = session.transaction_unique_owner_id();
@@ -356,11 +364,21 @@ fn should_not_retire_a_replacement_when_an_owning_nested_statement_fails() {
         let old = worker.join().unwrap();
 
         // Assert
-        assert_eq!(old.unwrap_err().sql_state(), "25000", "old owning statement: {sql}");
+        assert_eq!(
+            old.unwrap_err().sql_state(),
+            "25000",
+            "old owning statement: {sql}"
+        );
         assert!(session.is_transaction_active());
         assert!(!session.is_transaction_failed());
         assert_eq!(session.transaction_unique_owner_id(), owner_b);
-        assert_eq!(cassie.execute_sql(&session, "SELECT id FROM owned_nested_rows", vec![]).unwrap().rows(), &[] as &[Vec<crate::types::Value>]);
+        assert_eq!(
+            cassie
+                .execute_sql(&session, "SELECT id FROM owned_nested_rows", vec![])
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
     }
 }
 
@@ -531,7 +549,7 @@ fn should_preserve_the_captured_owner_when_recovery_latches_after_admission() {
                     captured_tx,
                     resume_rx,
                 );
-            let cancellation = crate::runtime::QueryCancellationHandle::new();
+            let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
             match route {
                 0 => worker_cassie.execute_sql(&worker_session, "ROLLBACK", vec![]),
                 1 => worker_cassie.execute_pgwire_sql_with_cancellation(
@@ -547,7 +565,7 @@ fn should_preserve_the_captured_owner_when_recovery_latches_after_admission() {
                         (parsed, "ROLLBACK"),
                         fingerprint,
                         (vec![], &[]),
-                        crate::runtime::ExecutionMode::ExtendedQuery,
+                        cassie_runtime::cache::ExecutionMode::ExtendedQuery,
                         &cancellation,
                     )
                 }
@@ -605,13 +623,13 @@ fn should_not_fail_a_replacement_after_old_quarantine_conversion_fails() {
             &worker_session,
             "ROLLBACK",
             vec![],
-            &crate::runtime::QueryCancellationHandle::new(),
-            |_, _| -> Result<(), crate::app::CassieError> {
+            &cassie_runtime::controls::QueryCancellationHandle::new(),
+            |_, _| -> Result<(), cassie_runtime::CassieError> {
                 entered_tx.send(()).unwrap();
                 resume_rx
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
-                Err(crate::app::CassieError::QueryCanceled)
+                Err(cassie_runtime::CassieError::QueryCanceled)
             },
         )
     });
@@ -864,8 +882,8 @@ fn should_not_export_a_replacements_repeatable_read_alias_to_an_old_operation() 
     for error in [statement.unwrap_err(), committed.unwrap_err()] {
         assert!(matches!(
             error,
-            crate::app::CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::InvalidState,
+            cassie_runtime::CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::InvalidState,
                 ..
             }
         ));

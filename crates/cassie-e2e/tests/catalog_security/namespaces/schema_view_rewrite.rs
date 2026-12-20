@@ -239,7 +239,7 @@ struct NamespaceMetadataFailureGuard;
 
 impl Drop for NamespaceMetadataFailureGuard {
     fn drop(&mut self) {
-        cassie::midge::adapter::set_namespace_metadata_rename_failure_point(false);
+        cassie_storage::adapter::set_namespace_metadata_rename_failure_point(false);
     }
 }
 
@@ -255,7 +255,7 @@ fn should_rollback_namespace_function_view_metadata_on_publication_failure() {
             "CREATE VIEW failure_view AS SELECT same_name() AS result",
         ],
     );
-    cassie::midge::adapter::set_namespace_metadata_rename_failure_point(true);
+    cassie_storage::adapter::set_namespace_metadata_rename_failure_point(true);
     let _guard = NamespaceMetadataFailureGuard;
 
     // Act

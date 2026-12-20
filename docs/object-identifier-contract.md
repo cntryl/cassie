@@ -64,13 +64,16 @@ contract.
   replace the routine. See [Type Contract](type-contract.md) for the related
   routine, row-type and owner-check limits.
 
-The relevant source is `src/catalog/object_identity.rs`,
-`src/catalog/object_identity/names.rs`,
-`src/catalog/object_identity/user_types.rs`,
-`src/catalog/user_type_resolution.rs`,
-`src/catalog/object_identity/routines.rs`, and
-`src/executor/filter/object_ids.rs`. Built-in type and routine identities are
-read from the pinned data under `src/catalog/builtin_identity/`.
+The [catalog crate](../crates/cassie-catalog/src/object_identity.rs) parses
+type names and signatures, quotes identifiers and resolves built-in operators
+using the [pinned identities](../crates/cassie-catalog/src/builtin_identity/).
+Its [user type module](../crates/cassie-catalog/src/user_types.rs) owns shared
+type-family lookup, row descriptors, array identities and visibility rules;
+the engine catalog implements the narrow lookup adapter for its concrete maps.
+The engine's [object scope](../crates/cassie-engine/src/catalog/object_identity.rs)
+applies the session's database, search path and schema permissions. The
+[executor](../crates/cassie-engine/src/executor/filter/object_ids.rs) applies
+the cast and lookup helper rules.
 
 ## Visibility
 
@@ -85,7 +88,7 @@ agrees on every one of these cases. The restriction applies to
 network-authenticated non-admin roles; `root` is unrestricted. Cassie records
 no schema owners other than `root`, so there is no separate owner path.
 #831 is closed. Evidence:
-[`identifier_visibility.rs`](../tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs)
+[`identifier_visibility.rs`](../crates/cassie-e2e/tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs)
 covers `regclass`, `regtype`, `regprocedure` and `regnamespace`, qualified and
 unqualified, with and without `USAGE`, and the `root` bypass.
 
@@ -160,30 +163,30 @@ Residual divergences recorded for these rules:
   change that every `attrelid = 'name'` consumer depends on.
 
 Evidence (authored, not yet run):
-[`user_type_search_path.rs`](../tests/catalog_security/catalogs/types/object_identity/user_type_search_path.rs),
-[`user_type_array_names.rs`](../tests/catalog_security/catalogs/types/object_identity/user_type_array_names.rs),
-[`identifier_spelling.rs`](../tests/catalog_security/catalogs/types/object_identity/identifier_spelling.rs),
-[`routine_user_type_arguments.rs`](../tests/catalog_security/catalogs/types/object_identity/routine_user_type_arguments.rs),
-[`schema_routines.rs`](../tests/catalog_security/catalogs/types/object_identity/schema_routines.rs),
-[`index_identity.rs`](../tests/catalog_security/catalogs/types/object_identity/index_identity.rs),
-[`identify_dropped_columns.rs`](../tests/catalog_security/catalogs/types/object_identity/identify_dropped_columns.rs)
+[`user_type_search_path.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/user_type_search_path.rs),
+[`user_type_array_names.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/user_type_array_names.rs),
+[`identifier_spelling.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/identifier_spelling.rs),
+[`routine_user_type_arguments.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/routine_user_type_arguments.rs),
+[`schema_routines.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/schema_routines.rs),
+[`index_identity.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/index_identity.rs),
+[`identify_dropped_columns.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/object_identity/identify_dropped_columns.rs)
 and the white-space cases in
-[`identifier_visibility.rs`](../tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs).
+[`identifier_visibility.rs`](../crates/cassie-e2e/tests/catalog_security/security/object_privilege_grants/identifier_visibility.rs).
 
 ## Evidence
 
 The relevant existing tests are:
 
-- [`catalog_identity_lookups.rs`](../tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs): prepared `regclass` lookup through relation DDL, bound text input, overloaded and malformed `regprocedure` lookups, nullable missing objects, namespace restart identity, and quoted routine overloads.
-- [`semantics.rs`](../tests/catalog_security/catalogs/types/catalog_discovery/semantics.rs): relation search-path precedence, overload signatures and aliases, bounded built-in array names, and current-database isolation for relations and namespaces.
-- [`catalog_identity_lookups.rs`](../tests/compatibility/lifecycle/casts/catalog_identity_lookups.rs): missing-object cast errors.
+- [`catalog_identity_lookups.rs`](../crates/cassie-e2e/tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs): prepared `regclass` lookup through relation DDL, bound text input, overloaded and malformed `regprocedure` lookups, nullable missing objects, namespace restart identity, and quoted routine overloads.
+- [`semantics.rs`](../crates/cassie-e2e/tests/catalog_security/catalogs/types/catalog_discovery/semantics.rs): relation search-path precedence, overload signatures and aliases, bounded built-in array names, and current-database isolation for relations and namespaces.
+- [`catalog_identity_lookups.rs`](../crates/cassie-e2e/tests/compatibility/lifecycle/casts/catalog_identity_lookups.rs): missing-object cast errors.
 
 The #818 increment adds focused checks that malformed array type syntax stays
 an error through `to_regtype`, that the selected aliases expose their expected
 wire descriptors in
-[`should_report_postgresql_descriptors_for_selected_reg_aliases`](../tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs),
+[`should_report_postgresql_descriptors_for_selected_reg_aliases`](../crates/cassie-e2e/tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs),
 that all four lookups resolve bound text names in
-[`should_resolve_text_parameters_for_selected_reg_lookups`](../tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs),
+[`should_resolve_text_parameters_for_selected_reg_lookups`](../crates/cassie-e2e/tests/compatibility/lifecycle/routines/catalog_identity_lookups.rs),
 and that `regnamespace` only resolves namespaces in the active database.
 The executed expectations are:
 

@@ -4,10 +4,11 @@
 //! projection. A cached plan is executed many times under the same catalog
 //! and session binding, so its columns are derived once and kept with it.
 
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::executor::ColumnMeta;
+use crate::app::{Cassie, CassieSession};
 use crate::planner::logical::LogicalPlan;
-use crate::planner::physical::PlanOutputMemo;
+use cassie_planner::physical::PlanOutputMemo;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
 use std::sync::Arc;
 
 /// Everything outside the plan that the derived columns depend on.

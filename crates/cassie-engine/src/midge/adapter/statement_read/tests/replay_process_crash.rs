@@ -1,14 +1,16 @@
 //! Actual child-process death at the replay commit and acknowledgment boundaries.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError, ProjectionReplayBatch, ProjectionReplayEvent};
+use crate::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
     set_schema_write_commit_barriers, ScalarIndexScanRequest, SchemaWritePausePoint,
 };
@@ -406,12 +408,14 @@ fn assert_retry_reconciles(recovered: Cassie, projection: &str, expected_positio
 fn should_retry_only_the_writer_lease_held_error_during_recovery() {
     // Arrange
     let errors = [
-        crate::app::CassieError::from(cntryl_midge::MidgeError::LeaseHeld(
+        cassie_storage::runtime_error::midge_error(cntryl_midge::MidgeError::LeaseHeld(
             "other writer".to_owned(),
         )),
-        crate::app::CassieError::Storage("another storage failure".to_owned()),
-        crate::app::CassieError::Storage("Writer lease heldish: wrong prefix".to_owned()),
-        crate::app::CassieError::StorageBootstrap("Writer lease held: wrong variant".to_owned()),
+        cassie_runtime::CassieError::Storage("another storage failure".to_owned()),
+        cassie_runtime::CassieError::Storage("Writer lease heldish: wrong prefix".to_owned()),
+        cassie_runtime::CassieError::StorageBootstrap(
+            "Writer lease held: wrong variant".to_owned(),
+        ),
     ];
 
     // Act

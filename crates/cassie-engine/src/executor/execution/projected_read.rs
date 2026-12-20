@@ -1,11 +1,13 @@
 use super::{
     batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
     BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
-    HashMap, Instant, LogicalPlan, QueryError, QueryExecutionControls, SelectItem, Value,
+    HashMap, Instant, LogicalPlan, QueryError, SelectItem, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use crate::executor::retained_memory::{add, grown_capacity, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 use std::mem::size_of;
 
 mod breakdown;
@@ -216,7 +218,7 @@ pub(super) fn finalize_projected_filtered_read_with_index_usage(
     if let crate::sql::ast::QuerySource::Aliased { alias, .. } = &finalization.plan.source {
         // Physical reads use canonical stored field keys. Retain the source's
         // namespace as row aliases before evaluating qualified expressions.
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         for batch in &mut batches {
             *batch = std::mem::take(batch)
                 .into_iter()
@@ -515,12 +517,13 @@ fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalo
     let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     physical
         .read
@@ -540,12 +543,13 @@ fn selected_scalar_index_for_plan(
     }
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     indexes.iter().find(|index| index.name == selected).cloned()
 }
@@ -633,15 +637,16 @@ fn projected_pushdown_literal(expr: &Expr) -> Option<Value> {
 
 pub(super) fn column_batch_scan_filter(
     expr: &Expr,
-) -> Option<crate::midge::adapter::ColumnBatchScanFilter> {
+) -> Option<cassie_storage::adapter::ColumnBatchScanFilter> {
     let mut predicates = Vec::new();
     collect_column_batch_predicates(expr, &mut predicates)?;
-    (!predicates.is_empty()).then_some(crate::midge::adapter::ColumnBatchScanFilter { predicates })
+    (!predicates.is_empty())
+        .then_some(cassie_storage::adapter::ColumnBatchScanFilter { predicates })
 }
 
 fn collect_column_batch_predicates(
     expr: &Expr,
-    predicates: &mut Vec<crate::midge::adapter::ColumnBatchScanPredicate>,
+    predicates: &mut Vec<cassie_storage::adapter::ColumnBatchScanPredicate>,
 ) -> Option<()> {
     match expr {
         Expr::Binary {
@@ -654,7 +659,7 @@ fn collect_column_batch_predicates(
         }
         Expr::Binary { left, op, right } => {
             let (field, op, value) = column_batch_binary_predicate(left, op, right)?;
-            predicates.push(crate::midge::adapter::ColumnBatchScanPredicate {
+            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field,
                 op,
                 value: Some(value),
@@ -677,14 +682,14 @@ fn collect_column_batch_predicates(
             if matches!(low.as_ref(), Expr::Null) || matches!(high.as_ref(), Expr::Null) {
                 return None;
             }
-            predicates.push(crate::midge::adapter::ColumnBatchScanPredicate {
+            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field: field.clone(),
-                op: crate::midge::adapter::ColumnBatchScanOp::Gte,
+                op: cassie_storage::adapter::ColumnBatchScanOp::Gte,
                 value: Some(column_batch_literal(low)?),
             });
-            predicates.push(crate::midge::adapter::ColumnBatchScanPredicate {
+            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field: field.clone(),
-                op: crate::midge::adapter::ColumnBatchScanOp::Lte,
+                op: cassie_storage::adapter::ColumnBatchScanOp::Lte,
                 value: Some(column_batch_literal(high)?),
             });
             Some(())
@@ -696,12 +701,12 @@ fn collect_column_batch_predicates(
             if is_row_id_column(field) {
                 return None;
             }
-            predicates.push(crate::midge::adapter::ColumnBatchScanPredicate {
+            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field: field.clone(),
                 op: if *negated {
-                    crate::midge::adapter::ColumnBatchScanOp::IsNotNull
+                    cassie_storage::adapter::ColumnBatchScanOp::IsNotNull
                 } else {
-                    crate::midge::adapter::ColumnBatchScanOp::IsNull
+                    cassie_storage::adapter::ColumnBatchScanOp::IsNull
                 },
                 value: None,
             });
@@ -717,7 +722,7 @@ fn column_batch_binary_predicate(
     right: &Expr,
 ) -> Option<(
     String,
-    crate::midge::adapter::ColumnBatchScanOp,
+    cassie_storage::adapter::ColumnBatchScanOp,
     serde_json::Value,
 )> {
     match (left, right) {
@@ -735,24 +740,26 @@ fn column_batch_binary_predicate(
     }
 }
 
-fn column_batch_scan_op(op: &BinaryOp) -> Option<crate::midge::adapter::ColumnBatchScanOp> {
+fn column_batch_scan_op(op: &BinaryOp) -> Option<cassie_storage::adapter::ColumnBatchScanOp> {
     match op {
-        BinaryOp::Eq => Some(crate::midge::adapter::ColumnBatchScanOp::Eq),
-        BinaryOp::Lt => Some(crate::midge::adapter::ColumnBatchScanOp::Lt),
-        BinaryOp::Lte => Some(crate::midge::adapter::ColumnBatchScanOp::Lte),
-        BinaryOp::Gt => Some(crate::midge::adapter::ColumnBatchScanOp::Gt),
-        BinaryOp::Gte => Some(crate::midge::adapter::ColumnBatchScanOp::Gte),
+        BinaryOp::Eq => Some(cassie_storage::adapter::ColumnBatchScanOp::Eq),
+        BinaryOp::Lt => Some(cassie_storage::adapter::ColumnBatchScanOp::Lt),
+        BinaryOp::Lte => Some(cassie_storage::adapter::ColumnBatchScanOp::Lte),
+        BinaryOp::Gt => Some(cassie_storage::adapter::ColumnBatchScanOp::Gt),
+        BinaryOp::Gte => Some(cassie_storage::adapter::ColumnBatchScanOp::Gte),
         _ => None,
     }
 }
 
-fn reverse_column_batch_scan_op(op: &BinaryOp) -> Option<crate::midge::adapter::ColumnBatchScanOp> {
+fn reverse_column_batch_scan_op(
+    op: &BinaryOp,
+) -> Option<cassie_storage::adapter::ColumnBatchScanOp> {
     match op {
-        BinaryOp::Eq => Some(crate::midge::adapter::ColumnBatchScanOp::Eq),
-        BinaryOp::Lt => Some(crate::midge::adapter::ColumnBatchScanOp::Gt),
-        BinaryOp::Lte => Some(crate::midge::adapter::ColumnBatchScanOp::Gte),
-        BinaryOp::Gt => Some(crate::midge::adapter::ColumnBatchScanOp::Lt),
-        BinaryOp::Gte => Some(crate::midge::adapter::ColumnBatchScanOp::Lte),
+        BinaryOp::Eq => Some(cassie_storage::adapter::ColumnBatchScanOp::Eq),
+        BinaryOp::Lt => Some(cassie_storage::adapter::ColumnBatchScanOp::Gt),
+        BinaryOp::Lte => Some(cassie_storage::adapter::ColumnBatchScanOp::Gte),
+        BinaryOp::Gt => Some(cassie_storage::adapter::ColumnBatchScanOp::Lt),
+        BinaryOp::Gte => Some(cassie_storage::adapter::ColumnBatchScanOp::Lte),
         _ => None,
     }
 }

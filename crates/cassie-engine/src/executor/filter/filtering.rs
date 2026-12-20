@@ -56,6 +56,9 @@ fn row_matches_in_context<R: RowAccess>(
     if let Some(controls) = context.controls {
         controls.check_interruption_at(lane)?;
     }
+    if let Some(matched) = fast_integer_gte_param(row, expression, context.params) {
+        return matched;
+    }
     let row_controls = context.controls.or_else(|| {
         context
             .session
@@ -73,6 +76,32 @@ fn row_matches_in_context<R: RowAccess>(
     eval_scalar_with_context(row, expression, current)?.is_true()
 }
 
+fn fast_integer_gte_param<R: RowAccess>(
+    row: &R,
+    expression: &Expr,
+    params: &[Value],
+) -> Option<Result<bool, QueryError>> {
+    let Expr::Binary { left, op, right } = expression else {
+        return None;
+    };
+    if !matches!(op, cassie_sql::ast::BinaryOp::Gte) {
+        return None;
+    }
+    let Expr::Column(name) = left.as_ref() else {
+        return None;
+    };
+    let Expr::Param(index) = right.as_ref() else {
+        return None;
+    };
+    let Value::Int64(bound) = params.get(*index)? else {
+        return None;
+    };
+    let Value::Int64(actual) = row.get(name)? else {
+        return None;
+    };
+    Some(Ok(actual >= bound))
+}
+
 /// Evaluates one exact SQL WHERE predicate against each candidate.
 pub(crate) struct ControlledFilter<'a> {
     expression: &'a Expr,
@@ -86,7 +115,7 @@ impl<'a> ControlledFilter<'a> {
         search_context: Option<&'a SearchContext>,
         user_functions: &'a HashMap<String, FunctionMeta>,
         session: Option<&'a CassieSession>,
-        controls: &'a crate::runtime::QueryExecutionControls,
+        controls: &'a cassie_runtime::controls::QueryExecutionControls,
     ) -> Self {
         Self {
             expression,
@@ -149,7 +178,7 @@ pub(crate) fn filter_batches_with_controls(
     search_context: Option<&SearchContext>,
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Vec<Batch>, QueryError> {
     let filter = ControlledFilter::new(
         expression,

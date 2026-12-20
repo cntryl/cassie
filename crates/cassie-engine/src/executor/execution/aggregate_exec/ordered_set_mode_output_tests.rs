@@ -2,7 +2,8 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::execution::aggregate_exec::collection_json::{mode_string_output, OutputRow};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -266,9 +267,9 @@ fn should_reject_a_mode_string_source_from_another_tracker() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(first.current_query_memory_bytes(), 64);
     assert_eq!(second.current_query_memory_bytes(), 0);
@@ -290,9 +291,9 @@ fn should_admit_row_owner_for_empty_mode_string() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(row);
     drop(source);
@@ -402,7 +403,9 @@ fn should_cancel_mode_during_actual_utf8_output_copy_with_input_owned() {
     assert!(seen);
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

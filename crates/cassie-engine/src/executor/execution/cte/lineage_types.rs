@@ -1,9 +1,10 @@
 //! Borrowed catalog authority for the private lineage's finite key markers.
 use super::super::QueryError;
 use crate::executor::lineage_keys::KeyType;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CteCycle, CteSearch};
 use crate::types::FieldSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct LineageTypes {
     pub(super) search: Vec<KeyType>,
@@ -63,5 +64,6 @@ fn collect(
     Ok(types)
 }
 fn overflow() -> QueryError {
-    crate::app::CassieError::ResourceLimit("private lineage type accounting overflow".into()).into()
+    cassie_runtime::CassieError::ResourceLimit("private lineage type accounting overflow".into())
+        .into()
 }

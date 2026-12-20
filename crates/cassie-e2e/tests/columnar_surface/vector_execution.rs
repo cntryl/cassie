@@ -2,8 +2,8 @@
 //! documents), equal the heap tables, and report why the rest read documents.
 
 use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
-use cassie::midge::adapter::ColumnVectorReadSnapshot;
 use cassie::types::Value;
+use cassie_storage::adapter::ColumnVectorReadSnapshot;
 
 #[path = "vector_execution/uuid_between.rs"]
 mod uuid_between;
@@ -565,9 +565,9 @@ fn should_report_typed_authoritative_fact_join_as_vector_eligible() {
                  WITH (storage = column_store)",
             );
             pair.run("CREATE TABLE dimension (join_key BIGINT, active BOOLEAN, label TEXT)");
-            let values = (0..=cassie::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+            let values = (0..=cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS)
                 .map(|id| {
-                    let join_key = if id == cassie::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
+                    let join_key = if id == cassie_storage::adapter::COLUMN_VECTOR_BATCH_ROWS {
                         10
                     } else {
                         99
@@ -688,7 +688,7 @@ fn should_fall_back_with_the_unsupported_transport_budget_label() {
         |pair| {
             pair.create("t", COLUMNS, "");
             for mode in [ROW, COL] {
-                let setup = cassie::runtime::QueryExecutionControls::from_limits(
+                let setup = cassie_runtime::controls::QueryExecutionControls::from_limits(
                     &cassie::config::CassieRuntimeLimits::default(),
                     std::time::Instant::now(),
                 );
@@ -697,7 +697,7 @@ fn should_fall_back_with_the_unsupported_transport_budget_label() {
                         &pair.session,
                         &format!("INSERT INTO t_{mode} VALUES {ROWS}"),
                         vec![],
-                        cassie::runtime::ExecutionMode::SimpleQuery,
+                        cassie_runtime::cache::ExecutionMode::SimpleQuery,
                         &setup,
                     )
                     .expect("seed the table under independent setup controls");

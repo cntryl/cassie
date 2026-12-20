@@ -236,7 +236,7 @@ struct PreparedWorkerFixture {
     cassie: Arc<Cassie>,
     client: tokio_postgres::Client,
     driver: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
-    server: tokio::task::JoinHandle<Result<(), crate::app::CassieError>>,
+    server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
     shutdown: Arc<crate::shutdown::Shutdown>,
 }
 

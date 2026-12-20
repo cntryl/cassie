@@ -1,10 +1,10 @@
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, CassieRuntimeLimits, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
 };
-use cassie::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reserve_cold_normalized_decode_overlap_before_the_next_read() {

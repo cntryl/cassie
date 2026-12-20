@@ -1,11 +1,11 @@
 use super::{
-    normalize_relation_name, resolve_relation_path, virtual_views, BindingContext, CassieError,
-    Catalog, HashSet,
+    normalize_relation_name, resolve_relation_path, virtual_views, BindingContext, Catalog, HashSet,
 };
 use super::{schema_alter_constraints, schema_checks, schema_defaults};
 use crate::sql::ast::IdentifierPath;
 use crate::sql::binder::normalize_new_relation_path;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub fn bind_create_table(
     mut statement: crate::sql::ast::CreateTableStatement,
@@ -106,7 +106,7 @@ fn validate_and_bind_table_fields(
         if matches!(field.data_type, DataType::Vector(_))
             && catalog.get_extension(&context.database, "vector").is_none()
         {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42704",
                 "type \"vector\" does not exist",
             )
@@ -120,7 +120,7 @@ fn validate_and_bind_table_fields(
         }
         if let DataType::Composite(descriptor) = &field.data_type {
             if descriptor.is_anonymous() {
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42P16",
                     format!("column \"{field_name}\" has pseudo-type record"),
                 )

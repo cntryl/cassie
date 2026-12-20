@@ -22,7 +22,7 @@ const TIMESTAMP: ExtendedType = ExtendedType::Timestamp { precision: None };
 const INTERVAL: ExtendedType = ExtendedType::Interval { typmod: -1 };
 
 fn execution(message: impl Into<String>) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::Execution(message.into()))
+    QueryError::Cassie(cassie_runtime::CassieError::Execution(message.into()))
 }
 
 fn argument_error(name: &str, args: &[Value]) -> QueryError {
@@ -47,7 +47,7 @@ fn coerce(
     value: &Value,
     kind: ExtendedType,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<TypedValue, QueryError> {
     match value {
         Value::Typed(typed) if typed.kind() == Some(kind.base()) => Ok(typed.clone()),
@@ -201,7 +201,7 @@ const CLOCKS: [&str; 12] = [
 pub(super) fn evaluate(
     name: &str,
     args: &[Value],
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Option<Result<Value, QueryError>> {
     if !is_temporal_function(name, args) {
@@ -242,7 +242,7 @@ fn constructor(
     name: &str,
     args: &[Value],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<Value>, QueryError> {
     let result = match (name, args) {
         ("justify_days" | "justify_hours" | "justify_interval", [value]) => {
@@ -317,7 +317,7 @@ fn dispatch(
     name: &str,
     args: &[Value],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     dispatch_with_memory(name, args, session, controls, None)
 }
@@ -326,7 +326,7 @@ fn dispatch_with_memory(
     name: &str,
     args: &[Value],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Result<Value, QueryError> {
     if let Some(value) = constructor(name, args, session, controls)? {
@@ -342,7 +342,8 @@ fn dispatch_with_memory(
             let (Some(input), Some(template)) = (text(input), text(template)) else {
                 return Err(argument_error(name, args));
             };
-            super::number_format::to_number(&input, &template)
+            cassie_expressions::eval::number_format::to_number(&input, &template)
+                .map_err(type_error)
                 .map(|value| Value::Typed(TypedValue::Numeric(value)))
         }
         ("extract", [field, source]) => {
@@ -446,7 +447,7 @@ fn make_interval(parts: &[Value]) -> Result<Value, QueryError> {
 fn source_value(
     value: &Value,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<TypedValue, QueryError> {
     match value {
         Value::Typed(TypedValue::Date(date)) => {
@@ -462,7 +463,7 @@ fn date_trunc(
     source: &Value,
     zone: Option<&Value>,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let unit = text(field).ok_or_else(|| execution("date_trunc unit must be text"))?;
     let zone = zone.map(|zone| zone_argument(zone, session)).transpose()?;
@@ -491,7 +492,7 @@ fn date_part(
     field: &Value,
     source: &Value,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let unit = text(field).ok_or_else(|| execution("date_part unit must be text"))?;
     let value = match source {
@@ -535,7 +536,7 @@ fn date_bin(
     source: &Value,
     origin: &Value,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let TypedValue::Interval(stride) = coerce(stride, INTERVAL, session, controls)? else {
         return Err(execution("date_bin stride must be an interval"));
@@ -565,7 +566,7 @@ fn age(
     left: &Value,
     right: &Value,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let zoned = matches!(left, Value::Typed(TypedValue::TimestampTz(_)))
         || matches!(right, Value::Typed(TypedValue::TimestampTz(_)));
@@ -590,7 +591,7 @@ fn age(
 fn overlaps(
     args: [&Value; 4],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let kind = args
         .iter()
@@ -670,7 +671,7 @@ fn timezone(
     zone: &Zone,
     value: &Value,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let value = match value {
         Value::Typed(typed) => typed.clone(),

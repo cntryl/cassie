@@ -1,9 +1,10 @@
 use std::fmt::{self, Write};
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 pub(crate) struct PlanAllocation<'a> {
     controls: &'a QueryExecutionControls,
@@ -149,7 +150,7 @@ impl<'a> PlanAllocation<'a> {
 
     pub(super) fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), CassieError> {
         self.check()?;
-        crate::runtime::owned_memory::grow_vec(values, 1, &mut self.memory)?;
+        cassie_runtime::memory::owned::grow_vec(values, 1, &mut self.memory)?;
         values.push(value);
         Ok(())
     }

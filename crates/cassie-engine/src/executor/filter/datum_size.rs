@@ -1,8 +1,8 @@
 //! Size selected SQL datums by declared identity, never by the shared Rust carrier.
 use super::{EvalContext, FunctionCall, QueryError, Value};
-use crate::app::CassieError;
 use crate::executor::batch::RowAccess;
 use crate::sql::functions::{datum_size_kind, DatumSizeKind};
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate<R: RowAccess + ?Sized>(
     function: &FunctionCall,

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::QueryResult;
 
 fn fixture(sql: &str) -> (Arc<Cassie>, CassieSession, SessionState) {
     let cassie = Arc::new(

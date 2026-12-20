@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_copy_binary_jsonb_with_reserved_looking_keys_as_ordinary_objects() {
@@ -151,8 +151,8 @@ fn should_keep_jsonb_array_binary_codec_error_text_in_owned_copy_error() {
 
 #[test]
 fn should_match_legacy_jsonb_array_envelope_with_element_error_precedence() {
-    use crate::runtime::accounted::json_arena::jsonb_array_envelope::{decode, DecodeError};
     use crate::types::Value;
+    use cassie_runtime::accounted::json_arena::jsonb_array_envelope::{decode, DecodeError};
 
     fn make(
         length: i32,
@@ -238,7 +238,7 @@ fn should_match_legacy_jsonb_array_envelope_with_element_error_precedence() {
 
 #[test]
 fn should_match_legacy_jsonb_array_text_with_compact_fallback() {
-    use crate::runtime::accounted::json_arena::jsonb_array_output::render;
+    use cassie_runtime::accounted::json_arena::jsonb_array_output::render;
 
     fn make(dimensions: &[(i32, i32)], fields: &[Option<&[u8]>]) -> Vec<u8> {
         let mut bytes = Vec::new();

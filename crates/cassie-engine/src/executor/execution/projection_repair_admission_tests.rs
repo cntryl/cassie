@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::midge::adapter::{RowHashRecord, StorageFamily, StoredHashState};
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 
 struct Directory(PathBuf);
 

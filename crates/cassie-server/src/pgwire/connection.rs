@@ -17,10 +17,11 @@ mod wire_lifecycle_tests;
 use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
 use crate::transport::TimedWriteTransport;
+use cassie_runtime::CassieError;
 
 const PROTOCOL_MAJOR_3: i32 = 3;
 /// Newest protocol 3 minor version Cassie speaks (3.2).
@@ -123,7 +124,7 @@ use writers::{
 
 pub(crate) fn benchmark_encode_data_row(
     row: &[crate::types::Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
 ) -> io::Result<Vec<u8>> {
     let mut frame = Vec::new();

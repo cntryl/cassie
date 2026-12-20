@@ -14,14 +14,15 @@ mod expressions;
 #[path = "numeric_outputs/scope.rs"]
 mod scope;
 
-use super::{inference, BindingContext, CassieError, Catalog};
+use super::{inference, BindingContext, Catalog};
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     BinaryOp, CommonTableExpression, CteQuery, Expr, FunctionCall, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SetOperator,
 };
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use domain::{OutputField, OutputType};
 use std::collections::HashMap;
 

@@ -1,6 +1,6 @@
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
-use cassie::midge::adapter::StorageError;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::StorageError;
 
 #[test]
 fn should_publish_selected_persisted_view_null_safe_predicates() {

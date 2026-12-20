@@ -1,8 +1,9 @@
-use super::{CassieError, Catalog, CollectionSchema, DistanceMetric, Expr};
+use super::{Catalog, CollectionSchema, DistanceMetric, Expr};
 use crate::catalog::local_name;
 use crate::sql::ast::{CreateIndexStatement, IdentifierPath};
 use crate::types::DataType;
 use crate::vector::index_options::normalize_vector_index_options;
+use cassie_runtime::CassieError;
 
 /// The catalog and name-resolution scope a `CREATE INDEX` binds within.
 pub(super) struct IndexBindingScope<'a> {

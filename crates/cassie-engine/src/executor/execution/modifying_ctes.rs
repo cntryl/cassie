@@ -14,13 +14,15 @@ use std::mem::size_of;
 use super::{
     build_select_result, dml_command, execute_plan, Cassie, CassieSession, CommonTableExpression,
     CteContext, CteQuery, Expr, FunctionMeta, HashMap, LogicalCommand, PhysicalPlan, QueryError,
-    QueryExecutionControls, QueryResult, QuerySource, QueryStatement, SelectItem, Value,
+    QuerySource, QueryStatement, SelectItem, Value,
 };
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{InsertSource, OrderExpr, ParsedStatement, SelectStatement};
 use crate::sql::binder::cte_bodies::cte_is_modifying;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_runtime::QueryResult;
 
 pub(super) struct StatementInputs<'a> {
     pub(super) cassie: &'a Cassie,
@@ -509,8 +511,8 @@ fn items(
 mod retained_relation_tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use crate::executor::execution::ColumnMeta;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::ColumnMeta;
     use std::time::Instant;
 
     fn controls_with_budget(bytes: usize) -> QueryExecutionControls {

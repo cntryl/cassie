@@ -5,6 +5,8 @@
 //! composite prefix can merge committed hits with the captured staged row changes.
 //! The caller still applies the full original filter to each fetched row.
 
+use crate::app::StatementReadControls;
+use crate::catalog::CatalogQueryIndexes;
 use std::collections::{BTreeSet, HashMap};
 
 use super::super::scalar_equality_probe::{
@@ -13,14 +15,16 @@ use super::super::scalar_equality_probe::{
 };
 use super::{
     batch, check_timeout, ensure_query_memory_budget, scan, BatchRow, Cassie, CassieSession,
-    CollectionSchema, Expr, QueryError, QueryExecutionControls, Value,
+    CollectionSchema, Expr, QueryError, Value,
 };
 use crate::app::{StagedWriteSnapshot, TransactionRowChange};
 use crate::catalog::{collections::CollectionStorageMode, IndexMeta};
-use crate::runtime::accounted::{json, AccountedVec};
-use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
+use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
+use cassie_mutations::write::equality::{collect_conjuncts, column_equality};
+use cassie_runtime::accounted::{json, AccountedVec};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "dml_keyed_rows/staged_prefix.rs"]
 mod staged_prefix;
@@ -509,46 +513,8 @@ fn fetch_rows<'a>(
     Ok(Some(rows))
 }
 
-fn collect_conjuncts<'a>(expr: &'a Expr, conjuncts: &mut Vec<&'a Expr>) {
-    if let Expr::Binary {
-        left,
-        op: BinaryOp::And,
-        right,
-    } = expr
-    {
-        collect_conjuncts(left, conjuncts);
-        collect_conjuncts(right, conjuncts);
-    } else {
-        conjuncts.push(expr);
-    }
-}
-
-/// Borrows the operands of `column = value` in either order.
-fn equality_parts(expr: &Expr) -> Option<(&str, &Expr)> {
-    let Expr::Binary {
-        left,
-        op: BinaryOp::Eq,
-        right,
-    } = expr
-    else {
-        return None;
-    };
-    let ((Expr::Column(field), literal) | (literal, Expr::Column(field))) =
-        (left.as_ref(), right.as_ref())
-    else {
-        return None;
-    };
-    Some((field.as_str(), literal))
-}
-
-fn column_equality<'a>(expr: &'a Expr, params: &[Value]) -> Option<(&'a str, serde_json::Value)> {
-    let (field, literal) = equality_parts(expr)?;
-    let value = expression_literal(literal, params)?;
-    (!value.is_null()).then_some((field, value))
-}
-
 fn identity_key(expr: &Expr, params: &[Value]) -> Option<String> {
-    let (field, value) = column_equality(expr, params)?;
+    let (field, value) = column_equality(expr, |literal| expression_literal(literal, params))?;
     if !is_row_identity_column(&crate::catalog::local_name(field)) {
         return None;
     }
@@ -571,7 +537,8 @@ fn indexable_equality<'a>(
     request: &DmlRowRequest<'_>,
     expr: &'a Expr,
 ) -> Option<IndexedEquality<'a>> {
-    let (reference, value) = column_equality(expr, request.params)?;
+    let (reference, value) =
+        column_equality(expr, |literal| expression_literal(literal, request.params))?;
     let field = crate::catalog::local_name(reference);
     let shape_matches = match cassie.catalog.field_type(request.table, &field)? {
         DataType::SmallInt | DataType::Int | DataType::BigInt => value.is_i64(),

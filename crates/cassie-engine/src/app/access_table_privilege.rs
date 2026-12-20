@@ -1,8 +1,8 @@
 //! Table privilege checks shared by statement authorization and by functions
 //! that read a table on the caller's behalf.
 use super::CassieSession;
-use crate::app::CassieError;
 use crate::catalog::{RoleGrantTarget, RoleObjectPrivilege};
+use cassie_runtime::CassieError;
 
 /// Whether `session` holds `privilege` on `relation`: schema `USAGE` plus the
 /// table grant. Shared by statement authorization and by functions that read a
@@ -11,7 +11,7 @@ pub(crate) fn table_privilege(
     catalog: &crate::catalog::Catalog,
     default_database: &str,
     session: &CassieSession,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     relation: &str,
     privilege: RoleObjectPrivilege,
 ) -> Result<(), CassieError> {
@@ -164,7 +164,7 @@ fn relation_readable_with_seen(
 pub(crate) fn require_table_read(
     catalog: &crate::catalog::Catalog,
     session: &CassieSession,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     table: &str,
 ) -> Result<(), CassieError> {
     if !session_is_unprivileged(catalog, session) {

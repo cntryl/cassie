@@ -1,7 +1,8 @@
 //! Rewrite only qualified outer references across an existing nested scope.
 
-use super::{CassieError, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem};
+use super::{ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem};
 use crate::sql::ast::{CteQuery, ParsedStatement, QueryStatement, SelectStatement};
+use cassie_runtime::CassieError;
 
 pub(super) fn rewrite(
     statement: &mut ParsedStatement,

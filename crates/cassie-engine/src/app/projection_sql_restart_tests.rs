@@ -10,8 +10,12 @@ const LEASE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn open(path: &std::path::Path) -> Cassie {
     let config = CassieRuntimeConfig::default();
-    let midge =
-        crate::midge::Midge::new_local_short_lease_for_test(path, &config.database, LEASE).unwrap();
+    let midge = cassie_storage::adapter::Midge::new_local_short_lease_for_test(
+        path,
+        &config.database,
+        LEASE,
+    )
+    .unwrap();
     let cassie = Cassie::new_with_midge_and_config(std::sync::Arc::new(midge), config).unwrap();
     cassie.startup().unwrap();
     cassie
@@ -24,8 +28,11 @@ fn open_after_kill(path: &std::path::Path) -> Cassie {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let config = CassieRuntimeConfig::default();
-        let midge =
-            crate::midge::Midge::new_local_short_lease_for_test(path, &config.database, LEASE);
+        let midge = cassie_storage::adapter::Midge::new_local_short_lease_for_test(
+            path,
+            &config.database,
+            LEASE,
+        );
         match midge {
             Ok(midge) => {
                 let cassie =
@@ -235,7 +242,7 @@ fn should_commit_then_abort_as_the_kill_child() {
     declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
     let metadata_failure = std::env::var(KILL_METADATA_FAILURE).as_deref() == Ok("1");
     if metadata_failure {
-        crate::midge::adapter::set_projection_metadata_persistence_failure_point(true);
+        cassie_storage::adapter::set_projection_metadata_persistence_failure_point(true);
     }
     run(&cassie, &session, "COMMIT");
     if metadata_failure {

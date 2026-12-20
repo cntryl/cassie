@@ -1,8 +1,11 @@
 //! Bounded executable witnesses for consumer stop, cancellation and ownership.
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn fixture() -> Cassie {
@@ -544,9 +547,18 @@ fn should_apply_offset_after_each_volatile_projection_without_overrunning_limit(
     let cassie = fixture();
     let session = cassie.create_session("tester", None);
     let cases = [
-        ("source_offset_direct","SELECT nextval('source_offset_direct') FROM generate_series(1,3) OFFSET 1 LIMIT 1"),
-        ("source_offset_outer","SELECT token FROM (SELECT nextval('source_offset_outer') AS token FROM generate_series(1,3)) d OFFSET 1 LIMIT 1"),
-        ("source_offset_inner","SELECT token FROM (SELECT nextval('source_offset_inner') AS token FROM generate_series(1,3) OFFSET 1 LIMIT 1) d"),
+        (
+            "source_offset_direct",
+            "SELECT nextval('source_offset_direct') FROM generate_series(1,3) OFFSET 1 LIMIT 1",
+        ),
+        (
+            "source_offset_outer",
+            "SELECT token FROM (SELECT nextval('source_offset_outer') AS token FROM generate_series(1,3)) d OFFSET 1 LIMIT 1",
+        ),
+        (
+            "source_offset_inner",
+            "SELECT token FROM (SELECT nextval('source_offset_inner') AS token FROM generate_series(1,3) OFFSET 1 LIMIT 1) d",
+        ),
     ];
     for (name, _) in cases {
         cassie

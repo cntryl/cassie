@@ -19,14 +19,16 @@ pub struct Case {
     pub not_false: bool,
     pub authority: &'static str,
     pub derived_index: bool,
-    pub shape: Shape,
+    shape: Shape,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
+
+#[derive(Clone, Copy)]
+enum Shape {
     Existing,
     Repeated,
     UniqueControl,
 }
+
 pub const CASES: [Case; 8] = [
     Case {
         name: "row_true",
@@ -121,86 +123,44 @@ impl Case {
             ),
         }
     }
+
+    pub const fn requires_typed_completion(self) -> bool {
+        !matches!(self.shape, Shape::Existing)
+    }
+
+    pub const fn expected_column_oids(self) -> &'static [i64] {
+        match self.shape {
+            Shape::Existing => &[1700, 20, 20],
+            Shape::Repeated | Shape::UniqueControl => &[1700, 20, 1700, 20, 1700, 20],
+        }
+    }
+
     pub fn expected(self) -> Vec<Vec<Value>> {
         // Independent exhaustive arithmetic oracle for the declared 100k formula,
         // checked separately from CSV generation (assembler's Python receipt).
-        match self.shape {
-            Shape::Existing => {
-                let (sum, count): (i128, i64) = if self.not_false {
-                    (54_043_195_543_578_022, 30_288)
-                } else {
-                    (27_021_597_771_773_687, 15_121)
-                };
-                vec![vec![
-                    Value::Int64(i64::try_from(sum).expect("fixture SUM fits BIGINT")),
-                    Value::Int64(count),
-                    Value::Int64(count),
-                ]]
-            }
-            Shape::Repeated => {
-                let mut sum = 0_i128;
-                let mut count = 0_i64;
-                for id in 0..ROWS {
-                    if id % 3 == 0 {
-                        if let Some(n) = integer(id) {
-                            sum += i128::from(n);
-                            count += 1;
-                        }
-                    } else {
-                        count += 1;
-                    }
-                }
-                vec![vec![
-                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
-                    Value::Int64(count),
-                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
-                    Value::Int64(count),
-                    Value::Int64(i64::try_from(sum).expect("reuse SUM fits BIGINT")),
-                    Value::Int64(count),
-                ]]
-            }
-            Shape::UniqueControl => {
-                let mut sum_first = 0_i128;
-                let mut count_second = 0_i64;
-                let mut sum_third = 0_i128;
-                let mut count_fourth = 0_i64;
-                let mut sum_fifth = 0_i128;
-                let mut count_sixth = 0_i64;
-                for id in 0..ROWS {
-                    let selected = id % 3 == 0;
-                    if selected {
-                        if let Some(n) = integer(id) {
-                            sum_first += i128::from(n);
-                            count_second += 1;
-                            sum_third += i128::from(n);
-                            count_fourth += 1;
-                            sum_fifth += i128::from(n);
-                            count_sixth += 1;
-                        }
-                    } else {
-                        count_second += 1;
-                        sum_third += 2;
-                        count_fourth += 1;
-                        sum_fifth += 4;
-                        count_sixth += 1;
-                    }
-                }
-                vec![vec![
-                    Value::Int64(i64::try_from(sum_first).expect("control SUM fits BIGINT")),
-                    Value::Int64(count_second),
-                    Value::Int64(i64::try_from(sum_third).expect("control SUM fits BIGINT")),
-                    Value::Int64(count_fourth),
-                    Value::Int64(i64::try_from(sum_fifth).expect("control SUM fits BIGINT")),
-                    Value::Int64(count_sixth),
-                ]]
-            }
-        }
-    }
-    pub fn expected_column_oids(self) -> Vec<i64> {
-        match self.shape {
-            Shape::Existing => vec![1700, 20, 20],
-            Shape::Repeated | Shape::UniqueControl => vec![1700, 20, 1700, 20, 1700, 20],
-        }
+        let expected: &[i64] = match self.shape {
+            Shape::Existing if self.not_false => &[54_043_195_543_578_022, 30_288, 30_288],
+            Shape::Existing => &[27_021_597_771_773_687, 15_121, 15_121],
+            // TRUE retains n, including SQL NULL. FALSE and NULL use the ELSE
+            // literal on exactly 66,666 rows. COUNT ignores 3,031 true NULLs.
+            Shape::Repeated => &[
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_175_462,
+                96_969,
+            ],
+            Shape::UniqueControl => &[
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_308_794,
+                96_969,
+                27_021_597_764_442_126,
+                96_969,
+            ],
+        };
+        vec![expected.iter().copied().map(Value::Int64).collect()]
     }
 }
 fn integer(id: usize) -> Option<i64> {
@@ -270,7 +230,7 @@ impl Db {
         db.query("CREATE INDEX primitive_cover ON primitive_indexed USING column (n,b) WITH (segment_size=1024)");
         db
     }
-    pub fn query(&self, sql: &str) -> cassie::executor::QueryResult {
+    pub fn query(&self, sql: &str) -> cassie_runtime::QueryResult {
         self.cassie
             .execute_sql(&self.session, sql, vec![])
             .unwrap_or_else(|error| panic!("primitive SQL failed: {sql}: {error}"))
@@ -278,7 +238,7 @@ impl Db {
     pub fn checked(&self, sql: &str, expected: &[Vec<Value>], oids: &[i64]) {
         let result = self.query(sql);
         assert_eq!(result.rows(), expected);
-        assert_eq!(result.columns().len(), expected.first().map_or(0, Vec::len));
+        assert_eq!(result.columns().len(), oids.len());
         for (column, oid) in result.columns().iter().zip(oids) {
             assert_eq!(column.type_oid, *oid);
         }

@@ -8,19 +8,22 @@
 
 use super::command_output::empty as empty_command;
 use super::composite_view_dependents::{plain_qualifiers, views_selecting_attribute};
-use super::composite_view_rewrite::{rename_field_selections, renamed_type_views};
+use super::composite_view_rewrite::renamed_type_views;
 use super::type_command::{
     diagnostic, relation_name_occupied, rename_collision, set_schema_collision, ROOT_OID,
 };
 use super::type_publish::{publish_change, Altered};
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::composite_alter::TypeAlterError;
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, local_name,
     CompositeTypeMeta, ViewMeta, DEFAULT_SCHEMA,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{DomainAlteration, TypeAlteration};
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_ddl::lifecycle::composite_field_rename::rename_field_selections;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 /// The session context a type name resolves in.
 pub(super) struct AlterScope<'a> {
@@ -52,10 +55,13 @@ fn resolve_target(
         }
         return Ok(metadata);
     }
-    let names_a_relation = cassie
-        .catalog
-        .resolve_relation_row_type(scope.database, scope.search_order, raw)
-        .is_some()
+    let names_a_relation = cassie_catalog::user_types::resolve_relation_row_type(
+        &cassie.catalog,
+        scope.database,
+        scope.search_order,
+        raw,
+    )
+    .is_some()
         || scope.search_order.iter().any(|schema| {
             let canonical = canonical_relation_name(scope.database, schema, raw);
             cassie.catalog.get_schema(&canonical).is_some()
@@ -201,7 +207,8 @@ fn renamed_attribute_views(
     for mut view in dependents {
         let view_name = local_name(&view.name);
         let qualifiers = plain_qualifiers(cassie, &view);
-        let renamed = rename_field_selections(&view.query, from, to, &qualifiers);
+        let renamed =
+            rename_field_selections(&view.query, from, to, &qualifiers, &quote_identifier);
         let Some(query) = renamed.query.filter(|_| !renamed.ambiguous) else {
             return Err(diagnostic(
                 "0A000",
@@ -231,8 +238,8 @@ fn reject_drop_under_views(
         return Ok(());
     }
     let type_name = current.local_name();
-    Err(QueryError::from(crate::app::CassieError::from(
-        crate::app::DiagnosticError::new(
+    Err(QueryError::from(cassie_runtime::CassieError::from(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
                 "cannot drop column {attribute} of composite type {type_name} because other objects depend on it"
@@ -396,7 +403,9 @@ pub(super) fn reject_row_type_dependents(
     table: &str,
     cascade: bool,
 ) -> Result<(), QueryError> {
-    let Some(row_type) = cassie.catalog.relation_row_type(table) else {
+    let Some(row_type) =
+        cassie_catalog::user_types::relation_row_type(&cassie.catalog, table, true)
+    else {
         return Ok(());
     };
     let dependents = cassie
@@ -418,8 +427,8 @@ pub(super) fn reject_row_type_dependents(
             ),
         ));
     }
-    Err(QueryError::from(crate::app::CassieError::from(
-        crate::app::DiagnosticError::new(
+    Err(QueryError::from(cassie_runtime::CassieError::from(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
                 "cannot drop table {} because other objects depend on it",
@@ -460,7 +469,9 @@ pub(super) fn reject_drop_column_in_use(
     if !drops {
         return Ok(());
     }
-    let Some(row_type) = cassie.catalog.relation_row_type(table) else {
+    let Some(row_type) =
+        cassie_catalog::user_types::relation_row_type(&cassie.catalog, table, true)
+    else {
         return Ok(());
     };
     if let Some(column) = cassie
@@ -488,7 +499,9 @@ fn reject_row_type_self_member(
     operation: &crate::sql::ast::AlterTableOperation,
 ) -> Result<(), QueryError> {
     use crate::sql::ast::AlterTableOperation;
-    let Some(row_type) = cassie.catalog.relation_row_type(table) else {
+    let Some(row_type) =
+        cassie_catalog::user_types::relation_row_type(&cassie.catalog, table, true)
+    else {
         return Ok(());
     };
     let embeds_row = |inner: &AlterTableOperation| match inner {
@@ -541,10 +554,10 @@ pub(super) fn refresh_relation_row_type(
             .catalog
             .set_row_type_revision(&collection.name, u64::from(projection.schema_version));
     }
-    let Some(row_type) = cassie
-        .catalog
-        .relation_row_type_unconstrained(&collection.name)
-    else {
+    let Some(row_type) = cassie_catalog::user_types::relation_row_type_unconstrained(
+        &cassie.catalog,
+        &collection.name,
+    ) else {
         return Ok(());
     };
     publish_change(

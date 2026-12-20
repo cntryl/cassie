@@ -8,10 +8,10 @@
 use std::mem::size_of;
 
 use crate::executor::batch::OperatorMemory;
-use crate::executor::retained_memory::{add, mul};
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 use super::projection::{after_filter_fields, qualified_field};
 use super::{combine_all, BatchRow, Chain, QueryError, SourceExecutionEnv};

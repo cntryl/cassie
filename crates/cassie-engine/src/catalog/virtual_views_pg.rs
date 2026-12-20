@@ -1,23 +1,25 @@
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     local_name, name_matches, relation_belongs_to_database, relation_schema_name,
     schema_belongs_to_database, Catalog, FieldConstraint, IndexMeta,
 };
-use crate::midge::adapter::Midge;
-use crate::types::{DataType, ObjectIdKind, Value};
+use crate::types::{DataType, Value};
+use cassie_storage::adapter::Midge;
 
 use super::VirtualRow;
 use attributes::{attribute_row, AttributeSpec};
 
-#[path = "virtual_views_pg/acl.rs"]
-mod acl;
-#[path = "virtual_views_pg/attributes.rs"]
-mod attributes;
-#[path = "virtual_views_pg/collation.rs"]
-pub(super) mod collation;
+use cassie_catalog::virtual_views::pg::{acl, attributes, type_identity};
+pub(super) use cassie_catalog::virtual_views::pg::{
+    collation, constraint_oid, database_oid, descriptions, index_oid, namespace_oid,
+    postgres_role_oid, relation_namespace, relation_oid, row_sort_key, vector_catalogs,
+    COLUMNAR_ACCESS_METHOD_OID,
+};
+pub(super) use cassie_catalog::virtual_views::row::{
+    bool, bool_value, int, int_value, oid, string, text,
+};
 #[path = "virtual_views_pg/composite_catalogs.rs"]
 mod composite_catalogs;
-#[path = "virtual_views_pg/descriptions.rs"]
-pub(super) mod descriptions;
 #[path = "virtual_views_pg/domain_catalogs.rs"]
 mod domain_catalogs;
 #[path = "virtual_views_pg/enum_catalogs.rs"]
@@ -25,13 +27,9 @@ pub(super) mod enum_catalogs;
 #[path = "virtual_views_pg/index_definitions.rs"]
 mod index_definitions;
 pub(super) use index_definitions::{index_definition_by_name, index_definition_by_oid};
-#[path = "virtual_views_pg/type_identity.rs"]
-mod type_identity;
 #[path = "virtual_views_pg/type_rows.rs"]
 mod type_rows;
 use type_rows::{builtin_type_rows, type_row_with_oid};
-#[path = "virtual_views_pg/vector_catalogs.rs"]
-pub(super) mod vector_catalogs;
 
 pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
     vec![
@@ -255,7 +253,7 @@ pub(super) fn pg_attribute(
     catalog: &Catalog,
     midge: &Midge,
     current_database: Option<&str>,
-) -> Result<Vec<VirtualRow>, crate::app::CassieError> {
+) -> Result<Vec<VirtualRow>, cassie_runtime::CassieError> {
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
         if current_database
@@ -582,9 +580,6 @@ fn class_row(
     ]
 }
 
-/// `pg_am.oid` of the `columnar` table access method.
-pub(super) const COLUMNAR_ACCESS_METHOD_OID: i64 = 9301;
-
 fn relation_access_method_oid(
     catalog: &Catalog,
     current_database: Option<&str>,
@@ -800,16 +795,6 @@ fn constraint_for_field<'a>(
     })
 }
 
-pub(super) fn is_not_null(constraint: Option<&FieldConstraint>) -> bool {
-    constraint.is_some_and(|constraint| constraint.not_null || constraint.primary_key)
-}
-
-pub(super) fn constraint_has_default(constraint: Option<&FieldConstraint>) -> bool {
-    constraint.is_some_and(|constraint| {
-        constraint.default_expression.is_some() || constraint.default_value.is_some()
-    })
-}
-
 pub(super) fn constraint_default_expression(
     constraint: &FieldConstraint,
     data_type: &crate::types::DataType,
@@ -843,109 +828,6 @@ fn default_expression(value: &serde_json::Value, data_type: &crate::types::DataT
         return format!("'{}'", value.replace('\'', "''"));
     }
     value.to_string()
-}
-
-pub(super) fn postgres_role_oid() -> i64 {
-    10
-}
-
-/// `pg_namespace.oid`: the schema's stored identity. `schema` is canonical
-/// (`database.schema`) or one of the database-independent system schemas.
-pub(super) fn namespace_oid(catalog: &Catalog, schema: &str) -> i64 {
-    crate::catalog::object_identity::stored_namespace_oid(catalog, schema).map_or_else(
-        || stable_catalog_oid("namespace", schema, 50_000),
-        i64::from,
-    )
-}
-
-/// `pg_class.oid`: the relation's stored identity, which `regclass` shares.
-pub(super) fn relation_oid(catalog: &Catalog, name: &str) -> i64 {
-    crate::catalog::object_identity::stored_relation_oid(catalog, name)
-        .map_or_else(|| stable_catalog_oid("relation", name, 100_000), i64::from)
-}
-
-/// The canonical schema a canonical relation name belongs to.
-fn relation_namespace(relation: &str) -> String {
-    crate::catalog::RelationId::parse_canonical(relation).map_or_else(
-        || relation_schema_name(relation),
-        |relation| crate::catalog::canonical_schema_name(&relation.database, &relation.schema),
-    )
-}
-
-pub(super) fn database_oid(name: &str) -> i64 {
-    stable_catalog_oid("relation", name, 100_000)
-}
-
-pub(super) fn index_oid(index: &IndexMeta) -> i64 {
-    i64::from(crate::catalog::object_identity::catalog_index_oid(index))
-}
-
-pub(super) fn constraint_oid(collection: &str, constraint: &str) -> i64 {
-    stable_catalog_oid("constraint", &format!("{collection}.{constraint}"), 300_000)
-}
-
-fn stable_catalog_oid(kind: &str, name: &str, base: i64) -> i64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in kind
-        .bytes()
-        .chain(*b":")
-        .chain(name.to_ascii_lowercase().bytes())
-    {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    base + i64::try_from(hash % 800_000).unwrap_or(0)
-}
-
-fn text(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Text)
-}
-
-fn int(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Int)
-}
-
-pub(super) fn oid(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::ObjectId(ObjectIdKind::Oid))
-}
-
-fn bool(name: &str) -> (String, DataType) {
-    (name.to_string(), DataType::Boolean)
-}
-
-pub(super) fn string(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_string(), Value::String(value.into()))
-}
-
-pub(super) fn int_value<T>(name: &str, value: T) -> (String, Value)
-where
-    T: TryInto<i64>,
-{
-    (
-        name.to_string(),
-        Value::Int64(value.try_into().unwrap_or(i64::MAX)),
-    )
-}
-
-pub(super) fn bool_value(name: &str, value: bool) -> (String, Value) {
-    (name.to_string(), Value::Bool(value))
-}
-
-fn row_sort_key(row: &VirtualRow) -> String {
-    row.iter()
-        .map(|(_, value)| match value {
-            Value::String(value) => value.clone(),
-            Value::Int64(value) => value.to_string(),
-            Value::Null => String::new(),
-            Value::Bool(value) => value.to_string(),
-            Value::Float64(value) => value.to_string(),
-            Value::Vector(value) => format!("{:?}", value.values),
-            Value::Json(value) => value.to_string(),
-            Value::Array(value) => value.to_storage_json().to_string(),
-            Value::Typed(value) => value.text(),
-        })
-        .collect::<Vec<_>>()
-        .join("\u{1f}")
 }
 
 #[cfg(test)]

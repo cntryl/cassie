@@ -41,7 +41,7 @@ mod statement_read;
 mod statement_text;
 mod write_memory;
 pub(crate) use statement_read::{
-    PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadScope,
+    PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadControls, StatementReadScope,
 };
 use write_memory::WriteMap;
 
@@ -64,11 +64,10 @@ mod transaction_control;
 mod transaction_origin;
 
 use super::session_settings::SessionSettings;
-use super::{
-    normalize_role_name, Arc, BTreeMap, CassieError, Mutex, Serialize, TransactionIsolation,
-};
+use super::{normalize_role_name, Arc, BTreeMap, Mutex, Serialize, TransactionIsolation};
 use crate::catalog::{Catalog, DEFAULT_SCHEMA};
-use crate::midge::adapter::StorageOverlay;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::StorageOverlay;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use uuid::Uuid;
@@ -273,7 +272,7 @@ struct StatementRowMutation {
 struct StatementMutationDelta {
     rows: Vec<StatementRowMutation>,
     working: SharedTransactionWrites,
-    _row_memory: Option<crate::runtime::QueryMemoryReservation>,
+    _row_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     conflict_intents: ConflictIntents,
 }
 
@@ -786,7 +785,7 @@ impl CassieSession {
     pub(crate) fn stage_conflict_intent(
         &self,
         intent: ConflictIntentInput<'_>,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;

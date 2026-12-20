@@ -2,18 +2,19 @@ use std::borrow::Borrow;
 use std::mem::{size_of, size_of_val};
 
 use super::{ConflictIntentInput, Functions, OwnedConflictIntent, TransactionConflictIntent};
-use crate::app::CassieError;
-use crate::catalog::{FieldMeta, FunctionMeta};
-use crate::executor::retained_memory::{
-    add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
-};
-use crate::runtime::QueryExecutionControls;
+use crate::catalog::FunctionMeta;
 use crate::sql::ast::{
     Expr, IdentifierComponent, InsertConflictAction, InsertConflictClause, ParsedStatement,
     QueryStatement, RowSubqueryAssignment,
 };
 use crate::sql::parse_analysis::{expression_clone_bytes, select_clone_bytes};
 use crate::types::Value;
+use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{
+    add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
+};
+use cassie_runtime::CassieError;
 
 pub(super) fn intent_bytes(
     input: &ConflictIntentInput<'_, impl Borrow<serde_json::Value>>,
@@ -175,7 +176,7 @@ pub(super) fn column_rename_bytes(
                 // can split while reinserting the same value under its new key.
                 add(
                     add(key.len(), next.len())?,
-                    crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
+                    cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
                 )
             })
     })?;

@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::with_test_root_password;
 use tokio::net::{TcpListener, TcpStream};
 
@@ -226,7 +227,7 @@ fn should_release_owned_pgwire_socket_when_post_handshake_setup_fails() {
                 client
                     .prepare("SELECT id FROM missing_pgwire_benchmark_rows")
                     .await
-                    .map_err(|error| cassie::app::CassieError::Execution(format!("{error:?}")))
+                    .map_err(|error| cassie_runtime::CassieError::Execution(format!("{error:?}")))
             })
             .await
             .err()

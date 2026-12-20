@@ -6,8 +6,8 @@ impl ExtendedQueryError {
     pub(super) fn scalar_literal_error(
         input: String,
         diagnostic: crate::sql::ScalarLiteralDiagnostic,
-        reservation: crate::runtime::QueryMemoryReservation,
-        controls: &crate::runtime::QueryExecutionControls,
+        reservation: cassie_runtime::controls::QueryMemoryReservation,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Self {
         let result = Self::admitted_parameter_error(PgWireError::invalid_scalar_input(
             &input, diagnostic, controls,

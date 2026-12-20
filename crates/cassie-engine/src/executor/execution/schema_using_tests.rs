@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn fixture() -> (CassieSession, Cassie) {

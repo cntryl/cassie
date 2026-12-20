@@ -1,11 +1,11 @@
 //! One retained heap-dimension build probed by complete authoritative fact batches.
 
-use crate::executor::retained_memory::{add, value_clone_bytes};
 use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
-use crate::runtime::ExplainPhase;
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
+use cassie_runtime::request::ExplainPhase;
 
 use super::super::{
     check_timeout, collection_join_columns, collection_scan_fields, merge_join_keys,
@@ -13,7 +13,7 @@ use super::super::{
     JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows, PendingJoinDiagnostic,
     QueryError, QuerySource, SourceExecutionEnv,
 };
-use crate::midge::adapter::RowTraversal;
+use cassie_storage::adapter::RowTraversal;
 
 struct FactJoinPlan {
     fact_collection: String,
@@ -258,9 +258,9 @@ fn eligible_sources(
         return None;
     }
     let fact_schema = env.cassie.catalog.get_schema(fact_collection)?;
-    if crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
+    if cassie_executor::column_vector_eligibility::type_eligibility(
         fact_schema.fields.iter().map(|field| &field.data_type),
-    ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible
+    ) != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
     {
         return None;
     }
@@ -286,9 +286,9 @@ fn bind_join_keys(
     )
     .map_err(QueryError::from)?;
     if dimension_fields.is_empty()
-        || crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
+        || cassie_executor::column_vector_eligibility::type_eligibility(
             dimension_fields.iter().map(|field| &field.data_type),
-        ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible
+        ) != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
     {
         return Ok(None);
     }
@@ -447,7 +447,7 @@ fn has_source_overlay(env: &SourceExecutionEnv<'_>, collection: &str) -> bool {
 
 fn source_qualifier(source: &QuerySource) -> Option<String> {
     match source {
-        QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
+        QuerySource::Aliased { alias, .. } => Some(cassie_binder::aliases::qualifier(alias)),
         QuerySource::Collection(name) => Some(name.to_string()),
         _ => None,
     }
@@ -493,7 +493,7 @@ fn reserve_fact_output_row(
     batch: &TypedBatch,
     lane: usize,
     qualifier: &str,
-) -> Result<crate::runtime::QueryMemoryReservation, QueryError> {
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
     let fields = batch.schema();
     let names = fields
         .iter()

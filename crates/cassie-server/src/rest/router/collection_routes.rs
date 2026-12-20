@@ -200,7 +200,7 @@ fn scoped_collection(
 
 pub(super) fn decode_collection_segment(
     requested: &str,
-) -> Result<String, crate::app::CassieError> {
+) -> Result<String, cassie_runtime::CassieError> {
     let raw = requested.as_bytes();
     let mut decoded = Vec::with_capacity(raw.len());
     let mut index = 0;
@@ -241,8 +241,8 @@ fn ascii_hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn invalid_encoded_collection(requested: &str) -> crate::app::CassieError {
-    crate::app::CassieError::Parse(format!("invalid encoded REST collection name: {requested}"))
+fn invalid_encoded_collection(requested: &str) -> cassie_runtime::CassieError {
+    cassie_runtime::CassieError::Parse(format!("invalid encoded REST collection name: {requested}"))
 }
 
 #[cfg(test)]

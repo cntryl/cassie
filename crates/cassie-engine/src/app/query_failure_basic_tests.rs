@@ -1,9 +1,10 @@
 //! Transaction authority for query failure and response conversion.
 
-use super::{Cassie, CassieError, CassieSession};
+use super::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::sync::mpsc;
 use std::time::Duration;
 

@@ -15,11 +15,12 @@ use super::trace_parent;
 use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
 use super::{
     cassie_pg_error, run_pgwire_blocking, transactions, write_empty_query_response,
-    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieError, CassieSession,
-    PgWireError,
+    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession, PgWireError,
 };
-use crate::runtime::{QueryMemoryReservation, RuntimeState};
+use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -245,8 +246,8 @@ async fn execute_simple_statement(
 /// A statement's result and controls, plus the outcome of its implicit
 /// COMMIT when that ran on the same worker.
 type WorkerOutcome = (
-    crate::executor::QueryResult,
-    crate::runtime::QueryExecutionControls,
+    cassie_runtime::QueryResult,
+    cassie_runtime::controls::QueryExecutionControls,
     Option<Result<(), CassieError>>,
 );
 
@@ -258,7 +259,7 @@ fn execute_on_worker(
     session: &CassieSession,
     query: (&str, &str),
     admission: (
-        &crate::runtime::QueryCancellationHandle,
+        &cassie_runtime::controls::QueryCancellationHandle,
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
     finishes_query: bool,

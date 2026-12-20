@@ -1,7 +1,7 @@
 //! Frame-move ownership probe for aggregate SQL Array size counting.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 #[test]

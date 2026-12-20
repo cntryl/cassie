@@ -2,13 +2,13 @@
 #[cfg(test)]
 use super::BatchRow;
 use super::{Batch, QueryError};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::SelectItem;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 type SourceObservation = (
-    std::sync::Weak<crate::runtime::QueryMemoryReservation>,
+    std::sync::Weak<cassie_runtime::controls::QueryMemoryReservation>,
     std::rc::Rc<std::cell::Cell<bool>>,
 );
 
@@ -43,16 +43,19 @@ enum Progress {
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_EXPAND: std::cell::RefCell<Option<(crate::runtime::QueryCancellationHandle, u8)>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_EXPAND: std::cell::RefCell<Option<(cassie_runtime::controls::QueryCancellationHandle, u8)>> = const { std::cell::RefCell::new(None) };
     static OBSERVE_SOURCE: std::cell::RefCell<Option<SourceObservation>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-pub(crate) fn cancel_expand_once(handle: crate::runtime::QueryCancellationHandle, stage: u8) {
+pub(crate) fn cancel_expand_once(
+    handle: cassie_runtime::controls::QueryCancellationHandle,
+    stage: u8,
+) {
     CANCEL_EXPAND.with(|slot| *slot.borrow_mut() = Some((handle, stage)));
 }
 #[cfg(test)]
 pub(super) fn observe_source_during_copy(
-    source: std::sync::Weak<crate::runtime::QueryMemoryReservation>,
+    source: std::sync::Weak<cassie_runtime::controls::QueryMemoryReservation>,
     observed: std::rc::Rc<std::cell::Cell<bool>>,
 ) {
     OBSERVE_SOURCE.with(|slot| *slot.borrow_mut() = Some((source, observed)));
@@ -139,9 +142,9 @@ pub(super) fn expand(
 #[cfg(test)]
 pub(super) fn retain_output_for_test(
     rows: Vec<BatchRow>,
-    reservation: crate::runtime::QueryMemoryReservation,
+    reservation: cassie_runtime::controls::QueryMemoryReservation,
     controls: &QueryExecutionControls,
-) -> Result<Vec<BatchRow>, crate::app::CassieError> {
+) -> Result<Vec<BatchRow>, cassie_runtime::CassieError> {
     output::retain(rows, reservation, controls).map(|retained| retained.rows)
 }
 

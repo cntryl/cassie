@@ -3,13 +3,14 @@
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::Duration;
 
-use crate::app::{
-    Cassie, CassieError, ProjectionReplayBatch, ProjectionReplayEvent, QueryCancellationHandle,
-};
+use crate::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{
+use crate::midge::adapter::PublicationControlScope;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
-    set_schema_write_commit_barriers, PublicationControlScope, SchemaWritePausePoint,
+    set_schema_write_commit_barriers, SchemaWritePausePoint,
 };
 
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -164,7 +165,7 @@ fn should_report_success_when_canceled_after_native_commit_confirmation() {
     let (cassie, projection) = fixture("replay_cancel_confirmed");
     let cancellation = QueryCancellationHandle::new();
     let confirmed = cancellation.clone();
-    let _hook = crate::midge::adapter::Midge::observe_next_row_commit_for_test(move || {
+    let _hook = cassie_storage::adapter::Midge::observe_next_row_commit_for_test(move || {
         confirmed.cancel();
     });
 
@@ -206,10 +207,10 @@ fn should_report_unknown_outcome_instead_of_cancellation_after_submission() {
         .canonical_collection_name("replay_cancel_unknown");
     let cancellation = QueryCancellationHandle::new();
     let confirmed = cancellation.clone();
-    let _hook = crate::midge::adapter::Midge::observe_next_row_commit_for_test(move || {
+    let _hook = cassie_storage::adapter::Midge::observe_next_row_commit_for_test(move || {
         confirmed.cancel();
     });
-    crate::midge::adapter::inject_native_commit_unknown_after_success();
+    cassie_storage::adapter::inject_native_commit_unknown_after_success();
 
     // Act
     let result = cassie.replay_projection_batch_cancellable(batch(&projection), &cancellation);

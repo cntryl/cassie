@@ -8,9 +8,11 @@ use super::{
     HashMap, HashSet, Instant, PostingListDocument, QueryError, Value,
 };
 use crate::executor::scan;
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::{FulltextIndexOptions, QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::FulltextIndexOptions;
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_search::query::SearchQueryInput;
 
 #[path = "fulltext_read/accounting.rs"]
@@ -260,7 +262,7 @@ fn load_tokenized_read_documents(
         .open_session_row_cursor(
             session,
             &spec.collection,
-            crate::midge::adapter::RowDecode::ProjectedHistorical(scan_fields),
+            cassie_storage::adapter::RowDecode::ProjectedHistorical(scan_fields),
             controls,
         )
         .map_err(QueryError::from)?
@@ -287,7 +289,7 @@ fn load_tokenized_read_documents(
                     .saturating_add(super::memory::tokenized_text_upper_bound(text, analyzer)),
             )?;
             search_documents.try_reserve_exact(1).map_err(|error| {
-                QueryError::from(crate::app::CassieError::ResourceLimit(format!(
+                QueryError::from(cassie_runtime::CassieError::ResourceLimit(format!(
                     "unable to retain filtered fulltext source: {error}"
                 )))
             })?;
@@ -463,7 +465,8 @@ fn try_execute_persisted_fulltext_filtered_read(
 }
 
 pub(super) struct PersistedFulltextRead {
-    pub(super) candidates: crate::midge::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
+    pub(super) candidates:
+        cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
     pub(super) search: filter::PreparedSearch,
     pub(super) search_context: filter::SearchContext,
     pub(super) memory: Vec<QueryMemoryReservation>,

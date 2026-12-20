@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{watch, OwnedSemaphorePermit};
 
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 /// A saturated password worker is waited for until shortly before the
 /// handshake timeout, so the client still receives the capacity refusal.

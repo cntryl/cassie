@@ -120,10 +120,10 @@ fn should_route_an_uncontended_covered_expression_to_its_analytical_output() {
 
 #[test]
 fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
-    use crate::runtime::QueryExecutionControls;
     use crate::types::{DataType, Schema};
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use cassie_storage::row_blob::RowSchema;
 
     // Arrange
@@ -147,7 +147,11 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
     // Act
     let outer = catalog
-        .admit_analytical_output_schema(name, &scoped(DataType::Int), &controls)
+        .admit_analytical_output_schema(
+            name,
+            super::active_descriptor_fields(&scoped(DataType::Int)),
+            &controls,
+        )
         .expect("admit outer descriptor")
         .expect("matched outer descriptor");
     let outer: Result<(), CassieError> = outer.dispatch(|| {
@@ -155,7 +159,11 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
         assert_eq!(column_type(&other), DataType::Text);
         catalog.register_collection(name, vec![("amount".to_owned(), DataType::Boolean)]);
         let inner = alias
-            .admit_analytical_output_schema(name, &scoped(DataType::Boolean), &controls)
+            .admit_analytical_output_schema(
+                name,
+                super::active_descriptor_fields(&scoped(DataType::Boolean)),
+                &controls,
+            )
             .expect("admit inner descriptor")
             .expect("matched inner descriptor");
         let inner: Result<(), CassieError> = inner.dispatch(|| {
@@ -175,9 +183,9 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
 #[test]
 fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
-    use crate::app::CassieError;
-    use crate::midge::adapter::{StatementDataRead, StatementReadScope};
-    use crate::runtime::QueryExecutionControls;
+    use crate::app::{StatementDataRead, StatementReadScope};
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use std::{cell::Cell, collections::HashMap, rc::Rc, time::Instant};
 
     // Arrange
@@ -230,7 +238,7 @@ fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
 
 #[test]
 fn should_use_the_base_table_when_the_analytical_output_proof_is_unreadable() {
-    use crate::midge::adapter::StorageFamily;
+    use cassie_storage::adapter::StorageFamily;
 
     // Arrange
     let (cassie, session) = analytical_fixture();

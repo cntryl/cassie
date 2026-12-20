@@ -1,11 +1,21 @@
 use super::query_explain::QueryExplainOutput;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 #[path = "query_explain_entry.rs"]
 mod query_explain_entry;
-use super::{
-    current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
-    CassieSession, ColumnMeta, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
-    QueryCancellationHandle, QueryExecutionControls, QueryResult, QueryStatement,
-};
+use super::current_time_millis;
+use super::query_cache;
+use super::Arc;
+use super::Cassie;
+use super::CassieSession;
+use super::Instant;
+use super::PlanCacheProvenance;
+use super::QueryStatement;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::unsupported_sql_error;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 // Discard compiled plans from earlier Boolean/conditional binding and literal-only pagination.
 // Alias namespaces, expression bounds, concrete integer signatures and numeric
 // unary binding, FETCH pagination, set quantifiers, typed VALUES and explicit
@@ -18,8 +28,8 @@ const PLAN_CACHE_COST_MODEL_VERSION: u32 = 38;
 pub(super) struct QueryCacheContext {
     pub(super) is_select: bool,
     pub(super) cache_key: Option<PlanCacheKey>,
-    pub(super) exec_cache_key: Option<crate::runtime::ExecutionResultCacheKey>,
-    _key_memory: Option<crate::runtime::QueryMemoryReservation>,
+    pub(super) exec_cache_key: Option<cassie_runtime::cache::ExecutionResultCacheKey>,
+    _key_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 pub(super) struct QueryFeedbackCapture {
@@ -291,7 +301,7 @@ impl Cassie {
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
-    pub fn describe_sql(&self, sql: &str) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    pub fn describe_sql(&self, sql: &str) -> Result<Vec<ColumnMeta>, CassieError> {
         self.check_storage_recovery_required()?;
         if let Some(error) = unsupported_sql_error(sql) {
             return Err(error);
@@ -492,28 +502,29 @@ impl Cassie {
                 &session.search_path(),
             )
         });
-        let (exec_cache_key, key_memory) = if is_select {
-            match self.admitted_execution_result_cache_key(
-                session,
-                super::query_parameters::parameter_cache_fingerprint(
-                    sql_fingerprint,
-                    parameter_type_oids,
-                ),
-                params,
-                mode,
-                controls,
-            ) {
-                Ok((key, memory)) => (Some(key), Some(memory)),
-                Err(CassieError::ResourceLimit(_)) => {
-                    self.runtime
-                        .record_execution_result_cache_bypass("memory_budget");
-                    (None, None)
+        let (exec_cache_key, key_memory) =
+            if is_select && self.runtime.execution_result_cache_enabled() {
+                match self.admitted_execution_result_cache_key(
+                    session,
+                    super::query_parameters::parameter_cache_fingerprint(
+                        sql_fingerprint,
+                        parameter_type_oids,
+                    ),
+                    params,
+                    mode,
+                    controls,
+                ) {
+                    Ok((key, memory)) => (Some(key), Some(memory)),
+                    Err(CassieError::ResourceLimit(_)) => {
+                        self.runtime
+                            .record_execution_result_cache_bypass("memory_budget");
+                        (None, None)
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
-            }
-        } else {
-            (None, None)
-        };
+            } else {
+                (None, None)
+            };
         let context = QueryCacheContext {
             is_select,
             cache_key,
@@ -541,12 +552,7 @@ impl Cassie {
         session: &CassieSession,
         physical: &crate::planner::physical::PhysicalPlan,
     ) -> Option<&'static str> {
-        if !self
-            .runtime
-            .limits()
-            .execution_result_cache_enabled
-            .is_enabled()
-        {
+        if !self.runtime.execution_result_cache_enabled() {
             return Some("disabled");
         }
         if session.read_transaction_is_active() {

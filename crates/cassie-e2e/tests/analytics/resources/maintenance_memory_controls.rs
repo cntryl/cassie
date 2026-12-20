@@ -3,12 +3,13 @@ use super::support_sql as support;
 use std::sync::Arc;
 use std::time::Instant;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::{canonical_relation_name, RetentionPolicyState};
 use cassie::config::CassieRuntimeConfig;
 use cassie::executor::projection::set_projection_build_failure_point;
 use cassie::executor::{self, QueryError};
-use cassie::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use support::data_dir;
 
@@ -26,7 +27,7 @@ fn execute_with_memory_budget(
     cassie: &Cassie,
     sql: &str,
     memory_budget: usize,
-) -> Result<cassie::executor::QueryResult, QueryError> {
+) -> Result<cassie_runtime::QueryResult, QueryError> {
     let mut limits = CassieRuntimeConfig::default().limits;
     limits.query_memory_budget_bytes = memory_budget;
     let controls = QueryExecutionControls::from_limits(&limits, Instant::now());

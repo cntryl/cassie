@@ -2,8 +2,8 @@ use super::support_sql as support;
 
 use cassie::app::Cassie;
 use cassie::executor::set_materialized_projection_maintenance_failure_point;
-use cassie::midge::adapter::set_rollup_maintenance_failure_point;
 use cassie::types::Value;
+use cassie_storage::adapter::set_rollup_maintenance_failure_point;
 
 static TRANSACTION_MAINTENANCE_FAILPOINT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

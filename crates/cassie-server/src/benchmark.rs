@@ -9,7 +9,7 @@ pub use cassie_engine::benchmark::{
 /// Production binary pgwire data-row encoder input.
 pub struct PgwireRowCodecKernel {
     row: Vec<Value>,
-    columns: Vec<crate::executor::ColumnMeta>,
+    columns: Vec<cassie_runtime::ColumnMeta>,
 }
 
 impl PgwireRowCodecKernel {
@@ -21,8 +21,8 @@ impl PgwireRowCodecKernel {
                 Value::Int64(i64::try_from(index).expect("pgwire fixture index should fit i64")),
             ],
             columns: vec![
-                crate::executor::ColumnMeta::text("id"),
-                crate::executor::ColumnMeta::from_data_type("score", &DataType::Int),
+                cassie_runtime::ColumnMeta::text("id"),
+                cassie_runtime::ColumnMeta::from_data_type("score", &DataType::Int),
             ],
         }
     }

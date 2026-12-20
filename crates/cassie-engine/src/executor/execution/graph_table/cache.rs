@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use super::keys::KeyPart;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 /// A fetched row and its key tuple.
 pub(super) type Keyed = (Vec<KeyPart>, BatchRow);
@@ -57,7 +57,7 @@ pub(super) fn reserve_map<K: Eq + std::hash::Hash, V>(
         .transpose()?;
     memory.try_grow(after - before)?;
     map.try_reserve(1)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     Ok(())
 }
 
@@ -72,12 +72,12 @@ pub(super) fn reserve_set<K: Eq + std::hash::Hash>(
         .transpose()?;
     memory.try_grow(after - before)?;
     set.try_reserve(1)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     Ok(())
 }
 
 fn hash_bytes<T>(entries: usize) -> Result<usize, QueryError> {
-    Ok(crate::executor::retained_memory::hash_table_bytes::<T>(
+    Ok(cassie_runtime::memory::retained::hash_table_bytes::<T>(
         entries,
     )?)
 }
@@ -119,7 +119,7 @@ pub(super) fn row_key_bytes(row: &BatchRow, columns: &[String]) -> Result<usize,
             add(
                 bytes,
                 row.get(column)
-                    .map_or(Ok(0), crate::executor::retained_memory::value_clone_bytes)?,
+                    .map_or(Ok(0), cassie_runtime::memory::retained::value_clone_bytes)?,
             )
         },
     )?)
@@ -157,7 +157,7 @@ pub(super) fn with_cache<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_release_cache_memory_given_dropped_statement_state() {

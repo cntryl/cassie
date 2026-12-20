@@ -1,8 +1,8 @@
 //! One-child-at-a-time transformation in SELECT analysis order.
 
 use crate::catalog::{Catalog, FunctionInputScope};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::{ast, functions as sql_functions, FieldTypeMap, QueryStatement};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 
 use super::admission::{check_controls, reserve_vector, ReservedVector};
@@ -432,10 +432,12 @@ fn rejected_cast(
     };
     crate::sql::literal_inputs::rejects_cast_with_controls(expression, Some(controls)).map_err(
         |error| match error {
-            crate::app::CassieError::QueryCanceled => ParameterAdmissionError::Canceled,
-            crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded => ParameterAdmissionError::Deadline,
-            crate::app::CassieError::ResourceLimit(message) => {
+            cassie_runtime::CassieError::QueryCanceled => ParameterAdmissionError::Canceled,
+            cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded => {
+                ParameterAdmissionError::Deadline
+            }
+            cassie_runtime::CassieError::ResourceLimit(message) => {
                 ParameterAdmissionError::Memory(message)
             }
             other => ParameterAdmissionError::Memory(other.to_string()),

@@ -16,7 +16,7 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
             if args.iter().any(|argument| matches!(argument, Value::Null)) {
                 return Ok(Value::Null);
             }
-            Err(crate::app::CassieError::Unsupported(
+            Err(cassie_runtime::CassieError::Unsupported(
                 "PostgreSQL relation filenodes and file paths are not available for Midge storage"
                     .into(),
             )

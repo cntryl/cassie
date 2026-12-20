@@ -1,8 +1,9 @@
 //! Differential and resource probes for candidate NUMERIC tie formatting.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::extended::numeric::{self, Numeric};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -94,7 +95,9 @@ fn should_cancel_during_numeric_limb_arithmetic() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(steps, 1);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -123,7 +126,9 @@ fn should_cancel_during_numeric_tie_output() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(chunks, 1);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -148,9 +153,9 @@ fn should_reject_unaffordable_public_scale_before_output_allocation() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -187,7 +192,7 @@ fn should_match_display_for_public_mantissas_across_scale_boundaries() {
 fn should_preserve_integer_format_error_mapping_for_non_power_errors() {
     // Arrange
     let canceled = crate::executor::QueryError::General("query canceled".into());
-    let resource = crate::executor::QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+    let resource = crate::executor::QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
         "budget".into(),
     ));
     let power = crate::executor::QueryError::FloatPowerUnderflow;
@@ -195,12 +200,12 @@ fn should_preserve_integer_format_error_mapping_for_non_power_errors() {
     // Act / Assert
     // Assert
     assert!(
-        matches!(super::format_integer_error(canceled), crate::app::CassieError::Execution(ref message) if message == "query canceled")
+        matches!(super::format_integer_error(canceled), cassie_runtime::CassieError::Execution(ref message) if message == "query canceled")
     );
     assert!(
-        matches!(super::format_integer_error(resource), crate::app::CassieError::ResourceLimit(ref message) if message == "budget")
+        matches!(super::format_integer_error(resource), cassie_runtime::CassieError::ResourceLimit(ref message) if message == "budget")
     );
     assert!(
-        matches!(super::format_integer_error(power), crate::app::CassieError::TypeInput(ref error) if error.sqlstate == "22003" && error.message == "value out of range: underflow")
+        matches!(super::format_integer_error(power), cassie_runtime::CassieError::TypeInput(ref error) if error.sqlstate == "22003" && error.message == "value out of range: underflow")
     );
 }

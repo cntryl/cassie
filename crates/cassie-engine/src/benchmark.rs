@@ -11,9 +11,9 @@ use crate::executor::batch::{flatten_batches, BatchRow};
 use crate::executor::sort::EvalInput;
 use crate::executor::{filter, projection, sort};
 use crate::midge::row_blob::{decode_row, encode_row, RowSchema};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr, OrderExpr, SelectItem, SortDirection};
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 /// Checks an index name through the same catalog path as controlled CREATE INDEX.
 ///
@@ -24,7 +24,7 @@ pub fn index_namespace_occupied(
     name: &str,
     database: &str,
     controls: &QueryExecutionControls,
-) -> Result<bool, crate::app::CassieError> {
+) -> Result<bool, cassie_runtime::CassieError> {
     catalog.index_relation_name_occupied(name, database, false, Some(controls))
 }
 
@@ -181,7 +181,7 @@ impl RowKeyKernel {
     /// Encodes the key and decodes its row-id component with production layout helpers.
     #[must_use]
     pub fn encode_decode(&self) -> (Vec<u8>, String) {
-        crate::midge::adapter::benchmark_row_key_round_trip(self.relation_id, &self.id)
+        cassie_storage::adapter::benchmark_row_key_round_trip(self.relation_id, &self.id)
             .expect("benchmark row key should round trip")
     }
 }

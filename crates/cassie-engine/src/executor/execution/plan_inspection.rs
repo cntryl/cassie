@@ -227,9 +227,9 @@ fn query_source_uses_view_function(
                 return false;
             }
             // The stored body resolves type names from the view's own schema.
-            let context = crate::sql::binder::BindingContext::unscoped(
+            let context = cassie_binder::BindingContext::unscoped(
                 crate::catalog::relation_database_name(&view.name)
-                    .unwrap_or_else(|| crate::sql::binder::BindingContext::default().database),
+                    .unwrap_or_else(|| cassie_binder::BindingContext::default().database),
                 vec![
                     crate::catalog::relation_schema_name(&view.name),
                     "public".to_string(),

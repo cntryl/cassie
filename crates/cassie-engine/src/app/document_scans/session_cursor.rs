@@ -1,12 +1,14 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use crate::midge::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
-use crate::runtime::accounted::{json, Accounted, AccountedVec};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::accounted::{json, Accounted, AccountedVec};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
 use super::super::vector_helpers::project_payload_fields;
-use super::super::{CassieError, CassieSession, TransactionRowChange};
+use super::super::{CassieSession, TransactionRowChange};
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 enum StagedProjection {
@@ -45,7 +47,7 @@ impl SessionRowCursor {
     pub(crate) fn set_column_pruning(
         &mut self,
         midge: &Midge,
-        filter: &crate::midge::adapter::ColumnBatchScanFilter,
+        filter: &cassie_storage::adapter::ColumnBatchScanFilter,
     ) {
         self.persisted.set_column_pruning(midge, filter);
     }
@@ -124,13 +126,19 @@ impl SessionRowCursor {
         midge: &Midge,
         limit: usize,
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::midge::adapter::LanePage>, CassieError> {
+        filter: Option<(&str, std::ops::RangeInclusive<i64>)>,
+    ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
         if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
             return Ok(None);
         }
-        Ok(self
-            .persisted
-            .try_next_lanes(midge, limit, &controls.storage_request())?)
+        let request = controls.storage_request();
+        let result = if let Some((field, bounds)) = filter {
+            self.persisted
+                .try_next_lanes_with_integer_filter(midge, limit, &request, field, bounds)
+        } else {
+            self.persisted.try_next_lanes(midge, limit, &request)
+        };
+        result.map_err(Into::into)
     }
 
     /// Typed lanes for the persisted rows named by `ids`, only while no staged
@@ -140,7 +148,7 @@ impl SessionRowCursor {
         midge: &Midge,
         ids: &[String],
         controls: &QueryExecutionControls,
-    ) -> Result<Option<crate::midge::adapter::LanePage>, CassieError> {
+    ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
         if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
             return Ok(None);
         }
@@ -293,18 +301,21 @@ fn check_controls(controls: &QueryExecutionControls) -> Result<(), CassieError> 
 
 #[cfg(test)]
 mod tests {
+    use cassie_storage::adapter::QueryStorageRequest;
     use std::cell::Cell;
     use std::time::Instant;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::midge::adapter::query_scan_control_test_guard;
-    use crate::runtime::QueryCancellationHandle;
     use crate::types::{DataType, FieldSchema, Schema};
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::QueryCancellationHandle;
 
     use super::{
-        staged_document_retained_bytes, AccountedDocument, CassieError, CassieSession, DocumentRef,
-        Midge, QueryExecutionControls, RowDecode, SessionRowCursor, StagedProjection,
+        staged_document_retained_bytes, AccountedDocument, CassieSession, DocumentRef, Midge,
+        RowDecode, SessionRowCursor, StagedProjection,
     };
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     const TABLE: &str = "typed_session";
 

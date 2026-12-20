@@ -7,19 +7,41 @@ use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
+
 use cassie::rest::{documents, search};
-use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::column_batch_format_v1::{
+    decode_column_chunk as decode_storage_column_chunk,
+    encode_column_chunk as encode_storage_column_chunk, LogicalType,
+};
+use cassie_storage::StorageCodecError;
 use serde_json::json;
 
 use super::context::{usize_to_f32, BenchContext, QueryBreakdownMicros};
+
+fn encode_column_chunk(
+    logical_type: &str,
+    values: &[serde_json::Value],
+) -> Result<Vec<u8>, StorageCodecError> {
+    let logical_type = LogicalType::from_name(logical_type)?;
+    encode_storage_column_chunk(logical_type, values).map(|encoded| encoded.bytes)
+}
+
+fn decode_column_chunk(bytes: &[u8]) -> Result<Vec<serde_json::Value>, StorageCodecError> {
+    decode_storage_column_chunk(bytes).map(|decoded| decoded.values)
+}
+
+fn column_chunk_codec(bytes: &[u8]) -> Result<&'static str, StorageCodecError> {
+    decode_storage_column_chunk(bytes).map(|decoded| decoded.codec.name())
+}
 
 static ROW_CODEC_KERNEL: LazyLock<cassie::benchmark::RowCodecKernel> =
     LazyLock::new(cassie::benchmark::RowCodecKernel::sample);
@@ -35,8 +57,7 @@ static COLUMN_CODEC_VALUES: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| 
         .collect()
 });
 static COLUMN_CODEC_BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    cassie::midge::adapter::encode_column_chunk_for_test("bigint", &COLUMN_CODEC_VALUES)
-        .expect("encode Tier 1 column codec fixture")
+    encode_column_chunk("bigint", &COLUMN_CODEC_VALUES).expect("encode Tier 1 column codec fixture")
 });
 static ALP_CODEC_VALUES: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| {
     (0..1_024)
@@ -44,11 +65,10 @@ static ALP_CODEC_VALUES: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| {
         .collect()
 });
 static ALP_CODEC_BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    let encoded = cassie::midge::adapter::encode_column_chunk_for_test("float", &ALP_CODEC_VALUES)
-        .expect("encode Tier 1 ALP codec fixture");
+    let encoded =
+        encode_column_chunk("float", &ALP_CODEC_VALUES).expect("encode Tier 1 ALP codec fixture");
     assert_eq!(
-        cassie::midge::adapter::column_chunk_codec_for_test(&encoded)
-            .expect("inspect Tier 1 ALP codec fixture"),
+        column_chunk_codec(&encoded).expect("inspect Tier 1 ALP codec fixture"),
         "alp"
     );
     encoded
@@ -66,11 +86,10 @@ static FSST_CODEC_VALUES: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| {
         .collect()
 });
 static FSST_CODEC_BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    let encoded = cassie::midge::adapter::encode_column_chunk_for_test("text", &FSST_CODEC_VALUES)
-        .expect("encode Tier 1 FSST codec fixture");
+    let encoded =
+        encode_column_chunk("text", &FSST_CODEC_VALUES).expect("encode Tier 1 FSST codec fixture");
     assert_eq!(
-        cassie::midge::adapter::column_chunk_codec_for_test(&encoded)
-            .expect("inspect Tier 1 FSST codec fixture"),
+        column_chunk_codec(&encoded).expect("inspect Tier 1 FSST codec fixture"),
         "fsst"
     );
     encoded
@@ -202,32 +221,29 @@ pub fn row_encode_decode_batch() -> u64 {
 
 pub fn column_codec_encode() -> usize {
     let encoded =
-        cassie::midge::adapter::encode_column_chunk_for_test("bigint", &COLUMN_CODEC_VALUES)
-            .expect("encode Tier 1 column chunk");
+        encode_column_chunk("bigint", &COLUMN_CODEC_VALUES).expect("encode Tier 1 column chunk");
     std::hint::black_box(encoded).len()
 }
 
 pub fn column_codec_decode() -> usize {
-    let decoded = cassie::midge::adapter::decode_column_chunk_for_test(&COLUMN_CODEC_BYTES)
-        .expect("decode Tier 1 column chunk");
+    let decoded = decode_column_chunk(&COLUMN_CODEC_BYTES).expect("decode Tier 1 column chunk");
     std::hint::black_box(decoded).len()
 }
 
 pub fn alp_codec_encode() -> usize {
-    let encoded = cassie::midge::adapter::encode_column_chunk_for_test("float", &ALP_CODEC_VALUES)
-        .expect("encode Tier 1 ALP column chunk");
+    let encoded =
+        encode_column_chunk("float", &ALP_CODEC_VALUES).expect("encode Tier 1 ALP column chunk");
     std::hint::black_box(encoded).len()
 }
 
 pub fn alp_codec_decode() -> usize {
-    let decoded = cassie::midge::adapter::decode_column_chunk_for_test(&ALP_CODEC_BYTES)
-        .expect("decode Tier 1 ALP column chunk");
+    let decoded = decode_column_chunk(&ALP_CODEC_BYTES).expect("decode Tier 1 ALP column chunk");
     std::hint::black_box(decoded).len()
 }
 
 pub fn fsst_codec_encode() -> usize {
-    let encoded = cassie::midge::adapter::encode_column_chunk_for_test("text", &FSST_CODEC_VALUES)
-        .expect("encode Tier 1 FSST column chunk");
+    let encoded =
+        encode_column_chunk("text", &FSST_CODEC_VALUES).expect("encode Tier 1 FSST column chunk");
     std::hint::black_box(encoded).len()
 }
 
@@ -240,8 +256,7 @@ pub fn fsst_codec_encode_batch() -> usize {
 }
 
 pub fn fsst_codec_decode() -> usize {
-    let decoded = cassie::midge::adapter::decode_column_chunk_for_test(&FSST_CODEC_BYTES)
-        .expect("decode Tier 1 FSST column chunk");
+    let decoded = decode_column_chunk(&FSST_CODEC_BYTES).expect("decode Tier 1 FSST column chunk");
     std::hint::black_box(decoded).len()
 }
 

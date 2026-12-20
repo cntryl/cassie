@@ -1,6 +1,7 @@
 //! Shared private fixture for execution-context and datum-observer tests.
-use super::{Cassie, CassieSession, QueryExecutionControls};
+use super::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::path::PathBuf;
 use std::time::Instant;
 

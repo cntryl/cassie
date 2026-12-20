@@ -1,9 +1,9 @@
 //! Test-first scalar window row-size and owner witnesses.
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::extended::numeric::parse_text;
 use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -89,7 +89,9 @@ fn should_interrupt_actual_window_row_string_count_with_release_workspace() {
     );
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -120,7 +122,9 @@ fn should_interrupt_actual_window_json_with_array_counting() {
         assert!(cancel.is_canceled(), "nested counting must reach its hook");
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::QueryCanceled
+            ))
         ));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -153,7 +157,9 @@ fn should_interrupt_actual_window_numeric_counting() {
     );
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -215,7 +221,9 @@ fn should_abort_scalar_window_before_output_when_row_counting_is_canceled() {
     assert!(cancel.is_canceled(), "the input row scan must be reached");
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::QueryCanceled
+        ))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -232,9 +240,9 @@ fn should_reject_window_row_accounting_overflow() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
 }
 

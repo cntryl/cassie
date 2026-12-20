@@ -1,11 +1,12 @@
 //! Preserve native UNKNOWN parameter coercion before effective input OIDs erase its origin.
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{
     CastIdentity, CteQuery, Expr, FunctionCall, InsertSource, ParsedStatement, QuerySource,
     QueryStatement, SelectItem, SelectStatement,
 };
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[doc(hidden)]
 pub fn normalize(

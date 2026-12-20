@@ -1,8 +1,8 @@
 //! Ordered semantic admission before prepared-statement publication.
 use super::{unknown_high_bit_projection_oid, with_function_input_scope, ExtendedQueryError};
 use crate::app::{Cassie, CassieSession};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::{AdmittedParameterTypes, ParsedStatement};
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn admit(
     cassie: &Cassie,

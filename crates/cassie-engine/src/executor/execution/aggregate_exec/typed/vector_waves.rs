@@ -7,14 +7,15 @@
 //! id order, so every result equals the serial fold over the same rows.
 use super::grouped::{Groups, Shape};
 use super::workers::Diagnostics;
-use super::{consume, consume_spec, predicate, ExpressionReuse, Spec, State};
-use crate::executor::retained_memory::mul;
+use super::{consume, consume_spec, predicate, Spec, State};
 use crate::executor::scan::PartitionedScan;
 use crate::executor::typed_batch::{check_controls, TypedBatch};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::mul;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -73,9 +74,8 @@ pub(super) fn consume_ungrouped(
             |batches| filtered_batches(batches, predicate, params, controls, &rows),
             |filtered| {
                 for batch in &filtered {
-                    let mut reuse = ExpressionReuse::new(batch, specs, params, controls)?;
                     for spec in &mut *specs {
-                        consume_spec(spec, batch, params, controls, reuse.as_mut())?;
+                        consume_spec(spec, batch, params, controls)?;
                     }
                 }
                 Ok(())

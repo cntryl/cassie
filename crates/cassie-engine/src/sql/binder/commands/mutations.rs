@@ -7,8 +7,7 @@
 
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
-    BindingContext, CassieError, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet,
-    SelectItem,
+    BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
@@ -16,6 +15,7 @@ use crate::sql::ast::{
     MERGE_ACTION_COLUMN,
 };
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 pub(in crate::sql::binder) fn bind_truncate(
     mut statement: TruncateStatement,
@@ -25,7 +25,7 @@ pub(in crate::sql::binder) fn bind_truncate(
     for table in &mut statement.tables {
         let resolved = resolve_relation_path(table, catalog, context)?;
         if virtual_views::schema(&resolved).is_some() || catalog.get_view(&resolved).is_some() {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42809",
                 format!(
                     "\"{}\" is not a table",
@@ -129,7 +129,7 @@ pub(super) fn bind_mutation_source(
         .iter()
         .find(|field| field.qualifier.eq_ignore_ascii_case(qualifier))
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42712",
             format!(
                 "table name \"{}\" specified more than once",
@@ -641,7 +641,7 @@ fn bind_merge_insert(
                 ))
             })?;
         if !seen.insert(declared.name.clone()) {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42701",
                 format!("column \"{column}\" specified more than once"),
             )

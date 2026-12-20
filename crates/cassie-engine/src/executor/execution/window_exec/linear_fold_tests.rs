@@ -4,12 +4,15 @@ use std::time::Instant;
 
 use super::super::aggregate_exec::{observe_window_work, WindowWork};
 use super::{apply_window_functions, BatchRow, QueryError, SelectItem};
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::executor::{ColumnMeta, QueryResult};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::QueryStatement;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 const PREFIX: &str = "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW";
 

@@ -1,6 +1,6 @@
 use super::support_executor as support;
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use support::{cassie_temp, create_text_collection, put_fulltext_index};
 
 const COLLECTION: &str = "fulltext_block_maintenance";

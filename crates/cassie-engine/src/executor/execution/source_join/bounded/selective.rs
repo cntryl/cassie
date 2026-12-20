@@ -4,14 +4,15 @@
 //! left row before either join input is scanned. A matching revision still
 //! drives the same snapshot-bound index reader, one qualified row at a time.
 
+use crate::app::StatementReadControls;
 use std::borrow::Cow;
 
 use crate::executor::execution::exists_projection;
 use crate::planner::lateral_filter::conjuncts;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::ExplainPhase;
 use crate::sql::ast::{BinaryOp, QueryStatement, SelectItem, SubqueryExpr, SubqueryKind};
 use crate::types::DataType;
+use cassie_runtime::request::ExplainPhase;
 
 use super::super::Batch;
 use super::super::{column_belongs_to, finish_retained_join, qualify_column_names, JoinResult};
@@ -50,7 +51,7 @@ impl<'a> Relation<'a> {
             return None;
         }
         let qualifier = alias.map_or(Cow::Borrowed(collection.as_str()), |name| {
-            Cow::Owned(crate::sql::binder::alias_row_qualifier(name))
+            Cow::Owned(cassie_binder::aliases::qualifier(name))
         });
         let names = collection_scan_fields(env, collection)?;
         Some(Self {
@@ -413,7 +414,7 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
             right_qualifier: &selected.right.qualifier,
         }),
         output_budget: usize::MAX,
-        traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+        traversal: cassie_storage::adapter::RowTraversal::CompleteSource,
     };
     let joined = env
         .controls

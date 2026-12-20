@@ -12,11 +12,12 @@ use std::mem::size_of;
 use super::{
     batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, scan, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, Expr, FieldMeta, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, Value,
+    LogicalPlan, QueryError, QuerySource, Value,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 /// How often matching loops observe cancellation and deadlines.
 const CHECK_INTERVAL: usize = 1024;
@@ -163,7 +164,7 @@ pub(super) fn select_plan(select: &SelectStatement) -> LogicalPlan {
         collection: match &select.source {
             QuerySource::Values { .. } => "values".into(),
             QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-                crate::planner::logical::source_name(source)
+                cassie_planner::logical::source_name(source)
             }
             QuerySource::Collection(name) => name.to_string(),
             QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => name.clone(),

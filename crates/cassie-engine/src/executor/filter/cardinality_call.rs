@@ -2,8 +2,8 @@
 
 use super::{EvalContext, FunctionCall, QueryError, RowAccess, Value};
 use crate::executor::filter::EvaluationMemory;
-use crate::executor::retained_memory::{add, grown_capacity, mul, value_clone_bytes};
 use crate::sql::ast::Expr;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul, value_clone_bytes};
 
 pub(super) fn evaluate<R: RowAccess + ?Sized>(
     function: &FunctionCall,
@@ -35,7 +35,7 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     super::cardinality_memory_tests::observe_argument_directory(context);
     let mut args = Vec::new();
     args.try_reserve_exact(function.args.len()).map_err(|_| {
-        crate::app::CassieError::ResourceLimit("CARDINALITY argument allocation failed".into())
+        cassie_runtime::CassieError::ResourceLimit("CARDINALITY argument allocation failed".into())
     })?;
     for expression in &function.args {
         check(context)?;
@@ -89,7 +89,7 @@ fn native_copy_bytes(value: &Value) -> Result<usize, QueryError> {
     Ok(add(payload, add(header, nested_headers)?)?)
 }
 
-fn native_headers(value: &Value) -> Result<usize, crate::app::CassieError> {
+fn native_headers(value: &Value) -> Result<usize, cassie_runtime::CassieError> {
     let mut bytes = std::mem::size_of::<Value>();
     if let Value::Array(array) = value {
         for element in array.elements() {
@@ -146,7 +146,10 @@ mod tests {
         .expect_err("record signature remains rejected");
 
         // Assert
-        assert_eq!(crate::app::CassieError::from(error).sql_state(), "42883");
+        assert_eq!(
+            cassie_runtime::CassieError::from(error).sql_state(),
+            "42883"
+        );
     }
 
     #[test]
@@ -154,7 +157,7 @@ mod tests {
         for deletion_only in [false, true] {
             for invalid_arity in [false, true] {
                 // Arrange
-                let controls = crate::runtime::QueryExecutionControls::from_limits(
+                let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
                     &crate::config::CassieRuntimeLimits {
                         query_memory_budget_bytes: 32 * 1024,
                         ..Default::default()

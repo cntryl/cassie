@@ -1,5 +1,6 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use super::support_sql as support;
 use support::data_dir;
@@ -17,7 +18,7 @@ fn start(label: &str, statements: &[&str]) -> (Cassie, CassieSession, String) {
     (cassie, session, path)
 }
 
-fn is_unique_violation(result: &Result<cassie::executor::QueryResult, CassieError>) -> bool {
+fn is_unique_violation(result: &Result<cassie_runtime::QueryResult, CassieError>) -> bool {
     matches!(result, Err(CassieError::UniqueViolation { .. }))
 }
 

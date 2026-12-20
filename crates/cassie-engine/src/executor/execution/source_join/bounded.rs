@@ -6,6 +6,7 @@ use super::{
     JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
     SourceExecutionEnv, Value,
 };
+use crate::catalog::CatalogQueryIndexes;
 use crate::executor::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::DataType;
@@ -60,7 +61,7 @@ struct StreamingJoinSpec<'a> {
     left_scan_fields: Vec<String>,
     right_scan_fields: Vec<String>,
     output_budget: usize,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,7 +93,7 @@ struct IndexedJoinSpec<'a> {
     plan: &'a IndexedJoinPlan,
     filter: Option<IndexedFilter<'a>>,
     output_budget: usize,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 }
 
 pub(super) fn try_execute_indexed_bounded_inner_join(
@@ -378,7 +379,7 @@ pub(super) fn has_large_left_join_build(
     else {
         return false;
     };
-    if join.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+    if join.traversal != cassie_storage::adapter::RowTraversal::VisitedRows
         || limit >= env.controls.max_result_rows.saturating_add(1)
     {
         return false;
@@ -432,7 +433,7 @@ fn bounded_integer_columns(
     spec: &StreamingJoinSpec<'_>,
 ) -> Result<Option<exact_integer::IntegerColumns>, QueryError> {
     if spec.output_budget >= env.controls.max_result_rows.saturating_add(1)
-        || spec.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+        || spec.traversal != cassie_storage::adapter::RowTraversal::VisitedRows
     {
         return Ok(None);
     }
@@ -481,7 +482,7 @@ fn execute_right_build_streaming_bounded_inner_join(
             &spec.keys.right,
         ))
         .map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain bounded join build: {error}"
             ))
         })?;
@@ -519,7 +520,7 @@ fn streaming_join_spec<'a>(
     kind: JoinKind,
     on: &'a Expr,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> Option<StreamingJoinSpec<'a>> {
     let output_budget = row_budget?;
 
@@ -668,7 +669,7 @@ pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
             if message.starts_with("query memory budget exceeded:")
     ) || matches!(
         error,
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(message))
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(message))
             if message.starts_with("query memory budget exceeded:")
     )
 }

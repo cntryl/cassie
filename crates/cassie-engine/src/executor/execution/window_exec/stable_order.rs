@@ -1,7 +1,8 @@
 //! Stable, admitted and interruptible permutation for window sort keys.
 use std::cmp::Ordering;
 
-use super::{AdmittedWindowBuffer, QueryError, QueryExecutionControls};
+use super::{AdmittedWindowBuffer, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "stable_order_tests.rs"]

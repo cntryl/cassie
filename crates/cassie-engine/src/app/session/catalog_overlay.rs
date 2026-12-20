@@ -1,9 +1,11 @@
 //! Session-owned catalog changes and admitted immutable read compositions.
 
-use super::{Arc, CassieError, CassieSession, Catalog, Mutex, StorageOverlay};
+use super::{Arc, CassieSession, Catalog, Mutex, StorageOverlay};
 use crate::app::PrivateOutputs;
 use crate::catalog::{ControlledCatalogSnapshot, DatabaseMeta};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TransactionCatalogViews {
@@ -92,7 +94,7 @@ impl CassieSession {
             )?
         {
             return Err(CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::SerializationFailure,
+                kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
                 message: "catalog metadata changed during REPEATABLE READ DDL".to_owned(),
             });
         }

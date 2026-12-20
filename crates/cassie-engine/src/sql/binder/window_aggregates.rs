@@ -1,6 +1,7 @@
 //! Window aggregates share grouped argument and FILTER validation.
-use super::{coalesce_results::ResultTypes, CassieError};
+use super::coalesce_results::ResultTypes;
 use crate::sql::ast::{FunctionCall, WindowFunctionCall};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     function: &mut WindowFunctionCall,

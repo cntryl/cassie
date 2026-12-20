@@ -1,14 +1,27 @@
 use super::support_read_equivalence::{sql, with_fixture};
+use cassie_runtime::cache::ExecutionMode;
 
 #[test]
 fn should_preserve_column_store_reads_with_time_series_indexes() {
     // Arrange
     with_fixture("column_time_series_equivalence", |cassie, session| {
-        sql(cassie, session, "CREATE TABLE column_time_events (tenant TEXT,event_at TIMESTAMP,amount INT) WITH (storage = column_store)");
-        sql(cassie, session, "INSERT INTO column_time_events VALUES ('a','2026-01-01T12:00:00Z',10),('a','2026-01-01T13:00:00Z',20),('b','2026-01-01T12:00:00Z',30)");
+        sql(
+            cassie,
+            session,
+            "CREATE TABLE column_time_events (tenant TEXT,event_at TIMESTAMP,amount INT) WITH (storage = column_store)",
+        );
+        sql(
+            cassie,
+            session,
+            "INSERT INTO column_time_events VALUES ('a','2026-01-01T12:00:00Z',10),('a','2026-01-01T13:00:00Z',20),('b','2026-01-01T12:00:00Z',30)",
+        );
         let query = "SELECT tenant,event_at,amount FROM column_time_events WHERE tenant = 'a' AND event_at >= '2026-01-01T12:00:00Z' ORDER BY event_at LIMIT 2";
         let baseline = sql(cassie, session, query);
-        sql(cassie, session, "CREATE INDEX column_time_events_idx ON column_time_events USING time_series(event_at) WITH (bucket_width = '1 hour',partition_by = tenant)");
+        sql(
+            cassie,
+            session,
+            "CREATE INDEX column_time_events_idx ON column_time_events USING time_series(event_at) WITH (bucket_width = '1 hour',partition_by = tenant)",
+        );
         // Act
         let indexed = sql(cassie, session, query);
         // Assert
@@ -20,8 +33,8 @@ use std::{collections::HashMap, time::Duration};
 
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::StorageFamily;
-use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::StorageFamily;
 use cassie_test_support::support_pgwire as wire;
 use tokio::io::AsyncReadExt;
 mod support_sql {
@@ -34,7 +47,7 @@ mod support_sql {
         session: &cassie::app::CassieSession,
         statement: &str,
         parameters: Vec<cassie::types::Value>,
-    ) -> Result<cassie::executor::QueryResult, cassie::app::CassieError> {
+    ) -> Result<cassie_runtime::QueryResult, cassie_runtime::CassieError> {
         cassie.execute_sql(session, statement, parameters)
     }
 }
@@ -241,7 +254,7 @@ fn seed_prepared_page_twins(cassie: &Cassie) {
 }
 
 fn seed_prepared_page_twins_with(
-    run: impl Fn(&str) -> Result<cassie::executor::QueryResult, cassie::app::CassieError>,
+    run: impl Fn(&str) -> Result<cassie_runtime::QueryResult, cassie_runtime::CassieError>,
 ) {
     for table in PREPARED_PAGE_TABLES {
         let storage = if table.starts_with("col_") {

@@ -1,8 +1,9 @@
 //! A SQL `COMMIT` whose native outcome is unknown fences storage until restart.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 /// What a client can observe after an unknown commit outcome, before and after
 /// the store is reopened.
@@ -116,7 +117,7 @@ fn fenced(rows_after_restart: Vec<Vec<Value>>) -> Observed {
 #[test]
 fn should_fence_storage_then_recover_the_row_when_an_unknown_commit_applied() {
     // Arrange
-    let inject = crate::midge::adapter::inject_native_commit_unknown_after_success;
+    let inject = cassie_storage::adapter::inject_native_commit_unknown_after_success;
 
     // Act
     let observed = observe_unknown_commit(inject);
@@ -128,7 +129,7 @@ fn should_fence_storage_then_recover_the_row_when_an_unknown_commit_applied() {
 #[test]
 fn should_fence_storage_then_recover_no_row_when_an_unknown_commit_did_not_apply() {
     // Arrange
-    let inject = crate::midge::adapter::inject_native_commit_unknown_before_commit;
+    let inject = cassie_storage::adapter::inject_native_commit_unknown_before_commit;
 
     // Act
     let observed = observe_unknown_commit(inject);

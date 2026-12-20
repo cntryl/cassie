@@ -10,12 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{CassieError, CassieSession, FailureAuthorityIdentity, SessionTransactionStatus};
-use crate::executor::{
-    retained_memory::{add, mul},
-    QueryResult,
-};
-use crate::runtime::QueryMemoryReservation;
+use super::{CassieSession, FailureAuthorityIdentity, SessionTransactionStatus};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
 /// Most cursors one session may hold open at once.
@@ -294,7 +293,7 @@ impl CassieSession {
         }
         if status == SessionTransactionStatus::InTransaction && !implicit {
             return Err(CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::ActiveTransaction,
+                kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
                 message: "DISCARD ALL cannot run inside a transaction block".to_owned(),
             });
         }
@@ -377,7 +376,7 @@ impl CassieSession {
         id: u64,
         query: &str,
     ) -> Result<(), CassieError> {
-        let controls = crate::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             std::time::Instant::now(),
         );
@@ -426,7 +425,9 @@ impl CassieSession {
         self.with_owned_shared_session_state(|_, _| {
             let mut objects = self.session_objects.lock();
             if objects.prepared(name).is_some() {
-                return Err(crate::app::SessionObjectError::duplicate_prepared(name).into());
+                return Err(
+                    cassie_runtime::error::SessionObjectError::duplicate_prepared(name).into(),
+                );
             }
             if objects.prepared_count() >= MAX_PREPARED_PER_SESSION {
                 return Err(CassieError::ResourceLimit(

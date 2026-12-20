@@ -1,8 +1,8 @@
 //! PostgreSQL 18 CTE materialization and recursive traversal contracts for #801.
 
-use cassie::app::CassieError;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config, SqlFixture};
 

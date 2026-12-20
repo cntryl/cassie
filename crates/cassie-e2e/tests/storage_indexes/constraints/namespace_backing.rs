@@ -5,7 +5,7 @@ use crate::support_constraint_namespace::{
 };
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
-use cassie::midge::adapter::StorageError;
+use cassie_storage::adapter::StorageError;
 
 fn assert_same_constraint_metadata<A: serde::Serialize, E: serde::Serialize>(
     actual: &[A],
@@ -666,7 +666,7 @@ fn should_replay_canonical_cleanup_given_an_alias_drop_when_local_storage_restar
             serde_json::json!({"value":"same"}),
         )
         .unwrap();
-    cassie::midge::adapter::set_unique_constraint_cleanup_failure_point(true);
+    cassie_storage::adapter::set_unique_constraint_cleanup_failure_point(true);
     // Act
     let interrupted = cassie
         .midge

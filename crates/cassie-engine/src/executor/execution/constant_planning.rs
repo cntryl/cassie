@@ -16,7 +16,6 @@
 //! once, at the outermost node that still folds. An `EXISTS` subquery is
 //! checked after discarding the clauses PostgreSQL drops from it.
 
-use super::cte_reachability::{self, SelectParts};
 use super::exists_target::ExistsClauses;
 use super::{filter, Expr, FunctionMeta, HashMap, LogicalCommand, LogicalPlan, QueryError};
 use super::{CteQuery, InsertSource, QuerySource};
@@ -26,6 +25,7 @@ use crate::sql::ast::{
     BinaryOp, FunctionCall, InsertConflictAction, ParsedStatement, SelectStatement,
 };
 use crate::sql::functions::FunctionId;
+use cassie_planner::SelectParts;
 
 /// Reports the first error PostgreSQL would raise while folding the
 /// constant expressions of `plan`.
@@ -35,14 +35,14 @@ use crate::sql::functions::FunctionId;
 /// Returns the folding error, such as division by zero.
 pub(crate) fn check_plan(
     plan: &LogicalPlan,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), QueryError> {
     check_with_parameters(plan, controls, None)
 }
 
 pub(crate) fn check_plan_with_parameters(
     plan: &LogicalPlan,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     parameters: &[crate::types::Value],
 ) -> Result<(), QueryError> {
     check_with_parameters(plan, controls, Some(parameters))
@@ -50,7 +50,7 @@ pub(crate) fn check_plan_with_parameters(
 
 fn check_with_parameters(
     plan: &LogicalPlan,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     parameters: Option<&[crate::types::Value]>,
 ) -> Result<(), QueryError> {
     super::check_timeout(controls)?;
@@ -59,7 +59,7 @@ fn check_with_parameters(
         controls,
         parameters,
     };
-    folder.check_select(&SelectParts::plan(plan))?;
+    folder.check_select(&crate::planner::cte_reachability::plan_parts(plan))?;
     match &plan.command {
         Some(LogicalCommand::Insert(insert)) => {
             match &insert.source {
@@ -118,13 +118,16 @@ enum Truth {
 }
 
 struct Folder<'a> {
-    controls: &'a crate::runtime::QueryExecutionControls,
+    controls: &'a cassie_runtime::controls::QueryExecutionControls,
     no_functions: HashMap<String, FunctionMeta>,
     parameters: Option<&'a [crate::types::Value]>,
 }
 
 impl Folder<'_> {
-    fn check_select(&self, select: &SelectParts<'_>) -> Result<(), QueryError> {
+    fn check_select(
+        &self,
+        select: &SelectParts<'_, crate::sql::SubqueryOutcome>,
+    ) -> Result<(), QueryError> {
         self.check_ctes(select)?;
         self.check_source(select.source)?;
         self.check_items(select.projection)?;
@@ -147,11 +150,14 @@ impl Folder<'_> {
     }
 
     /// PostgreSQL plans only the `WITH` queries that the statement references.
-    fn check_ctes(&self, select: &SelectParts<'_>) -> Result<(), QueryError> {
+    fn check_ctes(
+        &self,
+        select: &SelectParts<'_, crate::sql::SubqueryOutcome>,
+    ) -> Result<(), QueryError> {
         if select.ctes.is_empty() {
             return Ok(());
         }
-        let live = cte_reachability::used(select, self.controls)?;
+        let live = cassie_planner::used(select, self.controls)?;
         for (index, cte) in select.ctes.iter().enumerate() {
             if !live.contains(index) {
                 continue;
@@ -795,17 +801,17 @@ fn is_folding_error(error: &QueryError) -> bool {
     ) || matches!(
         error,
         QueryError::Cassie(
-            crate::app::CassieError::SizeInput(_)
-                | crate::app::CassieError::FloatInput(_)
-                | crate::app::CassieError::BooleanInput(_)
-                | crate::app::CassieError::IntegerBytea(_)
-                | crate::app::CassieError::ByteaInput(_)
-                | crate::app::CassieError::ByteaIndex { .. }
-                | crate::app::CassieError::InvalidParameterValue(_)
-                | crate::app::CassieError::ResourceLimit(_)
-                | crate::app::CassieError::QueryCanceled
-                | crate::app::CassieError::DeadlineExceeded
-                | crate::app::CassieError::RestDeadlineExceeded
+            cassie_runtime::CassieError::SizeInput(_)
+                | cassie_runtime::CassieError::FloatInput(_)
+                | cassie_runtime::CassieError::BooleanInput(_)
+                | cassie_runtime::CassieError::IntegerBytea(_)
+                | cassie_runtime::CassieError::ByteaInput(_)
+                | cassie_runtime::CassieError::ByteaIndex { .. }
+                | cassie_runtime::CassieError::InvalidParameterValue(_)
+                | cassie_runtime::CassieError::ResourceLimit(_)
+                | cassie_runtime::CassieError::QueryCanceled
+                | cassie_runtime::CassieError::DeadlineExceeded
+                | cassie_runtime::CassieError::RestDeadlineExceeded
         )
     ) || matches!(
         error,

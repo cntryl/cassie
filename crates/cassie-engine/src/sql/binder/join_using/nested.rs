@@ -1,10 +1,11 @@
 //! Rewrite only unqualified merged keys that a nearer SELECT does not own.
 
 use super::{
-    inference, lower_clauses, rewrite, CassieError, ColumnIdentifierPath, QuerySource,
-    SelectStatement, UsingScope, VisibleColumn,
+    inference, lower_clauses, rewrite, ColumnIdentifierPath, QuerySource, SelectStatement,
+    UsingScope, VisibleColumn,
 };
 use crate::sql::ast::{ParsedStatement, QueryStatement};
+use cassie_runtime::CassieError;
 use std::collections::HashSet;
 
 pub(super) fn statement(

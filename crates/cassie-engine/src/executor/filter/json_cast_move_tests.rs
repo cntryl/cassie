@@ -2,9 +2,9 @@ use super::{eval_cast_expr, last_json_input_pointer};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{EvalContext, EvaluationMemory, QueryError, ScalarValue};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CastIdentity, Expr};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
 
 fn run(
@@ -118,7 +118,7 @@ fn should_preserve_json_cast_null_scalar_with_jsonb_canonicalization() {
     )
     .expect_err("NUL error");
     assert!(
-        matches!(error, QueryError::Cassie(crate::app::CassieError::TypeInput(error)) if error.sqlstate == "22P05")
+        matches!(error, QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22P05")
     );
     drop(owner);
     assert_eq!(controls.current_query_memory_bytes(), 0);

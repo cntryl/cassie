@@ -18,7 +18,7 @@ pub(super) fn execute(
         visible = env.cassie.midge.statement_materialized_view(name)?;
         visible.as_ref().ok_or_else(|| {
             QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "55000",
                     format!("materialized view '{name}' has no visible publication"),
                 )
@@ -38,7 +38,7 @@ pub(super) fn execute(
             .is_some_and(crate::catalog::is_sql_materialized_view);
         if is_materialized_view {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "55000",
                     format!("materialized view '{name}' has not been populated"),
                 )
@@ -49,7 +49,7 @@ pub(super) fn execute(
             "materialized projection '{name}' has no active version"
         )));
     };
-    let _read = crate::midge::adapter::StatementDataRead::enter_materialized_output(
+    let _read = crate::app::StatementDataRead::enter_materialized_output(
         env.controls,
         name,
         output_collection,
@@ -61,7 +61,7 @@ pub(super) fn execute(
         row_budget,
         qualify,
         name,
-        crate::midge::adapter::RowTraversal::CompleteSource,
+        cassie_storage::adapter::RowTraversal::CompleteSource,
     )?;
     let text_fields = projection
         .materialized

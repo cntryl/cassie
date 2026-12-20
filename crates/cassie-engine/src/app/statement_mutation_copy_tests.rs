@@ -1,10 +1,11 @@
 //! Acknowledged COPY reports remain successful when finishing is unavailable.
 use super::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::DocumentWriteOp;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::DocumentWriteOp;
 
 fn fixture() -> (Cassie, crate::app::CassieSession, String) {
     let config = CassieRuntimeConfig::default();
@@ -245,13 +246,13 @@ fn should_publish_copy_without_a_durability_only_family_flush() {
         .database_family(&cassie.default_database)
         .expect("default family")
         .id();
-    let _ = crate::midge::adapter::Midge::take_collection_flush_family_for_test();
+    let _ = cassie_storage::adapter::Midge::take_collection_flush_family_for_test();
 
     // Act
     let affected = cassie
         .copy_from_csv_stdin(&tenant, &statement, b"7\n")
         .expect("tenant COPY");
-    let actual = crate::midge::adapter::Midge::take_collection_flush_family_for_test();
+    let actual = cassie_storage::adapter::Midge::take_collection_flush_family_for_test();
 
     // Assert
     assert_eq!(affected, 1);

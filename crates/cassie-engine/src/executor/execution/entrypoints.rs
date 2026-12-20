@@ -5,8 +5,11 @@ use super::{
     materialized_projection_maintenance, plan_execution_env_with_parameter_oids,
     plan_needs_user_functions, rollups, Arc, Cassie, CassieSession, CteContext,
     ExecutionBreakdownOutput, FunctionMeta, HashMap, Instant, LogicalPlan, PhysicalPlan,
-    QueryError, QueryExecutionControls, QueryResult, Value,
+    QueryError, Value,
 };
+use crate::app::StatementReadControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 /// # Errors
 ///
@@ -53,7 +56,7 @@ fn run_with_execution_breakdown_controls(
     cassie
         .check_storage_recovery_required()
         .map_err(QueryError::from)?;
-    let _entry_read_scope = crate::midge::adapter::StatementReadScope::enter(None);
+    let _entry_read_scope = crate::app::StatementReadScope::enter(None);
     let _entry_overlay_scope = crate::app::SessionReadScope::enter(None);
     let _publication_controls =
         crate::midge::adapter::PublicationControlScope::enter(Some(controls));
@@ -157,7 +160,7 @@ pub(crate) fn run_with_session_parameter_oids_for_operation(
     cassie
         .check_storage_recovery_required()
         .map_err(QueryError::from)?;
-    let _entry_read_scope = crate::midge::adapter::StatementReadScope::enter(None);
+    let _entry_read_scope = crate::app::StatementReadScope::enter(None);
     let _entry_overlay_scope = crate::app::SessionReadScope::enter(None);
     let _publication_controls =
         crate::midge::adapter::PublicationControlScope::enter(Some(controls));
@@ -231,7 +234,7 @@ pub(crate) fn refresh_rollups_for_source_external(
     refresh_rollups_for_source_with_report_external(
         cassie,
         source,
-        &crate::midge::adapter::documents::RollupSourceChangeReport::default(),
+        &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
         controls,
         false,
     )
@@ -240,7 +243,7 @@ pub(crate) fn refresh_rollups_for_source_external(
 pub(crate) fn refresh_rollups_for_source_with_report_external(
     cassie: &Cassie,
     source: &str,
-    report: &crate::midge::adapter::documents::RollupSourceChangeReport,
+    report: &cassie_storage::adapter::documents::RollupSourceChangeReport,
     controls: &QueryExecutionControls,
     replayable_local_buffered: bool,
 ) -> Result<(), QueryError> {
@@ -344,18 +347,15 @@ pub(super) fn statement_read_controls_for_database(
     } else if let Some(session) = session {
         session.capture_statement_read(&cassie.midge, database, controls)?
     } else {
-        crate::midge::adapter::StatementDataRead::capture(&cassie.midge, database, controls)?
+        crate::app::StatementDataRead::capture(&cassie.midge, database, controls)?
     };
     Ok(controls.with_statement_read(Some(owner)))
 }
 
 pub(super) fn enter_statement_read(
     controls: &QueryExecutionControls,
-) -> (
-    crate::midge::adapter::StatementReadScope,
-    crate::app::SessionReadScope,
-) {
-    let read_scope = crate::midge::adapter::StatementReadScope::enter(controls.statement_read());
+) -> (crate::app::StatementReadScope, crate::app::SessionReadScope) {
+    let read_scope = crate::app::StatementReadScope::enter(controls.statement_read());
     let overlay_scope = crate::app::SessionReadScope::enter(
         controls.statement_read().and_then(|owner| owner.overlay()),
     );

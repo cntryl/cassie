@@ -5,14 +5,13 @@ use std::time::{Duration, SystemTime};
 use rustls::pki_types::pem::PemObject;
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
 use time::OffsetDateTime;
 
-use crate::app::CassieError;
 use crate::transport::tls_identity::{
-    load_file_tls, pem_error_detail, stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity,
-    REST_FILE_SETTINGS,
+    load_file_tls, pem_error_detail, server_config_builder, stage_identity, ActiveIdentity,
+    ServerTls, ValidatedIdentity, REST_FILE_SETTINGS,
 };
+use cassie_runtime::CassieError;
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
@@ -57,7 +56,7 @@ fn build_pem_server_config(
         refresh_interval: Duration::from_millis(refresh_interval_ms),
         refresh_gate: Mutex::new(()),
     });
-    let config = ServerConfig::builder()
+    let config = server_config_builder()
         .with_no_client_auth()
         .with_cert_resolver(resolver);
     Ok(Some(ServerTls::new(config, identity)))

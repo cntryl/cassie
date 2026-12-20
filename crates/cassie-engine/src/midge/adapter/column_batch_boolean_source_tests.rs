@@ -2,9 +2,10 @@
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::{ColumnBatchMetadata, IndexMeta};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::column_batch_format_v1::{self as format, Codec};
-use crate::midge::adapter::ColumnBatchScanFallbackReason;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::ColumnBatchScanFallbackReason;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::column_batch_format_v1::{self as format, Codec};
 use std::time::Instant;
 
 fn fixture(
@@ -114,7 +115,10 @@ fn should_keep_nonplain_boolean_chunks_on_the_validated_json_path() {
     // Arrange
     for codec in [Codec::Constant, Codec::Rle, Codec::Dictionary] {
         let (cassie, _session, table, index, mut metadata) = fixture(Some(codec));
-        let raw = format::boolean_tests::nonplain(codec);
+        let raw =
+            cassie_storage::column_batch_format_v1::test_fixtures::nonplain_boolean_chunk_for_test(
+                codec,
+            );
         let chunk = metadata.segments[0]
             .field_chunks
             .get_mut("b")

@@ -1,6 +1,6 @@
-use crate::app::CassieError;
-use crate::executor::ColumnMeta;
 use crate::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
 
 use super::request::{CopyHeader, CopyRequest, CopyWireFormat, ForceQuote};
 

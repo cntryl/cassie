@@ -1,6 +1,8 @@
-use super::{Cassie, CassieError, CatalogObjectKind};
+use super::Cassie;
 use crate::catalog::{canonical_schema_name, DatabaseMeta, DEFAULT_SCHEMA};
-use crate::midge::adapter::DatabaseCreateOutcome;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
+use cassie_storage::adapter::DatabaseCreateOutcome;
 
 #[cfg(test)]
 mod tests;

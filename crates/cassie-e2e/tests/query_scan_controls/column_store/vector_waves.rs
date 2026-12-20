@@ -1,9 +1,9 @@
 //! Cancellation inside a parallel wave of the column vector path (#1358, S5).
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_runtime::CassieError;
 
 const ROWS: usize = 2_000;
 

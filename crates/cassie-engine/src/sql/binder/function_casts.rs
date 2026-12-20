@@ -1,7 +1,8 @@
 //! Resolve type-function notation without hiding exact catalog routine signatures.
-use super::{coalesce_results::ResultTypes, CassieError, DataType, Expr, FunctionCall, SelectItem};
+use super::{coalesce_results::ResultTypes, DataType, Expr, FunctionCall, SelectItem};
 use crate::sql::ast::CastIdentity;
 use crate::sql::functions::primitive_casts;
+use cassie_runtime::CassieError;
 
 pub(super) fn lower(
     function: &mut FunctionCall,
@@ -103,7 +104,7 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         let percentile_array_oid = match (&data_type, percentile_id) {
             (DataType::Array(element), Some(_)) => u32::try_from(element.type_oid())
                 .ok()
-                .and_then(crate::catalog::builtin_identity::builtin_array_oid)
+                .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
                 .map(i64::from),
             _ => None,
         };

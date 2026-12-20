@@ -5,10 +5,11 @@ use super::{
     check_timeout, filter, group_expr_name, state_input, AggregateExecutionContext, BatchRow, Expr,
     QueryError, SemanticKey, Value,
 };
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::{owned_memory::try_reserve_vec, QueryMemoryReservation};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::try_reserve_vec;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_runtime::CassieError;
 
 pub(super) struct KeyBuffer<T> {
     pub(super) values: Vec<T>,

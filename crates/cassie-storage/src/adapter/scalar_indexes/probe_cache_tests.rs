@@ -9,11 +9,10 @@ use serde_json::json;
 use super::super::codec::encode_covering_fields;
 use super::super::{CassieError, IndexMeta, Midge, ScalarIndexScanRequest};
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{
-    key_encoding, query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    RowCacheMetrics, StorageFamily, TransactionMode,
-};
+use crate::adapter::{key_encoding, RowCacheMetrics, StorageFamily, TransactionMode};
 use crate::catalog::IndexKind;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
 
 fn fixture() -> (Midge, IndexMeta) {
     let midge = Midge::new_in_memory("postgres").expect("memory fixture");

@@ -1,4 +1,5 @@
 //! Retain only the ordered SQL window when a covered prefix has a different native order.
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -9,12 +10,12 @@ use crate::executor::execution::projected_read::{
     finish_projected_top_k, projected_scan_limit, ProjectedReadFinalization,
     ProjectedReadIndexUsage,
 };
-use crate::executor::retained_memory::add;
 use crate::executor::{scan, sort, QueryError};
-use crate::planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use cassie_planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
 
 pub(super) fn try_execute(
     finalization: ProjectedReadFinalization<'_>,
@@ -147,11 +148,12 @@ mod tests {
         direct_order_and_projection, scan, sort, supported_window, try_execute, Expr,
         ProjectedReadFinalization, ScalarIndexPlanPath,
     };
-    use crate::app::{Cassie, CassieError};
+    use crate::app::Cassie;
     use crate::config::CassieRuntimeConfig;
     use crate::executor::execution::build_logical_plan_in_session;
     use crate::executor::QueryError;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     #[test]
     fn should_decline_direct_order_given_a_shadowing_quoted_projection() {

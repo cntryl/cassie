@@ -1,9 +1,10 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use super::rank_ivfflat_candidate_ids;
 use crate::config::CassieRuntimeLimits;
 use crate::embeddings::{DistanceMetric, NormalizedVectorRecord};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls(memory_budget_bytes: usize) -> QueryExecutionControls {
     let limits = CassieRuntimeLimits {
@@ -146,7 +147,7 @@ fn should_reject_an_ivfflat_candidate_selection_over_the_memory_budget() {
     // Assert
     assert!(matches!(
         result,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
 }
 

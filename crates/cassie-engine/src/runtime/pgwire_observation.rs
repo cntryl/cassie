@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::RuntimeState;
-use crate::midge::adapter::{HashCommitStages, PgwireWorkerObservation};
+use cassie_storage::adapter::{HashCommitStages, PgwireWorkerObservation};
 
 /// Totals for completed blocking workers of one operation label. Operation
 /// time includes native commit and post-commit time; those fields overlap and
@@ -176,7 +176,7 @@ fn ns(duration: Duration) -> u64 {
 mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use crate::midge::adapter::NativeCommitObservation;
+    use cassie_storage::adapter::NativeCommitObservation;
 
     #[test]
     fn should_preserve_the_worker_totals_snapshot_at_its_exchange_boundary() {

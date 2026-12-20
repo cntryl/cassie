@@ -2,12 +2,14 @@
 
 use std::mem::size_of;
 
-use crate::executor::QueryResult;
-use crate::runtime::owned_memory::{allocation_error, try_reserve_vec};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::{allocation_error, try_reserve_vec};
+use cassie_runtime::QueryResult;
 
 use super::accounting::{checked_add, checked_mul};
-use super::{CassieError, DistanceMetric, VectorSearchInput, VectorSearchResultCacheKey};
+use super::{DistanceMetric, VectorSearchInput, VectorSearchResultCacheKey};
+use cassie_runtime::CassieError;
 
 pub(super) struct AdmittedVectorResultKey {
     pub(super) key: VectorSearchResultCacheKey,

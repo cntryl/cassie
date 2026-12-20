@@ -486,17 +486,10 @@ pub use metadata::StatementRowStoreIndex;
 mod operational;
 mod operator_feedback;
 mod projections;
-mod query_scan_control;
+mod query_controls;
 #[cfg(test)]
 mod request_test_support;
-pub use query_scan_control::{
-    current_query_scan_control_scope, should_cancel_controlled_query_scan, QueryScanControlScope,
-};
-#[doc(hidden)]
-pub use query_scan_control::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    QueryScanControlTestGuard,
-};
+pub use query_controls::{should_cancel_controlled_query_scan, QueryStorageRequest};
 mod repair;
 mod scalar_indexes;
 #[doc(hidden)]

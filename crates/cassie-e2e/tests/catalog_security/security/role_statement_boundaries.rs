@@ -1,6 +1,7 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 
-fn assert_insufficient_privilege(result: &Result<cassie::executor::QueryResult, CassieError>) {
+fn assert_insufficient_privilege(result: &Result<cassie_runtime::QueryResult, CassieError>) {
     assert!(matches!(result, Err(CassieError::InsufficientPrivilege)));
 }
 

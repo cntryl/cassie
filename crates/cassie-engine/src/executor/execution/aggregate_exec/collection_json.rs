@@ -1,16 +1,17 @@
 //! Contextual collection JSON conversion and its physical output owner.
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::json_construction as json;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::FunctionCall;
 use crate::sql::functions::CollectionAggregate;
 use crate::types::primitive_copy::{
     copy_primitive_array, OwnedPrimitiveArray, PrimitiveCopyProgress,
 };
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use super::{AggregateExecutionContext, QueryError};
 
@@ -99,7 +100,7 @@ pub(super) fn string_array_output<'a>(
         .into());
     }
     super::check_timeout(controls)?;
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(count, source)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, source)?;
     let mut pending = PendingJsonArray { values, memory };
     for index in 0..count {
         super::check_timeout(controls)?;
@@ -206,7 +207,7 @@ pub(super) fn null_array_output(
         .into());
     }
     super::check_timeout(controls)?;
-    let (values, memory) = crate::runtime::owned_memory::try_reserve_vec(count, source)?;
+    let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, source)?;
     let mut pending = PendingJsonArray { values, memory };
     for index in 0..count {
         super::check_timeout(controls)?;
@@ -429,7 +430,7 @@ pub(super) fn finish_with_observer(
             for previous in &entries {
                 json::check(context.controls)?;
                 if previous.key == key {
-                    return Err(CassieError::from(crate::app::DiagnosticError::new(
+                    return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                         "22030",
                         "duplicate JSON object key value",
                     ))
@@ -486,7 +487,7 @@ pub(super) fn finish_with_observer(
     if let Some(memory) = memory.as_mut() {
         let retained = match &value {
             Value::String(text) => text.capacity(),
-            _ => crate::executor::retained_memory::value_clone_bytes(&value)?,
+            _ => cassie_runtime::memory::retained::value_clone_bytes(&value)?,
         };
         memory.shrink_to(retained);
     }
@@ -517,7 +518,7 @@ pub(super) fn finish_document_observing(
     // Reuse the still-live construction workspace. Grow before parsing only if
     // actual canonical/entry capacities require more than its original bound.
     let required = add(
-        crate::runtime::accounted::json::serialized_decode_bytes(document.len())?,
+        cassie_runtime::accounted::json::serialized_decode_bytes(document.len())?,
         add(document.capacity(), entry_bytes)?,
     )?;
     if let Some(memory) = memory.as_mut() {
@@ -528,7 +529,7 @@ pub(super) fn finish_document_observing(
     json::check(controls)?;
     let (document, parse_memory) = if let Some(controls) = controls {
         if memory.is_some() {
-            let value = crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+            let value = cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                 document.as_bytes(),
                 controls,
             )
@@ -536,13 +537,13 @@ pub(super) fn finish_document_observing(
             (value, None)
         } else {
             let parsed =
-                crate::runtime::accounted::json_arena::parse_value(document.as_bytes(), controls)
+                cassie_runtime::accounted::json_arena::parse_value(document.as_bytes(), controls)
                     .map_err(|error| collection_document_parse_error(error, document.as_bytes()))?;
             let (value, reservation) = parsed.into_parts();
             (value, Some(reservation))
         }
     } else {
-        let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+        let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
             document.as_bytes(),
             None,
         )
@@ -557,20 +558,20 @@ pub(super) fn finish_document_observing(
 }
 
 fn collection_document_parse_error(
-    error: crate::runtime::accounted::json_arena::ValueParseError,
+    error: cassie_runtime::accounted::json_arena::ValueParseError,
     input: &[u8],
 ) -> QueryError {
     match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => QueryError::Cassie(
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => QueryError::Cassie(
             CassieError::TypeInput(crate::types::extended::TypeInputError::new(
                 "22P02",
                 format!(
                     "invalid JSONB collection document: {}",
-                    crate::runtime::accounted::json_arena::syntax_error(input)
+                    cassie_runtime::accounted::json_arena::syntax_error(input)
                 ),
             )),
         ),
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
 }
 
@@ -637,7 +638,7 @@ fn push_output_mode_observing(
         }
         (OutputCopyMode::PrimitiveArray, Value::Array(_)) => 0,
         (OutputCopyMode::Ordinary, _) => {
-            crate::executor::retained_memory::value_clone_bytes(value)?
+            cassie_runtime::memory::retained::value_clone_bytes(value)?
         }
         (
             OutputCopyMode::NullArray
@@ -714,7 +715,7 @@ fn prepare_output_directory(
         replacement
             .values
             .try_reserve_exact(capacity)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if replacement.values.capacity() > capacity {
             return Err(output_overflow().into());
         }
@@ -751,7 +752,7 @@ fn copy_string_array(
     let mut output = Vec::new();
     output
         .try_reserve_exact(values.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > values.len() {
         return Err(output_overflow().into());
     }
@@ -783,7 +784,7 @@ fn copy_null_array(
     let mut output = Vec::new();
     output
         .try_reserve_exact(values.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > values.len() {
         return Err(output_overflow().into());
     }
@@ -810,7 +811,7 @@ fn copy_output_string(
     let mut output = String::new();
     output
         .try_reserve_exact(text.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > admitted {
         return Err(output_overflow().into());
     }
@@ -873,7 +874,7 @@ fn object_key(
     } else {
         match value {
             Value::Null => {
-                return Err(CassieError::from(crate::app::DiagnosticError::new(
+                return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                     "22004",
                     "JSON object aggregate key must not be null",
                 ))

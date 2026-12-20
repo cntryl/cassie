@@ -17,7 +17,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 #[test]
 fn should_check_cancellation_before_allocating_a_scalar_input_diagnostic() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -77,7 +77,7 @@ fn should_retain_scalar_diagnostic_admission_inside_exists_analysis() {
     let invalid = crate::sql::parse_statement(&format!("SELECT EXISTS(SELECT '{input}'::INT)"))
         .expect("invalid AST");
     let catalog = crate::catalog::Catalog::new();
-    let context = crate::sql::binder::BindingContext::default();
+    let context = cassie_binder::BindingContext::default();
     let baseline = controls(1_048_576);
     crate::sql::parse_analysis::validate(&valid, &[], &catalog, &context, &baseline)
         .expect("valid analysis");
@@ -101,7 +101,7 @@ fn should_admit_scalar_diagnostics_given_nested_source_scopes_when_cast_binding_
     // Arrange
     let input = "x".repeat(256);
     let catalog = crate::catalog::Catalog::new();
-    let context = crate::sql::binder::BindingContext::default();
+    let context = cassie_binder::BindingContext::default();
     let queries = [
         format!("WITH c AS (SELECT '{input}'::TYPE AS n) SELECT n FROM c"),
         format!("SELECT n FROM (VALUES ('{input}'::TYPE)) v(n)"),
@@ -133,7 +133,7 @@ fn should_admit_scalar_diagnostics_given_nested_source_scopes_when_cast_binding_
 fn should_validate_nested_cast_inputs_given_earlier_subqueries_when_binding_projection_order() {
     // Arrange
     let catalog = crate::catalog::Catalog::new();
-    let context = crate::sql::binder::BindingContext::default();
+    let context = cassie_binder::BindingContext::default();
     let queries = [
         "SELECT sum(EXISTS(SELECT 'bad'::INT),1)",
         "SELECT EXISTS(SELECT 'bad'::INT), missing",

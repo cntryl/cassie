@@ -15,42 +15,90 @@ on:
 permissions:
   contents: read
 
+env:
+  CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
+
 jobs:
-  benchmark-smoke:
+  registry:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
+    timeout-minutes: 30
+    outputs:
+      owners: ${{ steps.owners.outputs.registry }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
-      - name: Check shared benchmark registry
+      - name: Check benchmark registry
         run: cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-      - name: Compile every workspace benchmark target
-        run: cargo bench --locked --workspace --all-features --no-run
-      - name: Run every registered owner at the smoke profile
+      - name: List manual smoke benchmarks
+        if: github.event_name == 'workflow_dispatch'
+        id: owners
+        shell: bash
+        run: |
+          registry="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry | jq -c '.')"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+
+  benchmark-smoke:
+    name: Smoke (${{ matrix.group }})
+    needs: registry
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: cassie-e2e
+            packages: -p cassie-e2e
+          - group: cassie-engine
+            packages: -p cassie-engine
+          - group: remaining
+            packages: --workspace --exclude cassie-e2e --exclude cassie-engine
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-smoke-${{ matrix.group }}
+      - name: Compile benchmarks
+        run: cargo bench --locked --all-features --no-run ${{ matrix.packages }}
+
+      - name: Run registered smoke benchmarks
         if: github.event_name == 'workflow_dispatch'
         env:
+          GROUP: ${{ matrix.group }}
+          OWNERS: ${{ needs.registry.outputs.owners }}
           STRESS_PROFILE: smoke
           STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
           CASSIE_BENCH_SOAK_DURATION_SECONDS: "5"
           CASSIE_BENCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
         run: |
-          registry="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry)"
-          for owner in $(jq -r '.[] | select(.category == "timed") | .target' <<<"$registry"); do
+          owners() {
+            jq -r --arg kind "$1" '
+              def group: if .package == "cassie-e2e" or .package == "cassie-engine"
+                         then .package else "remaining" end;
+              .[] | select(group == env.GROUP and .category == $kind) | .target
+            ' <<<"$OWNERS"
+          }
+
+          owners timed | while read -r owner; do
             cargo bench --locked --workspace --bench "$owner"
           done
-          for owner in $(jq -r '.[] | select(.category == "product") | .target' <<<"$registry"); do
+
+          owners product | while read -r owner; do
             CASSIE_BENCH_PRODUCT_PROFILE=smoke CASSIE_BENCH_PRODUCT_OUTPUT_DIR="$STRESS_OUTPUT_DIR/product/$owner" \
               cargo bench --locked --workspace --bench "$owner"
           done
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          name: benchmark-smoke-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             target/stress/
             Cargo.lock

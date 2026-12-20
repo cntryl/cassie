@@ -14,7 +14,7 @@ struct ConstantContext<'a> {
     evaluation: EvalContext<'a>,
     parameter: Option<&'a ParameterResolver<'a>>,
     admit_cast: Option<&'a CastAdmission<'a>>,
-    controls: Option<&'a crate::runtime::QueryExecutionControls>,
+    controls: Option<&'a cassie_runtime::controls::QueryExecutionControls>,
 }
 
 pub(super) fn value<R: RowAccess + ?Sized>(
@@ -107,7 +107,9 @@ fn cast_constant<R: RowAccess + ?Sized>(
         .transpose()
 }
 
-fn controls_of(context: ConstantContext<'_>) -> Option<&crate::runtime::QueryExecutionControls> {
+fn controls_of(
+    context: ConstantContext<'_>,
+) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
     context
         .controls
         .or(context.evaluation.controls)
@@ -502,9 +504,15 @@ fn between<R: RowAccess + ?Sized>(
 pub(crate) fn constant_scalar_with_parameters(
     expression: &Expr,
     parameters: &[super::Value],
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(Option<ScalarValue>, crate::runtime::QueryMemoryReservation), QueryError> {
-    use crate::executor::retained_memory::{mul, value_clone_bytes};
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<
+    (
+        Option<ScalarValue>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    QueryError,
+> {
+    use cassie_runtime::memory::retained::{mul, value_clone_bytes};
     let memory = super::EvaluationMemory::new(controls)?;
     let parameter = |index| {
         controls.check_interruption()?;
@@ -540,7 +548,7 @@ fn evaluate_constant(
     parameters: &[super::Value],
     parameter: Option<&ParameterResolver<'_>>,
     admit_cast: Option<&CastAdmission<'_>>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     let functions = super::HashMap::new();

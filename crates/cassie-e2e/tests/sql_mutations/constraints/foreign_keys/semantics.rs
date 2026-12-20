@@ -5,8 +5,8 @@ use cassie::embeddings::{
     openai::OpenAiConfig, DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
     DEFAULT_EMBEDDING_MODEL,
 };
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
@@ -16,7 +16,7 @@ fn run_sql(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     sql: &str,
-) -> Result<(), cassie::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     cassie.execute_sql(session, sql, vec![]).map(|_| ())
 }
 

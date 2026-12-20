@@ -7,10 +7,10 @@
 //! not in the enum is `22P02`, as `enum_in` fails when the literal resolves.
 
 use super::{DataType, Expr, SelectItem, SelectStatement};
-use crate::app::CassieError;
 use crate::sql::ast::CastIdentity;
 use crate::sql::FieldTypeMap;
 use crate::types::EnumRef;
+use cassie_runtime::CassieError;
 
 const CONDITIONAL_FUNCTIONS: &[&str] = &["coalesce", "greatest", "least", "nullif"];
 

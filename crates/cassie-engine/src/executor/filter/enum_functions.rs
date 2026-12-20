@@ -4,12 +4,13 @@
 //! comes from the argument's declared type even when its value is NULL.
 
 use super::{EvalContext, FunctionCall, QueryError, RowAccess, Value};
-use crate::app::{CassieError, DiagnosticError};
 use crate::sql::ast::Expr;
 use crate::sql::functions::FunctionId;
 use crate::types::enum_type::{EnumInputError, EnumMember};
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, DataType, EnumRef, EnumValue, SqlArray};
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 fn failure(state: &'static str, message: String) -> QueryError {
     QueryError::Cassie(CassieError::from(DiagnosticError::new(state, message)))

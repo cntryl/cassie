@@ -7,13 +7,14 @@ use serde_json::Value as Json;
 use super::source_json_fragment::{evaluate_argument, Fragment, Kind};
 use super::source_json_record_fields::{convert, fit_length, not_an_object};
 use super::{CteContext, QueryError, SourceExecutionEnv, Value};
-use crate::app::{CassieError, DiagnosticError};
 use crate::sql::ast::{
     ExistsBehavior, JsonBehavior, JsonQuotes, JsonTableExistsColumn, JsonTableValueColumn,
     JsonWrapper,
 };
 use crate::sql::table_sources;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 pub(super) fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {
     QueryError::from(CassieError::from(DiagnosticError::new(state, message)))

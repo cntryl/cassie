@@ -2,7 +2,7 @@ use super::super::row::PreparedRow;
 use super::Rows;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

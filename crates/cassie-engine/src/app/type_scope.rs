@@ -2,14 +2,15 @@
 
 use std::rc::Rc;
 
-use super::{Cassie, CassieError, CassieSession};
-use crate::catalog::UserType;
+use super::{Cassie, CassieSession};
 use crate::runtime::statement_cache::StatementContext;
 use crate::sql::ast::ParsedStatement;
 use crate::sql::{
     parse_statement, with_domain_scope, with_enum_scope, with_type_scope, TypeResolver,
 };
 use crate::types::CompositeRef;
+use cassie_catalog::user_types::{resolve_user_type, UserType};
+use cassie_runtime::CassieError;
 
 /// A parse served from, or retained in, the statement cache; or one made
 /// under a transaction-local catalog, which the cache never holds.
@@ -54,7 +55,7 @@ impl Cassie {
             // One search-path walk decides among enum, composite, domain and
             // table row types, so an earlier schema's type of another kind
             // shadows a composite further along the path.
-            match catalog.resolve_user_type(&database, &order, raw)? {
+            match resolve_user_type(&catalog, &database, &order, raw)? {
                 UserType::Composite(metadata) => Some(metadata.descriptor()),
                 // Every table owns a row type named like the table.
                 UserType::RowType(descriptor) => Some(descriptor),
@@ -154,16 +155,17 @@ impl Cassie {
             && !catalog.has_domain_types()
             && !catalog.has_enum_types()
         {
-            return Ok(parse_statement(sql)?);
+            return parse_statement(sql).map_err(|error| crate::app::sql_error(&error));
         }
         let resolver = self.composite_type_resolver(session);
         let domains = self.domain_type_resolver(session);
         let enums = self.enum_type_resolver(session);
-        Ok(with_enum_scope(enums, || {
+        with_enum_scope(enums, || {
             with_domain_scope(domains, || {
                 with_type_scope(resolver, || parse_statement(sql))
             })
-        })?)
+        })
+        .map_err(|error| crate::app::sql_error(&error))
     }
 
     /// Parses a data type name with `session`'s composite and domain type

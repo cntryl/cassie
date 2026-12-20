@@ -2,9 +2,9 @@
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-#[cfg(feature = "replay-benchmark-observation")]
-use crate::midge::adapter::observe_native_commits;
 use crate::types::Value;
+#[cfg(feature = "replay-benchmark-observation")]
+use cassie_storage::adapter::observe_native_commits;
 use std::sync::mpsc;
 use std::time::Duration;
 

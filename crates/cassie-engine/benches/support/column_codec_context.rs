@@ -1,8 +1,8 @@
 use std::future::{ready, Ready};
 
-use cassie_engine::app::CassieError;
 use cassie_engine::catalog::canonical_relation_name;
 use cassie_engine::types::DataType;
+use cassie_runtime::CassieError;
 
 use super::context::{bench_document_schema, unindexed_context, BenchContext};
 

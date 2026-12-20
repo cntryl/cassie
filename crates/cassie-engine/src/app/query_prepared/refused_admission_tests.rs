@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::sql::ast::ParsedStatement;
+use cassie_runtime::cache::ExecutionMode;
 
 fn fixture() -> (Cassie, CassieSession) {
     let mut config = CassieRuntimeConfig::default();

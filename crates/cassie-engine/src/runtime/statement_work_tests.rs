@@ -1,8 +1,9 @@
+use crate::app::StatementReadControls;
 use std::time::Instant;
 
-use super::StatementWorkCounts;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::StatementWorkCounts;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())
@@ -109,4 +110,20 @@ fn should_report_only_the_work_done_after_an_earlier_reading() {
 
     // Assert
     assert_eq!(work.counts().since(earlier).data_reads, 2);
+}
+
+#[test]
+fn should_count_temp_writes_but_not_temp_reads() {
+    // Arrange
+    let statement = controls();
+    let work = statement.statement_work();
+
+    // Act
+    work.record_storage("temp", true);
+    work.record_storage("temp", false);
+
+    // Assert
+    let counts = work.counts();
+    assert_eq!(counts.temp_writes, 1);
+    assert_eq!(counts.data_reads, 0);
 }

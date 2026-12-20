@@ -1,7 +1,9 @@
-use crate::app::{Cassie, CassieError, CassieSession, CopyColumn};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::app::{Cassie, CassieSession, CopyColumn};
 use crate::sql::ast::CopyStatement;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 type CopyRowsWithMemory = (Vec<Vec<Option<String>>>, QueryMemoryReservation);
 
@@ -9,7 +11,7 @@ type CopyRowsWithMemory = (Vec<Vec<Option<String>>>, QueryMemoryReservation);
 pub enum CopyWhereError {
     Cassie(CassieError),
     Undefined(String, QueryMemoryReservation),
-    Jsonb(crate::runtime::accounted::json_arena::JsonbDiagnostic),
+    Jsonb(cassie_runtime::accounted::json_arena::JsonbDiagnostic),
 }
 
 impl From<CassieError> for CopyWhereError {
@@ -18,8 +20,8 @@ impl From<CassieError> for CopyWhereError {
     }
 }
 
-impl From<crate::app::DiagnosticError> for CopyWhereError {
-    fn from(error: crate::app::DiagnosticError) -> Self {
+impl From<cassie_runtime::DiagnosticError> for CopyWhereError {
+    fn from(error: cassie_runtime::DiagnosticError) -> Self {
         Self::Cassie(error.into())
     }
 }
@@ -30,7 +32,7 @@ fn reserve_filter_rows(
 ) -> Result<CopyRowsWithMemory, CassieError> {
     controls.check_interruption()?;
     let base = controls.reserve_query_memory(0)?;
-    crate::runtime::owned_memory::try_reserve_vec(count, &base)
+    cassie_runtime::memory::owned::try_reserve_vec(count, &base)
 }
 
 pub(super) fn filter_rows_for_operation(
@@ -53,7 +55,7 @@ pub(super) fn filter_rows_for_operation(
     let base = controls.reserve_query_memory(0)?;
     let _names_memory;
     let mut names;
-    (names, _names_memory) = crate::runtime::owned_memory::try_reserve_vec(columns.len(), &base)?;
+    (names, _names_memory) = cassie_runtime::memory::owned::try_reserve_vec(columns.len(), &base)?;
     for column in &columns {
         controls.check_interruption()?;
         names.push(match column {
@@ -78,7 +80,7 @@ pub(super) fn filter_rows_for_operation(
     for row in rows {
         controls.check_interruption()?;
         if row.len() != columns.len() {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P04",
                 format!(
                     "COPY WHERE row has {} columns but target expects {}",
@@ -92,7 +94,7 @@ pub(super) fn filter_rows_for_operation(
         let directory_memory;
         let mut values;
         (values, directory_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(columns.len(), &parameter_memory)?;
+            cassie_runtime::memory::owned::try_reserve_vec(columns.len(), &parameter_memory)?;
         parameter_memory.absorb(directory_memory);
         for (column, raw) in columns.iter().zip(&row) {
             controls.check_interruption()?;

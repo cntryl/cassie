@@ -9,7 +9,7 @@ use super::{
     NormalizedVectorCacheKey, QueryEmbeddingCacheKey, RuntimeState, Serialize,
 };
 use crate::embeddings::EmbeddingProvider;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CassieRuntimeConfigState {
@@ -106,7 +106,7 @@ impl Cassie {
         inspect: impl FnOnce(&Cassie) -> Result<T, E>,
     ) -> Result<T, E>
     where
-        E: From<crate::app::CassieError>,
+        E: From<cassie_runtime::CassieError>,
     {
         let _publication = self.catalog_publication.read();
         let descriptor_owner = session

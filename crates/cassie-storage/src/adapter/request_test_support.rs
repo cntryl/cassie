@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
 
-use super::{current_query_scan_control_scope, QueryScanControlScope, StorageRequestContext};
+use super::StorageRequestContext;
+use cassie_runtime::controls::scan_control::current_query_scan_control_scope;
+use cassie_runtime::controls::scan_control::QueryScanControlScope;
 
 const DEFAULT_BUDGET: usize = 10 * 1024 * 1024;
 const HANG_GUARD: Duration = Duration::from_secs(30);

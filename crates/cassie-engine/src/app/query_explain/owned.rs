@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use serde::ser::SerializeStruct;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::executor::QueryResult;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 use super::allocation::PlanAllocation;
 use super::{

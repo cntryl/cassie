@@ -89,7 +89,7 @@ fn replay_key_part(
     cassie: &cassie::app::Cassie,
     document_id: &str,
     fields: &serde_json::Value,
-) -> Result<u64, cassie::app::CassieError> {
+) -> Result<u64, cassie_runtime::CassieError> {
     let oid = match run(
         cassie,
         "SELECT oid::text FROM pg_type WHERE typname = 'graph_key_part'",

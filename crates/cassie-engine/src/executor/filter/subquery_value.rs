@@ -133,7 +133,7 @@ fn quantified(
             binary_scalar(&left[0], op, &right)?.predicate_result()?
         } else {
             let op = RowComparisonOp::from_binary(op).ok_or_else(|| {
-                crate::app::CassieError::Unsupported(
+                cassie_runtime::CassieError::Unsupported(
                     "operator on row constructors is not yet supported".into(),
                 )
             })?;
@@ -233,15 +233,18 @@ fn array(
             match value {
                 Value::Null => {
                     return Err(QueryError::Cassie(
-                        crate::app::DiagnosticError::new("22004", "cannot accumulate null arrays")
-                            .into(),
+                        cassie_runtime::DiagnosticError::new(
+                            "22004",
+                            "cannot accumulate null arrays",
+                        )
+                        .into(),
                     ))
                 }
                 Value::Array(array) => {
                     if let Some(expected) = dimensions {
                         if array.dimensions() != expected {
                             return Err(QueryError::Cassie(
-                                crate::app::DiagnosticError::new(
+                                cassie_runtime::DiagnosticError::new(
                                     "2202E",
                                     "cannot accumulate arrays of different dimensionality",
                                 )
@@ -251,7 +254,7 @@ fn array(
                     } else {
                         if array.is_empty() {
                             return Err(QueryError::Cassie(
-                                crate::app::DiagnosticError::new(
+                                cassie_runtime::DiagnosticError::new(
                                     "2202E",
                                     "cannot accumulate empty arrays",
                                 )
@@ -260,7 +263,7 @@ fn array(
                         }
                         if array.dimensions().len() >= 6 {
                             return Err(QueryError::Cassie(
-                                crate::app::CassieError::ResourceLimit(
+                                cassie_runtime::CassieError::ResourceLimit(
                                     "number of array dimensions exceeds the maximum allowed (6)"
                                         .into(),
                                 ),
@@ -272,17 +275,17 @@ fn array(
                 _ => {}
             }
         }
-        crate::executor::retained_memory::add(
+        cassie_runtime::memory::retained::add(
             bytes,
-            crate::executor::retained_memory::add(
+            cassie_runtime::memory::retained::add(
                 std::mem::size_of::<Value>(),
-                crate::executor::retained_memory::value_clone_bytes(value)?,
+                cassie_runtime::memory::retained::value_clone_bytes(value)?,
             )?,
         )
         .map_err(Into::into)
     })?;
     if let Some(memory) = context.memory {
-        memory.grow(crate::executor::retained_memory::mul(bytes, 4)?)?;
+        memory.grow(cassie_runtime::memory::retained::mul(bytes, 4)?)?;
     }
     let elements = rows
         .iter()
@@ -292,7 +295,7 @@ fn array(
         .map(Value::Array)
         .map_err(|_| {
             QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "2202E",
                     "cannot accumulate arrays of different dimensionality",
                 )
@@ -302,7 +305,7 @@ fn array(
 }
 
 fn multiple_rows() -> QueryError {
-    crate::app::CassieError::CardinalityViolation(
+    cassie_runtime::CassieError::CardinalityViolation(
         crate::executor::execution::SUBQUERY_MULTIPLE_ROWS.into(),
     )
     .into()

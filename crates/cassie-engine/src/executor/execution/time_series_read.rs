@@ -1,13 +1,16 @@
 use super::{
     batch, catalog, check_timeout, ensure_query_memory_budget, filter, projection, sort, BatchRow,
     BinaryOp, Cassie, CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, RowDecode, Value,
+    LogicalPlan, QueryError, QuerySource, RowDecode, Value,
 };
-use crate::midge::adapter::time_series_indexes::{
+use crate::catalog::CatalogQueryIndexes;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
 };
-use crate::midge::adapter::DocumentRef;
-use crate::runtime::QueryMemoryReservation;
+use cassie_storage::adapter::DocumentRef;
+use cassie_storage::adapter::QueryStorageRequest;
 use time::Duration as TimeDuration;
 
 use super::projected_read::json_to_query_value;
@@ -431,18 +434,18 @@ fn time_series_error_fallback(
     cassie: &Cassie,
     request: &TimeSeriesScanRequest<'_>,
     controls: &QueryExecutionControls,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<TimeSeriesDocuments, QueryError> {
     if matches!(
         error,
-        crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded
-            | crate::app::CassieError::RestDeadlineExceeded
-            | crate::app::CassieError::ResourceLimit(_)
+        cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded
+            | cassie_runtime::CassieError::RestDeadlineExceeded
+            | cassie_runtime::CassieError::ResourceLimit(_)
     ) {
         return Err(QueryError::from(error));
     }
-    let reason = if matches!(error, crate::app::CassieError::Unsupported(_)) {
+    let reason = if matches!(error, cassie_runtime::CassieError::Unsupported(_)) {
         "unsupported-bucket-width"
     } else {
         "corrupt-bucket-metadata"
@@ -635,9 +638,9 @@ fn non_negative_usize(value: i64) -> Option<usize> {
 }
 
 fn prune_hits_for_range(
-    hits: Vec<crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
+    hits: Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
     range: &TimestampRange,
-) -> Vec<crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
+) -> Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
     hits.into_iter()
         .filter(|hit| {
             let timestamp = crate::types::temporal::timestamp_order_text(&hit.timestamp);
@@ -810,7 +813,7 @@ fn min_bound_exclusive(
 }
 
 fn hit_bucket_count(
-    hits: &[crate::midge::adapter::time_series_indexes::TimeSeriesIndexScanHit],
+    hits: &[cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit],
 ) -> usize {
     hits.iter()
         .map(|hit| hit.bucket_key.as_str())
@@ -879,12 +882,13 @@ fn selected_time_series_index(cassie: &Cassie, plan: &LogicalPlan) -> Option<cat
     let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
-    let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
-        plan.clone(),
-        &indexes,
-        &cassie.catalog.not_null_fields(collection),
-        &cardinality_stats,
-    );
+    let physical: crate::planner::physical::PhysicalPlan =
+        cassie_planner::physical::build_with_indexes_and_not_null_fields(
+            plan.clone(),
+            &indexes,
+            &cassie.catalog.not_null_fields(collection),
+            &cardinality_stats,
+        );
     let selected = physical.read.selected_index?;
     indexes
         .iter()

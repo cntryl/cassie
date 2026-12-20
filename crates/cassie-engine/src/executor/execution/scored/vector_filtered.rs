@@ -9,9 +9,10 @@
 use std::collections::HashSet;
 
 use super::fulltext_filtered_topk::{conjuncts, intersect_scalar_conjuncts};
-use super::{Cassie, CassieSession, Expr, QueryError, QueryExecutionControls, Value};
+use super::{Cassie, CassieSession, Expr, QueryError, Value};
 use crate::embeddings::{DistanceMetric, VectorIndexRecord, VectorIndexType};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 #[path = "vector_filtered/ann.rs"]
 pub(super) mod ann;

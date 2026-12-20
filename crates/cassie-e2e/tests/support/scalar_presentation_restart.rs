@@ -1,7 +1,7 @@
 //! Actual persisted SQL/view rebinding for source-aware scalar casts.
 use cassie::app::Cassie;
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 struct Directory(String);
 impl Drop for Directory {

@@ -1,12 +1,17 @@
 //! Plain TEXT fixtures and real private-helper invocation for RETURNING probes.
 use super::super::{
-    build_dml_result, BatchRow, Cassie, CassieSession, ColumnMeta, DmlResultContext, QueryError,
-    QueryExecutionControls, QueryResult, SelectItem, Value,
+    build_dml_result, BatchRow, Cassie, CassieSession, DmlResultContext, QueryError, SelectItem,
+    Value,
 };
 use super::observer::{record, Hook, Observation, Phase, Records};
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryMemoryReservation};
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -310,7 +315,10 @@ pub(super) fn helper_run(
         .iter()
         .flat_map(|record| &record.roots)
         .all(super::observer::Roots::retired));
-    println!("helper leased={leased} caller={retain_caller} budget={budget} setup={setup_peak} peak={peak} retained={retained} phases={}", records.borrow().len());
+    println!(
+        "helper leased={leased} caller={retain_caller} budget={budget} setup={setup_peak} peak={peak} retained={retained} phases={}",
+        records.borrow().len()
+    );
     HelperRun {
         result,
         records,

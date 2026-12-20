@@ -68,7 +68,7 @@ fn should_map_float_precision_boundaries_to_postgres_type_oids() {
         assert!(
             matches!(
                 &error,
-                cassie::app::CassieError::InvalidParameterValue(message)
+                cassie_runtime::CassieError::InvalidParameterValue(message)
                     if message == expected_message
             ),
             "{sql}: expected SQLSTATE 22023 and {expected_message:?}, got {error:?}"

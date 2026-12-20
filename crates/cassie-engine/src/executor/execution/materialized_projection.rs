@@ -1,5 +1,6 @@
 #[path = "materialized_projection/query.rs"]
 mod query;
+use cassie_maintenance::projections::{identity, output_names};
 use query::{
     capture_source_generations, plan_projection_query, projection_binding_context,
     reject_nondeterministic_select, reject_unsupported_sources,
@@ -21,11 +22,12 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, Expr, FunctionCall,
-    FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QueryResult, QuerySource,
-    QueryStatement, Schema, SelectItem,
+    catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, FunctionMeta, LogicalPlan,
+    QueryError, QueryStatement, Schema,
 };
-use crate::midge::adapter::RootHashRecord;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::RootHashRecord;
 
 #[cfg(test)]
 #[path = "materialized_projection/freshness_tests.rs"]
@@ -166,7 +168,7 @@ fn create_materialized_relation(
         output_schema: build.schema,
         options: options.clone(),
         schema_epoch: cassie.catalog.version(),
-        definition_fingerprint: stable_projection_fingerprint(query),
+        definition_fingerprint: identity::definition_fingerprint(query),
         created_ms: now_ms(),
     });
     if let Some(definition) = &metadata.materialized {
@@ -259,27 +261,7 @@ fn discard_unpublished_output(cassie: &Cassie, metadata: &catalog::ProjectionMet
 }
 
 fn rename_output_schema(schema: &mut Schema, column_names: &[String]) -> Result<(), QueryError> {
-    if column_names.is_empty() {
-        return Ok(());
-    }
-    if column_names.len() != schema.fields.len() {
-        return Err(QueryError::General(format!(
-            "materialized-view column list has {} names for {} query columns",
-            column_names.len(),
-            schema.fields.len()
-        )));
-    }
-    let mut seen = std::collections::HashSet::with_capacity(column_names.len());
-    for (field, name) in schema.fields.iter_mut().zip(column_names) {
-        let key = name.to_ascii_lowercase();
-        if !seen.insert(key) {
-            return Err(QueryError::General(format!(
-                "materialized-view column '{name}' specified more than once"
-            )));
-        }
-        field.name.clone_from(name);
-    }
-    Ok(())
+    output_names::apply_column_names(schema, column_names).map_err(QueryError::General)
 }
 
 pub(super) fn refresh_materialized_projection(
@@ -811,7 +793,7 @@ fn verify_rebuilt_output(
     projection: &str,
     version_id: &str,
     definition_fingerprint: u64,
-    root: &crate::midge::adapter::RootHashRecord,
+    root: &cassie_storage::adapter::RootHashRecord,
 ) -> catalog::ProjectionRebuildVerificationMeta {
     let completed_ms = Some(now_ms());
     let mut metadata = catalog::ProjectionRebuildVerificationMeta {
@@ -825,8 +807,8 @@ fn verify_rebuilt_output(
     if root.algorithm != "cassie-fnv128" || root.digest_length != 16 {
         metadata.state = catalog::ProjectionVerificationState::Incompatible;
         metadata.failure_reason = Some("incompatible projection root hash metadata".to_string());
-    } else if root.state == crate::midge::adapter::StoredHashState::Incomplete
-        || root.state == crate::midge::adapter::StoredHashState::Stale
+    } else if root.state == cassie_storage::adapter::StoredHashState::Incomplete
+        || root.state == cassie_storage::adapter::StoredHashState::Stale
     {
         metadata.state = catalog::ProjectionVerificationState::Failed;
         metadata.unverifiable_ranges = root.range_count;
@@ -939,26 +921,6 @@ fn replace_output_rows_gated(
         report.stats.batch_flushes,
     );
     Ok(root)
-}
-
-fn deterministic_row_id(index: usize, payload: &serde_json::Value) -> String {
-    format!("{:016x}-{index:016x}", fnv1a64(&payload.to_string()))
-}
-
-fn stable_projection_fingerprint(query: &str) -> u64 {
-    fnv1a64(&format!(
-        "definition-semantics-v1:{}",
-        query.to_ascii_lowercase()
-    ))
-}
-
-fn fnv1a64(input: &str) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in input.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
 }
 
 pub(super) fn now_ms() -> u64 {

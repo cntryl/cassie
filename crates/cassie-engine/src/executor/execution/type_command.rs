@@ -2,15 +2,17 @@
 
 use super::command_output::empty as empty_command;
 use super::domain_command::{ensure_droppable, remove_domain};
-use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::{CassieError, DiagnosticError};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, parse_name,
     CompositeTypeMeta, ParsedName, COMPOSITE_TYPE_FORMAT_VERSION, DEFAULT_SCHEMA,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{TypeAction, TypeAttribute, TypeStatement};
 use crate::types::CompositeField;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 pub(super) const ROOT_OID: u32 = 10;
 /// First revision of a newly created composite descriptor.
@@ -302,11 +304,12 @@ fn drop_types(
                 enums.push(enum_type);
                 continue;
             }
-            if let Some(row_type) =
-                cassie
-                    .catalog
-                    .resolve_relation_row_type(database, search_order, raw)
-            {
+            if let Some(row_type) = cassie_catalog::user_types::resolve_relation_row_type(
+                &cassie.catalog,
+                database,
+                search_order,
+                raw,
+            ) {
                 return Err(row_type_requires_table(&row_type.name));
             }
             if if_exists {

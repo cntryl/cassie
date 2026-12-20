@@ -1,15 +1,15 @@
 //! Borrow controlled projection state before constructing its owned copies.
 use std::mem::size_of;
 
-use crate::app::CassieError;
 use crate::executor::batch::{Batch, BatchRow, RowAccess};
 use crate::executor::projection::ProjectionOp;
-use crate::executor::retained_memory::{
-    add, grown_capacity, hash_table_bytes, lookup_bytes, mul, value_clone_bytes,
-};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::SelectItem;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{
+    add, grown_capacity, hash_table_bytes, lookup_bytes, mul, value_clone_bytes,
+};
+use cassie_runtime::CassieError;
 
 pub(super) fn state_bytes(
     batches: &[Batch],

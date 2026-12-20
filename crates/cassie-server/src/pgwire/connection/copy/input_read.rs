@@ -8,8 +8,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 #[cfg(test)]
 use super::super::read_frontend_message_after_tag;
 use super::super::{read_frontend_tag, FrontendMessage, HandshakeError};
-use crate::app::CassieError;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "deadline_tests.rs"]
@@ -207,7 +209,7 @@ async fn read_admitted_body(
     };
     let mut payload = Vec::new();
     if let Err(error) = payload.try_reserve_exact(bytes) {
-        let error = crate::runtime::owned_memory::allocation_error(&error);
+        let error = cassie_runtime::memory::owned::allocation_error(&error);
         drain_body(reader, bytes).await?;
         return Err(AdmittedBodyError::Resource(error));
     }
@@ -266,7 +268,7 @@ async fn decode_admitted_frame(
         })?;
         let mut text = String::new();
         text.try_reserve_exact(end).map_err(|error| {
-            AdmittedBodyError::Resource(crate::runtime::owned_memory::allocation_error(&error))
+            AdmittedBodyError::Resource(cassie_runtime::memory::owned::allocation_error(&error))
         })?;
         if text.capacity() > end {
             return Err(AdmittedBodyError::Resource(CassieError::ResourceLimit(

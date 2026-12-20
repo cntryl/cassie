@@ -3,8 +3,8 @@
 //! qualifying or staged row is skipped.
 
 use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
-use cassie::midge::adapter::ColumnVectorReadSnapshot;
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::ColumnVectorReadSnapshot;
+use cassie_storage::adapter::StorageFamily;
 
 const ROWS: usize = 1_300;
 const CHUNK: usize = 260;

@@ -1,8 +1,9 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use super::support_retrieval_phase_evidence::{RetrievalPhase, RetrievalPhaseEvidence};
 
@@ -354,7 +355,7 @@ fn result_ids(rows: &[Vec<Value>]) -> Vec<&str> {
 
 #[test]
 fn should_reject_every_retrieval_family_given_the_same_low_memory_budget() {
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     for case in RetrievalCase::ALL {
         // Arrange
         let fixture = fixture(case, LOW_MEMORY_BYTES);
@@ -381,21 +382,21 @@ fn should_reject_every_retrieval_family_given_the_same_low_memory_budget() {
 
 #[test]
 fn should_cancel_every_retrieval_family_after_three_controlled_reads() {
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     for case in RetrievalCase::ALL {
         // Arrange
         let fixture = fixture(case, 4 * 1024 * 1024);
         let session = fixture.cassie.create_session("reader", None);
         let before_metrics = fixture.cassie.metrics();
         let before_reads = fixture.cassie.midge.query_scan_entries_for_diagnostics();
-        cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(3));
+        cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(3));
 
         // Act
         let error = fixture
             .cassie
             .execute_sql(&session, &fixture.query(), vec![])
             .expect_err("controlled retrieval should be canceled");
-        cassie::midge::adapter::set_query_scan_cancellation_after_entries(None);
+        cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(None);
         let after_metrics = fixture.cassie.metrics();
         let reads = fixture
             .cassie
@@ -417,7 +418,7 @@ fn should_cancel_every_retrieval_family_after_three_controlled_reads() {
 
 #[test]
 fn should_cancel_fulltext_exact_fallback_after_three_controlled_rows() {
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
 
     // Arrange
     let fixture = fixture(RetrievalCase::Fulltext, 4 * 1024 * 1024);
@@ -425,14 +426,14 @@ fn should_cancel_fulltext_exact_fallback_after_three_controlled_rows() {
     let session = fixture.cassie.create_session("reader", None);
     let before_metrics = fixture.cassie.metrics();
     let before_reads = fixture.cassie.midge.query_scan_entries_for_diagnostics();
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(3));
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(3));
 
     // Act
     let error = fixture
         .cassie
         .execute_sql(&session, &fixture.query(), vec![])
         .expect_err("controlled exact fulltext fallback should be canceled");
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(None);
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(None);
     let after_metrics = fixture.cassie.metrics();
     let reads = fixture
         .cassie
@@ -449,7 +450,7 @@ fn should_cancel_fulltext_exact_fallback_after_three_controlled_rows() {
 
 #[test]
 fn should_publish_no_hybrid_diagnostics_when_exact_fallback_is_canceled() {
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
 
     // Arrange
     let fixture = fixture(RetrievalCase::Hybrid, 4 * 1024 * 1024);
@@ -464,14 +465,14 @@ fn should_publish_no_hybrid_diagnostics_when_exact_fallback_is_canceled() {
         .expect("force exact hybrid fallback");
     let before_metrics = fixture.cassie.metrics();
     let before_reads = fixture.cassie.midge.query_scan_entries_for_diagnostics();
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(Some(3));
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(3));
 
     // Act
     let error = fixture
         .cassie
         .execute_sql(&session, &fixture.query(), vec![])
         .expect_err("controlled exact hybrid fallback should be canceled");
-    cassie::midge::adapter::set_query_scan_cancellation_after_entries(None);
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(None);
     let after_metrics = fixture.cassie.metrics();
     let reads = fixture
         .cassie
@@ -488,7 +489,7 @@ fn should_publish_no_hybrid_diagnostics_when_exact_fallback_is_canceled() {
 
 #[test]
 fn should_reserve_exact_hybrid_prefilter_rows_before_allocation_given_low_memory() {
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
 
     // Arrange
     let fixture = fixture(RetrievalCase::Hybrid, LOW_MEMORY_BYTES);
@@ -549,7 +550,7 @@ fn assert_selected_metrics(
 fn run_selected_retrieval_paths(caller: &'static str) -> usize {
     let invocation = RetrievalPhaseEvidence::new(caller);
     invocation.entered(RetrievalPhase::ThreadLocalGuard);
-    let _guard = cassie::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     invocation.returned(RetrievalPhase::ThreadLocalGuard);
     let mut fixtures = 0;
     for case in RetrievalCase::ALL {

@@ -5,5 +5,5 @@ pub mod logical;
 pub mod optimizer;
 pub mod physical;
 
-pub use logical::LogicalPlan;
-pub use physical::{Operator, PhysicalPlan};
+pub use physical::PhysicalPlan;
+pub(crate) mod cte_reachability;

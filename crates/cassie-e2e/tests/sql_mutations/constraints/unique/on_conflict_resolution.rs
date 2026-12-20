@@ -150,7 +150,7 @@ fn should_reject_do_update_that_affects_a_row_twice() {
     assert!(
         matches!(
             upserted,
-            Err(cassie::app::CassieError::CardinalityViolation(_))
+            Err(cassie_runtime::CassieError::CardinalityViolation(_))
         ),
         "a row may not be affected twice by one ON CONFLICT DO UPDATE"
     );
@@ -178,7 +178,7 @@ fn should_reject_do_update_that_updates_a_row_inserted_by_the_same_statement() {
     assert!(
         matches!(
             upserted,
-            Err(cassie::app::CassieError::CardinalityViolation(_))
+            Err(cassie_runtime::CassieError::CardinalityViolation(_))
         ),
         "a row inserted by the statement may not be updated by it"
     );

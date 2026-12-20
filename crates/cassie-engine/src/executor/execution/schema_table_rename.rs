@@ -3,6 +3,10 @@
 use super::{refresh_table_cardinality_stats, schema_foreign_keys, schema_sequence_rename};
 use crate::app::{Cassie, CassieSession};
 use crate::executor::execution::QueryError;
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_ddl::lifecycle::relation_reference_text::{
+    apply_relation_replacements, possible_table_reference, RelationRewriteNames,
+};
 
 pub(super) fn alter_table_rename_column(
     cassie: &Cassie,
@@ -76,7 +80,7 @@ fn view_binding_context(
     cassie: &Cassie,
     catalog: &crate::catalog::Catalog,
     view: &crate::catalog::ViewMeta,
-) -> crate::sql::binder::BindingContext {
+) -> cassie_binder::BindingContext {
     let raw_catalog_names =
         super::super::domain_view_dependents::parse_view(cassie, &view.query, None).is_some_and(
             |parsed| {
@@ -127,11 +131,11 @@ fn view_binding_context(
         } else {
             view.function_dependency_search_path.clone()
         };
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     } else if view.function_dependency_database.is_empty() {
         cassie.binding_context_for_session(None)
     } else {
-        crate::sql::binder::BindingContext::scoped(
+        cassie_binder::BindingContext::scoped(
             view.function_dependency_database.clone(),
             view.function_dependency_search_path.clone(),
         )
@@ -272,7 +276,7 @@ fn expand_renamed_column_wildcard(
     from: &str,
     to: &str,
 ) -> Result<String, QueryError> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(&view.query);
     let Some(star) = tokens
@@ -287,9 +291,9 @@ fn expand_renamed_column_wildcard(
         .iter()
         .map(|field| {
             if crate::sql::ColumnIdentifierPath::matches_stored_field(from, &field.name) {
-                crate::catalog::object_identity::quote_identifier(to)
+                quote_identifier(to)
             } else {
-                crate::catalog::object_identity::quote_identifier(&field.name)
+                quote_identifier(&field.name)
             }
         })
         .collect::<Vec<_>>()
@@ -308,7 +312,7 @@ fn rewrite_column_tokens(
     qualifiers: &std::collections::BTreeSet<String>,
     unqualified_safe: bool,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(sql);
     let mut replacements = Vec::new();
@@ -343,7 +347,7 @@ fn rewrite_column_tokens(
             continue;
         }
         let replacement = if token.text(sql).starts_with('"') {
-            crate::catalog::object_identity::quote_identifier(to)
+            quote_identifier(to)
         } else {
             to.to_owned()
         };
@@ -372,7 +376,7 @@ pub(super) fn alter_table_rename_table(
     cassie.catalog.reject_relation_move_target(next_table)?;
     if cassie.catalog.exists(next_table) {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!(
                     "relation \"{}\" already exists",
@@ -470,41 +474,15 @@ fn prepare_table_view_renames(
     Ok(rewritten)
 }
 
-fn possible_table_reference(sql: &str, table: &str) -> bool {
-    let tokens = crate::executor::execution::sql_text_tokens::tokenize(sql);
-    crate::executor::execution::sql_text_tokens::chains(sql, &tokens)
-        .into_iter()
-        .any(|chain| {
-            let name_matches = chain.parts.iter().any(|part| {
-                let token = tokens[*part];
-                token.identifier(sql).is_some_and(|identifier| {
-                    if token.text(sql).starts_with('"') {
-                        identifier == table
-                    } else {
-                        identifier.eq_ignore_ascii_case(table)
-                    }
-                })
-            });
-            name_matches
-                && (chain.parts.len() > 1
-                    || chain.parts.first().is_some_and(|first| {
-                        first.checked_sub(1).is_some_and(|previous| {
-                            tokens[previous].is_keyword(sql, "from")
-                                || tokens[previous].is_keyword(sql, "join")
-                        })
-                    }))
-        })
-}
-
 fn rewrite_relation_references(
     sql: &str,
     references: &[String],
     target: &str,
     next_relation: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{chains, tokenize};
+    use cassie_ddl::sql_text_tokens::{chains, tokenize};
 
     let names = RelationRewriteNames::new(target, next_relation);
     let target_references =
@@ -552,18 +530,18 @@ fn rewrite_relation_references(
                     .first()
                     .is_some_and(|&index| tokens[index].text(sql).starts_with('"'))
                 {
-                    crate::catalog::object_identity::quote_identifier(next_schema)
+                    quote_identifier(next_schema)
                 } else {
                     next_schema.to_owned()
                 };
                 let local = if token.text(sql).starts_with('"') {
-                    crate::catalog::object_identity::quote_identifier(&names.next_local)
+                    quote_identifier(&names.next_local)
                 } else {
                     names.next_local.clone()
                 };
                 format!("{schema}.{local}")
             } else if token.text(sql).starts_with('"') {
-                crate::catalog::object_identity::quote_identifier(&names.next_local)
+                quote_identifier(&names.next_local)
             } else {
                 names.next_local.clone()
             };
@@ -576,7 +554,7 @@ fn rewrite_relation_references(
                 let schema_index = relation.len() - 2;
                 let schema_token = tokens[chain.parts[schema_index]];
                 let schema_replacement = if schema_token.text(sql).starts_with('"') {
-                    crate::catalog::object_identity::quote_identifier(next_schema)
+                    quote_identifier(next_schema)
                 } else {
                     next_schema.to_owned()
                 };
@@ -595,9 +573,9 @@ fn relation_reference_tokens(
     target: &str,
     target_local: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Vec<Vec<String>> {
-    use crate::executor::execution::sql_text_tokens::tokenize;
+    use cassie_ddl::sql_text_tokens::tokenize;
 
     let mut found = references
         .iter()
@@ -619,71 +597,9 @@ fn relation_reference_tokens(
     found
 }
 
-fn apply_relation_replacements(
-    sql: &str,
-    replacements: Vec<(usize, usize, String)>,
-) -> Option<String> {
-    if replacements.is_empty() {
-        return None;
-    }
-    let mut result = String::with_capacity(sql.len());
-    let mut copied = 0;
-    for (start, end, replacement) in replacements {
-        result.push_str(&sql[copied..start]);
-        result.push_str(&replacement);
-        copied = end;
-    }
-    result.push_str(&sql[copied..]);
-    Some(result)
-}
-
-struct RelationRewriteNames {
-    target_local: String,
-    next_schema: Option<String>,
-    next_local: String,
-    schema_changed: bool,
-}
-
-impl RelationRewriteNames {
-    fn new(target: &str, next_relation: &str) -> Self {
-        let target_id = crate::catalog::RelationId::parse_canonical(target);
-        let next_id = crate::catalog::RelationId::parse_canonical(next_relation);
-        let target_schema =
-            relation_schema(target, target_id.as_ref().map(|id| id.schema.as_str()));
-        let next_schema =
-            relation_schema(next_relation, next_id.as_ref().map(|id| id.schema.as_str()));
-        Self {
-            target_local: target_id
-                .as_ref()
-                .map_or_else(|| crate::catalog::local_name(target), |id| id.name.clone()),
-            next_schema: next_schema.clone(),
-            next_local: next_id.as_ref().map_or_else(
-                || crate::catalog::local_name(next_relation),
-                |id| id.name.clone(),
-            ),
-            schema_changed: target_schema != next_schema,
-        }
-    }
-}
-
-fn relation_schema(relation: &str, canonical: Option<&str>) -> Option<String> {
-    canonical.map(str::to_string).or_else(|| {
-        crate::sql::ast::IdentifierPath::parse(relation)
-            .ok()
-            .and_then(|path| {
-                let components = path.components();
-                components
-                    .len()
-                    .checked_sub(2)
-                    .and_then(|index| components.get(index))
-                    .map(|component| component.value().to_string())
-            })
-    })
-}
-
 fn unsafe_dependent_view_error(view: &str, kind: &str) -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot rename {kind} because a dependent view cannot be safely rewritten"),
         )

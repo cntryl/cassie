@@ -12,13 +12,15 @@ use super::super::sorted_portal::{CancelWhileRunning, Owner};
 use super::super::worker_lease::RetirementLease;
 use super::portal_state::PortalExecution;
 use super::{
-    run_pgwire_blocking, write_frame, Cassie, CassieError, CassieSession, ExtendedQueryError,
-    QueryResult, SessionState,
+    run_pgwire_blocking, write_frame, Cassie, CassieSession, ExtendedQueryError, SessionState,
 };
 use crate::app::transport::portal::sorted::{
     PreparedPortalOutput, SortSpillOffer, SortSpillStageCancellation,
 };
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "sorted_portal/test_hooks.rs"]

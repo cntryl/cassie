@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
 fn controls(budget: usize, cancel: QueryCancellationHandle) -> QueryExecutionControls {

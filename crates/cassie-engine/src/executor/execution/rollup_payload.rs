@@ -2,7 +2,8 @@
 use std::sync::Arc;
 
 use crate::executor::batch::{BatchRow, OperatorMemory};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::QueryError;
 
@@ -87,7 +88,7 @@ fn serialize_observing(
 ) -> Result<OwnedRollupRows, QueryError> {
     let count = rows.len();
     let bytes =
-        crate::executor::retained_memory::mul(count, std::mem::size_of::<OwnedRollupRow>())?;
+        cassie_runtime::memory::retained::mul(count, std::mem::size_of::<OwnedRollupRow>())?;
     let memory = controls.reserve_query_memory(bytes)?;
     let mut output = OwnedRollupRows {
         rows: Vec::new(),
@@ -96,9 +97,9 @@ fn serialize_observing(
     output
         .rows
         .try_reserve_exact(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     if output.rows.capacity() > count {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "rollup directory allocation exceeded its admission".into(),
         )
         .into());

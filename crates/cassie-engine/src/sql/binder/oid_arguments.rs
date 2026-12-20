@@ -1,8 +1,7 @@
 //! Bind the PostgreSQL implicit inputs to oid and regclass catalog functions.
-use super::{
-    coalesce_results::ResultTypes, source_bindings::cast_input, CassieError, DataType, Expr,
-};
+use super::{coalesce_results::ResultTypes, source_bindings::cast_input, DataType, Expr};
 use crate::types::ObjectIdKind;
+use cassie_runtime::CassieError;
 
 /// Unknown inputs acquire the declared parameter type. Already typed inputs
 /// must have an implicit cast to the target, independent of the value carrier.
@@ -15,7 +14,7 @@ pub(super) fn coerce(
     if !matches!(argument, Expr::StringLiteral(_) | Expr::Null) {
         if let Some(source) = types.expression_type(argument) {
             if !accepts(&source, target) {
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!("function {name}({}) does not exist", source.type_name()),
                 )

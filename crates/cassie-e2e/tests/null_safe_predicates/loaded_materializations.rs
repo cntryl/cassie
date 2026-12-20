@@ -1,5 +1,5 @@
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_reject_loaded_materialized_projection_rebuild_definition() {
@@ -120,7 +120,7 @@ fn should_reject_unchecked_stored_index_predicate_maintenance() {
     let (key, _) = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &[])
         .expect("actual keys")
         .into_iter()
         .find(|(_, bytes)| {
@@ -132,7 +132,7 @@ fn should_reject_unchecked_stored_index_predicate_maintenance() {
         .cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &key,
             &serde_json::to_vec(&index).expect("existing record"),
         )
@@ -187,22 +187,22 @@ fn should_reject_loaded_materialized_projection_repair_definition() {
     let (key, mut hash) = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &[])
         .expect("actual data keys")
         .into_iter()
         .find_map(|(key, bytes)| {
             let record =
-                serde_json::from_slice::<cassie::midge::adapter::RowHashRecord>(&bytes).ok()?;
+                serde_json::from_slice::<cassie_storage::adapter::RowHashRecord>(&bytes).ok()?;
             (record.collection == expected.collection && record.row_id == expected.row_id)
                 .then_some((key, record))
         })
         .expect("exact authoritative version row-hash key");
-    hash.state = cassie::midge::adapter::StoredHashState::Stale;
+    hash.state = cassie_storage::adapter::StoredHashState::Stale;
     fixture
         .cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &key,
             &serde_json::to_vec(&hash).expect("record"),
         )

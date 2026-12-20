@@ -75,7 +75,7 @@ pub(super) fn evaluate<'a>(
 }
 
 pub(super) fn metadata_bytes(rows: &[BatchRow], data_type: &DataType) -> Result<usize, QueryError> {
-    use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
+    use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
     let Some(row) = rows.first() else {
         return Ok(0);
     };
@@ -88,7 +88,7 @@ pub(super) fn metadata_bytes(rows: &[BatchRow], data_type: &DataType) -> Result<
         .max(row.data_types().len())
         .checked_add(1)
         .ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("window type metadata overflow".into())
+            cassie_runtime::CassieError::ResourceLimit("window type metadata overflow".into())
         })?;
     let mut bytes = add(
         mul(slots, std::mem::size_of::<DataType>())?,

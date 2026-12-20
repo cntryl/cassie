@@ -62,7 +62,7 @@ fn should_hydrate_legacy_retention_metadata_as_unscheduled() {
     cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Data,
+            cassie_storage::adapter::StorageFamily::Data,
             &key,
             legacy_json.as_bytes(),
         )

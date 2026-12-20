@@ -1,5 +1,6 @@
 //! Result types of concatenation, CASE branches and date/time expressions.
 use super::{infer_expr_type, BinaryOp, DataType, Expr, FunctionCall, HashMap, Schema};
+use cassie_binder::conditional::common_case_type;
 
 /// The result type of a date/time builtin, unless a user function shadows it.
 pub(super) fn temporal_function_type(
@@ -104,47 +105,4 @@ fn infer_concatenation_result_type(
     } else {
         Some(DataType::Text)
     }
-}
-
-pub(crate) fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
-    if left == DataType::Null {
-        return Some(right);
-    }
-    if right == DataType::Null {
-        return Some(left);
-    }
-    if left == right {
-        return Some(left);
-    }
-    if let Some(common) = crate::types::extended::numeric_types::common(&left, &right) {
-        return Some(common);
-    }
-    if matches!(
-        left,
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    ) && matches!(
-        right,
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    ) {
-        return Some(DataType::Text);
-    }
-    if matches!(
-        left,
-        DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
-    ) && matches!(
-        right,
-        DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
-    ) {
-        if left == DataType::Float || right == DataType::Float {
-            return Some(DataType::Float);
-        }
-        if left == DataType::BigInt || right == DataType::BigInt {
-            return Some(DataType::BigInt);
-        }
-        if left == DataType::Int || right == DataType::Int {
-            return Some(DataType::Int);
-        }
-        return Some(DataType::SmallInt);
-    }
-    None
 }

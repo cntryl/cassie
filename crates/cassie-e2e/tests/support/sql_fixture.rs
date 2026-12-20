@@ -1,9 +1,10 @@
 //! Ephemeral SQL correctness fixtures, with explicit local storage for persistence tests.
 #![allow(dead_code)]
 
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::executor::QueryResult;
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 use std::io::Write;
 
 pub struct SqlFixture {

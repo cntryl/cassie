@@ -1,10 +1,11 @@
 use super::{
     bm25, normalize_relation_name, resolve_relation_path, schema_index_options, BindingContext,
-    CassieError, Catalog, CollectionSchema, Expr, HashSet,
+    Catalog, CollectionSchema, Expr, HashSet,
 };
 use crate::catalog::{derive_scoped_name, local_name, parse_name, IndexMeta, ParsedName};
 use crate::sql::ast::{CreateIndexStatement, IdentifierPath};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 #[path = "index_generated_name.rs"]
 mod index_generated_name;
@@ -38,7 +39,7 @@ pub(super) fn bind_create_index(
     mut statement: CreateIndexStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<CreateIndexStatement, CassieError> {
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {
@@ -129,7 +130,7 @@ pub(super) fn bind_create_index(
     if !statement.if_not_exists
         && catalog.index_relation_name_occupied(&name, &context.database, false, controls)?
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!("relation \"{}\" already exists", local_name(&name)),
         )

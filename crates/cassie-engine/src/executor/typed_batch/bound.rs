@@ -15,10 +15,11 @@ use super::operations::{
     prepared_date_literal, truth, Prepared,
 };
 use super::{Cell, QueryError, TypedBatch};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 
 mod vector;
 pub(super) use vector::{Chunk, CHUNK, NODE_BYTES};
@@ -197,15 +198,6 @@ pub(super) fn admit_vectors(
     Ok(controls.reserve_query_memory(mul(node_count(expr), NODE_BYTES)?)?)
 }
 
-#[cfg(test)]
-pub(super) fn integer_kernel_scratch_bytes(expr: &Expr) -> Result<usize, QueryError> {
-    let bound_bytes = add(
-        mul(node_count(expr), 2 * size_of::<Bound<'_>>())?,
-        mul(table_nodes(expr), TABLE_ENTRIES * size_of::<Cell<'_>>())?,
-    )?;
-    Ok(add(bound_bytes, mul(node_count(expr), NODE_BYTES)?)?)
-}
-
 impl<'a> Bound<'a> {
     pub(super) fn bind(
         expr: &'a Expr,
@@ -219,7 +211,6 @@ impl<'a> Bound<'a> {
             prepared,
         };
         let child = |expr| Box::new(Self::bind(expr, batch, params, prepared));
-        let dictionary_limit = table_limit(batch);
         match expr {
             Expr::Column(name) => prepared
                 .column(expr)
@@ -263,7 +254,7 @@ impl<'a> Bound<'a> {
                 right: child(right),
             },
             Expr::Binary { left, op, right } => {
-                Self::fuse(op, dictionary_limit, *child(left), *child(right))
+                Self::fuse(op, table_limit(batch), *child(left), *child(right))
             }
             Expr::Case {
                 operand: None,
@@ -287,7 +278,7 @@ impl<'a> Bound<'a> {
                 negated,
             } => match *child(probe) {
                 Self::Lanes(lanes) => {
-                    match table(&lanes, dictionary_limit, |entry| {
+                    match table(&lanes, table_limit(batch), |entry| {
                         super::native_scalar::in_list(entry, values, *negated)
                     }) {
                         Some((results, nulls)) => Self::table_node(lanes, results, nulls),
@@ -305,103 +296,6 @@ impl<'a> Bound<'a> {
                 },
             },
             _ => interpret(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn contains_dictionary_table(&self) -> bool {
-        match self {
-            Self::Table { .. } => true,
-            Self::Binary { left, right, .. } | Self::Logical { left, right, .. } => {
-                left.contains_dictionary_table() || right.contains_dictionary_table()
-            }
-            Self::Case {
-                branches,
-                otherwise,
-            } => {
-                branches.iter().any(|(condition, value)| {
-                    condition.contains_dictionary_table() || value.contains_dictionary_table()
-                }) || otherwise
-                    .as_deref()
-                    .is_some_and(Bound::contains_dictionary_table)
-            }
-            Self::InList { probe, .. } | Self::IsNull { operand: probe, .. } | Self::Not(probe) => {
-                probe.contains_dictionary_table()
-            }
-            Self::Column(_)
-            | Self::Lanes(_)
-            | Self::Constant(_)
-            | Self::Pair(_)
-            | Self::Interpret { .. } => false,
-        }
-    }
-
-    pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
-        match self {
-            Self::Column(index) => batch.cell(*index, lane),
-            Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
-            Self::Pair(pair) => {
-                let position = batch.position(lane)?;
-                native_operator(
-                    pair.op,
-                    pair.left.read(position)?,
-                    pair.right.read(position)?,
-                )
-            }
-            Self::Table {
-                lanes,
-                results,
-                nulls,
-                ..
-            } => match lanes.slot(batch.position(lane)?) {
-                Slot::Code(code) => results.get(code).copied(),
-                Slot::Null => Some(*nulls),
-                Slot::Outside => None,
-            }
-            .ok_or_else(|| QueryError::General("dictionary table is missing an entry".to_owned())),
-            Self::Constant(cell) => Ok(*cell),
-            Self::Binary { op, left, right } => {
-                let left = left.eval(batch, lane)?;
-                let right = right.eval(batch, lane)?;
-                native_operator(op, left, right)
-            }
-            Self::Logical { op, left, right } => {
-                let left = left.eval(batch, lane)?;
-                // As the scalar evaluator does, a deciding left operand skips the right one.
-                if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
-                    return Ok(left);
-                }
-                let right = right.eval(batch, lane)?;
-                native_binary(op, left, right)
-            }
-            Self::Case {
-                branches,
-                otherwise,
-            } => {
-                for (condition, value) in branches {
-                    if truth(condition.eval(batch, lane)?)? == Some(true) {
-                        return value.eval(batch, lane);
-                    }
-                }
-                otherwise
-                    .as_deref()
-                    .map_or(Ok(Cell::Null), |value| value.eval(batch, lane))
-            }
-            Self::InList {
-                probe,
-                values,
-                negated,
-            } => super::native_scalar::in_list(probe.eval(batch, lane)?, values, *negated),
-            Self::IsNull { operand, negated } => Ok(Cell::Boolean(
-                is_null(operand.eval(batch, lane)?) != *negated,
-            )),
-            Self::Not(operand) => Ok(truth(operand.eval(batch, lane)?)?
-                .map_or(Cell::Null, |value| Cell::Boolean(!value))),
-            Self::Interpret {
-                expr,
-                params,
-                prepared,
-            } => native_value_with_date_literals(batch, lane, expr, params, prepared),
         }
     }
 
@@ -480,66 +374,73 @@ impl<'a> Bound<'a> {
     fn pair(op: &'a BinaryOp, left: Leaf<'a>, right: Leaf<'a>) -> Self {
         Self::Pair(Box::new(Pair { op, left, right }))
     }
-}
 
-/// Whether a side-effect-free native form can be represented by a structural cache key.
-pub(super) fn memo_eligible(expr: &Expr) -> bool {
-    match expr {
-        Expr::Column(_)
-        | Expr::Param(_)
-        | Expr::StringLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::IntegerLiteral(_)
-        | Expr::BoolLiteral(_)
-        | Expr::Null => true,
-        Expr::Binary { left, right, .. } => memo_eligible(left) && memo_eligible(right),
-        Expr::Case {
-            operand: None,
-            branches,
-            else_expr,
-        } => {
-            branches
-                .iter()
-                .all(|(condition, value)| memo_eligible(condition) && memo_eligible(value))
-                && else_expr.as_deref().is_none_or(memo_eligible)
+    pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
+        match self {
+            Self::Column(index) => batch.cell(*index, lane),
+            Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
+            Self::Pair(pair) => {
+                let position = batch.position(lane)?;
+                native_operator(
+                    pair.op,
+                    pair.left.read(position)?,
+                    pair.right.read(position)?,
+                )
+            }
+            Self::Table {
+                lanes,
+                results,
+                nulls,
+                ..
+            } => match lanes.slot(batch.position(lane)?) {
+                Slot::Code(code) => results.get(code).copied(),
+                Slot::Null => Some(*nulls),
+                Slot::Outside => None,
+            }
+            .ok_or_else(|| QueryError::General("dictionary table is missing an entry".to_owned())),
+            Self::Constant(cell) => Ok(*cell),
+            Self::Binary { op, left, right } => {
+                let left = left.eval(batch, lane)?;
+                let right = right.eval(batch, lane)?;
+                native_operator(op, left, right)
+            }
+            Self::Logical { op, left, right } => {
+                let left = left.eval(batch, lane)?;
+                // As the scalar evaluator does, a deciding left operand skips the right one.
+                if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
+                    return Ok(left);
+                }
+                let right = right.eval(batch, lane)?;
+                native_binary(op, left, right)
+            }
+            Self::Case {
+                branches,
+                otherwise,
+            } => {
+                for (condition, value) in branches {
+                    if truth(condition.eval(batch, lane)?)? == Some(true) {
+                        return value.eval(batch, lane);
+                    }
+                }
+                otherwise
+                    .as_deref()
+                    .map_or(Ok(Cell::Null), |value| value.eval(batch, lane))
+            }
+            Self::InList {
+                probe,
+                values,
+                negated,
+            } => super::native_scalar::in_list(probe.eval(batch, lane)?, values, *negated),
+            Self::IsNull { operand, negated } => Ok(Cell::Boolean(
+                is_null(operand.eval(batch, lane)?) != *negated,
+            )),
+            Self::Not(operand) => Ok(truth(operand.eval(batch, lane)?)?
+                .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+            Self::Interpret {
+                expr,
+                params,
+                prepared,
+            } => native_value_with_date_literals(batch, lane, expr, params, prepared),
         }
-        Expr::IsNull { expr, .. } | Expr::Not { expr } => memo_eligible(expr),
-        _ => false,
     }
-}
-
-/// Whether this node does work whose result can be shared across aggregate specs.
-pub(super) fn memo_candidate(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Binary { .. } | Expr::Case { .. } | Expr::IsNull { .. } | Expr::Not { .. }
-    ) && memo_eligible(expr)
-}
-
-struct DebugLength(usize);
-
-impl std::fmt::Write for DebugLength {
-    fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        self.0 = self.0.checked_add(value.len()).ok_or(std::fmt::Error)?;
-        Ok(())
-    }
-}
-
-/// Exact key length without allocating, for pre-admitting the reuse plan.
-pub(super) fn memo_key_len(expr: &Expr) -> Option<usize> {
-    if !memo_candidate(expr) {
-        return None;
-    }
-    let mut length = DebugLength(0);
-    std::fmt::write(&mut length, format_args!("{expr:?}")).ok()?;
-    Some(length.0)
-}
-
-/// A structural key for the side-effect-free forms eligible for reuse.
-pub(super) fn memo_key(expr: &Expr) -> Option<String> {
-    let length = memo_key_len(expr)?;
-    let mut key = String::new();
-    key.try_reserve_exact(length).ok()?;
-    std::fmt::write(&mut key, format_args!("{expr:?}")).ok()?;
-    Some(key)
 }

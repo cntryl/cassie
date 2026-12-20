@@ -9,9 +9,11 @@ use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::{body::Body, Method, Request, StatusCode};
 
 use super::{Cassie, RestBytes, MAX_REST_BODY_BYTES, REST_BODY_IDLE_TIMEOUT, REST_REQUEST_TIMEOUT};
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{owned_memory::grow_vec, QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "request_body_tests.rs"]
@@ -159,7 +161,7 @@ fn json_decode_budget(bytes: &[u8]) -> Result<usize, CassieError> {
         }
     }
     add(
-        crate::runtime::accounted::json::serialized_decode_bytes(structural)?,
+        cassie_runtime::accounted::json::serialized_decode_bytes(structural)?,
         mul(text, 4)?,
     )
 }

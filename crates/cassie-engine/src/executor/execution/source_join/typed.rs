@@ -1,9 +1,9 @@
 //! Admitted compatibility boundaries around full typed join build/probe/output.
 use std::mem::size_of;
 
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{join::HashJoin, TypedBatch};
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 use super::{
     check_timeout, BatchRow, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
@@ -174,7 +174,7 @@ fn from_rows(
             bytes,
             add(
                 name.len(),
-                crate::executor::retained_memory::data_type_clone_bytes(data_type)?,
+                cassie_runtime::memory::retained::data_type_clone_bytes(data_type)?,
             )?,
         )?;
     }
@@ -246,7 +246,7 @@ fn row_from_output(
 
 struct TransportTypes {
     types: Vec<DataType>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 fn transport_types(
@@ -270,7 +270,7 @@ fn transport_types(
             .clone_schema_with_controls(name, env.controls)
         {
             Ok(schema) => schema,
-            Err(crate::app::CassieError::ResourceLimit(_)) => return Ok(None),
+            Err(cassie_runtime::CassieError::ResourceLimit(_)) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
     } else {
@@ -304,12 +304,12 @@ fn transport_types(
         };
         bytes = add(
             bytes,
-            crate::executor::retained_memory::data_type_clone_bytes(data_type)?,
+            cassie_runtime::memory::retained::data_type_clone_bytes(data_type)?,
         )?;
     }
     let memory = match env.controls.reserve_query_memory(bytes) {
         Ok(memory) => memory,
-        Err(crate::app::CassieError::ResourceLimit(_)) => return Ok(None),
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let types = first

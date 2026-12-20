@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 
 use super::owned_benchmark_storage::OwnedBenchmarkStorage;

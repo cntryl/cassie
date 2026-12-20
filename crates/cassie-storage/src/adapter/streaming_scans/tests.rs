@@ -1,9 +1,10 @@
 use std::time::Instant;
 
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{query_scan_control_test_guard, StorageFamily};
+use crate::adapter::StorageFamily;
 use crate::catalog::collections::{CollectionMeta, CollectionStorageMode};
 use cassie_core::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::{CassieError, Midge, RowDecode};
 

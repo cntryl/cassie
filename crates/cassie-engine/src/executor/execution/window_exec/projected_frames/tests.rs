@@ -1,9 +1,9 @@
 use super::*;
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::execution::entrypoints::{enter_statement_read, statement_read_controls};
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::WindowFrameBound;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession, String) {
@@ -91,7 +91,7 @@ fn should_use_one_statement_snapshot_for_both_projected_window_passes() {
         .expect("visit eligibility rows")
         .expect("eligible rows");
     {
-        let _writer_scope = crate::midge::adapter::StatementReadScope::enter(None);
+        let _writer_scope = crate::app::StatementReadScope::enter(None);
         put(&cassie, &collection, "after", 2);
     }
     let second = source

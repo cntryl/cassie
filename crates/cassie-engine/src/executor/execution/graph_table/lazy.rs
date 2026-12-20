@@ -24,10 +24,10 @@ use super::plan::{Plan, Selection};
 use super::store::{key_types, read_rows, EdgeRecord, Loaded, Reads, Store};
 use super::{BatchRow, QueryError, SourceExecutionEnv};
 use crate::catalog::{GraphEdgeMeta, PropertyGraphMeta};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::owned_memory::grow_vec;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::GraphEdgeDirection;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::retained::{add, mul};
 
 pub(super) struct Lazy {
     pub(super) access: Access,

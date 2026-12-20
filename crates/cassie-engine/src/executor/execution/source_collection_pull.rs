@@ -1,7 +1,7 @@
 //! Stream schema-backed source rows through the existing controlled Midge transport.
 use super::{BatchRow, QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 
 pub(super) struct Cursor<'a> {
@@ -15,7 +15,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         name: &str,
         qualify: bool,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_projected(env, name, qualify, traversal, None)
     }
@@ -26,7 +26,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         name: &str,
         qualify: bool,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         only: Option<&[String]>,
     ) -> Result<Option<Self>, QueryError> {
         env.controls.check_interruption()?;

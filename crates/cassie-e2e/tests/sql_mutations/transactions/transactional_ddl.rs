@@ -1,8 +1,9 @@
 //! PostgreSQL 18.6 transactional catalog publication tracked by #833.
 
 use super::support_sql_fixture::sql_fixture;
-use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const MATERIALIZED_VIEW_NAME: &str = "issue833_transactional_materialized_view";
 

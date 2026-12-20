@@ -1,7 +1,5 @@
 //! Finite, checked `generate_series` state; advancement allocates no expanded relation.
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::FunctionCall;
 use crate::sql::series_signature::{self, Kind};
 use crate::types::extended::{
@@ -9,6 +7,8 @@ use crate::types::extended::{
     temporal::{self, zone::Zone, Interval},
 };
 use crate::types::{typed::TypedValue, DataType};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::cmp::Ordering;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -174,7 +174,7 @@ impl Cursor {
                 scratch = add(
                     scratch,
                     usize::try_from(bits.div_ceil(8)).map_err(|_| {
-                        crate::app::CassieError::ResourceLimit(
+                        cassie_runtime::CassieError::ResourceLimit(
                             "series numeric scratch overflow".into(),
                         )
                     })?,
@@ -230,7 +230,7 @@ impl Cursor {
             .iter()
             .any(|value| matches!(*value, i64::MIN | i64::MAX))
         {
-            return Err(crate::app::CassieError::Unsupported(
+            return Err(cassie_runtime::CassieError::Unsupported(
                 "infinite timestamp bounds are outside the selected finite generate_series profile"
                     .into(),
             )
@@ -275,7 +275,7 @@ impl Cursor {
             return Ok(None);
         };
         self.position = self.position.checked_add(1).ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("generate_series ordinality overflow".into())
+            cassie_runtime::CassieError::ResourceLimit("generate_series ordinality overflow".into())
         })?;
         let mut values = vec![(crate::sql::table_sources::physical_name(0), value)];
         let mut types = vec![self.data_type.clone()];
@@ -396,7 +396,7 @@ pub(super) fn execute(
         };
         memory.try_grow(size_of::<BatchRow>())?;
         rows.try_reserve_exact(1).map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain series input: {error}"
             ))
         })?;
@@ -413,7 +413,7 @@ pub(super) fn execute(
 }
 
 fn invalid(message: &str) -> QueryError {
-    QueryError::Cassie(crate::app::DiagnosticError::new("22023", message).into())
+    QueryError::Cassie(cassie_runtime::DiagnosticError::new("22023", message).into())
 }
 fn type_error(error: crate::types::extended::TypeInputError) -> QueryError {
     QueryError::Cassie(error.into())

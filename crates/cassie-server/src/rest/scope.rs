@@ -1,7 +1,8 @@
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::{
     local_name, relation_database_name, relation_schema_name, split_identifier_path,
 };
+use cassie_runtime::CassieError;
 
 pub(crate) fn resolve_collection(
     cassie: &Cassie,
@@ -80,9 +81,10 @@ pub(crate) fn list_collections(cassie: &Cassie, session: &CassieSession) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::resolve_collection;
-    use crate::app::{Cassie, CassieError, CassieSession};
+    use crate::app::{Cassie, CassieSession};
     use crate::catalog::{canonical_relation_name, DEFAULT_SCHEMA};
     use crate::types::{DataType, FieldSchema, Schema};
+    use cassie_runtime::CassieError;
 
     fn cassie_with_collections(label: &str, names: &[&str]) -> Cassie {
         let mut path = std::env::temp_dir();

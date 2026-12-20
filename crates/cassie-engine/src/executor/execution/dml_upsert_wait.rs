@@ -1,11 +1,10 @@
 //! Claim the selected arbiter before executing an upsert action or RETURNING.
-use super::{
-    Cassie, CassieSession, FunctionMeta, HashMap, QueryError, QueryExecutionControls, QueryResult,
-    Value,
-};
+use super::{Cassie, CassieSession, FunctionMeta, HashMap, QueryError, Value};
 use crate::app::{UniqueKeyClaim, UniqueTransactionKey};
 use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -149,7 +148,7 @@ impl UpsertRequest<'_> {
     fn collect_arbiter_keys(
         &self,
         payloads: &[serde_json::Value],
-    ) -> Result<BTreeSet<UniqueTransactionKey>, crate::app::CassieError> {
+    ) -> Result<BTreeSet<UniqueTransactionKey>, cassie_runtime::CassieError> {
         let catalog = &self.cassie.catalog;
         let midge = &self.cassie.midge;
         let table = &self.statement.table;
@@ -383,7 +382,7 @@ fn retain_waiting_owner(
 ) -> Result<uuid::Uuid, QueryError> {
     let current = session.transaction_unique_owner_id();
     if owner.is_some_and(|owner| owner != current) {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "transaction changed while upsert waited".into(),
         )
         .into());

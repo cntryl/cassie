@@ -2,14 +2,14 @@ use cassie_core::request::accounted::Accounted as StorageAccounted;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::validity::Validity;
 use super::{
     check_cancellation, check_controls, check_lane_controls, invalid, owner_bytes, QueryError,
 };
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
-use crate::runtime::accounted::Accounted;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_executor::validity::Validity;
+use cassie_runtime::accounted::Accounted;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Column(Arc<Accounted<ColumnData>>);
@@ -34,10 +34,10 @@ enum Storage {
     Scalar(Vec<Value>),
     Encoded {
         parent: Column,
-        _source: Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>,
+        _source: Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>,
     },
-    EncodedNumeric(Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>),
-    EncodedBoolean(Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>),
+    EncodedNumeric(Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>),
+    EncodedBoolean(Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>),
     Constant(Value),
     Sequence {
         start: i64,
@@ -211,10 +211,10 @@ impl Column {
             }
             Storage::EncodedNumeric(source) => {
                 match source.get().numeric_values().expect("numeric owner") {
-                    crate::midge::adapter::NumericValues::Integer(values) => {
+                    cassie_storage::adapter::NumericValues::Integer(values) => {
                         values[lane].map_or(Cell::Null, Cell::Integer)
                     }
-                    crate::midge::adapter::NumericValues::Float(values) => {
+                    cassie_storage::adapter::NumericValues::Float(values) => {
                         values[lane].map_or(Cell::Null, Cell::Float)
                     }
                 }
@@ -268,7 +268,10 @@ fn validate_values(data_type: &DataType, values: &[Value]) -> Result<(), QueryEr
     Ok(())
 }
 
-fn payload_bytes(data_type: &DataType, values: &[Value]) -> Result<usize, crate::app::CassieError> {
+fn payload_bytes(
+    data_type: &DataType,
+    values: &[Value],
+) -> Result<usize, cassie_runtime::CassieError> {
     if matches!(data_type, DataType::Float)
         && values.iter().any(|value| matches!(value, Value::Int64(_)))
     {
@@ -351,6 +354,63 @@ fn same_carrier(left: &Value, right: &Value) -> bool {
 }
 
 impl Column {
+    /// A direct gather can retain the join's checked map without composing a view.
+    pub(super) fn can_share_join_gather(&self) -> bool {
+        !matches!(
+            &self.0.get().storage,
+            Storage::Gather { .. } | Storage::Slice { .. }
+        )
+    }
+
+    /// Retains the map whose domain the join checked against this column.
+    pub(super) fn gather_with_join_map(
+        &self,
+        controls: &QueryExecutionControls,
+        positions: Arc<Accounted<Vec<usize>>>,
+    ) -> Result<Self, QueryError> {
+        self.view(
+            controls,
+            positions.get().len(),
+            Storage::Gather {
+                parent: self.clone(),
+                positions,
+            },
+        )
+    }
+
+    /// All right lanes matched. Entry validity stays on the source column.
+    pub(super) fn dictionary_with_join_map(
+        &self,
+        controls: &QueryExecutionControls,
+        codes: Arc<Accounted<Vec<usize>>>,
+    ) -> Result<Self, QueryError> {
+        self.view(
+            controls,
+            codes.get().len(),
+            Storage::Dictionary {
+                entries: self.clone(),
+                codes,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_position_owner(&self, other: &Self) -> bool {
+        fn position_owner(column: &Column) -> Option<&Arc<Accounted<Vec<usize>>>> {
+            match &column.0.get().storage {
+                Storage::Gather { positions, .. }
+                | Storage::Dictionary {
+                    codes: positions, ..
+                } => Some(positions),
+                _ => None,
+            }
+        }
+
+        position_owner(self)
+            .zip(position_owner(other))
+            .is_some_and(|(left, right)| Arc::ptr_eq(left, right))
+    }
+
     pub(crate) fn gather(
         &self,
         controls: &QueryExecutionControls,
@@ -592,7 +652,7 @@ impl Column {
     pub(crate) fn from_encoded(
         controls: &QueryExecutionControls,
         data_type: &DataType,
-        source: &Arc<StorageAccounted<crate::midge::adapter::ValidatedEncodedField>>,
+        source: &Arc<StorageAccounted<cassie_storage::adapter::ValidatedEncodedField>>,
     ) -> Result<Self, QueryError> {
         check_controls(controls)?;
         let field = source.get();
@@ -603,7 +663,7 @@ impl Column {
             match (data_type, numeric) {
                 (
                     DataType::SmallInt | DataType::Int,
-                    crate::midge::adapter::NumericValues::Integer(values),
+                    cassie_storage::adapter::NumericValues::Integer(values),
                 ) => {
                     for value in values.iter().flatten() {
                         check_controls(controls)?;
@@ -621,9 +681,9 @@ impl Column {
                 }
                 (
                     DataType::BigInt | DataType::Float,
-                    crate::midge::adapter::NumericValues::Integer(_),
+                    cassie_storage::adapter::NumericValues::Integer(_),
                 )
-                | (DataType::Float, crate::midge::adapter::NumericValues::Float(_)) => {}
+                | (DataType::Float, cassie_storage::adapter::NumericValues::Float(_)) => {}
                 _ => return Err(invalid("encoded numeric does not match declared transport")),
             }
             return Ok(Self(Arc::new(Accounted::try_new(
@@ -657,7 +717,7 @@ impl Column {
         let mut values = Vec::with_capacity(field.values().len());
         for value in field.values() {
             check_controls(controls)?;
-            memory.try_grow(crate::runtime::accounted::json::retained_bytes(value)?)?;
+            memory.try_grow(cassie_runtime::accounted::json::retained_bytes(value)?)?;
             let mut value = crate::executor::scan::try_json_to_typed_value(value, data_type)?;
             crate::executor::scan::hydrate_character_array_value(
                 &mut value,

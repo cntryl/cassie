@@ -1,9 +1,10 @@
 //! Binding and schemas for FROM table functions.
 use super::{
-    validate_expression, BindingContext, CassieError, Catalog, DataType, Expr, FunctionCall,
-    HashMap, HashSet, QuerySource, Schema,
+    validate_expression, BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet,
+    QuerySource, Schema,
 };
 use crate::sql::ast::TableFunctionForm;
+use cassie_runtime::CassieError;
 fn validate_series(
     function: &FunctionCall,
     lateral_fields: &HashSet<String>,
@@ -141,7 +142,7 @@ fn validate_json_element_function(
     lateral_fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
     let undefined = || {
-        CassieError::from(crate::app::DiagnosticError::new(
+        CassieError::from(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {}(...) does not exist", source.function_name()),
         ))

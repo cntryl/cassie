@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use super::{Cassie, CassieSession};
-use crate::catalog::UserType;
 use crate::sql::DomainResolver;
 use crate::types::DomainRef;
+use cassie_catalog::user_types::{resolve_user_type, UserType};
 
 impl Cassie {
     /// Resolver mapping raw type text to a domain visible to `session`; a
@@ -22,7 +22,7 @@ impl Cassie {
             .collect::<Vec<_>>();
         Rc::new(move |raw: &str| -> Option<DomainRef> {
             let order = search_order.iter().map(String::as_str).collect::<Vec<_>>();
-            match catalog.resolve_user_type(&database, &order, raw)? {
+            match resolve_user_type(&catalog, &database, &order, raw)? {
                 UserType::Domain(metadata) => Some(metadata.descriptor()),
                 _ => None,
             }

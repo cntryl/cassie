@@ -1,4 +1,6 @@
-use super::{Cassie, CassieError, CassieSession, QueryResult};
+use super::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     #[doc(hidden)]
@@ -63,7 +65,8 @@ impl Cassie {
         &self,
         sql: &str,
     ) -> Result<std::sync::Arc<crate::planner::physical::PhysicalPlan>, CassieError> {
-        let parsed = crate::sql::parser::parse_statement(sql)?;
+        let parsed = crate::sql::parser::parse_statement(sql)
+            .map_err(|error| crate::app::sql_error(&error))?;
         self.compile_physical_plan(parsed, None, None)
     }
 
@@ -89,7 +92,7 @@ mod tests {
 
     use super::Cassie;
     use crate::config::CassieRuntimeConfig;
-    use crate::midge::adapter::StorageOverlay;
+    use cassie_storage::adapter::StorageOverlay;
 
     #[test]
     fn should_defer_startup_schema_cleanup_inside_an_active_ddl_scope() {

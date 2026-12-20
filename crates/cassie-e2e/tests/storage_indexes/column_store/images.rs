@@ -4,8 +4,8 @@
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::catalog::canonical_relation_name;
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 
 const SOURCE_SETUP: &[&str] = &[
     "CREATE TABLE parents (id INT PRIMARY KEY, name TEXT NOT NULL UNIQUE) USING columnar",

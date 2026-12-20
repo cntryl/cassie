@@ -1,3 +1,4 @@
+use cassie_runtime::cache::PlanCacheKey;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -5,11 +6,11 @@ use cassie_storage::native::TransactionMode;
 use cntryl_lexkey::{Encoder, LexKey};
 use serde::{Deserialize, Serialize};
 
-use crate::app::CassieError;
 use crate::executor::filter::SearchContext;
-use crate::midge::adapter::{Midge, StorageFamily};
 use crate::planner::physical::PhysicalPlan;
-use crate::runtime::{stable_fingerprint, PlanCacheKey, RuntimeState};
+use crate::runtime::{stable_fingerprint, RuntimeState};
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{Midge, StorageFamily};
 
 const TEMP_ROOT: &[u8] = b"cassie";
 const TEMP_LEXKEY: &[u8] = b"lexkey";
@@ -325,8 +326,8 @@ mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
     use crate::planner::logical::LogicalPlan;
-    use crate::runtime::{ExecutionMode, ParameterShape};
     use crate::sql::ast::QuerySource;
+    use cassie_runtime::cache::{ExecutionMode, ParameterShape};
     use uuid::Uuid;
 
     fn cache_key(schema_epoch: u64) -> PlanCacheKey {
@@ -345,7 +346,7 @@ mod tests {
     }
 
     fn physical_plan() -> PhysicalPlan {
-        crate::planner::physical::build(LogicalPlan {
+        cassie_planner::physical::build(LogicalPlan {
             command: None,
             source: QuerySource::SingleRow,
             collection: String::new(),

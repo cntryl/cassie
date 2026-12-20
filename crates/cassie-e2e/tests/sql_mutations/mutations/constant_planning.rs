@@ -2,9 +2,9 @@
 //! immutable constant SET, WHERE and RETURNING expressions before any row is
 //! changed, so a dead constant branch or a zero-row command still fails.
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
-use cassie::executor::QueryResult;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 fn returning_fixture(label: &str) -> SqlFixture {
     sql_fixture(

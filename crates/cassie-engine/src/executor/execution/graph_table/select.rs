@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use super::bindings::Candidate;
 use super::store::Store;
 use super::{QueryError, SourceExecutionEnv};
-use crate::executor::retained_memory::{add, grown_capacity, hash_table_bytes, mul};
-use crate::runtime::QueryScoringTestBoundary;
 use crate::sql::ast::GraphSelectorKind;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::memory::retained::{add, grown_capacity, hash_table_bytes, mul};
 
 /// Compares paths lexicographically over `V0, E0, direction0, V1, E1, direction1, V2, ...`.
 /// Vertex and edge ranks follow the order of durable references (kind, mapping ID, key
@@ -90,7 +90,7 @@ pub(super) fn apply(
     let mut pairs = HashMap::<(usize, usize), Vec<usize>>::new();
     pairs
         .try_reserve(count)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     for (index, path) in candidates.iter().enumerate() {
         env.controls.check_interruption()?;
         let end = *path.vertices.last().expect("path has a vertex");

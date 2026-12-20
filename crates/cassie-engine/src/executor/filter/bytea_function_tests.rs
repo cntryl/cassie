@@ -1,7 +1,7 @@
 //! Resource ownership of reached immutable BYTEA function work.
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::parser::parse_expression;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_reject_bytea_function_scratch_given_tiny_budget_when_constant_is_reached() {
@@ -16,10 +16,10 @@ fn should_reject_bytea_function_scratch_given_tiny_budget_when_constant_is_reach
     );
     // Act
     let result = super::constants::constant_scalar_with_parameters(&expression, &[], &controls)
-        .map_err(crate::app::CassieError::from);
+        .map_err(cassie_runtime::CassieError::from);
     // Assert
     assert!(
-        matches!(result, Err(crate::app::CassieError::ResourceLimit(_))),
+        matches!(result, Err(cassie_runtime::CassieError::ResourceLimit(_))),
         "{result:?}"
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);

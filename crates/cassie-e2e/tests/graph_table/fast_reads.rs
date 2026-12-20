@@ -553,8 +553,9 @@ fn should_cancel_an_indexed_traversal_at_an_inline_predicate_boundary() {
     let sql = "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node WHERE s.num = 1) \
                -[IS link WHERE pg_sleep(0) IS NOT NULL]->{1,3} (t IS node) \
                COLUMNS (s.num AS s, t.num AS t)) AS t";
-    let (_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
-    let cancellation = cassie::runtime::QueryCancellationHandle::new();
+    let (_guard, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
 
     // Act
     let outcome = std::thread::scope(|scope| {

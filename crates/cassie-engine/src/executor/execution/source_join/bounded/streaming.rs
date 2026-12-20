@@ -6,8 +6,9 @@ use super::{
     SourceExecutionEnv, SourceRowShape, StreamingJoinSpec,
 };
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::accounted::AccountedVec;
 use crate::types::semantic_index::KeyedMap;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) fn execute_left_build_streaming_bounded_inner_join(
     env: &SourceExecutionEnv<'_>,
@@ -36,7 +37,7 @@ pub(super) fn execute_left_build_streaming_bounded_inner_join(
             &spec.keys.left,
         ))
         .map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to retain bounded join build: {error}"
             ))
         })?;
@@ -106,7 +107,7 @@ pub(super) fn execute_dense_streaming_bounded_inner_join(
         .midge
         .scan_rows_until_with_traversal::<QueryError, _>(
             spec.left_collection,
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
             spec.traversal,
             &env.controls.storage_request(),
             |left_document| {
@@ -130,7 +131,7 @@ pub(super) fn execute_dense_streaming_bounded_inner_join(
                     .midge
                     .scan_rows_until_with_traversal::<QueryError, _>(
                         spec.right_collection,
-                        crate::midge::adapter::RowDecode::Full,
+                        cassie_storage::adapter::RowDecode::Full,
                         spec.traversal,
                         &env.controls.storage_request(),
                         |right_document| {
@@ -337,7 +338,7 @@ fn stream_rows(
         .midge
         .scan_rows_until_with_traversal::<QueryError, _>(
             collection,
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
             spec.traversal,
             &env.controls.storage_request(),
             |document| {

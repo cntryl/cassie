@@ -717,7 +717,7 @@ fn should_reject_programmatic_admission_limits_before_opening_local_storage() {
 
     // Assert
     assert!(
-        matches!(result, Err(crate::app::CassieError::Configuration(message))
+        matches!(result, Err(cassie_runtime::CassieError::Configuration(message))
         if message.contains("CASSIE_REST_MAX_BLOCKING_WORKERS") && message.contains(&maximum.to_string()))
     );
     assert!(!path.exists());
@@ -971,5 +971,27 @@ fn should_configure_history_memory_independently_of_query_memory() {
     assert_eq!(
         defaulted.limits.repeatable_read_history_memory_budget_bytes,
         10 * 1024 * 1024
+    );
+}
+
+#[test]
+fn should_match_runtime_default_execution_settings() {
+    // Arrange
+    let configured = CassieRuntimeLimits::default();
+
+    // Act
+    let converted = cassie_runtime::controls::ExecutionSettings::from(&configured);
+    let runtime_default = cassie_runtime::controls::ExecutionSettings::default();
+
+    // Assert
+    assert_eq!(converted.query_timeout_ms, runtime_default.query_timeout_ms);
+    assert_eq!(converted.max_result_rows, runtime_default.max_result_rows);
+    assert_eq!(
+        converted.query_memory_budget_bytes,
+        runtime_default.query_memory_budget_bytes
+    );
+    assert_eq!(
+        converted.cte_recursion_depth,
+        runtime_default.cte_recursion_depth
     );
 }

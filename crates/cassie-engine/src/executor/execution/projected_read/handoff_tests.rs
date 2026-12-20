@@ -404,7 +404,7 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
                 &session,
                 &sql,
                 vec![],
-                crate::runtime::ExecutionMode::SimpleQuery,
+                cassie_runtime::cache::ExecutionMode::SimpleQuery,
                 &ordinary_controls,
             )
             .expect("bounded ordinary query");
@@ -479,7 +479,7 @@ fn should_keep_only_the_ordered_window_of_a_dense_rowstore_read() {
                 &session,
                 &sql,
                 vec![],
-                crate::runtime::ExecutionMode::SimpleQuery,
+                cassie_runtime::cache::ExecutionMode::SimpleQuery,
                 &ordinary_controls,
             )
             .expect("bounded ordinary top-k");
@@ -533,7 +533,7 @@ fn should_release_rejected_ordered_window_on_the_same_session() {
             "ORDER BY sort_key DESC NULLS LAST, marker ASC LIMIT 20",
         ),
         vec![],
-        crate::runtime::ExecutionMode::SimpleQuery,
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
         &controls,
     );
     let next = cassie
@@ -543,7 +543,7 @@ fn should_release_rejected_ordered_window_on_the_same_session() {
     // Assert
     assert!(matches!(
         rejected,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert_eq!(next.rows(), &[vec![Value::Int64(42)]]);
@@ -618,7 +618,7 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
     // Assert
     assert!(matches!(
         speculative_clone,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(schema_probe.current_query_memory_bytes(), 0);
     assert_eq!(rows.len(), 1);

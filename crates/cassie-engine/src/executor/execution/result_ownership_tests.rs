@@ -1,10 +1,10 @@
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use super::{ColumnMeta, QueryResult};
+use cassie_runtime::{ColumnMeta, QueryResult};
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
@@ -87,7 +87,7 @@ fn should_keep_admitted_directory_charged_after_row_construction_is_denied() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(empty);
     assert_eq!(live, header + directory);
@@ -153,7 +153,7 @@ fn should_preserve_existing_rows_when_overlapping_directory_growth_is_denied() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::ResourceLimit(_))
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(preserved);
     assert_eq!(count, 4);
@@ -166,7 +166,7 @@ fn should_preserve_existing_rows_when_overlapping_directory_growth_is_denied() {
 struct InterruptingValues<'a> {
     values: std::slice::Iter<'a, Value>,
     visits: &'a std::cell::Cell<usize>,
-    cancellation: &'a crate::runtime::QueryCancellationHandle,
+    cancellation: &'a cassie_runtime::controls::QueryCancellationHandle,
 }
 
 impl<'a> Iterator for InterruptingValues<'a> {
@@ -186,7 +186,7 @@ impl<'a> Iterator for InterruptingValues<'a> {
 #[test]
 fn should_cancel_during_admission_prepass_before_allocating_row_capacity() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits {
             query_memory_budget_bytes: 1_048_576,
@@ -213,7 +213,7 @@ fn should_cancel_during_admission_prepass_before_allocating_row_capacity() {
     // Assert
     assert!(matches!(
         denied,
-        Err(crate::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(
         visits.get(),
@@ -342,6 +342,40 @@ fn should_preserve_source_at_the_metadata_replacement_overlap_budget_frontier() 
 }
 
 #[test]
+fn should_keep_real_nan_bits_only_while_reusing_the_original_rows() {
+    // Arrange
+    use crate::types::{extended::ExtendedType, typed::TypedValue, DataType};
+
+    let controls = controls(64 * 1024);
+    let real = DataType::Extended(ExtendedType::Real);
+    let bits = 0x7fc0_1234;
+    let mut builder = QueryResult::try_builder(&controls).expect("admitted builder");
+    builder
+        .try_push_column(&ColumnMeta::from_data_type("source", &real))
+        .expect("column");
+    builder
+        .try_push_row(&[Value::Typed(TypedValue::Real(f32::from_bits(bits)))])
+        .expect("NaN row");
+    let result = builder.finish().expect("admitted result");
+    let renamed = [ColumnMeta::from_data_type("renamed", &real)];
+    let finite = [vec![Value::Typed(TypedValue::Real(1.5))]];
+
+    // Act
+    let rebuilt = result
+        .try_with_columns(&controls, &renamed)
+        .expect("rebuilt columns");
+    let replaced = rebuilt
+        .try_with_rows(&controls, &finite)
+        .expect("replaced rows");
+
+    // Assert
+    assert_eq!(result.real_nan_bits(0, 0), Some(bits));
+    assert_eq!(rebuilt.columns(), renamed);
+    assert_eq!(rebuilt.real_nan_bits(0, 0), Some(bits));
+    assert_eq!(replaced.real_nan_bits(0, 0), None);
+}
+
+#[test]
 fn should_keep_object_identifier_oids_when_only_column_metadata_is_rebuilt() {
     // Arrange
     let controls = controls(1_048_576);
@@ -376,4 +410,21 @@ fn should_keep_object_identifier_oids_when_only_column_metadata_is_rebuilt() {
     // Assert
     assert_eq!(rebuilt.object_oid(0, 0), Some(16_385));
     assert_eq!(replaced_rows.object_oid(0, 0), None);
+}
+
+#[test]
+fn should_expose_the_request_lease_as_result_admission() {
+    // Arrange
+    let controls = controls(1_048_576);
+    let result = result(&controls);
+
+    // Act
+    let admission: &cassie_core::request::RequestMemoryReservation = result.admission();
+    let admitted_bytes = admission.bytes();
+    let belongs_to_request = admission.belongs_to(controls.request_memory());
+
+    // Assert
+    assert!(admitted_bytes > 0);
+    assert!(belongs_to_request);
+    assert_eq!(admitted_bytes, controls.current_query_memory_bytes());
 }

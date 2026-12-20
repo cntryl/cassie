@@ -6,13 +6,14 @@
 //! fields of a composite column or cast in the SELECT list. The pass rewrites
 //! those forms into ordinary `ROW(...)` casts and field selections before
 //! binding, so the rest of the engine only sees constructs it already handles.
-use super::{BindingContext, CassieError, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{BindingContext, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{
     CastIdentity, FunctionCall, ParsedStatement, QueryStatement, FIELD_ACCESS_ALL,
     FIELD_ACCESS_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
 use crate::types::composite::CompositeRef;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 #[path = "whole_row_derived.rs"]
 mod derived;
@@ -39,7 +40,8 @@ fn scope_for(
     };
     let canonical = super::resolve_relation_name(path.as_str(), catalog, context).ok()?;
     // Reads never revalidate stored values, so the row type is unconstrained.
-    let row_type = catalog.relation_row_type_unconstrained(&canonical)?;
+    let row_type =
+        cassie_catalog::user_types::relation_row_type_unconstrained(catalog, &canonical)?;
     let schema = catalog.get_schema(&canonical)?;
     let binding = alias.map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned);
     Some(RowScope {
@@ -203,7 +205,7 @@ impl RowScope {
             return Ok(None);
         }
         let Some(descriptor) = self.composite_of(inner) else {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "0A000",
                 "(expression).* expansion is supported only for a column, table row or cast of a composite type"
                     .to_string(),
@@ -417,7 +419,7 @@ fn mentions_in_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {
 }
 
 fn unsupported_whole_row() -> CassieError {
-    crate::app::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "0A000",
         "a whole-row table reference is supported only in the projection, WHERE and ORDER BY of a single-table SELECT"
             .to_string(),

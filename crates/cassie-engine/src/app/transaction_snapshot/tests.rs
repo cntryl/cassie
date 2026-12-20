@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{TransactionIsolation, TransactionModes};
+use cassie_runtime::controls::QueryCancellationHandle;
 
 fn fixture() -> (Cassie, CassieSession, ParsedStatement) {
     let cassie =
@@ -322,7 +322,7 @@ fn should_select_encoding_descriptor_authority_for_each_isolation_scope() {
             .expect("publish later descriptor");
 
         // Act
-        let scope = crate::midge::adapter::StatementReadScope::enter(Some(&owner));
+        let scope = crate::app::StatementReadScope::enter(Some(&owner));
         let schema = cassie
             .midge
             .row_schema("rr_descriptor_authority")

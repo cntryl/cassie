@@ -1,16 +1,18 @@
 use super::{
     catalog, projected_read, BatchRow, Cassie, CassieSession, Expr, FunctionMeta, HashMap, HashSet,
-    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, SelectItem, Value,
+    LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
     IndexMeta,
 };
-use crate::midge::adapter::{
-    ColumnBatchAggregateDecision, ColumnBatchAggregateSpec, ControlledColumnBatchSummaryDecision,
-};
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
 use crate::types::semantic::compare_values;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{
+    ColumnBatchAggregateDecision, ColumnBatchAggregateSpec, ControlledColumnBatchSummaryDecision,
+};
 
 pub(super) fn try_execute_column_batch_aggregate(
     cassie: &Cassie,
@@ -199,7 +201,7 @@ struct FilteredAggregateExecution<'a> {
     controls: &'a QueryExecutionControls,
     collection: &'a str,
     fields: &'a [String],
-    encoded_filter: &'a crate::midge::adapter::ColumnBatchScanFilter,
+    encoded_filter: &'a cassie_storage::adapter::ColumnBatchScanFilter,
     specs: &'a [AggregateSummarySpec],
 }
 
@@ -455,7 +457,7 @@ fn avg_value(
         );
         return crate::types::extended::numeric::math::divide(&total, &count)
             .map(|mean| Some(Value::Typed(crate::types::typed::TypedValue::Numeric(mean))))
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::TypeInput(error)));
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)));
     }
     if !floating_summary_fold_is_exact(&summaries) {
         return Ok(None);

@@ -1,7 +1,8 @@
 use cassie::app::{Cassie, CassieSession, CassieSnapshotOptions, ProjectionManifestExportOptions};
-use cassie::midge::adapter::{decode_column_batch_manifest_for_test, RowHashRecord, StorageFamily};
 use cassie::sql::ast::{ProjectionRepairScope, QueryStatement};
 use cassie::types::Value;
+use cassie_storage::adapter::{RowHashRecord, StorageFamily, StoredHashState};
+use cassie_storage::column_batch_format_v1::decode_column_batch_manifest_for_test;
 
 use super::support_sql as support;
 use support::*;
@@ -10,7 +11,7 @@ fn corrupt_first_row_hash(cassie: &Cassie, collection: &str) {
     let collection = canonical_test_collection(cassie, collection);
     let mut row_hash = cassie.midge.list_row_hashes(&collection).unwrap()[0].clone();
     let key = row_hash_storage_key(cassie, &collection, &row_hash.row_id);
-    row_hash.state = cassie::midge::adapter::StoredHashState::Stale;
+    row_hash.state = StoredHashState::Stale;
     let mut tx = cassie
         .midge
         .data_tx(cntryl_midge::TransactionMode::ReadWrite)

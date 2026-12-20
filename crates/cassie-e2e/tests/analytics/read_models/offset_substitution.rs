@@ -2,8 +2,8 @@
 
 use super::support_read_equivalence::{sql, with_fixture};
 use cassie::app::Cassie;
-use cassie::executor::ColumnMeta;
 use cassie::types::Value;
+use cassie_runtime::ColumnMeta;
 
 const BASE_QUERY: &str = "SELECT n,note FROM ap_offset_source ORDER BY n";
 

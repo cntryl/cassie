@@ -1,8 +1,9 @@
 //! Finite variadic TEXT paths over native JSON document identities.
 use super::super::{QueryError, ScalarValue, Value};
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
-use crate::{app::CassieError, runtime::QueryExecutionControls};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_path_raw_function_tests.rs"]
@@ -129,7 +130,7 @@ fn path_function_borrowed(
             },
         )
     })?;
-    let decoded_bytes = crate::runtime::accounted::json::serialized_decode_bytes(input_bytes)?;
+    let decoded_bytes = cassie_runtime::accounted::json::serialized_decode_bytes(input_bytes)?;
     let estimated_bytes = add(mul(decoded_bytes, 2)?, mul(input_bytes.max(8), 8)?)?;
     let mut reservation = controls
         .map(|controls| controls.reserve_query_memory(estimated_bytes))
@@ -331,7 +332,7 @@ fn document_arg(
 ) -> Result<
     (
         serde_json::Value,
-        Option<crate::runtime::accounted::Accounted<serde_json::Value>>,
+        Option<cassie_runtime::accounted::Accounted<serde_json::Value>>,
     ),
     QueryError,
 > {
@@ -339,14 +340,14 @@ fn document_arg(
         Value::Json(value) => Ok((value.clone(), None)),
         Value::String(value) => {
             if let Some(controls) = controls {
-                let parsed = crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+                let parsed = cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                     value.as_bytes(),
                     controls,
                 )
                 .map_err(|error| value_parse_error(error, value.as_bytes()))?;
                 return Ok((parsed, None));
             }
-            let parsed = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+            let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
                 value.as_bytes(),
                 None,
             )
@@ -358,15 +359,15 @@ fn document_arg(
 }
 
 fn value_parse_error(
-    error: crate::runtime::accounted::json_arena::ValueParseError,
+    error: cassie_runtime::accounted::json_arena::ValueParseError,
     input: &[u8],
 ) -> QueryError {
     match error {
-        crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
-            CassieError::Execution(crate::runtime::accounted::json_arena::syntax_error(input))
+        cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
+            CassieError::Execution(cassie_runtime::accounted::json_arena::syntax_error(input))
                 .into()
         }
-        crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
+        cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
 }
 
@@ -485,7 +486,7 @@ fn evaluate_path(
     let path_text = right.as_str().ok_or_else(|| {
         CassieError::Execution("JSONPATH operator requires a JSONPATH value".into())
     })?;
-    let document = crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
+    let document = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
         document_text.as_bytes(),
         controls,
     )
@@ -593,7 +594,7 @@ fn extract_segments(
     };
     let scratch = add(
         mul(
-            crate::runtime::accounted::json::serialized_decode_bytes(bytes)?,
+            cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?,
             2,
         )?,
         mul(expanded.max(8), 8)?,
@@ -634,10 +635,9 @@ fn extract_segments(
 #[cfg(test)]
 mod tests {
     use super::{evaluate, sql_json_exists, QueryError, Value};
-    use crate::{
-        config::CassieRuntimeLimits,
-        runtime::{QueryCancellationHandle, QueryExecutionControls},
-    };
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]
@@ -795,13 +795,15 @@ mod tests {
         // Assert
         assert!(matches!(
             denied,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         assert!(matches!(
             interrupted,
-            Err(QueryError::Cassie(crate::app::CassieError::QueryCanceled))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::QueryCanceled
+            ))
         ));
         assert_eq!(scarce.current_query_memory_bytes(), 0);
         assert_eq!(canceled.current_query_memory_bytes(), 0);
@@ -830,9 +832,9 @@ mod tests {
         // Assert
         assert!(matches!(
             denied,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         assert_eq!(scarce.current_query_memory_bytes(), 0);
     }
@@ -864,7 +866,8 @@ mod tests {
 #[cfg(test)]
 mod expansion_tests {
     use super::{evaluate, Value};
-    use crate::{config::CassieRuntimeLimits, runtime::QueryExecutionControls};
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::Instant;
 
     #[test]

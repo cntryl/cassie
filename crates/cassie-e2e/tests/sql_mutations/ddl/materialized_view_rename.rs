@@ -1,8 +1,9 @@
 //! Selected SQL materialized-view rename lifecycle.
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const SETUP: &[&str] = &[
     "CREATE TABLE rename_source (value INT)",
@@ -305,10 +306,10 @@ fn should_recover_committed_materialized_rename_after_local_restart() {
 fn should_preserve_original_materialized_view_when_metadata_commit_fails() {
     // Arrange
     let fixture = sql_fixture("mv-rename-storage-failure", SETUP);
-    cassie::midge::adapter::set_projection_metadata_persistence_failure_point(true);
+    cassie_storage::adapter::set_projection_metadata_persistence_failure_point(true);
     // Act
     let failure = fixture.execute("ALTER MATERIALIZED VIEW rename_before RENAME TO rename_after");
-    cassie::midge::adapter::set_projection_metadata_persistence_failure_point(false);
+    cassie_storage::adapter::set_projection_metadata_persistence_failure_point(false);
     // Assert
     assert!(failure.is_err());
     assert_eq!(

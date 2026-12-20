@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::{Cassie, CassieError};
-use cassie::midge::adapter::Midge;
+use cassie::app::Cassie;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::Midge;
 
 use super::workloads::BenchContext;
 

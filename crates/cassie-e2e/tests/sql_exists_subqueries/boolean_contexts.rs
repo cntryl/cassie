@@ -1,6 +1,6 @@
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn correlated_fixture(label: &str) -> SqlFixture {
     sql_fixture(

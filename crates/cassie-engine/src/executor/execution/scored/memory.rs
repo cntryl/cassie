@@ -1,13 +1,14 @@
-use super::candidate::{push_top_k, ScoredSearchCandidate};
 use super::{
     AnalyzerConfig, BatchRow, BinaryHeap, FulltextIndexOptions, HybridTopKSpec, QueryError,
-    QueryExecutionControls, TokenizedFulltextDocument, TokenizedHybridDocument, Value,
+    TokenizedFulltextDocument, TokenizedHybridDocument, Value,
 };
+use cassie_executor::retrieval::ranked_candidate::{push_top_k, RankedCandidate};
+use cassie_runtime::controls::QueryExecutionControls;
 
-type Reservation = crate::runtime::QueryMemoryReservation;
+type Reservation = cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct AccountedScoredCandidates {
-    candidates: BinaryHeap<ScoredSearchCandidate>,
+    candidates: BinaryHeap<RankedCandidate>,
     memory: Reservation,
     heap_bytes: usize,
 }
@@ -18,7 +19,7 @@ impl AccountedScoredCandidates {
         top_needed: usize,
     ) -> Result<Self, QueryError> {
         let capacity = top_needed.saturating_add(1);
-        let heap_bytes = capacity.saturating_mul(std::mem::size_of::<ScoredSearchCandidate>());
+        let heap_bytes = capacity.saturating_mul(std::mem::size_of::<RankedCandidate>());
         let memory = controls.reserve_query_memory(heap_bytes)?;
         Ok(Self {
             candidates: BinaryHeap::with_capacity(capacity),
@@ -38,7 +39,7 @@ impl AccountedScoredCandidates {
         push_top_k(
             &mut self.candidates,
             top_needed,
-            ScoredSearchCandidate {
+            RankedCandidate {
                 sort_value,
                 score,
                 id: id.to_string(),
@@ -51,7 +52,7 @@ impl AccountedScoredCandidates {
     pub(super) fn try_push_existing(
         &mut self,
         top_needed: usize,
-        candidate: ScoredSearchCandidate,
+        candidate: RankedCandidate,
     ) -> Result<(), QueryError> {
         self.memory.try_grow(candidate.id.len())?;
         push_top_k(&mut self.candidates, top_needed, candidate);
@@ -59,7 +60,7 @@ impl AccountedScoredCandidates {
         Ok(())
     }
 
-    pub(super) fn into_parts(self) -> (BinaryHeap<ScoredSearchCandidate>, Reservation) {
+    pub(super) fn into_parts(self) -> (BinaryHeap<RankedCandidate>, Reservation) {
         (self.candidates, self.memory)
     }
 
@@ -171,7 +172,7 @@ pub(super) fn reserve_hybrid_fallback_search_context(
 
 pub(super) fn reserve_tokenized_fulltext_documents(
     controls: &QueryExecutionControls,
-    documents: &[crate::midge::adapter::DocumentRef],
+    documents: &[cassie_storage::adapter::DocumentRef],
     text_field: &str,
     analyzer: &AnalyzerConfig,
 ) -> Result<Reservation, QueryError> {
@@ -217,12 +218,13 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{AccountedScoredCandidates, QueryExecutionControls, ScoredSearchCandidate};
+    use super::{AccountedScoredCandidates, RankedCandidate};
+    use cassie_runtime::controls::QueryExecutionControls;
 
     #[test]
     fn should_reserve_before_retaining_a_scored_candidate_given_an_exhausted_budget() {
         // Arrange
-        let heap_bytes = 2 * std::mem::size_of::<ScoredSearchCandidate>();
+        let heap_bytes = 2 * std::mem::size_of::<RankedCandidate>();
         let controls = QueryExecutionControls::from_limits(
             &CassieRuntimeLimits {
                 query_memory_budget_bytes: heap_bytes + 3,

@@ -6,11 +6,10 @@ pub(crate) use expressions::{
     data_type_for_parameter_oid, infer_expr_type, integer_literal_type, known_expr_type,
 };
 
-#[path = "inference_types.rs"]
-mod types;
-pub(crate) use types::common_case_type;
 #[path = "inference_projection.rs"]
 mod projection;
+#[path = "inference_types.rs"]
+mod types;
 use projection::projection_schema;
 #[path = "inference_aliases.rs"]
 mod aliases;
@@ -19,9 +18,10 @@ mod set;
 pub(super) use set::{common_set_numeric_type, resolve_set_types, resolved_set_type};
 
 use super::{
-    virtual_views, BinaryOp, CassieError, Catalog, CommonTableExpression, CteQuery, DataType, Expr,
-    FieldSchema, FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
+    virtual_views, BinaryOp, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FieldSchema,
+    FunctionCall, HashMap, QuerySource, Schema, SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 /// # Errors
 ///
@@ -261,7 +261,7 @@ pub fn cte_collection_schema(
     ctes: &[CommonTableExpression],
     name: &str,
     catalog: &Catalog,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let functions = catalog.list_functions();
     let user_functions = crate::catalog::function_resolution::functions_for_scope(
         &functions,
@@ -280,18 +280,18 @@ pub(crate) fn cte_collection_schema_with_functions(
     name: &str,
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let mut in_scope: HashMap<String, Schema> = HashMap::new();
     for cte in ctes {
         let schema = infer_cte_schema(cte, catalog, &in_scope, user_functions).ok()?;
         let cte_name = cte.name.clone();
         if cte_name == name {
-            return Some(crate::catalog::CollectionSchema {
+            return Some(cassie_catalog::CollectionSchema {
                 collection: name.to_string(),
                 fields: schema
                     .fields
                     .into_iter()
-                    .map(|field| crate::catalog::FieldMeta {
+                    .map(|field| cassie_catalog::FieldMeta {
                         name: field.name,
                         data_type: field.data_type,
                         domain: None,

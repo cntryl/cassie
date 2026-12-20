@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use cassie::midge::Midge;
+use cassie_storage::adapter::Midge;
 
 #[derive(Clone, Copy)]
 pub(super) enum RetrievalPhase {

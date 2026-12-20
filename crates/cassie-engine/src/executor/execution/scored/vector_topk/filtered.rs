@@ -7,6 +7,7 @@
 //! a labelled reason. Selection rules live in `docs/vector-filtered-search-contract.md`.
 
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 
 use std::collections::BinaryHeap;
 use std::time::Instant;
@@ -19,9 +20,7 @@ use super::super::vector_filtered::{
     eligible_subset, select_strategy, usable_ann_index, AnnQueryShape, EligibleSubset,
     FilteredSelection,
 };
-use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK, SqlVectorCandidate,
-};
+use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::source_generation_matches;
 use super::exact::validate_exact_vector;
 use super::{
@@ -30,9 +29,10 @@ use super::{
     LogicalPlan, QueryError, SortDirection, Value, VectorDistanceTopKSpec, VectorTopKShape,
 };
 use crate::embeddings::VectorIndexRecord;
-use crate::runtime::{
-    FilteredVectorWork, QueryExecutionControls, QueryMemoryReservation, QueryScoringTestBoundary,
-};
+use crate::runtime::FilteredVectorWork;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) struct FilteredVectorRequest<'a> {
     pub(super) session: Option<&'a CassieSession>,
@@ -50,7 +50,7 @@ struct Context<'a> {
 }
 
 struct Reranked {
-    top: BinaryHeap<SqlVectorCandidate>,
+    top: BinaryHeap<RankedCandidate>,
     memory: QueryMemoryReservation,
     candidates: usize,
 }
@@ -299,7 +299,7 @@ fn rerank<'a>(
         candidates = candidates.saturating_add(1);
         let score = spec.exact_distance(&vector);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: id.clone(),

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 const COMPLETED_OPERATION_LIMIT: usize = 1_024;
 
@@ -203,7 +203,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{cancel, owner_fingerprint, register, CancelError, RegisterError, Registration};
-    use crate::runtime::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryCancellationHandle;
 
     thread_local! {
         static FINISH_AT_CANCEL_WAIT: RefCell<Option<Registration>> = const { RefCell::new(None) };

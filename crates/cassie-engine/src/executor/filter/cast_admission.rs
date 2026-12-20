@@ -1,7 +1,7 @@
 //! Admission for reached casts that can expand a compact scalar input.
 use super::{DataType, EvalContext, QueryError, ScalarValue, Value};
-use crate::executor::retained_memory::{add, mul, numeric_input_bytes, value_clone_bytes};
 use crate::types::{extended::numeric, typed::TypedValue};
+use cassie_runtime::memory::retained::{add, mul, numeric_input_bytes, value_clone_bytes};
 
 pub(super) fn target(
     target: &DataType,
@@ -35,7 +35,7 @@ pub(super) fn value(
         match value {
             ScalarValue::Str(text) | ScalarValue::Json(text) => {
                 crate::types::jsonb::input_text_len(text)
-                    .map_err(crate::app::CassieError::TypeInput)?
+                    .map_err(cassie_runtime::CassieError::TypeInput)?
             }
             _ => 0,
         }
@@ -58,7 +58,7 @@ pub(super) fn value(
 pub(super) fn value_workspace_bytes(value: &Value) -> Result<usize, QueryError> {
     let bytes = value_clone_bytes(value)?;
     let formatted = match value {
-        Value::Json(document) => crate::executor::retained_memory::serialized_json_bytes(document)?,
+        Value::Json(document) => cassie_runtime::memory::retained::serialized_json_bytes(document)?,
         Value::Typed(TypedValue::Numeric(numeric::Numeric::Finite { mantissa, scale })) => {
             // Binary bit count bounds decimal digits; display-scale padding is
             // independent of the retained coefficient's allocation.

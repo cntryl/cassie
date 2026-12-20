@@ -93,7 +93,7 @@ fn attribute_number(name: &str, value: &Value) -> Result<Option<i32>, QueryError
     integer_argument(name, value)?
         .map(|value| {
             i32::try_from(value).map_err(|_| {
-                QueryError::Cassie(crate::app::CassieError::Execution(
+                QueryError::Cassie(cassie_runtime::CassieError::Execution(
                     "integer out of range".to_owned(),
                 ))
             })
@@ -116,7 +116,7 @@ mod tests {
 
         // Assert
         assert!(
-            matches!(result, Err(crate::executor::QueryError::Cassie(crate::app::CassieError::Execution(message))) if message == "integer out of range")
+            matches!(result, Err(crate::executor::QueryError::Cassie(cassie_runtime::CassieError::Execution(message))) if message == "integer out of range")
         );
     }
 

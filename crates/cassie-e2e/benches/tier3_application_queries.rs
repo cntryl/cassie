@@ -7,6 +7,7 @@
 //!
 //! `BENCH_APPLICATION_PROFILE=<directory>` then profiles each query in a
 //! separate loop and reports where its CPU time goes by stage and function.
+//! `BENCH_APPLICATION_OBSERVE=1` runs a separate embedded work diagnostic.
 
 use std::time::Instant;
 
@@ -23,6 +24,8 @@ mod classify;
 mod fixture;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
+#[path = "tier3_application_queries/observation.rs"]
+mod observation;
 #[path = "support/pgwire_listener.rs"]
 mod pgwire_listener;
 #[cfg(unix)]
@@ -48,6 +51,7 @@ struct Settings {
     samples: usize,
     filter: Option<String>,
     pgwire: bool,
+    observe: bool,
     profile: Option<Profiling>,
 }
 
@@ -71,11 +75,24 @@ impl Settings {
             matches!(client.as_str(), "embedded" | "pgwire"),
             "BENCH_APPLICATION_CLIENT must be embedded or pgwire"
         );
-        let samples = number("BENCH_APPLICATION_SAMPLES", 20);
-        assert!(
-            (1..=100_000).contains(&samples),
-            "sample count must be in 1..=100000"
-        );
+        let pgwire = client == "pgwire";
+        let profile = setting("BENCH_APPLICATION_PROFILE");
+        let observe = observation::enabled(
+            setting("BENCH_APPLICATION_OBSERVE").as_deref(),
+            pgwire,
+            profile.is_some(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let samples = if observe {
+            0
+        } else {
+            let samples = number("BENCH_APPLICATION_SAMPLES", 20);
+            assert!(
+                (1..=100_000).contains(&samples),
+                "sample count must be in 1..=100000"
+            );
+            samples
+        };
         Self {
             storage_mode,
             budget_bytes: number("BENCH_APPLICATION_QUERY_MIB", 256)
@@ -85,8 +102,9 @@ impl Settings {
             warmups: number("BENCH_APPLICATION_WARMUPS", 3),
             samples,
             filter: setting("BENCH_APPLICATION_FILTER"),
-            pgwire: client == "pgwire",
-            profile: setting("BENCH_APPLICATION_PROFILE").map(|directory| {
+            pgwire,
+            observe,
+            profile: profile.map(|directory| {
                 assert!(
                     !directory.is_empty(),
                     "BENCH_APPLICATION_PROFILE names a directory"
@@ -138,6 +156,10 @@ fn main() {
     let settings = Settings::from_env();
     let started = Instant::now();
     let selected = workloads(settings.filter.as_deref());
+    if settings.observe {
+        observe(&selected, &settings);
+        return;
+    }
     println!(
         "{}",
         json!({
@@ -164,6 +186,37 @@ fn main() {
     );
     for workload in &selected {
         benchmark(workload, &settings);
+    }
+}
+
+fn observe(workloads: &[Workload], settings: &Settings) {
+    println!(
+        "{}",
+        json!({
+            "event": "observation_profile",
+            "client": "embedded",
+            "storage": settings.storage_mode,
+            "seed": 42,
+            "scale": 1,
+            "fixture_sha256": FIXTURE_SHA256,
+            "filter": settings.filter,
+            "selected_queries": workloads.iter().map(|w| w.queries.len()).sum::<usize>(),
+            "warmups": settings.warmups,
+            "observed_requests_per_query": 1,
+            "query_budget_bytes": settings.budget_bytes,
+            "result_cache": "disabled",
+        })
+    );
+    for workload in workloads {
+        let db = Database::seed(workload, &settings.storage_mode, settings.budget_bytes);
+        for query in &workload.queries {
+            for _ in 0..settings.warmups {
+                query
+                    .verify(&db.execute(&query.sql))
+                    .unwrap_or_else(|error| panic!("{error}"));
+            }
+            println!("{}", observation::receipt(&db, &workload.name, query));
+        }
     }
 }
 

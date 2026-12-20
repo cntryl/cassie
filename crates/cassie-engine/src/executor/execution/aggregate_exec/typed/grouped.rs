@@ -7,22 +7,22 @@
 use super::group_key::{group_bytes, lane_key, same_key, supported_count_input, supported_key};
 use super::{float_input, input_supported, predicate, PreparedSpecs, State};
 use crate::app::{Cassie, CassieSession};
-use crate::catalog::CollectionSchema;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::operator::{Demand, Operator, Scan};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::sort;
 use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.
@@ -529,7 +529,7 @@ impl Shape {
 }
 
 /// Resolves an unqualified column reference to its schema field.
-fn resolve<'a>(schema: &'a CollectionSchema, name: &str) -> Option<&'a crate::catalog::FieldMeta> {
+fn resolve<'a>(schema: &'a CollectionSchema, name: &str) -> Option<&'a cassie_catalog::FieldMeta> {
     let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     if reference.is_qualified() {
         return None;

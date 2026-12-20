@@ -1,7 +1,7 @@
 //! Fold admitted integer bound constants at planning time without applying bounds.
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(crate) fn check(
     expression: &Expr,
@@ -10,7 +10,7 @@ pub(crate) fn check(
     controls.check_interruption()?;
     // Semantic admission owns unsupported forms. It also supplies the finite
     // depth envelope before the integer evaluator or parameter walk recurses.
-    if !super::is_admitted(expression) || expression.contains_subquery() {
+    if !cassie_planner::logical::is_admitted(expression) || expression.contains_subquery() {
         return Ok(());
     }
     check_admitted(expression, controls)

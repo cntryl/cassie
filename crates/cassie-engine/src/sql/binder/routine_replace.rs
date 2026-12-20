@@ -7,11 +7,12 @@
 //! redefinition with another parameter list is rejected (0A000) instead of
 //! replacing the existing routine. Routine ownership is not recorded, so the
 //! owner check of `CREATE OR REPLACE` is not enforced.
-use super::{CassieError, Catalog};
-use crate::app::DiagnosticError;
+use super::Catalog;
 use crate::catalog::FunctionArgMeta;
 use crate::sql::ast::FunctionArg;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 fn diagnostic(code: &'static str, message: String) -> CassieError {
     DiagnosticError::new(code, message).into()

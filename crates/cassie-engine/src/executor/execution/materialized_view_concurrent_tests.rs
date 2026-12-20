@@ -3,11 +3,12 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::catalog::ProjectionVersionState;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 thread_local! {
     static CANCEL_BEFORE_ACTIVATION: RefCell<Option<QueryCancellationHandle>> = const {
@@ -567,7 +568,7 @@ fn should_reject_terminal_refresh_cleanup_while_storage_requires_recovery() {
     let (cassie, _, previous_version) = materialized_view_with_unique_index();
     let cancellation = QueryCancellationHandle::new();
     cancellation.cancel();
-    let controls = crate::runtime::QueryExecutionControls::with_cancellation(
+    let controls = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
         cancellation,

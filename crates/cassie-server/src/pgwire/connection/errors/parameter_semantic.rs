@@ -4,10 +4,11 @@ use std::fmt::{self, Write};
 use std::mem::size_of;
 
 use super::{PgWireError, PgWireSeverity};
-use crate::app::CassieError;
-use crate::executor::retained_memory::add;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ParameterSemanticDiagnostic;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(super) struct AdmittedErrorFrame {
@@ -58,7 +59,7 @@ impl PgWireError {
         let mut message = String::new();
         message
             .try_reserve_exact(message_size)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if message.capacity() > message_size {
             return Err(capacity_error());
         }
@@ -81,7 +82,7 @@ impl PgWireError {
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(frame_size)
-            .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+            .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
         if bytes.capacity() > frame_size {
             return Err(capacity_error());
         }

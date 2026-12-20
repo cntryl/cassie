@@ -384,8 +384,8 @@ impl Default for CassieRuntimeLimits {
             execution_result_cache_enabled: ExecutionResultCacheEnabled::enabled(),
             execution_result_cache_max_entries: 64,
             execution_result_cache_max_bytes: 64 * 1024 * 1024,
-            lane_cache_max_bytes: crate::midge::adapter::DEFAULT_LANE_CACHE_MAX_BYTES,
-            row_cache_max_bytes: crate::midge::adapter::DEFAULT_ROW_CACHE_MAX_BYTES,
+            lane_cache_max_bytes: cassie_storage::adapter::DEFAULT_LANE_CACHE_MAX_BYTES,
+            row_cache_max_bytes: cassie_storage::adapter::DEFAULT_ROW_CACHE_MAX_BYTES,
             plan_cache_entries: 128,
             cf2_plan_ttl_seconds: 900,
             cf2_plan_candidate_ttl_seconds: 300,
@@ -750,3 +750,19 @@ fn parse_operator_switching_enabled_from(
 
 #[cfg(test)]
 mod tests;
+
+impl From<&CassieRuntimeLimits> for cassie_runtime::controls::ExecutionSettings {
+    /// Reads the ambient REST deadline of the calling worker, so convert when
+    /// the request's controls are created.
+    fn from(limits: &CassieRuntimeLimits) -> Self {
+        Self {
+            query_timeout_ms: limits.query_timeout_ms,
+            max_result_rows: limits.max_result_rows,
+            query_memory_budget_bytes: limits.query_memory_budget_bytes,
+            cte_recursion_depth: limits.cte_recursion_depth,
+            rest_deadline:
+                cassie_storage::adapter::NativePublicationControlScope::current_rest_deadline(),
+            builtin_array_element_oid: cassie_catalog::builtin_identity::builtin_array_element_oid,
+        }
+    }
+}

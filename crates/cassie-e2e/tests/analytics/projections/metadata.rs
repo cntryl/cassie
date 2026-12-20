@@ -1,6 +1,6 @@
 use super::support_read_equivalence::{sql, with_fixture};
-use cassie::executor::ColumnMeta;
 use cassie::types::Value;
+use cassie_runtime::ColumnMeta;
 
 fn expected_columns() -> Vec<ColumnMeta> {
     vec![

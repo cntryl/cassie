@@ -33,7 +33,7 @@ pub(super) fn decode(parameter: &[u8]) -> io::Result<Value> {
     }
     let text = super::utf8_text::decode(document)?;
     crate::types::jsonb::canonical(text).map_err(input_error)?;
-    crate::runtime::accounted::json_arena::parse_value_with_optional_controls(text.as_bytes(), None)
+    cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(text.as_bytes(), None)
         .map(|parsed| Value::Json(parsed.get().clone()))
         .map_err(|_| invalid_data("jsonb"))
 }

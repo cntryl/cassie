@@ -1,6 +1,7 @@
 use super::{catalog, refresh_table_cardinality_stats, Cassie, QueryError};
-use crate::app::{CassieError, CassieSession};
+use crate::app::CassieSession;
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 /// The column of an `ALTER TABLE ... ADD COLUMN`.
 pub(super) struct NewColumn<'a> {
@@ -65,7 +66,7 @@ pub(super) fn alter_table_add_column(
     )?;
 
     let atomic_storage = session.is_none_or(|session| session.transaction_status() == "idle")
-        && !crate::midge::Midge::legacy_field_add_failure_injected();
+        && !cassie_storage::adapter::Midge::legacy_field_add_failure_injected();
     let sequences = super::super::sequence_command::prepare_add_column_sequences(
         cassie,
         data_type,
@@ -116,7 +117,7 @@ fn reject_unverifiable_legacy_default(
     data_type: &DataType,
     constraints: &[crate::catalog::FieldConstraint],
     pending: bool,
-    existing_field: Option<&crate::catalog::FieldMeta>,
+    existing_field: Option<&cassie_catalog::FieldMeta>,
 ) -> Result<(), QueryError> {
     let unverifiable_legacy_default = constraints.iter().find_map(|constraint| {
         if !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
@@ -139,7 +140,7 @@ fn reject_unverifiable_legacy_default(
     if let Some(reason) = unverifiable_legacy_default.filter(|_| {
         pending && existing_field.is_some_and(|existing| existing.data_type == *data_type)
     }) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "55000",
             format!("column '{field}' is durable with a pending backfill; {reason}"),
         ))

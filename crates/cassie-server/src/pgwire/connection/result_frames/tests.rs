@@ -5,9 +5,10 @@ use super::super::codecs::{
 };
 use super::{cell_bytes, QueryResultFrames};
 use crate::config::CassieRuntimeLimits;
-use crate::executor::{ColumnMeta, QueryResult};
-use crate::runtime::QueryExecutionControls;
 use crate::types::{Value, Vector};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 fn cells() -> Vec<(i64, Value)> {
     vec![

@@ -1,7 +1,8 @@
 //! Bind USING cast provenance against the current per-operation schema.
-use super::{AlterTableOperation, BindingContext, CassieError, Catalog, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema};
 use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes};
 use crate::types::FieldSchema;
+use cassie_runtime::CassieError;
 
 pub(super) fn bind(
     operation: &mut AlterTableOperation,

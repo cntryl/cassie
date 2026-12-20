@@ -1,6 +1,6 @@
 //! Operator selection precedes coercion to the pagination integer domain.
-use crate::app::CassieError;
 use crate::sql::{ast::Expr, binder, FieldTypeMap};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(expression: &Expr) -> Result<(), CassieError> {
     validate_at_depth(expression, 0)

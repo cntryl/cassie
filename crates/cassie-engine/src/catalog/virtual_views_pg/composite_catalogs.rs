@@ -119,7 +119,9 @@ pub(super) fn attribute_rows(catalog: &Catalog, current_database: Option<&str>) 
 /// with `typtype = 'c'` and `typrelid` set to the table.
 fn relation_type_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
-    for (table, _, descriptor) in catalog.list_relation_row_types(current_database) {
+    for (table, _, descriptor) in
+        cassie_catalog::user_types::list_relation_row_types(catalog, current_database)
+    {
         let namespace = crate::catalog::RelationId::parse_canonical(&table).map_or_else(
             // An unscoped catalog stores `schema.name` without its database.
             || match crate::catalog::parse_name(&table) {
@@ -168,7 +170,6 @@ pub(super) fn relation_reltype(catalog: &Catalog, kind: &str, name: &str) -> i64
     if kind != "r" {
         return 0;
     }
-    catalog
-        .relation_row_type(name)
+    cassie_catalog::user_types::relation_row_type(catalog, name, true)
         .map_or(0, |row_type| i64::from(row_type.oid))
 }

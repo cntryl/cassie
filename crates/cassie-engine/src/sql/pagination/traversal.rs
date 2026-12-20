@@ -1,10 +1,10 @@
 //! Visit bounds in the complete statement tree before planning any source.
 
-use crate::app::CassieError;
 use crate::sql::ast::{
     CteQuery, Expr, InsertSource, ParsedStatement, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 type Visitor<'a> = dyn FnMut(&mut Option<Expr>, bool) -> Result<(), CassieError> + 'a;
 
@@ -21,7 +21,7 @@ pub(super) fn visit_statement(
 pub(super) fn visit_reached_statement(
     statement: &mut ParsedStatement,
     visitor: &mut Visitor<'_>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), CassieError> {
     visit_statement_with_controls(statement, visitor, Some(controls))
 }
@@ -29,7 +29,7 @@ pub(super) fn visit_reached_statement(
 fn visit_statement_with_controls(
     statement: &mut ParsedStatement,
     visitor: &mut Visitor<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     match &mut statement.statement {
         QueryStatement::Select(select) => visit_select(select, visitor, controls),
@@ -87,13 +87,13 @@ fn visit_statement_with_controls(
 fn visit_select(
     select: &mut SelectStatement,
     visitor: &mut Visitor<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     visitor(&mut select.limit, false)?;
     visitor(&mut select.offset, true)?;
     let live = controls
         .filter(|_| !select.ctes.is_empty())
-        .map(|controls| crate::executor::reached_ctes(select, controls))
+        .map(|controls| cassie_planner::used(&cassie_planner::SelectParts::of(select), controls))
         .transpose()?;
     for (index, cte) in select.ctes.iter_mut().enumerate() {
         if live.as_ref().is_some_and(|mask| !mask.contains(index)) {
@@ -134,7 +134,7 @@ fn visit_select(
 fn visit_items(
     items: &mut [SelectItem],
     visitor: &mut Visitor<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     for item in items {
         match item {
@@ -166,7 +166,7 @@ fn visit_items(
 fn visit_source(
     source: &mut QuerySource,
     visitor: &mut Visitor<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     match source {
         QuerySource::Values { rows } => {
@@ -197,7 +197,7 @@ fn visit_source(
 fn visit_expr(
     expr: &mut Expr,
     visitor: &mut Visitor<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), CassieError> {
     match expr {
         Expr::Exists(statement) => visit_statement_with_controls(statement, visitor, controls)?,

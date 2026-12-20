@@ -1,10 +1,11 @@
 //! Bounded propagation of a pure, single VALUES row after SQL binding.
 use super::logical::LogicalPlan;
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, QuerySource, SelectItem};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
+use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 struct Input<'a> {
@@ -83,7 +84,7 @@ pub(crate) fn inline(
     let mut memory = controls.reserve_query_memory(add(qualifier_bytes, names_bytes)?)?;
     let input = Input {
         cells,
-        qualifier: alias.map(crate::sql::binder::alias_row_qualifier),
+        qualifier: alias.map(cassie_binder::aliases::qualifier),
         names: (!names.is_empty()).then(|| {
             names
                 .iter()

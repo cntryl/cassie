@@ -1,10 +1,11 @@
 use std::future::{ready, Ready};
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
+use cassie_runtime::CassieError;
 
 use super::context::{
     benchmark_data_dir, configure_benchmark_environment, prepare_collection, BenchContext,

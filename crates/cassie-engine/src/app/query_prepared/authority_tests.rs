@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::FailureAuthority;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::cache::ExecutionMode;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -115,7 +116,8 @@ fn should_admit_idle_pgwire_commit_through_the_ordinary_worker_cap() {
 fn should_keep_replacement_healthy_after_old_worker_error() {
     const CASE: &str = "private_stale_worker";
     if !crate::app::query_failure_watchdog::enter_child(
-        "app::query_prepared::authority_tests::should_keep_replacement_healthy_after_old_worker_error", CASE,
+        "app::query_prepared::authority_tests::should_keep_replacement_healthy_after_old_worker_error",
+        CASE,
     ) {
         return;
     }
@@ -174,6 +176,9 @@ fn should_keep_replacement_healthy_after_old_worker_error() {
     }
     crate::app::query_failure_watchdog::complete_child(CASE);
 }
+
+#[path = "authority_tests/implicit_table.rs"]
+mod implicit_table;
 
 #[test]
 fn should_fail_current_owner_after_worker_error() {
@@ -268,7 +273,8 @@ fn should_fail_recovered_epoch_after_own_savepoint_rollback_error() {
 fn should_keep_recovered_epoch_healthy_after_old_worker_error() {
     const CASE: &str = "private_stale_epoch";
     if !crate::app::query_failure_watchdog::enter_child(
-        "app::query_prepared::authority_tests::should_keep_recovered_epoch_healthy_after_old_worker_error", CASE,
+        "app::query_prepared::authority_tests::should_keep_recovered_epoch_healthy_after_old_worker_error",
+        CASE,
     ) {
         return;
     }
@@ -332,12 +338,12 @@ fn should_keep_recovered_epoch_healthy_after_old_worker_error() {
     }
     crate::app::query_failure_watchdog::complete_child(CASE);
 }
-
 #[test]
 fn should_preserve_independent_implicit_owner_after_worker_promotion() {
     const CASE: &str = "private_promotion";
     if !crate::app::query_failure_watchdog::enter_child(
-        "app::query_prepared::authority_tests::should_preserve_independent_implicit_owner_after_worker_promotion", CASE,
+        "app::query_prepared::authority_tests::should_preserve_independent_implicit_owner_after_worker_promotion",
+        CASE,
     ) {
         return;
     }
@@ -557,7 +563,8 @@ fn assert_real_entry_preserves_replacement(entry: PgwireEntry) {
 fn should_preserve_replacement_after_text_pgwire_worker_error() {
     const CASE: &str = "text_stale_worker";
     if !crate::app::query_failure_watchdog::enter_child(
-        "app::query_prepared::authority_tests::should_preserve_replacement_after_text_pgwire_worker_error", CASE,
+        "app::query_prepared::authority_tests::should_preserve_replacement_after_text_pgwire_worker_error",
+        CASE,
     ) {
         return;
     }
@@ -574,7 +581,8 @@ fn should_preserve_replacement_after_text_pgwire_worker_error() {
 fn should_preserve_replacement_after_parsed_pgwire_worker_error() {
     const CASE: &str = "parsed_stale_worker";
     if !crate::app::query_failure_watchdog::enter_child(
-        "app::query_prepared::authority_tests::should_preserve_replacement_after_parsed_pgwire_worker_error", CASE,
+        "app::query_prepared::authority_tests::should_preserve_replacement_after_parsed_pgwire_worker_error",
+        CASE,
     ) {
         return;
     }
@@ -828,7 +836,12 @@ fn assert_timeout_snapshot_during_capture(initial: &str, changed: &str, expected
 #[test]
 fn should_preserve_disabled_pgwire_timeout_during_capture_wait() {
     const CASE: &str = "worker_timeout_disabled";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_tests::should_preserve_disabled_pgwire_timeout_during_capture_wait", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_tests::should_preserve_disabled_pgwire_timeout_during_capture_wait",
+        CASE,
+    ) {
+        return;
+    }
     // Arrange: the helper holds the transaction mutex after setting timeout to zero.
     // Act: it changes the setting after the actual capture contends.
     // Assert: the worker controls retain the earlier disabled timeout.
@@ -839,7 +852,12 @@ fn should_preserve_disabled_pgwire_timeout_during_capture_wait() {
 #[test]
 fn should_preserve_enabled_pgwire_timeout_during_capture_wait() {
     const CASE: &str = "worker_timeout_enabled";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_tests::should_preserve_enabled_pgwire_timeout_during_capture_wait", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_tests::should_preserve_enabled_pgwire_timeout_during_capture_wait",
+        CASE,
+    ) {
+        return;
+    }
     // Arrange: the helper holds the transaction mutex after setting a long timeout.
     // Act: it changes the setting after the actual capture contends.
     // Assert: the worker controls retain the earlier enabled timeout.
@@ -850,7 +868,12 @@ fn should_preserve_enabled_pgwire_timeout_during_capture_wait() {
 #[test]
 fn should_reject_saturated_pgwire_worker_before_waiting_for_transaction_lock() {
     const CASE: &str = "worker_saturated_lock";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_tests::should_reject_saturated_pgwire_worker_before_waiting_for_transaction_lock", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_tests::should_reject_saturated_pgwire_worker_before_waiting_for_transaction_lock",
+        CASE,
+    ) {
+        return;
+    }
     {
         // Arrange: occupy the only slot and hold the actual transaction mutex.
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -911,7 +934,12 @@ fn should_reject_saturated_pgwire_worker_before_waiting_for_transaction_lock() {
 #[test]
 fn should_recheck_pgwire_recovery_when_saturated_after_healthy_check() {
     const CASE: &str = "worker_saturated_recovery";
-    if !crate::app::query_failure_watchdog::enter_child("app::query_prepared::authority_tests::should_recheck_pgwire_recovery_when_saturated_after_healthy_check", CASE) { return; }
+    if !crate::app::query_failure_watchdog::enter_child(
+        "app::query_prepared::authority_tests::should_recheck_pgwire_recovery_when_saturated_after_healthy_check",
+        CASE,
+    ) {
+        return;
+    }
     {
         // Arrange: pause immediately after the actual first healthy check.
         let mut config = CassieRuntimeConfig::default();
@@ -960,36 +988,4 @@ fn should_recheck_pgwire_recovery_when_saturated_after_healthy_check() {
         assert!(failed);
     }
     crate::app::query_failure_watchdog::complete_child(CASE);
-}
-
-#[test]
-fn should_forward_worker_authority_to_implicit_table_creation() {
-    // Arrange: create an actual implicit owner before the real wire worker runs.
-    let (cassie, session) = fixture();
-    session
-        .begin_implicit_transaction()
-        .expect("implicit owner");
-    let owner = session.transaction_unique_owner_id();
-    let epoch = session.rollback_epoch_for_test();
-    let (observed_tx, observed_rx) = mpsc::sync_channel(1);
-    let _hook =
-        super::authority_test_hooks::install_on_implicit_ddl(&cassie, &session, observed_tx);
-
-    // Act: the hook must observe the actual authority received by implicit DDL.
-    let result = run_entry_sql(
-        &cassie,
-        &session,
-        PgwireEntry::Text,
-        "CREATE TABLE worker_authority (id BIGINT PRIMARY KEY)",
-    );
-    let observed = observed_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("implicit DDL authority");
-    let schema = cassie.catalog.get_schema("worker_authority");
-
-    // Assert
-    assert!(result.is_ok());
-    assert_eq!(observed, Some((owner, epoch)));
-    assert!(schema.is_some());
-    assert_eq!(session.transaction_status(), "idle");
 }

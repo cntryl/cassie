@@ -7,12 +7,13 @@
 //! serial row-id order.
 use super::{
     output_rows, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, LogicalPlan, QueryError,
-    QueryExecutionControls, Value,
+    Value,
 };
-use crate::executor::retained_memory::mul;
 use crate::executor::scan::PartitionedScan;
 use crate::executor::typed_batch::capability::{self, Capability};
 use crate::executor::typed_batch::TypedBatch;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::mul;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -85,7 +86,7 @@ pub(super) fn collect(
                 let projected =
                     batch.project(controls, &plan.projection, params, functions, session)?;
                 if rows.len().saturating_add(projected.len()) > controls.max_result_rows {
-                    return Err(crate::app::CassieError::ResourceLimit(
+                    return Err(cassie_runtime::CassieError::ResourceLimit(
                         "query result row limit exceeded".to_owned(),
                     )
                     .into());

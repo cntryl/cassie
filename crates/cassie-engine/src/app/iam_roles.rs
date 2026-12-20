@@ -4,9 +4,11 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use super::auth_rate_limit::AuthAttempt;
-use super::{Cassie, CassieError, CassieSession, CatalogObjectKind, RoleMeta};
+use super::{Cassie, CassieSession, RoleMeta};
 use crate::config::{AWS_IAM_PGWIRE_SELECTOR, WORKLOAD_PGWIRE_SELECTOR};
 use crate::sql::ast::AlterAwsIamBinding;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 #[cfg(test)]
 mod tests;

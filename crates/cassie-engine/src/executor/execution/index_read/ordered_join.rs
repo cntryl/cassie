@@ -3,11 +3,13 @@ use super::{
     scalar_index_read_spec, Cassie, CassieSession, Expr, IndexMeta, LogicalPlan, QueryError,
     ScalarIndexNullKeys, ScalarIndexPlanPath, ScalarIndexPredicateResolution, SelectItem,
 };
-use crate::catalog::{CollectionSchema, IndexKind};
-use crate::midge::adapter::ScalarIndexScanRequest;
+use crate::catalog::CatalogQueryIndexes;
+use crate::catalog::IndexKind;
 use crate::sql::ast::{BinaryOp, JoinKind, QuerySource};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::ScalarIndexScanRequest;
 
 pub(in crate::executor::execution) const STRATEGY: &str = "ordered_index_nested_loop";
 

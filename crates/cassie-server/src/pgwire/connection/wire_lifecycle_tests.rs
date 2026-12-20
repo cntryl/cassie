@@ -11,9 +11,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::shutdown::Shutdown;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum WorkerBoundary {
@@ -156,7 +157,7 @@ impl WireHarness {
         self.server.await.unwrap().unwrap();
     }
 
-    fn query(&self, sql: &str) -> Result<crate::executor::QueryResult, CassieError> {
+    fn query(&self, sql: &str) -> Result<cassie_runtime::QueryResult, CassieError> {
         self.cassie.execute_sql(&self.session, sql, vec![])
     }
 }

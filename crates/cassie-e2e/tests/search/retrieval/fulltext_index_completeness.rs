@@ -1,7 +1,7 @@
 use cassie::app::Cassie;
 use cassie::catalog::{canonical_relation_name, DEFAULT_SCHEMA};
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_executor as support;
@@ -76,7 +76,7 @@ fn replace_artifact(cassie: &Cassie, magic: [u8; 4], replacement: Vec<u8>) {
         .expect("commit artifact replacement");
 }
 
-fn search(cassie: &Cassie, sql: &str) -> cassie::executor::QueryResult {
+fn search(cassie: &Cassie, sql: &str) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(&cassie.create_session("tester", None), sql, vec![])
         .expect("fulltext query")

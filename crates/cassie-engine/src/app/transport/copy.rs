@@ -4,11 +4,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::app::{
-    Cassie, CassieError, CassieSession, CopyColumn, CopyCommandOwner, CopyIngestOptions,
-    CopyIngestResult, FailureAuthority,
+    Cassie, CassieSession, CopyColumn, CopyCommandOwner, CopyIngestOptions, CopyIngestResult,
+    FailureAuthority,
 };
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CopyStatement, QueryStatement};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(any(test, feature = "transport-test-hooks"))]
 #[path = "copy/binding_accounting_test_hooks.rs"]
@@ -349,7 +352,7 @@ impl CopyFromOperation {
             self.statement.columns.len()
         };
         let (mut metadata, _metadata_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(count, &base)?;
+            cassie_runtime::memory::owned::try_reserve_vec(count, &base)?;
         let declares_id =
             crate::types::row_identity::declares_id(fields.iter().map(|field| field.name.as_str()));
         if self.statement.columns.is_empty() {
@@ -499,7 +502,7 @@ fn fallback_copy_context(
     cassie: &Cassie,
     session: &CassieSession,
     needed: bool,
-) -> Option<crate::sql::binder::BindingContext> {
+) -> Option<cassie_binder::BindingContext> {
     if !needed {
         return None;
     }
@@ -509,9 +512,9 @@ fn fallback_copy_context(
         .to_owned();
     let search_path = cassie.binding_search_path(session);
     Some(if cassie.database_catalog_enforced() {
-        crate::sql::binder::BindingContext::scoped(database, search_path)
+        cassie_binder::BindingContext::scoped(database, search_path)
     } else {
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     })
 }
 
@@ -520,7 +523,7 @@ fn bind_copy_target(
     session: &CassieSession,
     parsed: crate::sql::ast::ParsedStatement,
     owner: Option<&CopyCommandOwner>,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     force_null: &CopyForceSelection,
     force_not_null: &CopyForceSelection,
 ) -> Result<(Cassie, CopyStatement), CassieError> {

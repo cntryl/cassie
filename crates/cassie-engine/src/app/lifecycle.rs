@@ -1,12 +1,14 @@
 use super::embeddings::build_embedding_provider;
 use super::iam_roles::PgwireWorkloadSelectors;
 use super::{
-    Arc, AtomicBool, BTreeMap, Cassie, CassieError, CassieRuntimeConfig, Catalog, Instant, Midge,
-    Mutex, Ordering, Path, RuntimeState,
+    Arc, AtomicBool, BTreeMap, Cassie, CassieRuntimeConfig, Catalog, Instant, Midge, Mutex,
+    Ordering, Path, RuntimeState,
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
 use crate::config::CassieRuntimeConfigError;
-use crate::midge::adapter::EnvironmentOpenFailure;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::EnvironmentOpenFailure;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::num::NonZeroUsize;
 
 /// One server storage-open failure, before startup hydration.
@@ -479,9 +481,9 @@ mod tests {
 
     use crate::catalog::{IndexKind, IndexMeta};
     use crate::executor::filter::SearchContext;
-    use crate::midge::adapter::{DocumentWriteBatchOptions, DocumentWriteOp, Midge};
     use crate::runtime::query_cache::{self, FulltextStatsCacheKey};
     use crate::types::{DataType, FieldSchema, Schema};
+    use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp, Midge};
 
     use super::{Cassie, CassieRuntimeConfig};
 
@@ -536,7 +538,7 @@ mod tests {
         let _failpoint_guard = INDEX_PUBLICATION_FAILPOINT_GUARD
             .lock()
             .expect("lock index publication failpoint");
-        crate::midge::adapter::set_index_publication_failure_point(true);
+        cassie_storage::adapter::set_index_publication_failure_point(true);
         cassie
             .midge
             .put_index(&index)

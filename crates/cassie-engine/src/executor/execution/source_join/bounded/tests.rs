@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::app::Cassie;
 use crate::catalog::{canonical_relation_name, CollectionCardinalityStats};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled, OperatorSwitchingEnabled};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     side_selection, try_execute_indexed_bounded_inner_join_with_context,
@@ -285,7 +285,7 @@ fn execute_selected(
         on: &on,
         scope: crate::executor::execution::source::SourceRowScope::default(),
         row_budget: Some(1),
-        traversal: crate::midge::adapter::RowTraversal::VisitedRows,
+        traversal: cassie_storage::adapter::RowTraversal::VisitedRows,
     };
     assert!(env.cassie.runtime.limits().vectorized_joins_enabled);
     assert!(!env
@@ -311,7 +311,7 @@ fn execute_selected(
             JoinKind::Inner,
             &on,
             Some(1),
-            crate::midge::adapter::RowTraversal::VisitedRows
+            cassie_storage::adapter::RowTraversal::VisitedRows
         )
         .is_some());
     }

@@ -91,7 +91,7 @@ impl MidgeRowCursor {
             let key = Midge::row_key(self.row_schema.relation_id, id);
             let raw = midge.cached_row_get(&self.tx, self.row_schema.relation_id, &key)?;
             midge.record_query_scan_entry();
-            if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            if super::super::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
             let Some(raw) = raw else {

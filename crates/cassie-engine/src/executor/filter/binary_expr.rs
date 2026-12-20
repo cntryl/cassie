@@ -111,7 +111,7 @@ fn eval_logical_expr<R: RowAccess + ?Sized>(
 
 pub(super) fn execution_controls(
     context: EvalContext<'_>,
-) -> Option<&crate::runtime::QueryExecutionControls> {
+) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
     context.controls.or_else(|| {
         context
             .session
@@ -126,7 +126,7 @@ fn evaluate_json_dispatch<R: RowAccess + ?Sized>(
     right: &Expr,
     operands: (ScalarValue, ScalarValue),
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<JsonDispatch, QueryError> {
     let dispatch = try_json_extract(
         op,
@@ -143,7 +143,7 @@ fn try_json_extract(
     op: &BinaryOp,
     dispatch: JsonDispatch,
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<JsonDispatch, QueryError> {
     let JsonDispatch::Continue(left_value, right_value) = dispatch else {
         return Ok(dispatch);
@@ -189,7 +189,7 @@ fn try_json_delete<R: RowAccess + ?Sized>(
     op: &BinaryOp,
     dispatch: JsonDispatch,
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<JsonDispatch, QueryError> {
     let JsonDispatch::Continue(left_value, right_value) = dispatch else {
         return Ok(dispatch);
@@ -206,7 +206,7 @@ fn try_json_delete<R: RowAccess + ?Sized>(
         return Ok(JsonDispatch::Handled(ScalarValue::Null));
     }
     if !matches!(&left_value, ScalarValue::Json(_)) {
-        return Err(crate::app::CassieError::InvalidParameterValue(
+        return Err(cassie_runtime::CassieError::InvalidParameterValue(
             "cannot delete from scalar".into(),
         )
         .into());
@@ -235,7 +235,7 @@ fn try_json_containment<R: RowAccess + ?Sized>(
     op: &BinaryOp,
     right: &Expr,
     dispatch: JsonDispatch,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<JsonDispatch, QueryError> {
     let JsonDispatch::Continue(left_value, right_value) = dispatch else {
         return Ok(dispatch);
@@ -272,7 +272,7 @@ fn try_json_concat<R: RowAccess + ?Sized>(
     right: &Expr,
     dispatch: JsonDispatch,
     context: EvalContext<'_>,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<JsonDispatch, QueryError> {
     let JsonDispatch::Continue(left_value, right_value) = dispatch else {
         return Ok(dispatch);
@@ -319,7 +319,7 @@ fn try_json_concat<R: RowAccess + ?Sized>(
 fn json_operand(
     value: ScalarValue,
     convert: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<json_concat::operand::OwnedOperand, QueryError> {
     if !convert {
         return Ok(json_concat::operand::OwnedOperand::legacy(value));

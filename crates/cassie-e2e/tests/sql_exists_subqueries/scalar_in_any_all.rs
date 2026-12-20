@@ -1,8 +1,8 @@
 //! PostgreSQL scalar, row, IN, ANY and ALL subquery behavior tracked by #762.
 
-use cassie::app::CassieError;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config, SqlFixture};
 

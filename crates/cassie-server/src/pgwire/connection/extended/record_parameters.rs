@@ -7,13 +7,13 @@
 use super::super::codecs::{self, input_memory};
 use super::text_parameters::{admit_owned_text, array_text_memory, DecodedTextParameter};
 use super::{Cassie, ExtendedQueryError};
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::QueryExecutionControls;
 use crate::types::composite::{format_record_with, receive_record_binary, CompositeRef};
 use crate::types::extended::temporal::default_session;
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, DataType, RecordValue, SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 use std::mem::size_of;
 
 #[cfg(test)]
@@ -53,7 +53,7 @@ impl RecordParameter {
 }
 
 fn malformed(index: usize, detail: &str) -> ExtendedQueryError {
-    let error: crate::app::CassieError = crate::app::DiagnosticError::new(
+    let error: cassie_runtime::CassieError = cassie_runtime::DiagnosticError::new(
         "22P03",
         format!(
             "incorrect binary data format in bind parameter {}",
@@ -182,7 +182,7 @@ fn validate_reserved(
         crate::executor::scan::composite_arrays::from_text(text, &record.descriptor)
     } else {
         crate::executor::filter::assign_record(&Value::String(text.to_owned()), &record.descriptor)
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
     };
     outcome
         .map(Some)

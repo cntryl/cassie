@@ -1,6 +1,7 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::executor::QueryResult;
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 use super::support_sql as support;
 use support::{data_dir, use_local_storage};
@@ -34,9 +35,7 @@ fn run(cassie: &Cassie, session: &CassieSession, sql: &str) {
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
 }
 
-fn violated_constraint(
-    result: Result<cassie::executor::QueryResult, CassieError>,
-) -> Option<String> {
+fn violated_constraint(result: Result<cassie_runtime::QueryResult, CassieError>) -> Option<String> {
     if let Err(CassieError::UniqueViolation { constraint, .. }) = result {
         Some(constraint)
     } else {

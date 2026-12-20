@@ -19,13 +19,14 @@ use super::dml_joined_update::{delete_target_row, update_target_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::{
     build_dml_result, check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
-    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
 };
 use crate::sql::ast::{
     InsertSource, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
     MERGE_ACTION_COLUMN,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 struct MergeRun<'a> {
     scope: ExecutionScope<'a>,
@@ -356,7 +357,7 @@ impl<'a> MergeRun<'a> {
         }
         if !self.modified.insert(target_index) {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "21000",
                     "MERGE command cannot affect row a second time",
                 )

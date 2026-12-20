@@ -4,9 +4,10 @@ use super::{
     MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
 use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
-use crate::runtime::{
-    owned_memory::try_reserve_vec, PgwireSecretKey, QueryExecutionControls, QueryMemoryReservation,
-};
+use crate::runtime::PgwireSecretKey;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::try_reserve_vec;
 use std::collections::HashMap;
 use std::mem::size_of;
 
@@ -117,7 +118,7 @@ struct DecodeMemory {
 impl DecodeMemory {
     fn reserve<T>(&mut self, count: usize) -> Result<(), FrontendReadError> {
         if let Some(memory) = self.reservation.as_mut() {
-            let bytes = crate::executor::retained_memory::mul(count, size_of::<T>())
+            let bytes = cassie_runtime::memory::retained::mul(count, size_of::<T>())
                 .map_err(|error| resource_error(self.tag, error))?;
             memory
                 .try_grow(bytes)
@@ -133,11 +134,11 @@ impl DecodeMemory {
     }
 }
 
-fn resource_error(tag: u8, error: crate::app::CassieError) -> FrontendReadError {
+fn resource_error(tag: u8, error: cassie_runtime::CassieError) -> FrontendReadError {
     FrontendReadError::Memory {
         tag,
         message: match error {
-            crate::app::CassieError::ResourceLimit(message) => message,
+            cassie_runtime::CassieError::ResourceLimit(message) => message,
             other => other.to_string(),
         },
     }

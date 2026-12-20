@@ -1,11 +1,11 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::{
+use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_storage::adapter::{
     set_collection_drop_failure_point, set_collection_rename_failure_point,
     set_document_write_failure_point, set_field_add_backfill_failure_point,
     set_field_add_failure_point, set_field_drop_failure_point, set_field_rename_failure_point,
     set_index_drop_failure_point, DocumentWriteFailurePoint, Midge, StorageFamily,
 };
-use cassie::types::{DataType, FieldSchema, Schema};
 
 use super::support_sql as support;
 use support::{canonical_test_collection, data_dir, use_local_storage};
@@ -430,7 +430,7 @@ fn should_replay_field_rename_data_after_schema_commit_interruption() {
     // Assert
     assert!(matches!(
         interrupted,
-        Err(cassie::midge::adapter::error::StorageError::Execution(message))
+        Err(cassie_storage::adapter::error::StorageError::Execution(message))
             if message == "injected test failure after field rename schema commit"
     ));
     let documents = restarted

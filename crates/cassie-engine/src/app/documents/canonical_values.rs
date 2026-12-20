@@ -1,5 +1,5 @@
-use crate::catalog::FieldMeta;
 use crate::types::{extended::ExtendedType, DataType};
+use cassie_catalog::FieldMeta;
 
 /// Rewrites typed text values in `payload` to the canonical form storage
 /// persists, before validation, UNIQUE checks, staging and RETURNING see it.

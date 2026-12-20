@@ -8,18 +8,19 @@
 //! whether a protected row exists.
 
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::graph_functions::{descriptors_of, failure};
 use super::{EvalContext, QueryError, Value};
 use crate::app::CassieSession;
 use crate::catalog::graph_resolution::ResolvedMapping;
 use crate::catalog::property_graphs::PropertyGraphMeta;
-use crate::midge::adapter::RowDecode;
-use crate::midge::Midge;
 use crate::sql::functions::FunctionId;
 use crate::types::graph::{ElementKind, KeyPart};
 use crate::types::typed::TypedValue;
 use crate::types::DataType;
+use cassie_storage::adapter::Midge;
+use cassie_storage::adapter::RowDecode;
 
 pub(super) fn evaluate(
     id: FunctionId,
@@ -49,7 +50,7 @@ pub(super) fn evaluate(
         .ok_or_else(|| failure("XX000", "cassie_graph functions require storage"))?;
     // An instance that does not enforce database scoping stores names unqualified; the
     // statement binder resolves those through an unscoped context, so the same is tried here.
-    let unscoped = crate::sql::binder::BindingContext::unscoped(
+    let unscoped = cassie_binder::BindingContext::unscoped(
         binding.database.clone(),
         binding.search_path.clone(),
     );
@@ -244,7 +245,7 @@ fn find_element(
     let controls = if let Some(controls) = context.controls.or(ambient.as_ref()) {
         controls
     } else {
-        fallback = crate::runtime::QueryExecutionControls::from_limits(
+        fallback = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             std::time::Instant::now(),
         );
@@ -260,9 +261,9 @@ fn find_element(
         // The key is unique and indexed: read the one index entry and the row it names
         // instead of the whole mapped table. A row the transaction rewrote or deleted is
         // judged by its pending change below; every candidate is re-checked against the key.
-        let request = crate::midge::adapter::ScalarIndexScanRequest {
+        let request = cassie_storage::adapter::ScalarIndexScanRequest {
             equality_prefix: order.iter().map(|at| key_json(&key[*at])).collect(),
-            ..crate::midge::adapter::ScalarIndexScanRequest::default()
+            ..cassie_storage::adapter::ScalarIndexScanRequest::default()
         };
         let (hits, _hits_memory) = midge
             .scan_scalar_index_controlled(&index, &request, &controls.storage_request())?
@@ -307,7 +308,7 @@ fn key_index(
         .collect::<Vec<_>>();
     crate::catalog::graph_key_index::scalar_key_index(
         &catalog,
-        Some(session),
+        |index, catalog| session.transaction_index_visible(index, catalog),
         &resolved.table,
         &columns,
     )
@@ -329,7 +330,7 @@ fn scan_for_element(
     resolved: &ResolvedMapping,
     key: &[KeyPart],
     changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<serde_json::Value>, QueryError> {
     let mut found = None;
     midge.scan_rows_until::<QueryError, _>(
@@ -354,7 +355,7 @@ fn pending_element(
     changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
     resolved: &ResolvedMapping,
     key: &[KeyPart],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<serde_json::Value>, QueryError> {
     for change in changes.values() {
         controls.check_interruption()?;

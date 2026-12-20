@@ -1,16 +1,18 @@
 //! Collect exact bound field demand for the ordinary aliased join chain.
 //! Unsupported references leave the existing full-row representation in place.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::HashSet;
 use std::mem::size_of;
 
 use crate::catalog::collections::CollectionStorageMode;
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::midge::adapter::fulltext_retrieval::PointRow;
-use crate::midge::adapter::{DocumentRef, ProvenValue, RowDecode};
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, SelectItem};
+use cassie_executor::typed_read_policy::ProvenLayout;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
+use cassie_storage::adapter::fulltext_retrieval::PointRow;
+use cassie_storage::adapter::{DocumentRef, ProvenValue, RowDecode};
 
 use super::{
     scan, BatchRow, Chain, ColumnIdentifierPath, DataType, Expr, QueryError, Relation,
@@ -66,7 +68,7 @@ impl FieldProjection {
 
 /// The reader keeps its admission alive through the complete visitor call.
 pub(super) enum Hit<'a> {
-    Proven(Vec<ProvenValue>, &'a scan::ProvenLayout),
+    Proven(Vec<ProvenValue>, &'a ProvenLayout),
     Document(DocumentRef),
 }
 
@@ -116,9 +118,15 @@ impl Relation<'_> {
         let controls = env.controls.storage_request();
         let reader = self.point_reader(env)?;
         let layout = self.proven.get_or_init(|| {
-            reader
-                .proven_names()
-                .and_then(|names| scan::ProvenLayout::resolve(names, &self.schema))
+            reader.proven_names().and_then(|names| {
+                ProvenLayout::resolve(
+                    names,
+                    self.schema
+                        .fields
+                        .iter()
+                        .map(|field| (field.name.as_str(), &field.data_type)),
+                )
+            })
         });
         let read = if layout.is_some() {
             reader.read_typed(id, &controls)?

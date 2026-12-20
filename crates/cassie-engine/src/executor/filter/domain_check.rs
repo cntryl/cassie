@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 
 use super::{cast_scalar, eval_scalar, ScalarValue};
-use crate::app::{CassieError, DiagnosticError};
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::domain::DOMAIN_VALUE_COLUMN;
 use crate::types::{DomainCheck, DomainType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 /// How a value failed its domain.
 #[derive(Debug, Clone, PartialEq, Eq)]

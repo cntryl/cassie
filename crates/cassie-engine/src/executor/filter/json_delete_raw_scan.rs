@@ -2,8 +2,9 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "json_delete_raw_scan_tests.rs"]
@@ -111,7 +112,7 @@ impl<'a> Stack<'a> {
             replacement
                 .frames
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.frames.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "JSON raw scan stack exceeded its admission".into(),
@@ -157,12 +158,12 @@ struct Scanner<'a, F> {
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_SCAN_ONCE: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_SCAN_ONCE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 pub(in crate::executor::filter) fn cancel_scan_once(
-    handle: Option<crate::runtime::QueryCancellationHandle>,
+    handle: Option<cassie_runtime::controls::QueryCancellationHandle>,
 ) {
     CANCEL_SCAN_ONCE.with(|slot| *slot.borrow_mut() = handle);
 }

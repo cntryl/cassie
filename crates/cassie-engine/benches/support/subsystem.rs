@@ -1,6 +1,5 @@
 use cassie_engine::catalog::Catalog;
 use cassie_engine::planner::logical::{self, LogicalPlan};
-use cassie_engine::planner::physical;
 use cassie_engine::sql::ast::ParsedStatement;
 use cassie_engine::sql::binder::{self, BoundStatement};
 
@@ -87,7 +86,7 @@ impl PhysicalPlanningFixture {
             .logical
             .iter()
             .cloned()
-            .map(physical::build)
+            .map(cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>)
             .collect::<Vec<_>>();
         std::hint::black_box(plans);
         fixture_count(self.logical.len())

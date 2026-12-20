@@ -3,9 +3,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::Midge;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::Midge;
 
 pub use cassie_storage::adapter::scratch_io_test::{worker_gate, NativeCancelProbe, ScratchIo};
 

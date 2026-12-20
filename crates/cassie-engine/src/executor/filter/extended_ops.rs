@@ -1,10 +1,10 @@
 //! Binary operators over network, bit-string and `pg_lsn` operands.
 use super::{BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::{operations, TypeInputError, TypedOperator};
 use crate::types::typed::TypedValue;
 use crate::types::EnumValue;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn error(error: TypeInputError) -> QueryError {
     QueryError::Cassie(CassieError::TypeInput(error))
@@ -109,7 +109,7 @@ fn comparison(
     }
     if !null && record_against_text(left, right) {
         return Some(Err(QueryError::Cassie(CassieError::from(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "0A000",
                 "input of anonymous composite types is not implemented",
             ),

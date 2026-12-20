@@ -38,7 +38,7 @@ fn and(left: Expr, right: Expr) -> Expr {
 
 /// Lanes 0..6 hold day = [10, NULL, 20, 30, `i64::MIN`, `i64::MAX`] and
 /// qty = [1, 2, 3, NULL, 5, 6].
-fn batch(controls: &crate::runtime::QueryExecutionControls) -> TypedBatch {
+fn batch(controls: &cassie_runtime::controls::QueryExecutionControls) -> TypedBatch {
     TypedBatch::from_columns(
         controls,
         &[

@@ -7,10 +7,10 @@ mod output_tests;
 use std::cmp::Ordering;
 
 use crate::executor::batch::BatchRow;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::executor::semantic::compare_values;
 use crate::sql::ast::{FunctionCall, SortDirection};
 use crate::types::Value;
+use cassie_runtime::memory::retained::value_clone_bytes;
 
 use super::super::collection_json::{self, AggregateOutput};
 use super::super::{check_timeout, AggregateExecutionContext, QueryError};

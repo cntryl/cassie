@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 #[test]
 fn should_release_merge_reservations_after_cancellation_at_occupied_mutation() {

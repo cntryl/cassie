@@ -8,17 +8,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::catalog::{canonical_relation_name, CollectionSchema, FieldMeta};
+use cassie::app::{Cassie, CassieSession};
+use cassie::catalog::canonical_relation_name;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::pgwire::protocol::ServerMessage;
 use cassie::planner::{logical, physical};
+use cassie_runtime::CassieError;
+
 use cassie::rest::{documents, search};
-use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use serde_json::json;
 use uuid::Uuid;
 

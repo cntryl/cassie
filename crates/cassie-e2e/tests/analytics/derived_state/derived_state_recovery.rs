@@ -1,10 +1,10 @@
 use super::support_sql as support;
 use cassie::app::{Cassie, CassieSession};
-use cassie::midge::adapter::{
+use cassie::types::{DataType, FieldSchema, Value};
+use cassie_storage::adapter::{
     set_column_batch_maintenance_failure_point, set_projection_hash_maintenance_failure_point,
     ColumnBatchScanDecision, RowFilter,
 };
-use cassie::types::{DataType, FieldSchema, Value};
 use support::{canonical_test_collection, canonical_test_index, data_dir, use_local_storage};
 
 #[test]

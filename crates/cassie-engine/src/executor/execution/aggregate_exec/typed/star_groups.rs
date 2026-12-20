@@ -21,7 +21,6 @@ use crate::executor::execution::aggregate_exec::{
     AggregateSpec,
 };
 use crate::executor::execution::source::SourceExecutionEnv;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
@@ -29,6 +28,7 @@ use crate::sql::ast::{Expr, QuerySource};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::Value;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {
@@ -116,7 +116,10 @@ pub(in crate::executor::execution) fn try_execute(
             mul(inputs.len(), size_of::<State>())?,
         )?,
     };
-    if !join.run(env, selected, &mut |batch| fold.batch(env, batch))? {
+    let pack_cached_facts = allows_cached_fact_packing(plan, &inputs, &types);
+    if !join.run(env, selected, pack_cached_facts, &mut |batch| {
+        fold.batch(env, batch)
+    })? {
         return Ok(None);
     }
     let Fold {
@@ -155,6 +158,29 @@ pub(in crate::executor::execution) fn try_execute(
     })?;
     drop(memory);
     Ok(Some(batches))
+}
+
+fn allows_cached_fact_packing(
+    plan: &LogicalPlan,
+    inputs: &[Input],
+    types: &crate::types::Schema,
+) -> bool {
+    !plan.grouping_subtotal
+        && inputs.iter().all(|input| {
+            input.filter.is_none()
+                && matches!(input.template, State::Count(_) | State::Sum { .. })
+                && input.column.as_ref().is_none_or(|name| {
+                    types.fields.iter().any(|field| {
+                        &field.name == name
+                            && matches!(
+                                field.data_type,
+                                crate::types::DataType::SmallInt
+                                    | crate::types::DataType::Int
+                                    | crate::types::DataType::BigInt
+                            )
+                    })
+                })
+        })
 }
 
 impl Fold<'_> {
@@ -286,7 +312,7 @@ impl Fold<'_> {
 /// Groups found earlier in one batch, by lane identity.
 pub(super) struct Memo {
     slots: std::collections::HashMap<Box<[u64]>, usize>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     entry_bytes: usize,
 }
 
@@ -296,7 +322,7 @@ impl Memo {
     pub(super) const LIMIT: usize = 1_024;
 
     pub(super) fn new(
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
         keys: usize,
     ) -> Result<Self, QueryError> {
         Ok(Self {

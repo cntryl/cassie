@@ -1,6 +1,6 @@
 //! PostgreSQL-style generated index names within the relation namespace.
-use crate::app::CassieError;
 use crate::catalog::{derive_scoped_name, local_name, Catalog};
+use cassie_runtime::CassieError;
 
 const MAX_IDENTIFIER_BYTES: usize = 63;
 
@@ -17,7 +17,7 @@ pub(super) fn generate(
     fields: &[String],
     catalog: &Catalog,
     database: &str,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<String, CassieError> {
     let table_local = local_name(table);
     let columns = if fields.is_empty() {

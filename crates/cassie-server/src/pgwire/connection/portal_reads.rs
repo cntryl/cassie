@@ -3,8 +3,11 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::app::{BoundReadView, CassieError};
-use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
+use crate::app::BoundReadView;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned as owned_memory;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 struct PortalReadOwner {

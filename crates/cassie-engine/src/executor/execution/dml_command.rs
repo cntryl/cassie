@@ -1,7 +1,9 @@
 use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
-    ProcedureMeta, QueryError, QueryExecutionControls, QueryResult, Value, Volatility,
+    ProcedureMeta, QueryError, Value, Volatility,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 #[path = "dml_unique_wait.rs"]
 mod unique_wait;
@@ -537,8 +539,11 @@ fn execute_drop_function_command(
         }
         if statement.cascade {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new("0A000", "DROP FUNCTION CASCADE is not supported")
-                    .into(),
+                cassie_runtime::DiagnosticError::new(
+                    "0A000",
+                    "DROP FUNCTION CASCADE is not supported",
+                )
+                .into(),
             ));
         }
         if let Some(function) = cassie.catalog.get_function(&statement.name) {
@@ -666,17 +671,17 @@ fn execute_call_procedure_command(
             &call_session,
             &metadata.body,
             evaluated_args,
-            crate::runtime::ExecutionMode::SimpleQuery,
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             (controls, authority),
         );
         call_session.leave_procedure_call();
         body_result.map_err(|error| match error {
-            crate::app::CassieError::Transaction {
-                kind: crate::app::TransactionErrorKind::SerializationFailure,
+            cassie_runtime::CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
                 ..
             }
-            | crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded => QueryError::from(error),
+            | cassie_runtime::CassieError::QueryCanceled
+            | cassie_runtime::CassieError::DeadlineExceeded => QueryError::from(error),
             error => QueryError::General(error.to_string()),
         })?;
 

@@ -267,10 +267,11 @@ fn should_slice_a_full_plain_batch_without_additional_admission() {
 #[test]
 fn should_check_full_slice_cancellation_after_validating_bounds() {
     // Arrange
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
     use crate::executor::QueryError;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(

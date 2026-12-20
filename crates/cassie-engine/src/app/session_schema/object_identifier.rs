@@ -2,7 +2,7 @@ use super::CassieSession;
 use crate::catalog::{
     canonical_schema_name, is_system_schema, Catalog, RoleGrantTarget, RoleObjectPrivilege,
 };
-use crate::sql::binder::BindingContext;
+use cassie_binder::BindingContext;
 
 impl CassieSession {
     /// The catalog and search path used by `reg*` name input.

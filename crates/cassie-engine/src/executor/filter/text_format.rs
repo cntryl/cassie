@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 
 use super::{QueryError, Value};
-use crate::app::{CassieError, DiagnosticError};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 enum FormatSegment<'a> {
     Literal(&'a str),
@@ -505,7 +506,7 @@ fn replace(args: &[Value], controls: Option<&QueryExecutionControls>) -> Result<
 fn reserve_output(
     controls: Option<&QueryExecutionControls>,
     length: usize,
-) -> Result<Option<crate::runtime::QueryMemoryReservation>, QueryError> {
+) -> Result<Option<cassie_runtime::controls::QueryMemoryReservation>, QueryError> {
     let reservation = controls
         .map(|controls| controls.reserve_query_memory(length))
         .transpose()?;
@@ -625,8 +626,9 @@ fn resource_limit(message: &str) -> QueryError {
 #[cfg(test)]
 mod tests {
     use super::{append_text, format, replace, reserve_output, QueryError, Value};
-    use crate::app::CassieError;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     fn canceled_controls() -> (QueryExecutionControls, QueryCancellationHandle) {
         let cancellation = QueryCancellationHandle::new();

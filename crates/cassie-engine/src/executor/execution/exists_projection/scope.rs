@@ -1,9 +1,9 @@
 //! Static enclosing names copied only after admitted source metadata.
 use super::admission;
 use super::{check_timeout, ExistsResolutionContext, HashSet, QueryError, QuerySource};
-use crate::executor::retained_memory::{add, hash_table_bytes, mul};
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 
 pub(in crate::executor::execution) struct Scope {
     pub(super) fields: HashSet<String>,
@@ -26,13 +26,13 @@ impl Scope {
                 bytes
                     .checked_add(owner.as_ref().map_or(0, QueryMemoryReservation::bytes))
                     .ok_or_else(|| {
-                        crate::app::CassieError::ResourceLimit(
+                        cassie_runtime::CassieError::ResourceLimit(
                             "EXISTS source metadata size overflow".into(),
                         )
                     })
             })?;
         memory.try_grow(schema_bytes.checked_mul(256).ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("EXISTS source copy size overflow".into())
+            cassie_runtime::CassieError::ResourceLimit("EXISTS source copy size overflow".into())
         })?)?;
         let mut names = HashSet::new();
         collect_names(context, source, &namespace, &mut names, &mut memory)?;
@@ -55,7 +55,7 @@ impl Scope {
             )?)?;
             names
                 .try_reserve(count)
-                .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+                .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
             for name in row
                 .entries()
                 .iter()
@@ -106,7 +106,7 @@ fn collect_names(
         .checked_mul(variants)
         .and_then(|count| count.checked_mul(2))
         .ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("EXISTS source field count overflow".into())
+            cassie_runtime::CassieError::ResourceLimit("EXISTS source field count overflow".into())
         })?;
     let longest_qualifier = qualifiers.iter().map(String::len).max().unwrap_or(0);
     let names_bytes = fields.iter().try_fold(0, |bytes, field| {
@@ -123,7 +123,7 @@ fn collect_names(
     )?)?;
     names
         .try_reserve(capacity)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     for field in fields {
         check_timeout(context.controls)?;
         if qualifiers.is_empty() {
@@ -152,7 +152,7 @@ fn insert_name(names: &mut HashSet<String>, name: &str) {
 }
 
 type Schemas = AccountedVec<(
-    Option<crate::catalog::CollectionSchema>,
+    Option<cassie_catalog::CollectionSchema>,
     Option<QueryMemoryReservation>,
 )>;
 

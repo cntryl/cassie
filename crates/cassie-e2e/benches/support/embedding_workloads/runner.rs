@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use cassie::app::{Cassie, CassieError, StorageRetryKind};
+use cassie::app::Cassie;
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::StorageRetryKind;
 use serde_json::{json, Value as Json};
 
 use crate::embedding_workloads::ground_truth::{distance, recall_at_k, Metric, Truth};
@@ -161,7 +163,7 @@ fn open(dir: &Path, dimensions: usize, memory_budget: usize) -> Result<(Cassie, 
     Ok((cassie, memory))
 }
 
-fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie::executor::QueryResult, String> {
+fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie_runtime::QueryResult, String> {
     cassie
         .execute_sql(&cassie.create_session("root", None), sql, Vec::new())
         .map_err(|error| {
@@ -415,7 +417,7 @@ fn query_sql(workload: &Workload, query: usize, metric: Metric, filter: Option<&
     )
 }
 
-fn returned_rows(result: &cassie::executor::QueryResult) -> Vec<usize> {
+fn returned_rows(result: &cassie_runtime::QueryResult) -> Vec<usize> {
     result
         .rows()
         .iter()

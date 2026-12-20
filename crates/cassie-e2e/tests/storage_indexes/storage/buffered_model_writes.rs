@@ -1,7 +1,7 @@
 //! Observe the options Cassie actually passes to native commits during SQL writes.
 
-use cassie::midge::adapter::{observe_native_commits, NativeCommitObservation};
 use cassie::types::Value;
+use cassie_storage::adapter::{observe_native_commits, NativeCommitObservation};
 use cassie_test_support::support_sql_fixture::{sql_fixture, SqlFixture};
 
 fn writes(fixture: &SqlFixture, statements: &[&str]) -> NativeCommitObservation {

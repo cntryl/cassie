@@ -10,7 +10,8 @@ use super::{
     Cassie, CassieSession, ConnectionStep, DispatchAdmission, HandshakeError, HandshakeState,
     PgWireError, PgWireSeverity, PgwireReader, SessionState, WireError,
 };
-use crate::runtime::{QueryMemoryReservation, RuntimeState};
+use crate::runtime::RuntimeState;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 struct AcceptedSimpleQuery {
     statements: Vec<String>,

@@ -7,6 +7,7 @@
 
 use super::{Expr, LogicalPlan, SelectItem};
 use crate::sql::ast::{OrderExpr, SelectStatement};
+use cassie_executor::join::semi::{ExistsTargetFacts, LimitShape};
 
 /// The clauses that decide whether an `EXISTS` subquery's target is relevant.
 pub(super) struct ExistsClauses<'a> {
@@ -47,24 +48,39 @@ impl<'a> ExistsClauses<'a> {
     /// Returns whether only row existence matters, so the target list and the
     /// clauses that depend on it can be discarded.
     pub(super) fn target_is_irrelevant(&self) -> bool {
-        !self.has_subtotal
-            && !self.has_set
-            && self.having.is_none()
-            && self.offset.is_none()
-            && limit_is_irrelevant(self.limit)
-            && !self.projection.iter().any(item_changes_row_count)
-            && !self
-                .order
-                .iter()
-                .any(|order| crate::sql::functions::contains_aggregate(&order.expr))
+        let mut facts = ExistsTargetFacts::plain().with_limit(limit_shape(self.limit));
+        if self.has_subtotal {
+            facts = facts.with_grouping_subtotal();
+        }
+        if self.has_set {
+            facts = facts.with_set_operation();
+        }
+        if self.having.is_some() {
+            facts = facts.with_having();
+        }
+        if self.offset.is_some() {
+            facts = facts.with_offset();
+        }
+        if self.projection.iter().any(item_changes_row_count) {
+            facts = facts.with_projection_changes_row_count();
+        }
+        if self
+            .order
+            .iter()
+            .any(|order| crate::sql::functions::contains_aggregate(&order.expr))
+        {
+            facts = facts.with_order_has_aggregate();
+        }
+        facts.target_is_irrelevant()
     }
 }
 
-fn limit_is_irrelevant(limit: Option<&Expr>) -> bool {
+fn limit_shape(limit: Option<&Expr>) -> LimitShape {
     match limit {
-        None | Some(Expr::Null) => true,
-        Some(Expr::IntegerLiteral(value)) => *value > 0,
-        Some(_) => false,
+        None => LimitShape::Absent,
+        Some(Expr::Null) => LimitShape::Null,
+        Some(Expr::IntegerLiteral(value)) => LimitShape::Integer(*value),
+        Some(_) => LimitShape::Other,
     }
 }
 

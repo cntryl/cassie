@@ -1,7 +1,7 @@
 use super::{
-    BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, LogicalPlan, QueryError,
-    QueryExecutionControls, Value,
+    BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, LogicalPlan, QueryError, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn try_execute(
     cassie: &Cassie,

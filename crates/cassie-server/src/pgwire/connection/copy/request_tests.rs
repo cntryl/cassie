@@ -45,7 +45,7 @@ fn should_keep_a_missing_copy_target_on_the_existing_error_path() {
     // Assert
     assert!(matches!(
         error,
-        crate::app::CassieError::Parse(message)
+        cassie_runtime::CassieError::Parse(message)
             if message == "COPY requires FROM STDIN or TO STDOUT"
     ));
 }

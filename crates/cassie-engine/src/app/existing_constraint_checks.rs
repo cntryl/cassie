@@ -1,4 +1,5 @@
-use super::{Cassie, CassieError, FieldConstraint};
+use super::{Cassie, FieldConstraint};
+use cassie_runtime::CassieError;
 
 const CONSTRAINT_SCAN_BATCH_SIZE: usize = 1024;
 

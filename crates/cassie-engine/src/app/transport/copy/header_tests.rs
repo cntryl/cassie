@@ -2,8 +2,8 @@ use super::validate_header;
 use crate::app::bulk_ingest::CopyColumn;
 use crate::app::transport::copy::CopyHeaderMode;
 use crate::app::transport::copy::CopyOperationError;
-use crate::catalog::FieldMeta;
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 
 fn columns() -> Vec<CopyColumn> {
     ["a", "b"]

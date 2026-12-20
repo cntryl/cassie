@@ -336,10 +336,7 @@ fn should_use_hnsw_graph_for_an_other_case_vector_field() {
         );
 
     // Assert
-    let rows = result
-        .as_ref()
-        .map(cassie::executor::QueryResult::rows)
-        .ok();
+    let rows = result.as_ref().map(cassie_runtime::QueryResult::rows).ok();
     assert_eq!(
         rows.and_then(|rows| rows.first().map(|row| row[0].clone())),
         Some(Value::String("near".to_string()))

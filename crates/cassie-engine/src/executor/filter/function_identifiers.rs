@@ -115,7 +115,8 @@ pub(super) fn format_user_type_oid(
 
     let oid = u32::try_from(oid).ok().filter(|oid| *oid >= 16_384)?;
     let (catalog, context) = session.and_then(crate::app::CassieSession::object_lookup_context)?;
-    let label = ObjectScope::new(&catalog, &context).label(ObjectIdKind::RegType, oid);
+    let label =
+        ObjectScope::new(&catalog, context.lookup_scope()).label(ObjectIdKind::RegType, oid);
     // An unknown OID renders as its number.
     (label != oid.to_string()).then_some(label)
 }

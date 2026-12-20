@@ -1,7 +1,7 @@
 use super::parse_csv_payload;
 use crate::app::CopyCsvOptions;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn options<'a>() -> CopyCsvOptions<'a> {

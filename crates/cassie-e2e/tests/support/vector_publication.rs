@@ -2,7 +2,7 @@ use cassie::app::Cassie;
 use cassie::embeddings::{
     DistanceMetric, NormalizedVectorRecord, VectorIndexState, VectorIndexType,
 };
-use cassie::midge::adapter::StorageFamily;
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 pub type RawRecords = Vec<(Vec<u8>, Vec<u8>)>;

@@ -1,12 +1,13 @@
 //! One-pass, admitted sort tie text with iterative JSON/SQL-array traversal.
 use std::fmt::{self, Write as _};
 
-use crate::app::CassieError;
 use crate::executor::batch::RowAccess;
-use crate::executor::retained_memory::{add, mul};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 use crate::executor::numeric_controlled_text as numeric;
 #[cfg(test)]
@@ -59,7 +60,7 @@ impl<F: FnMut(usize)> Sink<'_, F> {
             let mut replacement = String::new();
             replacement
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "allocator exceeded admitted sort tie capacity".into(),
@@ -236,7 +237,7 @@ impl<'a> Stack<'a> {
             replacement
                 .frames
                 .try_reserve_exact(capacity)
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if replacement.frames.capacity() > capacity {
                 return Err(CassieError::ResourceLimit(
                     "allocator exceeded admitted sort tie frame capacity".into(),

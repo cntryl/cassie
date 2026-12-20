@@ -1,10 +1,16 @@
-use super::super::{Cassie, QueryError, QueryExecutionControls, QueryResult};
+use super::super::{Cassie, QueryError};
 use super::ownership::RetentionOwner;
-use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
-use crate::midge::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
+use crate::catalog::{RetentionPolicyMeta, RetentionPolicyState, RetentionScheduleState};
+use cassie_maintenance::retention::{
+    self as maintenance, CutoffCompletionInput, DueWindowPreparation, FailureProgressInput,
+    PendingWindowProgress, ScheduleState,
+};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 
 const BATCH_ROWS: usize = 256;
-const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 pub(super) fn enforce_due(
     cassie: &Cassie,
@@ -22,35 +28,34 @@ fn prepare_due_window(
     metadata: &mut RetentionPolicyMeta,
     tick: time::OffsetDateTime,
 ) -> Result<bool, QueryError> {
-    match metadata.schedule_state {
-        RetentionScheduleState::Unscheduled => {
-            return Err(QueryError::General(format!(
-                "retention policy '{}' has no schedule",
-                metadata.name
-            )));
-        }
-        RetentionScheduleState::Suspended => return Ok(false),
-        RetentionScheduleState::Active => {}
-    }
-    if metadata.pending_cutoff_us.is_some() {
-        return Ok(true);
-    }
-    let Some(next_due_at_us) = metadata.next_due_at_us else {
-        return Err(QueryError::General(format!(
+    let schedule = maintenance_schedule_state(metadata.schedule_state);
+    match maintenance::due_window_preparation(
+        schedule,
+        metadata.pending_cutoff_us,
+        metadata.next_due_at_us,
+    ) {
+        DueWindowPreparation::NoSchedule => Err(QueryError::General(format!(
+            "retention policy '{}' has no schedule",
+            metadata.name
+        ))),
+        DueWindowPreparation::NotDue => Ok(false),
+        DueWindowPreparation::ContinuePending => Ok(true),
+        DueWindowPreparation::MissingNextDue => Err(QueryError::General(format!(
             "retention policy '{}' is missing its next due time",
             metadata.name
-        )));
-    };
-    if tick < super::timestamp_from_micros(next_due_at_us)? {
-        return Ok(false);
+        ))),
+        DueWindowPreparation::CheckDueAt(next_due_at_us) => {
+            let _next_due = super::timestamp_from_micros(next_due_at_us)?;
+            if !maintenance::is_due_at(tick.unix_timestamp_nanos(), next_due_at_us) {
+                return Ok(false);
+            }
+            apply_pending_window_progress(
+                metadata,
+                PendingWindowProgress::start(super::timestamp_micros(tick)?),
+            );
+            Ok(true)
+        }
     }
-    metadata.pending_cutoff_us = Some(super::timestamp_micros(tick)?);
-    metadata.pending_retention_duration = None;
-    metadata.pending_last_row_id = None;
-    metadata.pending_scanned_rows = 0;
-    metadata.pending_deleted_rows = 0;
-    metadata.pending_skipped_rows = 0;
-    Ok(true)
 }
 
 pub(super) fn preserve_pending_duration_before_alter(
@@ -67,10 +72,12 @@ pub(super) fn preserve_pending_duration_before_alter(
         return;
     };
     // Legacy windows first try the duration already configured for the cutoff.
-    metadata.pending_retention_duration = [metadata.retention_duration.as_str(), new_duration]
-        .into_iter()
-        .find(|duration| super::retention_delete_before(enforce_at, duration).is_ok())
-        .map(str::to_owned);
+    metadata.pending_retention_duration = maintenance::preferred_legacy_pending_duration(
+        &metadata.retention_duration,
+        new_duration,
+        |duration| super::retention_delete_before(enforce_at, duration).is_ok(),
+    )
+    .map(str::to_owned);
 }
 
 pub(super) fn replay_pending(
@@ -121,12 +128,12 @@ fn prepare_pending_window(metadata: &mut RetentionPolicyMeta) -> Result<PendingW
         QueryError::General("scheduled retention has no pending cutoff".to_owned())
     })?;
     let enforce_at = super::timestamp_from_micros(cutoff_us)?;
-    let duration = metadata
-        .pending_retention_duration
-        .as_deref()
-        .unwrap_or(&metadata.retention_duration);
-    let delete_before = super::retention_delete_before(enforce_at, duration)?;
-    if metadata.pending_retention_duration.is_none() {
+    let duration = maintenance::effective_pending_duration(
+        metadata.pending_retention_duration.as_deref(),
+        &metadata.retention_duration,
+    );
+    let delete_before = super::retention_delete_before(enforce_at, duration.value)?;
+    if duration.capture_configured {
         metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
     }
     Ok(PendingWindow {
@@ -176,7 +183,7 @@ fn stage_and_publish_batch(
         .checked_add(staged.skipped)
         .ok_or_else(|| QueryError::General("scheduled retention counter overflow".to_owned()))?;
     metadata.pending_last_row_id = if has_more { staged.last_row_id } else { None };
-    metadata.state = crate::catalog::RetentionPolicyState::Ready;
+    metadata.state = RetentionPolicyState::Ready;
     metadata.last_error = None;
     if !has_more {
         complete_cutoff(&mut metadata, window.cutoff_us, window.enforce_at)?;
@@ -209,22 +216,25 @@ fn complete_cutoff(
     cutoff_us: i64,
     enforce_at: time::OffsetDateTime,
 ) -> Result<(), QueryError> {
-    metadata.last_successful_cutoff_us = Some(cutoff_us);
-    metadata.last_deleted_rows = metadata.pending_deleted_rows;
-    metadata.last_skipped_rows = metadata.pending_skipped_rows;
-    metadata.last_enforced_ms = Some(super::timestamp_millis(enforce_at));
+    let completed = maintenance::complete_cutoff(CutoffCompletionInput {
+        cutoff_us,
+        enforce_at_ms: super::timestamp_millis(enforce_at),
+        next_due_at_us: metadata.next_due_at_us,
+        pending_deleted: metadata.pending_deleted_rows,
+        pending_skipped: metadata.pending_skipped_rows,
+    })
+    .map_err(|_| QueryError::General("next retention due time overflow".to_owned()))?;
+    metadata.last_successful_cutoff_us = completed.last_successful_cutoff_us;
+    metadata.last_deleted_rows = completed.last_deleted;
+    metadata.last_skipped_rows = completed.last_skipped;
+    metadata.last_enforced_ms = completed.last_enforced_ms;
     metadata.pending_cutoff_us = None;
     metadata.pending_retention_duration = None;
     metadata.pending_last_row_id = None;
-    metadata.pending_scanned_rows = 0;
-    metadata.pending_deleted_rows = 0;
-    metadata.pending_skipped_rows = 0;
-    let next_due = metadata
-        .next_due_at_us
-        .unwrap_or(cutoff_us)
-        .checked_add(MICROS_PER_DAY)
-        .ok_or_else(|| QueryError::General("next retention due time overflow".to_owned()))?;
-    metadata.next_due_at_us = Some(next_due);
+    metadata.pending_scanned_rows = completed.pending_scanned;
+    metadata.pending_deleted_rows = completed.pending_deleted;
+    metadata.pending_skipped_rows = completed.pending_skipped;
+    metadata.next_due_at_us = completed.next_due_at_us;
     Ok(())
 }
 
@@ -297,7 +307,7 @@ fn account_retention_row(
     cassie: &Cassie,
     staged: &mut StagedRetentionRows,
     metadata: &RetentionPolicyMeta,
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     delete_before: time::OffsetDateTime,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
@@ -371,24 +381,43 @@ fn persist_failure(
     let Ok(Some(mut current)) = owner.reload(cassie, controls) else {
         return;
     };
-    if current.pending_cutoff_us.is_none()
-        && attempted.pending_last_row_id.is_none()
-        && current.last_successful_cutoff_us == attempted.last_successful_cutoff_us
-        && current.next_due_at_us == attempted.next_due_at_us
-        && current.schedule_state == attempted.schedule_state
-    {
-        current.pending_cutoff_us = attempted.pending_cutoff_us;
-    }
-    if current.pending_cutoff_us.is_some()
-        && current.pending_cutoff_us == attempted.pending_cutoff_us
-        && current.pending_retention_duration.is_none()
-    {
-        current
-            .pending_retention_duration
-            .clone_from(&attempted.pending_retention_duration);
-    }
-    current.state = crate::catalog::RetentionPolicyState::Error;
+    let progress = maintenance::failure_progress(FailureProgressInput {
+        current_cutoff_us: current.pending_cutoff_us,
+        current_duration: current.pending_retention_duration.take(),
+        current_last_successful_cutoff_us: current.last_successful_cutoff_us,
+        current_next_due_at_us: current.next_due_at_us,
+        current_schedule: maintenance_schedule_state(current.schedule_state),
+        attempted_cutoff_us: attempted.pending_cutoff_us,
+        attempted_duration: attempted.pending_retention_duration.as_deref(),
+        attempted_last_row_id: attempted.pending_last_row_id.as_deref(),
+        attempted_last_successful_cutoff_us: attempted.last_successful_cutoff_us,
+        attempted_next_due_at_us: attempted.next_due_at_us,
+        attempted_schedule: maintenance_schedule_state(attempted.schedule_state),
+    });
+    current.pending_cutoff_us = progress.cutoff_us;
+    current.pending_retention_duration = progress.duration;
+    current.state = RetentionPolicyState::Error;
     current.last_error = Some(message.clone());
     current.last_failure = Some(message);
     let _ = super::publish_policy(cassie, current);
+}
+
+fn apply_pending_window_progress(
+    metadata: &mut RetentionPolicyMeta,
+    progress: PendingWindowProgress,
+) {
+    metadata.pending_cutoff_us = progress.cutoff_us;
+    metadata.pending_retention_duration = progress.retention_duration;
+    metadata.pending_last_row_id = progress.last_row_id;
+    metadata.pending_scanned_rows = progress.scanned;
+    metadata.pending_deleted_rows = progress.deleted;
+    metadata.pending_skipped_rows = progress.skipped;
+}
+
+fn maintenance_schedule_state(state: RetentionScheduleState) -> ScheduleState {
+    match state {
+        RetentionScheduleState::Unscheduled => ScheduleState::Unscheduled,
+        RetentionScheduleState::Active => ScheduleState::Active,
+        RetentionScheduleState::Suspended => ScheduleState::Suspended,
+    }
 }

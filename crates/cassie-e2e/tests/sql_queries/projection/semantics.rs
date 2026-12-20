@@ -5,9 +5,9 @@ use cassie::embeddings::{
     openai::OpenAiConfig, DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
     DEFAULT_EMBEDDING_MODEL,
 };
-use cassie::midge::adapter::StorageFamily;
 use cassie::runtime::RuntimeFeedbackObservation;
 use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
+use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
@@ -23,7 +23,7 @@ fn seed_column_store_projection_crud(cassie: &Cassie, session: &CassieSession) {
         }
 }
 
-fn assert_column_store_before_rows(result: &cassie::executor::QueryResult) {
+fn assert_column_store_before_rows(result: &cassie_runtime::QueryResult) {
     assert_eq!(
         result.rows(),
         vec![
@@ -43,7 +43,7 @@ fn assert_column_store_before_rows(result: &cassie::executor::QueryResult) {
     );
 }
 
-fn assert_column_store_after_rows(result: &cassie::executor::QueryResult) {
+fn assert_column_store_after_rows(result: &cassie_runtime::QueryResult) {
     assert_eq!(
         result.rows(),
         vec![vec![

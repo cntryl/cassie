@@ -1,9 +1,10 @@
 //! Snapshot-consistent checkpoint rows with retained query-memory ownership.
+use cassie_storage::adapter::QueryStorageRequest;
 use std::sync::Arc;
 
 use super::{batch, Batch, BatchRow, QueryError, SourceExecutionEnv};
-use crate::runtime::QueryMemoryReservation;
 use crate::types::Value;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 fn text(name: &str, value: String) -> (String, Value) {
     (name.to_owned(), Value::String(value))
@@ -32,7 +33,7 @@ pub(super) fn materialize(env: &SourceExecutionEnv<'_>) -> Result<Vec<Batch>, Qu
             .check_interruption()
             .map_err(QueryError::from)?;
         rows.try_reserve(1).map_err(|error| {
-            QueryError::from(crate::runtime::owned_memory::allocation_error(&error))
+            QueryError::from(cassie_runtime::memory::owned::allocation_error(&error))
         })?;
         let projection_id = if checkpoint.projection_id.is_empty() {
             checkpoint.collection.clone()

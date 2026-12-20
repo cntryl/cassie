@@ -1,8 +1,9 @@
 //! Stream-level tests of the authoritative column vector source (#1358).
 
-use super::super::{Cassie, CassieSession, QueryError, QueryExecutionControls, TypedScanStream};
+use super::super::{Cassie, CassieSession, QueryError, TypedScanStream};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -125,7 +126,7 @@ fn should_merge_staged_changes_in_id_order() {
 fn should_return_no_batch_when_the_query_is_canceled_mid_scan() {
     // Arrange
     let (cassie, session) = fixture();
-    let handle = crate::runtime::QueryCancellationHandle::new();
+    let handle = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &cassie.runtime.limits(),
         Instant::now(),

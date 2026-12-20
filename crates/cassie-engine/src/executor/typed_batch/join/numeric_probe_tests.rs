@@ -1,13 +1,14 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::typed_batch::join::HashJoin;
 use crate::executor::typed_batch::TypedBatch;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy)]
 enum Mode {

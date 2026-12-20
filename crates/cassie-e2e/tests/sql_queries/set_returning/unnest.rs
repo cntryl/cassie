@@ -1,8 +1,8 @@
 //! Selected array table-source behavior owned by #808.
 
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_evaluate_array_subquery_arguments_at_their_source_invocation() {

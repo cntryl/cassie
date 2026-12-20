@@ -2,7 +2,9 @@
 
 use std::cell::RefCell;
 
-use super::{CassieError, Instant, QueryCancellationHandle};
+use super::Instant;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use tokio::sync::oneshot;
 
 type Before = Box<dyn FnOnce(&QueryCancellationHandle) -> Result<(), CassieError> + Send>;

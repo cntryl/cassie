@@ -11,6 +11,7 @@ pub mod key_codec;
 pub mod native;
 pub mod operation_stats;
 pub mod row_blob;
+pub mod runtime_error;
 pub mod runtime_feedback;
 pub use adapter::error::StorageError;
 mod catalog;

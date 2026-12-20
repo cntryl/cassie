@@ -1,13 +1,14 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::path::PathBuf;
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::catalog::FieldMeta;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryCancellationHandle;
 use crate::types::{DataType, Value};
+use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 struct Fixture {
     cassie: Cassie,
@@ -407,7 +408,7 @@ fn should_bound_invalid_typed_vectors_by_their_json_fallback() {
         panic!("invalid vector keeps JSON fallback")
     };
     let lower_bound =
-        crate::runtime::accounted::json::retained_bytes(value).expect("JSON clone bound");
+        cassie_runtime::accounted::json::retained_bytes(value).expect("JSON clone bound");
     assert!(output.memory.bytes() >= lower_bound);
     assert!(!output.batches[0][0].lookup_initialized());
     drop(output);

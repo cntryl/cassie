@@ -1,11 +1,13 @@
 //! Terminal admission and local transaction cleanup after an unknown write.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use super::*;
 use crate::app::CassieSession;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =
@@ -197,12 +199,12 @@ fn should_finish_an_existing_cursor_with_owned_descriptors_after_quarantine() {
     let owner = session
         .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
         .expect("pinned statement");
-    let scope = crate::midge::adapter::StatementReadScope::enter(Some(&owner));
+    let scope = crate::app::StatementReadScope::enter(Some(&owner));
     let mut cursor = cassie
         .midge
         .open_row_cursor(
             "pinned_before_quarantine",
-            crate::midge::adapter::RowDecode::Full,
+            cassie_storage::adapter::RowDecode::Full,
         )
         .expect("cursor")
         .expect("available");

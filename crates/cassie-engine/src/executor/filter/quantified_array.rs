@@ -5,7 +5,7 @@
 //! comparison leaves the result unknown, and the empty array yields false for
 //! ANY and true for ALL.
 use super::{BinaryOp, PredicateResult, QueryError, ScalarValue};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn evaluate(
     left: &ScalarValue,
@@ -55,22 +55,22 @@ fn elements(array: &ScalarValue) -> Result<Option<Vec<ScalarValue>>, QueryError>
         }
         ScalarValue::Json(text) | ScalarValue::Str(text) if text.trim_start().starts_with('[') => {
             crate::types::array::parse_json_document(text).map_err(|error| {
-                crate::app::CassieError::ArrayInput(format!("malformed array literal: {error}"))
+                cassie_runtime::CassieError::ArrayInput(format!("malformed array literal: {error}"))
             })?
         }
         ScalarValue::Str(text) => {
             crate::types::array::parse_text_array(text, &crate::types::DataType::Text)
-                .map_err(|error| crate::app::CassieError::ArrayInput(error.to_string()))?
+                .map_err(|error| cassie_runtime::CassieError::ArrayInput(error.to_string()))?
         }
         _ => {
-            return Err(crate::app::CassieError::Execution(
+            return Err(cassie_runtime::CassieError::Execution(
                 "op ANY/ALL (array) requires array on right side".into(),
             )
             .into())
         }
     };
     let serde_json::Value::Array(values) = json else {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "op ANY/ALL (array) requires array on right side".into(),
         )
         .into());

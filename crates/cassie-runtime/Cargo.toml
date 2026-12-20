@@ -1,0 +1,32 @@
+[package]
+name = "cassie-runtime"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-hooks = []
+
+[dependencies]
+cassie-core.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value", "arbitrary_precision"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_runtime"
+harness = false
+path = "benches/tier1_hotpath_runtime.rs"
+
+[[bench]]
+name = "tier2_subsystem_runtime"
+harness = false
+path = "benches/tier2_subsystem_runtime.rs"

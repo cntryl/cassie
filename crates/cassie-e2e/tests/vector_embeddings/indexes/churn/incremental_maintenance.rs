@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::embeddings::{HnswGraphState, HnswIndexOptions};
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
 use cassie::vector::hnsw::{graph_validity_violation, search_graph};
+use cassie_storage::adapter::StorageFamily;
 
 use super::support::{
     assert_matches_population, counters, create_index, create_table, last_fallback_reason, payload,

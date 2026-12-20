@@ -1,0 +1,15 @@
+family,query,planned_access_path,observed_join_strategy,verified_rows,instrumented_scan_entries,statement_data_read_calls,runtime_data_read_calls,typed_batches_seen,typed_rows_seen,typed_sources_seen,typed_scalar_completions_seen,typed_grouped_completions_seen,omitted_trace_events,peak_request_bytes,after_result_drop_bytes
+Sales,regional_quarter_rollup,runtime_join,,9,0,50,50,50,12373,lanes,0,0,0,134765,0
+Sales,monthly_sales_trend,unknown,,12,937,49,49,49,12365,lanes,0,0,0,74735,0
+Sales,regional_category_sales,runtime_join,,6,1044,2,2,2,468,lanes,0,0,0,115388,0
+Sales,quarter_fact_scan,collection_scan,,1,0,47,47,47,12000,lanes,1,0,0,15487,0
+RBAC,effective_permissions,runtime_join,indexed_join_chain,41,188,0,0,0,0,,0,0,0,386555,0
+RBAC,permission_granted,runtime_join,indexed_join_chain,1,20,0,0,0,0,,0,0,0,366538,0
+RBAC,permission_ungranted,runtime_join,indexed_join_chain,0,14,0,0,0,0,,0,0,0,366540,0
+RBAC,user_without_membership,runtime_join,indexed_join_chain,0,2,0,0,0,0,,0,0,0,366528,0
+RBAC,users_with_permission,runtime_join,indexed_join_chain,194,812,0,0,0,0,,0,0,0,1814925,0
+Accounting,profit_and_loss,runtime_join,,1,0,14,14,14,3142,lanes,0,0,0,277202,0
+Accounting,balance_sheet,runtime_join,,1,0,14,14,14,3142,lanes,0,0,0,389246,0
+Accounting,cash_flow,runtime_join,,1,0,14,14,14,3142,lanes,0,0,0,237575,0
+Accounting,unbalanced_journals,collection_scan,,0,0,9,9,9,2148,lanes,0,1,0,979234,0
+Accounting,large_posting_totals,collection_scan,,1,0,9,9,9,2148,lanes,1,0,0,19635,0

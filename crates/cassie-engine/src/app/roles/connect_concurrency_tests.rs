@@ -1,5 +1,6 @@
-use super::{Cassie, CassieError, RoleMeta};
+use super::{Cassie, RoleMeta};
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;

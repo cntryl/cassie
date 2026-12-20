@@ -1,4 +1,5 @@
 use super::command_output::empty as empty_result;
+use cassie_maintenance::retention::window;
 use ownership::{missing_policy, RetentionOwner};
 use time::OffsetDateTime;
 
@@ -17,15 +18,14 @@ mod explicit_admission_tests;
 #[path = "retention/ownership_tests.rs"]
 mod ownership_tests;
 
-use super::{
-    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult,
-};
-use crate::app::CassieError;
+use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
 use crate::catalog::RetentionPolicyMeta;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_retention_policy(
     cassie: &Cassie,
@@ -334,7 +334,7 @@ fn enforce_with_held_referential_gates(
     super::rollups::refresh_rollups_for_source(
         cassie,
         &metadata.collection,
-        &crate::midge::adapter::documents::RollupSourceChangeReport::default(),
+        &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
         user_functions,
         controls,
         false,
@@ -342,71 +342,33 @@ fn enforce_with_held_referential_gates(
     Ok((deleted, skipped, timestamp_millis(enforce_at)))
 }
 
-pub(super) fn parse_duration(raw: &str) -> Result<time::Duration, QueryError> {
-    let mut parts = raw.split_whitespace();
-    let amount = parts
-        .next()
-        .ok_or_else(|| QueryError::General("retention duration cannot be empty".into()))?
-        .parse::<i64>()
-        .map_err(|_| QueryError::General("retention duration requires a number".into()))?;
-    let unit = parts
-        .next()
-        .ok_or_else(|| QueryError::General("retention duration requires a unit".into()))?;
-    if amount <= 0 || parts.next().is_some() {
-        return Err(QueryError::General(
-            "retention duration must be '<positive number> <unit>'".into(),
-        ));
-    }
-    let seconds_per_unit = match unit.to_ascii_lowercase().as_str() {
-        "minute" | "minutes" => 60,
-        "hour" | "hours" => 3_600,
-        "day" | "days" => 86_400,
-        _ => {
-            return Err(QueryError::General(
-                "retention duration supports minutes, hours, or days".into(),
-            ));
-        }
-    };
-    let seconds = amount.checked_mul(seconds_per_unit).ok_or_else(|| {
-        QueryError::General("retention duration exceeds the supported range".into())
-    })?;
-    Ok(time::Duration::seconds(seconds))
-}
-
 fn retention_delete_before(
     enforce_at: OffsetDateTime,
     raw: &str,
 ) -> Result<OffsetDateTime, QueryError> {
-    enforce_at.checked_sub(parse_duration(raw)?).ok_or_else(|| {
-        QueryError::General(
-            "retention deletion boundary exceeds the supported timestamp range".into(),
-        )
-    })
+    window::delete_before(enforce_at, raw).map_err(QueryError::General)
 }
 
 pub(super) fn parse_timestamp(raw: &str) -> Result<OffsetDateTime, QueryError> {
-    crate::types::temporal::parse_timestamp_utc(raw)
-        .map_err(|_| QueryError::General("retention timestamp must be RFC3339".into()))
+    window::parse_timestamp(raw).map_err(QueryError::General)
 }
 
 pub(super) fn timestamp_millis(timestamp: OffsetDateTime) -> u64 {
-    u64::try_from(timestamp.unix_timestamp_nanos()).map_or_default(|nanos| nanos / 1_000_000)
+    window::millis(timestamp)
 }
 
 pub(super) fn timestamp_micros(timestamp: OffsetDateTime) -> Result<i64, QueryError> {
-    i64::try_from(timestamp.unix_timestamp_nanos() / 1_000)
-        .map_err(|_| QueryError::General("retention timestamp exceeds UTC microseconds".into()))
+    window::micros(timestamp).map_err(QueryError::General)
 }
 
 pub(super) fn timestamp_from_micros(value: i64) -> Result<OffsetDateTime, QueryError> {
-    OffsetDateTime::from_unix_timestamp_nanos(i128::from(value) * 1_000)
-        .map_err(|error| QueryError::General(error.to_string()))
+    window::from_micros(value).map_err(QueryError::General)
 }
 
 fn require_scheduled_policy_admin(session: Option<&CassieSession>) -> Result<(), QueryError> {
     if session.is_some_and(CassieSession::is_authenticated_read_only) {
         return Err(QueryError::from(
-            crate::app::CassieError::InsufficientPrivilege,
+            cassie_runtime::CassieError::InsufficientPrivilege,
         ));
     }
     Ok(())

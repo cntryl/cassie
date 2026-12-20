@@ -4,11 +4,11 @@ use super::{
     SortDirection, Value,
 };
 use crate::embeddings::DistanceMetric;
-use crate::runtime::{
-    owned_memory::try_reserve_vec, QueryExecutionControls, QueryMemoryReservation,
-};
 use crate::types::DataType;
 use crate::vector::text::visit_components_with_dimension;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::try_reserve_vec;
 
 #[path = "vector_topk/candidate.rs"]
 mod candidate;
@@ -126,7 +126,7 @@ pub(crate) fn execute_vector_distance_top_k(
 fn execute_operator_vector_top_k(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     spec: &VectorDistanceTopKSpec,
     inputs: (
         &LogicalPlan,
@@ -323,7 +323,7 @@ pub(super) fn record_adaptive_candidate_decision(
 }
 
 fn validate_vector_top_k_dimensions(
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     spec: &VectorDistanceTopKSpec,
 ) -> Result<String, QueryError> {
     let Some(field) = schema.fields.iter().find(|field| {
@@ -760,10 +760,10 @@ fn finite_f32(value: f64, context: &str) -> Result<f32, QueryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
     use crate::sql::ast::{CastIdentity, IdentifierPath, OrderExpr};
     use crate::types::Vector;
+    use cassie_runtime::CassieError;
     use std::time::Instant;
 
     #[test]

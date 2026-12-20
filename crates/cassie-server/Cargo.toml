@@ -14,6 +14,10 @@ replay-benchmark-observation = ["cassie-engine/replay-benchmark-observation"]
 scratch-held-write-test-hooks = ["cassie-engine/scratch-held-write-test-hooks"]
 
 [dependencies]
+cassie-binder.workspace = true
+cassie-catalog.workspace = true
+cassie-runtime.workspace = true
+cassie-storage.workspace = true
 cassie-engine.workspace = true
 base64 = "0.23"
 bytes.workspace = true
@@ -42,7 +46,7 @@ sql-json-path.workspace = true
 time.workspace = true
 x509-parser = "0.18.1"
 aws-config = { version = "=1.14.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
-aws-sdk-acm = { version = "=1.132.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
+aws-sdk-acm = { version = "=1.134.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
 pkcs8 = { version = "0.11.0", features = ["pem", "sha1-insecure"] }
 zeroize = "1.9"
 mimalloc = { version = "0.1", default-features = false }

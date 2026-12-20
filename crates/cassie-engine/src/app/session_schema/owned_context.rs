@@ -1,8 +1,10 @@
 //! A fork owns its context payload, database bytes and descriptor lease aliases.
 
 use super::SessionSchemaContext;
-use crate::app::{Cassie, CassieError};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::app::Cassie;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use std::sync::Arc;
 
@@ -120,7 +122,7 @@ fn size_error() -> CassieError {
 fn copy_database(database: &str) -> Result<String, CassieError> {
     let mut copy = String::new();
     copy.try_reserve_exact(database.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if copy.capacity() > database.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted schema database capacity".into(),

@@ -2,14 +2,14 @@ use std::fmt::Write as _;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::executor::QueryResult;
-use cassie::runtime::QueryCancellationHandle;
 use cassie::types::Value;
 use cassie_core::request::RequestMemory;
 use cassie_core::types::{
     extended::numeric::{self, Numeric},
     typed::TypedValue,
 };
+use cassie_runtime::controls::{QueryCancellationHandle, StatementWorkCounts};
+use cassie_runtime::QueryResult;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -313,6 +313,46 @@ impl Database {
                 |result, controls| Ok((result, controls.request_memory().clone())),
             )
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
+    }
+
+    pub(super) fn observed_request(
+        &self,
+        sql: &str,
+    ) -> (QueryResult, RequestMemory, StatementWorkCounts) {
+        self.cassie
+            .execute_sql_with_cancellation_converted(
+                &self.session,
+                sql,
+                vec![],
+                &QueryCancellationHandle::new(),
+                |result, controls| {
+                    Ok((
+                        result,
+                        controls.request_memory().clone(),
+                        controls.statement_work().counts(),
+                    ))
+                },
+            )
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+    }
+
+    pub(super) fn explain(&self, sql: &str) -> serde_json::Value {
+        let explain = format!("EXPLAIN {sql}");
+        self.cassie
+            .explain_sql_with_cancellation_converted(
+                &self.session,
+                &explain,
+                vec![],
+                &QueryCancellationHandle::new(),
+                |output, _| {
+                    assert!(
+                        output.plan().analyze().is_none(),
+                        "expected a planned-only receipt"
+                    );
+                    Ok(serde_json::to_value(output.plan()).expect("serializable query plan"))
+                },
+            )
+            .unwrap_or_else(|error| panic!("{explain}: {error}"))
     }
 }
 

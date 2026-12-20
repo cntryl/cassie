@@ -333,7 +333,7 @@ fn should_reject_dropping_a_function_used_by_a_view_chain() {
     assert!(
         matches!(
             error,
-            cassie::app::CassieError::Diagnostic(ref diagnostic)
+            cassie_runtime::CassieError::Diagnostic(ref diagnostic)
                 if diagnostic.detail.as_deref().is_some_and(
                     |detail| detail.contains("function_view depends on function view_increment")
                 )

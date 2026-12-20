@@ -1,11 +1,13 @@
 //! Binds only persisted schema and physical table COMMENT targets.
 
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::Catalog;
 use crate::sql::ast::{
     CommentOnObjectKind, CommentOnStatement, IdentifierComponent, IdentifierPath,
 };
-use crate::sql::binder::{resolve_relation_name, BindingContext};
+use crate::sql::binder::resolve_relation_name;
+use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 pub(super) fn bind_comment_on(
     mut statement: CommentOnStatement,

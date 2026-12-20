@@ -1,8 +1,9 @@
 //! Resolve existing integer operations without adding expression nesting.
-use super::{CassieError, DataType, Expr, HashMap};
+use super::{DataType, Expr, HashMap};
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::BinaryOp;
 use crate::types::{IntegerWidth, Schema};
+use cassie_runtime::CassieError;
 
 pub(super) fn bind(
     expression: &mut Expr,
@@ -96,7 +97,7 @@ pub(super) fn inferred_type(
             .map(|(_, value)| value)
             .chain(else_expr.as_deref())
             .try_fold(DataType::Null, |common, value| {
-                super::super::inference::common_case_type(
+                cassie_binder::conditional::common_case_type(
                     common,
                     inferred_type(value, functions, params)?,
                 )

@@ -1,5 +1,6 @@
 use super::pgwire_secret_key::{PgwireSecretKey, PGWIRE_SECRET_KEY_MIN_BYTES};
-use super::{Arc, AtomicI32, HashMap, Mutex, Ordering, QueryCancellationHandle, RuntimeState};
+use super::{Arc, AtomicI32, HashMap, Mutex, Ordering, RuntimeState};
+use cassie_runtime::controls::QueryCancellationHandle;
 
 const FIRST_PROCESS_ID: i32 = 1_000;
 
@@ -16,7 +17,8 @@ struct RegisteredBackend {
     secret_key: PgwireSecretKey,
     cancellation: Option<QueryCancellationHandle>,
     transport_disconnected: bool,
-    aggregate_pause: Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
+    aggregate_pause:
+        Option<Arc<cassie_runtime::controls::test_pause::aggregate::QueryAggregateTestPause>>,
 }
 
 impl Default for PgwireBackendRegistry {
@@ -290,7 +292,7 @@ impl RuntimeState {
             std::sync::mpsc::Receiver<()>,
             std::sync::mpsc::SyncSender<()>,
         ),
-        super::CassieError,
+        cassie_runtime::CassieError,
     > {
         let mut entries = self
             .pgwire_backends
@@ -300,13 +302,16 @@ impl RuntimeState {
         let backend = entries
             .get_mut(&process_id)
             .filter(|backend| backend.secret_key == *secret_key)
-            .ok_or_else(|| super::CassieError::Execution("unknown pgwire backend".into()))?;
+            .ok_or_else(|| {
+                cassie_runtime::CassieError::Execution("unknown pgwire backend".into())
+            })?;
         if backend.aggregate_pause.is_some() {
-            return Err(super::CassieError::Execution(
+            return Err(cassie_runtime::CassieError::Execution(
                 "aggregate pause already pending".into(),
             ));
         }
-        let (pause, selected, resume) = super::aggregate_test_pause::QueryAggregateTestPause::new();
+        let (pause, selected, resume) =
+            cassie_runtime::controls::test_pause::aggregate::QueryAggregateTestPause::new();
         let pause = Arc::new(pause);
         backend.aggregate_pause = Some(Arc::clone(&pause));
         Ok((
@@ -323,7 +328,7 @@ impl RuntimeState {
     pub(super) fn clear_backend_aggregate_pause(
         &self,
         process_id: i32,
-        pause: &Arc<super::aggregate_test_pause::QueryAggregateTestPause>,
+        pause: &Arc<cassie_runtime::controls::test_pause::aggregate::QueryAggregateTestPause>,
     ) {
         if let Some(backend) = self
             .pgwire_backends
@@ -417,7 +422,7 @@ mod tests {
     }
 
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -542,7 +547,7 @@ mod tests {
             .pause_backend_after_aggregate_input(target.process_id(), target.secret_key())
             .expect("arm aggregate pause");
         let (_sleep_guard, sleep_reached, sleep_resume) =
-            crate::runtime::pause_next_query_at_sleep_entry();
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         let query = target.begin_query();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),

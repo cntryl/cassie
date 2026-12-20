@@ -1,5 +1,6 @@
-use crate::app::{Cassie, CassieError, ProjectionManifestExportOptions};
+use crate::app::{Cassie, ProjectionManifestExportOptions};
 use crate::catalog::ProjectionVerificationManifest;
+use cassie_runtime::CassieError;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

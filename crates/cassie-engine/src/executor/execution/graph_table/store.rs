@@ -12,11 +12,11 @@ use super::plan::Plan;
 use super::BatchRow;
 use super::{source_collection, QueryError, SourceExecutionEnv};
 use crate::catalog::{GraphKeyColumn, PropertyGraphMeta};
-use crate::executor::retained_memory::hash_table_bytes;
-use crate::executor::retained_memory::{add, mul};
-use crate::runtime::owned_memory::{allocation_error, grow_vec};
-use crate::runtime::QueryMemoryReservation;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::owned::{allocation_error, grow_vec};
+use cassie_runtime::memory::retained::hash_table_bytes;
+use cassie_runtime::memory::retained::{add, mul};
 use std::sync::Arc;
 
 pub(super) struct Loaded {
@@ -80,7 +80,7 @@ pub(super) fn read_rows(
         None,
         false,
         table,
-        crate::midge::adapter::RowTraversal::CompleteSource,
+        cassie_storage::adapter::RowTraversal::CompleteSource,
     )?;
     env.controls.check_interruption()?;
     let count = batches

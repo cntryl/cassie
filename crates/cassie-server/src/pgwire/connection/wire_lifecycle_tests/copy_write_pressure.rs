@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use crate::midge::adapter::documents::copy_retry_test_hooks::{self, Boundary};
-use crate::midge::adapter::{
+use crate::types::Value;
+use cassie_storage::adapter::documents::copy_retry_test_hooks::{self, Boundary};
+use cassie_storage::adapter::{
     inject_native_commit_unknown_before_commit, set_document_write_storage_failures,
     DocumentWriteStorageFailure,
 };
-use crate::types::Value;
 
 use super::{
     assert_connection_reusable, assert_idle, mpsc, oneshot, run_test, Arc, Cassie, Client,

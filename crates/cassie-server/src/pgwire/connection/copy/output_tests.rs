@@ -1,7 +1,7 @@
 use super::output::{encode_header, encode_row};
 use super::request::{parse_copy_request, CopyRequest};
-use crate::executor::ColumnMeta;
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 fn request(options: &str) -> CopyRequest {
     parse_copy_request(&format!("COPY (SELECT 1) TO STDOUT {options}"))
@@ -222,7 +222,7 @@ fn decode_text(options: &str, payload: &[u8]) -> Vec<Vec<Option<String>>> {
     let from = parse_copy_request(&format!("COPY t FROM STDIN {options}"))
         .expect("valid COPY")
         .expect("COPY request");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );
@@ -240,7 +240,7 @@ fn decode_csv(options: &str, payload: &[u8]) -> Vec<Vec<Option<String>>> {
     let from = parse_copy_request(&format!("COPY t FROM STDIN {options}"))
         .expect("valid COPY")
         .expect("COPY request");
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

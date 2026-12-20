@@ -267,7 +267,7 @@ pub fn remove_one_normalized_sidecar(cassie: &Cassie, collection: &str) {
         .expect("prefix");
     let records = cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &prefix)
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &prefix)
         .expect("sidecars");
     let mut transaction = cassie
         .midge
@@ -288,7 +288,7 @@ pub fn keep_one_normalized_sidecar(cassie: &Cassie, collection: &str) {
         .expect("prefix");
     let records = cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &prefix)
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &prefix)
         .expect("sidecars");
     assert_eq!(records.len(), 5);
     let mut transaction = cassie

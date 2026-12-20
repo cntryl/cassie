@@ -1,11 +1,15 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, Uuid};
-use crate::catalog::FieldMeta;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
+use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
@@ -86,7 +90,7 @@ struct CopyRowsContext<'a, 'guard, 'options> {
     options: CopyIngestOptions<'options>,
     owner: Option<&'a crate::app::CopyCommandOwner>,
     publication: Option<&'a parking_lot::RecursiveRwLockReadGuard<'guard, ()>>,
-    controls: &'a crate::runtime::QueryExecutionControls,
+    controls: &'a cassie_runtime::controls::QueryExecutionControls,
 }
 
 impl Cassie {
@@ -325,7 +329,7 @@ impl Cassie {
     ) -> Result<
         (
             CopyIngestResult,
-            Option<crate::midge::adapter::DocumentWriteBatchReport>,
+            Option<cassie_storage::adapter::DocumentWriteBatchReport>,
         ),
         CassieError,
     > {
@@ -379,7 +383,7 @@ impl Cassie {
                     {
                         return Err(reject_limit_error(options.reject_limit));
                     }
-                    crate::runtime::owned_memory::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
+                    cassie_runtime::memory::owned::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
                     skipped.push(rejected);
                     continue;
                 }
@@ -440,7 +444,7 @@ impl Cassie {
         batch: &StatementMutationBatch,
         context: &CopyRowsContext<'_, '_, '_>,
         transactional: bool,
-    ) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
+    ) -> Result<Option<cassie_storage::adapter::DocumentWriteBatchReport>, CassieError> {
         if transactional {
             check_copy_cancellation(context.cancellation)?;
             context.session.publish_statement_batch(batch)?;
@@ -464,7 +468,7 @@ fn apply_autocommit_copy_rows(
     staging: &CassieSession,
     table: &str,
     controls: &QueryExecutionControls,
-) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
+) -> Result<Option<cassie_storage::adapter::DocumentWriteBatchReport>, CassieError> {
     // Autocommit COPY has no COMMIT, so run its parent-side check here: an
     // explicit `_id` can replace a referenced key that children still use.
     cassie.validate_staged_parent_references(staging)?;
@@ -488,7 +492,7 @@ fn apply_autocommit_copy_rows(
 }
 
 fn reject_limit_error(limit: Option<usize>) -> CassieError {
-    super::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "22P02",
         format!(
             "skipped more than REJECT_LIMIT ({}) rows due to data type incompatibility",
@@ -590,18 +594,18 @@ fn copy_value_to_json(
     };
 
     if matches!(&field.data_type, DataType::Json | DataType::Jsonb) {
-        let parsed = crate::runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
+        let parsed = cassie_runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)
             .map_err(|error| match error {
-                crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
+                cassie_runtime::accounted::json_arena::ValueParseError::Invalid => {
                     let detail =
-                        crate::runtime::accounted::json_arena::syntax_error(value.as_bytes());
-                    super::DiagnosticError::new(
+                        cassie_runtime::accounted::json_arena::syntax_error(value.as_bytes());
+                    cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("field '{}' expects JSON: {detail}", field.name),
                     )
                     .into()
                 }
-                crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
+                cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
             })?;
         if field.data_type == DataType::Jsonb {
             crate::types::jsonb::format(parsed.get()).map_err(CassieError::TypeInput)?;
@@ -613,7 +617,7 @@ fn copy_value_to_json(
     let allocation = match &field.data_type {
         DataType::Vector(_) | DataType::Array(_) => {
             let bytes =
-                crate::runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
+                cassie_runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
             Some(controls.reserve_query_memory(bytes)?)
         }
         _ => None,
@@ -621,7 +625,7 @@ fn copy_value_to_json(
     let value = copy_non_json_value(value, field)?;
     let memory = allocation
         .map(|mut reservation| {
-            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
+            let retained = cassie_runtime::accounted::json::retained_bytes(&value)?;
             if retained > reservation.bytes() {
                 reservation.try_grow(retained - reservation.bytes())?;
             } else {
@@ -681,7 +685,7 @@ fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::V
             })
         }
         DataType::Vector(_) => serde_json::from_str(&value).map_err(|error| {
-            super::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "22P02",
                 format!("field '{}' expects JSON: {error}", field.name),
             )
@@ -731,7 +735,7 @@ fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::V
                     ),
                 ),
             };
-            super::DiagnosticError::new(state, message).into()
+            cassie_runtime::DiagnosticError::new(state, message).into()
         })
 }
 
@@ -741,7 +745,7 @@ fn parse_copy_bool(raw: &str) -> Option<bool> {
 
 /// Enum values are not part of the v0.4.0 COPY contract (#827).
 fn enum_copy_unsupported(field: &str) -> CassieError {
-    super::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "0A000",
         format!("COPY into enum field '{field}' is not supported"),
     )
@@ -815,7 +819,9 @@ fn parse_csv_payload_with_null_policy(
     }
 
     if in_quotes {
-        return Err(super::DiagnosticError::new("22P04", "unterminated CSV quoted field").into());
+        return Err(
+            cassie_runtime::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
+        );
     }
     if field.started || !row.is_empty() {
         push_csv_row(

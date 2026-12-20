@@ -1,8 +1,9 @@
 //! Scalar expression result types and parameter carrier identities.
 use super::{
-    arithmetic_type, common_case_type, infer_function_return_type, numeric, power_type,
-    schema_field_type, types, BinaryOp, DataType, Expr, HashMap, Schema,
+    arithmetic_type, infer_function_return_type, numeric, power_type, schema_field_type, types,
+    BinaryOp, DataType, Expr, HashMap, Schema,
 };
+use cassie_binder::conditional::common_case_type;
 
 fn infer_case_result_type(
     branches: &[(Expr, Expr)],
@@ -358,7 +359,7 @@ pub(crate) fn data_type_for_parameter_oid(oid: i32) -> Option<DataType> {
 
     if let Some(element_oid) = u32::try_from(oid)
         .ok()
-        .and_then(crate::catalog::builtin_identity::builtin_array_element_oid)
+        .and_then(cassie_catalog::builtin_identity::builtin_array_element_oid)
     {
         let element_oid = i32::try_from(element_oid).ok()?;
         let element_type = scalar_data_type_for_parameter_oid(element_oid)?;

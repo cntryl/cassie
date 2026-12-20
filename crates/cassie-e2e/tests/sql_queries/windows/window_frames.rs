@@ -1,9 +1,9 @@
-use cassie::app::CassieError;
 use cassie::sql::ast::{
     QueryStatement, SelectItem, WindowFrameBound, WindowFrameExclusion, WindowFrameUnit,
 };
 use cassie::sql::parse_statement;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 use tokio_postgres::{Config, NoTls};
 
 use super::support_sql as support;
@@ -15,7 +15,7 @@ use super::support_pgwire as wire;
 fn execute_window_query(
     label: &str,
     query: &str,
-) -> Result<cassie::executor::QueryResult, CassieError> {
+) -> Result<cassie_runtime::QueryResult, CassieError> {
     let path = data_dir(label);
     let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
     cassie.startup().expect("startup");
@@ -49,7 +49,7 @@ fn execute_window_query(
     result
 }
 
-fn values_for_column(result: &cassie::executor::QueryResult, index: usize) -> Vec<Value> {
+fn values_for_column(result: &cassie_runtime::QueryResult, index: usize) -> Vec<Value> {
     result.rows().iter().map(|row| row[index].clone()).collect()
 }
 

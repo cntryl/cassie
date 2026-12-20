@@ -1,13 +1,14 @@
+use cassie_runtime::cache::ExecutionMode;
 use std::mem::size_of;
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryResult,
-    QueryStatement, Value,
-};
+use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::sql::ast::{
     CreateTableAsClause, CreateTableStatement, FieldDefinition, ParsedStatement,
     SessionObjectStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 const CTAS_SAVEPOINT_NAME: &str = "cassie_ctas_statement";
 
@@ -184,7 +185,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         as_query: &CreateTableAsClause,
-        columns: &[crate::executor::ColumnMeta],
+        columns: &[cassie_runtime::ColumnMeta],
     ) -> Result<Vec<FieldDefinition>, CassieError> {
         if !as_query.column_names.is_empty() && as_query.column_names.len() != columns.len() {
             return Err(CassieError::Planner(format!(
@@ -341,9 +342,9 @@ fn row_memory_bytes(row: &[Value]) -> Result<usize, CassieError> {
         .and_then(|bytes| bytes.checked_add(size_of::<Vec<Value>>()))
         .ok_or_else(|| CassieError::Execution("CTAS row size overflow".to_string()))?;
     row.iter().try_fold(inline_bytes, |total, value| {
-        crate::executor::retained_memory::add(
+        cassie_runtime::memory::retained::add(
             total,
-            crate::executor::retained_memory::value_clone_bytes(value)?,
+            cassie_runtime::memory::retained::value_clone_bytes(value)?,
         )
     })
 }

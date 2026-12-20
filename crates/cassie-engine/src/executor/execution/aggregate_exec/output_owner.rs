@@ -2,7 +2,8 @@
 use std::sync::Arc;
 
 use crate::executor::batch::BatchRow;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::{GroupMemory, QueryError};
 
@@ -52,7 +53,7 @@ fn retain_outputs_observing(
             .iter()
             .any(|memory| !memory.belongs_to(controls))
     {
-        return Err(crate::app::CassieError::ResourceLimit(
+        return Err(cassie_runtime::CassieError::ResourceLimit(
             "aggregate group owners use different query trackers".into(),
         )
         .into());

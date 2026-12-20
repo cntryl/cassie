@@ -1,9 +1,9 @@
 //! Group identity and admission bytes for the typed grouped aggregate.
 use super::QueryError;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::typed_batch::{Cell, TypedBatch};
 use crate::types::semantic::{SemanticKey, SemanticValue};
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::mem::size_of;
 
 /// Grouping key types whose semantic key equals the row path's key.

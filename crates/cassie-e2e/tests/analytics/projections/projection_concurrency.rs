@@ -261,7 +261,7 @@ fn should_wait_for_refresh_before_replay_acquires_collection_write_gates() {
     wait_for_barrier(&ready, "first refresh holds the publication gate");
 
     // Act
-    let cancel = cassie::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled = start_contending_replay(
         &cassie,
         "public.mixed_target",
@@ -305,13 +305,13 @@ fn should_wait_for_refresh_before_replay_acquires_collection_write_gates() {
     // Assert
     assert!(matches!(
         canceled_result,
-        Err(cassie::app::CassieError::QueryCanceled)
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(after_cancel.replay_batch_id, None);
     assert_eq!(after_cancel.last_error, None);
     refresh_result.expect("refresh publishes its output before replay");
     let expected_error = "projection replay event id cannot be empty";
-    let Err(cassie::app::CassieError::Execution(message)) = replay_result else {
+    let Err(cassie_runtime::CassieError::Execution(message)) = replay_result else {
         panic!("expected replay validation error, got {replay_result:?}");
     };
     assert_eq!(message, expected_error);
@@ -326,8 +326,8 @@ fn start_contending_replay(
     cassie: &Arc<Cassie>,
     projection: &str,
     batch_id: &str,
-    cancellation: Option<cassie::runtime::QueryCancellationHandle>,
-) -> mpsc::Receiver<Result<cassie::app::ProjectionReplayReport, cassie::app::CassieError>> {
+    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
+) -> mpsc::Receiver<Result<cassie::app::ProjectionReplayReport, cassie_runtime::CassieError>> {
     let (wait_tx, wait_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
     let engine = Arc::clone(cassie);

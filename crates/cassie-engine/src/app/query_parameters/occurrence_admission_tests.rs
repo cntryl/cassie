@@ -1,14 +1,17 @@
 //! Selected parameter admission must precede cache and EXPLAIN shortcuts.
 
+use cassie_runtime::cache::ExecutionMode;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::executor::{ColumnMeta, QueryResult};
-use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::sql::{checked_parameter_types_in_scope, parse_statement, PrivateParameterTypeInput};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 const BOOLEAN_SQL: &str = "SELECT $1 AS flag WHERE $1";
 const WHERE_ERROR: &str = "argument of WHERE must be type boolean, not type text";

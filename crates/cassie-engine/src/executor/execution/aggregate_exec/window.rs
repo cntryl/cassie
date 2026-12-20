@@ -3,14 +3,15 @@ use std::mem::size_of;
 
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::EvaluationMemory;
-use crate::executor::retained_memory::{add, value_clone_bytes};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, FunctionCall, WindowFunctionCall};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
 use super::state::AggregateAccumulator;
-use super::state_numeric::NumericSum;
 use super::QueryError;
+use cassie_executor::aggregate::numeric::NumericSum;
 
 pub(super) fn evaluate<'a>(
     function: &WindowFunctionCall,
@@ -202,7 +203,9 @@ fn working_bytes(
     input: Option<&Value>,
 ) -> Result<usize, QueryError> {
     match accumulator {
-        AggregateAccumulator::Statistical(state) => state.working_bytes(input),
+        AggregateAccumulator::Statistical(state) => {
+            state.working_bytes(input).map_err(QueryError::from)
+        }
         _ => Ok(0),
     }
 }

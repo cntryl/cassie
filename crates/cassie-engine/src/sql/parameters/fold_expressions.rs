@@ -372,7 +372,7 @@ impl Fold<'_, '_> {
         }
         let Some(array_oid) = u32::try_from(left_oid)
             .ok()
-            .and_then(crate::catalog::builtin_identity::builtin_array_oid)
+            .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
             .and_then(|oid| i32::try_from(oid).ok())
         else {
             return Ok(());
@@ -589,7 +589,7 @@ impl Fold<'_, '_> {
                 crate::types::DataType::Array(inner) => *inner,
                 kind => kind,
             };
-            let Some(common) = binder::common_case_type(element, kind) else {
+            let Some(common) = cassie_binder::conditional::common_case_type(element, kind) else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };
@@ -787,7 +787,8 @@ pub(super) fn common(left: Summary, right: Summary) -> Option<i32> {
             None
         }
     };
-    binder::common_case_type(data_type(left)?, data_type(right)?).map(|data_type| oid(&data_type))
+    cassie_binder::conditional::common_case_type(data_type(left)?, data_type(right)?)
+        .map(|data_type| oid(&data_type))
 }
 
 impl Fold<'_, '_> {

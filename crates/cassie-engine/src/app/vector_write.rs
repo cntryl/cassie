@@ -1,6 +1,7 @@
 use crate::embeddings::{Embedding, VectorIndexRecord};
 
-use super::{Cassie, CassieError};
+use super::Cassie;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(crate) fn apply_vector_indexes(

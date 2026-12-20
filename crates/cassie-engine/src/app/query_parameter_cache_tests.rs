@@ -3,6 +3,7 @@
 use super::*;
 use crate::runtime::query_cache;
 use crate::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 
 fn persisted_probe(legacy: bool) -> (Vec<Vec<Value>>, u64, bool) {
     let path =

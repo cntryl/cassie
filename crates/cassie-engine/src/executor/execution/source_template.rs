@@ -2,9 +2,9 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::executor::retained_memory::{add, data_type_clone_bytes, lookup_bytes, mul};
-use crate::runtime::QueryMemoryReservation;
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, lookup_bytes, mul};
 
 use super::super::{check_timeout, qualify_row, source_collection};
 use super::{BatchRow, QueryError, SourceExecutionEnv, Value};
@@ -78,5 +78,6 @@ pub(super) fn known_cte_template(
 }
 
 fn allocation(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain CTE template: {error}")).into()
+    cassie_runtime::CassieError::ResourceLimit(format!("unable to retain CTE template: {error}"))
+        .into()
 }

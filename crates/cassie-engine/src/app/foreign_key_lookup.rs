@@ -13,9 +13,11 @@ use cassie_storage::row_blob::RowSchema;
 use super::document_uniqueness::{has_conflicting_owner, published_owner, PublishedOwner};
 use super::foreign_key_checks::column_value_key;
 use super::transaction_unique_waits::is_jsonb_constraint_field;
-use super::{Cassie, CassieError, CassieSession};
-use crate::catalog::{CollectionSchema, IndexKind, IndexMeta};
+use super::{Cassie, CassieSession};
+use crate::catalog::{IndexKind, IndexMeta};
 use crate::midge::scalar_expression;
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
 /// The unique index whose whole key is one referenced column.
 struct KeyIndex {

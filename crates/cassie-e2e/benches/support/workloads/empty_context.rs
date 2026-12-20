@@ -3,8 +3,9 @@
 use std::future::{ready, Ready};
 use std::sync::Arc;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 use super::context::{
     benchmark_data_dir_for_mode, configure_benchmark_environment, BenchContext,

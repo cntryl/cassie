@@ -1,12 +1,15 @@
 //! Finite CBC1 dictionary corruption witnesses using the current decoder format.
-use cassie::app::CassieError;
-use cassie::midge::adapter::{
-    column_chunk_codec_for_test, decode_column_chunk_for_test,
-    decode_selected_column_chunk_for_test,
-};
+use cassie_runtime::CassieError;
+use cassie_storage::column_batch_format_v1::{decode_column_chunk, decode_selected_column_chunk};
 use serde_json::{json, Value};
 
 type DecodedViews = [(&'static str, Result<Vec<Value>, CassieError>); 3];
+
+fn codec_name(bytes: &[u8]) -> Result<&'static str, CassieError> {
+    decode_column_chunk(bytes)
+        .map(|decoded| decoded.codec.name())
+        .map_err(CassieError::from)
+}
 
 fn dictionary_twin() -> Vec<u8> {
     let mut bytes = Vec::with_capacity(68);
@@ -36,14 +39,23 @@ fn dictionary_twin() -> Vec<u8> {
 
 fn decode_views(bytes: &[u8]) -> DecodedViews {
     [
-        ("full", decode_column_chunk_for_test(bytes)),
+        (
+            "full",
+            decode_column_chunk(bytes)
+                .map(|decoded| decoded.values)
+                .map_err(CassieError::from),
+        ),
         (
             "sparse",
-            decode_selected_column_chunk_for_test(bytes, &[true, false]),
+            decode_selected_column_chunk(bytes, &[true, false])
+                .map(|decoded| decoded.values)
+                .map_err(CassieError::from),
         ),
         (
             "all-false",
-            decode_selected_column_chunk_for_test(bytes, &[false, false]),
+            decode_selected_column_chunk(bytes, &[false, false])
+                .map(|decoded| decoded.values)
+                .map_err(CassieError::from),
         ),
     ]
 }
@@ -100,7 +112,7 @@ fn should_reject_an_unselected_dictionary_index_out_of_range() {
     corrupt[67] = 0x0c; // First index remains zero; unselected second index becomes three.
 
     // Act
-    let codec = column_chunk_codec_for_test(&valid);
+    let codec = codec_name(&valid);
     let valid_views = decode_views(&valid);
     let corrupt_views = decode_views(&corrupt);
     // Assert
@@ -122,7 +134,7 @@ fn should_reject_invalid_utf8_in_an_unselected_dictionary_entry() {
     corrupt[48] = 0xff; // One invalid scalar byte; its original length remains one.
 
     // Act
-    let codec = column_chunk_codec_for_test(&valid);
+    let codec = codec_name(&valid);
     let valid_views = decode_views(&valid);
     let corrupt_views = decode_views(&corrupt);
     // Assert
@@ -148,7 +160,7 @@ fn should_reject_unused_validity_bits_before_selected_dictionary_decode() {
     corrupt[34] = 0x83; // Both live bits remain set; unused bit seven is now invalid.
 
     // Act
-    let codec = column_chunk_codec_for_test(&valid);
+    let codec = codec_name(&valid);
     let valid_views = decode_views(&valid);
     let corrupt_views = decode_views(&corrupt);
     // Assert

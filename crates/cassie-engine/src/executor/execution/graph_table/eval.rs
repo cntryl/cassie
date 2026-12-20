@@ -6,10 +6,10 @@ use std::sync::Arc;
 use super::BatchRow;
 use super::{QueryError, SourceExecutionEnv};
 use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
-use crate::executor::retained_memory::{add, lookup_bytes, mul, value_clone_bytes};
-use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::accounted::{Accounted, AccountedVec};
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 
 pub(super) type Entries = Vec<(String, Value)>;
@@ -17,11 +17,11 @@ pub(super) type Entries = Vec<(String, Value)>;
 pub(super) struct Evaluator<'a> {
     env: &'a SourceExecutionEnv<'a>,
     outer: Option<Arc<BatchRow>>,
-    _outer_memory: Option<crate::runtime::QueryMemoryReservation>,
+    _outer_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 /// Bytes a pattern-expression row retains while it is evaluated.
-fn entries_bytes(entries: &Entries) -> Result<usize, crate::app::CassieError> {
+fn entries_bytes(entries: &Entries) -> Result<usize, cassie_runtime::CassieError> {
     let names = entries
         .iter()
         .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;

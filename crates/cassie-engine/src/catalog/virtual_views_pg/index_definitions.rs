@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use crate::catalog::{local_name, relation_schema_name, Catalog, IndexMeta};
+use cassie_catalog::object_identity::quote_identifier;
 
 pub(super) fn index_definition(index: &IndexMeta) -> String {
     let include = if index.include_fields.is_empty() {
@@ -11,7 +12,7 @@ pub(super) fn index_definition(index: &IndexMeta) -> String {
             index
                 .normalized_include_fields()
                 .iter()
-                .map(|field| crate::catalog::object_identity::quote_identifier(field))
+                .map(|field| quote_identifier(field))
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -49,13 +50,7 @@ pub(super) fn index_definition(index: &IndexMeta) -> String {
         fields
             .iter()
             .enumerate()
-            .map(|(position, field)| {
-                format_index_key(
-                    index,
-                    position,
-                    &crate::catalog::object_identity::quote_identifier(field),
-                )
-            })
+            .map(|(position, field)| format_index_key(index, position, &quote_identifier(field)))
             .chain(index.normalized_expressions().iter().enumerate().map(
                 |(position, expression)| {
                     format_index_key(
@@ -69,15 +64,13 @@ pub(super) fn index_definition(index: &IndexMeta) -> String {
             .join(", ");
     let qualified_table = format!(
         "{}.{}",
-        crate::catalog::object_identity::quote_identifier(
-            &relation_schema_name(&index.collection,)
-        ),
-        crate::catalog::object_identity::quote_identifier(&local_name(&index.collection))
+        quote_identifier(&relation_schema_name(&index.collection)),
+        quote_identifier(&local_name(&index.collection))
     );
     format!(
         "CREATE {}INDEX {} ON {} USING {} ({})",
         if index.unique { "UNIQUE " } else { "" },
-        crate::catalog::object_identity::quote_identifier(&local_name(&index.name)),
+        quote_identifier(&local_name(&index.name)),
         qualified_table,
         index.access_method(),
         keys
@@ -125,7 +118,7 @@ fn format_index_expression(expression: &crate::sql::ast::Expr) -> Option<String>
     use crate::sql::ast::Expr;
 
     match expression {
-        Expr::Column(name) => Some(crate::catalog::object_identity::quote_identifier(name)),
+        Expr::Column(name) => Some(quote_identifier(name)),
         Expr::Param(index) => Some(format!("${}", index + 1)),
         Expr::StringLiteral(value) => Some(format!("'{}'", value.replace('\'', "''"))),
         Expr::NumberLiteral(value) if value.is_finite() => Some(value.to_string()),
@@ -160,7 +153,7 @@ fn format_index_expression(expression: &crate::sql::ast::Expr) -> Option<String>
         Expr::Collate { expr, collation } => Some(format!(
             "({}) COLLATE {}",
             format_index_expression(expr)?,
-            crate::catalog::object_identity::quote_identifier(collation)
+            quote_identifier(collation)
         )),
         Expr::ArraySubscript { array, subscripts } => {
             use std::fmt::Write as _;
@@ -511,7 +504,7 @@ fn index_column_definition(index: &IndexMeta, column: i64) -> String {
     };
     let fields = index.normalized_fields();
     if let Some(field) = fields.get(position) {
-        return crate::catalog::object_identity::quote_identifier(field);
+        return quote_identifier(field);
     }
     index
         .normalized_expressions()

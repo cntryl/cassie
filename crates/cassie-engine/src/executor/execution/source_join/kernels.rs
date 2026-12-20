@@ -5,8 +5,8 @@ use super::{
     SourceExecutionEnv, VectorizedJoinOutcome, VectorizedJoinSelection, VectorizedJoinSpec,
 };
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::semantic_index::KeyedMap;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn execute_nested_loop_join(
     env: &SourceExecutionEnv<'_>,
@@ -134,7 +134,7 @@ pub(super) fn execute_vectorized_join(
                     &spec.keys.left,
                 )?)
                 .ok_or_else(|| {
-                    crate::app::CassieError::ResourceLimit(
+                    cassie_runtime::CassieError::ResourceLimit(
                         "join probe accounting overflow".to_owned(),
                     )
                 })?,

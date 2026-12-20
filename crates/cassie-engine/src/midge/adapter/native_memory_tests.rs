@@ -1,6 +1,6 @@
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::NativeMemoryConfiguration;
+use cassie_storage::adapter::NativeMemoryConfiguration;
 use cntryl_midge::{MemoryBudget, OpenOptions};
 
 #[test]

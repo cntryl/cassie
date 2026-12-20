@@ -1,8 +1,9 @@
 use std::time::Instant;
 
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn frame(time: i64, zone: i32) -> Vec<u8> {
     [time.to_be_bytes().as_slice(), zone.to_be_bytes().as_slice()].concat()

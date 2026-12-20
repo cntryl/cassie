@@ -1,11 +1,11 @@
 #[cfg(test)]
 use crate::app::Cassie;
-use crate::app::CassieError;
 #[cfg(test)]
 use crate::sql::ast::CopyStatement;
 #[cfg(test)]
 use crate::types::DataType;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 #[path = "input/binary_bit.rs"]
 mod binary_bit;
@@ -75,22 +75,25 @@ const BINARY_SIGNATURE: &[u8; 11] = b"PGCOPY\n\xff\r\n\0";
 
 type CopyRowsWithMemory = (
     Vec<Vec<Option<String>>>,
-    crate::runtime::QueryMemoryReservation,
+    cassie_runtime::controls::QueryMemoryReservation,
 );
 
-type CopyRowWithMemory = (Vec<Option<String>>, crate::runtime::QueryMemoryReservation);
-type CopyFieldText = (String, crate::runtime::QueryMemoryReservation);
+type CopyRowWithMemory = (
+    Vec<Option<String>>,
+    cassie_runtime::controls::QueryMemoryReservation,
+);
+type CopyFieldText = (String, cassie_runtime::controls::QueryMemoryReservation);
 
 type BinaryFieldDecoder = fn(
     i64,
     &[u8],
     usize,
-    &crate::runtime::QueryExecutionControls,
+    &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<CopyFieldText>, CassieError>;
 
 enum DecodedBinaryField {
     Null,
-    Text(String, crate::runtime::QueryMemoryReservation),
+    Text(String, cassie_runtime::controls::QueryMemoryReservation),
 }
 
 type CopyColumnType = crate::app::transport::copy::CopyBinaryColumn;
@@ -100,7 +103,7 @@ pub(super) fn parse_binary_payload(
     payload: &[u8],
     cassie: &Cassie,
     statement: &CopyStatement,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowsWithMemory, super::filter::CopyWhereError> {
     parse_binary_payload_in_database(
         payload,
@@ -117,7 +120,7 @@ pub(super) fn parse_binary_payload_in_database(
     cassie: &Cassie,
     database: &str,
     statement: &CopyStatement,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowsWithMemory, super::filter::CopyWhereError> {
     controls.check_interruption()?;
     let schema = cassie
@@ -139,7 +142,7 @@ pub(super) fn parse_binary_payload_in_database(
 pub(super) fn parse_binary_payload_with_columns(
     payload: &[u8],
     column_types: &[CopyColumnType],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowsWithMemory, super::filter::CopyWhereError> {
     controls.check_interruption()?;
     let mut cursor = 0_usize;
@@ -152,7 +155,10 @@ pub(super) fn check_binary_signature(payload: &[u8]) -> Result<(), CassieError> 
     if payload.starts_with(BINARY_SIGNATURE) {
         Ok(())
     } else {
-        Err(crate::app::DiagnosticError::new("22P04", "COPY file signature not recognized").into())
+        Err(
+            cassie_runtime::DiagnosticError::new("22P04", "COPY file signature not recognized")
+                .into(),
+        )
     }
 }
 
@@ -185,7 +191,7 @@ fn parse_binary_rows(
     payload: &[u8],
     cursor: &mut usize,
     column_types: &[CopyColumnType],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowsWithMemory, super::filter::CopyWhereError> {
     let mut memory = controls.reserve_query_memory(0)?;
     let mut rows = Vec::new();
@@ -238,7 +244,7 @@ fn parse_binary_row(
     payload: &[u8],
     cursor: &mut usize,
     column_types: &[CopyColumnType],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<CopyRowWithMemory, super::filter::CopyWhereError> {
     let mut row_memory = controls.reserve_query_memory(0)?;
     let mut row = Vec::new();
@@ -272,7 +278,7 @@ fn decode_binary_field(
     column_type: CopyColumnType,
     bytes: &[u8],
     column_index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<DecodedBinaryField, super::filter::CopyWhereError> {
     if column_type.is_vector {
         let (text, memory) = binary_vector::decode(
@@ -321,7 +327,7 @@ fn decode_special_binary_field(
     type_oid: i64,
     bytes: &[u8],
     column_index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<CopyFieldText>, CassieError> {
     let decoders = [
         binary_bit::decode as BinaryFieldDecoder,
@@ -359,11 +365,11 @@ fn decode_json_binary_field(
     type_oid: i64,
     bytes: &[u8],
     column_index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<CopyFieldText>, super::filter::CopyWhereError> {
     let output = match type_oid {
         114 => {
-            use crate::runtime::accounted::json_arena::{binary_json_text, BinaryJsonError};
+            use cassie_runtime::accounted::json_arena::{binary_json_text, BinaryJsonError};
             if let Err(error) = super::super::codecs::utf8_text::decode(bytes) {
                 return Err(utf8_error(&error).into());
             }
@@ -380,7 +386,7 @@ fn decode_json_binary_field(
             }
         }
         3802 => {
-            use crate::runtime::accounted::json_arena::{parse_jsonb_field, JsonbFieldError};
+            use cassie_runtime::accounted::json_arena::{parse_jsonb_field, JsonbFieldError};
             // The version byte comes first; PostgreSQL's text receive then
             // rejects malformed UTF-8 and NUL before parsing the document.
             if let Some((1, document)) = bytes.split_first().map(|(v, d)| (*v, d)) {
@@ -397,7 +403,7 @@ fn decode_json_binary_field(
             }
         }
         3807 => {
-            use crate::runtime::accounted::json_arena::jsonb_array_output::{render, OutputError};
+            use cassie_runtime::accounted::json_arena::jsonb_array_output::{render, OutputError};
             if let Some(error) = binary_jsonb_array_text::first_text_error(bytes) {
                 return Err(utf8_error(&error).into());
             }
@@ -418,19 +424,31 @@ fn decode_json_binary_field(
 #[cfg(test)]
 fn copy_column_types(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(Vec<CopyColumnType>, crate::runtime::QueryMemoryReservation), CassieError> {
+    fields: &[cassie_catalog::FieldMeta],
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<
+    (
+        Vec<CopyColumnType>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    CassieError,
+> {
     copy_column_types_for_database(statement, fields, None, controls)
 }
 
 #[cfg(test)]
 fn copy_column_types_for_database(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
+    fields: &[cassie_catalog::FieldMeta],
     vector_context: Option<(&crate::catalog::Catalog, &str)>,
-    controls: &crate::runtime::QueryExecutionControls,
-) -> Result<(Vec<CopyColumnType>, crate::runtime::QueryMemoryReservation), CassieError> {
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<
+    (
+        Vec<CopyColumnType>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    CassieError,
+> {
     let count = if statement.columns.is_empty() {
         fields.len()
     } else {
@@ -439,7 +457,7 @@ fn copy_column_types_for_database(
     let base = controls.reserve_query_memory(0)?;
     let memory;
     let mut types;
-    (types, memory) = crate::runtime::owned_memory::try_reserve_vec(count, &base)?;
+    (types, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, &base)?;
     if statement.columns.is_empty() {
         for field in fields {
             controls.check_interruption()?;

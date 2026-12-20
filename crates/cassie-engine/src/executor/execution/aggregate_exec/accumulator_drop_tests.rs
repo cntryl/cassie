@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]

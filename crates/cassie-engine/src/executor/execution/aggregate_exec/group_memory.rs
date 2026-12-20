@@ -1,13 +1,13 @@
 use crate::executor::batch::BatchRow;
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::QueryExecutionControls;
 #[cfg(test)]
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::state::{AggregateAccumulator, PartialAggregateGroup};
 use super::QueryError;
 
-type Reservation = crate::runtime::QueryMemoryReservation;
+type Reservation = cassie_runtime::controls::QueryMemoryReservation;
 
 /// Tracks the accounted bytes of in-flight aggregate groups.
 ///

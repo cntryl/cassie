@@ -1,12 +1,13 @@
 use super::{text_arg, CassieSession, QueryError, Value};
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
     normalize_role_name, Catalog, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use crate::types::ObjectIdKind;
+use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 #[derive(Clone, Copy)]
 enum ObjectKind {
@@ -198,7 +199,7 @@ fn schema_privilege(
     name: &str,
     requested: &[RequestedPrivilege],
 ) -> Result<bool, QueryError> {
-    let scope = ObjectScope::new(catalog, context);
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
     let oid = resolve_object_oid(&scope, ObjectIdKind::RegNamespace, name)?;
     let system_schema =
         crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid));
@@ -230,7 +231,7 @@ fn table_privilege(
     name: &str,
     requested: &[RequestedPrivilege],
 ) -> Result<bool, QueryError> {
-    let scope = ObjectScope::new(catalog, context);
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
     let oid = resolve_object_oid(&scope, ObjectIdKind::RegClass, name)?;
     if role.is_admin || oid < FIRST_NORMAL_OBJECT_ID {
         return Ok(true);

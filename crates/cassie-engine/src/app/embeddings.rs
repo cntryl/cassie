@@ -1,11 +1,12 @@
 use super::{
-    Arc, Cassie, CassieError, CassieRuntimeConfig, CohereProvider, DistanceMetric, Embedding,
+    Arc, Cassie, CassieRuntimeConfig, CohereProvider, DistanceMetric, Embedding,
     EmbeddingsRuntimeConfig, LocalProvider, OllamaProvider, OllamaProviderConfig,
     OpenAiCompatibleProvider, OpenAiCompatibleProviderConfig, OpenAiCompatibleRuntimeConfig,
     OpenAiProvider, OpenAiProviderConfig, OpenAiRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
     TeiProvider, TeiProviderConfig, VectorIndexRecord, VoyageProvider,
 };
 use crate::embeddings::EmbeddingProvider;
+use cassie_runtime::CassieError;
 
 #[derive(Debug, Default)]
 struct DisabledProvider;

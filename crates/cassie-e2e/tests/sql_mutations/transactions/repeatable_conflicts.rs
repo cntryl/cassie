@@ -1,7 +1,8 @@
 //! Pinned PostgreSQL18.6 early conflict-target semantics for the selected RR profile.
 
-use cassie::app::{CassieError, TransactionErrorKind};
 use cassie::types::Value;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 use crate::support_sql_fixture::sql_fixture;
 

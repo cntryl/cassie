@@ -1,10 +1,10 @@
 use super::support_sql as support;
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::executor::QueryResult;
 use cassie::sql::ast::{QueryStatement, SelectItem};
 use cassie::sql::parse_statement;
 use cassie::types::Value;
+use cassie_runtime::QueryResult;
 
 use support::{data_dir, use_local_storage};
 

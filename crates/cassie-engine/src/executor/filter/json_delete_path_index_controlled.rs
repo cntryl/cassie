@@ -1,6 +1,6 @@
 //! Interruptible equivalent of the deletion path's INT4 index parser.
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "json_delete_path_index_controlled_tests.rs"]

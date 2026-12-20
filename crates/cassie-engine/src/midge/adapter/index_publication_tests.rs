@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::{IndexKind, IndexMeta};
-use crate::midge::Midge;
+use cassie_storage::adapter::Midge;
 
 #[test]
 fn should_publish_target_index_when_unrelated_journal_appears_after_the_check() {

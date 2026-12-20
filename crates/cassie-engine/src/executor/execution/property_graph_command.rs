@@ -6,19 +6,20 @@
 //! graph never touches the tables it maps or their rows.
 
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::DiagnosticError;
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{
     CreatePropertyGraph, GraphEndpoint, GraphLabel, IdentifierPath, PropertyGraphAction,
     PropertyGraphStatement,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::DataType;
+use cassie_binder::BindingContext;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 const DUPLICATE_OBJECT: &str = "42710";
 const UNDEFINED_COLUMN: &str = "42703";
@@ -289,8 +290,8 @@ impl Source {
             ));
         }
         Self::of_table(cassie, &canonical).ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::CatalogObjectNotFound {
-                kind: crate::app::CatalogObjectKind::Relation,
+            QueryError::Cassie(cassie_runtime::CassieError::CatalogObjectNotFound {
+                kind: cassie_runtime::CatalogObjectKind::Relation,
                 name: table.as_str().to_owned(),
             })
         })

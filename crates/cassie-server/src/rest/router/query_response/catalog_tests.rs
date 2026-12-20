@@ -3,11 +3,12 @@ use std::time::Instant;
 
 use http_body_util::BodyExt;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::rest::body::RestBody;
-use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{try_catalog_json_response, Response, StatusCode};
 

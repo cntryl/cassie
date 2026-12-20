@@ -1,11 +1,7 @@
 use super::support_retrieval::{circle_fixture, create_index};
 use cassie::types::Value;
 
-fn top_k(
-    cassie: &cassie::app::Cassie,
-    limit: usize,
-    offset: usize,
-) -> cassie::executor::QueryResult {
+fn top_k(cassie: &cassie::app::Cassie, limit: usize, offset: usize) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(
             &cassie.create_session("tester", None),

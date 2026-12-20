@@ -1,14 +1,16 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
-};
 use crate::planner::logical::LogicalPlan;
-use crate::runtime::{QueryExecutionControls, ReadPathSnapshot};
+use crate::runtime::ReadPathSnapshot;
 use crate::types::Value;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::StorageFamily;
 
 use super::{
     execute_ordered_column_top_k, execute_ordered_column_top_k_with_projection_probe,

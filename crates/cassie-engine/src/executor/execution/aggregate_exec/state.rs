@@ -1,20 +1,24 @@
 use crate::types::numeric;
 
-use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
 use crate::executor::semantic::{compare_values, SemanticValue};
 use crate::sql::ast::FunctionCall;
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
-use super::bitwise::BitwiseState;
-use super::boolean::BooleanState;
-use super::regression::RegressionAccumulator;
+use super::bitwise;
+use super::boolean;
+use super::regression;
 use super::retained_change::{value_retained_bytes, RetainedChange};
-use super::state_numeric::integer_overflow;
-pub(super) use super::state_numeric::{AvgSum, NumericSum};
-use super::statistical::StatisticalAccumulator;
+use super::statistical;
 use super::{AggregateExecutionContext, AggregateSpec, QueryError};
+use cassie_executor::aggregate::bitwise::BitwiseState;
+use cassie_executor::aggregate::boolean::BooleanState;
+use cassie_executor::aggregate::numeric::integer_overflow;
+pub(super) use cassie_executor::aggregate::numeric::{AvgSum, NumericSum};
+use cassie_executor::aggregate::regression::RegressionAccumulator;
+use cassie_executor::aggregate::statistical::StatisticalAccumulator;
 
 #[derive(Clone)]
 pub(super) struct PartialAggregateGroup {
@@ -106,7 +110,7 @@ pub(super) enum AggregateAccumulator {
         max: bool,
     },
     /// `sum`/`avg` over `interval` inputs.
-    Interval(super::interval_aggregate::IntervalAggregate),
+    Interval(cassie_executor::aggregate::interval::IntervalAggregate),
     Regression(RegressionAccumulator),
     Statistical(StatisticalAccumulator),
 }
@@ -210,7 +214,7 @@ impl AggregateAccumulator {
                 Self::MinMax { key: Some(key), .. } => key.estimated_bytes(),
                 Self::AnyValue {
                     selected: Some(value),
-                } => crate::executor::retained_memory::value_clone_bytes(value)?,
+                } => cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 Self::Regression(_) => RegressionAccumulator::retained_heap_bytes(),
                 Self::Statistical(state) => state.retained_heap_bytes(),
                 _ => 0,
@@ -236,16 +240,16 @@ impl AggregateAccumulator {
         function: &FunctionCall,
         arguments: &[crate::sql::ast::Expr],
     ) -> Self {
-        if let Some(state) = RegressionAccumulator::new(function) {
+        if let Some(state) = regression::accumulator_for(function) {
             return Self::Regression(state);
         }
-        if let Some(state) = StatisticalAccumulator::new_with_arguments(function, arguments) {
+        if let Some(state) = statistical::accumulator_for(function, arguments) {
             return Self::Statistical(state);
         }
-        if let Some(state) = BooleanState::new(&function.name) {
+        if let Some(state) = boolean::state_for(&function.name) {
             return Self::Boolean(state);
         }
-        if let Some(state) = BitwiseState::new(function) {
+        if let Some(state) = bitwise::state_for(function) {
             return Self::Bitwise(state);
         }
         if crate::sql::functions::function(&function.name)
@@ -337,7 +341,7 @@ impl AggregateAccumulator {
                 Value::Null => {}
                 value => return Err(non_numeric_input(function, &value)),
             },
-            Self::Bitwise(state) => state.update(function, value)?,
+            Self::Bitwise(state) => state.update(&function.name, value)?,
             Self::AnyValue { selected } => {
                 if selected.is_none() && !matches!(value, Value::Null) {
                     let change = RetainedChange::replaced(selected.as_ref(), &value, None, None);
@@ -543,8 +547,8 @@ impl AggregateAccumulator {
                 selected: Some(value),
                 key,
                 ..
-            } => crate::executor::retained_memory::add(
-                crate::executor::retained_memory::value_clone_bytes(value)?,
+            } => cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 key.as_ref().map_or(0, SemanticValue::estimated_bytes),
             )?,
             Self::StringAgg { value: Some(value) } => value.len(),
@@ -562,7 +566,7 @@ impl AggregateAccumulator {
                 ),
             Self::AnyValue {
                 selected: Some(value),
-            } => crate::executor::retained_memory::value_clone_bytes(value)?,
+            } => cassie_runtime::memory::retained::value_clone_bytes(value)?,
             Self::Regression(_) => RegressionAccumulator::retained_heap_bytes(),
             Self::Statistical(state) => state.retained_heap_bytes(),
             _ => 0,
@@ -619,7 +623,7 @@ fn update_collection_values(
     ) && matches!(value, Value::Null)
     {
         return Err(
-            crate::app::CassieError::from(crate::app::DiagnosticError::new(
+            cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
                 "22004",
                 "JSON object aggregate key must not be null",
             ))
@@ -656,8 +660,10 @@ fn update_collection_values(
                 )
             };
             return Err(
-                crate::app::CassieError::from(crate::app::DiagnosticError::new("22030", message))
-                    .into(),
+                cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "22030", message,
+                ))
+                .into(),
             );
         }
     }
@@ -696,7 +702,7 @@ fn validate_array_aggregate_input(
 ) -> Result<(), QueryError> {
     let array = match value {
         Value::Null => {
-            return Err(CassieError::from(crate::app::DiagnosticError::new(
+            return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                 "22004",
                 "cannot accumulate null arrays",
             ))
@@ -706,7 +712,7 @@ fn validate_array_aggregate_input(
         _ => return Ok(()),
     };
     if array.is_empty() {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "2202E",
             "cannot accumulate empty arrays",
         ))
@@ -717,7 +723,7 @@ fn validate_array_aggregate_input(
         _ => None,
     });
     if prior_array.is_some_and(|prior| prior.dimensions() != array.dimensions()) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "2202E",
             "cannot accumulate arrays of different dimensionality",
         ))
@@ -855,7 +861,7 @@ pub(super) fn invalid_string_aggregate_input(function: &FunctionCall) -> QueryEr
 }
 
 fn string_aggregate_size_error() -> QueryError {
-    crate::app::CassieError::ResourceLimit(
+    cassie_runtime::CassieError::ResourceLimit(
         "STRING_AGG result exceeds the query memory limit".into(),
     )
     .into()

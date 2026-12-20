@@ -177,8 +177,8 @@ cancellation fixture](../tests/pgwire_extended/types/json/jsonpath/cancellation.
 polls `pg_catalog.pg_stat_activity`, and Feature Support currently records
 that view as a #817 prerequisite. The active #817 field set above does not name
 `pg_stat_activity`, and current source registers only its builtin identities
-in [`pg_class.tsv`](../src/catalog/builtin_identity/pg_class.tsv) and
-[`pg_type.tsv`](../src/catalog/builtin_identity/pg_type.tsv), not a queryable
+in [`pg_class.tsv`](../crates/cassie-catalog/src/builtin_identity/pg_class.tsv) and
+[`pg_type.tsv`](../crates/cassie-catalog/src/builtin_identity/pg_type.tsv), not a queryable
 view. This field inventory does not remove or redefine the existing #954
 dependency; ownership and scope need a separate disposition before that
 cancellation fixture can rely on the view.

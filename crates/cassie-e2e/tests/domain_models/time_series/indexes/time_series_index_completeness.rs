@@ -1,6 +1,6 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::StorageFamily;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
 use serde_json::{json, Value as JsonValue};
 
 use super::support_sql as support;
@@ -128,7 +128,7 @@ fn bucket_count_entries(cassie: &Cassie) -> Vec<(Vec<u8>, Vec<u8>)> {
         .expect("bucket count entries")
 }
 
-fn execute_query(cassie: &Cassie) -> cassie::executor::QueryResult {
+fn execute_query(cassie: &Cassie) -> cassie_runtime::QueryResult {
     cassie
         .execute_sql(&cassie.create_session("tester", None), QUERY, vec![])
         .expect("time-series query")
@@ -468,11 +468,11 @@ fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
 
     // Act
     let refused = cassie.midge.reconcile_time_series_indexes(
-        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &tiny),
+        &cassie_storage::adapter::StorageRequestContext::new(None, interruption, &tiny),
     );
     cassie
         .midge
-        .reconcile_time_series_indexes(&cassie::midge::adapter::StorageRequestContext::new(
+        .reconcile_time_series_indexes(&cassie_storage::adapter::StorageRequestContext::new(
             None,
             interruption,
             &bounded,
@@ -515,7 +515,7 @@ fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
         .expect("remove manifest");
     let cancel = RequestCancellation::new();
     let memory = RequestMemory::new(1);
-    let controls = cassie::midge::adapter::StorageRequestContext::new(
+    let controls = cassie_storage::adapter::StorageRequestContext::new(
         None,
         Interruption::new(None, &cancel),
         &memory,
@@ -538,12 +538,12 @@ fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
 #[test]
 fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan() {
     // Arrange
-    use cassie::midge::adapter::StorageError;
-    use cassie::midge::adapter::{
-        current_query_scan_control_scope, query_scan_control_test_guard,
-        set_query_scan_cancellation_after_entries, StorageRequestContext,
-    };
     use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    use cassie_runtime::controls::scan_control::current_query_scan_control_scope;
+    use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+    use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+    use cassie_storage::adapter::StorageError;
+    use cassie_storage::adapter::StorageRequestContext;
 
     let (cassie, path) = fixture("time-series-canceled-repair");
     let original_memberships = membership_entries(&cassie);
@@ -595,9 +595,9 @@ fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_s
 #[test]
 fn should_keep_the_duplicate_membership_diagnostic_during_time_series_restart() {
     // Arrange
-    use cassie::midge::adapter::StorageError;
-    use cassie::midge::adapter::StorageRequestContext;
     use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    use cassie_storage::adapter::StorageError;
+    use cassie_storage::adapter::StorageRequestContext;
 
     let (cassie, path) = fixture("time-series-duplicate-restart-membership");
     let (key, raw) = membership_entries(&cassie)

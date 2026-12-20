@@ -1,5 +1,5 @@
 use super::ServerTls;
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 type Loader = fn(
     Option<&str>,
@@ -13,6 +13,22 @@ const LOADERS: [(&str, Loader); 2] = [
     ("pgwire", crate::pgwire::tls::load_server_config),
     ("REST", crate::rest::tls::load_server_config),
 ];
+
+#[test]
+fn should_use_the_process_provider_for_tls_builders() {
+    // Arrange
+    use rustls::crypto::CryptoProvider;
+    use std::sync::Arc;
+
+    // Act
+    let server = super::server_config_builder();
+    let client = super::client_config_builder();
+
+    // Assert
+    let installed = CryptoProvider::get_default().expect("process crypto provider");
+    assert!(Arc::ptr_eq(server.crypto_provider(), installed));
+    assert!(Arc::ptr_eq(client.crypto_provider(), installed));
+}
 
 #[test]
 fn should_omit_retained_pem_from_tls_resolver_debug_output() {

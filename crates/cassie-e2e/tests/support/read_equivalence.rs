@@ -2,7 +2,7 @@ use cassie::app::{Cassie, CassieSession};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
-use cassie::executor::QueryResult;
+use cassie_runtime::QueryResult;
 
 pub fn with_fixture(_label: &str, test: impl FnOnce(&Cassie, &CassieSession)) {
     with_fixture_config("", |_| {}, test);

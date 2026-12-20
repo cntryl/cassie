@@ -4,8 +4,9 @@
 #[path = "transaction_origin/tests.rs"]
 mod tests;
 
-use super::{CassieError, CassieSession};
+use super::CassieSession;
 use crate::sql::ast::TransactionModes;
+use cassie_runtime::CassieError;
 
 impl CassieSession {
     #[cfg(test)]

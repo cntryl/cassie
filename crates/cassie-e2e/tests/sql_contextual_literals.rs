@@ -1,7 +1,7 @@
 use cassie_test_support::support_sql;
 
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 include!("sql_contextual_literals/contracts/errors.rs");
 

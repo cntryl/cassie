@@ -1,10 +1,9 @@
 //! Prepare the existing simple CHECK shape with the ordinary expression binder.
-use super::{
-    boolean_contexts, coalesce_results::ResultTypes, BindingContext, CassieError, Catalog,
-};
+use super::{boolean_contexts, coalesce_results::ResultTypes, BindingContext, Catalog};
 use crate::catalog::{ConstraintOperator, FieldConstraint};
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr, QuerySource};
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
 
 pub(super) fn prepare(
     constraints: &mut [FieldConstraint],

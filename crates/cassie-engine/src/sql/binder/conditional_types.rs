@@ -1,86 +1,55 @@
-//! The selected existing-type conditional expression contract.
+//! Engine adapters for conditional type selection and AST normalization.
 use super::coalesce_results::ResultTypes;
-use super::{CassieError, DataType, Expr, FunctionCall, SelectItem};
+use super::{DataType, Expr, FunctionCall, SelectItem};
+use cassie_runtime::CassieError;
 
-pub(super) fn is_conditional(name: &str) -> bool {
-    ["nullif", "greatest", "least"]
-        .iter()
-        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-}
+use cassie_binder::conditional::is_conditional;
 
 pub(super) fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, CassieError> {
-    if (name.eq_ignore_ascii_case("nullif") && arguments.len() != 2) || arguments.is_empty() {
-        return Err(CassieError::Planner(format!(
-            "invalid {name} argument count"
-        )));
-    }
-    let mut common = DataType::Null;
-    for argument in arguments {
-        if !matches!(
-            argument,
-            DataType::Null
-                | DataType::SmallInt
-                | DataType::Int
-                | DataType::BigInt
-                | DataType::Float
-                | DataType::Extended(
-                    crate::types::extended::ExtendedType::Numeric(_)
-                        | crate::types::extended::ExtendedType::Real
-                )
-                | DataType::Text
-                | DataType::Boolean
-                | DataType::Enum(_)
-        ) {
-            return Err(CassieError::Unsupported(format!(
-                "{name} argument type is outside the selected conditional expression contract"
-            )));
-        }
-        common = super::inference::common_case_type(common.clone(), argument.clone())
-            .ok_or_else(|| incompatible_types(name, &common, argument))?;
-    }
-    let result = if name.eq_ignore_ascii_case("nullif") && common != DataType::Float {
-        arguments
-            .first()
-            .filter(|first| **first != DataType::Null)
-            .cloned()
-            .unwrap_or(common)
-    } else {
-        common
-    };
-    Ok(if result == DataType::Null {
-        DataType::Text
-    } else {
-        result
-    })
+    cassie_binder::conditional::result_type(name, arguments).map_err(to_cassie_error)
 }
 
-fn incompatible_types(name: &str, left: &DataType, right: &DataType) -> CassieError {
-    if let (DataType::Enum(left), DataType::Enum(right)) = (left, right) {
-        if !name.eq_ignore_ascii_case("nullif") {
-            // Two named enum types have no common type (#827).
-            return crate::app::DiagnosticError::new(
-                "42846",
+fn to_cassie_error(error: cassie_binder::conditional::ConditionalTypeError) -> CassieError {
+    use cassie_binder::conditional::ConditionalTypeError as PolicyError;
+
+    match error {
+        PolicyError::InvalidArgumentCount { function } => {
+            CassieError::Planner(format!("invalid {function} argument count"))
+        }
+        PolicyError::UnsupportedArgumentType { function } => CassieError::Unsupported(format!(
+            "{function} argument type is outside the selected conditional expression contract"
+        )),
+        PolicyError::EnumTypeMismatch {
+            function,
+            source,
+            target,
+        } => cassie_runtime::DiagnosticError::new(
+            "42846",
+            format!(
+                "{} could not convert type {source} to {target}",
+                function.to_ascii_uppercase()
+            ),
+        )
+        .into(),
+        PolicyError::IncompatibleTypes {
+            function,
+            left,
+            right,
+            equality,
+        } => {
+            let left = super::values::pg_name(&left);
+            let right = super::values::pg_name(&right);
+            let message = if equality {
+                format!("operator does not exist: {left} = {right}")
+            } else {
                 format!(
-                    "{} could not convert type {} to {}",
-                    name.to_ascii_uppercase(),
-                    right.name,
-                    left.name
-                ),
-            )
-            .into();
+                    "{} types {left} and {right} cannot be matched",
+                    function.to_ascii_uppercase()
+                )
+            };
+            CassieError::Execution(message)
         }
     }
-    let left = super::values::pg_name(left);
-    let right = super::values::pg_name(right);
-    let message = if name.eq_ignore_ascii_case("nullif") {
-        format!("operator does not exist: {left} = {right}")
-    } else {
-        format!(
-            "{} types {left} and {right} cannot be matched",
-            name.to_ascii_uppercase()
-        )
-    };
-    CassieError::Execution(message)
 }
 
 pub(super) fn validate_expression(expr: &Expr, types: &ResultTypes) -> Result<(), CassieError> {
@@ -146,26 +115,10 @@ pub(super) fn coerce_expression(expr: &mut Expr, types: &ResultTypes) {
     *expr = rewritten;
 }
 
-pub(super) fn coerce_function(function: &mut FunctionCall, scope: &ResultTypes) {
-    if !is_conditional(&function.name) {
-        return;
-    }
-    let types = function
-        .args
-        .iter()
-        .map(|argument| scope.expression_type(argument).unwrap_or(DataType::Null))
-        .collect::<Vec<_>>();
-    if result_type(&function.name, &types).ok() != Some(DataType::Float) {
-        return;
-    }
-    for (argument, data_type) in function.args.iter_mut().zip(types) {
-        if matches!(
-            data_type,
-            DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
-        ) {
-            *argument = super::result_coercion::float(argument.clone());
-        }
-    }
+pub(super) fn coerce_function(function: &mut FunctionCall, types: &ResultTypes) {
+    cassie_binder::conditional::coerce_function(function, |argument| {
+        types.expression_type(argument)
+    });
 }
 
 pub(super) fn coerce_item(item: &mut SelectItem, types: &ResultTypes) {

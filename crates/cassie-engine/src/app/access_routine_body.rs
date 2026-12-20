@@ -3,7 +3,8 @@
 //! A user function runs with the caller's privileges, so its body may touch
 //! only what the caller could touch directly: a body that calls `nextval` or
 //! reads a table is refused for a role that could not issue that call itself.
-use super::{CassieError, CassieSession};
+use super::CassieSession;
+use cassie_runtime::CassieError;
 use std::cell::RefCell;
 
 thread_local! {
@@ -63,7 +64,7 @@ impl crate::app::Cassie {
     pub(super) fn authorize_function_call(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         reject_sequence_function(name)?;
@@ -73,7 +74,7 @@ impl crate::app::Cassie {
     fn authorize_user_routine_body(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         let lookup = name.to_ascii_lowercase();

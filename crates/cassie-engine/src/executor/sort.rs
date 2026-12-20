@@ -8,9 +8,9 @@ use crate::executor::batch::{row_tie_key, Batch, DEFAULT_BATCH_SIZE};
 use crate::executor::filter;
 use crate::executor::filter::SearchContext;
 use crate::executor::semantic::SemanticValue;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, NullsOrder, OrderExpr, SelectItem, SortDirection};
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 mod bit_key_tests;
@@ -77,7 +77,7 @@ fn sort_rows_by_key<R: RowAccess>(
     retention: &SortRetentionContext<'_>,
     mut key: impl FnMut(&R) -> Result<RowKey, crate::executor::QueryError>,
 ) -> Result<Vec<R>, crate::executor::QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
 
     let slots = mul(rows.len(), 2 * std::mem::size_of::<(RowKey, R)>())?;
     let headers = mul(rows.len(), 2 * std::mem::size_of::<VecDeque<(RowKey, R)>>())?;
@@ -271,13 +271,15 @@ fn top_k_by_key(
             row,
         };
         if top.len() < top_needed && top.len() == top.capacity() {
-            use crate::executor::retained_memory::mul;
+            use cassie_runtime::memory::retained::mul;
 
             let next_capacity = top
                 .capacity()
                 .checked_mul(2)
                 .ok_or_else(|| {
-                    crate::app::CassieError::ResourceLimit("sort heap capacity overflow".to_owned())
+                    cassie_runtime::CassieError::ResourceLimit(
+                        "sort heap capacity overflow".to_owned(),
+                    )
                 })?
                 .max(1)
                 .min(top_needed);
@@ -291,7 +293,7 @@ fn top_k_by_key(
         }
         push_top_candidate(&mut top, top_needed, candidate);
     }
-    let _sort_scratch = controls.reserve_query_memory(crate::executor::retained_memory::mul(
+    let _sort_scratch = controls.reserve_query_memory(cassie_runtime::memory::retained::mul(
         top.len(),
         std::mem::size_of::<TopCandidate>(),
     )?)?;
@@ -305,7 +307,7 @@ fn chunk_rows_controlled(
     mut rows: impl ExactSizeIterator<Item = crate::executor::batch::BatchRow>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<Batch>, crate::executor::QueryError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
 
     let batch_count = rows.len().div_ceil(DEFAULT_BATCH_SIZE);
     let _chunk_memory = controls.reserve_query_memory(add(
@@ -334,7 +336,8 @@ fn chunk_rows_controlled(
 }
 
 fn sort_allocation_error(error: &std::collections::TryReserveError) -> crate::executor::QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain sort state: {error}")).into()
+    cassie_runtime::CassieError::ResourceLimit(format!("unable to retain sort state: {error}"))
+        .into()
 }
 
 /// Maintains the production top-k heap without query-runtime orchestration.
@@ -500,7 +503,7 @@ impl EvalInput<'_> {
         use_output_ordinals: bool,
         evaluate: impl Fn(&R, &Expr) -> Result<Value, crate::executor::QueryError>,
     ) -> Result<RowKey, crate::executor::QueryError> {
-        use crate::executor::retained_memory::{add, mul};
+        use cassie_runtime::memory::retained::{add, mul};
 
         let mut memory = controls
             .map(|controls| {
@@ -535,7 +538,7 @@ impl EvalInput<'_> {
                 if !part_memory.belongs_to(controls) {
                     drop(semantic);
                     drop(part_memory);
-                    return Err(crate::app::CassieError::ResourceLimit(
+                    return Err(cassie_runtime::CassieError::ResourceLimit(
                         "sort key owner uses a different query tracker".into(),
                     )
                     .into());
@@ -560,7 +563,7 @@ impl EvalInput<'_> {
             if !tie_memory.belongs_to(controls) {
                 drop(text);
                 drop(tie_memory);
-                return Err(crate::app::CassieError::ResourceLimit(
+                return Err(cassie_runtime::CassieError::ResourceLimit(
                     "sort tie owner uses a different query tracker".into(),
                 )
                 .into());
@@ -635,8 +638,14 @@ fn output_sort_key(
     position: i64,
     controls: &QueryExecutionControls,
     before_key: impl FnOnce() -> Result<(), crate::executor::QueryError>,
-) -> Result<(SemanticValue, crate::runtime::QueryMemoryReservation), crate::executor::QueryError> {
-    use crate::executor::retained_memory::{add, value_clone_bytes};
+) -> Result<
+    (
+        SemanticValue,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ),
+    crate::executor::QueryError,
+> {
+    use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
     let (index, entry) = output_index(position)
         .and_then(|index| row.entries().get(index).map(|entry| (index, entry)))
@@ -670,7 +679,7 @@ struct KeyPart {
 struct RowKey {
     parts: Vec<KeyPart>,
     tie_key: String,
-    _memory: Option<crate::runtime::QueryMemoryReservation>,
+    _memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 struct TopCandidate {

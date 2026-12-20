@@ -1,6 +1,5 @@
 use super::{dispatch, posix_timezone};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::temporal::{
     calendar::{fields_to_timestamp, Fields},
     zone::lookup_zone,
@@ -8,6 +7,7 @@ use crate::types::extended::temporal::{
 };
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -228,7 +228,7 @@ fn should_not_infer_posix_origin_from_a_custom_zone_name() {
 #[test]
 fn should_propagate_cancellation_before_recognizing_a_posix_rule() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -253,7 +253,7 @@ fn should_propagate_cancellation_before_recognizing_a_posix_rule() {
     assert!(matches!(
         result,
         Err(crate::executor::QueryError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
 }
@@ -261,7 +261,7 @@ fn should_propagate_cancellation_before_recognizing_a_posix_rule() {
 #[test]
 fn should_preserve_excluded_rule_fallback_with_precanceled_controls() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -289,7 +289,7 @@ fn should_preserve_excluded_rule_fallback_with_precanceled_controls() {
 #[test]
 fn should_report_precancellation_for_matching_rule_before_origin_fallback() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -318,7 +318,7 @@ fn should_report_precancellation_for_matching_rule_before_origin_fallback() {
     assert!(matches!(
         result,
         Err(crate::executor::QueryError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         ))
     ));
 }

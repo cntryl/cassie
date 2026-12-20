@@ -1,11 +1,12 @@
 use super::{
     build_logical_plan, check_timeout, row_signature, BatchRow, CommonTableExpression, CteQuery,
-    HashMap, PlanExecutionEnv, QueryError, QueryExecutionControls, Value,
+    HashMap, PlanExecutionEnv, QueryError, Value,
 };
 #[cfg(test)]
 use super::{execute_plan, Cassie};
 use crate::executor::semantic::SemanticKey;
 use crate::sql::ast::SetOperator;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
 mod retention_tests;
@@ -23,8 +24,8 @@ pub(super) type CteRows = Vec<Vec<(String, Value)>>;
 pub(super) struct CteRelation {
     pub(super) rows: CteRows,
     pub(super) fields: Vec<crate::types::FieldSchema>,
-    pub(super) _rows_memory: Option<crate::runtime::QueryMemoryReservation>,
-    pub(super) _fields_memory: Option<crate::runtime::QueryMemoryReservation>,
+    pub(super) _rows_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
+    pub(super) _fields_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 impl CteRelation {
     fn copy(&self, controls: &QueryExecutionControls) -> Result<Self, QueryError> {
@@ -45,7 +46,7 @@ type CteExecution<'a> = Result<CteRelation, QueryError>;
 
 pub(super) struct ContextFields {
     fields: HashMap<String, Vec<crate::types::FieldSchema>>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 impl std::ops::Deref for ContextFields {
     type Target = HashMap<String, Vec<crate::types::FieldSchema>>;
@@ -58,7 +59,7 @@ pub(super) fn context_fields(
     context: &CteContext,
     controls: &QueryExecutionControls,
 ) -> Result<ContextFields, QueryError> {
-    use crate::executor::retained_memory::{add, hash_table_bytes};
+    use cassie_runtime::memory::retained::{add, hash_table_bytes};
     check_timeout(controls)?;
     let bytes = context.iter().try_fold(
         hash_table_bytes::<(String, Vec<crate::types::FieldSchema>)>(context.len())?,
@@ -324,7 +325,7 @@ fn store_working_rows(
 
 fn execute_cte_plan(
     env: &PlanExecutionEnv<'_>,
-    plan: &crate::planner::LogicalPlan,
+    plan: &crate::planner::logical::LogicalPlan,
     context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<RetainedRows, QueryError> {
@@ -342,7 +343,7 @@ pub(super) fn copy_source_rows(
     controls: &QueryExecutionControls,
     qualifier: Option<&str>,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    use crate::executor::retained_memory::{add, lookup_bytes, mul};
+    use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
     use std::mem::size_of;
     use std::sync::Arc;
     let count = relation.rows.len();
@@ -356,7 +357,7 @@ pub(super) fn copy_source_rows(
         mul(count, 2 * size_of::<BatchRow>())?,
         add(
             retention::fields_bytes(&relation.fields)?,
-            size_of::<crate::runtime::QueryMemoryReservation>() + 2 * size_of::<usize>(),
+            size_of::<cassie_runtime::controls::QueryMemoryReservation>() + 2 * size_of::<usize>(),
         )?,
     )?;
     extra = add(

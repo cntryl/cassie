@@ -29,7 +29,8 @@ struct Observed {
 
 /// Runs every case through the typed aggregate path and the public SQL path.
 fn observe_null_safe_aggregates(index: Option<&str>) -> Vec<Observed> {
-    let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _scan_control_guard =
+        cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     let path =
         std::env::temp_dir().join(format!("cassie-typed-null-safe-{}", uuid::Uuid::new_v4()));
     let cassie = Cassie::new_with_data_dir(path.to_str().expect("path")).expect("Cassie");

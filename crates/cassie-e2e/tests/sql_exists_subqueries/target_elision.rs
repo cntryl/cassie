@@ -3,8 +3,8 @@
 //! constant LIMIT before planning it, unless aggregates, HAVING, window
 //! functions, set operations or OFFSET make those clauses observable.
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn zero_fixture(label: &str) -> SqlFixture {
     sql_fixture(
@@ -25,7 +25,7 @@ fn single_bool(fixture: &SqlFixture, sql: &str) -> Value {
     rows[0][0].clone()
 }
 
-fn is_division_by_zero(result: &Result<cassie::executor::QueryResult, CassieError>) -> bool {
+fn is_division_by_zero(result: &Result<cassie_runtime::QueryResult, CassieError>) -> bool {
     matches!(result, Err(CassieError::Execution(message)) if message == "division by zero")
 }
 

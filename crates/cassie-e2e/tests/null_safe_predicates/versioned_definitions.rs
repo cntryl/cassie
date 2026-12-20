@@ -1,7 +1,7 @@
 use crate::support_sql_fixture::sql_fixture;
-use cassie::app::CassieError;
-use cassie::midge::adapter::StorageError;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::StorageError;
 
 #[test]
 fn should_publish_null_safe_views_with_selected_definition_semantics() {
@@ -281,7 +281,7 @@ fn should_preserve_loaded_future_records_after_rejected_use() {
     let (key, _) = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &[])
         .expect("metadata scan")
         .into_iter()
         .find(|(_, bytes)| {
@@ -293,7 +293,7 @@ fn should_preserve_loaded_future_records_after_rejected_use() {
     fixture
         .cassie
         .midge
-        .raw_put(cassie::midge::adapter::StorageFamily::Data, &key, &bytes)
+        .raw_put(cassie_storage::adapter::StorageFamily::Data, &key, &bytes)
         .expect("unchecked future record");
     fixture.cassie.catalog.register_view(metadata);
     // Act
@@ -302,7 +302,7 @@ fn should_preserve_loaded_future_records_after_rejected_use() {
     let retained = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Data, &key)
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &key)
         .expect("readback");
     // Assert
     assert!(matches!(
@@ -365,7 +365,7 @@ fn should_reject_a_failed_reader_fence_before_view_object_id_allocation() {
     let schema = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Schema, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Schema, &[])
         .expect("schema bootstrap");
     let key = schema
         .into_iter()
@@ -375,7 +375,7 @@ fn should_reject_a_failed_reader_fence_before_view_object_id_allocation() {
         .cassie
         .midge
         .raw_put(
-            cassie::midge::adapter::StorageFamily::Schema,
+            cassie_storage::adapter::StorageFamily::Schema,
             &key,
             b"cassie-midge-layout-v99",
         )
@@ -383,7 +383,7 @@ fn should_reject_a_failed_reader_fence_before_view_object_id_allocation() {
     let before = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Schema, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Schema, &[])
         .expect("before object ID allocation");
     // Act
     let rejected =
@@ -391,7 +391,7 @@ fn should_reject_a_failed_reader_fence_before_view_object_id_allocation() {
     let after = fixture
         .cassie
         .midge
-        .raw_scan_prefix(cassie::midge::adapter::StorageFamily::Schema, &[])
+        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Schema, &[])
         .expect("after rejection");
     // Assert
     assert!(rejected.is_err());

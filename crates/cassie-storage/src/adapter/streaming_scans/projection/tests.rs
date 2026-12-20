@@ -7,11 +7,10 @@ use serde_json::{json, Value};
 use super::super::{CassieError, Midge, MidgeRowCursor, RowDecode, RowTraversal};
 use super::{COMPILES, DECODED_ROWS};
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
-    StorageRequestContext,
-};
+use crate::adapter::{StorageFamily, StorageRequestContext};
 use crate::row_blob::{encode_row, RowSchema, TYPE_STRING};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
 
 const TABLE: &str = "projected_integers";
 

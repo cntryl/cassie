@@ -1,8 +1,9 @@
 //! A started in-memory instance: the reserved schema bootstraps at startup.
 
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::executor::QueryResult;
+use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 pub struct GraphFixture {
     pub session: CassieSession,

@@ -309,7 +309,7 @@ fn should_keep_decoded_bind_names_with_portals_until_released_or_replaced() {
 #[test]
 fn should_admit_both_empty_portal_directories_before_publishing_bind() {
     // Arrange
-    use crate::executor::retained_memory::hash_table_bytes;
+    use cassie_runtime::memory::retained::hash_table_bytes;
 
     const BUDGET: usize = 16 * 1024;
     let mut config = CassieRuntimeConfig::default();

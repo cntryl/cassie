@@ -371,7 +371,7 @@ struct Fixture {
     cassie: Option<Arc<Cassie>>,
     target: SocketAddr,
     shutdown: Option<Arc<Shutdown>>,
-    server: Option<tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>>,
+    server: Option<tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>>,
     proxy: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
     client: Client,
     connection: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,

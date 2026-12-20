@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::Cassie;
-use crate::app::CassieError;
 use crate::embeddings::{DistanceMetric, VectorIndexMetadata, VectorIndexRecord};
 use crate::types::{DataType, Schema};
 use crate::vector::index_options::normalize_vector_index_options;
+use cassie_runtime::CassieError;
 use serde::Deserialize;
 use serde_json::Value;
 

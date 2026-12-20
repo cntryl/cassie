@@ -1,7 +1,8 @@
 //! Narrow same-table IF NOT EXISTS column checks.
-use super::{CassieError, Catalog, CollectionSchema, Expr};
-use crate::runtime::QueryExecutionControls;
+use super::{Catalog, CollectionSchema, Expr};
 use crate::sql::ast::CreateIndexStatement;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 fn check(controls: Option<&QueryExecutionControls>) -> Result<(), CassieError> {
     if let Some(controls) = controls {
@@ -131,11 +132,12 @@ pub(super) fn validate(
 #[cfg(test)]
 mod tests {
     use super::validate;
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
     use crate::config::CassieRuntimeLimits;
-    use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
     use crate::sql::ast::{CreateIndexStatement, QueryStatement};
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use std::time::Instant;
 
     fn statement() -> CreateIndexStatement {

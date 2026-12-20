@@ -1,12 +1,16 @@
 //! Transaction ownership for a retained REPEATABLE READ data/catalog view.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
-use super::{Arc, CassieError, CassieSession, SessionTransactionStatus, TransactionIsolation};
-use crate::app::TransactionErrorKind;
+use super::{Arc, CassieSession, SessionTransactionStatus, TransactionIsolation};
+use crate::app::StatementDataRead;
 use crate::catalog::ControlledCatalogSnapshot;
-use crate::midge::adapter::{Midge, RetainedRowFence, RetainedRowHistory, StatementDataRead};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{Midge, RetainedRowFence, RetainedRowHistory};
 
 pub(super) struct TransactionReadSnapshot {
     fence: parking_lot::Mutex<Option<Box<RetainedRowFence>>>,

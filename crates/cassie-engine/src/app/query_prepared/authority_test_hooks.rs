@@ -1,7 +1,7 @@
 //! Scoped, worker-local observations at actual pgwire authority boundaries.
 
 use crate::app::{Cassie, CassieSession, FailureAuthority};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;

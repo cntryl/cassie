@@ -67,7 +67,7 @@ fn should_merge_boolean_typed_states_given_empty_null_and_mixed_partials_when_ev
 #[test]
 fn should_release_boolean_typed_owners_given_cancellation_when_a_partition_is_consumed() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -121,9 +121,9 @@ fn should_reject_mismatched_boolean_partials_given_different_aggregate_kinds_whe
 #[test]
 fn should_cancel_boolean_typed_input_after_the_last_transition() {
     // Arrange
-    let mut cancellation = crate::runtime::QueryCancellationHandle::new();
+    let mut cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let (selected, resume) =
-        crate::runtime::aggregate_test_pause::pause_direct_handle_after_aggregate_input(
+        cassie_runtime::controls::test_pause::aggregate::pause_direct_handle_after_aggregate_input(
             &mut cancellation,
         );
     let controls = QueryExecutionControls::with_cancellation(

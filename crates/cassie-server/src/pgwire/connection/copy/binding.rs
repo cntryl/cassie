@@ -5,13 +5,13 @@ pub(super) struct CopyFromBinding {
     #[cfg(test)]
     pub(super) cassie: std::sync::Arc<crate::app::Cassie>,
     #[cfg(test)]
-    pub(super) controls: crate::runtime::QueryExecutionControls,
+    pub(super) controls: cassie_runtime::controls::QueryExecutionControls,
     #[cfg(test)]
     pub(super) authority: crate::app::FailureAuthority,
 }
 
 impl CopyFromBinding {
-    pub(super) fn controls(&self) -> &crate::runtime::QueryExecutionControls {
+    pub(super) fn controls(&self) -> &cassie_runtime::controls::QueryExecutionControls {
         self.operation.controls()
     }
 }

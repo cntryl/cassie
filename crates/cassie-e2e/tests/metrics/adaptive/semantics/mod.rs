@@ -6,9 +6,10 @@ use super::support_pgwire as pgwire_support;
 use cassie::app::{Cassie, CassieSession};
 use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::config::OperatorSwitchingEnabled;
-use cassie::runtime::{QueryCancellationHandle, RuntimeFeedbackKey, RuntimeFeedbackObservation};
+use cassie::runtime::{RuntimeFeedbackKey, RuntimeFeedbackObservation};
 use cassie::sql::parser;
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::QueryCancellationHandle;
 use pgwire_support::{data_dir, describe_statement_frame, startup_frame, use_local_storage};
 
 fn feedback_key(

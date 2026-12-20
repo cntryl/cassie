@@ -1,7 +1,7 @@
 //! Source-expression scratch bounds over already evaluated native array inputs.
 use super::super::EvalContext;
 use super::{QueryError, Value};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::mem::size_of;
 
 pub(super) fn admit(

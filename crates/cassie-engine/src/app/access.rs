@@ -1,9 +1,10 @@
-use super::{CassieError, CassieSession, QueryStatement};
+use super::{CassieSession, QueryStatement};
 use crate::catalog::RoleObjectPrivilege;
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, IdentifierPath, MutationSource, QuerySource,
     ReturningAliases, SelectItem, SelectStatement, TableFunctionForm,
 };
+use cassie_runtime::CassieError;
 
 #[path = "access_routine_body.rs"]
 mod routine_body;
@@ -57,7 +58,7 @@ impl super::Cassie {
     pub(crate) fn authorize_resumed_row_mutation(
         &self,
         session: &CassieSession,
-        authorize: impl FnOnce(&Self, &crate::sql::binder::BindingContext) -> Result<(), CassieError>,
+        authorize: impl FnOnce(&Self, &cassie_binder::BindingContext) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let mut current = self.clone();
         current.catalog = self.publication_catalog.clone();
@@ -85,7 +86,7 @@ impl super::Cassie {
     fn authorize_non_admin_statement(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         statement: &QueryStatement,
     ) -> Result<(), CassieError> {
         match statement {
@@ -124,7 +125,7 @@ impl super::Cassie {
     fn authorize_insert(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         insert: &crate::sql::ast::InsertStatement,
     ) -> Result<(), CassieError> {
         self.authorize_ctes(session, context, &insert.ctes)?;
@@ -228,7 +229,7 @@ impl super::Cassie {
     pub(crate) fn authorize_update(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         update: &crate::sql::ast::UpdateStatement,
     ) -> Result<(), CassieError> {
         self.authorize_ctes(session, context, &update.ctes)?;
@@ -276,7 +277,7 @@ impl super::Cassie {
 
     fn reject_implicit_sequence_defaults(
         &self,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         relation: &str,
         columns: &[String],
         has_default_cell: impl Fn(usize) -> bool,
@@ -323,7 +324,7 @@ impl super::Cassie {
 
     fn reject_sequence_default_assignment(
         &self,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         relation: &str,
         field: &str,
         expression: &Expr,
@@ -349,7 +350,7 @@ impl super::Cassie {
     pub(crate) fn authorize_delete(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         delete: &crate::sql::ast::DeleteStatement,
     ) -> Result<(), CassieError> {
         self.authorize_ctes(session, context, &delete.ctes)?;
@@ -385,7 +386,7 @@ impl super::Cassie {
     pub(crate) fn authorize_merge(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         merge: &crate::sql::ast::MergeStatement,
     ) -> Result<(), CassieError> {
         self.authorize_ctes(session, context, &merge.ctes)?;
@@ -456,7 +457,7 @@ impl super::Cassie {
     fn authorize_merge_clause(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         target: &str,
         clause: &crate::sql::ast::MergeClause,
     ) -> Result<(), CassieError> {
@@ -509,7 +510,7 @@ impl super::Cassie {
     fn authorize_select(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         select: &SelectStatement,
     ) -> Result<(), CassieError> {
         self.authorize_ctes(session, context, &select.ctes)?;
@@ -538,7 +539,7 @@ impl super::Cassie {
     fn authorize_returning(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         items: &[SelectItem],
     ) -> Result<(), CassieError> {
         for item in items {
@@ -550,7 +551,7 @@ impl super::Cassie {
     fn authorize_select_item(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         item: &SelectItem,
     ) -> Result<(), CassieError> {
         match item {
@@ -583,7 +584,7 @@ impl super::Cassie {
     fn authorize_ctes(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         ctes: &[CommonTableExpression],
     ) -> Result<(), CassieError> {
         for cte in ctes {
@@ -605,7 +606,7 @@ impl super::Cassie {
     fn authorize_query_source(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         source: &QuerySource,
     ) -> Result<(), CassieError> {
         match source {
@@ -662,7 +663,7 @@ impl super::Cassie {
     fn authorize_mutation_source(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         source: &MutationSource,
     ) -> Result<(), CassieError> {
         self.authorize_query_source(session, context, &source.source)
@@ -671,7 +672,7 @@ impl super::Cassie {
     fn authorize_expression(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         expression: &Expr,
     ) -> Result<(), CassieError> {
         if let Expr::Function(function) = expression {
@@ -691,7 +692,7 @@ impl super::Cassie {
 
     fn target_row_read_context(
         &self,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         relation: &IdentifierPath,
         alias: Option<&str>,
         returning_aliases: Option<&ReturningAliases>,
@@ -732,7 +733,7 @@ impl super::Cassie {
     fn require_table_privilege(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         relation: &str,
         privilege: RoleObjectPrivilege,
     ) -> Result<(), CassieError> {

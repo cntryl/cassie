@@ -1,7 +1,9 @@
 //! Capacity-coupled CSV COPY decoding for wire and embedded commands.
 
-use super::{CassieError, CopyCsvOptions};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use super::CopyCsvOptions;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 #[path = "copy_csv_tests.rs"]
@@ -41,7 +43,7 @@ enum LineEnding {
 }
 
 fn unquoted_error(what: &str, hint: &str) -> CassieError {
-    crate::app::DiagnosticError::new("22P04", format!("unquoted {what} found in data"))
+    cassie_runtime::DiagnosticError::new("22P04", format!("unquoted {what} found in data"))
         .with_hint(format!("Use quoted CSV field to represent {hint}."))
         .into()
 }
@@ -148,7 +150,7 @@ pub fn parse_csv_payload(
     }
     if in_quotes {
         return Err(
-            crate::app::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
+            cassie_runtime::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
         );
     }
     if started || !row.is_empty() {
@@ -182,7 +184,7 @@ fn push_field(
     let mut field = String::new();
     field
         .try_reserve_exact(raw.len())
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if field.capacity() > raw.len() {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted COPY CSV field capacity".into(),

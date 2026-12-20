@@ -5,8 +5,9 @@ use super::{
     StreamingJoinSpec, ROW_COUNT_BUILD_SIDE_RATIO,
 };
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_storage::adapter::QueryStorageRequest;
 
 const FANOUT_BUILD_SIDE_COST_RATIO: u64 = 2;
 const ROW_COUNT_SAMPLE_BUILD_SIDE_RATIO: u64 = 2;
@@ -215,7 +216,7 @@ fn count_rows_until(
     let mut rows = 0usize;
     let scanned = env.cassie.midge.scan_rows_until::<QueryError, _>(
         collection,
-        crate::midge::adapter::RowDecode::Projected(Vec::new()),
+        cassie_storage::adapter::RowDecode::Projected(Vec::new()),
         &env.controls.storage_request(),
         |_document| {
             check_timeout(env.controls)?;
@@ -339,7 +340,7 @@ pub(super) fn sample_join_keys_with_context(
     let mut keys = AccountedVec::try_new(env.controls)?;
     let scanned = env.cassie.midge.scan_rows_until::<QueryError, _>(
         collection,
-        crate::midge::adapter::RowDecode::Full,
+        cassie_storage::adapter::RowDecode::Full,
         &env.controls.storage_request(),
         |document| {
             check_timeout(env.controls)?;

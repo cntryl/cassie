@@ -1,8 +1,9 @@
 use super::{compare, compare_controlled, evaluate_controlled};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::ScalarValue;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::RowComparisonOp;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
@@ -108,9 +109,9 @@ fn should_release_arena_after_actual_comparison_with_frame_move_cancellation() {
             for _ in 0..12 {
                 value = format!("[{value}]");
             }
-            crate::runtime::accounted::json_arena::cancel_comparison_frame_move_once(cancel);
+            cassie_runtime::accounted::json_arena::cancel_comparison_frame_move_once(cancel);
         } else {
-            crate::runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
+            cassie_runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
         }
         // Act
         let result = compare_controlled(&value, &value, &controls);
@@ -154,7 +155,7 @@ fn should_route_scalar_jsonb_comparisons_through_controls_without_intercepting_a
         Instant::now(),
         cancel.clone(),
     );
-    crate::runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
+    cassie_runtime::accounted::json_arena::cancel_comparison_work_once(cancel);
     // Act
     let controlled =
         super::super::binary::binary_scalar_with_controls(&text, &op, &text, Some(&controls));
@@ -183,7 +184,7 @@ fn should_release_stack_after_actual_reversal_cancellation() {
     for _ in 0..12 {
         value = format!("[{value}]");
     }
-    crate::runtime::accounted::json_arena::cancel_comparison_reverse_once(cancel);
+    cassie_runtime::accounted::json_arena::cancel_comparison_reverse_once(cancel);
     // Act
     let result = compare_controlled(&value, &value, &controls);
     // Assert

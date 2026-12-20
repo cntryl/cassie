@@ -232,15 +232,16 @@ fn tls_identities() -> (
     std::sync::Arc<rustls::ServerConfig>,
     tokio_rustls::TlsConnector,
 ) {
+    use crate::transport::tls_identity::{client_config_builder, server_config_builder};
     use std::sync::Arc;
-    use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+    use tokio_rustls::rustls::RootCertStore;
 
     let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let private = rustls::pki_types::PrivateKeyDer::Pkcs8(
         rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der()),
     );
     let server = Arc::new(
-        rustls::ServerConfig::builder()
+        server_config_builder()
             .with_no_client_auth()
             .with_single_cert(vec![identity.cert.der().clone()], private)
             .unwrap(),
@@ -248,7 +249,7 @@ fn tls_identities() -> (
     let mut roots = RootCertStore::empty();
     roots.add(identity.cert.der().clone()).unwrap();
     let client = tokio_rustls::TlsConnector::from(Arc::new(
-        ClientConfig::builder()
+        client_config_builder()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     ));

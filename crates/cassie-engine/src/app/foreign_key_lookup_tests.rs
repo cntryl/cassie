@@ -2,8 +2,9 @@
 //! lookup, in the same view the referential scan reads: committed rows plus the
 //! session's own staged changes.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 const PARENTS: u64 = 400;
 

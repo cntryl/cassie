@@ -1,10 +1,14 @@
 //! Acquire a retained view without extending idle or READ COMMITTED ownership.
 
+use crate::app::StatementReadControls;
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
-use super::{Cassie, CassieError, CassieSession, QueryExecutionControls, QueryStatement};
+use super::{Cassie, CassieSession, QueryStatement};
 use crate::sql::ast::SessionObjectStatement;
 use crate::sql::ParsedStatement;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     pub(super) fn prepare_command_catalog_scope(
@@ -201,7 +205,7 @@ impl Cassie {
                 let fence = session
                     .is_repeatable_read_write()
                     .then(|| {
-                        crate::midge::adapter::RetainedRowFence::capture(
+                        cassie_storage::adapter::RetainedRowFence::capture(
                             &self.midge,
                             database,
                             &request,

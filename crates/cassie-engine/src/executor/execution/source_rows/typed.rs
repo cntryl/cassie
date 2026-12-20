@@ -2,13 +2,14 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::{Batch, BatchRow, QueryError, QueryExecutionControls, SetOperator};
-use crate::executor::retained_memory::{add, lookup_bytes, mul};
+use super::{Batch, BatchRow, QueryError, SetOperator};
 use crate::executor::typed_batch::{
     relational::{self, TupleKeys},
     relational_diagnostics, row_bridge,
 };
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 pub(super) fn distinct_batches(
     batches: Vec<Batch>,
@@ -188,7 +189,7 @@ pub(super) fn admit_rows(
         .map_err(QueryError::from)
 }
 
-fn rekey_bytes(rows: &[BatchRow], names: &[String]) -> Result<usize, crate::app::CassieError> {
+fn rekey_bytes(rows: &[BatchRow], names: &[String]) -> Result<usize, cassie_runtime::CassieError> {
     if names.is_empty() {
         return Ok(0);
     }

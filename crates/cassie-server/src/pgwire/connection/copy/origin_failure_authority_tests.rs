@@ -1,8 +1,9 @@
 //! Probes for COPY's originating failure authority through the typed operation.
 
 use super::{bind_copy_from_stdin, execute, filter, request, BoundCopyRequest};
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -52,7 +53,7 @@ fn should_preserve_replacement_when_old_copy_predicate_fails() {
             entered_tx,
             resume_rx,
         );
-        let ambient = crate::runtime::QueryExecutionControls::from_limits(
+        let ambient = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &crate::config::CassieRuntimeLimits::default(),
             std::time::Instant::now(),
         );

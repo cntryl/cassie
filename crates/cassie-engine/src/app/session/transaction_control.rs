@@ -1,12 +1,13 @@
 //! Session transaction characteristics and ownership boundaries.
 
 use super::{
-    Arc, CassieError, CassieSession, DeferredFailure, Mutex, SessionTransactionStatus,
-    SharedTransactionWrites, TransactionIsolation,
+    Arc, CassieSession, DeferredFailure, Mutex, SessionTransactionStatus, SharedTransactionWrites,
+    TransactionIsolation,
 };
-use crate::app::TransactionErrorKind;
 use crate::catalog::Catalog;
 use crate::sql::ast::TransactionModes;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 
 impl CassieSession {
     /// Observe root status under the transaction mutex. Detached forks have
@@ -157,8 +158,9 @@ impl CassieSession {
         transaction.catalog_overlay = None;
         transaction.catalog_base_version = None;
         transaction.catalog_views = super::catalog_overlay::TransactionCatalogViews::default();
-        transaction.storage_overlay =
-            Arc::new(Mutex::new(crate::midge::adapter::StorageOverlay::default()));
+        transaction.storage_overlay = Arc::new(Mutex::new(
+            cassie_storage::adapter::StorageOverlay::default(),
+        ));
         transaction.private_outputs = None;
         transaction.session_state = Some(session_state);
         transaction.local_settings.clear();
@@ -454,8 +456,9 @@ impl CassieSession {
         transaction.catalog_overlay = None;
         transaction.catalog_base_version = None;
         transaction.catalog_views = super::catalog_overlay::TransactionCatalogViews::default();
-        transaction.storage_overlay =
-            Arc::new(Mutex::new(crate::midge::adapter::StorageOverlay::default()));
+        transaction.storage_overlay = Arc::new(Mutex::new(
+            cassie_storage::adapter::StorageOverlay::default(),
+        ));
         transaction.private_outputs = None;
         let session_state = transaction.session_state.take();
         let locals = std::mem::take(&mut transaction.local_settings);
@@ -614,8 +617,9 @@ impl CassieSession {
         transaction.catalog_overlay = None;
         transaction.catalog_base_version = None;
         transaction.catalog_views = super::catalog_overlay::TransactionCatalogViews::default();
-        transaction.storage_overlay =
-            Arc::new(Mutex::new(crate::midge::adapter::StorageOverlay::default()));
+        transaction.storage_overlay = Arc::new(Mutex::new(
+            cassie_storage::adapter::StorageOverlay::default(),
+        ));
         transaction.private_outputs = None;
         transaction.local_settings.clear();
         transaction.session_writes.clear();

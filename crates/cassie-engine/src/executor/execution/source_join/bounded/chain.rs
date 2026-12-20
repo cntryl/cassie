@@ -1,23 +1,28 @@
 //! Stream filtered, aliased inner joins through exact integer index prefixes.
 //! A probe may yield multiple rows. Only completed paths own output slots.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 use std::sync::Arc;
 
 use cassie_core::request::accounted::AccountedVec;
 
-use crate::app::CassieError;
-use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::catalog::IndexMeta;
 use crate::executor::execution::plan_inspection::SearchFields;
-use crate::executor::retained_memory::add;
-use crate::midge::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
-use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
+use cassie_catalog::CollectionSchema;
+use cassie_executor::typed_read_policy::ProvenLayout;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::request::ExplainPhase;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
+use super::super::super::source_rows::TerminalDistinctKey;
 use super::super::{finish_retained_join, Batch};
 use super::{
     combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key, scan,
@@ -34,7 +39,7 @@ pub(in crate::executor::execution) use selected::{selective_first_relation_rows,
 
 #[path = "chain/projection.rs"]
 mod projection;
-use crate::midge::adapter::fulltext_retrieval::RelationPointReader;
+use cassie_storage::adapter::fulltext_retrieval::RelationPointReader;
 use projection::FieldProjection;
 
 #[path = "chain/probe.rs"]
@@ -95,7 +100,7 @@ struct Relation<'a> {
     /// Opened on the first indexed read, after the projection is settled.
     point_reader: std::cell::OnceCell<RelationPointReader>,
     /// How the reader's proven whole rows map onto the schema, settled by the first one.
-    proven: std::cell::OnceCell<Option<scan::ProvenLayout>>,
+    proven: std::cell::OnceCell<Option<ProvenLayout>>,
 }
 
 impl<'a> Relation<'a> {
@@ -119,7 +124,7 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         Some(Self {
             collection,
             qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),
@@ -218,8 +223,8 @@ impl<'a> Relation<'a> {
         &self,
         env: &SourceExecutionEnv<'_>,
         id: &str,
-        values: Vec<crate::midge::adapter::ProvenValue>,
-        layout: &scan::ProvenLayout,
+        values: Vec<cassie_storage::adapter::ProvenValue>,
+        layout: &ProvenLayout,
     ) -> Result<BatchRow, QueryError> {
         let (memory, row) =
             scan::own_proven_document(id, values, layout, &self.schema, env.controls)?;
@@ -686,7 +691,7 @@ impl Chain<'_> {
         plan: &LogicalPlan,
         locators: &mut QueryMemoryReservation,
         reuse_started: Option<&mut bool>,
-    ) -> Result<Option<JoinResult>, QueryError> {
+    ) -> Result<Option<CompletedChain>, QueryError> {
         // The retained descriptor owns its locator lease until removed.
         if self.anchor.is_some() && locators.bytes() == self.probes.len() * LOCATOR_BYTES {
             locators.try_grow(LOCATOR_BYTES)?;
@@ -715,12 +720,14 @@ impl Chain<'_> {
                     {
                         let mut steps =
                             distinct::steps(env, &self.probes, self.output.as_ref(), locators)?;
+                        let terminal_key = distinct::terminal_key(env, plan, &self.probes);
                         return execute_driver(
                             env,
                             self,
                             Traversal::Distinct(steps.get_mut()),
                             candidates,
-                        );
+                        )
+                        .map(|joined| (joined, terminal_key));
                     }
                     let mut directories = probe::directories(env, &self.probes, locators)?;
                     execute_driver(
@@ -729,8 +736,10 @@ impl Chain<'_> {
                         Traversal::Paths(directories.get_mut()),
                         candidates,
                     )
+                    .map(|joined| (joined, None))
                 } else {
                     execute_driver(env, self, Traversal::Paths(&mut []), candidates)
+                        .map(|joined| (joined, None))
                 }
             })
             .map(Some)
@@ -759,7 +768,7 @@ impl Chain<'_> {
         mut self,
         env: &SourceExecutionEnv<'_>,
         plan: &LogicalPlan,
-    ) -> Result<Option<JoinResult>, QueryError> {
+    ) -> Result<Option<CompletedChain>, QueryError> {
         let probe_bytes = self.probes.len() * LOCATOR_BYTES;
         let mut locators = env.controls.reserve_query_memory(probe_bytes)?;
         for probe in &mut self.probes {
@@ -803,7 +812,9 @@ impl Chain<'_> {
     }
 }
 
-type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
+type CompletedChain = (JoinResult, Option<TerminalDistinctKey>);
+type ChainedSource =
+    Result<Option<(Vec<Batch>, Vec<String>, Option<TerminalDistinctKey>)>, QueryError>;
 
 /// Fewest anchor entries that still make a whole-table scan worth weighing.
 const SCAN_WEIGH_FLOOR: u64 = 64;
@@ -862,8 +873,9 @@ pub(in super::super::super) fn try_execute_indexed_join_chain(
     if !chain.uses_statement_snapshot(env)? {
         return Ok(None);
     }
-    let Some(joined) = chain.execute(env, plan)? else {
+    let Some((joined, terminal_key)) = chain.execute(env, plan)? else {
         return Ok(None);
     };
-    finish_retained_join(env, joined).map(Some)
+    finish_retained_join(env, joined)
+        .map(|(batches, text_fields)| Some((batches, text_fields, terminal_key)))
 }

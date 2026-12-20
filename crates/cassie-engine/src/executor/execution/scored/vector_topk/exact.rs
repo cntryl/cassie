@@ -1,17 +1,18 @@
+use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
+use cassie_executor::retrieval::vector_page_rows::{direct_page_rows, exact_page_rows};
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::{self, BatchRow};
-use crate::runtime::{QueryExecutionControls, QueryScoringTestBoundary};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use super::candidate::{
-    candidate_sort_value, compare_sql_vector_candidates, vector_rows_from_top, AccountedVectorTopK,
-    SqlVectorCandidate,
-};
+use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::{
     adaptive_candidate_decision, record_adaptive_candidate_decision, vector_from_json,
     VectorDistanceTopKSpec,
@@ -111,7 +112,7 @@ fn run_exact_vector_top_k(
         final_candidate_count = final_candidate_count.saturating_add(1);
         let score = spec.exact_distance(&vector);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: candidate
@@ -140,22 +141,6 @@ fn run_exact_vector_top_k(
     Ok(Some(rows))
 }
 
-/// Rows requested per storage page.
-///
-/// A page of decoded rows is accounted at roughly `EXACT_DECODED_BYTES_PER_COMPONENT` bytes per
-/// vector component until the rows are scored, so the page is sized to keep that in-flight
-/// charge near `EXACT_PAGE_BYTE_TARGET` instead of scaling it with the 1,024-row executor batch.
-pub(crate) fn exact_page_rows(dimensions: usize) -> usize {
-    let row_bytes = dimensions
-        .saturating_mul(EXACT_DECODED_BYTES_PER_COMPONENT)
-        .max(1);
-    (EXACT_PAGE_BYTE_TARGET / row_bytes).clamp(1, EXACT_PAGE_ROWS_MAX)
-}
-
-const EXACT_PAGE_BYTE_TARGET: usize = 1 << 20;
-const EXACT_DECODED_BYTES_PER_COMPONENT: usize = 512;
-const EXACT_PAGE_ROWS_MAX: usize = 256;
-
 /// How the streamed exact scan treats rows it cannot score.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StreamMode {
@@ -174,8 +159,8 @@ pub(super) enum StreamOutcome {
     /// Streaming ran but the generic executor must answer.
     Declined,
     Selected(
-        std::collections::BinaryHeap<SqlVectorCandidate>,
-        crate::runtime::QueryMemoryReservation,
+        std::collections::BinaryHeap<RankedCandidate>,
+        cassie_runtime::controls::QueryMemoryReservation,
         ScanCounts,
     ),
 }
@@ -189,8 +174,8 @@ pub(super) struct ScanCounts {
 
 /// Ranked ids selected by a streamed exact scan, with the reservation that still covers them.
 pub(crate) struct ExactCandidates {
-    ranked: Vec<SqlVectorCandidate>,
-    memory: crate::runtime::QueryMemoryReservation,
+    ranked: Vec<RankedCandidate>,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     scanned: usize,
 }
 
@@ -201,7 +186,12 @@ impl ExactCandidates {
     }
 
     /// Candidate ids in storage-key order, with the reservation covering them.
-    pub(crate) fn into_sorted_ids(self) -> (Vec<String>, crate::runtime::QueryMemoryReservation) {
+    pub(crate) fn into_sorted_ids(
+        self,
+    ) -> (
+        Vec<String>,
+        cassie_runtime::controls::QueryMemoryReservation,
+    ) {
         let mut ids = self
             .ranked
             .into_iter()
@@ -225,7 +215,7 @@ pub(super) fn select_exact_candidates(
         return Ok(None);
     };
     let mut ranked = top.into_vec();
-    ranked.sort_by(compare_sql_vector_candidates);
+    ranked.sort_by(compare_ranked_candidates);
     // The generic plan metrics record the vector execution once the projected rows exist.
     record_adaptive_candidate_decision(cassie, &adaptive, counts.scored, ranked.len());
     Ok(Some(ExactCandidates {
@@ -235,11 +225,11 @@ pub(super) fn select_exact_candidates(
     }))
 }
 
-fn stream_decode(request: &ExactVectorRequest<'_>) -> crate::midge::adapter::RowDecode {
+fn stream_decode(request: &ExactVectorRequest<'_>) -> cassie_storage::adapter::RowDecode {
     if request.filter_expr.is_some() {
-        crate::midge::adapter::RowDecode::Full
+        cassie_storage::adapter::RowDecode::Full
     } else {
-        crate::midge::adapter::RowDecode::ProjectedHistorical(vec![
+        cassie_storage::adapter::RowDecode::ProjectedHistorical(vec![
             crate::sql::ColumnIdentifierPath::from_field_name(request.stored_vector_field)
                 .canonical_sql(),
         ])
@@ -288,7 +278,7 @@ fn stream_exact_vector_candidates(
             schema: schema.as_ref(),
             skipped_field,
         };
-        let page_rows = super::exact_direct::direct_page_rows(spec.query.len());
+        let page_rows = direct_page_rows(spec.query.len());
         let mut state = super::exact_direct::DirectScan {
             cursor: &mut cursor,
             column: &column,
@@ -396,7 +386,7 @@ impl<'a> Ranker<'a> {
         let score = self.spec.exact_distance(&vector);
         self.candidate_count = self.candidate_count.saturating_add(1);
         self.top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&self.spec.direction, score),
                 score,
                 id: id.to_string(),
@@ -442,7 +432,7 @@ fn finish_stream(
 /// What the per-document filter step needs besides the document and the request.
 pub(super) struct FilterContext<'a> {
     pub(super) mode: StreamMode,
-    pub(super) schema: Option<&'a crate::catalog::CollectionSchema>,
+    pub(super) schema: Option<&'a cassie_catalog::CollectionSchema>,
     pub(super) skipped_field: Option<&'a str>,
 }
 
@@ -456,7 +446,7 @@ pub(super) enum FilterOutcome {
 /// Applies the filter to one document. A general query shape evaluates it on typed rows exactly
 /// as the generic executor does.
 pub(super) fn filter_document(
-    document: &mut crate::midge::adapter::DocumentRef,
+    document: &mut cassie_storage::adapter::DocumentRef,
     request: &ExactVectorRequest<'_>,
     filter: &FilterContext<'_>,
 ) -> Result<FilterOutcome, QueryError> {
@@ -486,8 +476,8 @@ pub(super) fn filter_document(
 }
 
 fn typed_row_matches(
-    document: &crate::midge::adapter::DocumentRef,
-    schema: Option<&crate::catalog::CollectionSchema>,
+    document: &cassie_storage::adapter::DocumentRef,
+    schema: Option<&cassie_catalog::CollectionSchema>,
     filter_expr: &Expr,
     request: &ExactVectorRequest<'_>,
 ) -> Result<bool, QueryError> {
@@ -509,7 +499,7 @@ fn exact_vector_is_valid(spec: &VectorDistanceTopKSpec, vector: &[f32]) -> bool 
 }
 
 fn document_matches_filter(
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
     filter_expr: Option<&Expr>,
     skipped_field: Option<&str>,
     params: &[Value],
@@ -567,21 +557,4 @@ pub(super) fn validate_exact_vector(
         )));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::exact_page_rows;
-
-    #[test]
-    fn should_size_exact_pages_to_the_in_flight_byte_target() {
-        // Arrange
-        let widths = [1usize, 3, 384, 1_536, 16_000];
-
-        // Act
-        let pages = widths.map(exact_page_rows);
-
-        // Assert
-        assert_eq!(pages, [256, 256, 5, 1, 1]);
-    }
 }

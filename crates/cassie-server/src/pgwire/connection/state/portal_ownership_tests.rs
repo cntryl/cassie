@@ -1,9 +1,10 @@
 //! Owner-filtered portal retirement and explicit preparation adoption.
 
 use super::*;
-use crate::app::{Cassie, CassieError, FailureAuthority};
+use crate::app::{Cassie, FailureAuthority};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;

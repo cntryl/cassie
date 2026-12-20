@@ -5,19 +5,20 @@ use std::sync::Arc;
 use super::{
     apply_scalar_window_functions, batch, check_timeout, collect_window_functions,
     compare_window_sort_keys, frame_row_bounds, Batch, BatchRow, CmpOrdering, DirectWindowSource,
-    QueryError, QueryExecutionControls, SelectItem, SemanticValue, Value, WindowExecutionContext,
-    WindowFrameExclusion, WindowFrameUnit, WindowFunctionCall, WindowSortKey, WindowSortPart,
+    QueryError, SelectItem, SemanticValue, Value, WindowExecutionContext, WindowFrameExclusion,
+    WindowFrameUnit, WindowFunctionCall, WindowSortKey, WindowSortPart,
 };
 #[cfg(test)]
 use super::{HashMap, SortDirection};
-use crate::executor::retained_memory::{
-    add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes,
-};
 use crate::executor::sort::accounting;
 use crate::executor::typed_batch::{relational_diagnostics, row_bridge, Cell, TypedBatch};
-use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::Expr;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{
+    add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes,
+};
 
 struct Selection {
     partition: Vec<usize>,
@@ -202,7 +203,7 @@ fn flatten(
 fn input_bytes(
     rows: &[BatchRow],
     projection: &[SelectItem],
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     let mut bytes = 0;
     for item in projection {
         if let SelectItem::WindowFunction { function, .. } = item {
@@ -323,7 +324,7 @@ fn key_state_bytes(
     function: &WindowFunctionCall,
     selection: &Selection,
     context: &WindowExecutionContext<'_>,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     let width = add(selection.partition.len(), selection.order.len())?;
     let mut bytes = add(
         64,
@@ -685,7 +686,7 @@ fn output_bytes(
     name: &str,
     output_alias: &str,
     data_type: &DataType,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     let mut bytes = add(
         mul(rows.len(), size_of::<Value>())?,
         size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),

@@ -70,7 +70,7 @@ fn benchmark() {
         let receipt = evidence::observe(&db, case, &explain);
         receipts.push(receipt);
         evidence::write("benchmark", &receipts);
-        evidence::assert_valid(receipts.last().expect("diagnostic receipt"));
+        evidence::assert_valid(case, receipts.last().expect("diagnostic receipt"));
         let native = db.cassie.midge.native_memory_configuration();
         let declaration = declaration
             .metadata("setup_time_ns", &setup_time)
@@ -95,7 +95,7 @@ fn benchmark() {
             });
         tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
             runner.measure_batch(declaration, 1, || {
-                db.checked(&sql, &expected, &oids);
+                db.checked(&sql, &expected, oids);
                 std::hint::black_box(1_usize)
             });
         });
@@ -108,7 +108,7 @@ fn cpu_profile() {
     let case = fixture::CASES
         .into_iter()
         .find(|case| case.name == requested)
-        .expect("one of eight declared workloads");
+        .expect("one of the declared workloads");
     let seconds = std::env::var("BENCH_TYPED_PRIMITIVE_PROFILE_SECONDS")
         .map_or(Ok(30), |value| value.parse::<u64>())
         .expect("positive profile duration");
@@ -123,7 +123,7 @@ fn cpu_profile() {
     let (_, _, explain) = evidence::preflight(&db, case);
     let diagnostic = evidence::observe(&db, case, &explain);
     evidence::write("cpu-profile", std::slice::from_ref(&diagnostic));
-    evidence::assert_valid(&diagnostic);
+    evidence::assert_valid(case, &diagnostic);
     let ready = serde_json::json!({"pid":std::process::id(),"executable":std::env::current_exe().expect("benchmark executable"),"workload":case.name,"seconds":seconds,"fixture":fixture::FIXTURE,"timed_private_trace_collection":false,"canonical_timing":false,"phase":"setup_complete_query_window_next"});
     println!("typed_primitive_cpu_ready={ready}");
     std::io::stdout().flush().expect("profile ready marker");
@@ -131,7 +131,7 @@ fn cpu_profile() {
     let mut queries = 0_u64;
     tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
         while started.elapsed() < Duration::from_secs(seconds) {
-            db.checked(&sql, &expected, &oids);
+            db.checked(&sql, &expected, oids);
             queries += 1;
         }
     });

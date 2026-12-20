@@ -11,14 +11,14 @@ use serde_json::Value as Json;
 use super::source_json_fragment::{decode_document, evaluate_argument, reserve_decode};
 use super::source_json_table_columns::{diagnostic, Evaluator};
 use super::{BatchRow, CteContext, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::CassieError;
-use crate::executor::retained_memory::value_clone_bytes;
 use crate::sql::ast::{
     FunctionCall, JsonTableColumn, JsonTableRootError, JsonTableSpec, TableFunctionForm,
 };
 use crate::sql::table_sources;
 use crate::types::typed::TypedValue;
 use crate::types::DataType;
+use cassie_runtime::memory::retained::value_clone_bytes;
+use cassie_runtime::CassieError;
 
 pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,
@@ -141,9 +141,9 @@ fn passing_value(
         }
         Value::String(text) if json => {
             let _decode = env.controls.reserve_query_memory(
-                crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
             )?;
-            crate::runtime::accounted::json_arena::parse_value_in_reserved_memory(
+            cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                 text.as_bytes(),
                 env.controls,
             )
@@ -247,7 +247,7 @@ fn level_rows(
 /// Accumulates rows under the query memory budget.
 struct Sink<'a, 'e> {
     env: &'a SourceExecutionEnv<'e>,
-    memory: crate::runtime::QueryMemoryReservation,
+    memory: cassie_runtime::controls::QueryMemoryReservation,
     types: Arc<Vec<DataType>>,
     rows: Vec<BatchRow>,
     budget: usize,
@@ -289,7 +289,7 @@ impl<'a, 'e> Sink<'a, 'e> {
     /// Reserves the retained size of a JSON tree that is about to be copied.
     fn reserve_tree(&mut self, tree: &Json) -> Result<(), QueryError> {
         self.memory
-            .try_grow(crate::runtime::accounted::json::retained_bytes(tree)?)?;
+            .try_grow(cassie_runtime::accounted::json::retained_bytes(tree)?)?;
         Ok(())
     }
 

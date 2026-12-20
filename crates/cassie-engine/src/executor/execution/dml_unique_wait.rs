@@ -1,8 +1,8 @@
 //! Shared transaction unique-key arbitration for atomic DML commands.
 
-use super::{
-    check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, QueryResult,
-};
+use super::{check_timeout, Cassie, CassieSession, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "dml_unique_wait_tests.rs"]
@@ -115,7 +115,7 @@ fn execute_atomic_dml_attempt(
                 let Some(original) =
                     session.filter(|session| pending.batch.matches_current_owner(session))
                 else {
-                    return Err(QueryError::from(crate::app::CassieError::Execution(
+                    return Err(QueryError::from(cassie_runtime::CassieError::Execution(
                         "transaction changed while DML waited for a unique key".to_owned(),
                     )));
                 };
@@ -207,12 +207,12 @@ fn attempt_new_unique_dml(
     let result = execute(&working_cassie, batch.session(), &statement_controls)?;
     check_timeout(controls)?;
     let Some(original) = session else {
-        return Err(QueryError::from(crate::app::CassieError::Execution(
+        return Err(QueryError::from(cassie_runtime::CassieError::Execution(
             "DML unique-key ownership requires a session".to_owned(),
         )));
     };
     if !batch.matches_current_owner(original) {
-        return Err(QueryError::from(crate::app::CassieError::Execution(
+        return Err(QueryError::from(cassie_runtime::CassieError::Execution(
             "session transaction changed while DML was executing".to_owned(),
         )));
     }
@@ -230,7 +230,7 @@ fn attempt_new_unique_dml(
         .transaction_catalog_overlay()
         .unwrap_or_else(|| cassie.catalog.clone());
     let (keys, candidate_keys) = {
-        let _read = crate::midge::adapter::StatementReadScope::enter(None);
+        let _read = crate::app::StatementReadScope::enter(None);
         let _overlay = crate::app::SessionReadScope::enter(None);
         crate::app::collect_statement_unique_keys(
             &catalog,
@@ -316,13 +316,13 @@ fn claim_unique_dml(
     cassie: &Cassie,
     pending: &PendingUniqueDml,
     wait_for_unique_owner: bool,
-    publish: &mut dyn FnMut() -> Result<(), crate::app::CassieError>,
-) -> Result<crate::app::UniqueKeyClaim, crate::app::CassieError> {
+    publish: &mut dyn FnMut() -> Result<(), cassie_runtime::CassieError>,
+) -> Result<crate::app::UniqueKeyClaim, cassie_runtime::CassieError> {
     use crate::app::UniqueKeyClaim;
 
     // A modifying WITH statement may still own a source snapshot. Its row
     // expressions retain that snapshot, while arbitration checks current data.
-    let _read = crate::midge::adapter::StatementReadScope::enter(None);
+    let _read = crate::app::StatementReadScope::enter(None);
     let _overlay = crate::app::SessionReadScope::enter(None);
     let waits = &cassie.transaction_unique_waits;
     let catalog = pending

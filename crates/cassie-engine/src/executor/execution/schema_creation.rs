@@ -1,10 +1,13 @@
-use super::{catalog, primary_key_indexes, Cassie, FieldSchema, QueryError, QueryResult, Schema};
-use crate::app::{CassieError, CatalogObjectKind};
+use super::{catalog, primary_key_indexes, Cassie, FieldSchema, QueryError, Schema};
+use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     DefaultSequenceOwnership, FieldConstraint, IndexKind, IndexMeta, NotNullOwnership,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CreateIndexStatement, CreateTableStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
+use cassie_runtime::QueryResult;
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -474,7 +477,7 @@ fn copy_table_like_fields(
 /// for the column's type.
 fn copy_like_storage<'a>(
     copied_constraint: &mut FieldConstraint,
-    field: &catalog::FieldMeta,
+    field: &cassie_catalog::FieldMeta,
     field_constraints: &(impl Iterator<Item = &'a FieldConstraint> + Clone),
     options: TableLikeCopyOptions,
 ) {
@@ -500,7 +503,7 @@ fn copy_like_storage<'a>(
 
 fn copy_table_like_field(
     table: &str,
-    field: catalog::FieldMeta,
+    field: cassie_catalog::FieldMeta,
     source_constraints: &[FieldConstraint],
     options: TableLikeCopyOptions,
     primary_key_name: &str,
@@ -834,7 +837,7 @@ pub(super) fn create_index(
         })
         .ok_or_else(|| {
             QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "55000",
                     format!("materialized view '{logical_table}' has not been populated"),
                 )
@@ -850,7 +853,7 @@ pub(super) fn create_index(
         if statement.if_not_exists {
             return CreationOutcome::unchanged("CREATE INDEX", controls);
         }
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!(
                 "relation \"{}\" already exists",
@@ -865,7 +868,7 @@ pub(super) fn create_index(
         .collection_storage_mode(&storage_table)
         .is_some_and(crate::catalog::collections::CollectionStorageMode::uses_column_store_storage);
     if is_column_store && matches!(statement.kind, catalog::IndexKind::Column) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "0A000",
             "column indexes are not supported on column-store tables".to_string(),
         ))

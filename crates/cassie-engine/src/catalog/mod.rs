@@ -1,43 +1,48 @@
-pub mod builtin_identity;
 pub mod cardinality;
-pub mod collections;
+pub use cassie_catalog::catalog::collections;
 pub mod column_defaults;
-pub mod column_storage;
-pub mod composite_alter;
-pub mod composite_reconcile;
-pub mod composite_types;
-pub mod composite_unique;
-pub mod consistency;
-pub mod constraints;
-mod controlled_name;
-pub mod domain_types;
-pub mod enum_alter;
-pub mod enum_reconcile;
-pub mod enum_types;
+pub use cassie_catalog::catalog::column_storage;
+#[cfg(test)]
+#[path = "function_input_tests.rs"]
+mod function_input_tests;
+mod query_indexes;
+pub use cassie_catalog::catalog::composite_alter;
+pub use cassie_catalog::catalog::composite_reconcile;
+pub use cassie_catalog::catalog::composite_types;
+pub use cassie_catalog::catalog::composite_unique;
+pub use cassie_catalog::catalog::consistency;
+pub use cassie_catalog::catalog::constraints;
+use cassie_catalog::catalog::controlled_name;
+pub use cassie_catalog::catalog::domain_types;
+pub use cassie_catalog::catalog::enum_alter;
+pub use cassie_catalog::catalog::enum_reconcile;
+pub use cassie_catalog::catalog::enum_types;
+pub use cassie_catalog::catalog::function_resolution;
+pub use cassie_catalog::catalog::graph_key_index;
+pub use cassie_catalog::catalog::graph_resolution;
+pub use cassie_catalog::catalog::graph_schema;
+pub use cassie_catalog::catalog::indexes;
+pub use cassie_catalog::catalog::maintenance;
+pub use cassie_catalog::catalog::metadata;
 pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
-pub mod function_resolution;
-pub mod graph_key_index;
-pub mod graph_resolution;
-pub mod graph_schema;
-pub mod indexes;
-pub mod maintenance;
-pub mod metadata;
-pub mod object_comment;
-pub mod object_identity;
-pub mod operational;
-pub mod programs;
-pub mod property_graph_definition;
-pub mod property_graphs;
-pub mod relation_row_type;
-pub mod repair;
-pub mod retention;
-pub mod roles;
-pub mod rollups;
-pub mod schemas;
+pub(crate) use query_indexes::CatalogQueryIndexes;
+pub mod rest_catalog;
+pub use cassie_catalog::catalog::object_comment;
+pub use cassie_catalog::catalog::operational;
+pub use cassie_catalog::catalog::programs;
+pub use cassie_catalog::catalog::property_graph_definition;
+pub use cassie_catalog::catalog::property_graphs;
+pub use cassie_catalog::catalog::relation_row_type;
+pub use cassie_catalog::catalog::repair;
+pub use cassie_catalog::catalog::retention;
+pub use cassie_catalog::catalog::roles;
+pub use cassie_catalog::catalog::rollups;
+pub use cassie_catalog::object_identity;
+pub(crate) mod schemas;
+pub use cassie_catalog::catalog::sequence_state;
+pub use cassie_catalog::catalog::sequences;
+pub use cassie_catalog::catalog::user_type_resolution;
 pub use cassie_core::catalog::scope;
-pub mod sequence_state;
-pub mod sequences;
-pub mod user_type_resolution;
 pub mod virtual_views;
 
 pub use cardinality::{
@@ -95,7 +100,6 @@ pub use property_graphs::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
 };
-pub use user_type_resolution::UserType;
 pub(crate) const SQL_MATERIALIZED_VIEW_OPTION: &str = "cassie.sql_materialized_view";
 pub use cassie_sql::sequence_default::{
     canonical_nextval_expression, parse_nextval_default_expression, serial_sequence_name,
@@ -115,7 +119,7 @@ pub use rollups::{
     output_collection_name, RollupAggregateMeta, RollupDefinition, RollupMeta, RollupRefreshCursor,
     RollupState,
 };
-pub use schemas::{CollectionSchema, FieldMeta};
+
 pub use scope::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name,
     derive_scoped_name, is_reserved_namespace, is_system_schema, local_name, name_matches,

@@ -1,8 +1,11 @@
 //! Scalar index metadata rename without rewriting stored index entries.
-use super::{empty_command, Cassie, QueryError, QueryExecutionControls, QueryResult};
-use crate::app::{CassieError, CatalogObjectKind};
+use super::{empty_command, Cassie, QueryError};
 use crate::catalog::{local_name, FieldConstraint, IndexKind, IndexMeta};
 use crate::sql::ast::AlterIndexStatement;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
+use cassie_runtime::QueryResult;
 
 pub(super) fn rename(
     cassie: &Cassie,
@@ -138,7 +141,7 @@ fn rename_constraint_ownership(
                 .any(|name| name == &new)
         })
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42710",
             format!("constraint '{new}' already exists"),
         )

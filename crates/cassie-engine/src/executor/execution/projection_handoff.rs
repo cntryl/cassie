@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use super::dispatch::streamed_copy_state_bytes;
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
-use crate::executor::retained_memory::{add, grown_capacity, mul};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::SelectItem;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 
 pub(super) struct ProjectionOutputMemory {
     memory: QueryMemoryReservation,
@@ -135,10 +136,20 @@ impl ProjectionOutputMemory {
     }
 
     pub(super) fn retain(
-        mut self,
+        self,
         controls: &QueryExecutionControls,
         batches: &mut Vec<batch::Batch>,
     ) -> Result<QueryMemoryReservation, QueryError> {
+        self.retain_with_output_lease(controls, batches)
+            .map(|(memory, _)| memory)
+    }
+
+    /// Reports whether this projection attached a fresh reservation to its rows.
+    pub(super) fn retain_with_output_lease(
+        mut self,
+        controls: &QueryExecutionControls,
+        batches: &mut Vec<batch::Batch>,
+    ) -> Result<(QueryMemoryReservation, bool), QueryError> {
         if !self.retain {
             if self.scalar_boundary {
                 crate::executor::typed_batch::relational_diagnostics::publish(
@@ -146,7 +157,7 @@ impl ProjectionOutputMemory {
                     "scalar_expression_projection",
                 );
             }
-            return Ok(self.memory);
+            return Ok((self.memory, false));
         }
         if self.tighten {
             let retained = match check_timeout(controls)
@@ -185,7 +196,7 @@ impl ProjectionOutputMemory {
         // Operator roots now own the retained reservation; keep the legacy caller's
         // local reservation type without charging an additional body copy.
         match controls.reserve_query_memory(0) {
-            Ok(local) => Ok(local),
+            Ok(local) => Ok((local, batches.iter().any(|batch| !batch.is_empty()))),
             Err(error) => {
                 *batches = Vec::new();
                 Err(error.into())
@@ -228,9 +239,9 @@ impl ProjectionOutputMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::CassieError;
     use crate::config::CassieRuntimeLimits;
     use crate::types::Value;
+    use cassie_runtime::CassieError;
     use std::time::Instant;
 
     #[test]

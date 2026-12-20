@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, OperatorSwitchingEnabled};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::{
     execute_loaded_join, reserve_join_rows, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec,

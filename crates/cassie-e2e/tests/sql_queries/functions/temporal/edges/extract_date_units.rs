@@ -31,7 +31,7 @@ fn should_classify_date_extract_invalid_units() {
                 unit.to_ascii_lowercase()
             );
             assert!(
-                matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == expected),
+                matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == expected),
                 "{unit} / {date}"
             );
         }
@@ -44,7 +44,7 @@ fn should_classify_date_extract_invalid_units() {
     // Assert
     assert_eq!(null.expect("NULL date").rows(), &[vec![Value::Bool(true)]]);
     assert!(
-        matches!(widened, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008")
+        matches!(widened, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008")
     );
     assert_eq!(
         supported.expect("supported aliases").rows(),
@@ -77,7 +77,7 @@ fn should_clip_date_extract_unit_diagnostics_at_utf8_boundaries() {
         // Assert
         let expected = format!("unit \"{clipped}\" {reason} for type date");
         assert!(
-            matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == expected),
+            matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == state && error.message == expected),
             "{unit}"
         );
     }

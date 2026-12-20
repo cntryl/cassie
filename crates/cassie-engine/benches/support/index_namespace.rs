@@ -1,10 +1,10 @@
 //! Checked CREATE INDEX namespace lookup over retained ordinary table metadata.
 
 use cassie_bench_support::{performance_benchmarks::FixtureClass, stress};
-use cassie_engine::{
-    benchmark::index_namespace_occupied, catalog::Catalog, config::CassieRuntimeLimits,
-    runtime::QueryExecutionControls,
-};
+use cassie_engine::benchmark::index_namespace_occupied;
+use cassie_engine::catalog::Catalog;
+use cassie_engine::config::CassieRuntimeLimits;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 pub(super) fn measure(runner: &mut stress::CassieStressRunner) {

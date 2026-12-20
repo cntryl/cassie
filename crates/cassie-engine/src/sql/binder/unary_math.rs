@@ -1,7 +1,7 @@
 //! Select existing primitive unary math signatures before evaluating carriers.
-use crate::app::CassieError;
 use crate::sql::ast::{AggregateQuantifier, CastIdentity, Expr, FunctionCall, UnaryNumericOp};
 use crate::types::{DataType, IntegerWidth};
+use cassie_runtime::CassieError;
 
 pub(super) fn resolve(
     expression: &mut Expr,

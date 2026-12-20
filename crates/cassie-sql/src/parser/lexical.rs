@@ -468,6 +468,20 @@ pub(super) fn find_top_level_span(
     start: usize,
     pattern: &str,
 ) -> Option<(usize, usize)> {
+    if let Some(&first) = pattern
+        .trim_start()
+        .as_bytes()
+        .first()
+        .filter(|byte| byte.is_ascii())
+    {
+        // Separators may move the match forward, but its first word cannot start before `start`.
+        let suffix = input.as_bytes().get(start..)?;
+        let lower = first.to_ascii_lowercase();
+        let upper = first.to_ascii_uppercase();
+        if !suffix.contains(&lower) && (lower == upper || !suffix.contains(&upper)) {
+            return None;
+        }
+    }
     let mut index = 0;
     let mut depth = 0usize;
     let mut brackets = 0usize;
@@ -555,7 +569,7 @@ pub(super) fn strip_keyword_suffix<'a>(input: &'a str, keyword: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::pattern_end;
+    use super::{find_top_level_span, pattern_end};
 
     #[test]
     fn should_match_keyword_patterns_across_sql_separators() {
@@ -581,5 +595,70 @@ mod tests {
         let observed = cases.map(|(input, start, pattern, _)| pattern_end(input, start, pattern));
         // Assert
         assert_eq!(observed, cases.map(|(_, _, _, expected)| expected));
+    }
+
+    #[test]
+    fn should_begin_top_level_search_at_the_requested_byte_offset() {
+        // Arrange
+        let cases = [
+            ("FROM é FrOm", 0, Some((0, 4))),
+            ("FROM é FrOm", 6, Some((8, 12))),
+            ("FROM é x", 6, None),
+            ("FROM é FrOm", 12, None),
+            ("FROM é FrOm", 13, None),
+            ("FROM é FrOm", usize::MAX, None),
+        ];
+
+        // Act
+        let observed = cases.map(|(input, start, _)| find_top_level_span(input, start, "from"));
+
+        // Assert
+        assert_eq!(observed, cases.map(|(_, _, expected)| expected));
+    }
+
+    #[test]
+    fn should_match_top_level_keywords_after_sql_separators() {
+        // Arrange
+        let input = "\u{a0}/* source /* detail */ done */WhErE/* middle */ EXISTS(x)";
+
+        // Act
+        let span = find_top_level_span(input, 0, "\u{a0}where exists");
+
+        // Assert
+        assert_eq!(span, Some((0, 56)));
+    }
+
+    #[test]
+    fn should_skip_top_level_search_matches_inside_nested_syntax() {
+        // Arrange
+        let hidden =
+            "(FROM) [FROM] 'FROM' \"FROM\" $q$FROM$q$ CASE WHEN x THEN FROM ELSE x END Fromage";
+        let visible = format!("{hidden} fRoM");
+
+        // Act
+        let spans = [hidden, &visible].map(|input| find_top_level_span(input, 0, "from"));
+
+        // Assert
+        assert_eq!(spans, [None, Some((80, 84))]);
+    }
+
+    #[test]
+    fn should_handle_non_keyword_patterns_in_top_level_searches() {
+        // Arrange
+        let cases = [
+            ("x::int", "::", Some((1, 3))),
+            ("value", "::", None),
+            ("value", "", Some((0, 0))),
+            ("", "", None),
+            ("  (", " ", Some((0, 2))),
+            ("ü Ü", "Ü", Some((3, 5))),
+            ("é", "É", None),
+        ];
+
+        // Act
+        let observed = cases.map(|(input, pattern, _)| find_top_level_span(input, 0, pattern));
+
+        // Assert
+        assert_eq!(observed, cases.map(|(_, _, expected)| expected));
     }
 }

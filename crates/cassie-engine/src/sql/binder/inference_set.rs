@@ -1,5 +1,6 @@
 //! Common set output types for integer widths and the selected exact numeric families.
 use super::DataType;
+use cassie_binder::conditional::common_case_type;
 
 pub(in crate::sql::binder) fn common_set_numeric_type(
     left: &DataType,
@@ -8,7 +9,7 @@ pub(in crate::sql::binder) fn common_set_numeric_type(
     if matches!(left, DataType::SmallInt | DataType::Int | DataType::BigInt)
         && matches!(right, DataType::SmallInt | DataType::Int | DataType::BigInt)
     {
-        return super::common_case_type(left.clone(), right.clone());
+        return common_case_type(left.clone(), right.clone());
     }
     crate::types::extended::numeric_types::common(left, right)
 }

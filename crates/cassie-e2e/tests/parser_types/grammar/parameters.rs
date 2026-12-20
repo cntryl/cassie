@@ -83,7 +83,7 @@ fn should_reject_legacy_type_aliases_in_sql_type_positions_given_array_suffixes(
     let failures = outcomes
         .into_iter()
         .filter_map(|(sql, alias, result)| match result {
-            Err(cassie::app::CassieError::Unsupported(message))
+            Err(cassie_runtime::CassieError::Unsupported(message))
                 if message == format!("unsupported data type '{alias}'") => None,
             Ok(result) => Some(format!("{sql}: unexpectedly accepted {result:?}")),
             Err(error) => Some(format!("{sql}: expected unsupported alias rejection, got {error}")),
@@ -126,7 +126,7 @@ fn should_reject_bare_double_given_postgresql_type_name_rules_when_casting_and_d
         assert!(
             matches!(
                 &result,
-                Err(cassie::app::CassieError::Unsupported(message))
+                Err(cassie_runtime::CassieError::Unsupported(message))
                     if message == "unsupported data type 'double'"
             ),
             "{sql}: expected deterministic unsupported-type rejection, got {result:?}"

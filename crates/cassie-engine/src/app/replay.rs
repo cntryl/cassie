@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::midge::adapter::{
-    documents::ReplayBatchCommit, DocumentWriteOp, PublicationControlScope,
-};
+use crate::midge::adapter::PublicationControlScope;
+use cassie_storage::adapter::{documents::ReplayBatchCommit, DocumentWriteOp};
 
-use super::{Cassie, CassieError};
+use super::Cassie;
+use cassie_runtime::CassieError;
 
 /// Records the batch's reported lag and the freshness it implies, and clears
 /// the previous replay error.
@@ -207,7 +207,7 @@ impl Cassie {
     pub fn replay_projection_batch_cancellable(
         &self,
         batch: ProjectionReplayBatch,
-        cancellation: &super::QueryCancellationHandle,
+        cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     ) -> Result<ProjectionReplayReport, CassieError> {
         let _scope = PublicationControlScope::enter_for_replay(cancellation);
         self.replay_projection_batch_controlled(batch, self.midge.write_options_replayable())
@@ -222,7 +222,7 @@ impl Cassie {
     pub fn replay_projection_batch_strict_cancellable(
         &self,
         _batch: ProjectionReplayBatch,
-        _cancellation: &super::QueryCancellationHandle,
+        _cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     ) -> Result<ProjectionReplayReport, CassieError> {
         self.check_storage_recovery_required()?;
         Err(CassieError::Unsupported(
@@ -452,7 +452,7 @@ impl Cassie {
     fn refresh_rollups_after_replay(
         &self,
         projection: &str,
-        changes: &crate::midge::adapter::documents::RollupSourceChangeReport,
+        changes: &cassie_storage::adapter::documents::RollupSourceChangeReport,
     ) {
         if changes.rows.is_empty() && !changes.exceeded_limit {
             return;
@@ -508,7 +508,7 @@ impl Cassie {
                 return Err(error);
             }
             Err(CassieError::StorageRetryable(error))
-                if error.kind() == super::StorageRetryKind::WriteStall =>
+                if error.kind() == cassie_runtime::StorageRetryKind::WriteStall =>
             {
                 let message = format!("projection replay failed to apply events: {error}");
                 let _ = self.fail_replay_metadata::<()>(
@@ -560,7 +560,7 @@ impl Cassie {
         self.catalog.register_projection_metadata(metadata.clone());
         self.runtime
             .record_projection_replay(batch.projection, prepared.applied, prepared.skipped);
-        crate::midge::adapter::check_projection_replay_post_commit_failure_point()?;
+        cassie_storage::adapter::check_projection_replay_post_commit_failure_point()?;
 
         Ok(ProjectionReplayReport {
             applied_event_count: prepared.applied,

@@ -1,0 +1,27 @@
+[package]
+name = "cassie-ddl"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cassie-core.workspace = true
+cassie-runtime.workspace = true
+cassie-sql.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_ddl"
+harness = false
+path = "benches/tier1_hotpath_ddl.rs"
+
+[[bench]]
+name = "tier2_subsystem_ddl"
+harness = false
+path = "benches/tier2_subsystem_ddl.rs"

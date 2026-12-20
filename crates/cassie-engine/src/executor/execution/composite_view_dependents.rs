@@ -9,13 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use super::composite_view_rewrite::selects_attribute;
-use super::sql_text_tokens::{tokenize, Kind};
 use super::view_dependents::{parsed_select, views_reading, with_transitive_dependents};
 use super::Cassie;
 use crate::catalog::composite_types::data_type_depends_on;
 use crate::catalog::{CompositeTypeMeta, ViewMeta};
 use crate::sql::ast::{QuerySource, SelectStatement};
+use cassie_ddl::lifecycle::composite_field_rename::selects_attribute;
+use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
 /// The folded last part of a written relation name.
 fn last_part(written: &str) -> Option<String> {

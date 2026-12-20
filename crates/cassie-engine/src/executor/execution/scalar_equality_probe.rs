@@ -2,7 +2,10 @@
 //! and keyed UPDATE/DELETE row lookups.
 
 use super::{Cassie, CassieSession, Expr, HashSet, QueryError, Value};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::catalog::CatalogQueryIndexes;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_storage::adapter::QueryStorageRequest;
 
 /// Row ids returned by a scalar index probe, with the memory that holds them.
 pub(super) struct ControlledScalarCandidates {
@@ -81,9 +84,9 @@ pub(super) fn probe_scalar_index_prefixes(
             .midge
             .scan_scalar_index_controlled(
                 index,
-                &crate::midge::adapter::ScalarIndexScanRequest {
+                &cassie_storage::adapter::ScalarIndexScanRequest {
                     equality_prefix,
-                    ..crate::midge::adapter::ScalarIndexScanRequest::default()
+                    ..cassie_storage::adapter::ScalarIndexScanRequest::default()
                 },
                 &controls.storage_request(),
             )
@@ -97,7 +100,7 @@ pub(super) fn probe_scalar_index_prefixes(
         });
         let id_memory = controls.reserve_query_memory(retained_bytes)?;
         ids.extend(hits.into_iter().map(|hit| hit.id));
-        memory.push(crate::runtime::QueryMemoryReservation::from_core(
+        memory.push(cassie_runtime::controls::QueryMemoryReservation::from_core(
             hit_memory,
         ));
         memory.push(id_memory);

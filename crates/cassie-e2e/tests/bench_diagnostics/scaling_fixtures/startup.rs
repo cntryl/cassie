@@ -1,10 +1,11 @@
 use std::path::Path;
 use std::time::Instant;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::catalog::CollectionCardinalityStats;
 use cassie::config::CassieRuntimeConfig;
-use cassie::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 use super::workloads::{
     benchmark_data_dir, prepare_startup_context, publish_startup_cardinality, BenchContext,

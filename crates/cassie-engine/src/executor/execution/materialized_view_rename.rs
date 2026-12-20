@@ -1,8 +1,11 @@
 //! Same-schema SQL materialized-view rename using existing catalog metadata.
-use super::{Cassie, QueryError, QueryExecutionControls, QueryResult};
-use crate::app::{CassieError, DiagnosticError};
+use super::{Cassie, QueryError};
 use crate::catalog::Catalog;
 use crate::sql::ast::RenameMaterializedViewStatement;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 pub(super) fn rename(
     cassie: &Cassie,
@@ -129,12 +132,12 @@ fn reject_dependencies(
         }
         let schema = crate::catalog::relation_schema_name(&name);
         let context = if database_enforced {
-            crate::sql::binder::BindingContext::scoped(
+            cassie_binder::BindingContext::scoped(
                 database.clone(),
                 vec![schema, "public".to_string()],
             )
         } else {
-            crate::sql::binder::BindingContext::unscoped(
+            cassie_binder::BindingContext::unscoped(
                 database.clone(),
                 vec![schema, "public".to_string()],
             )

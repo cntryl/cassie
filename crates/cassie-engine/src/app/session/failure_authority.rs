@@ -59,7 +59,7 @@ pub(super) struct OperationOwner {
     pub(super) expected_portal: Option<FailureAuthorityIdentity>,
     portal_adoption: Option<(FailureAuthorityIdentity, FailureAuthorityIdentity)>,
     pub(super) retired_generation: Option<u64>,
-    shared_memory: Option<crate::runtime::QueryMemoryReservation>,
+    shared_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
 impl FailureAuthority {
@@ -89,8 +89,8 @@ impl FailureAuthority {
     #[doc(hidden)]
     pub fn reserve_shared_owner(
         &self,
-        controls: &crate::runtime::QueryExecutionControls,
-    ) -> Result<(), super::CassieError> {
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<(), cassie_runtime::CassieError> {
         let mut owner = self.owner.lock();
         if owner.shared_memory.is_none() {
             owner.shared_memory = Some(controls.reserve_query_memory(Self::shared_owner_bytes())?);
@@ -101,7 +101,7 @@ impl FailureAuthority {
     #[cfg(any(test, feature = "transport-test-hooks"))]
     pub(crate) fn shared_owner_reservation_matches_for_test(
         &self,
-        controls: &crate::runtime::QueryExecutionControls,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> bool {
         self.owner
             .lock()
@@ -255,7 +255,7 @@ impl FailureAuthority {
     pub(super) fn admit_sequence_effect(
         &self,
         session: &CassieSession,
-    ) -> Result<(), super::CassieError> {
+    ) -> Result<(), cassie_runtime::CassieError> {
         if !session.owns_transaction_lifecycle && self.matches_root(session) {
             return Err(super::sequence_effect::changed());
         }
@@ -280,7 +280,7 @@ impl FailureAuthority {
         }
         drop(owner);
         if transaction.status == SessionTransactionStatus::Failed {
-            return Err(super::CassieError::failed_transaction());
+            return Err(cassie_runtime::CassieError::failed_transaction());
         }
         let projection_matches = if self.matches_root(session) {
             true

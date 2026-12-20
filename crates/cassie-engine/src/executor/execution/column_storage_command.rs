@@ -2,9 +2,9 @@
 //!
 //! The settings are catalog metadata only; no stored row changes.
 use super::{Cassie, QueryError};
-use crate::app::CassieError;
 use crate::catalog::ColumnStorageSetting;
 use crate::sql::ast::AlterTableOperation;
+use cassie_runtime::CassieError;
 
 /// Runs the `ALTER COLUMN` operations that change one column's default or
 /// nullability flag, or its storage metadata.
@@ -55,7 +55,7 @@ fn alter_column_storage(
         ColumnStorageSetting::Compression(compression) => (None, compression),
     };
     crate::catalog::column_storage::validate_column_storage(&data_type, storage, compression)
-        .map_err(|message| crate::app::DiagnosticError::new("42804", message))
+        .map_err(|message| cassie_runtime::DiagnosticError::new("42804", message))
         .map_err(CassieError::from)?;
     super::sequence_command::mutate_field_constraint(cassie, table, field, |constraint| {
         match setting {

@@ -44,11 +44,11 @@ pub(super) fn outer_fields(
 ) -> Result<
     (
         std::collections::HashSet<String>,
-        Option<crate::runtime::QueryMemoryReservation>,
+        Option<cassie_runtime::controls::QueryMemoryReservation>,
     ),
     QueryError,
 > {
-    use crate::executor::retained_memory::{add, hash_table_bytes, mul};
+    use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
     const AMBIGUOUS_PREFIX: &str = "__cassie_ambiguous__.";
     let mut count = 0;
     let mut names_bytes = 0;
@@ -82,7 +82,7 @@ pub(super) fn outer_fields(
     let mut outer_fields = std::collections::HashSet::new();
     outer_fields
         .try_reserve(count)
-        .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
+        .map_err(|error| cassie_runtime::CassieError::ResourceLimit(error.to_string()))?;
     let mut next = context.outer_row;
     while let Some(row) = next {
         super::check_timeout(context.controls)?;

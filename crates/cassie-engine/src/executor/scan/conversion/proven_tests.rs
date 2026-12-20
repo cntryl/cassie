@@ -1,8 +1,8 @@
 //! A proven row builds what the whole-row document builds, reservation included.
 use super::*;
-use crate::catalog::FieldMeta;
 use crate::config::CassieRuntimeLimits;
-use crate::midge::adapter::DocumentRef;
+use cassie_catalog::FieldMeta;
+use cassie_storage::adapter::{DocumentRef, ProvenValue as StorageProvenValue};
 use serde_json::json;
 
 fn controls() -> QueryExecutionControls {
@@ -38,6 +38,16 @@ fn stored_names() -> Vec<String> {
         .to_vec()
 }
 
+fn resolve_layout(names: &[String], schema: &CollectionSchema) -> Option<ProvenLayout> {
+    ProvenLayout::resolve(
+        names,
+        schema
+            .fields
+            .iter()
+            .map(|field| (field.name.as_str(), &field.data_type)),
+    )
+}
+
 #[test]
 fn should_build_the_full_document_row_with_its_reservation() {
     // Arrange
@@ -47,26 +57,26 @@ fn should_build_the_full_document_row_with_its_reservation() {
     let rows = [
         (
             vec![
-                ProvenValue::Text("Checking".to_owned()),
-                ProvenValue::Integer(1000),
-                ProvenValue::Integer(-7),
-                ProvenValue::Text("2025-07-01".to_owned()),
-                ProvenValue::Boolean(true),
+                StorageProvenValue::Text("Checking".to_owned()),
+                StorageProvenValue::Integer(1000),
+                StorageProvenValue::Integer(-7),
+                StorageProvenValue::Text("2025-07-01".to_owned()),
+                StorageProvenValue::Boolean(true),
             ],
             json!({"label": "Checking", "account_id": 1000, "units": -7, "posted_on": "2025-07-01", "is_cash": true}),
         ),
         (
             vec![
-                ProvenValue::Null,
-                ProvenValue::Integer(i64::MAX),
-                ProvenValue::Null,
-                ProvenValue::Text("not a date".to_owned()),
-                ProvenValue::Boolean(false),
+                StorageProvenValue::Null,
+                StorageProvenValue::Integer(i64::MAX),
+                StorageProvenValue::Null,
+                StorageProvenValue::Text("not a date".to_owned()),
+                StorageProvenValue::Boolean(false),
             ],
             json!({"label": null, "account_id": i64::MAX, "units": null, "posted_on": "not a date", "is_cash": false}),
         ),
     ];
-    let layout = ProvenLayout::resolve(&names, &schema).expect("plain layout");
+    let layout = resolve_layout(&names, &schema).expect("plain layout");
     for (values, payload) in rows {
         let document = DocumentRef {
             id: "row-17".to_owned(),
@@ -110,15 +120,11 @@ fn should_refuse_a_layout_unless_stored_fields_are_the_plain_schema_fields() {
     ]);
 
     // Act
-    let refused = [fewer, renamed, floating].map(|schema| ProvenLayout::resolve(&names, &schema));
-    let accepted = ProvenLayout::resolve(&names, &plain_schema());
+    let refused = [&fewer, &renamed, &floating].map(|schema| resolve_layout(&names, schema));
+    let accepted = resolve_layout(&names, &plain_schema()).expect("plain layout");
 
     // Assert
     assert_eq!(refused, [None, None, None]);
-    assert_eq!(
-        accepted,
-        Some(ProvenLayout {
-            lanes: vec![1, 0, 3, 4, 2]
-        })
-    );
+    let lanes = (0..5).map(|field| accepted.lane(field)).collect::<Vec<_>>();
+    assert_eq!(lanes, [1, 0, 3, 4, 2]);
 }

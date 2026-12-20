@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 #[test]
@@ -68,7 +68,7 @@ fn should_retain_owned_object_keys_through_projection_expansion_with_last_row() 
 #[test]
 fn should_release_object_key_projection_when_canceled_before_row_attachment() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -196,7 +196,7 @@ fn expansion_fixture(keys: serde_json::Value) -> (Vec<Batch>, Vec<crate::sql::as
 fn should_release_prepared_object_key_rows_after_actual_copy_directory_with_slot_cancellation() {
     // Arrange
     for stage in 0..4 {
-        let cancel = crate::runtime::QueryCancellationHandle::new();
+        let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),
             Instant::now(),
@@ -387,7 +387,7 @@ fn should_retain_foreign_typed_source_owners_without_absorbing_them() {
 #[test]
 fn should_release_all_parent_with_output_owners_after_actual_first_attachment_cancellation() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -436,7 +436,7 @@ fn should_release_empty_with_foreign_output_reservations() {
 fn should_release_replacement_rows_with_source_after_actual_move_with_reverse_cancellation() {
     // Arrange
     for stage in [4, 5] {
-        let cancel = crate::runtime::QueryCancellationHandle::new();
+        let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
             &CassieRuntimeLimits::default(),
             Instant::now(),

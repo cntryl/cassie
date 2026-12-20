@@ -1,7 +1,7 @@
 //! Test-only bridge for observing native Data commits on blocking workers.
 
 use crate::app::Cassie;
-use crate::midge::adapter::{
+use cassie_storage::adapter::{
     clear_existing_unknown_on_next_data_submission, install_data_submission_observer,
     observe_native_commits, DataSubmission, NativeCommitObservation,
 };

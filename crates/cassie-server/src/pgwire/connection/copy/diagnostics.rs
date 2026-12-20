@@ -9,7 +9,7 @@ pub(super) async fn write_copy_jsonb_diagnostic_with_length(
     session: &CassieSession,
     message: &str,
     message_len: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> bool {
     if !copy_jsonb_diagnostic_fits(message_len) {
         fail_copy_transaction(session).await;
@@ -39,7 +39,7 @@ pub(super) async fn write_copy_unknown_column_with_length(
     session: &CassieSession,
     name: &str,
     name_len: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> bool {
     if !PgWireError::copy_undefined_column_fits(name_len) {
         fail_copy_transaction(session).await;

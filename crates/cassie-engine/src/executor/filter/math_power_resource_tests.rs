@@ -1,7 +1,9 @@
 use super::*;
 use crate::executor::filter::EvaluationMemory;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::extended::numeric::Numeric;
+use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls_with_budget(bytes: usize) -> QueryExecutionControls {
@@ -37,9 +39,9 @@ fn should_reject_numeric_power_before_allocating_an_unadmitted_result() {
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(result);
     drop(memory);
@@ -69,9 +71,9 @@ fn should_reject_filter_row_when_numeric_power_workspace_exceeds_the_query_budge
     // Assert
     assert!(matches!(
         result,
-        Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-            _
-        )))
+        Err(QueryError::Cassie(
+            cassie_runtime::CassieError::ResourceLimit(_)
+        ))
     ));
     drop(result);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -167,7 +169,7 @@ fn should_stop_numeric_power_when_its_request_is_canceled() {
     assert!(matches!(
         result,
         Some(Err(QueryError::Cassie(
-            crate::app::CassieError::QueryCanceled
+            cassie_runtime::CassieError::QueryCanceled
         )))
     ));
     drop(result);

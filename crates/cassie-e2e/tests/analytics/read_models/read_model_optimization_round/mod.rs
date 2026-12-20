@@ -67,8 +67,8 @@ fn seed_read_model_hot_paths(cassie: &Cassie, session: &cassie::app::CassieSessi
 }
 
 fn assert_hot_path_results(
-    page: &cassie::executor::QueryResult,
-    expression: &cassie::executor::QueryResult,
+    page: &cassie_runtime::QueryResult,
+    expression: &cassie_runtime::QueryResult,
 ) {
     assert_eq!(
         page.rows(),
@@ -84,8 +84,8 @@ fn assert_hot_path_results(
 }
 
 fn assert_hot_path_plans(
-    page_explain: &cassie::executor::QueryResult,
-    expression_explain: &cassie::executor::QueryResult,
+    page_explain: &cassie_runtime::QueryResult,
+    expression_explain: &cassie_runtime::QueryResult,
 ) {
     let page_plan = explain_plan_text(page_explain);
     assert_explain_contains(
@@ -177,7 +177,7 @@ fn seed_indexed_join_tables(cassie: &Cassie, session: &cassie::app::CassieSessio
 }
 
 fn assert_indexed_join_result(
-    result: &cassie::executor::QueryResult,
+    result: &cassie_runtime::QueryResult,
     before: &serde_json::Value,
     after: &serde_json::Value,
 ) {

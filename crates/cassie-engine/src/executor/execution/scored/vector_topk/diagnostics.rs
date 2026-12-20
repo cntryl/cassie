@@ -7,7 +7,10 @@ type AnnRerankBarriers = (
 
 // The weak storage owner scopes the pause to the installing engine; a query
 // against any other engine in the process passes the boundary untouched.
-type InstalledAnnRerankBarriers = (std::sync::Weak<crate::midge::Midge>, AnnRerankBarriers);
+type InstalledAnnRerankBarriers = (
+    std::sync::Weak<cassie_storage::adapter::Midge>,
+    AnnRerankBarriers,
+);
 
 static ANN_RERANK_BARRIERS: std::sync::Mutex<Vec<InstalledAnnRerankBarriers>> =
     std::sync::Mutex::new(Vec::new());

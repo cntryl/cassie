@@ -482,7 +482,10 @@ fn should_use_the_same_selectivity_estimate_for_greedy_expansion() {
     let plan = optimizer::optimize_with_stats(fixture::plan(&sql), &stats);
 
     // Assert
-    assert_eq!(optimizer::join_enumeration(&plan.source), "greedy");
+    assert_eq!(
+        cassie_planner::optimizer::join_enumeration(&plan.source),
+        "greedy"
+    );
     assert_eq!(
         source_order(&plan.source),
         ["a", "c", "b", "d", "e", "f", "g", "h", "i"]

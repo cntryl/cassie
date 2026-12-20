@@ -1,8 +1,9 @@
 //! SQL-to-JSON array construction without the general storage JSON carrier.
-use super::{check, DataType, QueryError, QueryExecutionControls};
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul};
+use super::{check, DataType, QueryError};
 use crate::types::SqlArray;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 fn element_type(mut kind: Option<&DataType>) -> Option<&DataType> {
     while let Some(DataType::Array(element)) = kind {
@@ -50,7 +51,7 @@ pub(super) fn bound_controlled(
 fn shape_bytes(array: &SqlArray) -> Result<usize, CassieError> {
     let dimensions = array.dimensions();
     if dimensions.len() > 6 {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "54000",
             "number of array dimensions exceeds the maximum allowed (6)",
         )
@@ -95,7 +96,7 @@ pub(super) fn encode_observing(
     let mut output = String::new();
     output
         .try_reserve_exact(capacity)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if output.capacity() > capacity {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted JSON array text capacity".into(),

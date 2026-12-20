@@ -8,13 +8,13 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
     if comparison.left.len() != comparison.right.len() {
-        return Err(crate::app::CassieError::InvalidQuery(
+        return Err(cassie_runtime::CassieError::InvalidQuery(
             "unequal number of entries in row expressions".into(),
         )
         .into());
     }
     if comparison.left.is_empty() && !comparison.op.null_safe() {
-        return Err(crate::app::CassieError::Unsupported(
+        return Err(cassie_runtime::CassieError::Unsupported(
             "cannot compare rows of zero length".into(),
         )
         .into());
@@ -83,7 +83,7 @@ fn compare(
         ) => super::compare_numeric_values(&left.to_value(), &right.to_value())
             .map(Some)
             .ok_or_else(|| {
-                crate::app::CassieError::Unsupported(
+                cassie_runtime::CassieError::Unsupported(
                     "non-finite row comparison is not yet supported".into(),
                 )
                 .into()

@@ -1,9 +1,10 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::sync::{Arc, Barrier};
 
-use super::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-    should_cancel_controlled_query_scan,
-};
+use cassie_runtime::controls::scan_control::current_query_scan_control_scope;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_storage::adapter::should_cancel_controlled_query_scan;
 
 #[test]
 fn should_isolate_query_scan_controls_by_test_thread() {
@@ -36,14 +37,14 @@ fn should_isolate_query_scan_controls_by_test_thread() {
     assert_eq!(controlled, (false, true));
 }
 
-fn controls() -> crate::runtime::QueryExecutionControls {
-    crate::runtime::QueryExecutionControls::from_limits(
+fn controls() -> cassie_runtime::controls::QueryExecutionControls {
+    cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     )
 }
 
-fn hook(controls: &crate::runtime::QueryExecutionControls) -> bool {
+fn hook(controls: &cassie_runtime::controls::QueryExecutionControls) -> bool {
     should_cancel_controlled_query_scan(&controls.storage_request())
 }
 
@@ -101,8 +102,8 @@ fn should_keep_late_workers_outside_a_new_fixture_scope() {
 fn should_preserve_scope_through_cancellation_control_variants() {
     // Arrange
     let _guard = query_scan_control_test_guard();
-    let cancellation = crate::runtime::QueryCancellationHandle::default();
-    let controlled = crate::runtime::QueryExecutionControls::with_cancellation(
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::default();
+    let controlled = cassie_runtime::controls::QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
         cancellation.clone(),
@@ -170,7 +171,7 @@ fn should_discard_unguarded_scope_after_disarm() {
         .expect("late unguarded scanner");
     let new = (hook(&new), hook(&new));
     set_query_scan_cancellation_after_entries(None);
-    let cleared = super::current_query_scan_control_scope().is_none();
+    let cleared = current_query_scan_control_scope().is_none();
 
     // Assert
     assert_eq!(old, (false, false));

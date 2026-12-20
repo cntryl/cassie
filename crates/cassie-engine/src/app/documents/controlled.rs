@@ -1,5 +1,6 @@
-use super::{Cassie, CassieError};
-use crate::runtime::QueryCancellationHandle;
+use super::Cassie;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::CassieError;
 
 pub(super) struct DocumentWriteRequest<'a> {
     pub(super) id: Option<String>,

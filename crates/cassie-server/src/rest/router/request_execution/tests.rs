@@ -1,4 +1,5 @@
 use super::*;
+use crate::transport::tls_identity::server_config_builder;
 use uuid::Uuid;
 
 #[test]
@@ -75,7 +76,7 @@ fn should_expire_rest_overflow_before_a_late_tls_permit_is_used() {
                 rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der()),
             );
             let tls = Arc::new(
-                rustls::ServerConfig::builder()
+                server_config_builder()
                     .with_no_client_auth()
                     .with_single_cert(vec![identity.cert.der().clone()], key)
                     .unwrap(),
@@ -565,7 +566,7 @@ fn should_return_success_when_commit_wins_timeout_race() {
 #[test]
 fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
     // Arrange
-    let _guard = crate::midge::adapter::query_scan_control_test_guard();
+    let _guard = cassie_runtime::controls::scan_control::query_scan_control_test_guard();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -588,7 +589,7 @@ fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
         .expect("seed rows");
     let execution = RestRequestExecution::new(Duration::from_secs(30));
     let before = cassie.midge.query_scan_entries_for_diagnostics();
-    crate::midge::adapter::set_query_scan_cancellation_after_entries(Some(1));
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(Some(1));
 
     // Act
     let result = runtime.block_on(execution.run_blocking(
@@ -603,7 +604,7 @@ fn should_preserve_scoped_scan_cancellation_in_the_blocking_worker() {
             )
         },
     ));
-    crate::midge::adapter::set_query_scan_cancellation_after_entries(None);
+    cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries(None);
     let reads = cassie.midge.query_scan_entries_for_diagnostics() - before;
     let metrics = cassie.metrics();
 

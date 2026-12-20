@@ -2,10 +2,11 @@
 //! contract's order, before any catalog or table is consulted.
 
 use super::super::super::{QueryError, Value};
-use crate::app::{CassieError, DiagnosticError};
 use crate::types::extended::numeric::Numeric;
 use crate::types::graph::{ElementKind, ElementRef, GraphTypeKind};
 use crate::types::typed::TypedValue;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 pub(super) fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {
     QueryError::Cassie(CassieError::from(DiagnosticError::new(state, message)))

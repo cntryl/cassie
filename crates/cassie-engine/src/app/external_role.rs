@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Cassie, CassieError, CassieSession, NetworkPrincipal, NetworkRole, RoleMeta};
+use super::{Cassie, CassieSession, NetworkPrincipal, NetworkRole, RoleMeta};
 use crate::midge::adapter::PublicationControlScope;
+use cassie_runtime::CassieError;
 
 /// Authority recorded after the transport validates a browser login.
 #[doc(hidden)]

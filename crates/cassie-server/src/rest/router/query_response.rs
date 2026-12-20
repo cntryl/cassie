@@ -4,11 +4,12 @@ use std::mem::size_of;
 use bytes::Bytes;
 use hyper::{header::CONTENT_TYPE, Response, StatusCode};
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::add;
 use crate::rest::body::{full_body, RestBody};
 use crate::rest::query::{AdmittedCatalog, RestQueryExplainResponse, RestQueryResult};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::add;
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 mod catalog_tests;
@@ -191,12 +192,13 @@ mod tests {
     use http_body_util::BodyExt;
 
     use crate::config::CassieRuntimeLimits;
-    use crate::executor::{ColumnMeta, QueryResult};
     use crate::types::Value;
+    use cassie_runtime::ColumnMeta;
+    use cassie_runtime::QueryResult;
 
-    use super::{
-        try_query_json_response, CassieError, QueryExecutionControls, RestQueryResult, StatusCode,
-    };
+    use super::{try_query_json_response, RestQueryResult, StatusCode};
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
 
     const BUDGET: usize = 128 * 1024;
 

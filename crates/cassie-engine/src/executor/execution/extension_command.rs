@@ -1,13 +1,15 @@
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::{CassieError, DiagnosticError};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     canonical_schema_name, relation_belongs_to_database, ExtensionMeta, IndexKind,
     VectorAnnCatalogIdentityIds, VectorCatalogIdentitySet, VectorDistanceOperatorIds, ViewMeta,
     DEFAULT_SCHEMA,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ExtensionAction, ExtensionStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
+use cassie_runtime::QueryResult;
 
 const PGCRYPTO_VERSION: &str = "1.4";
 const VECTOR_VERSION: &str = "0.8.7";

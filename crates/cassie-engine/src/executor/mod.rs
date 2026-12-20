@@ -1,6 +1,6 @@
 pub mod aggregate;
 mod array_order;
-pub mod batch;
+pub use cassie_executor::batch;
 mod execution;
 mod lineage_keys;
 mod search_lineage;
@@ -9,25 +9,20 @@ pub(crate) use execution::column_vector_top_k_candidate;
 pub(crate) use execution::explain_graph_sources;
 #[cfg(test)]
 pub(crate) use execution::install_checkpoint_ddl_stage_hook;
-#[doc(hidden)]
-pub use execution::native_result_text_bound;
 pub(crate) use execution::plan_needs_statement_data;
 pub(crate) use execution::plan_uses_clock_dependent_builtin_including_views;
 pub(crate) use execution::plan_uses_virtual_catalog_including_views;
 pub(crate) use execution::plan_uses_volatile_builtin_including_views;
 pub(crate) use execution::refresh_materialized_view_concurrently_external;
-pub(crate) use execution::{
-    check_bound_plan_constants, check_plan_constants, reached_ctes, reached_plan_ctes,
-};
-pub use execution::{OwnedQueryRows, QueryResultBuilder};
+pub(crate) use execution::{check_bound_plan_constants, check_plan_constants};
 
 pub(crate) fn delete_document_with_referential_actions(
     cassie: &crate::app::Cassie,
     table: &str,
     row_id: &str,
     payload: &serde_json::Value,
-    cancellation: crate::runtime::QueryCancellationHandle,
-) -> Result<bool, crate::app::CassieError> {
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<bool, cassie_runtime::CassieError> {
     execution::delete_document_with_referential_actions(
         cassie,
         table,
@@ -42,8 +37,6 @@ pub(crate) mod numeric_controlled_text;
 mod operator;
 pub mod projection;
 mod projection_types;
-#[doc(hidden)]
-pub mod retained_memory;
 pub mod scan;
 pub(crate) mod semantic;
 pub mod sort;
@@ -175,9 +168,9 @@ pub fn set_materialized_projection_maintenance_failure_point(enabled: bool) {
 }
 
 pub(crate) fn check_materialized_projection_maintenance_failure_point(
-) -> Result<(), crate::app::CassieError> {
+) -> Result<(), cassie_runtime::CassieError> {
     if MATERIALIZED_PROJECTION_MAINTENANCE_FAILPOINT.replace(false) {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "injected test failure during materialized projection maintenance".to_string(),
         ));
     }
@@ -189,9 +182,10 @@ pub fn set_projection_activation_failure_point(enabled: bool) {
     PROJECTION_ACTIVATION_FAILPOINT.set(enabled);
 }
 
-pub(crate) fn check_projection_activation_failure_point() -> Result<(), crate::app::CassieError> {
+pub(crate) fn check_projection_activation_failure_point() -> Result<(), cassie_runtime::CassieError>
+{
     if PROJECTION_ACTIVATION_FAILPOINT.replace(false) {
-        return Err(crate::app::CassieError::Execution(
+        return Err(cassie_runtime::CassieError::Execution(
             "injected projection failure before activation publication".to_string(),
         ));
     }
@@ -210,8 +204,8 @@ pub(crate) use execution::{
 };
 pub(crate) use execution::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 pub use execution::{
-    run, run_with_controls, run_with_execution_breakdown, ColumnMeta, EnumColumn,
-    ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, QueryResult,
+    run, run_with_controls, run_with_execution_breakdown, ExecutionBreakdownMicros,
+    ExecutionBreakdownOutput, QueryError,
 };
 pub(crate) use execution::{vector_prefilter_fallback_reason, vector_prefilter_supported};
 

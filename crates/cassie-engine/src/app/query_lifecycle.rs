@@ -1,16 +1,19 @@
 //! Keep conversion and response preparation inside the originating query lifecycle.
 
+use cassie_runtime::cache::ExecutionMode;
 #[cfg(test)]
 pub(crate) mod authority_test_hooks;
 
 use std::time::Instant;
 
-use crate::executor::QueryResult;
-use crate::runtime::{ExecutionMode, QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{AlterSchemaOperation, AlterTableOperation, ParsedStatement, QueryStatement};
 use crate::types::Value;
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
-use super::{Cassie, CassieError, CassieSession, QueryExplainOutput};
+use super::{Cassie, CassieSession, QueryExplainOutput};
+use cassie_runtime::CassieError;
 
 impl Cassie {
     /// Embedded standalone dependent renames use the existing transactional

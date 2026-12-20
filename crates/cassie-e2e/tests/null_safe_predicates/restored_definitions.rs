@@ -1,5 +1,6 @@
-use cassie::app::{Cassie, CassieError};
-use cassie::midge::adapter::StorageFamily;
+use cassie::app::Cassie;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::StorageFamily;
 
 struct Directory(String);
 impl Drop for Directory {

@@ -3,14 +3,15 @@
 
 use std::{mem::size_of, sync::Arc};
 
-use super::{command_result, SessionObjectCall, SessionObjectError};
-use crate::app::{
-    Cassie, CassieError, CassieSession, QueryExecutionControls, QueryResult, SessionPrepared,
-    MAX_PREPARED_PER_SESSION,
-};
-use crate::executor::retained_memory::{add, mul};
+use super::{command_result, SessionObjectCall};
+use crate::app::{Cassie, CassieSession, SessionPrepared, MAX_PREPARED_PER_SESSION};
 use crate::sql::ast::{ExecuteStatement, PrepareStatement};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::error::SessionObjectError;
+use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     pub(super) fn execute_prepare(
@@ -131,7 +132,7 @@ impl Cassie {
         session: &CassieSession,
         execute: &ExecuteStatement,
         wire_output: bool,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         let parsed = bound_statement(self, session, execute)?;
         let fingerprint = crate::runtime::sql_fingerprint(&parsed);
         if wire_output {
@@ -192,7 +193,7 @@ fn parameter_oid(
     let type_oid = if matches!(&data_type, DataType::Vector(_)) {
         crate::catalog::object_identity::type_oid_for_database(catalog, database, &data_type)
             .ok_or_else(|| {
-                crate::app::DiagnosticError::new("42704", "type \"vector\" does not exist")
+                cassie_runtime::DiagnosticError::new("42704", "type \"vector\" does not exist")
             })?
     } else {
         data_type.type_oid()

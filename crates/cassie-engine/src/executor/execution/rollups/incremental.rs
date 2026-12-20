@@ -1,33 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
+use cassie_storage::adapter::QueryStorageRequest;
+use std::collections::BTreeSet;
 use std::mem::size_of;
 
 use crate::catalog::{IndexKind, RollupMeta, RollupState};
-use crate::midge::adapter::documents::RollupSourceChangeReport;
-use crate::midge::adapter::time_series_indexes::{
+use crate::runtime::RollupGroupSnapshot;
+use crate::sql::ast::Expr;
+use crate::types::{temporal::parse_timestamp_utc, DataType};
+use cassie_maintenance::rollups::group_payload;
+use cassie_maintenance::rollups::incremental::{
+    self as maintenance, AggregateField, AggregateKind, AggregateSpec, FallbackReason, GroupChange,
+    GroupKey, RefreshCheck, StoredAggregate,
+};
+use cassie_storage::adapter::documents::RollupSourceChangeReport;
+use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
 };
-use crate::midge::adapter::{DocumentRef, DocumentWriteOp};
-use crate::runtime::RollupGroupSnapshot;
-use crate::sql::ast::{AggregateQuantifier, Expr};
-use crate::types::{temporal::parse_timestamp_utc, DataType};
+use cassie_storage::adapter::{DocumentRef, DocumentWriteOp};
 
-use super::{Cassie, QueryError, QueryExecutionControls};
-
-const MAX_AFFECTED_GROUPS: usize = 256;
-const MAX_AFFECTED_GROUP_BYTES: usize = 64 * 1024;
-const DAILY_BUCKET_SECONDS: i64 = 86_400;
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct GroupKey {
-    bucket_seconds: i64,
-    partition: String,
-}
-
-#[derive(Default)]
-struct AffectedGroups {
-    count_delta: BTreeMap<GroupKey, i64>,
-    retained_bytes: usize,
-}
+use super::{Cassie, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
 
 enum Attempt {
     Refreshed(Vec<RollupGroupSnapshot>),
@@ -42,36 +33,19 @@ enum SelectedGroupScan {
     Fallback(&'static str),
 }
 
-#[derive(Clone)]
-enum AggregateKind {
-    Count,
-    Sum(String),
-    Min(String),
-    Max(String),
-}
-
-#[derive(Clone)]
-struct AggregateSpec {
-    alias: String,
-    kind: AggregateKind,
-}
-
-struct AggregateValue {
-    sum: Option<i64>,
-    min: Option<i64>,
-    max: Option<i64>,
-}
-
 pub(super) fn try_refresh_rollup(
     cassie: &Cassie,
     meta: &RollupMeta,
     report: &RollupSourceChangeReport,
     controls: &QueryExecutionControls,
 ) -> Result<bool, QueryError> {
-    if report.rows.is_empty() && !report.exceeded_limit {
+    if let Some(reason) = maintenance::fallback_reason(RefreshCheck::ChangeReport {
+        row_count: report.rows.len(),
+        exceeded_limit: report.exceeded_limit,
+    }) {
         cassie
             .runtime
-            .record_incremental_rollup_fallback("change-report-unavailable");
+            .record_incremental_rollup_fallback(reason.as_str());
         return Ok(false);
     }
     let attempt = try_refresh_rollup_inner(cassie, meta, report, controls)?;
@@ -93,35 +67,45 @@ fn try_refresh_rollup_inner(
     report: &RollupSourceChangeReport,
     controls: &QueryExecutionControls,
 ) -> Result<Attempt, QueryError> {
-    if report.exceeded_limit {
-        return Ok(Attempt::Fallback("change-report-limit"));
-    }
-    if meta.version != RollupMeta::CURRENT_VERSION
-        || meta.output_key_format != RollupMeta::CURRENT_OUTPUT_KEY_FORMAT
-        || meta.state != RollupState::Ready
-        || meta.refresh_cursor.lag_rows != 0
-    {
-        return Ok(Attempt::Fallback("rollup-not-current"));
+    let metadata_check = RefreshCheck::RollupMetadata {
+        version_current: meta.version == RollupMeta::CURRENT_VERSION,
+        output_key_current: meta.output_key_format == RollupMeta::CURRENT_OUTPUT_KEY_FORMAT,
+        ready: meta.state == RollupState::Ready,
+        lag_rows: meta.refresh_cursor.lag_rows,
+    };
+    if let Some(reason) = maintenance::fallback_reason(metadata_check) {
+        return Ok(Attempt::Fallback(reason.as_str()));
     }
     let current_generation = cassie
         .midge
         .collection_generation(&meta.source_collection)
         .map_err(QueryError::from)?;
-    if meta.refresh_cursor.source_generation.checked_add(1) != Some(current_generation) {
-        return Ok(Attempt::Fallback("generation-gap"));
+    if let Some(reason) = maintenance::fallback_reason(RefreshCheck::SourceGeneration {
+        cursor_generation: meta.refresh_cursor.source_generation,
+        current_generation,
+    }) {
+        return Ok(Attempt::Fallback(reason.as_str()));
     }
     let Some(index) = matching_index(cassie, meta) else {
-        return Ok(Attempt::Fallback("matching-index-unavailable"));
+        return Ok(Attempt::Fallback(
+            FallbackReason::MatchingIndexUnavailable.as_str(),
+        ));
     };
     let Some(aggregates) = supported_aggregates(cassie, meta) else {
-        return Ok(Attempt::Fallback("unsupported-rollup-definition"));
+        return Ok(Attempt::Fallback(
+            FallbackReason::UnsupportedRollupDefinition.as_str(),
+        ));
     };
     let Some(groups) = affected_groups(report, meta) else {
-        return Ok(Attempt::Fallback("affected-group-limit"));
+        return Ok(Attempt::Fallback(
+            FallbackReason::AffectedGroupLimit.as_str(),
+        ));
     };
-    let _group_memory = controls.reserve_query_memory(groups.retained_bytes)?;
-    if groups.count_delta.is_empty() {
-        return Ok(Attempt::Fallback("no-affected-groups"));
+    let _group_memory = controls.reserve_query_memory(groups.retained_bytes())?;
+    if let Some(reason) = maintenance::fallback_reason(RefreshCheck::AffectedGroups {
+        has_groups: !groups.is_empty(),
+    }) {
+        return Ok(Attempt::Fallback(reason.as_str()));
     }
     let output_collection = meta.output_collection.clone();
     let source_collection = meta.source_collection.clone();
@@ -195,73 +179,33 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
 
 fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<AggregateSpec>> {
     let schema = cassie.midge.collection_schema(&meta.source_collection)?;
-    let mut aggregates = Vec::with_capacity(meta.aggregates.len());
-    let mut has_count = false;
-    for aggregate in &meta.aggregates {
-        let Expr::Function(function) =
-            crate::sql::parser::parse_expression(&aggregate.expression).ok()?
-        else {
-            return None;
-        };
-        if function.quantifier != AggregateQuantifier::Default
-            || function.filter.is_some()
-            || !function.order_by.is_empty()
-        {
-            return None;
-        }
-        let kind = if function.name.eq_ignore_ascii_case("count")
-            && matches!(function.args.as_slice(), [Expr::Column(column)] if column == "*")
-        {
-            has_count = true;
-            AggregateKind::Count
-        } else {
-            let [Expr::Column(column)] = function.args.as_slice() else {
-                return None;
-            };
-            let field = schema
-                .fields
-                .iter()
-                .find(|field| field.name.eq_ignore_ascii_case(column))?;
-            if !matches!(
-                &field.data_type,
-                DataType::SmallInt | DataType::Int | DataType::BigInt
-            ) {
-                return None;
-            }
-            if function.name.eq_ignore_ascii_case("sum") {
-                AggregateKind::Sum(field.name.clone())
-            } else if function.name.eq_ignore_ascii_case("min") {
-                AggregateKind::Min(field.name.clone())
-            } else if function.name.eq_ignore_ascii_case("max") {
-                AggregateKind::Max(field.name.clone())
-            } else {
-                return None;
-            }
-        };
-        aggregates.push(AggregateSpec {
-            alias: aggregate.alias.clone(),
-            kind,
-        });
-    }
-    has_count.then_some(aggregates)
+    let stored = meta.aggregates.iter().map(|aggregate| StoredAggregate {
+        expression: &aggregate.expression,
+        alias: &aggregate.alias,
+    });
+    let fields = schema.fields.iter().map(|field| AggregateField {
+        name: &field.name,
+        is_supported_integer: matches!(
+            &field.data_type,
+            DataType::SmallInt | DataType::Int | DataType::BigInt
+        ),
+    });
+    maintenance::supported_aggregates(stored, &fields)
 }
 
-fn affected_groups(report: &RollupSourceChangeReport, meta: &RollupMeta) -> Option<AffectedGroups> {
-    let mut groups = AffectedGroups::default();
+fn affected_groups(
+    report: &RollupSourceChangeReport,
+    meta: &RollupMeta,
+) -> Option<maintenance::AffectedGroups> {
     let group_key = &meta.group_keys[0];
-    for row in &report.rows {
-        if let Some(before) = row.before.as_ref() {
-            let group = group_for_payload(before, &meta.timestamp_field, group_key)?;
-            add_group_delta(&mut groups, group, -1)?;
-        }
-        if let Some(after) = row.after.as_ref() {
-            let group = group_for_payload(after, &meta.timestamp_field, group_key)?;
-            add_group_delta(&mut groups, group, 1)?;
-        }
-    }
-    (groups.count_delta.len() <= MAX_AFFECTED_GROUPS
-        && groups.retained_bytes <= MAX_AFFECTED_GROUP_BYTES)
-        .then_some(groups)
+    let changes = report.rows.iter().map(|row| GroupChange {
+        before: row.before.as_ref(),
+        after: row.after.as_ref(),
+    });
+    maintenance::affected_groups(changes, |payload| {
+        group_for_payload(payload, &meta.timestamp_field, group_key)
+    })
+    .ok()
 }
 
 fn group_for_payload(
@@ -272,33 +216,10 @@ fn group_for_payload(
     let timestamp = payload.get(timestamp_field)?.as_str()?;
     let partition = payload.get(group_key)?.as_str()?;
     let timestamp = parse_timestamp_utc(timestamp).ok()?;
-    let bucket_seconds =
-        timestamp.unix_timestamp().div_euclid(DAILY_BUCKET_SECONDS) * DAILY_BUCKET_SECONDS;
-    Some(GroupKey {
-        bucket_seconds,
-        partition: partition.to_owned(),
-    })
-}
-
-fn add_group_delta(groups: &mut AffectedGroups, group: GroupKey, delta: i64) -> Option<()> {
-    if !groups.count_delta.contains_key(&group) {
-        let group_count = groups.count_delta.len().checked_add(1)?;
-        if group_count > MAX_AFFECTED_GROUPS {
-            return None;
-        }
-        let added_bytes = size_of::<GroupKey>()
-            .checked_add(group.partition.capacity())?
-            .checked_add(size_of::<i64>())?
-            .checked_add(3 * size_of::<usize>())?;
-        let retained_bytes = groups.retained_bytes.checked_add(added_bytes)?;
-        if retained_bytes > MAX_AFFECTED_GROUP_BYTES {
-            return None;
-        }
-        groups.retained_bytes = retained_bytes;
-    }
-    let count = groups.count_delta.entry(group).or_default();
-    *count = count.checked_add(delta)?;
-    Some(())
+    Some(maintenance::group_key(
+        timestamp.unix_timestamp(),
+        partition.to_owned(),
+    ))
 }
 
 enum RecomputedGroup {
@@ -313,7 +234,7 @@ fn refresh_selected_groups(
     cassie: &Cassie,
     meta: &RollupMeta,
     index: &crate::catalog::IndexMeta,
-    groups: &AffectedGroups,
+    groups: &maintenance::AffectedGroups,
     aggregates: &[AggregateSpec],
     source_generation: u64,
     controls: &QueryExecutionControls,
@@ -327,12 +248,12 @@ fn refresh_selected_groups(
         return Ok(Attempt::Fallback("source-generation-changed"));
     }
     let operation_bytes = groups
-        .count_delta
+        .deltas()
         .len()
         .checked_mul(size_of::<DocumentWriteOp>() + size_of::<RollupGroupSnapshot>())
         .ok_or_else(|| QueryError::General("incremental rollup admission overflow".to_string()))?;
     let mut operation_memory = controls.reserve_query_memory(operation_bytes)?;
-    let capacity = groups.count_delta.len();
+    let capacity = groups.deltas().len();
     let mut operations = Vec::new();
     operations
         .try_reserve_exact(capacity)
@@ -358,7 +279,7 @@ fn refresh_selected_groups(
         aggregates,
         controls,
     };
-    for (group, count_delta) in &groups.count_delta {
+    for (group, count_delta) in groups.deltas() {
         match recompute_group(context, group, *count_delta, &mut operation_memory)? {
             RecomputedGroup::Ready {
                 operation,
@@ -390,7 +311,7 @@ fn recompute_group(
     context: RefreshContext<'_>,
     group: &GroupKey,
     count_delta: i64,
-    operation_memory: &mut crate::runtime::QueryMemoryReservation,
+    operation_memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<RecomputedGroup, QueryError> {
     let RefreshContext {
         cassie,
@@ -486,7 +407,7 @@ fn publish_selected_groups(
         .midge
         .rollup_data_write(&updated)
         .map_err(QueryError::from)?;
-    let mut options = crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+    let mut options = cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
         cassie.midge.write_options_buffered(),
     );
     options.data_database = Some(database);
@@ -537,7 +458,7 @@ fn scan_selected_group(
 ) -> Result<SelectedGroupScan, QueryError> {
     let upper = group
         .bucket_seconds
-        .checked_add(DAILY_BUCKET_SECONDS)
+        .checked_add(maintenance::DAILY_BUCKET_SECONDS)
         .ok_or_else(|| QueryError::General("rollup bucket upper bound overflow".to_string()))?;
     let (hits, scan_memory) = match cassie
         .midge
@@ -596,94 +517,14 @@ fn aggregate_group_payload(
     documents: &[DocumentRef],
     aggregates: &[AggregateSpec],
 ) -> Result<serde_json::Value, QueryError> {
-    let bucket = time::OffsetDateTime::from_unix_timestamp(group.bucket_seconds)
-        .map_err(|error| QueryError::General(error.to_string()))?
-        .format(&time::format_description::well_known::Rfc3339)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let mut payload = serde_json::Map::new();
-    payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    payload.insert(
-        meta.group_keys[0].clone(),
-        serde_json::Value::String(group.partition.clone()),
-    );
-    let count = i64::try_from(documents.len())
-        .map_err(|_| QueryError::General("rollup count exceeds int8".to_string()))?;
-    let mut values = aggregates
-        .iter()
-        .map(|aggregate| {
-            (
-                aggregate.alias.clone(),
-                AggregateValue {
-                    sum: None,
-                    min: None,
-                    max: None,
-                },
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    for aggregate in aggregates {
-        match &aggregate.kind {
-            AggregateKind::Count => {
-                payload.insert(
-                    aggregate.alias.clone(),
-                    serde_json::Value::Number(count.into()),
-                );
-            }
-            AggregateKind::Sum(field) | AggregateKind::Min(field) | AggregateKind::Max(field) => {
-                let value = values
-                    .get_mut(&aggregate.alias)
-                    .expect("aggregate accumulator exists");
-                for document in documents {
-                    let Some(raw) = document.payload.get(field) else {
-                        continue;
-                    };
-                    if raw.is_null() {
-                        continue;
-                    }
-                    let Some(number) = raw.as_i64() else {
-                        return Err(QueryError::General(format!(
-                            "incremental rollup source field '{field}' is not an integer"
-                        )));
-                    };
-                    match &aggregate.kind {
-                        AggregateKind::Sum(_) => {
-                            value.sum = Some(
-                                value
-                                    .sum
-                                    .unwrap_or_default()
-                                    .checked_add(number)
-                                    .ok_or_else(|| {
-                                        QueryError::General("rollup SUM overflow".to_string())
-                                    })?,
-                            );
-                        }
-                        AggregateKind::Min(_) => {
-                            value.min =
-                                Some(value.min.map_or(number, |current| current.min(number)));
-                        }
-                        AggregateKind::Max(_) => {
-                            value.max =
-                                Some(value.max.map_or(number, |current| current.max(number)));
-                        }
-                        AggregateKind::Count => unreachable!(),
-                    }
-                }
-                let value = match &aggregate.kind {
-                    AggregateKind::Sum(_) => value.sum,
-                    AggregateKind::Min(_) => value.min,
-                    AggregateKind::Max(_) => value.max,
-                    AggregateKind::Count => unreachable!(),
-                };
-                payload.insert(
-                    aggregate.alias.clone(),
-                    value.map_or(serde_json::Value::Null, |number| {
-                        serde_json::Value::Number(number.into())
-                    }),
-                );
-            }
-        }
-    }
-    Ok(serde_json::Value::Object(payload))
+    group_payload::aggregate_group_payload(
+        meta,
+        group,
+        documents,
+        |document| &document.payload,
+        aggregates,
+    )
+    .map_err(QueryError::General)
 }
 
 fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {

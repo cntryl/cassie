@@ -7,10 +7,11 @@ use super::{
     JoinRetentionPhase, NumericComparisonDomain, SourceExecutionEnv, VectorizedJoinAction,
     VectorizedJoinOutcome, VectorizedJoinSpec,
 };
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled, OperatorSwitchingEnabled};
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 struct Observation {
     denied: bool,

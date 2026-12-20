@@ -10,11 +10,12 @@
 //! `TimeZone`, which PostgreSQL also resolves once, at creation.
 
 use super::super::BindingContext;
-use crate::app::{CassieError, DiagnosticError};
 use crate::catalog::{ConstraintCheck, ConstraintOperator, FieldConstraint};
 use crate::types::extended::temporal::TemporalSession;
 use crate::types::extended::{ExtendedFamily, ExtendedType};
 use crate::types::{DataType, FieldSchema};
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 use serde_json::Value;
 
 pub(super) fn bind(

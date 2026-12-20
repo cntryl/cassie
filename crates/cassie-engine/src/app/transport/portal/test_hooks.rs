@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use cassie_core::request::{RequestMemory, RequestMemoryReservation};
 
 use crate::app::Cassie;
-use crate::runtime::{QueryExecutionControls, RuntimeState};
+use crate::runtime::RuntimeState;
+use cassie_runtime::controls::QueryExecutionControls;
 
 mod retry_pause;
 pub(crate) use retry_pause::after_fitting_refusal;

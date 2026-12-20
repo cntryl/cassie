@@ -1,6 +1,6 @@
 use super::support_data_dir::data_dir;
-use cassie::midge::adapter::{StorageError, StorageFamily};
 use cassie::types::{DataType, FieldSchema, Schema};
+use cassie_storage::adapter::{StorageError, StorageFamily};
 
 #[test]
 fn should_decode_minimum_width_array_elements_without_rejecting_valid_counts() {

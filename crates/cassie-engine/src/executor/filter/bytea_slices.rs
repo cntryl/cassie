@@ -5,7 +5,7 @@
 //! decoding the value.
 
 use super::{signed_integer_arg, QueryError, Value};
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 /// Whether `name` has a BYTEA overload evaluated here.
 pub(super) fn is_overloaded(name: &str) -> bool {

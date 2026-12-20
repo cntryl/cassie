@@ -1,8 +1,9 @@
 use super::{
-    FulltextFilteredReadSpec, FulltextIndexOptions, QueryError, QueryExecutionControls,
-    QueryMemoryReservation, TokenizedFulltextReadDocument,
+    FulltextFilteredReadSpec, FulltextIndexOptions, QueryError, TokenizedFulltextReadDocument,
 };
 use crate::search::analyzer::AnalyzerConfig;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) fn reserve_analyzed_text(
     controls: &QueryExecutionControls,
@@ -41,7 +42,7 @@ pub(super) fn reserve_search_context(
 }
 
 pub(in crate::executor::execution::scored) fn persisted_search_context_bytes(
-    candidates: &crate::midge::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
+    candidates: &cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
     options: &FulltextIndexOptions,
     field: &str,
 ) -> usize {

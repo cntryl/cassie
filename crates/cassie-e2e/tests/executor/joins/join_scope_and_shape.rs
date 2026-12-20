@@ -216,7 +216,7 @@ fn seed_ordered_outer_join_tables(
     }
 }
 
-fn assert_ordered_outer_join_result(result: &cassie::executor::QueryResult, rows: &[Vec<Value>]) {
+fn assert_ordered_outer_join_result(result: &cassie_runtime::QueryResult, rows: &[Vec<Value>]) {
     let fields = result
         .columns()
         .iter()

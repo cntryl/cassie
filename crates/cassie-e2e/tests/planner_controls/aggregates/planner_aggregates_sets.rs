@@ -1,7 +1,6 @@
 #![allow(unused_imports, dead_code)]
-use cassie::app::CassieError;
 use cassie::catalog::{Catalog, IndexKind, IndexMeta};
-use cassie::planner::{logical, optimizer, physical, physical::Operator};
+use cassie::planner::{logical, optimizer, physical};
 use cassie::sql::ast::{
     BinaryOp, Expr, InsertSource, JoinKind, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement, SortDirection,
@@ -9,6 +8,8 @@ use cassie::sql::ast::{
 use cassie::sql::binder::BoundStatement;
 use cassie::sql::{binder, parser};
 use cassie::types::{DataType, FieldSchema};
+use cassie_planner::physical::Operator;
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 
 fn register_test_collection(catalog: &Catalog, name: &str) {
@@ -141,7 +142,7 @@ fn should_build_physical_operators_for_aggregate_distinct_set() {
         logical::rewrite_reserved_id_references(&mut logical, &catalog);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan
@@ -179,7 +180,8 @@ fn should_mark_simple_aggregate_as_parallel_candidate() {
         logical::rewrite_reserved_id_references(&mut logical, &catalog);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan =
+            cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan
@@ -210,7 +212,7 @@ fn should_keep_distinct_aggregate_on_serial_candidate_path() {
         logical::rewrite_reserved_id_references(&mut logical, &catalog);
 
         // Act
-        let physical_plan = physical::build(logical);
+        let physical_plan = cassie_planner::physical::build::<_, cassie_catalog::CollectionSchema>(logical);
 
         // Assert
         assert!(physical_plan

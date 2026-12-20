@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
-use crate::app::{Cassie, CassieError, CatalogObjectKind};
+use crate::app::Cassie;
 use crate::catalog::{canonical_relation_name, CollectionMeta, DEFAULT_SCHEMA};
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 use serde_json::Value;
 
 #[derive(serde::Deserialize)]

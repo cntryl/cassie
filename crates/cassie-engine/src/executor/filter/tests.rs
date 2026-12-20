@@ -2,6 +2,36 @@ use super::*;
 use crate::executor::batch::BatchRow;
 
 #[test]
+fn should_filter_integer_gte_parameter_rows() {
+    // Arrange
+    let rows = (0..32)
+        .map(|score| BatchRow::new(vec![("score".to_string(), Value::Int64(i64::from(score)))]))
+        .collect();
+    let expression = Expr::Binary {
+        left: Box::new(Expr::Column("score".to_string())),
+        op: BinaryOp::Gte,
+        right: Box::new(Expr::Param(0)),
+    };
+
+    // Act
+    let filtered = filter_rows(
+        rows,
+        &expression,
+        &[Value::Int64(16)],
+        None,
+        &HashMap::new(),
+        None,
+    )
+    .expect("integer parameter predicate");
+
+    // Assert
+    assert_eq!(filtered.len(), 16);
+    assert!(filtered
+        .iter()
+        .all(|row| { matches!(row.get("score"), Some(Value::Int64(score)) if *score >= 16) }));
+}
+
+#[test]
 fn should_reject_non_boolean_values_at_runtime_predicate_sinks() {
     // Arrange
     let row = BatchRow::new(Vec::new());

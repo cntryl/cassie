@@ -8,7 +8,7 @@ pub(super) fn binary_scalar_with_controls(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     binary_scalar_with_resources(left, op, right, controls, None)
 }
@@ -17,7 +17,7 @@ pub(super) fn binary_scalar_with_resources(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Result<ScalarValue, QueryError> {
     if let Some(result) = super::json_path_operator::evaluate(left, op, right, controls) {
@@ -95,7 +95,7 @@ pub(super) fn binary_scalar(
         }
         BinaryOp::JsonbCompare { comparison } => return super::json_order::evaluate(left, *comparison, right),
         BinaryOp::Typed { .. } => {
-            return Err(crate::app::CassieError::Execution(
+            return Err(cassie_runtime::CassieError::Execution(
                 "operator does not exist for these operand types".into(),
             )
             .into())
@@ -146,8 +146,8 @@ pub(super) fn binary_scalar(
         {
             ScalarValue::Null
         }
-        BinaryOp::Bitwise { .. } => return Err(crate::app::CassieError::Unsupported("bitwise operator requires resolved existing integer operands".into()).into()),
-        BinaryOp::Modulo => return Err(crate::app::CassieError::Unsupported("remainder requires selected existing integer operands; NUMERIC remains pending under #793/#812".into()).into()),
+        BinaryOp::Bitwise { .. } => return Err(cassie_runtime::CassieError::Unsupported("bitwise operator requires resolved existing integer operands".into()).into()),
+        BinaryOp::Modulo => return Err(cassie_runtime::CassieError::Unsupported("remainder requires selected existing integer operands; NUMERIC remains pending under #793/#812".into()).into()),
         BinaryOp::Div => {
             if right.to_f64().is_some_and(|value| value == 0.0) && left.to_f64().is_some() {
                 return Err(QueryError::General("division by zero".to_string()));
@@ -194,7 +194,7 @@ fn power(left: &ScalarValue, right: &ScalarValue) -> Result<ScalarValue, QueryEr
     }
     let operand = |value: &ScalarValue| match value {
         ScalarValue::Str(text) => crate::types::float_input::parse(text)
-            .map_err(|error| QueryError::Cassie(crate::app::CassieError::FloatInput(error))),
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::FloatInput(error))),
         _ => value
             .to_f64()
             .ok_or_else(|| QueryError::General("power requires numeric inputs".into())),

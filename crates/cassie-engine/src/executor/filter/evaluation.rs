@@ -3,7 +3,8 @@ use super::{
     evaluate_expr_value_with_context, CassieSession, EvalContext, Expr, FunctionMeta, HashMap,
     QueryError, RowAccess, SearchContext, Value,
 };
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::cell::RefCell;
 
 pub(crate) struct EvaluationMemory(RefCell<QueryMemoryReservation>);
@@ -69,12 +70,12 @@ impl EvaluationMemoryScope<'_> {
 
     pub(crate) fn retain_existing(&mut self, bytes: usize) -> Result<(), QueryError> {
         let retained_bytes = self.retained_bytes.checked_add(bytes).ok_or_else(|| {
-            QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
                 "retained expression memory size overflow".into(),
             ))
         })?;
         if retained_bytes > self.memory.bytes() {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "retained expression output exceeds its admitted memory".into(),
             )
             .into());
@@ -105,7 +106,7 @@ pub(super) fn admit_leaf<R: RowAccess + ?Sized>(
     }
     let bytes = match expr {
         Expr::StringLiteral(text) => text.len(),
-        Expr::NumericLiteral(text) => crate::executor::retained_memory::numeric_input_bytes(text)?,
+        Expr::NumericLiteral(text) => cassie_runtime::memory::retained::numeric_input_bytes(text)?,
         Expr::Column(name) => super::column_value_ref(row, name, context.local_args)
             .map(super::cast_admission::value_workspace_bytes)
             .transpose()?
@@ -118,7 +119,7 @@ pub(super) fn admit_leaf<R: RowAccess + ?Sized>(
             .unwrap_or(0),
         _ => 0,
     };
-    memory.grow(crate::executor::retained_memory::mul(bytes, 4)?)
+    memory.grow(cassie_runtime::memory::retained::mul(bytes, 4)?)
 }
 
 pub(crate) struct ProjectionValueContext<'a> {
@@ -261,9 +262,9 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         drop(result);
         drop(memory);
@@ -289,9 +290,9 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                _
-            )))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
         ));
         drop(result);
         drop(memory);
@@ -332,9 +333,9 @@ mod tests {
             assert!(
                 matches!(
                     result,
-                    Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                        _
-                    )))
+                    Err(QueryError::Cassie(
+                        cassie_runtime::CassieError::ResourceLimit(_)
+                    ))
                 ),
                 "{sql}: expected resource denial"
             );
@@ -443,9 +444,9 @@ mod tests {
             } else {
                 assert!(matches!(
                     &result,
-                    Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(
-                        _
-                    )))
+                    Err(QueryError::Cassie(
+                        cassie_runtime::CassieError::ResourceLimit(_)
+                    ))
                 ));
             }
             drop(result);

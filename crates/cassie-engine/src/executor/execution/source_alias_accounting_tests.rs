@@ -65,7 +65,7 @@ fn should_retain_aliased_cte_source_qualification_until_output_drop() {
             controls: &controls,
         };
         let alias = "q".repeat(4096);
-        let qualifier = crate::sql::binder::alias_row_qualifier(&alias);
+        let qualifier = cassie_binder::aliases::qualifier(&alias);
         // Act
         let (output, _) =
             execute_query_source(&env, &source(alias), &mut context, true, None, None)
@@ -120,8 +120,8 @@ fn should_deny_aliased_cte_carrier_before_uncontrolled_qualification() {
         );
         // Assert
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(context["c"].rows.len(), 1);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -148,7 +148,7 @@ fn should_retain_aliased_cte_array_null_template_until_drop() {
             controls: &controls,
         };
         let alias = "q".repeat(4096);
-        let qualifier = crate::sql::binder::alias_row_qualifier(&alias);
+        let qualifier = cassie_binder::aliases::qualifier(&alias);
         // Act
         let template =
             source_shape::null_row(&env, &source(alias), &context).expect("aliased NULL template");
@@ -193,8 +193,8 @@ fn should_deny_aliased_cte_null_template_before_uncontrolled_growth() {
         let result = source_shape::null_row(&env, &source("q".repeat(4096)), &context);
         // Assert
         assert!(matches!(
-            result.map_err(crate::app::CassieError::from),
-            Err(crate::app::CassieError::ResourceLimit(_))
+            result.map_err(cassie_runtime::CassieError::from),
+            Err(cassie_runtime::CassieError::ResourceLimit(_))
         ));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     });
@@ -276,8 +276,8 @@ fn should_admit_long_output_names_before_projection_construction() {
     let result = reserve_projection_output_before_building(&controls, &batches, &items);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
     drop(batches);

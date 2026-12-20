@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
-use cassie::app::{Cassie, CassieError};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 
 use super::{
     benchmark_data_dir_for_mode, configure_benchmark_environment, configure_scalar_runtime,

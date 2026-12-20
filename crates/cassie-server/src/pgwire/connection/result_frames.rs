@@ -4,11 +4,12 @@ use std::borrow::Cow;
 use std::io;
 use std::mem::size_of;
 
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
-use crate::executor::{ColumnMeta, QueryResult};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::CassieError;
+use cassie_runtime::{native_result_text_bound, ColumnMeta, QueryResult};
 
 use super::writers::{
     append_command_complete_frame, append_portal_suspended_frame, append_result_data_row_frame_in,
@@ -76,7 +77,7 @@ impl PortalFrameOwners {
             let mut owned_name = String::new();
             owned_name
                 .try_reserve_exact(name.len())
-                .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+                .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
             if owned_name.capacity() > name.len() {
                 return Err(CassieError::ResourceLimit(
                     "allocator exceeded admitted portal frame name".to_owned(),
@@ -86,7 +87,7 @@ impl PortalFrameOwners {
             if self.directory.is_none() {
                 self.directory = Some(controls.reserve_query_memory(0)?);
             }
-            crate::runtime::owned_memory::grow_vec(
+            cassie_runtime::memory::owned::grow_vec(
                 &mut self.owners,
                 1,
                 self.directory.as_mut().expect("initialized above"),
@@ -159,7 +160,10 @@ impl<'a> QueryResultFrames<'a> {
         formats: &[i16],
     ) -> Result<Self, CassieError> {
         let (scratch, capacity) = scratch_bytes(result, rows, formats)?;
-        let memory = result.admission().try_sibling(scratch)?;
+        let memory = result
+            .admission()
+            .try_sibling(scratch)
+            .map(QueryMemoryReservation::from)?;
         let bytes = frame_buffer(capacity)?;
         // The SELECT tag can allocate; admit it together with the frame buffers first.
         let returned_rows =
@@ -289,7 +293,7 @@ fn frame_buffer(capacity: usize) -> Result<Vec<u8>, CassieError> {
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(capacity)
-        .map_err(|error| crate::runtime::owned_memory::allocation_error(&error))?;
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
     if bytes.capacity() > capacity {
         return Err(CassieError::ResourceLimit(
             "allocator exceeded admitted pgwire frame capacity".to_owned(),
@@ -373,7 +377,7 @@ fn scratch_bytes(
             let enum_column = result
                 .columns()
                 .get(index)
-                .and_then(crate::executor::ColumnMeta::enum_column);
+                .and_then(cassie_runtime::ColumnMeta::enum_column);
             let mut cell = match enum_column {
                 Some(column) => enum_cell_bytes(value, column)?,
                 None => cell_bytes(
@@ -501,7 +505,7 @@ fn cell_bytes(
 /// the `array_send` header and one length word per element to its text bound.
 fn enum_cell_bytes(
     value: &Value,
-    column: crate::executor::EnumColumn,
+    column: cassie_runtime::EnumColumn,
 ) -> Result<CellBytes, CassieError> {
     if matches!(value, Value::Null) || !column.is_array {
         return text_bytes(value);
@@ -562,7 +566,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::retained_bytes(value)?,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
                 )?,
             )
         }
@@ -573,7 +577,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                    cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
                 )?,
             )
         }
@@ -649,7 +653,7 @@ fn array_element_oid(array_oid: i64) -> Option<i64> {
         return Some(array_oid - 34_000);
     }
     let array_oid = u32::try_from(array_oid).ok()?;
-    crate::catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
+    cassie_catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
 }
 
 fn text_bytes(value: &Value) -> Result<CellBytes, CassieError> {
@@ -667,7 +671,7 @@ fn text_bytes(value: &Value) -> Result<CellBytes, CassieError> {
         }
         Value::Json(value) => return json_bytes(value),
         Value::Typed(value) => {
-            let encoded = crate::executor::native_result_text_bound(
+            let encoded = native_result_text_bound(
                 value,
                 crate::types::extended::temporal::default_session(),
             )?;
@@ -768,7 +772,7 @@ fn array_element_bytes(value: &serde_json::Value, oid: i64) -> Result<CellBytes,
             encoded,
             scratch: add(
                 mul(encoded.max(8), 8)?,
-                crate::runtime::accounted::json::retained_bytes(value)?,
+                cassie_runtime::accounted::json::retained_bytes(value)?,
             )?,
         });
     }

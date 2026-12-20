@@ -1,5 +1,6 @@
 //! Qualification of committed source versions, including empty acquisition.
 use super::{execute, CaptureHook, Cassie, Value};
+use crate::app::StatementReadControls;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

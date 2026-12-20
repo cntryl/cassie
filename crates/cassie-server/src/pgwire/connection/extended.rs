@@ -64,11 +64,14 @@ use super::writers::{
     write_parse_complete, write_ready_for_query,
 };
 use super::{ConnectionStep, PgwireReader};
-use crate::app::{unsupported_sql_error, Cassie, CassieError, CassieSession};
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::app::Cassie;
+use crate::app::CassieSession;
 use crate::pgwire::protocol::{Portal, PortalSuspended, PreparedStatement};
-use crate::runtime::{ExecutionMode, RuntimeState};
+use crate::runtime::RuntimeState;
 use crate::types::Value;
+use cassie_runtime::error::unsupported_sql_error;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
 
 #[path = "extended/bind_parameters.rs"]
 mod bind_parameters;
@@ -110,7 +113,7 @@ async fn dispatch_message(
     (message, trace_parent, input_memory): (
         FrontendMessage,
         Option<RemoteParent>,
-        Option<crate::runtime::QueryMemoryReservation>,
+        Option<cassie_runtime::controls::QueryMemoryReservation>,
     ),
 ) -> Result<DispatchOutcome, ExtendedQueryError> {
     state.sync_sql_deallocations(session, runtime);
@@ -622,7 +625,7 @@ fn decode_parameter(
     format: i16,
     oid: i32,
     index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     decode_parameter_with_vector(parameter, format, oid, index, controls, false)
 }
@@ -632,7 +635,7 @@ fn decode_parameter_with_vector(
     format: i16,
     oid: i32,
     index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
     is_vector: bool,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     if let Some(oid) = unknown_high_bit_parameter_oid(oid) {
@@ -660,7 +663,7 @@ fn decode_binary_json_parameter(
     parameter: &[u8],
     oid: i32,
     index: usize,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     let text = if oid == 3802 {
         let Some((&version, body)) = parameter.split_first() else {
@@ -688,20 +691,20 @@ fn decode_binary_json_parameter(
         }
     };
 
-    let parsed = match crate::runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
+    let parsed = match cassie_runtime::accounted::json_arena::parse_value(text.as_bytes(), controls)
     {
         Ok(parsed) => parsed,
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             return Err(ExtendedQueryError::cassie(&error));
         }
-        Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
+        Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => {
             return decode_binary_parameter(parameter, oid, index)
                 .map(DecodedTextParameter::unaccounted);
         }
     };
     if oid == 3802 {
         crate::types::jsonb::validate(parsed.get()).map_err(|error| {
-            ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
+            ExtendedQueryError::cassie(&cassie_runtime::CassieError::TypeInput(error))
         })?;
     }
     let (value, memory) = parsed.into_parts();
@@ -716,7 +719,7 @@ pub(super) fn benchmark_decode_parameter(
     format: i16,
     oid: i32,
 ) -> Result<Value, String> {
-    let controls = crate::runtime::QueryExecutionControls::from_limits(
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

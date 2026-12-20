@@ -8,12 +8,12 @@ use super::{
     ParameterAdmissionError, ParameterInference, ParameterSemanticDiagnostic,
     UNKNOWN_PARAMETER_TYPE_OID,
 };
-use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::sql::ast::{CallProcedureStatement, Expr, FunctionCall};
 use crate::sql::functions::{self, FunctionInputSignature, FunctionReturnType};
 use crate::sql::{binder, FieldTypeMap};
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 pub(super) fn infer_function_parameter_type_oids(
     function: &FunctionCall,
@@ -384,7 +384,7 @@ fn common_argument_type(
             ArgumentType::Unknown => continue,
             ArgumentType::Unqualified => return Ok(None),
         };
-        let Some(next) = binder::common_case_type(common, data_type) else {
+        let Some(next) = cassie_binder::conditional::common_case_type(common, data_type) else {
             return Ok(None);
         };
         common = next;

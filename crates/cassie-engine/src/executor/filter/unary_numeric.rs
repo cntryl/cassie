@@ -51,9 +51,11 @@ pub(super) fn evaluate(value: &ScalarValue, op: UnaryNumericOp) -> Result<Scalar
             UnaryNumericOp::Absolute => value.abs(),
             _ => *value,
         })),
-        _ => Err(QueryError::Cassie(crate::app::CassieError::Unsupported(
-            "numeric unary operator requires a resolved operand signature".into(),
-        ))),
+        _ => Err(QueryError::Cassie(
+            cassie_runtime::CassieError::Unsupported(
+                "numeric unary operator requires a resolved operand signature".into(),
+            ),
+        )),
     }
 }
 
@@ -104,7 +106,9 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(QueryError::Cassie(crate::app::CassieError::Unsupported(_)))
+            Err(QueryError::Cassie(
+                cassie_runtime::CassieError::Unsupported(_)
+            ))
         ));
     }
 }

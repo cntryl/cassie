@@ -1,8 +1,9 @@
-use super::{BindingContext, CassieError, Catalog, Expr, SelectItem, SelectStatement};
+use super::{BindingContext, Catalog, Expr, SelectItem, SelectStatement};
 use crate::types::{DataType, Schema};
+use cassie_runtime::CassieError;
 
 pub(super) struct ResultTypes {
-    controls: Option<crate::runtime::QueryExecutionControls>,
+    controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     schema: Schema,
     comparison_types: super::numeric_outputs::ComparisonTypes,
     cte_schemas: std::collections::HashMap<String, Schema>,
@@ -18,7 +19,7 @@ pub(super) struct ResultTypes {
 impl ResultTypes {
     pub(super) fn with_controls(
         mut self,
-        controls: Option<&crate::runtime::QueryExecutionControls>,
+        controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     ) -> Self {
         self.controls = controls.cloned();
         self
@@ -28,7 +29,7 @@ impl ResultTypes {
         self.graph.as_ref()
     }
 
-    pub(super) fn controls(&self) -> Option<&crate::runtime::QueryExecutionControls> {
+    pub(super) fn controls(&self) -> Option<&cassie_runtime::controls::QueryExecutionControls> {
         self.controls.as_ref()
     }
 
@@ -359,7 +360,7 @@ impl ResultTypes {
     pub(super) fn expression(&self, expr: &Expr) -> Result<(), CassieError> {
         expr.try_visit_children(|child| self.expression(child))?;
         if let Expr::Function(function) = expr {
-            if super::conditional_types::is_conditional(&function.name) {
+            if cassie_binder::conditional::is_conditional(&function.name) {
                 let argument_types = function
                     .args
                     .iter()
@@ -426,9 +427,10 @@ impl ResultTypes {
                                 }
                             }
                         }
-                        result = super::inference::common_case_type(result, arg_type).ok_or_else(
-                            || CassieError::Planner("incompatible COALESCE result types".into()),
-                        )?;
+                        result = cassie_binder::conditional::common_case_type(result, arg_type)
+                            .ok_or_else(|| {
+                                CassieError::Planner("incompatible COALESCE result types".into())
+                            })?;
                     }
                 }
             }
@@ -738,7 +740,7 @@ fn expression_contains_coalesce(expr: &Expr) -> bool {
             return true;
         }
     }
-    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || super::conditional_types::is_conditional(&function.name))
+    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || cassie_binder::conditional::is_conditional(&function.name))
         || expr.any_child(expression_contains_coalesce)
 }
 
@@ -746,7 +748,7 @@ fn item_contains_coalesce(item: &SelectItem) -> bool {
     match item {
         SelectItem::Function { function, .. } => {
             function.name.eq_ignore_ascii_case("coalesce")
-                || super::conditional_types::is_conditional(&function.name)
+                || cassie_binder::conditional::is_conditional(&function.name)
                 || function.expressions().any(expression_contains_coalesce)
         }
         SelectItem::Expr { expr, .. } => expression_contains_coalesce(expr),

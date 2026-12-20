@@ -3,7 +3,7 @@
 use crate::support_sql_fixture::sql_fixture;
 use cassie::app::Cassie;
 use cassie::catalog::{IndexKind, IndexMeta};
-use cassie::midge::adapter::set_index_publication_failure_point;
+use cassie_storage::adapter::set_index_publication_failure_point;
 use std::collections::BTreeMap;
 
 static FAILPOINT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());

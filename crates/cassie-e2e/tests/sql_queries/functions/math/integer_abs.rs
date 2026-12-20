@@ -19,10 +19,10 @@ fn should_raise_integer_out_of_range_when_abs_function_is_applied_to_int4_minimu
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
     assert!(
-        matches!(explicit_argument_type, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(explicit_argument_type, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
 }
 
@@ -43,7 +43,7 @@ fn should_reject_int4_abs_overflow_before_an_outer_bigint_cast() {
 
     // Assert
     assert!(
-        matches!(overflow, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(overflow, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
     let widened_value = widened_value.expect("outer bigint cast retains its declared result type");
     assert_eq!(widened_value.rows(), &[vec![Value::Int64(7)]]);
@@ -66,7 +66,7 @@ fn should_raise_smallint_out_of_range_when_abs_function_is_applied_to_int2_minim
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "smallint out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "smallint out of range")
     );
 }
 
@@ -133,7 +133,7 @@ fn should_raise_bigint_out_of_range_for_abs_minimum() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "bigint out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "bigint out of range")
     );
 }
 
@@ -147,7 +147,7 @@ fn should_raise_integer_out_of_range_for_abs_int4_minimum() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
 }
 
@@ -161,7 +161,7 @@ fn should_preserve_int4_width_guard_for_at_prefix() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
 }
 
@@ -175,7 +175,7 @@ fn should_preserve_int4_width_guard_for_unary_negation() {
 
     // Assert
     assert!(
-        matches!(result, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
 }
 
@@ -231,7 +231,7 @@ fn should_not_apply_the_builtin_abs_width_check_to_a_qualified_user_routine() {
 
     // Assert
     assert!(
-        matches!(builtin_result, Err(cassie::app::CassieError::Execution(message)) if message == "integer out of range")
+        matches!(builtin_result, Err(cassie_runtime::CassieError::Execution(message)) if message == "integer out of range")
     );
     let result = result.expect("qualified user routine bypasses builtin ABS lowering");
     assert_eq!(result.rows(), &[vec![Value::Int64(2_147_483_648)]]);

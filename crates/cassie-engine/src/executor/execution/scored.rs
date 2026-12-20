@@ -1,12 +1,13 @@
+use crate::app::StatementReadControls;
 use cassie_search::query::{SearchQueryInput, SearchSyntax};
 
 use super::{
     batch, expr_key, filter, load_fulltext_index_options, query_cache, scan, virtual_views,
     AnalyzerConfig, BatchRow, BinaryHeap, BinaryOp, Cassie, CassieSession, CmpOrdering,
     CollectionSchema, DataType, Expr, FulltextIndexOptions, FunctionCall, FunctionMeta, HashMap,
-    HashSet, Instant, LogicalPlan, QueryError, QueryExecutionControls, QuerySource, SelectItem,
-    SortDirection, Value,
+    HashSet, Instant, LogicalPlan, QueryError, QuerySource, SelectItem, SortDirection, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "scored/candidate.rs"]
 mod candidate;

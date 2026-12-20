@@ -348,38 +348,9 @@ follow the scalar oracle, and the lanes, validity and selection vectors those
 kernels need already exist. The slice order, each with its own measured
 instruction-count and differential evidence:
 
-1. Share repeated aggregate-argument results only through an existing typed
-   kernel. Populate results while the current chunked, bound-native, or
-   dictionary-table path evaluates the first argument; memoization must not
-   force lane-wise evaluation or disable a chunk/Table fast path. A cache entry
-   is keyed by the underlying source position (`TypedBatch::position`), not a
-   filtered view's local lane. Process specs in their existing order and apply
-   each aggregate FILTER before its argument. Reuse an argument only when its
-   current FILTER selection is fully covered by successful cached results. If
-   coverage is partial, run that entire spec through its existing evaluator;
-   retain its newly computed demanded results for a later fully covered spec.
-   Do not evaluate a union of FILTER selections or eagerly fill a result
-   column. Preserve CASE and AND/OR short-circuiting, NULLs and first-observed
-   arithmetic errors through the existing evaluator. Until a kernel exposes a
-   safe result for a repeated child node without displacing its existing fast
-   path, leave that child on the existing evaluator. Admit the optional cache
-   scratch before allocation, keep its reservation for the input batch it
-   covers, and discard it on refusal without failing solely because of the
-   optimization. Before evaluating a scalar/non-native aggregate FILTER,
-   release reuse scratch because that predicate may evaluate lanes before a
-   later allocation refusal; only native predicate preflight refusal before
-   its first lane may be retried. If the cache reservation makes an existing
-   kernel's preparatory admission fail before its first row callback, release
-   the cache and retry that kernel without reuse. Before entering a DISTINCT
-   aggregate, release reuse scratch so it cannot consume memory needed by
-   DISTINCT per-value state. Before the projected non-native fallback evaluates any
-   lane, release reuse scratch as well; projection can evaluate lanes before a
-   later allocation refusal, so never retry or replay a projected evaluation.
-   Only retry chunk/native kernels when their admission refusal occurs before
-   the first row callback. After a callback begins, propagate its errors
-   without replaying any lane. No cached value crosses a batch boundary. This
-   lets identical aggregate arguments share completed results without
-   sacrificing the evaluator that produced them.
+1. Evaluate each distinct subexpression of an aggregate list once per batch
+   into a scratch column, so six aggregates share one `account_kind` compare
+   and one `debit - credit` per lane.
 2. Compile bound trees to flat kernel programs over whole columns and
    selection vectors (compare, integer arithmetic with overflow checks,
    boolean masks, CASE as a mask select), chunked over 1,024 lanes, with the

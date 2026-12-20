@@ -5,8 +5,9 @@
 //! binding charge has been attempted, not synthesize the result.
 
 use super::{bind_copy_from_stdin, request, BoundCopyRequest};
-use crate::app::{Cassie, CassieError};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
+use cassie_runtime::CassieError;
 use std::time::Duration;
 
 fn fixture(active: bool) -> (Cassie, crate::app::CassieSession, request::CopyRequest) {
@@ -240,7 +241,7 @@ fn should_preserve_force_column_error_before_authority_admission() {
 fn should_prefer_post_validation_cancellation_to_authority_admission() {
     // Arrange: the future seam cancels after real validation, before admission.
     let (cassie, session, request) = fixture(true);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let (guard, observed) = super::binding_accounting_test_hooks::cancel_after_validation(
         &cassie,
         &session,
@@ -308,7 +309,7 @@ fn should_report_malformed_payload_after_binding_is_admitted() {
 fn should_charge_binding_tracker_with_distinct_ambient_controls() {
     // Arrange
     let (cassie, session, request) = fixture(true);
-    let ambient = crate::runtime::QueryExecutionControls::from_limits(
+    let ambient = cassie_runtime::controls::QueryExecutionControls::from_limits(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),
     );

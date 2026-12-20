@@ -8,15 +8,14 @@ use serde_json::{json, Value};
 
 use super::{
     build_rollup_rows, refresh_rollup_data, refresh_rollups_for_source, stable_rollup_row_id,
-    value_to_json, Cassie, QueryError, QueryExecutionControls, RollupMeta,
-    RollupSourceChangeReport, RollupState,
+    value_to_json, Cassie, QueryError, RollupMeta, RollupSourceChangeReport, RollupState,
 };
-use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
-};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
+use cassie_runtime::controls::scan_control::set_query_scan_cancellation_after_entries;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 const SOURCE: &str = "postgres.public.bounded_rollup_events";
 const ROLLUP: &str = "postgres.public.bounded_rollup_hourly";

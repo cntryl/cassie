@@ -6,7 +6,8 @@ use crate::sql::ast::IdentifierPath;
 use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
 use crate::sql::ColumnIdentifierPath;
 
-use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     select: &SelectStatement,
@@ -185,7 +186,7 @@ fn projection_alias(item: &SelectItem) -> Option<&str> {
 
 fn reject_ungrouped_column(expr: &Expr, group_by: &[Expr]) -> Result<(), CassieError> {
     match first_ungrouped_column(expr, group_by) {
-        Some(column) => Err(crate::app::DiagnosticError::new(
+        Some(column) => Err(cassie_runtime::DiagnosticError::new(
             "42803",
             format!(
                 "column '{column}' must appear in the GROUP BY clause or be used in an aggregate function"
@@ -453,7 +454,7 @@ impl BaseRelation<'_> {
     fn qualifiers(&self) -> Vec<String> {
         self.alias.map_or_else(
             || crate::catalog::qualifier_variants(self.table.as_str()),
-            |alias| vec![super::aliases::qualifier(alias)],
+            |alias| vec![cassie_binder::aliases::qualifier(alias)],
         )
     }
 }

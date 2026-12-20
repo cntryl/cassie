@@ -4,14 +4,16 @@ use std::ops::{Deref, DerefMut};
 
 #[cfg(test)]
 use super::retention_tests;
-use super::{check_timeout, BatchRow, CteRows, QueryError, QueryExecutionControls, Value};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryMemoryReservation;
+use super::{check_timeout, BatchRow, CteRows, QueryError, Value};
 use crate::types::FieldSchema;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 pub(super) fn allocation(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain CTE backing: {error}")).into()
+    cassie_runtime::CassieError::ResourceLimit(format!("unable to retain CTE backing: {error}"))
+        .into()
 }
 
 pub(super) fn row_bytes(row: &Vec<(String, Value)>) -> Result<usize, QueryError> {
@@ -177,7 +179,7 @@ pub(super) fn serialization_scratch(rows: &CteRows) -> Result<usize, QueryError>
     rows.iter().try_fold(0, |maximum, row| {
         let mut counter = Counter(0);
         serde_json::to_writer(&mut counter, row).map_err(|error| {
-            crate::app::CassieError::ResourceLimit(format!(
+            cassie_runtime::CassieError::ResourceLimit(format!(
                 "unable to estimate CTE serialization: {error}"
             ))
         })?;

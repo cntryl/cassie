@@ -2,7 +2,6 @@
 use super::temporal::type_error;
 use super::EvaluationMemory;
 use super::QueryError;
-use crate::runtime::QueryMemoryReservation;
 use crate::types::extended::temporal::calendar::{
     date2j, is_valid_timestamp, round_timestamp, time_value, timestamp_to_fields, Fields,
     POSTGRES_EPOCH_JDATE, USECS_PER_DAY, USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC,
@@ -12,10 +11,10 @@ use crate::types::extended::temporal::ops;
 use crate::types::extended::temporal::{range_error, TemporalSession};
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::borrow::Cow;
 
-#[path = "temporal_interval_template.rs"]
-mod interval_template;
+use cassie_expressions::interval_template;
 
 #[cfg(test)]
 #[path = "temporal_format_resource_tests.rs"]
@@ -25,7 +24,7 @@ fn text(value: &Value) -> Result<Cow<'_, str>, QueryError> {
     match value {
         Value::String(text) => Ok(Cow::Borrowed(text)),
         Value::Typed(typed) => Ok(Cow::Owned(typed.text())),
-        _ => Err(QueryError::Cassie(crate::app::CassieError::Execution(
+        _ => Err(QueryError::Cassie(cassie_runtime::CassieError::Execution(
             "formatting functions require text arguments".into(),
         ))),
     }
@@ -35,7 +34,7 @@ pub(super) fn evaluate(
     name: &str,
     args: &[Value],
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&EvaluationMemory>,
 ) -> Result<Value, QueryError> {
     check_controls(controls)?;
@@ -121,7 +120,7 @@ fn to_char(
     value: &Value,
     template: &str,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&EvaluationMemory>,
 ) -> Result<Value, QueryError> {
     let Value::Typed(value) = value else {
@@ -176,7 +175,7 @@ fn to_char(
             Ok::<(), QueryError>(())
         })?
     {
-        let diagnostic = crate::app::DiagnosticError::new(
+        let diagnostic = cassie_runtime::DiagnosticError::new(
             "22007",
             "invalid format specification for an interval value",
         )
@@ -245,18 +244,18 @@ fn admit_format_workspace<'a>(
     template: &str,
     input: &str,
     renders: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&'a EvaluationMemory>,
 ) -> Result<FormatWorkspace<'a>, QueryError> {
     check_controls(controls)?;
     let bytes = format::workspace_bytes(template.len(), input.len(), renders).ok_or_else(|| {
-        QueryError::Cassie(crate::app::CassieError::ResourceLimit(
+        QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(
             "temporal format workspace size overflow".into(),
         ))
     })?;
     let workspace = match (memory, controls) {
         (Some(memory), Some(controls)) if !memory.belongs_to(controls) => {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "temporal workspace owner uses a different query tracker".into(),
             )
             .into());
@@ -272,7 +271,7 @@ fn parse_with_controls(
     input: &str,
     template: &str,
     session: &TemporalSession,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(format::Parsed, Option<u8>, Option<format::ZoneAbbreviation>), QueryError> {
     let mut check = || check_controls(controls);
     format::parse_with_precision_checked(input, template, session.abbreviations, &mut check)
@@ -283,7 +282,7 @@ fn parse_with_controls(
 }
 
 fn check_controls(
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<(), QueryError> {
     if let Some(controls) = controls {
         controls.check_interruption()?;

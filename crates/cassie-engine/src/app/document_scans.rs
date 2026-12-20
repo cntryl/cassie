@@ -1,7 +1,6 @@
-use super::{
-    BTreeMap, Cassie, CassieError, CassieSession, DocumentRef, RowDecode, TransactionRowChange,
-};
-use crate::runtime::QueryExecutionControls;
+use super::{BTreeMap, Cassie, CassieSession, DocumentRef, RowDecode, TransactionRowChange};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[path = "document_scans/session_cursor.rs"]
 mod session_cursor;
@@ -24,7 +23,7 @@ impl Cassie {
             session,
             collection,
             decode,
-            crate::midge::adapter::RowTraversal::CompleteSource,
+            cassie_storage::adapter::RowTraversal::CompleteSource,
             controls,
         )
     }
@@ -34,7 +33,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         decode: RowDecode,
-        traversal: crate::midge::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal,
         controls: &QueryExecutionControls,
     ) -> Result<Option<SessionRowCursor>, CassieError> {
         let Some(persisted) =

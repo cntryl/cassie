@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::parse_statement;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{checked_parse_parameter_types, ParameterAdmissionError};
 
@@ -639,7 +639,7 @@ fn should_infer_bare_virtual_catalog_columns_without_an_owned_source_map() {
     ]
     .map(|sql| parse_statement(sql).expect("virtual source SQL"));
     let generous = controls(1_048_576);
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let canceled_controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

@@ -2,9 +2,10 @@
 //! Recursive binding and parameter/subquery revalidation never add casts.
 use super::coalesce_results::ResultTypes;
 use super::{
-    BindingContext, CassieError, Catalog, CteQuery, Expr, HashMap, QuerySource, QueryStatement,
-    Schema, SelectItem, SelectStatement,
+    BindingContext, Catalog, CteQuery, Expr, HashMap, QuerySource, QueryStatement, Schema,
+    SelectItem, SelectStatement,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn coerce_statement(
     statement: &mut crate::sql::ast::ParsedStatement,

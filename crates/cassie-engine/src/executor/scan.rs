@@ -1,41 +1,43 @@
-use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
-use crate::catalog::{CollectionSchema, IndexKind};
+use crate::app::{Cassie, CassieSession, SessionRowCursor};
+use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
-use crate::midge::adapter::RowFilter;
-use crate::midge::adapter::{
-    ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
-    RowDecode,
-};
-use crate::runtime::{
-    column_batch_metrics::ColumnBatchScanMetrics, QueryExecutionControls, QueryMemoryReservation,
-};
+use crate::runtime::column_batch_metrics::ColumnBatchScanMetrics;
 use crate::types::row_identity::{
     is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
 };
 use crate::types::{DataType, Value, Vector};
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::RowFilter;
+use cassie_storage::adapter::{
+    ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
+    RowDecode,
+};
 use std::collections::HashSet;
 use std::time::Duration;
 
-mod character_arrays;
+use cassie_executor::scan::character_arrays;
 #[doc(hidden)]
 pub mod composite_arrays;
 mod controlled_source;
+use cassie_executor::scan::enum_values;
+pub(crate) use character_arrays::{
+    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
+};
 pub(crate) use composite_arrays::element_descriptor as composite_array_descriptor;
 #[doc(hidden)]
 pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
-mod enum_values;
-pub(crate) use character_arrays::{
-    hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
-};
 mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{
     full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
     own_proven_document, projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
-    ProvenLayout,
 };
 mod field_lookup;
 mod ordered_projection_accounting;
@@ -143,7 +145,7 @@ impl ProjectedScanStream<'_> {
         let Some(row) = batch.last() else {
             return Ok(None);
         };
-        let retained = crate::executor::retained_memory::add(
+        let retained = cassie_runtime::memory::retained::add(
             extra_bytes(row)?,
             std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
         )?;
@@ -209,7 +211,7 @@ pub(crate) fn scan_limit_retained(
         session,
         collection,
         limit,
-        crate::midge::adapter::RowTraversal::from_limit(limit),
+        cassie_storage::adapter::RowTraversal::from_limit(limit),
         controls,
     )
 }
@@ -219,7 +221,7 @@ pub(crate) fn scan_limit_retained_with_traversal(
     session: Option<&CassieSession>,
     collection: &str,
     limit: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), crate::executor::QueryError> {
     if let Some(cursor) = cassie
@@ -312,7 +314,7 @@ pub(crate) struct ProjectedFilteredScanRequest<'a> {
     pub(crate) collection: &'a str,
     pub(crate) fields: &'a [String],
     pub(crate) limit: Option<usize>,
-    pub(crate) traversal: crate::midge::adapter::RowTraversal,
+    pub(crate) traversal: cassie_storage::adapter::RowTraversal,
     pub(crate) document_filter: Option<&'a ProjectedDocumentFilter>,
     pub(crate) column_filter: Option<&'a ColumnBatchScanFilter>,
     pub(crate) controls: &'a QueryExecutionControls,
@@ -507,7 +509,7 @@ pub(crate) fn try_controlled_column_batch_scan(
 fn record_column_batch_fallback(
     cassie: &Cassie,
     request: &ProjectedFilteredScanRequest<'_>,
-    reason: crate::midge::adapter::ColumnBatchScanFallbackReason,
+    reason: cassie_storage::adapter::ColumnBatchScanFallbackReason,
 ) {
     if !has_covering_column_index(cassie, request.collection, request.fields) {
         return;
@@ -839,7 +841,8 @@ pub(crate) fn try_json_to_typed_value(
     )
     .map(|record| Value::Typed(crate::types::typed::TypedValue::Record(record)))
     .map_err(|error| {
-        crate::app::DiagnosticError::new("XX001", format!("corrupt stored value: {error}")).into()
+        cassie_runtime::DiagnosticError::new("XX001", format!("corrupt stored value: {error}"))
+            .into()
     })
 }
 
@@ -964,7 +967,7 @@ mod tests {
                 collection,
                 fields: &fields,
                 limit: None,
-                traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+                traversal: cassie_storage::adapter::RowTraversal::CompleteSource,
                 document_filter: None,
                 column_filter: None,
                 controls: &controls,

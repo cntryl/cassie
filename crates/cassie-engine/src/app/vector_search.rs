@@ -1,18 +1,21 @@
 use crate::midge::fulltext::FulltextRequestReads;
+use cassie_storage::adapter::QueryStorageRequest;
 
 use super::vector_helpers::{
     compare_scored_vector_candidates, vector_distance_for_metric, vector_from_json,
     vector_search_columns, vector_search_row, ScoredVectorCandidate,
 };
 use super::{
-    cosine_distance_from_normalized_query, normalize_vector, Arc, Cassie, CassieError,
-    CollectionSchema, DistanceMetric, Embedding, Instant, NormalizedVectorCacheEntry,
-    NormalizedVectorCacheKey, NormalizedVectorRecord, QueryEmbeddingCacheKey, QueryResult,
-    RowDecode, VectorIndexRecord, VectorIndexType, VectorSearchResultCacheKey,
+    cosine_distance_from_normalized_query, normalize_vector, Arc, Cassie, CollectionSchema,
+    DistanceMetric, Embedding, Instant, NormalizedVectorCacheEntry, NormalizedVectorCacheKey,
+    NormalizedVectorRecord, QueryEmbeddingCacheKey, RowDecode, VectorIndexRecord, VectorIndexType,
+    VectorSearchResultCacheKey,
 };
-use crate::runtime::accounted::AccountedVec;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 use std::mem::size_of;
 
 mod accounting;
@@ -361,7 +364,7 @@ impl Cassie {
 
 fn result_row_bytes(
     schema: &CollectionSchema,
-    document: &crate::midge::adapter::DocumentRef,
+    document: &cassie_storage::adapter::DocumentRef,
 ) -> Result<usize, CassieError> {
     // Keep both row arrays accounted while REST moves fields and expands f32 vectors to JSON.
     let slots = checked_mul(
@@ -398,7 +401,7 @@ fn result_row_bytes(
 
 fn build_vector_query_result(
     controls: &QueryExecutionControls,
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     rows: &[Vec<Value>],
 ) -> Result<QueryResult, CassieError> {
     let mut builder = QueryResult::try_builder(controls)?;
@@ -416,7 +419,7 @@ fn vector_metadata_bytes(schema: &CollectionSchema) -> Result<usize, CassieError
     let identity_label_bytes = if schema.declares_id() { 3 } else { 2 };
     let initial = 2 * size_of::<QueryResult>()
         + "SELECT".len()
-        + 2 * size_of::<crate::executor::ColumnMeta>()
+        + 2 * size_of::<cassie_runtime::ColumnMeta>()
         + identity_label_bytes
         + "text".len();
     schema
@@ -427,7 +430,7 @@ fn vector_metadata_bytes(schema: &CollectionSchema) -> Result<usize, CassieError
             checked_add(
                 bytes,
                 checked_add(
-                    2 * size_of::<crate::executor::ColumnMeta>(),
+                    2 * size_of::<cassie_runtime::ColumnMeta>(),
                     checked_add(
                         field.name.len(),
                         accounting::type_name_bytes(&field.data_type)?,

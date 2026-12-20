@@ -8,19 +8,20 @@
 
 use super::{
     controlled_storage_error, conversion, profile_batch, projected_field_value,
-    try_json_to_typed_value, Cassie, CassieSession, DataType, ProfileLanes, QueryError,
-    QueryExecutionControls, Value,
+    try_json_to_typed_value, Cassie, CassieSession, DataType, ProfileLanes, QueryError, Value,
 };
 use crate::app::StagedRowSet;
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::executor::typed_batch::column_vector_eligibility::type_eligibility;
 use crate::executor::typed_batch::{Column, TypedBatch};
-use crate::midge::adapter::{
+use crate::types::lanes::RawLanes;
+use crate::types::row_identity::is_row_identity_column;
+use cassie_executor::column_vector_eligibility::type_eligibility;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{
     identity_lanes, ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReader,
     COLUMN_VECTOR_BATCH_ROWS,
 };
-use crate::types::lanes::RawLanes;
-use crate::types::row_identity::is_row_identity_column;
 use std::mem::size_of;
 
 mod partitions;
@@ -41,7 +42,7 @@ pub(super) fn open(
     collection: &str,
     fields: &[String],
     schema: &[(String, DataType)],
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AuthoritativeSource>, QueryError> {
     if !cassie.midge.column_vector_enabled()
@@ -58,7 +59,9 @@ pub(super) fn open(
         .iter()
         .filter(|(name, _)| !is_row_identity_column(name))
         .map(|(_, data_type)| data_type);
-    if type_eligibility(stored) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible {
+    if type_eligibility(stored)
+        != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
+    {
         return Ok(None);
     }
     let requested = fields
@@ -86,7 +89,7 @@ impl AuthoritativeSource {
     pub(super) fn set_pruning(
         &mut self,
         cassie: &Cassie,
-        filter: &crate::midge::adapter::ColumnBatchScanFilter,
+        filter: &cassie_storage::adapter::ColumnBatchScanFilter,
         controls: &QueryExecutionControls,
     ) {
         let staged = self
@@ -241,7 +244,7 @@ impl AuthoritativeSource {
     fn push_persisted(
         &mut self,
         columns: &mut [Vec<Value>],
-        memory: &mut crate::runtime::QueryMemoryReservation,
+        memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     ) -> Result<usize, QueryError> {
         let Some((batch, row)) = self.current.as_ref() else {
             return Ok(0);
@@ -318,7 +321,7 @@ pub(super) fn lane_batch(
 
 fn push_staged(
     columns: &mut [Vec<Value>],
-    memory: &mut crate::runtime::QueryMemoryReservation,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
     schema: &[(String, DataType)],
     id: &str,
     payload: &serde_json::Value,

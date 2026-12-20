@@ -63,7 +63,8 @@ pub fn run(sql: &str) -> CancellationCase {
         assert_eq!(wire::error_code(&control), None, "regex positive control");
         let memory_before = current_memory(&cassie);
 
-        let (_guard, selected, resume) = cassie::runtime::pause_next_query_after_regex_search();
+        let (_guard, selected, resume) =
+            cassie_runtime::controls::test_pause::regex::pause_next_query_after_regex_search();
         wire::write_frames(&mut writer, vec![wire::simple_query_frame(sql)]).await;
         let matched =
             tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))

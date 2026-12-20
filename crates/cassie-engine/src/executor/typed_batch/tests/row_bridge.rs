@@ -87,8 +87,8 @@ fn should_preserve_input_on_bridge_admission_denial() {
     let result = from_rows(&controls, &rows, &[0]);
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
     assert_eq!(rows[0].get("n"), Some(&Value::Int64(7)));

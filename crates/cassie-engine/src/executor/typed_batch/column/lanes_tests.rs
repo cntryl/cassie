@@ -1,8 +1,8 @@
 //! Lane-built columns equal value-built columns and admit the same bytes.
 use super::*;
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 use std::time::Instant;
 
 const LANES: i64 = 40;

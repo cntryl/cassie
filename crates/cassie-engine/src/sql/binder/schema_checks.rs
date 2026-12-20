@@ -1,9 +1,10 @@
 //! Canonical Boolean literals in the existing simple comparison CHECK shape.
 
-use super::{AlterTableOperation, BindingContext, CassieError, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::sql::ast::FieldDefinition;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 use std::collections::HashSet;
 
 #[path = "schema_check_literals.rs"]
@@ -157,7 +158,7 @@ fn bind_checks(
             serde_json::Value::String(text) => crate::types::boolean::parse_text(text)
                 .map(serde_json::Value::Bool)
                 .ok_or_else(|| {
-                    crate::app::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("invalid input syntax for type boolean: \"{text}\""),
                     )
@@ -168,7 +169,7 @@ fn bind_checks(
                 } else {
                     "unknown"
                 };
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!(
                         "operator does not exist: boolean {} {right}",

@@ -32,7 +32,7 @@ pub(super) fn search_value<'a>(
     EnumValue::parse_label(descriptor, label)
         .map(|member| Cow::Owned(Value::Typed(TypedValue::Enum(member))))
         .map_err(|error| {
-            QueryError::Cassie(crate::app::CassieError::from(
+            QueryError::Cassie(cassie_runtime::CassieError::from(
                 crate::executor::filter::enum_cast::input_diagnostic(&error),
             ))
         })

@@ -1,9 +1,10 @@
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::runtime::QueryExecutionControls;
+use super::{Cassie, CassieSession, QueryError};
 use crate::sql::ast::{
     AlterRoleStatement, CreateRoleStatement, DatabaseConnectPrivilegeStatement, DropRoleStatement,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 pub(super) fn create_role(
     cassie: &Cassie,
@@ -66,7 +67,9 @@ pub(super) fn grant_database_connect(
     statement: &DatabaseConnectPrivilegeStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    let actor = session.ok_or(QueryError::Cassie(crate::app::CassieError::Unauthorized))?;
+    let actor = session.ok_or(QueryError::Cassie(
+        cassie_runtime::CassieError::Unauthorized,
+    ))?;
     let output = empty_command("GRANT", controls)?;
     if let Some(object) = &statement.object {
         cassie
@@ -92,7 +95,9 @@ pub(super) fn revoke_database_connect(
     statement: &DatabaseConnectPrivilegeStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    let actor = session.ok_or(QueryError::Cassie(crate::app::CassieError::Unauthorized))?;
+    let actor = session.ok_or(QueryError::Cassie(
+        cassie_runtime::CassieError::Unauthorized,
+    ))?;
     let output = empty_command("REVOKE", controls)?;
     if let Some(object) = &statement.object {
         cassie

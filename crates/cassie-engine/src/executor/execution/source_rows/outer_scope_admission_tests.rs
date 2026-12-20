@@ -1,7 +1,7 @@
 //! Observe fresh clone backing at the actual source attachment seam.
 use super::{attach_outer_scope, BatchRow};
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -43,7 +43,10 @@ fn should_admit_fresh_outer_scope_attachment_backing() {
 
 fn admitted_row(
     controls: &QueryExecutionControls,
-) -> (BatchRow, Arc<crate::runtime::QueryMemoryReservation>) {
+) -> (
+    BatchRow,
+    Arc<cassie_runtime::controls::QueryMemoryReservation>,
+) {
     let row = BatchRow::new(vec![
         (
             "outer.a".into(),
@@ -107,7 +110,7 @@ fn should_reject_outer_scope_attachment_below_admitted_peak() {
     assert!(matches!(
         result,
         Err(crate::executor::QueryError::Cassie(
-            crate::app::CassieError::ResourceLimit(_)
+            cassie_runtime::CassieError::ResourceLimit(_)
         ))
     ));
     assert_eq!(tight.current_query_memory_bytes(), original);
@@ -119,7 +122,7 @@ fn should_reject_outer_scope_attachment_below_admitted_peak() {
 #[test]
 fn should_cancel_before_outer_scope_attachment_copy() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits {
             query_memory_budget_bytes: 4 * 1024 * 1024,

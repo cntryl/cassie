@@ -1,9 +1,10 @@
 //! Statement-cache laws: repeated text parses once, and every input the parse
 //! reads (catalog types, search path, transaction-local catalog) keys the reuse.
 
-use crate::app::{Cassie, CassieError, CassieSession};
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_runtime::CassieError;
 
 const FIELD_B: &str = "SELECT ('(1,2)'::pair).b AS b";
 

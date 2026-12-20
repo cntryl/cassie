@@ -3,8 +3,8 @@ use std::time::Instant;
 use super::decode_text_parameter;
 use crate::config::CassieRuntimeLimits;
 use crate::pgwire::connection::extended::ExtendedQueryError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())
@@ -179,7 +179,7 @@ fn should_report_jsonb_syntax_errors_with_type_input_sqlstate() {
 #[test]
 fn should_keep_json_parse_control_error_as_the_original_cassie_error() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     cancellation.cancel();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
@@ -271,7 +271,7 @@ fn should_admit_fallback_temporal_text_after_releasing_tokenization_scratch() {
 #[test]
 fn should_preserve_query_cancellation_for_temporal_text_bind() {
     // Arrange
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

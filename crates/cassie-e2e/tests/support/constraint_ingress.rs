@@ -1,7 +1,8 @@
-use cassie::app::{Cassie, CassieError, CassieSession};
-use cassie::executor::QueryResult;
+use cassie::app::{Cassie, CassieSession};
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 pub(super) struct Fixture {
     session: CassieSession,
     pub(super) cassie: Cassie,

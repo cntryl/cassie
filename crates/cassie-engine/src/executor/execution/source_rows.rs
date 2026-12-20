@@ -35,16 +35,16 @@ use std::collections::HashMap;
 use crate::catalog::qualifier_variants;
 use crate::catalog::virtual_views;
 use crate::executor::semantic::SemanticKey;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem, SelectSet, SetOperator};
 use crate::types::{DataType, Schema, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
     batch, filter, row_signature, Batch, BatchRow, CassieSession, FunctionMeta, LogicalPlan,
     QueryError,
 };
 
-type SetMemory = Vec<crate::runtime::QueryMemoryReservation>;
+type SetMemory = Vec<cassie_runtime::controls::QueryMemoryReservation>;
 
 pub(super) fn schema_text_fields(schema: &Schema) -> Vec<String> {
     schema
@@ -71,7 +71,7 @@ pub(super) fn clone_outer_row(
     outer_row: &BatchRow,
     controls: &QueryExecutionControls,
 ) -> Result<BatchRow, QueryError> {
-    use crate::executor::retained_memory::add;
+    use cassie_runtime::memory::retained::add;
     use std::mem::size_of;
     super::super::check_timeout(controls)?;
     let bytes = add(
@@ -80,7 +80,7 @@ pub(super) fn clone_outer_row(
             outer_row.pending_lookup_bytes()?,
         )?,
         size_of::<BatchRow>()
-            + size_of::<crate::runtime::QueryMemoryReservation>()
+            + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
             + 4 * size_of::<usize>(),
     )?;
     let memory = std::sync::Arc::new(controls.reserve_query_memory(bytes)?);
@@ -110,7 +110,7 @@ pub(super) fn attach_outer_scope(
 /// Logical source intent is independent of result-admission and page caps.
 pub(in crate::executor::execution) fn source_traversal(
     plan: &LogicalPlan,
-) -> crate::midge::adapter::RowTraversal {
+) -> cassie_storage::adapter::RowTraversal {
     if plan.limit_value().is_some()
         && plan.order.is_empty()
         && plan.group_by.is_empty()
@@ -124,9 +124,9 @@ pub(in crate::executor::execution) fn source_traversal(
             .iter()
             .any(|item| matches!(item, SelectItem::WindowFunction { .. }))
     {
-        crate::midge::adapter::RowTraversal::VisitedRows
+        cassie_storage::adapter::RowTraversal::VisitedRows
     } else {
-        crate::midge::adapter::RowTraversal::CompleteSource
+        cassie_storage::adapter::RowTraversal::CompleteSource
     }
 }
 
@@ -328,6 +328,113 @@ pub(super) fn project_rows_to_schema(
         );
     }
     Ok(projected)
+}
+
+/// Runs the whole-plan projection's DISTINCT and reports completed work.
+pub(super) fn apply_projected_distinct(
+    projected: &mut crate::executor::projection::OwnedExpanded,
+    controls: &QueryExecutionControls,
+    terminal_key: Option<TerminalDistinctKey>,
+) -> Result<(), QueryError> {
+    let row_count = |batches: &[Batch]| batches.iter().map(Vec::len).sum::<usize>();
+    let input_rows = tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE)
+        .then(|| row_count(projected.batches()));
+    let unique =
+        if let Some(key) = terminal_key.filter(|_| !controls.uses_relational_cte_boundary()) {
+            key.proves_unique(projected.batches(), controls)?
+        } else {
+            false
+        };
+    if unique {
+        projected.require_accounted_flatten(controls)?;
+    } else {
+        projected.transform(|batches| distinct_batches(batches, controls))?;
+    }
+    super::ensure_query_memory_budget(controls, projected.batches())?;
+    if unique {
+        controls.check_interruption()?;
+        crate::executor::typed_batch::relational_diagnostics::publish(
+            "distinct",
+            "verified_terminal_order",
+        );
+    }
+    if let Some(input_rows) = input_rows {
+        tracing::trace!(target: "cassie::typed_profile", event = "projection_distinct_work",
+            path = if unique { "verified_terminal_order" } else { "generic" },
+            input_rows, generic_input_rows = if unique { 0 } else { input_rows },
+            output_rows = row_count(projected.batches()),
+        );
+    }
+    Ok(())
+}
+
+/// A direct projected ordinal from a successfully completed terminal chain.
+#[derive(Clone, Copy)]
+pub(super) struct TerminalDistinctKey {
+    column: usize,
+    width: usize,
+    descending: bool,
+}
+
+impl TerminalDistinctKey {
+    pub(super) const fn new(column: usize, width: usize, descending: bool) -> Self {
+        Self {
+            column,
+            width,
+            descending,
+        }
+    }
+
+    fn proves_unique(
+        self,
+        batches: &[Batch],
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, QueryError> {
+        controls.check_interruption()?;
+        let mut previous = None;
+        for (position, row) in batches.iter().flatten().enumerate() {
+            controls.check_interruption_at(position)?;
+            let entries = row.entries();
+            let types = row.data_types();
+            if entries.len() != self.width || (!types.is_empty() && types.len() != self.width) {
+                return Ok(false);
+            }
+            let Some((_, Value::Int64(current))) = entries.get(self.column) else {
+                return Ok(false);
+            };
+            if previous.is_some_and(|prior| {
+                if self.descending {
+                    prior <= *current
+                } else {
+                    prior >= *current
+                }
+            }) {
+                return Ok(false);
+            }
+            if entries
+                .iter()
+                .enumerate()
+                .any(|(slot, (_, value))| !plain_terminal_cell(value, types.get(slot)))
+            {
+                return Ok(false);
+            }
+            previous = Some(*current);
+        }
+        controls.check_interruption()?;
+        Ok(previous.is_some())
+    }
+}
+
+const fn plain_terminal_cell(value: &Value, data_type: Option<&DataType>) -> bool {
+    match data_type {
+        None => matches!(value, Value::Int64(_) | Value::String(_) | Value::Null),
+        Some(DataType::SmallInt | DataType::Int | DataType::BigInt) => {
+            matches!(value, Value::Int64(_) | Value::Null)
+        }
+        Some(DataType::Text) => matches!(value, Value::String(_) | Value::Null),
+        Some(DataType::Null) => matches!(value, Value::Null),
+        _ => false,
+    }
 }
 
 pub(super) fn distinct_batches(
@@ -540,8 +647,8 @@ fn sort_union_all_rows(
     right: Vec<BatchRow>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
     use crate::executor::semantic::SemanticValue;
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
     let count = add(left.len(), right.len())?;
     let mut bytes = mul(

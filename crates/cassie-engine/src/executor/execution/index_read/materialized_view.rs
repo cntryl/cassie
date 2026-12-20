@@ -127,7 +127,7 @@ pub(in crate::executor::execution) fn execute(
     let Some(output) = publication.active_output_collection() else {
         return Ok(None);
     };
-    let _read = crate::midge::adapter::StatementDataRead::enter_materialized_output(
+    let _read = crate::app::StatementDataRead::enter_materialized_output(
         env.controls,
         &plan.collection,
         output,
@@ -149,7 +149,7 @@ pub(in crate::executor::execution) fn execute(
         return Ok(None);
     }
     output.clone_into(&mut projected.collection);
-    let covered = crate::planner::physical::plan_is_covered_by_index(plan, &index);
+    let covered = cassie_planner::physical::plan_is_covered_by_index(plan, &index);
     let Some(spec) = selected_scalar_spec(
         env.cassie, projected, plan, env.params, index, covered, false,
     )?

@@ -1,8 +1,9 @@
 use serde_json::json;
 
-use super::{affected_groups, MAX_AFFECTED_GROUPS};
+use super::affected_groups;
 use crate::catalog::{RollupDefinition, RollupMeta};
-use crate::midge::adapter::documents::RollupSourceChangeReport;
+use cassie_maintenance::rollups::incremental::MAX_AFFECTED_GROUPS;
+use cassie_storage::adapter::documents::RollupSourceChangeReport;
 
 #[test]
 fn should_fallback_when_a_bounded_change_report_targets_more_than_256_groups() {

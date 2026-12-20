@@ -1,8 +1,8 @@
 use super::{HashJoin, HashJoinBuild};
 use crate::executor::typed_batch::TypedBatch;
-use crate::runtime::QueryExecutionControls;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[test]
 fn should_preserve_typed_join_row_semantics_in_capped_batches() {
@@ -319,8 +319,8 @@ fn should_admit_hash_chain_before_demanding_any_build_lane() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::ResourceLimit(_))
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
     ));
     assert!(!called.get());
     drop(occupied);
@@ -330,7 +330,7 @@ fn should_admit_hash_chain_before_demanding_any_build_lane() {
 fn should_release_native_hash_state_when_build_is_canceled() {
     // Arrange
     let limits = crate::config::CassieRuntimeLimits::default();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
@@ -358,8 +358,8 @@ fn should_release_native_hash_state_when_build_is_canceled() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(controls.current_query_memory_bytes(), before);
 }
@@ -368,7 +368,7 @@ fn should_release_native_hash_state_when_build_is_canceled() {
 fn should_release_match_maps_when_hot_key_expansion_is_canceled() {
     // Arrange
     let limits = crate::config::CassieRuntimeLimits::default();
-    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &limits,
         std::time::Instant::now(),
@@ -399,8 +399,8 @@ fn should_release_match_maps_when_hot_key_expansion_is_canceled() {
 
     // Assert
     assert!(matches!(
-        result.map_err(crate::app::CassieError::from),
-        Err(crate::app::CassieError::QueryCanceled)
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(ticks.get(), 3);
     assert_eq!(controls.current_query_memory_bytes(), before);
@@ -562,4 +562,204 @@ fn should_match_integer_build_keys_exactly_for_every_numeric_probe() {
     assert_eq!(build.build_rows(), 3);
     assert_eq!(from_integers, [(0, Some(0)), (0, Some(2)), (3, Some(3))]);
     assert_eq!(from_floats, [(0, Some(0)), (0, Some(2)), (2, Some(3))]);
+}
+
+#[test]
+fn should_share_checked_match_positions_within_each_input_domain() {
+    // Arrange
+    let controls = controls();
+    let schema = [
+        ("key".to_owned(), DataType::BigInt),
+        ("payload".to_owned(), DataType::BigInt),
+    ];
+    let left = TypedBatch::from_columns(
+        &controls,
+        &schema,
+        &[
+            vec![Value::Int64(1), Value::Int64(2), Value::Int64(1)],
+            vec![Value::Int64(10), Value::Int64(20), Value::Int64(30)],
+        ],
+        3,
+        Some(&[2, 0, 2, 1]),
+    )
+    .expect("left source");
+    let right = TypedBatch::from_columns(
+        &controls,
+        &schema,
+        &[
+            vec![Value::Int64(2), Value::Int64(1), Value::Int64(1)],
+            vec![Value::Int64(200), Value::Null, Value::Int64(101)],
+        ],
+        3,
+        Some(&[2, 1, 0]),
+    )
+    .expect("right source");
+    let mut join = HashJoin::new(
+        &controls,
+        &left,
+        &right,
+        (0, 0, NumericComparisonDomain::Exact, false),
+        false,
+        7,
+        |_| Ok(()),
+    )
+    .expect("hash join");
+
+    // Act
+    let batch = join.next_batch(7).expect("probe").expect("matches").batch;
+    drop(join);
+    drop(left);
+    drop(right);
+
+    // Assert
+    let columns = batch.columns.get();
+    assert!(columns[0].shares_position_owner(&columns[1]));
+    assert!(columns[2].shares_position_owner(&columns[3]));
+    assert!(!columns[0].shares_position_owner(&columns[2]));
+    let pairs = (0..batch.len())
+        .map(|lane| (batch.value(1, lane).unwrap(), batch.value(3, lane).unwrap()))
+        .collect::<Vec<_>>();
+    let first = Value::Int64(101);
+    assert_eq!(
+        pairs,
+        [
+            (Value::Int64(30), first.clone()),
+            (Value::Int64(30), Value::Null),
+            (Value::Int64(10), first.clone()),
+            (Value::Int64(10), Value::Null),
+            (Value::Int64(30), first),
+            (Value::Int64(30), Value::Null),
+            (Value::Int64(20), Value::Int64(200)),
+        ]
+    );
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_preserve_outer_nulls_in_a_batch_with_composed_left_columns() {
+    // Arrange
+    use crate::executor::typed_batch::Column;
+
+    let controls = controls();
+    let source = Column::from_values(
+        &controls,
+        &DataType::BigInt,
+        &[Value::Int64(51), Value::Int64(72), Value::Int64(93)],
+    )
+    .expect("source column");
+    let composed = source
+        .slice(&controls, 1, 2)
+        .expect("slice")
+        .gather(&controls, &[1, 0])
+        .expect("gather");
+    let direct = Column::from_values(
+        &controls,
+        &DataType::BigInt,
+        &[Value::Int64(3), Value::Int64(4)],
+    )
+    .expect("direct column");
+    let left = TypedBatch::from_views(
+        &controls,
+        &[
+            ("key".into(), DataType::BigInt),
+            ("payload".into(), DataType::BigInt),
+        ],
+        &[composed, direct],
+        2,
+        None,
+    )
+    .expect("left source");
+    let right = batch(
+        &controls,
+        DataType::BigInt,
+        vec![Value::Int64(50), Value::Null],
+    );
+
+    // Act
+    let output = super::gather_output(
+        &controls,
+        &left,
+        &right,
+        &[1, 0, 1],
+        &[None, Some(0), Some(1)],
+    )
+    .expect("outer output");
+
+    // Assert
+    let rows = (0..output.len())
+        .map(|lane| {
+            (
+                output.value(0, lane).unwrap(),
+                output.value(1, lane).unwrap(),
+                output.value(2, lane).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            (Value::Int64(72), Value::Int64(4), Value::Null),
+            (Value::Int64(93), Value::Int64(3), Value::Int64(50)),
+            (Value::Int64(72), Value::Int64(4), Value::Null),
+        ]
+    );
+}
+
+#[test]
+fn should_release_provisional_join_maps_after_a_budget_refusal() {
+    // Arrange
+    let source_controls = controls();
+    let left = batch(
+        &source_controls,
+        DataType::BigInt,
+        vec![Value::Int64(2), Value::Int64(3)],
+    );
+    let right = batch(
+        &source_controls,
+        DataType::BigInt,
+        vec![Value::Int64(5), Value::Int64(7)],
+    );
+    let retained_input_bytes = source_controls.current_query_memory_bytes();
+    let output = |controls: &QueryExecutionControls| {
+        super::gather_output(
+            controls,
+            &left,
+            &right,
+            &[1, 0, 1],
+            &[Some(1), Some(0), Some(1)],
+        )
+    };
+    let probe = controls();
+    drop(output(&probe).expect("measure admitted output"));
+    let peak = probe.peak_query_memory_bytes();
+    let budget = |query_memory_budget_bytes| {
+        QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits {
+                query_memory_budget_bytes,
+                ..crate::config::CassieRuntimeLimits::default()
+            },
+            std::time::Instant::now(),
+        )
+    };
+    let denied = budget(peak - 1);
+    let sufficient = budget(peak);
+
+    // Act
+    let refused = output(&denied);
+    let admitted = output(&sufficient).expect("exact peak");
+
+    // Assert
+    assert!(matches!(
+        refused.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(denied.current_query_memory_bytes(), 0);
+    assert_eq!(
+        source_controls.current_query_memory_bytes(),
+        retained_input_bytes
+    );
+    assert_eq!(admitted.value(0, 1).unwrap(), Value::Int64(2));
+    drop(admitted);
+    assert_eq!(sufficient.current_query_memory_bytes(), 0);
 }

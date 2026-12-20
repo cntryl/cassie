@@ -1,4 +1,4 @@
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[path = "errors/parameter_semantic.rs"]
 mod parameter_semantic;

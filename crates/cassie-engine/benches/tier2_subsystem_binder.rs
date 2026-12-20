@@ -6,12 +6,11 @@ mod workloads;
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_engine::{
-    catalog::Catalog,
-    config::CassieRuntimeLimits,
-    runtime::QueryExecutionControls,
-    sql::{self, ast::ParsedStatement},
-};
+use cassie_engine::catalog::Catalog;
+use cassie_engine::config::CassieRuntimeLimits;
+use cassie_engine::sql;
+use cassie_engine::sql::ast::ParsedStatement;
+use cassie_runtime::controls::QueryExecutionControls;
 
 const ADMISSION_INVOCATIONS_PER_SAMPLE: usize = 8_192;
 const PARAMETERS: usize = 128;

@@ -38,7 +38,7 @@ fn should_format_time_values_using_interval_fields() {
     for field in ["DAY", "MON", "AD", "D", "ID", "TZ", "TZH", "TZM", "OF"] {
         let error = fixture.execute(&format!("SELECT to_char(TIME '12:34:56', '{field}')"));
         assert!(
-            matches!(error, Err(cassie::app::CassieError::Diagnostic(error))
+            matches!(error, Err(cassie_runtime::CassieError::Diagnostic(error))
             if error.sql_state == "22007"
                 && error.message == "invalid format specification for an interval value"
                 && error.hint.as_deref() == Some("Intervals are not tied to specific calendar dates.")),
@@ -239,7 +239,7 @@ fn should_validate_date_conversion_before_an_empty_but_not_null_format() {
 
             // Assert
             assert!(
-                matches!(result, Err(cassie::app::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date out of range for timestamp"),
+                matches!(result, Err(cassie_runtime::CassieError::TypeInput(error)) if error.sqlstate == "22008" && error.message == "date out of range for timestamp"),
                 "{date} / {template:?}"
             );
         }
@@ -425,7 +425,7 @@ fn should_reject_postgresql_interval_only_invalid_format_fields() {
 
         // Assert
         assert!(
-            matches!(result, Err(cassie::app::CassieError::Diagnostic(error))
+            matches!(result, Err(cassie_runtime::CassieError::Diagnostic(error))
                 if error.sql_state == "22007"
                     && error.message == "invalid format specification for an interval value"
                     && error.hint.as_deref() == Some("Intervals are not tied to specific calendar dates.")),
@@ -456,7 +456,7 @@ fn should_reject_postgresql_interval_only_invalid_format_fields() {
     assert!(mixed_case_month.is_ok());
     assert!(adjacent.is_ok());
     assert!(
-        matches!(earlier_extreme, Err(cassie::app::CassieError::Diagnostic(error)) if error.sql_state == "22007")
+        matches!(earlier_extreme, Err(cassie_runtime::CassieError::Diagnostic(error)) if error.sql_state == "22007")
     );
     assert!(timestamp.is_ok());
 }

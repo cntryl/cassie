@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
-use super::{current_time_millis, Cassie, CassieError};
+use super::{current_time_millis, Cassie};
 use crate::catalog::{
     ProjectionConsistencyReportMeta, ProjectionManifestHashMetadata,
     ProjectionManifestRangeSummary, ProjectionManifestRootSummary,
     ProjectionManifestRowHashSummary, ProjectionVerificationManifest,
 };
+use cassie_runtime::CassieError;
 
 const PROJECTION_MANIFEST_VERSION: u16 = 1;
 const DEFAULT_MANIFEST_TTL_MS: u64 = 86_400_000;
@@ -39,7 +40,7 @@ impl Cassie {
         projection: &str,
         options: ProjectionManifestExportOptions,
     ) -> Result<ProjectionVerificationManifest, CassieError> {
-        let crate::midge::adapter::ProjectionManifestSnapshot {
+        let cassie_storage::adapter::ProjectionManifestSnapshot {
             metadata,
             root,
             ranges,
@@ -380,7 +381,7 @@ fn manifest_is_unverifiable(manifest: &ProjectionVerificationManifest) -> bool {
 }
 
 fn root_hash_metadata(
-    root: &crate::midge::adapter::RootHashRecord,
+    root: &cassie_storage::adapter::RootHashRecord,
 ) -> ProjectionManifestHashMetadata {
     ProjectionManifestHashMetadata {
         algorithm: root.algorithm.clone(),
@@ -392,7 +393,7 @@ fn root_hash_metadata(
     }
 }
 
-fn root_summary(root: &crate::midge::adapter::RootHashRecord) -> ProjectionManifestRootSummary {
+fn root_summary(root: &cassie_storage::adapter::RootHashRecord) -> ProjectionManifestRootSummary {
     ProjectionManifestRootSummary {
         digest: root.digest.clone(),
         row_count: root.row_count,
@@ -402,7 +403,9 @@ fn root_summary(root: &crate::midge::adapter::RootHashRecord) -> ProjectionManif
     }
 }
 
-fn range_summary(range: &crate::midge::adapter::RangeHashRecord) -> ProjectionManifestRangeSummary {
+fn range_summary(
+    range: &cassie_storage::adapter::RangeHashRecord,
+) -> ProjectionManifestRangeSummary {
     ProjectionManifestRangeSummary {
         range_id: range.range_id,
         first_row_id: range.first_row_id.clone(),
@@ -414,7 +417,9 @@ fn range_summary(range: &crate::midge::adapter::RangeHashRecord) -> ProjectionMa
     }
 }
 
-fn row_hash_summary(row: crate::midge::adapter::RowHashRecord) -> ProjectionManifestRowHashSummary {
+fn row_hash_summary(
+    row: cassie_storage::adapter::RowHashRecord,
+) -> ProjectionManifestRowHashSummary {
     ProjectionManifestRowHashSummary {
         row_id: row.row_id,
         digest: row.digest,
@@ -423,14 +428,14 @@ fn row_hash_summary(row: crate::midge::adapter::RowHashRecord) -> ProjectionMani
     }
 }
 
-fn stored_hash_state(state: &crate::midge::adapter::StoredHashState) -> &'static str {
+fn stored_hash_state(state: &cassie_storage::adapter::StoredHashState) -> &'static str {
     match state {
-        crate::midge::adapter::StoredHashState::Current => "current",
-        crate::midge::adapter::StoredHashState::Stale => "stale",
-        crate::midge::adapter::StoredHashState::Incomplete => "incomplete",
-        crate::midge::adapter::StoredHashState::Incompatible => "incompatible",
-        crate::midge::adapter::StoredHashState::Empty => "empty",
-        crate::midge::adapter::StoredHashState::Tombstone => "missing",
+        cassie_storage::adapter::StoredHashState::Current => "current",
+        cassie_storage::adapter::StoredHashState::Stale => "stale",
+        cassie_storage::adapter::StoredHashState::Incomplete => "incomplete",
+        cassie_storage::adapter::StoredHashState::Incompatible => "incompatible",
+        cassie_storage::adapter::StoredHashState::Empty => "empty",
+        cassie_storage::adapter::StoredHashState::Tombstone => "missing",
     }
 }
 

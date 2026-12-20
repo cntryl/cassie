@@ -1,11 +1,13 @@
 //! Bound query execution; wire output is validated before cache hits or writes.
 
-use super::{
-    Cassie, CassieError, CassieSession, ExecutionMode, QueryExecutionControls, QueryResult,
-    QueryStatement, Value,
-};
+use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::app::session::PublicationFenceScope;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
+use crate::app::StatementReadControls;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 type OutputScope<'a> = (
     &'a QueryExecutionControls,
@@ -17,7 +19,7 @@ struct BoundPlan {
     physical: std::sync::Arc<crate::planner::physical::PhysicalPlan>,
     provenance: super::PlanCacheProvenance,
     cache_context: super::query::QueryCacheContext,
-    output_columns: Option<Vec<crate::executor::ColumnMeta>>,
+    output_columns: Option<Vec<cassie_runtime::ColumnMeta>>,
 }
 
 /// Execution mode and the session fence a statement holds while it is admitted.
@@ -450,7 +452,7 @@ impl Cassie {
         // A new top-level statement never borrows an enclosing read authority.
         // This also protects early transaction/EXPLAIN returns and fresh gated
         // commit validation when embedded execution is nested on one thread.
-        let _entry_read_scope = crate::midge::adapter::StatementReadScope::enter(None);
+        let _entry_read_scope = crate::app::StatementReadScope::enter(None);
         let _entry_overlay_scope = super::SessionReadScope::enter(None);
         let _publication_controls =
             crate::midge::adapter::PublicationControlScope::enter(Some(controls));
@@ -744,7 +746,7 @@ impl Cassie {
         parameters: (Vec<Value>, &[i32]),
         is_select: bool,
         scope: OutputScope<'_>,
-        columns: &mut Option<Vec<crate::executor::ColumnMeta>>,
+        columns: &mut Option<Vec<cassie_runtime::ColumnMeta>>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
         let feedback = self.capture_query_feedback(
@@ -810,18 +812,14 @@ impl Cassie {
     fn enter_bound_statement_read(
         cache_context: &mut super::query::QueryCacheContext,
         controls: &QueryExecutionControls,
-    ) -> (
-        crate::midge::adapter::StatementReadScope,
-        super::SessionReadScope,
-    ) {
+    ) -> (crate::app::StatementReadScope, super::SessionReadScope) {
         if let (Some(key), Some(owner)) = (
             cache_context.exec_cache_key.as_mut(),
             controls.statement_read(),
         ) {
             key.data_epoch = owner.data_epoch();
         }
-        let read_scope =
-            crate::midge::adapter::StatementReadScope::enter(controls.statement_read());
+        let read_scope = crate::app::StatementReadScope::enter(controls.statement_read());
 
         let overlay_scope = super::SessionReadScope::enter(
             controls.statement_read().and_then(|owner| owner.overlay()),
@@ -873,7 +871,7 @@ impl Cassie {
         physical: &crate::planner::physical::PhysicalPlan,
         wire: (&[i32], &[i32], bool),
         controls: &QueryExecutionControls,
-    ) -> Result<Option<Vec<crate::executor::ColumnMeta>>, CassieError> {
+    ) -> Result<Option<Vec<cassie_runtime::ColumnMeta>>, CassieError> {
         let (parameter_type_oids, declared_oids, wire_output) = wire;
         if !parameter_type_oids.is_empty() {
             super::query_parameters::validate_plan_parameters(

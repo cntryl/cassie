@@ -1,8 +1,9 @@
 //! READ COMMITTED may retarget a failed proposal; RR never retries it.
 
 use super::{execute_insert_conflict_update, find_insert_conflict_row_id};
-use super::{Cassie, CassieSession, InsertExecutionContext, QueryError, QueryExecutionControls};
-use crate::app::CassieError;
+use super::{Cassie, CassieSession, InsertExecutionContext, QueryError};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 pub(crate) fn resolve_transaction_conflict_intents(
     cassie: &Cassie,

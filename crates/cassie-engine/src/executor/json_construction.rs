@@ -1,10 +1,11 @@
 //! Private SQL-to-JSON conversion shared by scalar builders and collections.
-use crate::app::CassieError;
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::CassieError;
 
 mod arrays;
 
@@ -186,7 +187,7 @@ pub(super) fn scalar_key_text(
 
 pub(super) fn workspace_bytes(bytes: usize) -> Result<usize, CassieError> {
     add(
-        crate::runtime::accounted::json::serialized_decode_bytes(bytes)?,
+        cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?,
         mul(bytes.max(8), 8)?,
     )
 }
@@ -293,7 +294,7 @@ pub(super) fn typing_bytes<R: crate::executor::batch::RowAccess + ?Sized>(
         bytes = add(
             bytes,
             mul(
-                crate::executor::retained_memory::data_type_clone_bytes(kind)?,
+                cassie_runtime::memory::retained::data_type_clone_bytes(kind)?,
                 4,
             )?,
         )?;

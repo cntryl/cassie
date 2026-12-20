@@ -182,9 +182,7 @@ fn should_keep_the_table_row_type_revision_across_restart() {
             .map(|collection| collection.name)
             .find(|name| name.rsplit('.').next() == Some("homes"))
             .expect("homes is registered");
-        cassie
-            .catalog
-            .relation_row_type(&name)
+        cassie_catalog::user_types::relation_row_type(&cassie.catalog, &name, true)
             .expect("row type")
             .revision
     };

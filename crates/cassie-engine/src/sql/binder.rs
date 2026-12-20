@@ -3,6 +3,7 @@ pub(crate) mod array_outputs;
 mod bound_checks;
 #[path = "binder/database_commands.rs"]
 mod database_commands;
+use crate::catalog::CatalogQueryIndexes;
 use database_commands::{bind_create_database_statement, bind_drop_database_statement};
 mod function_casts;
 #[path = "binder/function_validation.rs"]
@@ -20,6 +21,8 @@ pub(crate) use graph_table::{
     property_types as graph_table_property_types, resolve_graph,
     tables_read as graph_table_tables_read,
 };
+mod coalesce_coercion;
+mod coalesce_results;
 #[path = "binder/grouped_projection.rs"]
 mod grouped_projection;
 mod grouping_indicator;
@@ -37,6 +40,8 @@ mod like_predicates;
 mod pagination_references;
 #[path = "binder/record_sources.rs"]
 mod record_sources;
+#[cfg(test)]
+mod result_coercion;
 #[path = "binder/string_operators.rs"]
 mod string_operators;
 mod symmetric_between;
@@ -48,12 +53,6 @@ pub(crate) mod unary_numeric;
 pub(crate) mod values;
 #[path = "binder/weighted_paths.rs"]
 mod weighted_paths;
-pub(crate) use coalesce_coercion::has_float_domain as coalesce_has_float_domain;
-mod coalesce_coercion;
-mod result_coercion;
-pub(crate) use result_coercion::case_operand as generated_float_coercion_case_operand;
-pub(crate) use result_coercion::original_operand as generated_float_coercion_operand;
-mod coalesce_results;
 pub(crate) use coalesce_results::validate_plan as validate_coalesce_plan;
 #[path = "binder/boolean_parameters.rs"]
 mod boolean_parameters;
@@ -73,8 +72,7 @@ pub(crate) use boolean_bindings::bind_boolean_parameters;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::app::{CassieError, CatalogObjectKind};
-use crate::catalog::{virtual_views, Catalog, CollectionSchema, IndexMeta};
+use crate::catalog::{virtual_views, Catalog, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -89,6 +87,8 @@ use crate::sql::ast::{
     ReindexTarget, RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
 };
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
 #[derive(Clone)]
 struct CteBinding {
@@ -141,17 +141,14 @@ pub(crate) use numeric_outputs::infer_plan_output_contract;
 mod alias_admission;
 #[path = "binder/aliases.rs"]
 mod aliases;
-#[path = "binder/json_predicates.rs"]
-mod json_predicates;
-#[path = "binder/own_qualifier.rs"]
-mod own_qualifier;
-#[path = "binder/whole_row.rs"]
-mod whole_row;
-pub(crate) use aliases::qualifier as alias_row_qualifier;
 #[path = "binder/cte_bodies.rs"]
 pub(crate) mod cte_bodies;
+#[path = "binder/json_predicates.rs"]
+mod json_predicates;
 #[path = "binder/nested_qualifiers.rs"]
 mod nested_qualifiers;
+#[path = "binder/own_qualifier.rs"]
+mod own_qualifier;
 #[path = "binder/projections.rs"]
 mod projections;
 #[path = "binder/recursive.rs"]
@@ -165,6 +162,8 @@ mod schema;
 mod schema_sequences;
 #[path = "binder/vector_dependencies.rs"]
 mod vector_dependencies;
+#[path = "binder/whole_row.rs"]
+mod whole_row;
 pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_extension};
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
@@ -186,12 +185,14 @@ mod validation;
 #[path = "binder/wildcard.rs"]
 mod wildcard;
 
+use cassie_binder::BindingContext;
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,
     bind_enforce_retention_policy, bind_insert, bind_update,
 };
 use comments::bind_comment_on;
+pub(crate) use context::effective_search_path;
 pub(crate) use context::normalize_database_name;
 pub(crate) use context::normalize_new_relation_name;
 pub(crate) use context::normalize_new_relation_path;
@@ -200,8 +201,6 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-pub use context::BindingContext;
-pub(crate) use inference::common_case_type;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
 #[doc(hidden)]
@@ -506,7 +505,7 @@ fn bind_catalog_route(
     catalog: &Catalog,
     raw_sql: &str,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ParsedStatement, CassieError> {
     match statement {
         CatalogStatement::CommentOn(statement) => bind_catalog_statement(
@@ -711,7 +710,7 @@ fn bind_catalog_routine_or_index_route(
     catalog: &Catalog,
     statement: CatalogRoutineOrIndexStatement,
     context: &BindingContext,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ParsedStatement, CassieError> {
     match statement {
         CatalogRoutineOrIndexStatement::CreateFunction(statement) => bind_catalog_statement(

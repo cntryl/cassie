@@ -14,6 +14,7 @@ pub use cassie_engine::{
 };
 
 pub use cassie_engine::{
-    Cassie, CassieError, CassieRuntimeConfig, CassieRuntimeConfigState, CassieSession,
-    DatabaseBackupStream, DatabaseRestoreSession,
+    Cassie, CassieRuntimeConfig, CassieRuntimeConfigState, CassieSession, DatabaseBackupStream,
+    DatabaseRestoreSession,
 };
+pub use cassie_runtime::CassieError;

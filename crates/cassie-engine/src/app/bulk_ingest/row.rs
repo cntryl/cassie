@@ -1,9 +1,11 @@
 //! Per-row conversion of decoded COPY fields into document payloads.
 
 use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
-use crate::app::{CassieError, DiagnosticError};
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 pub(super) struct CopyInputRow<'a> {
     pub(super) row_id: Option<String>,
@@ -56,7 +58,7 @@ pub(super) fn convert_copy_row<'a>(
                     continue;
                 }
                 if value.is_none() && matches!(field.data_type, DataType::Json | DataType::Jsonb) {
-                    crate::runtime::owned_memory::grow_vec(
+                    cassie_runtime::memory::owned::grow_vec(
                         &mut explicit_json_nulls,
                         1,
                         &mut null_memory,
@@ -76,7 +78,7 @@ pub(super) fn convert_copy_row<'a>(
                             memory.absorb(field_memory);
                         }
                         memory.try_grow(
-                            crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                            cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
                                 .saturating_add(field.name.len()),
                         )?;
                         payload.insert(field.name.clone(), value);
@@ -84,7 +86,7 @@ pub(super) fn convert_copy_row<'a>(
                     Err(error) if options.on_error_ignore && is_copy_input_error(&error) => {
                         let mut diagnostic_memory = diagnostic_memory.expect("admitted diagnostic");
                         diagnostic_memory.try_grow(field.name.len().saturating_add(
-                            crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
+                            cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
                         ))?;
                         return Ok(CopyRowOutcome::Skipped(CopySkippedRow {
                             line,

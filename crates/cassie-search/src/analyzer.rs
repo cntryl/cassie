@@ -231,9 +231,18 @@ impl AnalyzerConfig {
             .then(|| rust_stemmers::Stemmer::create(rust_stemmers::Algorithm::English))
     }
 
-    /// Folds `input` as `analyze` does and maps every folded byte back to the
-    /// source character range it came from.
-    fn fold_with_origins(&self, input: &str) -> (String, Vec<(usize, usize)>) {
+    /// Folds `input` as `analyze` does. ASCII keeps its source byte offsets.
+    /// Other input maps each folded byte to its original character range.
+    fn fold_with_origins(&self, input: &str) -> (String, Option<Vec<(usize, usize)>>) {
+        if input.is_ascii() {
+            let folded = if self.case_folding {
+                input.to_ascii_lowercase()
+            } else {
+                input.to_owned()
+            };
+            return (folded, None);
+        }
+
         let mut folded = String::with_capacity(input.len());
         let mut origins: Vec<(usize, usize)> = Vec::with_capacity(input.len());
         // `str::to_lowercase` is char-wise except for the context-sensitive final
@@ -271,7 +280,7 @@ impl AnalyzerConfig {
             origins.resize(folded.len(), (start, end));
         }
 
-        (folded, origins)
+        (folded, Some(origins))
     }
 
     /// Returns the byte ranges of `input` whose analyzed tokens equal one of `terms`.
@@ -285,6 +294,7 @@ impl AnalyzerConfig {
             return Vec::new();
         }
         let (folded, origins) = self.fold_with_origins(input);
+        let origins = origins.as_deref();
         let stemmer = self.stemmer();
         let mut spans: Vec<(usize, usize)> = Vec::new();
         let mut token_start: Option<usize> = None;
@@ -304,7 +314,7 @@ impl AnalyzerConfig {
                     }
                     let term = self.canonical_term(stem_token(stemmer.as_ref(), raw));
                     if terms.contains(&term) {
-                        let span = (origins[start].0, origins[index - 1].1);
+                        let span = source_span(origins, start, index);
                         if spans.last().is_none_or(|last| span.0 >= last.1) {
                             spans.push(span);
                         }
@@ -322,6 +332,7 @@ impl AnalyzerConfig {
     #[must_use]
     pub fn token_occurrences(&self, input: &str) -> Vec<TokenOccurrence> {
         let (folded, origins) = self.fold_with_origins(input);
+        let origins = origins.as_deref();
         let stemmer = self.stemmer();
         let mut occurrences = Vec::new();
         let mut position = 0u32;
@@ -341,7 +352,7 @@ impl AnalyzerConfig {
                         occurrences.push(TokenOccurrence {
                             position,
                             term: self.canonical_term(stem_token(stemmer.as_ref(), raw)),
-                            span: (origins[start].0, origins[index - 1].1),
+                            span: source_span(origins, start, index),
                         });
                     }
                     position = position.saturating_add(1);
@@ -368,6 +379,12 @@ impl AnalyzerConfig {
             input.to_string()
         }
     }
+}
+
+fn source_span(origins: Option<&[(usize, usize)]>, start: usize, end: usize) -> (usize, usize) {
+    origins.map_or((start, end), |origins| {
+        (origins[start].0, origins[end - 1].1)
+    })
 }
 
 impl TokenizedText {
@@ -473,6 +490,10 @@ fn fold_accents(input: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "analyzer_origin_tests.rs"]
+mod origin_tests;
 
 #[cfg(test)]
 mod tests {

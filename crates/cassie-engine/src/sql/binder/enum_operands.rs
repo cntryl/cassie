@@ -5,10 +5,11 @@
 //! is `22P02`. A `text`-typed operand or a different enum type has no
 //! operator (`42883`).
 use super::super::coalesce_results::ResultTypes;
-use crate::app::{CassieError, DiagnosticError};
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr, FunctionCall};
 use crate::types::array::ParsedTextArrayElement;
 use crate::types::{DataType, EnumRef};
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 fn descriptor(data_type: Option<&DataType>) -> Option<EnumRef> {
     match data_type?.flattened() {

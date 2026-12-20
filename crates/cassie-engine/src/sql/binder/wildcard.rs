@@ -14,12 +14,13 @@ use super::inference::{
     infer_source_schema_with_outer, relation_output_schema,
 };
 use super::{
-    CassieError, Catalog, CommonTableExpression, CteQuery, DataType, FieldSchema, HashMap, HashSet,
-    QuerySource, Schema, SelectItem, SelectStatement,
+    Catalog, CommonTableExpression, CteQuery, DataType, FieldSchema, HashMap, HashSet, QuerySource,
+    Schema, SelectItem, SelectStatement,
 };
 use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
+use cassie_runtime::CassieError;
 
 type WildcardScope = HashMap<String, Vec<FieldSchema>>;
 
@@ -251,13 +252,12 @@ pub(super) fn append_search_cycle_fields(
             (DataType::Null, DataType::Null) => DataType::Text,
             (DataType::Null, other) | (other, DataType::Null) => other,
             (mark, default) if mark == default => mark,
-            (mark, default) => {
-                super::inference::common_case_type(mark, default).ok_or_else(|| {
+            (mark, default) => cassie_binder::conditional::common_case_type(mark, default)
+                .ok_or_else(|| {
                     CassieError::Planner(
                         "CYCLE mark and default values have incompatible types".into(),
                     )
-                })?
-            }
+                })?,
         };
         if !cycle_mark_type_has_inequality_operator(&mark_type) {
             return Err(CassieError::Unsupported(format!(

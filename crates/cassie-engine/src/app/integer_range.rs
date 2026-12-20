@@ -3,7 +3,8 @@
 //! An integer outside a column's range is `22003 numeric_value_out_of_range`
 //! with PostgreSQL's message, not a vector-shape error.
 
-use super::{CassieError, DiagnosticError};
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 fn out_of_range(type_name: &str) -> CassieError {
     DiagnosticError::new("22003", format!("{type_name} out of range")).into()

@@ -1,6 +1,6 @@
-use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 #[test]
 fn should_retire_scalar_literal_coercion_scratch_given_unknown_parameter_when_parse_is_normalized()

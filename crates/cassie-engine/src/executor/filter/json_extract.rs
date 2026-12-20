@@ -1,7 +1,7 @@
 //! JSON field and path extraction without rounding document numbers.
 use super::{json_document, QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::{array, DataType};
+use cassie_runtime::CassieError;
 use serde_json::value::RawValue;
 
 pub(super) fn evaluate(
@@ -79,7 +79,7 @@ pub(super) fn evaluate_path<'a>(
     segments: impl IntoIterator<Item = Option<&'a str>>,
     as_text: bool,
     jsonb: bool,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let mut value = json_document::parse_value(document)?;
     for segment in segments {

@@ -188,7 +188,7 @@ fn append_error_field(payload: &mut Vec<u8>, tag: u8, value: Option<&str>) {
 
 pub(super) async fn write_simple_query_result(
     write_half: &mut (impl AsyncWrite + Unpin),
-    result: crate::executor::QueryResult,
+    result: cassie_runtime::QueryResult,
 ) -> io::Result<()> {
     let columns = result.columns();
     let rows = result.rows();
@@ -258,7 +258,7 @@ pub(super) async fn write_empty_query_response(
 
 pub(super) fn append_row_description_frame(
     frame: &mut Vec<u8>,
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
 ) -> io::Result<()> {
     validate_result_formats(columns, result_formats)?;
@@ -293,7 +293,7 @@ pub(super) fn append_row_description_frame(
 pub(super) fn append_data_row_frame(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
 ) -> io::Result<()> {
@@ -310,7 +310,7 @@ pub(super) fn append_data_row_frame(
 pub(super) fn append_data_row_frame_in(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
     session: &crate::types::extended::temporal::TemporalSession,
@@ -329,11 +329,11 @@ pub(super) fn append_data_row_frame_in(
 pub(super) fn append_result_data_row_frame_in(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
     session: &crate::types::extended::temporal::TemporalSession,
-    result_row: Option<(&crate::executor::QueryResult, usize)>,
+    result_row: Option<(&cassie_runtime::QueryResult, usize)>,
 ) -> io::Result<()> {
     validate_result_formats(columns, result_formats)?;
     ensure_row_width(row, columns)?;
@@ -438,13 +438,13 @@ pub(super) fn is_row_shape_mismatch(error: &io::Error) -> bool {
 
 pub(super) fn ensure_row_widths(
     rows: &[Vec<Value>],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
 ) -> io::Result<()> {
     rows.iter()
         .try_for_each(|row| ensure_row_width(row, columns))
 }
 
-fn ensure_row_width(row: &[Value], columns: &[crate::executor::ColumnMeta]) -> io::Result<()> {
+fn ensure_row_width(row: &[Value], columns: &[cassie_runtime::ColumnMeta]) -> io::Result<()> {
     if row.len() == columns.len() {
         return Ok(());
     }
@@ -680,8 +680,10 @@ pub(super) fn is_backend_frame_too_large(error: &io::Error) -> bool {
     error.to_string() == "pgwire backend frame exceeds 16777216 bytes"
 }
 
-pub(super) fn query_memory_error(error: &io::Error) -> Option<&crate::app::CassieError> {
-    error.get_ref()?.downcast_ref::<crate::app::CassieError>()
+pub(super) fn query_memory_error(error: &io::Error) -> Option<&cassie_runtime::CassieError> {
+    error
+        .get_ref()?
+        .downcast_ref::<cassie_runtime::CassieError>()
 }
 
 fn backend_frame_too_large_error() -> io::Error {

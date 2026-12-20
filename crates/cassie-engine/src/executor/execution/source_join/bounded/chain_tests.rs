@@ -1,6 +1,8 @@
 use crate::app::{Cassie, CassieSession};
+use crate::catalog::CatalogQueryIndexes;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;
+use cassie_storage::adapter::QueryStorageRequest;
 
 pub(super) const FORWARD: &str = "
     SELECT DISTINCT p.id, p.code
@@ -312,7 +314,7 @@ fn should_leave_sessionless_executor_calls_on_the_ordinary_join_path() {
     let parsed = crate::sql::parse_statement(FORWARD).expect("aliased join");
     let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind aliased join");
     let logical = crate::planner::logical::plan(&bound).expect("logical plan");
-    let plan = crate::planner::physical::build(logical);
+    let plan = cassie_planner::physical::build(logical);
 
     // Act
     let result = crate::executor::run(&cassie, plan, vec![]).expect("sessionless execution");
@@ -360,12 +362,9 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
     // Arrange
     let (cassie, session) = fixture();
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
-    let before = crate::midge::adapter::StatementDataRead::capture(
-        &cassie.midge,
-        &cassie.default_database,
-        &controls,
-    )
-    .expect("pin statement before CREATE INDEX");
+    let before =
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement before CREATE INDEX");
     cassie
         .execute_sql(
             &session,
@@ -385,16 +384,13 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
         .catalog
         .collection_storage_id(&table)
         .expect("relation identity");
-    let after = crate::midge::adapter::StatementDataRead::capture(
-        &cassie.midge,
-        &cassie.default_database,
-        &controls,
-    )
-    .expect("pin statement after CREATE INDEX");
+    let after =
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement after CREATE INDEX");
 
     // Act
     let lookup = |owner| {
-        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        let _scope = crate::app::StatementReadScope::enter(Some(owner));
         cassie
             .midge
             .statement_scalar_index_locator(&index, relation_id, &controls.storage_request())
@@ -421,12 +417,8 @@ fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
         .expect("nullable suffix");
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
     let pin = || {
-        crate::midge::adapter::StatementDataRead::capture(
-            &cassie.midge,
-            &cassie.default_database,
-            &controls,
-        )
-        .expect("pin statement")
+        crate::app::StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+            .expect("pin statement")
     };
     let before = pin();
     cassie
@@ -445,7 +437,7 @@ fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
 
     // Act
     let check = |owner, data_type| {
-        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        let _scope = crate::app::StatementReadScope::enter(Some(owner));
         cassie
             .midge
             .statement_scalar_join_schema_matches(

@@ -1,7 +1,18 @@
 use super::super::*;
 use super::controlled_directory::{Directory, Progress};
 use crate::config::CassieRuntimeLimits;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use crate::types::{DataType, FieldSchema, Schema};
+
+/// Legacy-equivalent JSON field decoder: a framed JSON field decodes its whole payload.
+fn decode_directory_value(
+    type_tag: u8,
+    bytes: &[u8],
+) -> Result<serde_json::Value, cassie_runtime::CassieError> {
+    debug_assert_eq!(type_tag, TYPE_JSON);
+    decode_engine_json(bytes)
+}
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
@@ -29,7 +40,7 @@ fn row(entries: &[(u32, u8, u32, u32)], payload: &[u8]) -> Vec<u8> {
 }
 
 fn parse_error(row: &[u8]) -> Option<String> {
-    match RowDirectory::parse(row) {
+    match cassie_storage::row_blob::RowBlobRecord::parse(row) {
         Ok(_) => None,
         Err(error) => Some(error.to_string()),
     }
@@ -54,6 +65,7 @@ fn should_match_legacy_error_priority_for_overlapping_directory_entries() {
         .map(|bytes| {
             let actual = match Directory::parse(bytes, &controls) {
                 Ok(_) => None,
+                Err(cassie_runtime::CassieError::Parse(message)) => Some(message),
                 Err(error) => Some(error.to_string()),
             };
             (
@@ -88,6 +100,7 @@ fn should_match_legacy_errors_for_malformed_directory_prefixes() {
         .map(|bytes| {
             let actual = match Directory::parse(bytes, &controls) {
                 Ok(_) => None,
+                Err(cassie_runtime::CassieError::Parse(message)) => Some(message),
                 Err(error) => Some(error.to_string()),
             };
             (
@@ -140,10 +153,7 @@ fn should_match_legacy_json_span_results_for_unusual_field_encodings() {
         let actual = directory.json_span(field, &controls).expect("field");
         (actual == expected, actual.map(<[u8]>::to_vec))
     });
-    let expected = match RowDirectory::parse(&wrong_tag)
-        .expect("legacy")
-        .decode(field)
-    {
+    let expected = match decode_row(&schema, &wrong_tag) {
         Ok(_) => panic!("accepted tag"),
         Err(error) => error.to_string(),
     };
@@ -210,7 +220,7 @@ fn should_validate_utf8_in_a_borrowed_json_field_before_handoff() {
         .expect_err("legacy")
         .to_string();
     assert!(
-        matches!(result, Err(super::controlled_directory::HandoffError::Cell(crate::runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
+        matches!(result, Err(super::controlled_directory::HandoffError::Cell(cassie_runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
     );
     drop(directory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -237,7 +247,7 @@ fn should_preserve_legacy_syntax_before_later_invalid_utf8() {
     let result = directory.json_cell(&schema.fields[0], &controls);
     // Assert
     assert!(
-        matches!(result, Err(super::controlled_directory::HandoffError::Cell(crate::runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
+        matches!(result, Err(super::controlled_directory::HandoffError::Cell(cassie_runtime::accounted::json_arena::PlainCellError::Syntax(error))) if format!("parse error: {}", error.as_str()) == expected)
     );
     drop(directory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -340,7 +350,7 @@ fn should_release_partial_cell_after_actual_borrowed_field_copy_cancellation() {
     assert!(matches!(
         result,
         Err(super::controlled_directory::HandoffError::Cell(
-            crate::runtime::accounted::json_arena::PlainCellError::Control(
+            cassie_runtime::accounted::json_arena::PlainCellError::Control(
                 CassieError::QueryCanceled
             )
         ))

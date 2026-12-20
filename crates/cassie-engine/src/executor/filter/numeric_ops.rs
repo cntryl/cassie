@@ -6,10 +6,10 @@
 use std::cmp::Ordering;
 
 use super::{BinaryOp, QueryError, ScalarValue};
-use crate::app::CassieError;
 use crate::types::extended::numeric::{math, Numeric};
 use crate::types::extended::TypeInputError;
 use crate::types::typed::TypedValue;
+use cassie_runtime::CassieError;
 
 fn input_error(error: TypeInputError) -> QueryError {
     QueryError::Cassie(CassieError::TypeInput(error))
@@ -144,7 +144,7 @@ pub(super) fn arithmetic_with_resources(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if !matches!(
@@ -205,7 +205,7 @@ fn numeric_arithmetic(
     left: &Numeric,
     op: &BinaryOp,
     right: &Numeric,
-    controls: Option<&crate::runtime::QueryExecutionControls>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::EvaluationMemory>,
 ) -> Result<ScalarValue, QueryError> {
     if *op == BinaryOp::Power {
@@ -246,7 +246,7 @@ fn numeric_arithmetic(
         let mut check = || {
             controls.map_or(
                 Ok(()),
-                crate::runtime::QueryExecutionControls::check_interruption,
+                cassie_runtime::controls::QueryExecutionControls::check_interruption,
             )
         };
         let result =

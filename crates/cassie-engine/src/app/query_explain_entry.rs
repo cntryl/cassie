@@ -1,11 +1,12 @@
-use super::{
-    Arc, Cassie, CassieError, CassieSession, ColumnMeta, Instant, QueryExecutionControls,
-    QueryResult,
-};
+use super::{Arc, Cassie, CassieSession, Instant};
 use crate::app::query_explain::QueryExplainOutput;
 use crate::app::query_metrics::{
     append_explain_analyze, structured_analyze, ExplainAnalyzeDeltas, ExplainAnalyzeReport,
 };
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
 
 impl Cassie {
     pub(in crate::app) fn explain_statement(
@@ -198,8 +199,10 @@ impl Cassie {
         let window = crate::app::query_metrics::StatementWindow::open(controls);
         let started_at = Instant::now();
         let vector_before = self.midge.column_vector_reads_for_diagnostics();
-        let result =
-            controls.with_explain_phase(crate::runtime::ExplainPhase::Execution, None, || {
+        let result = controls.with_explain_phase(
+            cassie_runtime::request::ExplainPhase::Execution,
+            None,
+            || {
                 self.execute_physical_statement_with_parameter_oids_for_operation(
                     session,
                     physical,
@@ -207,7 +210,8 @@ impl Cassie {
                     parameter_type_oids,
                     (controls, authority),
                 )
-            })?;
+            },
+        )?;
         let vector = self
             .midge
             .column_vector_reads_for_diagnostics()

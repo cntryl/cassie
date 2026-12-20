@@ -1,5 +1,6 @@
 //! Resolve bound column names in source scope before rejecting row variables.
-use super::{CassieError, Expr, HashSet, SelectStatement};
+use super::{Expr, HashSet, SelectStatement};
+use cassie_runtime::CassieError;
 
 pub(super) fn validate(
     select: &SelectStatement,

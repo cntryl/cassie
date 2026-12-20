@@ -3,9 +3,10 @@
 //! otherwise be stored but read back under a different id.
 
 use super::pair::{with_pair, Pair, COL, ROW};
-use cassie::app::{CassieError, ProjectionReplayBatch, ProjectionReplayEvent};
+use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::catalog::canonical_relation_name;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 const NUL_ID: &str = "a\u{0}b";
 

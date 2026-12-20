@@ -1,8 +1,10 @@
 //! Explicit ephemeral storage stays independent of other instances and env mode.
 
-use cassie::app::{Cassie, CassieError, CatalogObjectKind};
+use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
 
 #[test]
 fn should_isolate_rows_given_explicit_memory_instances_when_the_same_table_is_created() {

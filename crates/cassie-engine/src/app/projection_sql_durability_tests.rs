@@ -1,6 +1,6 @@
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::observe_native_commits;
+use cassie_storage::adapter::observe_native_commits;
 
 fn sql_fixture() -> (Cassie, crate::app::CassieSession) {
     let mut config = CassieRuntimeConfig::default();
@@ -167,7 +167,7 @@ fn should_retain_hash_debt_when_combined_metadata_publication_fails() {
             &format!("SET LOCAL cassie.projection_write_mode = '{mode}'"),
         );
         execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (2)");
-        crate::midge::adapter::set_projection_metadata_persistence_failure_point(true);
+        cassie_storage::adapter::set_projection_metadata_persistence_failure_point(true);
 
         // Act
         execute(&cassie, &session, "COMMIT");
@@ -208,8 +208,8 @@ fn should_repair_replayable_hashes_after_a_row_batch_failure() {
         "SET LOCAL cassie.projection_write_mode = 'replayable'",
     );
     execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (2)");
-    crate::midge::adapter::set_projection_output_failure_point(Some(
-        crate::midge::adapter::ProjectionOutputFailurePoint::AfterRowBatches,
+    cassie_storage::adapter::set_projection_output_failure_point(Some(
+        cassie_storage::adapter::ProjectionOutputFailurePoint::AfterRowBatches,
     ));
 
     // Act
@@ -263,9 +263,9 @@ fn should_quarantine_remaining_sql_maintenance_after_unknown_hash_publication() 
                 *record.lock().unwrap() =
                     Some(midge.native_commit_attempts_at_test_boundary().unwrap());
                 if after_success {
-                    crate::midge::adapter::inject_native_commit_unknown_after_success();
+                    cassie_storage::adapter::inject_native_commit_unknown_after_success();
                 } else {
-                    crate::midge::adapter::inject_native_commit_unknown_before_commit();
+                    cassie_storage::adapter::inject_native_commit_unknown_before_commit();
                 }
             }));
 
@@ -277,7 +277,7 @@ fn should_quarantine_remaining_sql_maintenance_after_unknown_hash_publication() 
         let source = cassie.midge.canonical_collection_name("unknown_sql_source");
         drop(session);
         drop(cassie);
-        let reopened = crate::midge::Midge::new_local_short_lease_for_test(
+        let reopened = cassie_storage::adapter::Midge::new_local_short_lease_for_test(
             &path,
             "postgres",
             std::time::Duration::from_secs(2),
@@ -475,7 +475,7 @@ fn should_keep_failed_rollup_debt_until_its_repair_succeeds() {
     ] {
         execute(&cassie, &session, sql);
     }
-    crate::midge::adapter::set_rollup_maintenance_failure_point(true);
+    cassie_storage::adapter::set_rollup_maintenance_failure_point(true);
 
     // Act
     execute(&cassie, &session, "COMMIT");
@@ -718,7 +718,7 @@ fn first_cloud_policy(configured_strict: bool, mixed: bool) -> Option<&'static s
     let path =
         std::env::temp_dir().join(format!("cassie-sql-cloud-policy-{}", uuid::Uuid::new_v4()));
     let config = CassieRuntimeConfig::default();
-    let midge = crate::midge::adapter::Midge::new_cloud_simulated_for_test(
+    let midge = cassie_storage::adapter::Midge::new_cloud_simulated_for_test(
         &path,
         &config.database,
         configured_strict,
@@ -764,7 +764,7 @@ fn should_reject_strict_cloud_configuration_before_open() {
 
     // Act
     let result =
-        crate::midge::adapter::Midge::new_cloud_simulated_for_test(&path, "postgres", true);
+        cassie_storage::adapter::Midge::new_cloud_simulated_for_test(&path, "postgres", true);
 
     // Assert
     assert!(result.is_err());
@@ -787,7 +787,7 @@ fn should_keep_mixed_sql_projection_on_cloud_async() {
 /// resolution advance a sequence.
 fn commit_after_losing_upsert_race(
     resolve_with_sequence: bool,
-) -> crate::midge::adapter::NativeCommitObservation {
+) -> cassie_storage::adapter::NativeCommitObservation {
     let (cassie, session) = sql_fixture();
     let other = cassie.create_session("other", None);
     let assignment = if resolve_with_sequence {

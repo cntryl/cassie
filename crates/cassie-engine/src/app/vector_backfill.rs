@@ -1,6 +1,7 @@
 use crate::embeddings::VectorIndexRecord;
 
-use super::{Cassie, CassieError};
+use super::Cassie;
+use cassie_runtime::CassieError;
 
 impl Cassie {
     /// Builds a vector index after embedding the rows that predate it.

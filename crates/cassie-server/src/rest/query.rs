@@ -1,7 +1,9 @@
-use crate::app::{Cassie, CassieError, CassieSession};
-use crate::executor::ColumnMeta;
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use crate::app::{Cassie, CassieSession};
 use crate::sql::ast::{ExtensionAction, QueryStatement, TransactionAction, TypeAction};
+use cassie_runtime::controls::QueryCancellationHandle;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
 
 mod catalog;
 mod owned;
@@ -380,8 +382,8 @@ fn rest_json_conversion_error(error: &'static str) -> CassieError {
 #[cfg(test)]
 mod tests {
     use super::RestQueryResult;
-    use crate::executor::QueryResult;
     use crate::types::Value;
+    use cassie_runtime::QueryResult;
 
     #[test]
     fn should_bound_rest_json_row_storage_by_reserved_shape() {
@@ -390,7 +392,7 @@ mod tests {
 
         // Act
         let outputs = shapes.map(|(row_count, column_count)| {
-            let controls = crate::runtime::QueryExecutionControls::from_limits(
+            let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
                 &crate::config::CassieRuntimeLimits::default(),
                 std::time::Instant::now(),
             );

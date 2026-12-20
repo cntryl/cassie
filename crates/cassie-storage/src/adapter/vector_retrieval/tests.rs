@@ -1,12 +1,12 @@
 use std::mem::size_of;
 
-use crate::adapter::query_scan_control_test_guard;
 use crate::adapter::request_test_support::TestRequest;
 use crate::embeddings::{
     DistanceMetric, HnswIndexOptions, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
 };
 use crate::vector::hnsw::HnswCandidate;
 use cassie_core::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::Midge;
 

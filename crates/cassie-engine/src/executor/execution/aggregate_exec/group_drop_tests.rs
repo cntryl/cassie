@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::QueryCancellationHandle;
+use cassie_runtime::controls::QueryCancellationHandle;
 
 #[test]
 fn should_release_serial_group_memory_after_insert_cancellation() {

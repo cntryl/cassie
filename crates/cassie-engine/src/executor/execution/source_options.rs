@@ -1,6 +1,6 @@
 //! Options expansion with admitted argument scratch and retained output ownership.
 use super::{Batch, BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
-use crate::executor::retained_memory::{add, lookup_bytes, mul, value_clone_bytes};
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -24,14 +24,14 @@ pub(super) fn execute(
         return if matches!(value, Value::Null) {
             Ok(Vec::new())
         } else {
-            Err(crate::app::CassieError::Execution(
+            Err(cassie_runtime::CassieError::Execution(
                 "function pg_options_to_table(...) does not exist".into(),
             )
             .into())
         };
     };
     if array.dimensions().len() > 1 {
-        return Err(crate::app::CassieError::Unsupported(
+        return Err(cassie_runtime::CassieError::Unsupported(
             "higher-dimensional option arrays remain pending under #793".into(),
         )
         .into());
@@ -44,10 +44,10 @@ pub(super) fn execute(
     for value in values {
         env.controls.check_interruption()?;
         match value {
-            Value::Null => return Err(crate::app::CassieError::NullArrayElement.into()),
+            Value::Null => return Err(cassie_runtime::CassieError::NullArrayElement.into()),
             Value::String(text) => bytes = add(bytes, text.len())?,
             _ => {
-                return Err(crate::app::CassieError::Unsupported(
+                return Err(cassie_runtime::CassieError::Unsupported(
                     "higher-dimensional option arrays remain pending under #793".into(),
                 )
                 .into())

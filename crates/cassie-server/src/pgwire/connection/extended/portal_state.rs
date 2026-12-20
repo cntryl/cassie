@@ -5,9 +5,11 @@ use super::super::result_frames::PortalFrameOwner;
 use super::super::result_frames::QueryResultFrames;
 use super::super::writers::ensure_row_widths;
 use super::{
-    write_frame, CassieError, ExtendedQueryError, Portal, PortalSuspended, PreparedStatement,
-    QueryResult, SessionState, Value,
+    write_frame, ExtendedQueryError, Portal, PortalSuspended, PreparedStatement, SessionState,
+    Value,
 };
+use cassie_runtime::CassieError;
+use cassie_runtime::QueryResult;
 
 #[cfg(test)]
 #[path = "portal_state/ownership_tests.rs"]
@@ -100,7 +102,7 @@ pub(super) struct FreshPortalWriteRequest<'a> {
     pub(super) portal: &'a PortalExecution,
     pub(super) prepared: &'a PreparedStatement,
     pub(super) result: QueryResult,
-    pub(super) cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    pub(super) cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     pub(super) max_rows: usize,
     pub(super) result_cap: usize,
 }
@@ -142,7 +144,7 @@ pub(super) struct MaterializedPortalWriteRequest<'a> {
     pub(super) portal_name: &'a str,
     pub(super) portal: &'a PortalExecution,
     pub(super) result: QueryResult,
-    pub(super) cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    pub(super) cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     pub(super) max_rows: usize,
     pub(super) result_cap: usize,
     pub(super) rows_emitted: usize,
@@ -266,7 +268,7 @@ pub(super) struct SuspendedPortalWriteRequest<'a> {
     pub(super) portal_name: &'a str,
     pub(super) portal: &'a PortalExecution,
     pub(super) suspended: PortalSuspended,
-    pub(super) active_cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    pub(super) active_cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     pub(super) max_rows: usize,
     pub(super) result_cap: usize,
 }
@@ -379,7 +381,7 @@ fn finish_suspended_page(
     page: SuspendedPage,
     (frame_owner, cancellation): (
         &mut Option<PortalFrameOwner>,
-        Option<&crate::runtime::QueryCancellationHandle>,
+        Option<&cassie_runtime::controls::QueryCancellationHandle>,
     ),
 ) {
     let SuspendedPage {
@@ -428,7 +430,7 @@ fn publish_retained_portal_frames(
 
 pub(super) struct StreamingPortalResult {
     pub(super) result: QueryResult,
-    pub(super) cancellation: Option<crate::runtime::QueryCancellationHandle>,
+    pub(super) cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
     pub(super) has_more: bool,
     pub(super) rows_emitted: usize,
     pub(super) window: PortalFetchWindow,
@@ -520,7 +522,7 @@ pub(super) async fn write_streaming_result(
 fn preflight_materialized_frames<'a>(
     result: &'a QueryResult,
     formats: &[i16],
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<QueryResultFrames<'a>, ExtendedQueryError> {
     ensure_row_widths(result.rows(), result.columns())
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
@@ -530,7 +532,8 @@ fn preflight_materialized_frames<'a>(
         .description(result.columns(), formats)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
     for (index, row) in result.rows().iter().enumerate() {
-        if cancellation.is_some_and(crate::runtime::QueryCancellationHandle::is_canceled) {
+        if cancellation.is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled)
+        {
             return Err(ExtendedQueryError::cassie(&CassieError::QueryCanceled));
         }
         frames
@@ -559,7 +562,7 @@ struct PortalPageFrames<'a> {
 async fn write_portal_page_frames(
     write_half: &mut (impl AsyncWrite + Unpin),
     page: PortalPageFrames<'_>,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<bool, ExtendedQueryError> {
     let PortalPageFrames {
         result,
@@ -594,7 +597,7 @@ async fn write_prepared_portal_page_frames(
     write_half: &mut (impl AsyncWrite + Unpin),
     page: PortalPageFrames<'_>,
     frames: &mut QueryResultFrames<'_>,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<bool, ExtendedQueryError> {
     let PortalPageFrames {
         result,
@@ -626,9 +629,9 @@ async fn write_prepared_portal_page_frames(
 }
 
 fn check_cancellation(
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<(), ExtendedQueryError> {
-    if cancellation.is_some_and(crate::runtime::QueryCancellationHandle::is_canceled) {
+    if cancellation.is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled) {
         return Err(ExtendedQueryError::cassie(&CassieError::QueryCanceled));
     }
     Ok(())
@@ -640,7 +643,7 @@ fn check_cancellation(
 pub(super) async fn write_completed_portal(
     write_half: &mut (impl AsyncWrite + Unpin),
     command: &str,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), ExtendedQueryError> {
     let mut frames = QueryResultFrames::try_command(command, controls)
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
@@ -701,7 +704,7 @@ fn exhausted_command_tag(command: &str) -> String {
 
 fn clear_cancellation(
     state: &SessionState,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) {
     if let Some(cancellation) = cancellation {
         state.clear_query_cancellation(cancellation);

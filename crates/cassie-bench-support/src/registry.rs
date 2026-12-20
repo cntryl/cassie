@@ -177,12 +177,21 @@ pub fn registered_targets() -> Vec<Target> {
 
 fn package_for_target(target: &str) -> &'static str {
     match target {
-        "tier1_hotpath_request_controls" => "cassie-core",
+        "tier1_hotpath_request_controls" | "tier2_subsystem_core" => "cassie-core",
+        "tier1_hotpath_sql" | "tier2_subsystem_parser" => "cassie-sql",
+        "tier1_hotpath_binder" | "tier2_subsystem_binder_crate" => "cassie-binder",
+        "tier1_hotpath_catalog" | "tier2_subsystem_catalog" => "cassie-catalog",
+        "tier1_hotpath_runtime" | "tier2_subsystem_runtime" => "cassie-runtime",
+        "tier1_hotpath_executor" | "tier2_subsystem_executor_crate" => "cassie-executor",
+        "tier1_hotpath_expressions" | "tier2_subsystem_expressions" => "cassie-expressions",
+        "tier1_hotpath_mutations" | "tier2_subsystem_mutations" => "cassie-mutations",
+        "tier1_hotpath_ddl" | "tier2_subsystem_ddl" => "cassie-ddl",
+        "tier1_hotpath_maintenance" | "tier2_subsystem_maintenance" => "cassie-maintenance",
+        "tier1_hotpath_planner" | "tier2_subsystem_planner" => "cassie-planner",
         "tier1_hotpath_local_embedding" | "tier2_subsystem_local_embeddings" => "cassie-embeddings",
         "tier1_hotpath_search_vector" | "tier1_hotpath_bm25" | "tier2_subsystem_search" => {
             "cassie-search"
         }
-        "tier2_subsystem_parser" => "cassie-sql",
         "tier1_hotpath_vector_distance" | "tier2_subsystem_vector" => "cassie-vector",
         "tier1_hotpath_row_codec" | "tier1_hotpath_keys" | "tier2_subsystem_storage" => {
             "cassie-storage"

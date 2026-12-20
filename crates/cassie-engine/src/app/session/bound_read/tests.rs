@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::Cassie;
+use crate::app::StatementReadControls;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use std::time::Instant;
 
@@ -124,7 +125,7 @@ fn should_retain_the_connection_quota_until_the_last_frame_owner() {
 fn should_keep_execute_authority_independent_of_the_bind_request() {
     // Arrange
     let (cassie, session) = fixture();
-    let old_cancel = crate::runtime::QueryCancellationHandle::new();
+    let old_cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let bind = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -142,7 +143,7 @@ fn should_keep_execute_authority_independent_of_the_bind_request() {
         .expect("admitted")
         .expect("RR frame");
     old_cancel.cancel();
-    let current_cancel = crate::runtime::QueryCancellationHandle::new();
+    let current_cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let fresh = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),
         Instant::now(),

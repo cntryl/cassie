@@ -276,7 +276,7 @@ fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
                 identity: crate::sql::ast::CastIdentity::Scalar,
             }
         } else {
-            super::result_coercion::float(result.clone())
+            cassie_binder::conditional::float_carrier(result.clone())
         }
     };
     Expr::Case {

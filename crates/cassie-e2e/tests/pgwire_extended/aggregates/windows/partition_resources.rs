@@ -95,7 +95,8 @@ async fn run_case(cassie: Cassie) -> (Frames, Frames, Frames, Frames) {
     let baseline = response(&mut reader).await;
 
     let canceled = {
-        let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let (_pause, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         wire::write_frames(&mut writer, vec![wire::simple_query_frame(&query(1))]).await;
         wait_for_partition_key(selected).await;
         assert!(
@@ -172,7 +173,8 @@ async fn run_distinct_keys(
     earlier_key_bytes: usize,
     headroom: Option<usize>,
 ) -> (Frames, usize) {
-    let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    let (_pause, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
     wire::write_frames(
         writer,
         vec![wire::simple_query_frame(&distinct_keys_query(

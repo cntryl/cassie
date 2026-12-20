@@ -1,7 +1,8 @@
 //! Unique-key owner waits inside REPEATABLE READ transactions report deadlock cycles.
 
-use cassie::app::{CassieError, TransactionErrorKind};
 use cassie::types::Value;
+use cassie_runtime::error::TransactionErrorKind;
+use cassie_runtime::CassieError;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 

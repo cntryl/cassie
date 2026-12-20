@@ -92,7 +92,7 @@ fn stored_view_context(
     env: &SourceExecutionEnv<'_>,
     parsed: &crate::sql::ast::ParsedStatement,
     view: &crate::catalog::ViewMeta,
-) -> Option<crate::sql::binder::BindingContext> {
+) -> Option<cassie_binder::BindingContext> {
     if view.function_dependency_database.is_empty()
         && view.function_dependency_search_path.is_empty()
     {
@@ -147,12 +147,12 @@ fn stored_view_context(
         || legacy_graph_names
         || retained_function_dependencies;
     Some(if unscoped {
-        crate::sql::binder::BindingContext::unscoped(
+        cassie_binder::BindingContext::unscoped(
             database,
             view.function_dependency_search_path.clone(),
         )
     } else {
-        crate::sql::binder::BindingContext::scoped(
+        cassie_binder::BindingContext::scoped(
             database,
             view.function_dependency_search_path.clone(),
         )

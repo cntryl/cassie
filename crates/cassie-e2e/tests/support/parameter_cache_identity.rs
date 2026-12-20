@@ -4,8 +4,8 @@ use crate::support_pgwire as wire;
 use crate::support_type_metadata_contract::{self as metadata, Frames};
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use cassie::runtime::ExecutionMode;
 use cassie::types::Value;
+use cassie_runtime::cache::ExecutionMode;
 use std::time::Duration;
 
 #[derive(Clone, Copy)]

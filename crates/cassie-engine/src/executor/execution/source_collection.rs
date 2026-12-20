@@ -1,8 +1,8 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::executor::retained_memory::{add, lookup_bytes, mul};
-use crate::runtime::QueryMemoryReservation;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 use super::{check_timeout, qualify_row, scan, Batch, BatchRow, QueryError, SourceExecutionEnv};
 
@@ -13,7 +13,7 @@ pub(super) fn scan_collection(
     row_budget: Option<usize>,
     qualify: bool,
     qualifier: &str,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> Result<Vec<Batch>, QueryError> {
     let (mut batches, mut memory) = scan::scan_limit_retained_with_traversal(
         env.cassie,
@@ -58,7 +58,7 @@ pub(super) fn scan_collection(
 pub(super) fn row_qualification_bytes(
     collection: &str,
     row: &BatchRow,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     let names = row
         .entries()
         .iter()
@@ -93,7 +93,7 @@ pub(super) fn qualification_bytes(
     names: usize,
     old_aliases: usize,
     old_alias_names: usize,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     qualification_bytes_with_capacity(collection, entries, names, old_aliases, old_alias_names, 0)
 }
 
@@ -104,7 +104,7 @@ fn qualification_bytes_with_capacity(
     old_aliases: usize,
     old_alias_names: usize,
     old_capacity: usize,
-) -> Result<usize, crate::app::CassieError> {
+) -> Result<usize, cassie_runtime::CassieError> {
     // Dots inside quoted components only increase this upper bound. Canonical qualifier
     // suffixes cannot exceed the conservatively escaped full relation name below.
     let variants = add(collection.bytes().filter(|byte| *byte == b'.').count(), 1)?;

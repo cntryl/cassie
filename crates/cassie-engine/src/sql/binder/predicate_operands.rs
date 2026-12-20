@@ -1,7 +1,7 @@
 use super::{
-    boolean_aggregates, validate_expression, BindingContext, CassieError, Catalog, DataType, Expr,
-    ResultTypes,
+    boolean_aggregates, validate_expression, BindingContext, Catalog, DataType, Expr, ResultTypes,
 };
+use cassie_runtime::CassieError;
 
 pub(super) fn validate_truth_operand(
     expr: &mut Expr,

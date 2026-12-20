@@ -1,6 +1,7 @@
 //! Discarding a dropped or truncated relation's staged row changes.
 
-use super::{CassieError, CassieSession, SessionTransactionStatus};
+use super::{CassieSession, SessionTransactionStatus};
+use cassie_runtime::CassieError;
 
 impl CassieSession {
     /// Savepoints retain their original rows after the active relation changes.
@@ -30,11 +31,12 @@ impl CassieSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{CassieError, CassieSession};
+    use super::CassieSession;
     use crate::app::Cassie;
     use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
     use crate::midge::adapter::PublicationControlScope;
-    use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
     use std::sync::Arc;
     use std::time::Instant;
 

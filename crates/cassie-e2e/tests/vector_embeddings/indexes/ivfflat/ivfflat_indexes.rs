@@ -5,12 +5,12 @@ use cassie::catalog::IndexKind;
 use cassie::embeddings::{
     DistanceMetric, IvfFlatIndexOptions, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
 };
-use cassie::midge::adapter::{
+use cassie::sql::ast::QueryStatement;
+use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     DocumentWriteFailurePoint, StorageFamily,
 };
-use cassie::sql::ast::QueryStatement;
-use cassie::types::{DataType, FieldSchema, Schema, Value};
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
@@ -426,10 +426,7 @@ fn should_use_ivfflat_lists_for_an_other_case_vector_field() {
         );
 
     // Assert
-    let rows = result
-        .as_ref()
-        .map(cassie::executor::QueryResult::rows)
-        .ok();
+    let rows = result.as_ref().map(cassie_runtime::QueryResult::rows).ok();
     assert_eq!(
         rows.and_then(|rows| rows.first().map(|row| row[0].clone())),
         Some(Value::String("near".to_string()))

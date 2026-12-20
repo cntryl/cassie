@@ -2,8 +2,9 @@
 use super::*;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Instant;

@@ -1,9 +1,10 @@
 //! Scalar functions of the reserved `cassie_graph` schema (#1268).
 use super::{EvalContext, FunctionCall, QueryError, RowAccess, Value};
-use crate::app::{CassieError, DiagnosticError};
 use crate::sql::functions::FunctionId;
 use crate::types::graph::{GraphDescriptors, KeyPart, Path};
 use crate::types::typed::TypedValue;
+use cassie_runtime::CassieError;
+use cassie_runtime::DiagnosticError;
 
 pub(super) fn failure(state: &'static str, message: impl Into<String>) -> QueryError {
     QueryError::Cassie(CassieError::from(DiagnosticError::new(state, message)))

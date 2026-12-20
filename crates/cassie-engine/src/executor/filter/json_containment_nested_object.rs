@@ -1,7 +1,7 @@
 //! Detached, owned object keys and raw sources for iterative containment.
 use super::{containment, object, render::RenderError};
 use crate::executor::QueryError;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::cmp::Ordering;
 
 pub(in crate::executor::filter) struct ObjectPair {

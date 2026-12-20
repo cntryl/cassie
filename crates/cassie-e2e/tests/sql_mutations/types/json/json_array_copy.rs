@@ -1,7 +1,7 @@
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn fixture(label: &str) -> SqlFixture {
     let fixture = sql_fixture(label, &[]);

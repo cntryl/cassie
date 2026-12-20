@@ -1,5 +1,6 @@
 //! Engine request wrappers for controlled native full-text reads.
 
+use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 
 use cassie_search::query::{CompiledQuery, ResolvedQuery};
@@ -8,8 +9,9 @@ use cassie_storage::adapter::fulltext_retrieval::{
 };
 use cassie_storage::adapter::{DocumentRef, Midge};
 
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 pub(crate) struct FulltextCandidates(ControlledFulltextCandidateSet);
 

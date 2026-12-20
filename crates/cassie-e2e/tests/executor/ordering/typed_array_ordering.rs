@@ -539,7 +539,7 @@ fn should_reject_array_returning_budget_exhaustion_before_publishing_writes() {
             query_memory_budget_bytes: 64,
             ..cassie::config::CassieRuntimeLimits::default()
         };
-        let controls = cassie::runtime::QueryExecutionControls::from_limits(
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
             &limits,
             std::time::Instant::now(),
         );

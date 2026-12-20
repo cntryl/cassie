@@ -5,7 +5,7 @@ use super::functions::{require_arg_count_range, to_text};
 use super::search::{simple_search_score, SearchContext, SearchTermStats};
 use super::search_prepared::query_snippet;
 use super::{AnalyzerConfig, Expr, FunctionCall, QueryError, Value};
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_search::query::{SearchQueryInput, SearchSyntax};
 
 pub(super) fn evaluate(
@@ -33,10 +33,10 @@ fn syntax_argument(name: &str, args: &[Value]) -> Result<SearchSyntax, QueryErro
     match args.get(2) {
         None => Ok(SearchSyntax::Terms),
         Some(Value::String(syntax)) => SearchSyntax::from_argument(syntax)
-            .map_err(crate::app::CassieError::from)
+            .map_err(cassie_runtime::CassieError::from)
             .map_err(QueryError::Cassie),
         Some(_) => Err(QueryError::Cassie(
-            crate::app::CassieError::InvalidParameterValue(format!(
+            cassie_runtime::CassieError::InvalidParameterValue(format!(
                 "{name} expects its syntax argument to be 'terms' or 'query'"
             )),
         )),

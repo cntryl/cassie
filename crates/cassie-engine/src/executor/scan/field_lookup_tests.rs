@@ -1,6 +1,6 @@
 use super::field_data_type;
-use crate::catalog::{CollectionSchema, FieldMeta};
 use crate::types::DataType;
+use cassie_catalog::{CollectionSchema, FieldMeta};
 
 fn general<'a>(schema: &'a CollectionSchema, field: &str) -> Option<&'a DataType> {
     let reference = crate::sql::ColumnIdentifierPath::parse(field).ok()?;

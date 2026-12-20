@@ -43,7 +43,7 @@ fn should_retain_registered_worker_after_rest_client_disconnects() {
             tokio::time::timeout(GUARD, socket.read_exact(&mut reply))
                 .await.expect("server accepted authenticated headers").unwrap();
             assert_eq!(reply, CONTINUE);
-            let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+            let (_pause, entered, resume) = cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
             socket.write_all(body.as_bytes()).await.unwrap();
             tokio::task::spawn_blocking(move || entered.recv_timeout(GUARD))
                 .await.unwrap().expect("registered query reached its sleep entry");

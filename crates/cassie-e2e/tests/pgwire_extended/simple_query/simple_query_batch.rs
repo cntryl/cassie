@@ -2,7 +2,7 @@ use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use std::net::SocketAddr;
 
-type PgwireServer = tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>;
+type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 type WireFrame = (u8, Vec<u8>);
 
 fn runtime() -> tokio::runtime::Runtime {

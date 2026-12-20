@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryExecutionControls;
+use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{execute_query_source, BatchRow, Expr, JoinKind, QuerySource, SourceExecutionEnv};
 
@@ -249,11 +249,11 @@ fn should_admit_owned_cte_left_inputs_before_reading_the_right_source() {
 
     // Act
     let result = execute_query_source(&env, &source, &mut context, false, None, Some(1))
-        .map_err(crate::app::CassieError::from);
+        .map_err(cassie_runtime::CassieError::from);
 
     // Assert
     assert!(
-        matches!(result, Err(crate::app::CassieError::ResourceLimit(_))),
+        matches!(result, Err(cassie_runtime::CassieError::ResourceLimit(_))),
         "left input admission must precede the right decode canary: {result:?}"
     );
     assert_eq!(
@@ -303,7 +303,11 @@ fn poison_unleased_join_right_source(cassie: &Cassie) -> String {
         .expect("unique right source payload");
     cassie
         .midge
-        .raw_put(crate::midge::adapter::StorageFamily::Data, &key, &[u8::MAX])
+        .raw_put(
+            cassie_storage::adapter::StorageFamily::Data,
+            &key,
+            &[u8::MAX],
+        )
         .expect("poison right source before its first decode");
     collection
 }

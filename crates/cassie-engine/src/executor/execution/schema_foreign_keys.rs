@@ -1,59 +1,37 @@
-//! Keeps FOREIGN KEY metadata consistent with DDL on the tables and columns
-//! it names.
-//!
-//! A FOREIGN KEY lives on the child collection's constraint set but names the
-//! parent by `references_table` and `references_field`. DDL that removes or
-//! renames either side must refuse, drop, or rewrite those references so the
-//! durable metadata, the in-memory catalog, and DML enforcement keep resolving
-//! to the same physical relation and column.
+//! Connects DDL foreign-key policy to catalog reads and native publication.
+
+use cassie_ddl::constraint_lifecycle::{self as ddl, ConstraintRelation};
 
 use super::{Cassie, QueryError};
 use crate::catalog::FieldConstraint;
 
-/// Refuses to drop a key constraint while a FOREIGN KEY references one of the
-/// fields it backs.
+/// Refuses to drop a key constraint while a FOREIGN KEY references one of its fields.
 pub(super) fn reject_referenced_constraint_drop(
     cassie: &Cassie,
     table: &str,
     name: &str,
     fields: &[String],
 ) -> Result<(), QueryError> {
-    for collection in cassie.catalog.list_collections_canonical() {
-        for constraint in cassie.catalog.get_constraints(&collection.name) {
-            if references_table(&constraint, table)
-                && fields
-                    .iter()
-                    .any(|field| references_field(&constraint, field))
-            {
-                return Err(QueryError::General(format!(
-                    "cannot drop constraint '{name}' because foreign key on '{}' depends on it",
-                    collection.name
-                )));
-            }
-        }
+    let relations = relation_constraint_sets(cassie, None);
+    if let Some(dependency) = ddl::referenced_constraint_dependency(table, fields, relations) {
+        return Err(QueryError::General(format!(
+            "cannot drop constraint '{name}' because foreign key on '{}' depends on it",
+            dependency.collection
+        )));
     }
     Ok(())
 }
 
-/// Refuses to drop a table while a FOREIGN KEY on another table references
-/// it, as PostgreSQL refuses `DROP TABLE` without `CASCADE`. A table's own
-/// self-referencing FOREIGN KEY is dropped with it.
+/// Refuses to drop a table while a FOREIGN KEY on another table references it.
 pub(super) fn reject_referenced_table_drop(cassie: &Cassie, table: &str) -> Result<(), QueryError> {
-    for collection in cassie.catalog.list_collections_canonical() {
-        if collection.name.eq_ignore_ascii_case(table) {
-            continue;
-        }
-        for constraint in cassie.catalog.get_constraints(&collection.name) {
-            if references_table(&constraint, table) {
-                return Err(QueryError::General(format!(
-                    "cannot drop table '{table}' because foreign key '{}' on '{}' depends on it",
-                    constraint.foreign_key_constraint_name(&collection.name),
-                    collection.name
-                )));
-            }
-        }
-    }
-    Ok(())
+    let relations = relation_constraint_sets(cassie, Some(table));
+    let Some(dependency) = ddl::referenced_table_dependency(table, relations) else {
+        return Ok(());
+    };
+    Err(QueryError::General(format!(
+        "cannot drop table '{table}' because foreign key '{}' on '{}' depends on it",
+        dependency.constraint_name, dependency.collection
+    )))
 }
 
 /// Removes FOREIGN KEY constraints that depend on a table dropped with CASCADE.
@@ -78,36 +56,10 @@ fn drop_referencing_foreign_keys(
     table: &str,
     field: Option<&str>,
 ) -> Result<(), QueryError> {
-    let dependents = cassie
-        .catalog
-        .list_collections_canonical()
-        .into_iter()
-        .flat_map(|collection| {
-            let table_name = collection.name;
-            let constraint_table = table_name.clone();
-            cassie
-                .catalog
-                .get_constraints(&table_name)
-                .into_iter()
-                .filter(|constraint| {
-                    references_table(constraint, table)
-                        && field.is_none_or(|field| references_field(constraint, field))
-                        && !(table_name.eq_ignore_ascii_case(table)
-                            && field.is_some_and(|field| {
-                                crate::sql::ColumnIdentifierPath::same_stored_field(
-                                    &constraint.field,
-                                    field,
-                                )
-                            }))
-                })
-                .map(move |constraint| {
-                    let name = constraint.foreign_key_constraint_name(&constraint_table);
-                    (constraint_table.clone(), name)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    for (dependent_table, constraint_name) in dependents {
+    let relations = relation_constraint_sets(cassie, None);
+    for (dependent_table, constraint_name) in
+        ddl::foreign_keys_to_drop_for_target(table, field, relations)
+    {
         super::schema_constraint_helpers::alter_table_drop_constraint(
             cassie,
             &dependent_table,
@@ -118,9 +70,7 @@ fn drop_referencing_foreign_keys(
     Ok(())
 }
 
-/// Refuses to drop the unique index that is the only uniqueness backing a
-/// FOREIGN KEY's referenced column, as PostgreSQL refuses to drop an index a
-/// constraint depends on.
+/// Refuses to drop a unique index that is the only key referenced by a FOREIGN KEY.
 pub(super) fn reject_referenced_unique_index_drop(
     cassie: &Cassie,
     table: &str,
@@ -130,88 +80,63 @@ pub(super) fn reject_referenced_unique_index_drop(
         return Ok(());
     }
     let fields = index.normalized_fields();
-    let [field] = fields.as_slice() else {
+    let has_alternative_unique_key = match fields.as_slice() {
+        [field] => cassie
+            .catalog
+            .has_unique_key_on(table, field, Some(&index.name)),
+        _ => false,
+    };
+    let relations = relation_constraint_sets(cassie, None);
+    let Some(dependency) = ddl::referenced_unique_index_dependency(
+        table,
+        &fields,
+        has_alternative_unique_key,
+        relations,
+    ) else {
         return Ok(());
     };
-    if cassie
-        .catalog
-        .has_unique_key_on(table, field, Some(&index.name))
-    {
-        return Ok(());
-    }
-    for collection in cassie.catalog.list_collections_canonical() {
-        for constraint in cassie.catalog.get_constraints(&collection.name) {
-            if references_table(&constraint, table) && references_field(&constraint, field) {
-                return Err(QueryError::General(format!(
-                    "cannot drop index '{}' because foreign key constraint '{}' on '{}' depends on it",
-                    index.name,
-                    constraint.foreign_key_constraint_name(&collection.name),
-                    collection.name
-                )));
-            }
-        }
-    }
-    Ok(())
+    Err(QueryError::General(format!(
+        "cannot drop index '{}' because foreign key constraint '{}' on '{}' depends on it",
+        index.name, dependency.constraint_name, dependency.collection
+    )))
 }
 
-/// Refuses to drop a column while a FOREIGN KEY declared on another column
-/// references it. A FOREIGN KEY declared on the dropped column itself is not a
-/// dependency; it is removed with the column.
+/// Refuses to drop a column while a FOREIGN KEY declared on another column references it.
 pub(super) fn reject_referenced_column_drop(
     cassie: &Cassie,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
-    for collection in cassie.catalog.list_collections_canonical() {
-        for constraint in cassie.catalog.get_constraints(&collection.name) {
-            let declared_on_dropped_column = collection.name.eq_ignore_ascii_case(table)
-                && crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field);
-            if references_table(&constraint, table)
-                && references_field(&constraint, field)
-                && !declared_on_dropped_column
-            {
-                let constraint_name = constraint.foreign_key_constraint_name(&collection.name);
-                return Err(QueryError::Cassie(
-                    crate::app::DiagnosticError::new(
-                        "2BP01",
-                        format!(
-                            "cannot drop column {field} of table {table} because other objects depend on it"
-                        ),
-                    )
-                    .with_detail(format!(
-                        "constraint {constraint_name} on table {} depends on column {field} of table {table}",
-                        collection.name
-                    ))
-                    .with_hint("Use DROP ... CASCADE to drop the dependent objects too.")
-                    .into(),
-                ));
-            }
-        }
-    }
-    Ok(())
+    let relations = relation_constraint_sets(cassie, None);
+    let Some(dependency) = ddl::referenced_column_dependency(table, field, relations) else {
+        return Ok(());
+    };
+    Err(QueryError::Cassie(
+        cassie_runtime::DiagnosticError::new(
+            "2BP01",
+            format!(
+                "cannot drop column {field} of table {table} because other objects depend on it"
+            ),
+        )
+        .with_detail(format!(
+            "constraint {} on table {} depends on column {field} of table {table}",
+            dependency.constraint_name, dependency.collection
+        ))
+        .with_hint("Use DROP ... CASCADE to drop the dependent objects too.")
+        .into(),
+    ))
 }
 
-/// Removes the FOREIGN KEY declared on a dropped column, as PostgreSQL drops
-/// the constraints that involve a dropped column.
+/// Removes the FOREIGN KEY declared on a dropped column and publishes its new metadata.
 pub(super) fn drop_foreign_keys_on_column(
     cassie: &Cassie,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
     let mut constraints = cassie.catalog.get_constraints(table);
-    let mut changed = false;
-    for constraint in &mut constraints {
-        if crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-            && constraint.references_table.is_some()
-        {
-            constraint.clear_foreign_key();
-            changed = true;
-        }
-    }
-    if !changed {
+    if !ddl::clear_foreign_keys_on_column(field, &mut constraints) {
         return Ok(());
     }
-    constraints.retain(super::schema_constraint_helpers::constraint_is_populated);
     save_constraints(cassie, table, constraints)
 }
 
@@ -222,12 +147,8 @@ pub(super) fn rename_referenced_field(
     from: &str,
     to: &str,
 ) -> Result<(), QueryError> {
-    rewrite_references(cassie, |constraint| {
-        if !references_table(constraint, table) || !references_field(constraint, from) {
-            return false;
-        }
-        constraint.references_field = Some(to.to_string());
-        true
+    rewrite_references(cassie, |constraints| {
+        ddl::rewrite_referenced_field(constraints, table, from, to)
     })
 }
 
@@ -237,30 +158,39 @@ pub(super) fn rename_referenced_table(
     table: &str,
     next_table: &str,
 ) -> Result<(), QueryError> {
-    rewrite_references(cassie, |constraint| {
-        if !references_table(constraint, table) {
-            return false;
-        }
-        constraint.references_table = Some(next_table.to_string());
-        true
+    rewrite_references(cassie, |constraints| {
+        ddl::rewrite_referenced_table(constraints, table, next_table)
     })
 }
 
 fn rewrite_references(
     cassie: &Cassie,
-    mut rewrite: impl FnMut(&mut FieldConstraint) -> bool,
+    mut rewrite: impl FnMut(&mut [FieldConstraint]) -> bool,
 ) -> Result<(), QueryError> {
     for collection in cassie.catalog.list_collections_canonical() {
         let mut constraints = cassie.catalog.get_constraints(&collection.name);
-        let mut changed = false;
-        for constraint in &mut constraints {
-            changed |= rewrite(constraint);
-        }
-        if changed {
+        if rewrite(&mut constraints) {
             save_constraints(cassie, &collection.name, constraints)?;
         }
     }
     Ok(())
+}
+
+/// Fetch one relation at a time. Alternate keys and composite indexes can
+/// rule out a dependency before even listing catalog relations.
+fn relation_constraint_sets<'a>(
+    cassie: &'a Cassie,
+    skip_table: Option<&'a str>,
+) -> impl Iterator<Item = ConstraintRelation<crate::sql::SubqueryOutcome>> + 'a {
+    std::iter::once_with(move || cassie.catalog.list_collections_canonical())
+        .flatten()
+        .filter(move |collection| {
+            !skip_table.is_some_and(|name| collection.name.eq_ignore_ascii_case(name))
+        })
+        .map(move |collection| ConstraintRelation {
+            constraints: cassie.catalog.get_constraints(&collection.name),
+            collection: collection.name,
+        })
 }
 
 fn save_constraints(
@@ -274,18 +204,4 @@ fn save_constraints(
         .map_err(|error| QueryError::General(error.to_string()))?;
     cassie.catalog.register_constraints(table, constraints);
     Ok(())
-}
-
-fn references_table(constraint: &FieldConstraint, table: &str) -> bool {
-    constraint
-        .references_table
-        .as_deref()
-        .is_some_and(|target| target.eq_ignore_ascii_case(table))
-}
-
-fn references_field(constraint: &FieldConstraint, field: &str) -> bool {
-    constraint
-        .references_field
-        .as_deref()
-        .is_some_and(|target| crate::sql::ColumnIdentifierPath::same_stored_field(target, field))
 }

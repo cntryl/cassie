@@ -1,9 +1,11 @@
 //! Order equivalence for scalar reads newly admitted by a partial conjunct or joined LIMIT.
-use super::{Cassie, IndexMeta, QueryError, QueryExecutionControls, ScalarIndexScanRequest};
-use crate::midge::adapter::ScalarIndexScanHit;
-use crate::planner::physical::ScalarIndexPlanShape;
+use super::{Cassie, IndexMeta, QueryError, ScalarIndexScanRequest};
 use crate::types::DataType;
 use cassie_core::request::accounted::AccountedVec;
+use cassie_planner::physical::ScalarIndexPlanShape;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::ScalarIndexScanHit;
 
 /// Integer and boolean keys have exact order encodings. Unconstrained timestamp order keys
 /// require an additional read proof because BC and expanded years also have legal stored text.

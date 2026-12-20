@@ -5,18 +5,18 @@ use super::super::filter::evaluation::{
 use super::super::filter::EvaluationMemory;
 use super::{BatchRow, CassieSession, ProjectionOp, QueryError, RowAccess};
 use crate::catalog::FunctionMeta;
-use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
-    static CANCEL_BEFORE_ATTACH: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_BEFORE_ATTACH: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(super) fn cancel_before_attach_once(handle: crate::runtime::QueryCancellationHandle) {
+pub(super) fn cancel_before_attach_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_BEFORE_ATTACH.with(|slot| *slot.borrow_mut() = Some(handle));
 }
 
@@ -118,7 +118,7 @@ struct Pending {
     row: BatchRow,
     memory: Option<EvaluationMemory>,
     deletion: Option<EvaluationMemory>,
-    shared: Option<Arc<crate::runtime::QueryMemoryReservation>>,
+    shared: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
 }
 impl<'a> Memory<'a> {
     pub(super) fn new(
@@ -185,7 +185,7 @@ impl<'a> Memory<'a> {
         }
         if let (Some(memory), Some(deletion)) = (&pending.memory, &pending.deletion) {
             if !memory.belongs_to(controls) || !deletion.belongs_to(controls) {
-                return Err(crate::app::CassieError::ResourceLimit(
+                return Err(cassie_runtime::CassieError::ResourceLimit(
                     "projection owners use different query trackers".into(),
                 )
                 .into());
@@ -200,7 +200,7 @@ impl<'a> Memory<'a> {
             return Ok(pending.row);
         };
         memory.grow(
-            std::mem::size_of::<crate::runtime::QueryMemoryReservation>()
+            std::mem::size_of::<cassie_runtime::controls::QueryMemoryReservation>()
                 + 2 * std::mem::size_of::<usize>(),
         )?;
         let memory = pending

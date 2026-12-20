@@ -9,7 +9,7 @@ struct ViewRenamePublicationFailureGuard;
 
 impl Drop for ViewRenamePublicationFailureGuard {
     fn drop(&mut self) {
-        cassie::midge::adapter::set_view_rename_publication_failure_point(false);
+        cassie_storage::adapter::set_view_rename_publication_failure_point(false);
     }
 }
 
@@ -693,7 +693,7 @@ fn should_not_publish_table_or_view_at_an_injected_table_rename_boundary() {
         "rename-table-view-publication-failure",
         "CREATE VIEW rv AS SELECT id, n FROM rt",
     );
-    cassie::midge::adapter::set_view_rename_publication_failure_point(true);
+    cassie_storage::adapter::set_view_rename_publication_failure_point(true);
     let _guard = ViewRenamePublicationFailureGuard;
 
     // Act
@@ -722,7 +722,7 @@ fn should_not_publish_column_or_view_at_an_injected_column_rename_boundary() {
         "rename-column-view-publication-failure",
         "CREATE VIEW rv AS SELECT n FROM rt",
     );
-    cassie::midge::adapter::set_view_rename_publication_failure_point(true);
+    cassie_storage::adapter::set_view_rename_publication_failure_point(true);
     let _guard = ViewRenamePublicationFailureGuard;
 
     // Act

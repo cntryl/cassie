@@ -2,7 +2,8 @@
 use super::*;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::{EncodedSource, EncodedSourceDecision};
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{EncodedSource, EncodedSourceDecision};
 
 fn fixture(controls: &QueryExecutionControls) -> (Cassie, EncodedSource) {
     let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory");
@@ -121,7 +122,7 @@ fn should_preserve_boolean_source_ownership_when_view_admission_is_denied() {
 #[test]
 fn should_release_native_boolean_owners_after_canceled_view_construction() {
     // Arrange
-    let cancel = crate::runtime::QueryCancellationHandle::new();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &crate::config::CassieRuntimeLimits::default(),
         std::time::Instant::now(),

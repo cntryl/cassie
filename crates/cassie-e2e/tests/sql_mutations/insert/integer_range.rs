@@ -1,9 +1,9 @@
 //! Integer overflow on a write is `22003 numeric_value_out_of_range`, never
 //! the vector-validation state (PostgreSQL 18.6).
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
-use cassie::app::CassieError;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
+use cassie_runtime::CassieError;
 
 fn fixture(label: &str) -> SqlFixture {
     sql_fixture(

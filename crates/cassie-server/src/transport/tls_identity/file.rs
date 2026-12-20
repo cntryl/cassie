@@ -7,14 +7,13 @@ use std::time::{Duration, Instant, SystemTime};
 use rustls::pki_types::{pem::PemObject as _, CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
 use time::OffsetDateTime;
 
 use super::{
-    pem_error_detail, stage_identity, ActiveIdentity, BlockingValidation, ServerTls,
-    ValidatedIdentity,
+    pem_error_detail, server_config_builder, stage_identity, ActiveIdentity, BlockingValidation,
+    ServerTls, ValidatedIdentity,
 };
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileSettings {
@@ -61,7 +60,7 @@ pub(crate) fn load_file_tls(
         #[cfg(test)]
         periodic_waiting: Mutex::new(None),
     });
-    let config = ServerConfig::builder()
+    let config = server_config_builder()
         .with_no_client_auth()
         .with_cert_resolver(resolver.clone());
     Ok(ServerTls::new(config, identity).with_file(resolver))

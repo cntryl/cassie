@@ -10,15 +10,11 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::{
-    check_controls, consume_spec, eligible, input_supported, ExpressionReuse, QueryError, Spec,
-    State,
-};
+use super::{check_controls, consume_spec, eligible, input_supported, QueryError, Spec, State};
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::source::SelectedRows;
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::executor::execution::{aggregate_signature, statement_snapshot};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{self, TypedScanStream};
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
@@ -28,6 +24,7 @@ use crate::sql::functions::is_aggregate_function;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::{DataType, Value};
+use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// Wider joins stay on the general executor.
 const MAX_RELATIONS: usize = 4;
@@ -36,7 +33,7 @@ struct Relation<'p> {
     collection: &'p str,
     /// The row qualifier the binder gave this relation's column references.
     qualifier: String,
-    schema: crate::catalog::CollectionSchema,
+    schema: cassie_catalog::CollectionSchema,
     /// Stored fields read from this relation.
     fields: Vec<String>,
     /// Conjuncts that read only this relation, over canonical names.
@@ -96,7 +93,7 @@ struct Star<'p> {
     /// Specs whose finished values an output expression reads by signature.
     hidden: Vec<usize>,
     outputs: Vec<Output>,
-    _memory: crate::runtime::QueryMemoryReservation,
+    _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
 pub(in crate::executor::execution) fn try_execute(
@@ -265,6 +262,7 @@ impl<'p> StarJoin<'p> {
         &self,
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
+        pack_cached_facts: bool,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
         // Every stream opens before any reads, so a decline costs no rows.
@@ -305,32 +303,53 @@ impl<'p> StarJoin<'p> {
         let fact_relation = &self.relations[0];
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);
-        let mut fold_fact = |batch: &TypedBatch| {
+        let mut fold_fact = |batch: &TypedBatch, probe_rows| {
             let batch = filter(
                 env,
                 qualify(env, batch, fact_relation)?,
                 fact_filter.as_ref(),
             )?;
-            fold(env, &batch, &builds, joined_filter.as_ref(), leaf)
+            fold(
+                env,
+                &batch,
+                &builds,
+                joined_filter.as_ref(),
+                probe_rows,
+                leaf,
+            )
         };
         let selected = selected.filter(|rows| rows.collection == fact_relation.collection);
         if let Some(selected) = selected {
             if let Some(batches) = read_selected(&mut fact, selected)? {
                 for batch in &batches {
-                    fold_fact(batch)?;
+                    fold_fact(batch, DEFAULT_BATCH_SIZE)?;
                 }
                 check_controls(env.controls)?;
                 selected.record(env);
                 return Ok(true);
             }
+        } else if pack_cached_facts
+            && self.joined_filter.is_empty()
+            && self.relations[1..]
+                .iter()
+                .all(|relation| relation.filter.is_empty())
+        {
+            if let [predicate] = fact_relation.filter.as_slice() {
+                fact.pack_cached_integer_where(predicate, |reference, field| {
+                    fact_relation.canonical(field) == reference
+                });
+            }
         }
         let mut rows = 0;
         while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
             rows += batch.len();
-            fold_fact(&batch)?;
+            fold_fact(
+                &batch,
+                fact.packed_batch_bound().unwrap_or(DEFAULT_BATCH_SIZE),
+            )?;
         }
         check_controls(env.controls)?;
-        fact_relation.record_scan(env, rows);
+        fact_relation.record_scan(env, fact.packed_examined_rows().unwrap_or(rows));
         Ok(true)
     }
 }
@@ -506,10 +525,9 @@ impl<'p> Star<'p> {
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
-        let served = self.join.run(env, selected, &mut |batch| {
-            let mut reuse = ExpressionReuse::new(batch, specs, env.params, env.controls)?;
+        let served = self.join.run(env, selected, false, &mut |batch| {
             for spec in specs.iter_mut() {
-                consume_spec(spec, batch, env.params, env.controls, reuse.as_mut())?;
+                consume_spec(spec, batch, env.params, env.controls)?;
             }
             Ok(())
         })?;
@@ -521,7 +539,7 @@ impl<'p> Star<'p> {
 
     fn finish(self, env: &SourceExecutionEnv<'_>) -> Result<Vec<BatchRow>, QueryError> {
         if env.controls.max_result_rows == 0 {
-            return Err(crate::app::CassieError::ResourceLimit(
+            return Err(cassie_runtime::CassieError::ResourceLimit(
                 "query result row limit exceeded".to_owned(),
             )
             .into());
@@ -607,7 +625,7 @@ fn relations<'p>(
             QuerySource::Collection(_) => crate::sql::physical_collection(inner)?,
             _ => return None,
         };
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         if !column_aliases.is_empty()
             || relations
                 .iter()
@@ -697,6 +715,7 @@ fn fold(
     batch: &TypedBatch,
     builds: &[(HashJoinBuild<'_>, &str)],
     joined_filter: Option<&Expr>,
+    probe_rows: usize,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
     if batch.len() == 0 {
@@ -710,9 +729,9 @@ fn fold(
         return leaf(&batch);
     };
     let key = batch.column_index(key).ok_or_else(missing_key)?;
-    let mut probe = build.probe_batch(batch, key, false, DEFAULT_BATCH_SIZE)?;
+    let mut probe = build.probe_batch(batch, key, false, probe_rows)?;
     while let Some(matched) = probe.next_batch(usize::MAX)? {
-        fold(env, &matched.batch, rest, joined_filter, leaf)?;
+        fold(env, &matched.batch, rest, joined_filter, probe_rows, leaf)?;
     }
     Ok(())
 }

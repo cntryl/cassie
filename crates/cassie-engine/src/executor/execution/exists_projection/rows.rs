@@ -1,9 +1,9 @@
 //! Resolve deferred SELECT nodes with an admitted actual outer-row view.
 use std::mem::size_of;
 
-use crate::executor::retained_memory::{add, lookup_bytes, mul};
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::QuerySource;
+use cassie_runtime::accounted::AccountedVec;
+use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 use super::super::source::SourceExecutionEnv;
 use super::super::{
@@ -168,7 +168,7 @@ fn collect_values_columns<'a>(
     env.controls.check_interruption()?;
     if let Some((alias, names)) = super::super::exists_correlated::named_values_columns(source) {
         let _scratch = admission::reserve_clone(&alias, env.controls)?;
-        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        let qualifier = cassie_binder::aliases::qualifier(alias);
         let name_bytes = add(mul(qualifier.len(), 2)?, 64)?;
         for (ordinal, visible) in names.iter().enumerate() {
             env.controls.check_interruption()?;
@@ -195,7 +195,7 @@ fn collect_values_columns<'a>(
 fn resolve_values_slots(
     columns: &mut [ValuesColumn<'_>],
     row: &BatchRow,
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), QueryError> {
     if columns.is_empty() {
         return Ok(());
@@ -223,7 +223,7 @@ fn resolve_values_slots(
 fn append_values_aliases(
     aliases: &mut Vec<(String, usize)>,
     columns: &mut [ValuesColumn<'_>],
-    controls: &crate::runtime::QueryExecutionControls,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), QueryError> {
     columns.sort_unstable_by(|left, right| left.visible.cmp(right.visible));
     for columns in columns.chunk_by(|left, right| left.visible == right.visible) {
@@ -242,6 +242,6 @@ fn append_values_aliases(
 }
 
 fn allocation(error: &std::collections::TryReserveError) -> QueryError {
-    crate::app::CassieError::ResourceLimit(format!("unable to retain EXISTS output: {error}"))
+    cassie_runtime::CassieError::ResourceLimit(format!("unable to retain EXISTS output: {error}"))
         .into()
 }

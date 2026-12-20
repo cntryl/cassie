@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use super::coalesce_results::ResultTypes;
 use super::{
-    BinaryOp, BindingContext, CassieError, Catalog, CommonTableExpression, CteQuery, DataType,
-    Expr, InsertSource, QuerySource, QueryStatement, SelectItem, SelectSet, SelectStatement,
+    BinaryOp, BindingContext, Catalog, CommonTableExpression, CteQuery, DataType, Expr,
+    InsertSource, QuerySource, QueryStatement, SelectItem, SelectSet, SelectStatement,
 };
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
 use crate::sql::ast::{InsertConflictAction, OrderExpr};
 use crate::types::Schema;
+use cassie_runtime::CassieError;
 
 struct QueryExpressions<'a> {
     source: &'a QuerySource,

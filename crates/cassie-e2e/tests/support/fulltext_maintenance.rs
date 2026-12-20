@@ -4,8 +4,8 @@
 //! ids so reads use the `_id` scored top-k shape that the persisted index serves.
 
 use cassie::app::Cassie;
-use cassie::midge::adapter::fulltext_retrieval::PersistedFulltextIndexState;
 use cassie::types::Value;
+use cassie_storage::adapter::fulltext_retrieval::PersistedFulltextIndexState;
 
 use crate::support_executor as executor;
 

@@ -1,13 +1,14 @@
 //! Persistence for the selected schema, table, and column COMMENT commands.
 
 use super::command_output::empty as empty_command;
-use super::{Cassie, CassieSession, QueryError, QueryResult};
+use super::{Cassie, CassieSession, QueryError};
 use crate::catalog::{
     object_identity::{stored_namespace_oid, stored_relation_oid},
     ObjectCommentAddress, ObjectCommentMeta,
 };
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{CommentOnObjectKind, CommentOnStatement};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 const PG_CLASS_OID: u32 = 1259;
 const PG_NAMESPACE_OID: u32 = 2615;
@@ -68,8 +69,8 @@ fn object_address(
             require_current_database(&database, &target_database)?;
             if cassie.catalog.get_namespace(schema).is_none() {
                 return Err(QueryError::Cassie(
-                    crate::app::CassieError::CatalogObjectNotFound {
-                        kind: crate::app::CatalogObjectKind::Schema,
+                    cassie_runtime::CassieError::CatalogObjectNotFound {
+                        kind: cassie_runtime::CatalogObjectKind::Schema,
                         name: schema.to_owned(),
                     },
                 ));
@@ -81,8 +82,8 @@ fn object_address(
         CommentOnObjectKind::Table | CommentOnObjectKind::Column => {
             let relation = statement.object.as_str();
             let collection = cassie.catalog.get_collection(relation).ok_or_else(|| {
-                QueryError::Cassie(crate::app::CassieError::CatalogObjectNotFound {
-                    kind: crate::app::CatalogObjectKind::Relation,
+                QueryError::Cassie(cassie_runtime::CassieError::CatalogObjectNotFound {
+                    kind: cassie_runtime::CatalogObjectKind::Relation,
                     name: relation.to_owned(),
                 })
             })?;
@@ -105,8 +106,8 @@ fn object_address(
                     .find(|field| !field.retired && field.name == column.value())
                     .map(|field| field.field_id)
                     .ok_or_else(|| {
-                        QueryError::Cassie(crate::app::CassieError::CatalogObjectNotFound {
-                            kind: crate::app::CatalogObjectKind::Relation,
+                        QueryError::Cassie(cassie_runtime::CassieError::CatalogObjectNotFound {
+                            kind: cassie_runtime::CatalogObjectKind::Relation,
                             name: format!("{}.{}", relation, column.value()),
                         })
                     })?;
@@ -138,5 +139,5 @@ fn require_current_database(active: &str, target: &str) -> Result<(), QueryError
 }
 
 fn unsupported(message: &str) -> QueryError {
-    QueryError::Cassie(crate::app::CassieError::Unsupported(message.to_owned()))
+    QueryError::Cassie(cassie_runtime::CassieError::Unsupported(message.to_owned()))
 }

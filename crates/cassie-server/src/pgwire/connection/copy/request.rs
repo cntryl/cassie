@@ -1,4 +1,4 @@
-use crate::app::CassieError;
+use cassie_runtime::CassieError;
 
 #[path = "request/choices.rs"]
 mod choices;
@@ -124,7 +124,7 @@ impl CopyOptions {
 }
 
 fn diagnostic(state: &'static str, message: impl Into<String>) -> CassieError {
-    crate::app::DiagnosticError::new(state, message).into()
+    cassie_runtime::DiagnosticError::new(state, message).into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,7 +589,7 @@ fn parse_column_selection(
     let mut unique = std::collections::HashSet::with_capacity(columns.len());
     if let Some(column) = columns.iter().find(|column| !unique.insert(*column)) {
         return Err(CassieError::Diagnostic(Box::new(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42701",
                 format!("column \"{column}\" specified more than once"),
             ),

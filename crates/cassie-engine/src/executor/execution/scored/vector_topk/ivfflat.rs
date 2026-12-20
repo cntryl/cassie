@@ -1,12 +1,12 @@
+use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
-use crate::runtime::QueryExecutionControls;
+use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
+use cassie_runtime::controls::QueryExecutionControls;
 
-use super::candidate::{
-    candidate_sort_value, vector_rows_from_top, AccountedVectorTopK, SqlVectorCandidate,
-};
+use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::diagnostics::{
     record_ivfflat_concurrent_source_change, source_generation_matches, wait_at_ann_rerank_boundary,
 };
@@ -151,7 +151,7 @@ fn ivfflat_training(
     spec: &VectorDistanceTopKSpec,
     stored_vector_field: &str,
     controls: &QueryExecutionControls,
-) -> Result<Option<crate::midge::adapter::PersistedIvfFlatTrainingSnapshot>, QueryError> {
+) -> Result<Option<cassie_storage::adapter::PersistedIvfFlatTrainingSnapshot>, QueryError> {
     let index = cassie
         .midge
         .get_vector_index_definition(&spec.collection, stored_vector_field)?;
@@ -206,8 +206,8 @@ fn rerank_ivfflat_candidates(
     top_needed: usize,
 ) -> Result<
     Option<(
-        std::collections::BinaryHeap<SqlVectorCandidate>,
-        crate::runtime::QueryMemoryReservation,
+        std::collections::BinaryHeap<RankedCandidate>,
+        cassie_runtime::controls::QueryMemoryReservation,
         usize,
     )>,
     QueryError,
@@ -247,7 +247,7 @@ fn rerank_ivfflat_candidates(
         let score = spec.exact_distance(&vector);
         candidate_count = candidate_count.saturating_add(1);
         top.try_push(
-            SqlVectorCandidate {
+            RankedCandidate {
                 sort_value: candidate_sort_value(&spec.direction, score),
                 score,
                 id: record.id,
@@ -261,7 +261,7 @@ fn rerank_ivfflat_candidates(
 
 fn handle_ivfflat_storage_error(
     cassie: &Cassie,
-    error: crate::app::CassieError,
+    error: cassie_runtime::CassieError,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let message = error.to_string();
     if let Some(reason) = message

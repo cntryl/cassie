@@ -7,7 +7,7 @@
 //! as a canonical expression and evaluated once per inserted row. Any other
 //! expression is rejected when the DDL is parsed.
 
-use crate::types::DataType;
+use cassie_core::types::DataType;
 use serde_json::Value;
 
 pub use cassie_sql::default_expression::parse_volatile_default_expression;
@@ -30,8 +30,8 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
                     data_type,
                     DataType::Timestamp
                         | DataType::Extended(
-                            crate::types::extended::ExtendedType::Timestamp { .. }
-                                | crate::types::extended::ExtendedType::TimestampTz { .. }
+                            cassie_core::types::extended::ExtendedType::Timestamp { .. }
+                                | cassie_core::types::extended::ExtendedType::TimestampTz { .. }
                         )
                 )
         }
@@ -52,16 +52,16 @@ pub fn evaluate_volatile_default(expression: &str) -> Option<Value> {
             let now = time::OffsetDateTime::now_utc();
             Some(Value::String(format!(
                 "{}T{:02}:{:02}:{:02}.{:06}Z",
-                crate::types::temporal::format_date(now.date()),
+                cassie_core::types::temporal::format_date(now.date()),
                 now.hour(),
                 now.minute(),
                 now.second(),
                 now.microsecond()
             )))
         }
-        VolatileDefault::CurrentDate => Some(Value::String(crate::types::temporal::format_date(
-            time::OffsetDateTime::now_utc().date(),
-        ))),
+        VolatileDefault::CurrentDate => Some(Value::String(
+            cassie_core::types::temporal::format_date(time::OffsetDateTime::now_utc().date()),
+        )),
         VolatileDefault::RandomUuid => Some(Value::String(uuid::Uuid::new_v4().to_string())),
     }
 }
@@ -87,22 +87,22 @@ pub fn coerce_default_literal(data_type: &DataType, value: Value) -> Result<Valu
             .map(|typed| typed.to_json())
             .map_err(|error| error.to_string()),
         DataType::Name => coerce_text(value, "name", |text| {
-            Ok(crate::types::name::parse_text(text))
+            Ok(cassie_core::types::name::parse_text(text))
         }),
         DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } => Ok(match value {
             Value::Number(number) => Value::String(number.to_string()),
             Value::Bool(flag) => Value::String(flag.to_string()),
             other => other,
         }),
-        DataType::Date => coerce_text(value, "date", crate::types::temporal::canonical_date),
-        DataType::Time => coerce_text(value, "time", crate::types::temporal::canonical_time),
+        DataType::Date => coerce_text(value, "date", cassie_core::types::temporal::canonical_date),
+        DataType::Time => coerce_text(value, "time", cassie_core::types::temporal::canonical_time),
         DataType::Timestamp => coerce_text(
             value,
             "timestamp",
-            crate::types::temporal::canonical_timestamp,
+            cassie_core::types::temporal::canonical_timestamp,
         ),
         DataType::Uuid => coerce_text(value, "uuid", |text| {
-            crate::types::uuid_text::parse(text)
+            cassie_core::types::uuid_text::parse(text)
                 .map(|parsed| parsed.to_string())
                 .ok_or_else(|| "invalid input syntax for type uuid".to_string())
         }),
@@ -128,8 +128,8 @@ fn coerce_array_default(data_type: &DataType, value: Value) -> Result<Value, Str
     let Value::String(text) = value else {
         return Ok(value);
     };
-    match crate::executor::filter::cast_value(&crate::types::Value::String(text), data_type) {
-        Ok(crate::types::Value::Array(array)) => Ok(array.to_storage_json()),
+    match crate::executor::filter::cast_value(&cassie_core::types::Value::String(text), data_type) {
+        Ok(cassie_core::types::Value::Array(array)) => Ok(array.to_storage_json()),
         Ok(_) => Err("array DEFAULT literal did not produce an array".to_string()),
         Err(error) => Err(error.to_string()),
     }
@@ -138,13 +138,16 @@ fn coerce_array_default(data_type: &DataType, value: Value) -> Result<Value, Str
 /// An enum column default is stored as the member's storage form, so a later
 /// `RENAME VALUE` keeps the default pointing at the same member. A value that
 /// already is a storage form of a member of `descriptor` is kept.
-fn coerce_enum_default(descriptor: &crate::types::EnumRef, value: Value) -> Result<Value, String> {
+fn coerce_enum_default(
+    descriptor: &cassie_core::types::EnumRef,
+    value: Value,
+) -> Result<Value, String> {
     match value {
         Value::String(text) => {
             match crate::executor::filter::enum_cast::cast_text_to_enum(descriptor, &text) {
-                Ok(crate::types::Value::Typed(crate::types::typed::TypedValue::Enum(member))) => {
-                    Ok(member.to_storage_json())
-                }
+                Ok(cassie_core::types::Value::Typed(
+                    cassie_core::types::typed::TypedValue::Enum(member),
+                )) => Ok(member.to_storage_json()),
                 Ok(_) => Err(format!(
                     "invalid input value for enum {}: \"{text}\"",
                     descriptor.name
@@ -153,7 +156,7 @@ fn coerce_enum_default(descriptor: &crate::types::EnumRef, value: Value) -> Resu
             }
         }
         other => {
-            let known = crate::types::EnumValue::storage_member_id(&other)
+            let known = cassie_core::types::EnumValue::storage_member_id(&other)
                 .is_some_and(|member_id| descriptor.member(member_id).is_some());
             if known {
                 Ok(other)
@@ -170,7 +173,7 @@ fn coerce_enum_default(descriptor: &crate::types::EnumRef, value: Value) -> Resu
 fn coerce_boolean(value: Value) -> Result<Value, String> {
     match value {
         Value::Bool(_) => Ok(value),
-        Value::String(text) => crate::types::boolean::parse_text(&text)
+        Value::String(text) => cassie_core::types::boolean::parse_text(&text)
             .map(Value::Bool)
             .ok_or_else(|| format!("invalid input syntax for type boolean: \"{text}\"")),
         other => Err(format!(
@@ -239,7 +242,7 @@ mod tests {
         coerce_default_literal, evaluate_volatile_default, parse_volatile_default_expression,
         volatile_default_accepts,
     };
-    use crate::types::DataType;
+    use cassie_core::types::DataType;
     use serde_json::{json, Value};
 
     #[test]
@@ -362,14 +365,14 @@ mod tests {
         );
     }
 
-    fn mood() -> crate::types::EnumRef {
-        crate::types::EnumRef::new(crate::types::EnumType {
+    fn mood() -> cassie_core::types::EnumRef {
+        cassie_core::types::EnumRef::new(cassie_core::types::EnumType {
             oid: 90_001,
             array_oid: 90_002,
             qualified_name: "db.public.mood".to_owned(),
             name: "mood".to_owned(),
             revision: 1,
-            members: vec![crate::types::EnumMember {
+            members: vec![cassie_core::types::EnumMember {
                 member_id: 7,
                 label: "sad".to_owned(),
                 sort_order: 1.0,
@@ -381,7 +384,7 @@ mod tests {
     #[test]
     fn should_keep_an_enum_default_that_is_already_a_member_storage_form() {
         // Arrange
-        let stored = json!({ crate::types::enum_type::ENUM_STORAGE_KEY: 7 });
+        let stored = json!({ cassie_core::types::enum_type::ENUM_STORAGE_KEY: 7 });
 
         // Act
         let coerced = coerce_default_literal(&DataType::Enum(mood()), stored.clone());
@@ -393,7 +396,7 @@ mod tests {
     #[test]
     fn should_reject_an_enum_default_that_is_not_a_member() {
         // Arrange
-        let unknown = json!({ crate::types::enum_type::ENUM_STORAGE_KEY: 99 });
+        let unknown = json!({ cassie_core::types::enum_type::ENUM_STORAGE_KEY: 99 });
         let number = json!(5);
 
         // Act

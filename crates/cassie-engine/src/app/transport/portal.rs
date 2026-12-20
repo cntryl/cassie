@@ -1,13 +1,17 @@
 //! Retained document-cursor operations for streaming portal transports.
 
-use crate::app::{Cassie, CassieError, CassieSession, PortalReadSpec};
+use crate::app::StatementReadScope;
+use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
-use crate::executor::{ColumnMeta, QueryResult};
-use crate::midge::adapter::{MidgeRowCursor, RowDecode, StatementReadScope};
-use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
+use cassie_runtime::ColumnMeta;
+use cassie_runtime::QueryResult;
+use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{MidgeRowCursor, RowDecode};
 
 #[doc(hidden)]
 pub mod sorted;
@@ -180,7 +184,7 @@ fn portal_document_result(
     spec: &PortalReadSpec,
     select: &SelectStatement,
     columns: &[ColumnMeta],
-    mut documents: crate::midge::adapter::AccountedDocumentPage,
+    mut documents: cassie_storage::adapter::AccountedDocumentPage,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, CassieError> {
     let schema = cassie.catalog.get_schema(&spec.collection);
@@ -197,7 +201,7 @@ fn portal_document_result(
     while let Some(document) = documents.pop_document() {
         controls.check_interruption()?;
         let document = document.document();
-        let scratch = crate::executor::retained_memory::add(
+        let scratch = cassie_runtime::memory::retained::add(
             crate::executor::scan::projected_row_bytes(
                 document,
                 &spec.source_fields,
@@ -220,9 +224,9 @@ fn portal_document_result(
 fn portal_identifier_bytes(
     spec: &PortalReadSpec,
     select: &SelectStatement,
-    schema: Option<&crate::catalog::CollectionSchema>,
+    schema: Option<&cassie_catalog::CollectionSchema>,
 ) -> Result<usize, CassieError> {
-    use crate::executor::retained_memory::{add, mul};
+    use cassie_runtime::memory::retained::{add, mul};
 
     let catalog_longest = schema
         .into_iter()
@@ -259,9 +263,9 @@ fn portal_identifier_bytes(
 fn portal_projection_values<'a>(
     select: &'a SelectStatement,
     row: &'a BatchRow,
-    schema: Option<&'a crate::catalog::CollectionSchema>,
+    schema: Option<&'a cassie_catalog::CollectionSchema>,
 ) -> impl Iterator<Item = &'a Value> + Clone {
-    let schema_has_id = schema.is_some_and(crate::catalog::CollectionSchema::declares_id);
+    let schema_has_id = schema.is_some_and(cassie_catalog::CollectionSchema::declares_id);
     select.projection.iter().flat_map(move |item| {
         let wildcard = matches!(item, SelectItem::Wildcard);
         let column = match item {

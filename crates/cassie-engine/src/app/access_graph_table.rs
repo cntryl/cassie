@@ -1,7 +1,9 @@
 //! Authorization of `GRAPH_TABLE` sources (#1256).
 
-use super::{CassieError, CassieSession, RoleObjectPrivilege};
+use super::{CassieSession, RoleObjectPrivilege};
 use crate::sql::ast::GraphTable;
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_runtime::CassieError;
 
 impl crate::app::Cassie {
     /// A graph grants nothing: reading it needs `SELECT` on every table the pattern can
@@ -10,7 +12,7 @@ impl crate::app::Cassie {
     pub(super) fn authorize_graph_table(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         table: &GraphTable,
     ) -> Result<(), CassieError> {
         if let Ok(graph) = crate::sql::binder::resolve_graph(&self.catalog, context, &table.graph) {
@@ -22,11 +24,7 @@ impl crate::app::Cassie {
                         Ok(
                             crate::catalog::ParsedName::DatabaseQualified { schema, name, .. }
                             | crate::catalog::ParsedName::SchemaQualified { schema, name },
-                        ) => format!(
-                            "{}.{}",
-                            crate::catalog::object_identity::quote_identifier(&schema),
-                            crate::catalog::object_identity::quote_identifier(&name)
-                        ),
+                        ) => format!("{}.{}", quote_identifier(&schema), quote_identifier(&name)),
                         _ => mapped,
                     };
                     self.require_table_privilege(

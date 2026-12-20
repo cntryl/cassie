@@ -252,7 +252,8 @@ async fn prepare_ctas_cancellation(
 }
 
 async fn cancel_staged_ctas(session: &mut CtasCancellationSession) -> (Frames, Frames, Frames) {
-    let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    let (_pause_guard, selected, resume) =
+        cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
     wire::write_frames(
         &mut session.owner_writer,
         vec![wire::execute_frame("canceled_ctas"), wire::sync_frame()],

@@ -1,7 +1,8 @@
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Cassie, CassieError, CassieSession, FieldConstraint};
+use super::{Cassie, CassieSession, FieldConstraint};
+use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
@@ -33,7 +34,7 @@ impl ForeignKeyReferences {
         collection: &str,
         constraints: &[FieldConstraint],
         payload: &serde_json::Value,
-        schema: Option<&crate::catalog::CollectionSchema>,
+        schema: Option<&cassie_catalog::CollectionSchema>,
     ) -> Result<(), CassieError> {
         let object = payload.as_object().ok_or_else(|| {
             CassieError::InvalidVector("document payload must be a JSON object".to_string())
@@ -143,7 +144,7 @@ impl Cassie {
                     .find(|field| field.name == reference.referenced_column)
             })
             .and_then(|field| {
-                crate::midge::adapter::canonical_field_value(&field.data_type, &reference.value)
+                cassie_storage::adapter::canonical_field_value(&field.data_type, &reference.value)
             })
             .unwrap_or_else(|| reference.value.clone())
     }
@@ -257,7 +258,7 @@ impl Cassie {
 /// The match key of a value stored in `column`: `numeric` and `real` carriers
 /// compare by value, so a child `1` matches a parent `1.00`.
 pub(super) fn column_value_key(
-    schema: Option<&crate::catalog::CollectionSchema>,
+    schema: Option<&cassie_catalog::CollectionSchema>,
     column: &str,
     value: &serde_json::Value,
 ) -> crate::types::semantic::SemanticKey {

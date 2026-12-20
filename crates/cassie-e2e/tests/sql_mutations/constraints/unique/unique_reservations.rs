@@ -1,9 +1,9 @@
 use cassie::app::Cassie;
-use cassie::midge::adapter::{
+use cassie::types::Value;
+use cassie_storage::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
     set_field_rename_failure_point, DocumentWriteFailurePoint,
 };
-use cassie::types::Value;
 
 use super::support_sql as support;
 

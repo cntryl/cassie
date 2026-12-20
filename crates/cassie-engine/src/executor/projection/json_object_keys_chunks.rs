@@ -1,9 +1,10 @@
 //! Keep admitted expansion chunk directories alive through their final consumer.
 use super::{observe, output::RetainedRows, Progress};
-use crate::app::CassieError;
 use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::QueryError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -69,6 +70,19 @@ impl OwnedExpanded {
         self.batches = operation(batches)?;
         Ok(())
     }
+
+    /// The existing rows retain their projection admission. Admit a separate
+    /// final directory before moving them out of their batches.
+    pub(crate) fn require_accounted_flatten(
+        &mut self,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), QueryError> {
+        if self.chunk_memory.is_none() {
+            self.chunk_memory = Some(controls.reserve_query_memory(0)?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn flatten(
         mut self,
         controls: &QueryExecutionControls,
@@ -87,7 +101,7 @@ impl OwnedExpanded {
                 CassieError::ResourceLimit("JSON object-key flatten directory overflow".into())
             })
         })?;
-        let (rows, memory) = crate::runtime::owned_memory::try_reserve_vec(count, memory)?;
+        let (rows, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, memory)?;
         let mut pending = PendingFlatten { rows, memory };
         for batch in std::mem::take(&mut self.batches) {
             for row in batch {
@@ -184,7 +198,7 @@ pub(super) fn build(
     };
     let capacity = builder.input.len().div_ceil(batch::DEFAULT_BATCH_SIZE);
     let (batches, memory) =
-        crate::runtime::owned_memory::try_reserve_vec(capacity, &builder.memory)?;
+        cassie_runtime::memory::owned::try_reserve_vec(capacity, &builder.memory)?;
     builder.batches = batches;
     builder.memory.absorb(memory);
     observe(Progress::ChunkDirectory);
@@ -192,7 +206,7 @@ pub(super) fn build(
     while builder.input.len() > 0 {
         let count = builder.input.len().min(batch::DEFAULT_BATCH_SIZE);
         let (current, memory) =
-            crate::runtime::owned_memory::try_reserve_vec(count, &builder.memory)?;
+            cassie_runtime::memory::owned::try_reserve_vec(count, &builder.memory)?;
         builder.current = current;
         builder.memory.absorb(memory);
         for _ in 0..count {

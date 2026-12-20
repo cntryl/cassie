@@ -11,10 +11,7 @@ use uuid::Uuid;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 
-use crate::catalog::{
-    normalize_role_name, Catalog, CollectionSchema, ConstraintCheck, ConstraintOperator,
-    FieldConstraint, RoleMeta,
-};
+use crate::catalog::{normalize_role_name, Catalog, FieldConstraint, RoleMeta};
 use crate::config::{
     CassieRuntimeConfig, CohereRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
     OpenAiCompatibleRuntimeConfig, OpenAiRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
@@ -28,23 +25,17 @@ use crate::embeddings::{
     openai::{OpenAiProvider, OpenAiProviderConfig},
     tei::{TeiProvider, TeiProviderConfig},
     voyage::{VoyageProvider, VoyageProviderConfig},
-    DistanceMetric, Embedding, EmbeddingError, NormalizedVectorRecord, VectorIndexRecord,
-    VectorIndexType,
+    DistanceMetric, Embedding, NormalizedVectorRecord, VectorIndexRecord, VectorIndexType,
 };
-use crate::executor::{
-    vector_prefilter_fallback_reason, vector_prefilter_supported, ColumnMeta, QueryError,
-    QueryResult,
-};
-use crate::midge::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
-use crate::runtime::{
-    query_cache, ExecutionMode, PlanCacheKey, QueryCancellationHandle, QueryExecutionControls,
-    RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeState,
-};
+use crate::executor::{vector_prefilter_fallback_reason, vector_prefilter_supported};
+use crate::runtime::{query_cache, RuntimeFeedbackKey, RuntimeFeedbackObservation, RuntimeState};
 use crate::sql::ast::{
     QueryStatement, TransactionAction, TransactionIsolation, TransactionStatement,
 };
 use crate::sql::binder;
 use crate::types::{Value, Vector};
+use cassie_catalog::CollectionSchema;
+use cassie_storage::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
 
 pub(crate) fn field_value_is_sql_null(
     value: Option<&serde_json::Value>,
@@ -74,10 +65,11 @@ pub(crate) use access::{require_table_read, session_is_unprivileged};
 mod cache;
 mod copy_csv;
 #[doc(hidden)]
-pub mod copy_decode;
+pub use cassie_catalog::catalog::copy_decode;
 #[doc(hidden)]
 pub mod enum_parameters;
-mod error;
+mod error_conversions;
+pub(crate) use error_conversions::sql_error;
 mod feedback_pending;
 pub mod network_sessions;
 mod session;
@@ -95,15 +87,6 @@ use cache::{
     current_time_millis, NormalizedVectorCacheEntry, NormalizedVectorCacheKey, PlanCacheProvenance,
     QueryEmbeddingCacheKey, VectorSearchResultCacheKey,
 };
-#[doc(hidden)]
-#[must_use]
-pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
-    error::unsupported_sql_error(sql)
-}
-pub use error::{
-    CassieError, CassieErrorDescriptor, CatalogObjectKind, DiagnosticError,
-    OwnedNumericLiteralError, RetryableStorageError, StorageRetryKind,
-};
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
 pub(crate) use session::is_projection_write_mode;
 pub use session::CassieSession;
@@ -113,7 +96,7 @@ pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransac
 pub(crate) use session::{
     CommandCatalogScope, ConflictIntentInput, CopyBindingContext, SessionRandom, SessionReadScope,
     SharedCollectionChanges, StagedWriteSnapshot, StatementDataRead, StatementMutationBatch,
-    StatementReadScope, TransactionRowChange,
+    StatementReadControls, StatementReadScope, TransactionRowChange,
 };
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};
@@ -122,8 +105,6 @@ pub(crate) use session::{
     MAX_PREPARED_PER_SESSION,
 };
 pub(crate) use session_objects::parameter_type_display as prepared_parameter_type_display;
-#[doc(hidden)]
-pub use session_objects::SessionObjectError;
 #[doc(hidden)]
 pub use session_settings::{all as all_session_settings, SettingKind, SettingSpec};
 pub use skip_notice::SkipNotice;
@@ -211,7 +192,6 @@ mod composite_unique_keys;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
-mod transaction_error;
 mod transaction_unique_waits;
 pub(crate) use composite_unique_keys::{
     collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,
@@ -227,7 +207,6 @@ pub(crate) use transaction_unique_waits::{
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;
-pub use transaction_error::TransactionErrorKind;
 #[doc(hidden)]
 pub use transaction_semantics::implicit_ddl_supported;
 mod vector_helpers;

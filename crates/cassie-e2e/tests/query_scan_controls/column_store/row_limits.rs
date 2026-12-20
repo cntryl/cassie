@@ -1,7 +1,7 @@
 //! Bounded demand for column-index projections.
 use crate::support_column_projection_fixture::fixture;
-use cassie::midge::adapter::query_scan_control_test_guard;
 use cassie::types::Value;
+use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 #[test]
 fn should_stop_encoded_projection_at_limit_before_retaining_later_segments() {

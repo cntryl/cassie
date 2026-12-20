@@ -13,14 +13,16 @@ use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
 use time::OffsetDateTime;
 use tracing::dispatcher::Dispatch;
 use tracing::instrument::WithSubscriber as _;
 use zeroize::Zeroizing;
 
-use super::{stage_identity, ActiveIdentity, BlockingValidation, ServerTls, ValidatedIdentity};
-use crate::app::CassieError;
+use super::{
+    server_config_builder, stage_identity, ActiveIdentity, BlockingValidation, ServerTls,
+    ValidatedIdentity,
+};
+use cassie_runtime::CassieError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PBKDF2_ITERATIONS: u32 = 1_000_000;
@@ -107,7 +109,7 @@ impl AcmSource {
             return Err(AcmError::Validity);
         }
         let identity = Arc::new(ActiveIdentity::new(protocol, validated));
-        let config = ServerConfig::builder()
+        let config = server_config_builder()
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(AcmResolver(Arc::clone(&identity))));
         Ok(ServerTls::new(config, identity).with_acm(AcmRefresh {

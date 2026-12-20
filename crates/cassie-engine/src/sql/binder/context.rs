@@ -1,153 +1,33 @@
-use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name,
     is_system_schema, parse_name, Catalog, ParsedName, DEFAULT_SCHEMA,
 };
 use crate::sql::ast::IdentifierPath;
-
-#[derive(Debug, Clone)]
-pub struct BindingContext {
-    pub database: String,
-    pub search_path: Vec<String>,
-    pub enforce_database_scope: bool,
-    /// The database a stored name without a database part resolves to: the
-    /// instance default. `None` when the caller does not know it.
-    pub unqualified_database: Option<String>,
-    /// The session's temporal view, which resolves a zone-less `timestamptz`
-    /// literal written in DDL (a CHECK bound). `None` reads UTC.
-    pub temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
-}
-
-impl Default for BindingContext {
-    fn default() -> Self {
-        Self::unscoped("postgres", vec![DEFAULT_SCHEMA.to_string()])
-    }
-}
-
-impl BindingContext {
-    #[must_use]
-    pub fn new(database: impl Into<String>, search_path: Vec<String>) -> Self {
-        Self::scoped(database, search_path)
-    }
-
-    #[must_use]
-    pub fn scoped(database: impl Into<String>, search_path: Vec<String>) -> Self {
-        Self {
-            database: database.into(),
-            search_path: normalize_search_path(search_path),
-            enforce_database_scope: true,
-            unqualified_database: None,
-            temporal: None,
-        }
-    }
-
-    #[must_use]
-    pub fn unscoped(database: impl Into<String>, search_path: Vec<String>) -> Self {
-        Self {
-            database: database.into(),
-            search_path: normalize_search_path(search_path),
-            enforce_database_scope: false,
-            unqualified_database: None,
-            temporal: None,
-        }
-    }
-
-    /// Records the session temporal view that DDL literals resolve under.
-    #[must_use]
-    pub fn with_temporal_session(
-        mut self,
-        session: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
-    ) -> Self {
-        self.temporal = session;
-        self
-    }
-
-    /// Records the instance default database, which bare stored names use.
-    #[must_use]
-    pub fn with_unqualified_database(mut self, database: impl Into<String>) -> Self {
-        self.unqualified_database = Some(database.into());
-        self
-    }
-
-    /// Whether an owned sequence of `bound_table` may keep its legacy bare
-    /// name. A bare name is stored in the instance default database, so it is
-    /// only correct for a table in that database; a table in any other database
-    /// needs a sequence name qualified with its own database.
-    #[must_use]
-    pub fn keeps_bare_sequence_name(&self, bound_table: &str) -> bool {
-        match (
-            self.unqualified_database.as_deref(),
-            crate::catalog::relation_database_name(bound_table),
-        ) {
-            (Some(default), Some(database)) => default.eq_ignore_ascii_case(&database),
-            _ => true,
-        }
-    }
-
-    pub(crate) fn effective_search_path(
-        catalog: &Catalog,
-        database: &str,
-        user: &str,
-        entries: &[String],
-    ) -> Vec<String> {
-        entries
-            .iter()
-            .map(|entry| {
-                if entry == crate::app::USER_SEARCH_PATH_ENTRY {
-                    user
-                } else {
-                    entry.as_str()
-                }
-            })
-            .filter(|schema| {
-                is_system_schema(schema)
-                    || schema.eq_ignore_ascii_case(DEFAULT_SCHEMA)
-                    || catalog.namespace_exists(&canonical_schema_name(database, schema))
-            })
-            .map(str::to_owned)
-            .collect()
-    }
-
-    #[must_use]
-    pub fn current_schema(&self) -> &str {
-        self.search_path
-            .first()
-            .map_or(DEFAULT_SCHEMA, String::as_str)
-    }
-
-    /// Schemas searched for an unqualified name. Like PostgreSQL, `pg_catalog`
-    /// is searched first unless `search_path` places it explicitly.
-    #[must_use]
-    pub fn relation_search_order(&self) -> Vec<&str> {
-        let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        if !self
-            .search_path
-            .iter()
-            .any(|schema| schema.eq_ignore_ascii_case("pg_catalog"))
-        {
-            order.push("pg_catalog");
-        }
-        order.extend(self.search_path.iter().map(String::as_str));
-        order
-    }
-
-    #[must_use]
-    pub const fn scopes_database_objects(&self) -> bool {
-        self.enforce_database_scope
-    }
-}
-
-#[must_use]
-pub fn normalize_search_path(path: Vec<String>) -> Vec<String> {
-    let mut normalized = path
-        .into_iter()
-        .map(|entry| entry.trim().to_string())
-        .filter(|entry| !entry.is_empty())
-        .collect::<Vec<_>>();
-    if normalized.is_empty() {
-        normalized.push(DEFAULT_SCHEMA.to_string());
-    }
-    normalized
+use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use cassie_runtime::CatalogObjectKind;
+pub(crate) fn effective_search_path(
+    catalog: &Catalog,
+    database: &str,
+    user: &str,
+    entries: &[String],
+) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| {
+            if entry == crate::app::USER_SEARCH_PATH_ENTRY {
+                user
+            } else {
+                entry.as_str()
+            }
+        })
+        .filter(|schema| {
+            is_system_schema(schema)
+                || schema.eq_ignore_ascii_case(DEFAULT_SCHEMA)
+                || catalog.namespace_exists(&canonical_schema_name(database, schema))
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 /// # Errors
@@ -576,9 +456,9 @@ pub fn resolve_schema_name(
 #[cfg(test)]
 mod tests {
     use super::{resolve_relation_name, BindingContext};
-    use crate::app::CassieError;
     use crate::catalog::Catalog;
     use crate::types::DataType;
+    use cassie_runtime::CassieError;
 
     fn catalog_with_collections(names: &[&str]) -> Catalog {
         let catalog = Catalog::new();

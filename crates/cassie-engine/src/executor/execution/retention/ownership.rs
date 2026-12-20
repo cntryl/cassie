@@ -1,5 +1,8 @@
-use super::{Cassie, QueryError, QueryExecutionControls};
+use super::{Cassie, QueryError};
 use crate::catalog::RetentionPolicyMeta;
+use cassie_maintenance::retention::CollectionOwner as PolicyOwner;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
 
 /// The exact published owner whose write gates an operation will acquire.
 pub(super) struct RetentionOwner {
@@ -131,15 +134,26 @@ impl RetentionOwner {
         )?)
     }
 
+    fn expected_owner(&self) -> PolicyOwner<'_> {
+        PolicyOwner {
+            policy_name: &self.name,
+            policy_collection: &self.storage_collection,
+            catalog_collection: &self.collection,
+            relation_id: self.relation_id,
+        }
+    }
+
     pub(super) fn verify_collection(&self, cassie: &Cassie) -> Result<(), QueryError> {
-        if cassie
-            .catalog
-            .get_collection(&self.collection)
-            .is_none_or(|collection| collection.name != self.collection)
-            || cassie
-                .midge
-                .current_row_schema_identity(&self.storage_collection)?
-                != Some(self.relation_id)
+        let Some(collection) = cassie.catalog.get_collection(&self.collection) else {
+            return Err(owner_changed(&self.name));
+        };
+        if !self
+            .expected_owner()
+            .matches_collection(&collection.name, || {
+                cassie
+                    .midge
+                    .current_row_schema_identity(&self.storage_collection)
+            })?
         {
             return Err(owner_changed(&self.name));
         }
@@ -155,7 +169,10 @@ impl RetentionOwner {
         let Some(mut policy) = self.read_policy(cassie, controls)? else {
             return Ok(None);
         };
-        if policy.name != self.name || policy.collection != self.storage_collection {
+        if !self
+            .expected_owner()
+            .matches_policy(&policy.name, &policy.collection)
+        {
             return Err(owner_changed(&self.name));
         }
         self.verify_collection(cassie)?;

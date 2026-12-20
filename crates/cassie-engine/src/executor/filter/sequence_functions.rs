@@ -4,10 +4,11 @@
 //! search path, or an OID. Values persist atomically in storage; `currval`
 //! and `lastval` read the calling session's history, as in PostgreSQL.
 use super::{CassieSession, QueryError, Value};
-use crate::app::CassieError;
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::SequenceError;
 use crate::types::ObjectIdKind;
+use cassie_catalog::object_identity::quote_identifier;
+use cassie_runtime::CassieError;
 
 pub(super) fn evaluate(
     name: &str,
@@ -38,7 +39,7 @@ fn sequence_name(
     let (catalog, context, _) = session
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("sequence functions require storage".into()))?;
-    let scope = ObjectScope::new(&catalog, &context);
+    let scope = ObjectScope::new(&catalog, context.lookup_scope());
     let oid = match argument {
         Value::Int64(oid) => u32::try_from(*oid)
             .map_err(|_| CassieError::Execution(format!("invalid sequence OID {oid}")))?,
@@ -183,7 +184,7 @@ fn serial_sequence(args: &[Value], session: &CassieSession) -> Result<Value, Cas
     let (catalog, context, _) = session
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("pg_get_serial_sequence requires storage".into()))?;
-    let scope = ObjectScope::new(&catalog, &context);
+    let scope = ObjectScope::new(&catalog, context.lookup_scope());
     let oid = scope.resolve_required(ObjectIdKind::RegClass, table)?;
     let Some(table) = scope.relation_canonical_name(oid) else {
         return Ok(Value::Null);
@@ -221,8 +222,8 @@ fn serial_sequence(args: &[Value], session: &CassieSession) -> Result<Value, Cas
         .map_or(Value::Null, |relation| {
             Value::String(format!(
                 "{}.{}",
-                crate::catalog::object_identity::quote_identifier(&relation.schema),
-                crate::catalog::object_identity::quote_identifier(&relation.name)
+                quote_identifier(&relation.schema),
+                quote_identifier(&relation.name)
             ))
         }))
 }

@@ -49,8 +49,9 @@ use super::{
     plan_execution_env_with_parameter_oids, projection, resolve_exists_expr, row_signature, scan,
     sort, virtual_views, window_exec, AnalyzerConfig, Batch, BatchRow, Cassie, CassieSession,
     CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet, Instant, JoinKind,
-    LogicalPlan, PlanExecutionEnv, QueryError, QueryExecutionControls, QuerySource, Value,
+    LogicalPlan, PlanExecutionEnv, QueryError, QuerySource, Value,
 };
+use cassie_runtime::controls::QueryExecutionControls;
 pub(super) use source_values::scratch_bytes as values_scratch_bytes;
 
 #[path = "source_join.rs"]
@@ -85,6 +86,9 @@ mod exists_projection_phase;
 
 #[path = "source_phases.rs"]
 mod phases;
+#[path = "source_projection.rs"]
+mod source_projection;
+use source_projection::apply_projection_phase;
 #[path = "source_star_groups.rs"]
 mod star_groups;
 
@@ -93,7 +97,7 @@ type SourceExecution = Result<(Vec<Batch>, Vec<String>), QueryError>;
 pub(super) struct SourceExecutionEnv<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
-    pub(super) binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    pub(super) binding_context: Option<&'a cassie_binder::BindingContext>,
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) params: &'a [Value],
     pub(super) parameter_type_oids: &'a [i32],
@@ -159,7 +163,7 @@ pub(super) fn execute_query_source(
         qualify,
         outer_row,
         row_budget,
-        crate::midge::adapter::RowTraversal::from_limit(row_budget),
+        cassie_storage::adapter::RowTraversal::from_limit(row_budget),
     )
 }
 
@@ -170,7 +174,7 @@ pub(super) fn execute_query_source_with_traversal(
     qualify: bool,
     outer_row: Option<&BatchRow>,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     execute_query_source_in_scope(
         env,
@@ -205,7 +209,7 @@ pub(super) fn execute_query_source_in_scope(
     qualify: bool,
     scope: SourceRowScope<'_>,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     let (mut batches, text_fields) = match source {
         QuerySource::Values { rows } if rows.iter().flatten().any(Expr::contains_subquery) => {
@@ -314,7 +318,7 @@ fn qualify_alias_source(
     } else {
         Ok(source_rows::qualify_batches(
             batches,
-            &crate::sql::binder::alias_row_qualifier(alias),
+            &cassie_binder::aliases::qualifier(alias),
         ))
     }
 }
@@ -324,7 +328,7 @@ fn execute_collection_source(
     name: &str,
     qualify: bool,
     row_budget: Option<usize>,
-    traversal: crate::midge::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal,
 ) -> SourceExecution {
     if name
         .trim()
@@ -376,8 +380,8 @@ fn execute_cte_source(
 ) -> SourceExecution {
     let _key_memory = env
         .controls
-        .reserve_query_memory(crate::executor::retained_memory::add(
-            crate::executor::retained_memory::mul(name.len(), 2)?,
+        .reserve_query_memory(cassie_runtime::memory::retained::add(
+            cassie_runtime::memory::retained::mul(name.len(), 2)?,
             2,
         )?)?;
     let qualifier = crate::sql::cte_identity::qualifier(name);
@@ -588,15 +592,7 @@ pub(super) fn execute_source_query_with_outer_row(
             search_context.as_ref(),
         )?)
     } else {
-        apply_projection_phase(
-            batches,
-            plan,
-            env.params,
-            search_context.as_ref(),
-            env.user_functions,
-            env.session,
-            env.controls,
-        )?
+        source_projection::apply_with_terminal_key(batches, plan, &phase_env, loaded.terminal_key)?
     };
 
     let rows = finalize_plan_rows(&phase_env, plan, cte_context, batches, outer_row)?;
@@ -675,7 +671,7 @@ fn load_source_batches(
 struct PhaseExecutionEnv<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
-    binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    binding_context: Option<&'a cassie_binder::BindingContext>,
     params: &'a [Value],
     parameter_type_oids: &'a [i32],
     user_functions: &'a HashMap<String, FunctionMeta>,
@@ -820,39 +816,6 @@ fn apply_aggregate_phase(
         batches,
         env.search_context,
     )
-}
-
-fn apply_projection_phase(
-    mut batches: Vec<Batch>,
-    plan: &LogicalPlan,
-    params: &[Value],
-    search_context: Option<&filter::SearchContext>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
-) -> Result<projection::OwnedExpanded, QueryError> {
-    let grouped_projection = plan_uses_aggregate(plan)
-        .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
-    let projection = grouped_projection.as_deref().unwrap_or(&plan.projection);
-    let (output_memory, _) = super::projection_handoff::ProjectionOutputMemory::admit(
-        controls, &batches, projection, false, true,
-    )?;
-    batches = projection::project_batches(
-        batches,
-        projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-    )?;
-    let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;
-    let _output_memory = output_memory.retain(controls, expanded.batches_mut())?;
-    ensure_query_memory_budget(controls, expanded.batches())?;
-    if plan.distinct {
-        expanded.transform(|batches| distinct_batches(batches, controls))?;
-        ensure_query_memory_budget(controls, expanded.batches())?;
-    }
-    Ok(expanded)
 }
 
 fn finalize_plan_rows(

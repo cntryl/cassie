@@ -47,7 +47,7 @@ fn should_capture_only_typed_work_on_the_request_thread() {
 }
 
 #[test]
-fn should_report_only_cache_and_feedback_work_within_the_observed_request() {
+fn should_report_request_scoped_cache_diagnostics() {
     use super::cache_and_feedback_work;
     use cassie::runtime::RuntimeMetricsSnapshot;
     use serde_json::json;

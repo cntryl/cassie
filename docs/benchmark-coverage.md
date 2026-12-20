@@ -19,7 +19,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 7 | cassie-embeddings | Reviewed, accepted for the next crate |
 | 8 | cassie-expressions | Reviewed, accepted for the next crate |
 | 9 | cassie-planner | Reviewed, accepted for the next crate |
-| 10 | cassie-search | Baseline measured, optimization in progress |
+| 10 | cassie-search | Measured, awaiting review |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -881,7 +881,8 @@ and tracked query-memory peaks.
 
 The primary suite has 38 scenarios. It adds 21 Tier 1 kernels, 12 Tier 2
 subsystems and two embedded cases. The existing plain full-text workload
-provides an additional embedded control.
+provides an additional embedded control. The [search report](evidence/search-2026-12-19/README.md)
+records the three source checkpoints, paired results and timing controls.
 
 The original benchmarks time default tokenization over eight short
 documents, a sum of eight BM25 term scores and the union of two
@@ -908,12 +909,12 @@ text with repeated terms and no corpus statistics. Both use a fresh
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and correctness oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Default tokenization and reusable analyzer, `tokenizer`, `analyzer`, `tokenized_text` | Expression-based terms scoring, query preparation and text analysis APIs | Short and long ASCII, Unicode and stop-word inputs | Mixed document analysis | Computed SQL score with no search context | Exact ordered tokens and scores, repeated query terms, punctuation and empty input | In qualification | The owning engine chooses the index and SQL expression route; the tokenized-text convenience wrapper adds no independent computation |
-| Analyzer normalization, positions and spans, `analyzer` | Index writer, plain and query-mode matching, snippets and stored analyzer options | Standard and whitespace split, case and accent folding, stop words, stemming, synonyms and source byte spans | Mixed positioned and normalized documents | Indexed compound query with snippet projection | Combining marks, dotted I, original spans, skipped stop-word positions, stable analyzer identity | In qualification | Analyzer validation and serialization are setup paths. Their bytes and option diagnostics remain covered by correctness tests. Persisted rebuild and live ingestion already have a Tier 5 owner |
-| BM25 and highlight rendering, `bm25` | Standalone score, full-text ranking and snippet functions | Term and document statistics, zero or invalid normalization inputs, Unicode highlights | Composed query matching and highlight extraction | Existing plain search and ranked compound retrieval with snippet | Exact scores or explicit numerical tolerance, rank and stable row identities, source slices | In qualification | Corpus statistics and final result ranking belong to the storage and execution paths |
-| Grammar, compilation and retained query shape, `query/{parse,compile}` | Planner, search projection and persisted retrieval | Terms, quoted phrase, Boolean, escaped prefix and invalid input | Mixed parse/resolve/evaluate workloads | Ranked compound search | Syntactic and term limits, exact positive terms, positioned phrase and classified errors | Baseline measured | The retained-size tree walks support request accounting in the engine and storage callers. Embedded cases observe the resulting request peak. Constant-time error translation is covered by `runtime_error` tests and SQL checks |
-| Vocabulary and positional evaluation, `query/{resolve,eval,expand}` | Persisted postings matcher and scan fallback | Phrase and prefix compilation | Sparse and dense expansions, refusal, Unicode typo, Boolean and phrase evaluation | Ranked compound search against real postings | Exact expansions, limit classification, matching offsets and excluded candidates | Baseline measured | Persisted term enumeration and position reads are timed at the SQL boundary. The in-memory fixture provides a known vocabulary and document positions |
-| In-memory inverted index, `inverted_index` | Crate API and benchmark fixtures | — | Construction, replacement and overlapping or disjoint candidate union | — | Exact candidate IDs, term counts, removal, sparse and dense overlaps | In qualification | Direct posting lookup is a map accessor covered by the fixture checks and candidate union. The Midge adapter maintains persisted postings independently |
+| Default tokenization and reusable analyzer, `tokenizer`, `analyzer`, `tokenized_text` | Expression-based terms scoring, query preparation and text analysis APIs | Short and long ASCII, Unicode and stop-word inputs | Mixed document analysis | Computed SQL score with no search context | Exact ordered tokens and scores, repeated query terms, punctuation and empty input | Measured | The owning engine chooses the index and SQL expression route. The tokenized-text convenience wrapper adds no independent computation |
+| Analyzer normalization, positions and spans, `analyzer` | Index writer, plain and query-mode matching, snippets and stored analyzer options | Standard and whitespace split, case and accent folding, stop words, stemming, synonyms and source byte spans | Mixed positioned and normalized documents | Indexed compound query with snippet projection | Combining marks, dotted I, original spans, skipped stop-word positions, stable analyzer identity | Measured | Analyzer validation and serialization are setup paths. Their bytes and option diagnostics remain covered by correctness tests. Persisted rebuild and live ingestion already have a Tier 5 owner |
+| BM25 and highlight rendering, `bm25` | Standalone score, full-text ranking and snippet functions | Term and document statistics, zero or invalid normalization inputs, Unicode highlights | Composed query matching and highlight extraction | Existing plain search and ranked compound retrieval with snippet | Exact scores or explicit numerical tolerance, rank and stable row identities, source slices | Measured | Corpus statistics and final result ranking belong to the storage and execution paths |
+| Grammar, compilation and retained query shape, `query/{parse,compile}` | Planner, search projection and persisted retrieval | Terms, quoted phrase, Boolean, escaped prefix and invalid input | Mixed parse/resolve/evaluate workloads | Ranked compound search | Syntactic and term limits, exact positive terms, positioned phrase and classified errors | Measured | The retained-size tree walks support request accounting in the engine and storage callers. Embedded cases observe the resulting request peak. Constant-time error translation is covered by `runtime_error` tests and SQL checks |
+| Vocabulary and positional evaluation, `query/{resolve,eval,expand}` | Persisted postings matcher and scan fallback | Phrase and prefix compilation | Sparse and dense expansions, refusal, Unicode typo, Boolean and phrase evaluation | Ranked compound search against real postings | Exact expansions, limit classification, matching offsets and excluded candidates | Measured | Persisted term enumeration and position reads are timed at the SQL boundary. The in-memory fixture provides a known vocabulary and document positions |
+| In-memory inverted index, `inverted_index` | Crate API and benchmark fixtures | — | Construction, replacement and overlapping or disjoint candidate union | — | Exact candidate IDs, term counts, removal, sparse and dense overlaps | Measured | Direct posting lookup is a map accessor covered by the fixture checks and candidate union. The Midge adapter maintains persisted postings independently |
 
 ### Search optimization targets
 
@@ -948,3 +949,13 @@ positioned analysis, the inherited tokenizer and both SQL queries
 against a repeatable median or p95 slowdown above 5%. Preserve exact
 token positions, source byte spans, stored analyzer keys, index and
 result counts, memory observations, and zero fallback or cache hits.
+
+The ASCII occurrence kernel reached 133.45 ns against 252.90 ns in the
+paired B run. All six pairs improved and the paired median fell 47.22%.
+On fresh executable paths it reached 136.42 ns against 257.91 ns.
+The repeated SQL medians moved −0.83% for ranked retrieval and +0.43%
+for the computed score. The same repeat recorded p95 changes of −1.06%
+and +0.96%. Ranked retrieval still reads three posting blocks and
+fetches eight rows from 32 candidates. The computed score still uses
+one scalar seek over 32 rows. Peak query memory is 33,383 and 135,638
+bytes respectively, with zero result-cache hits and zero fallbacks.

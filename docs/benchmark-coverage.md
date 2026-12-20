@@ -24,7 +24,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 12 | cassie-maintenance | Accepted |
 | 13 | cassie-mutations | Accepted |
 | 14 | cassie-storage | Accepted |
-| 15 | cassie-executor | In qualification |
+| 15 | cassie-executor | Measured, awaiting review |
 
 ## Core audit
 
@@ -1364,7 +1364,8 @@ The historical executor production change from `3d764419` to
 at a time from borrowed Boolean lanes. A restores that original
 implementation and retains the current regressions. B uses the
 current implementation. Both retain the same earlier crate changes
-and published Midge 0.11.2.
+and published Midge 0.11.2. The report includes all 24 scenarios and
+the paired comparisons. [Executor measurement record](evidence/executor-2026-12-20/README.md)
 
 The inherited microbenchmark packs 2,048 mixed flags 128 times per
 iteration. The inherited subsystem folds a 256-position integer column
@@ -1375,11 +1376,11 @@ lanes and skewed merge runs through embedded SQL.
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Validity representation, validity | Native heap and column lane admission, typed dictionary and generic values | Inherited mixed bitmap, Boolean flag shapes, prepacked words and Value carriers | Integer pipeline builds the mask before visiting lanes | Nullable heap primitive rows. Existing column and indexed arms are distinct transport routes | Exact bitmap words, canonical homogeneous cases, tail validation, empty-carrier semantics | Implemented | Heap produces Boolean flags. Authoritative column lanes can hand over packed words |
-| Integer lane selection and arithmetic, IntegerLanes and aggregate::numeric | Typed SUM, COUNT and other lane consumers | Validity kernels above | Inherited selected sum and full pipeline with dense, null, gapped and duplicate positions | Primitive nullable heap SUM and COUNT. Existing typed group and aggregation campaigns | Logical callback order, physical validity, repeated positions, numeric promotion and first errors | Implemented | SQL comparisons and cancellation policy belong to engine orchestration; the lane walk preserves its callback contract |
+| Validity representation, validity | Native heap and column lane admission, typed dictionary and generic values | Inherited mixed bitmap, Boolean flag shapes, prepacked words and Value carriers | Integer pipeline builds the mask before visiting lanes | Nullable heap primitive rows. Existing column and indexed arms are distinct transport routes | Exact bitmap words, canonical homogeneous cases, tail validation, empty-carrier semantics | Optimized and verified | Heap produces Boolean flags. Authoritative column lanes can hand over packed words |
+| Integer lane selection and arithmetic, IntegerLanes and aggregate::numeric | Typed SUM, COUNT and other lane consumers | Validity kernels above | Inherited selected sum and full pipeline with dense, null, gapped and duplicate positions | Primitive nullable heap SUM and COUNT. Existing typed group and aggregation campaigns | Logical callback order, physical validity, repeated positions, numeric promotion and first errors | Measured | SQL comparisons and cancellation policy belong to engine orchestration; the lane walk preserves its callback contract |
 | Exact aggregate helpers, aggregate | Typed and scalar SUM, count, Boolean, interval, bitwise, statistics and regression operators | Existing numeric and typed kernels in upstream audits | NumericSum with real mask and typed visits | Existing analytics, typed primitive and expression aggregation queries | Empty groups, all NULL, wide result types, aggregate diagnostics and arithmetic behavior covered by owning suites | Associated | Group table building, SQL aggregate dispatch, cross-batch combination and operators live in the engine |
-| Merge walk and join eligibility, join | Sorted merge, scalar subquery cardinality and EXISTS admission | Existing exact API tests for merge steps and bounds | Interleaved and skewed merge walks | Embedded skewed merge, existing five-relation planner query and relational SQL tests | End-exclusive runs, equal multiplicity and exact join output. Branch and row counts from real SQL | Implemented | Sorting and retaining inputs and matches, vectorized joins, nested loops and side selection are engine-owned |
-| Sorting and bounded ranking, ordering and retrieval | Engine sort-key construction, exact vector candidates, full-text and top-k retrieval | Existing value/type sort kernels. Rankings use production comparator | Bounded ranking and controlled NUMERIC sort keys plus existing engine projection/top-k | Dedicated vector and search checkpoints. Ordinary ordered SQL workloads | Ties, order, limits, exact priority, NUMERIC key scratch admission, refusal and release, and path counters | Implemented and associated | The engine owns sorting, spill policy, query output, and cancellation. Midge owns storage |
+| Merge walk and join eligibility, join | Sorted merge, scalar subquery cardinality and EXISTS admission | Existing exact API tests for merge steps and bounds | Interleaved and skewed merge walks | Embedded skewed merge, existing five-relation planner query and relational SQL tests | End-exclusive runs, equal multiplicity and exact join output. Branch and row counts from real SQL | Optimized and verified | Sorting and retaining inputs and matches, vectorized joins, nested loops and side selection are engine-owned |
+| Sorting and bounded ranking, ordering and retrieval | Engine sort-key construction, exact vector candidates, full-text and top-k retrieval | Existing value/type sort kernels. Rankings use production comparator | Bounded ranking and controlled NUMERIC sort keys plus existing engine projection/top-k | Dedicated vector and search checkpoints. Ordinary ordered SQL workloads | Ties, order, limits, exact priority, NUMERIC key scratch admission, refusal and release, and path counters | Measured and associated | The engine owns sorting, spill policy, query output, and cancellation. Midge owns storage |
 | Row and batch lifecycle, batch and operator memory | Projection row lookup, joins, windows and collection of pull streams | Existing retained-size, lookup and accounted value kernels | Existing filter and projection operators | Embedded joins, runtime projection, windows and ordering | Alias lookup, row and batch bounds, reservation release, cancellation and documented memory peaks | Associated | Batch construction is a shared engine path. The core and runtime audits cover common accounting primitives |
 | Typed transport capability and scan policy, typed_batch, typed_read_policy, scan and column_vector_eligibility | Column admission, selective reads, schema resolution, alias-sensitive fallback and explain | Existing type admission and signature probes | Existing heap and column scan cases plus new fold cases | Nullable heap, authoritative column and covering column fixtures, generated source and scalar-index seeks | Proven field mapping, safe fallback, compatible scalar conversion and exact descriptors | Associated | Capability functions are admission and diagnostic checks. Their caller paths provide system evidence |
 | Sampling and small policy helpers, table_sample_policy and scan | TABLESAMPLE, sort order and schema-scoped character and enum access | Existing focused invariant tests | TABLESAMPLE/scan and execution policy integration | Existing sample and scan correctness coverage | Repeatable seed, bounds, method semantics, NULL/empty and order contracts | Covered by owning suites | Hash threshold and policy cost cannot be selected independently through SQL. Full I/O and materialization sit outside these helpers |
@@ -1429,3 +1430,15 @@ for the three-flag case against A. Use a 5% regression guard
 against B for homogeneous flags, balanced merge, the typed heap
 queries and unrelated controls. Preserve raw validity words,
 nullable results, operator paths, exact counts and memory limits.
+
+### Executor results
+
+Packing eight Boolean lanes at a time reduced the mixed 2,048-flag
+case from 365.379 ns to 42.946 ns and the sparse case from 394.243 ns
+to 69.273 ns. The three-flag case beat the original implementation
+by 15.51% in paired median and 15.43% in paired p95. The skewed merge
+walk fell from 274.182 µs to 1.200 µs by avoiding repeated reads of
+the stationary run. The embedded join reached 162.224 ms with a
+4.09% paired median reduction. It missed the 156.504 ms goal. The
+same 100,512 candidates produced 512 rows through merge execution
+with no runtime fallback.

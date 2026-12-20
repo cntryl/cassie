@@ -2,6 +2,9 @@ use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_expressions::eval::number_format::to_number;
+
+mod expression_batches;
+
 const TEMPLATE: &str = "9G999D99S";
 
 const VALUES: usize = 128;
@@ -44,6 +47,7 @@ fn main() {
             },
         );
     }
+    expression_batches::run(&mut runner);
     runner.finish();
 }
 

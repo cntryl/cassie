@@ -48,6 +48,8 @@ mod expressions;
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
+#[path = "tier3_system_query/planner.rs"]
+mod planner;
 #[path = "tier3_system_query/queries.rs"]
 mod queries;
 #[path = "support/stress.rs"]
@@ -60,6 +62,7 @@ fn main() {
     ddl::run(&mut runner);
     embeddings::run(&mut runner);
     expressions::run(&mut runner);
+    planner::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

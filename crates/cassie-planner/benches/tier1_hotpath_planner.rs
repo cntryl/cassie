@@ -7,6 +7,9 @@ use cassie_runtime::controls::{
 };
 use cassie_sql::ast::QueryStatement;
 
+mod planner_bench_support;
+mod planner_kernels;
+
 const CTE_VISITS_PER_SAMPLE: u64 = 4_096;
 
 fn main() {
@@ -48,6 +51,7 @@ fn main() {
         });
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
+    planner_kernels::run(&mut runner);
     runner.finish();
 }
 

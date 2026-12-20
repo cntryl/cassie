@@ -6,6 +6,9 @@ use cassie_planner::optimizer::{join_order, join_required_columns, optimize_inne
 use cassie_sql::ast::{QuerySource, QueryStatement};
 use std::collections::HashMap;
 
+mod planner_batches;
+mod planner_bench_support;
+
 const SQL: &str = "SELECT facts.id FROM facts JOIN accounts ON facts.account_id = accounts.id JOIN regions ON accounts.region_id = regions.id";
 
 fn main() {
@@ -53,6 +56,7 @@ fn main() {
             },
         );
     }
+    planner_batches::run(&mut runner);
     runner.finish();
 }
 

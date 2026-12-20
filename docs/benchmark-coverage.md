@@ -17,8 +17,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 5 | cassie-catalog | Reviewed, accepted for the next crate |
 | 6 | cassie-ddl | Reviewed, accepted for the next crate |
 | 7 | cassie-embeddings | Reviewed, accepted for the next crate |
-| 8 | cassie-expressions | Measured, awaiting review |
-| 9–10 | cassie-planner, cassie-search | Pending |
+| 8 | cassie-expressions | Reviewed, accepted for the next crate |
+| 9 | cassie-planner | In progress |
+| 10 | cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -804,3 +805,37 @@ coefficients in a machine integer when the input length proves they fit
 the existing Roman converter. The focused probes cover adjacent and
 overlapping directives, UTF-8, the short-input length boundary, sign,
 scale, large coefficients and the established error text.
+
+## Planner audit
+
+The inherited kernels compute a live CTE mask for a single source and
+reorder three relations with row counts of 1,024, 128 and eight. Both
+prebuild their syntax. The join case also times cloning the source for
+the call because the optimizer consumes it.
+
+The engine-owned `tier2_subsystem_binder` also runs logical planning on
+128 prebound statements and physical planning on their prebuilt logical
+plans. Its physical fixture uses the default empty index and statistics
+inputs. The planner-owned suite adds the statistics-sensitive and
+operator-eligibility paths around those general constructors.
+
+The planner production delta from `3d764419` to `46ba6fa4` moves
+flattened relations into the rebuilt join rather than cloning them a
+second time. The earlier flattening still clones the input leaves and
+ON predicates. A restores only the old production `optimizer.rs`. B
+uses the existing move and the current tests. The exact enumerator
+considers up to eight ordinary inner collection inputs. The greedy
+planner handles larger eligible trees. Explicit aliases, outer joins
+and `USING` are eligibility boundaries. A diagnostic enumeration label
+does not establish that a particular query reordered its sources.
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CTE reachability, `SelectParts`, `Walk`, `used` | Engine `cte_reachability`, execution dispatch and cache classification | Empty, unused and live definitions, nested scopes, transitive references and memory refusal | Logical plans carrying CTEs | Existing CTE scope, execution and cancellation tests | Exact live mask, shadowed names, depth and refusal behavior, reservation release | Planned | Inlining, materialization, recursive execution and cache decisions belong to the engine |
+| Logical SELECT shaping and route validation, `logical` | Engine `planner::logical`, prepared and ordinary query planning | Bound and expression admission | Set operations, ordered pagination and wide projections | Embedded query planning and planner command tests | Output ordering and types of logical nodes, bounds, projections and command dispatch | Planned | Data definition and mutation execution use their owning crates. Small command carriers use contract tests |
+| Join legality, predicate placement and source rebuild, `optimizer` | Engine optimizer, binary and multi-input join planning | Qualification and barrier evidence in actual calls | Three to nine relations including exact and greedy limits, legal and ineligible trees | Explain and execute an eligible multi-relation join | Exact order and full ON expressions, qualified names, equal-cost order and preserved ineligible input | Planned | Executor join algorithms, sort, buffering and probes have their own benchmarks |
+| Join cardinality, exact and greedy cost, `optimizer/{cost,inputs}` | Inner join order and plan-visible estimates | Private costs through the real optimizer | Selective and connected joins, sparse or unusable statistics, exact-to-greedy boundary | Explain specialized join and verify statistics | Independent order and predicate oracle, checked overflow and stable tie behavior | Planned | Statistics collection and hydration belong to catalog and storage |
+| Scalar field and expression access, nullability, numeric and partial predicate proofs, `physical/{scalar_paths,numeric_comparison,partial_index}` | Physical selection, index read planning and applicability checks | Seek, composite equality or range, ordered access and nullability, expression and partial proofs | Candidate selection and fallback | Existing indexed SQL and planner access checks | Exact path, prefix and residual filter, positive and conservative-negative proofs | Planned | Runtime scans and persisted index keys have separate ownership |
+| Statistics, candidate scoring and feedback policy, `physical/{cost,index_selection,adaptive,source_identity}` | Engine physical planning and bounded adaptive resolution | Guarded adaptive selection | Index choice with sparse and selective statistics, multiple candidates | Embedded EXPLAIN and indexed SQL | Exact numeric estimate and decision, confidence, budget and unavailable inputs | Planned | Feedback ingestion, TTL, cache invalidation and policy publication belong to the engine |
+| Read, projection, pagination, join execution strategy and top-k shape, `physical/{read_paths,join_paths,state}` | Engine dispatch and projection | Predicate and scalar index ordering shape | Physical SELECT and join assembly | Existing embedded query and join paths | Exact chosen access metadata, limit and early-stop decisions, explanation and result | Planned | The executor owns materialization and operating strategies. Physical state enums are metadata carriers |
+| Aggregate and specialized operator eligibility, `physical/{aggregate_accel,aggregate_detection,column_batches,feature_flags,time_series}` | Engine aggregate, column, search, vector and time-series dispatch | Predicate admissibility via public planning | Aggregate, column and specialized plan selection | Existing checked read-path and subsystem SQL scenarios | Eligible versus rejected, exact selected index and operator, independent results where executed | Planned | Search ranking, vector retrieval, bucket scans and aggregate processing use their owning crates and end-to-end scenarios |

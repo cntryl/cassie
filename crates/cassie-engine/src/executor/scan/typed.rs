@@ -327,22 +327,18 @@ impl<'a> TypedScanStream<'a> {
             .cached_filter
             .as_ref()
             .map(|filter| (self.schema[filter.column].0.as_str(), filter.bounds.clone()));
+        let limit = DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows);
         let Some(page) = self
             .cursor
             .as_mut()
             .expect("row source exists without encoded source")
-            .try_next_lanes(
-                &self.cassie.midge,
-                DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
-                self.controls,
-                filter,
-            )
+            .try_next_lanes(&self.cassie.midge, limit, self.controls, filter)
             .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?
         else {
             return Ok(LaneRead::Declined);
         };
         if let Some(filter) = &mut self.cached_filter {
-            filter.record_page(&page);
+            filter.record_page(&page, limit);
         }
         if page.rows() == 0 {
             return Ok(LaneRead::Exhausted);

@@ -13,6 +13,7 @@ pub(super) struct CachedFilter {
     pub(super) bounds: RangeInclusive<i64>,
     examined_rows: usize,
     transported_rows: usize,
+    last_packed_bound: Option<usize>,
     completed: bool,
 }
 
@@ -40,6 +41,7 @@ impl TypedScanStream<'_> {
                 bounds,
                 examined_rows: 0,
                 transported_rows: 0,
+                last_packed_bound: None,
                 completed: false,
             });
         }
@@ -51,10 +53,16 @@ impl TypedScanStream<'_> {
             .filter(|filter| filter.completed)
             .map(|filter| filter.examined_rows)
     }
+
+    /// The transport bound of the most recently emitted packed batch.
+    pub(crate) fn packed_batch_bound(&self) -> Option<usize> {
+        self.cached_filter.as_ref()?.last_packed_bound
+    }
 }
 
 impl CachedFilter {
-    pub(super) fn record_page(&mut self, page: &LanePage) {
+    pub(super) fn record_page(&mut self, page: &LanePage, limit: usize) {
+        self.last_packed_bound = (page.is_packed() && page.rows() > 0).then_some(limit);
         if !page.is_packed() || self.completed {
             return;
         }

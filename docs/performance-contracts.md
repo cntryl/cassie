@@ -94,6 +94,13 @@ The executor preserves the selected index and covering paths. [#1674](https://gi
 
 Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Active transactions, virtual catalogs, provider-backed work, session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, schema epoch, and data epoch.
 
+When SQL execution-result caching is disabled, a cacheable statement still
+prepares its normal plan-cache identity and checks the request controls.
+It skips the separate execution-result key and its query-memory admission.
+The existing result stage reports the disabled bypass at the same point.
+A skipped admission has no result-key memory-budget bypass. Enabled result
+cache keys retain their normal input identity, admission and lifetime.
+
 Typed heap scans keep a decoded-lane cache, configured by `CASSIE_LANE_CACHE_MAX_BYTES` (default `67108864`, `0` disables). Unlike the result cache it caches no query output: every statement still plans, filters, joins and aggregates, but a complete typed-lane scan of a table that has not changed since a previous scan reads its decoded column lanes from memory instead of decoding heap rows. A table is admitted on its second unchanged scan. Each database family's publication owner records the publication epoch of every heap change per relation, a read-only snapshot records the epoch it holds, and an entry serves a snapshot only while the relation is unchanged after the older of the two epochs. Range deletes, native writable handles, database retirement, writer handoff and cloud storage retire or disable the cache conservatively.
 
 Point reads of heap rows, through primary-key and secondary-index lookups, keep a row cache configured by `CASSIE_ROW_CACHE_MAX_BYTES` (default `33554432`, `0` disables). It applies the same validity rule per row: an entry records the publication epoch of the snapshot that read it and serves another read-only snapshot only while the row's table is unchanged after the older of the two epochs. Snapshots with staged or uncommitted changes neither read nor fill it. Entries live in two generations bounded by the byte budget; a full current generation retires the previous one.

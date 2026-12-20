@@ -833,9 +833,39 @@ does not establish that a particular query reordered its sources.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CTE reachability, `SelectParts`, `Walk`, `used` | Engine `cte_reachability`, execution dispatch and cache classification | Empty, unused and live definitions, nested scopes, transitive references and memory refusal | Logical plans carrying CTEs | Existing CTE scope, execution and cancellation tests | Exact live mask, shadowed names, depth and refusal behavior, reservation release | Planned | Inlining, materialization, recursive execution and cache decisions belong to the engine |
 | Logical SELECT shaping and route validation, `logical` | Engine `planner::logical`, prepared and ordinary query planning | Bound and expression admission | Set operations, ordered pagination and wide projections | Embedded query planning and planner command tests | Output ordering and types of logical nodes, bounds, projections and command dispatch | Planned | Data definition and mutation execution use their owning crates. Small command carriers use contract tests |
-| Join legality, predicate placement and source rebuild, `optimizer` | Engine optimizer, binary and multi-input join planning | Qualification and barrier evidence in actual calls | Three to nine relations including exact and greedy limits, legal and ineligible trees | Explain and execute an eligible multi-relation join | Exact order and full ON expressions, qualified names, equal-cost order and preserved ineligible input | Planned | Executor join algorithms, sort, buffering and probes have their own benchmarks |
-| Join cardinality, exact and greedy cost, `optimizer/{cost,inputs}` | Inner join order and plan-visible estimates | Private costs through the real optimizer | Selective and connected joins, sparse or unusable statistics, exact-to-greedy boundary | Explain specialized join and verify statistics | Independent order and predicate oracle, checked overflow and stable tie behavior | Planned | Statistics collection and hydration belong to catalog and storage |
+| Join legality, predicate placement and source rebuild, `optimizer` | Engine optimizer, binary and multi-input join planning | — | Three to nine relations including exact and greedy limits, legal and ineligible trees | Explain and execute an eligible multi-relation join | Exact order and full ON expressions, qualified names and preserved ineligible input. Equal-cost ties use existing correctness tests | Planned | Executor join algorithms, sort, buffering and probes have their own benchmarks |
+| Join cardinality, exact and greedy cost, `optimizer/{cost,inputs}` | Inner join order and plan-visible estimates | — | SELECT planning with selective, connected and sparse-statistics joins across the exact-to-greedy boundary | Explain a selective join and verify statistics | Independent order and predicate oracle. Checked overflow and stable ties are covered by optimizer tests | Planned | Private scores are measured through enumeration. Statistics collection and hydration belong to catalog and storage |
 | Scalar field and expression access, nullability, numeric and partial predicate proofs, `physical/{scalar_paths,numeric_comparison,partial_index}` | Physical selection, index read planning and applicability checks | Seek, composite equality or range, ordered access and nullability, expression and partial proofs | Candidate selection and fallback | Existing indexed SQL and planner access checks | Exact path, prefix and residual filter, positive and conservative-negative proofs | Planned | Runtime scans and persisted index keys have separate ownership |
 | Statistics, candidate scoring and feedback policy, `physical/{cost,index_selection,adaptive,source_identity}` | Engine physical planning and bounded adaptive resolution | Guarded adaptive selection | Index choice with sparse and selective statistics, multiple candidates | Embedded EXPLAIN and indexed SQL | Exact numeric estimate and decision, confidence, budget and unavailable inputs | Planned | Feedback ingestion, TTL, cache invalidation and policy publication belong to the engine |
-| Read, projection, pagination, join execution strategy and top-k shape, `physical/{read_paths,join_paths,state}` | Engine dispatch and projection | Predicate and scalar index ordering shape | Physical SELECT and join assembly | Existing embedded query and join paths | Exact chosen access metadata, limit and early-stop decisions, explanation and result | Planned | The executor owns materialization and operating strategies. Physical state enums are metadata carriers |
-| Aggregate and specialized operator eligibility, `physical/{aggregate_accel,aggregate_detection,column_batches,feature_flags,time_series}` | Engine aggregate, column, search, vector and time-series dispatch | Predicate admissibility via public planning | Aggregate, column and specialized plan selection | Existing checked read-path and subsystem SQL scenarios | Eligible versus rejected, exact selected index and operator, independent results where executed | Planned | Search ranking, vector retrieval, bucket scans and aggregate processing use their owning crates and end-to-end scenarios |
+| Read, projection, pagination, join execution strategy and top-k shape, `physical/{read_paths,join_paths,state}` | Engine dispatch and projection | Predicate and scalar index ordering shape | Physical SELECT construction | Existing embedded query and new join paths | Exact access metadata, explanation and result. Early-stop and pagination correctness use planner tests | Planned | The executor owns materialization and operating strategies. Physical state enums are metadata carriers |
+| Aggregate and specialized operator eligibility, `physical/{aggregate_accel,aggregate_detection,column_batches,feature_flags,time_series}` | Engine aggregate, column, search, vector and time-series dispatch | — | Aggregate, column and specialized plan selection | Existing checked read-path and subsystem SQL scenarios | Eligible versus rejected, exact selected index and operator, independent results where executed. Time-series selection supplies an index to runtime dispatch | Planned | Search ranking, vector retrieval, bucket scans and aggregate processing use their owning crates and end-to-end scenarios |
+
+### Planner optimization targets
+
+The six-pair comparison of B against A measured paired changes of
+−2.85% for the inherited three-input join, −2.73% for the selective
+three-input join and +0.96% for exact eight-input planning. Stack samples
+put most of the latter in predicate readiness and prefix scoring. The
+first proposed prefix bound cannot prune the timed exact-search inputs.
+Their full product already exceeds every unfinished prefix cost. Jev
+favored the exact row-count order for five through eight inputs without
+usable selectivity (0.96). The finite minimum sorts by row count,
+followed by lexical label and input order for ties. If the minimum
+saturates, all orders tie and lexical label and input order determine
+the winner. Selective costs and greedy planning keep their existing
+rules.
+
+| Workload | A median | B median | Candidate median goal |
+| --- | ---: | ---: | ---: |
+| Six connected inputs | 88.36 µs | 89.05 µs | ≤66.79 µs |
+| Six inputs with a deferred whole ON | 78.34 µs | 78.14 µs | ≤58.60 µs |
+| Eight inputs, exact search | 7.096 ms | 7.168 ms | ≤3.584 ms |
+
+Require five faster pairs out of six, with a paired median gain of at
+least 5% and above twice the median absolute deviation. Use fresh
+matched paths to repeat inconclusive or adverse timings. Guard the
+three- and nine-input paths, CTE controls and both embedded statements
+against a repeatable median or p95 loss above 5%. The B medians for
+cold EXPLAIN and the cold SELECT were 5.612 ms and 205.653 ms. Preserve
+the selected order, predicates, rows, storage and cache observations,
+and tracked query-memory peaks.

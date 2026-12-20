@@ -306,6 +306,133 @@ fn should_keep_legacy_fallback_for_complete_orders_with_checked_overflow() {
 }
 
 #[test]
+fn should_select_the_skewed_row_count_order_without_scoring_each_prefix() {
+    // Arrange
+    let inputs = JoinInputs {
+        rows: vec![5, 2, 4, 1, 3, 8, 76, 4],
+        labels: ["k", "d", "same", "a", "m", "c", "x", "same"]
+            .map(str::to_owned)
+            .into(),
+        predicates: Vec::new(),
+    };
+    let expected = reference_order(&inputs);
+    CHECKED_STEPS.with(|steps| steps.set(Some(0)));
+
+    // Act
+    let selected = super::enumerate_join_order(&inputs);
+    let steps = CHECKED_STEPS.with(std::cell::Cell::take);
+
+    // Assert
+    assert_eq!(selected, [3, 1, 4, 2, 7, 0, 5, 6]);
+    assert_eq!(selected, expected);
+    assert_eq!(steps, Some(0));
+}
+
+#[test]
+fn should_order_row_count_inputs_by_labels_only_when_the_minimum_saturates() {
+    let cases = [
+        (
+            [u64::MAX, u64::MAX, 1, 1, 1],
+            ["a", "a", "z", "b", "z"],
+            [3, 2, 4, 0, 1],
+            false,
+        ),
+        (
+            [u64::MAX, 274_177, 67_280_421_310_721, 1, 1],
+            ["x", "a", "x", "b", "a"],
+            [1, 4, 3, 0, 2],
+            true,
+        ),
+    ];
+    for (rows, labels, expected, minimum_saturates) in cases {
+        // Arrange
+        let inputs = JoinInputs {
+            rows: rows.into(),
+            labels: labels.map(str::to_owned).into(),
+            predicates: Vec::new(),
+        };
+        let reference = reference_order(&inputs);
+
+        // Act
+        let selected = super::enumerate_join_order(&inputs);
+        let cost = super::join_order_cost(&selected, &inputs);
+
+        // Assert
+        assert_eq!(selected, expected);
+        assert_eq!(selected, reference);
+        assert_eq!(super::join_order_cost(&[0, 1, 2, 3, 4], &inputs), u128::MAX);
+        assert_eq!(cost == u128::MAX, minimum_saturates);
+    }
+}
+
+#[test]
+fn should_use_label_order_when_the_minimum_equals_u128_max_exactly() {
+    // Arrange
+    let inputs = JoinInputs {
+        rows: vec![
+            65_535, 65_536, 65_536, 65_536, 65_536, 65_536, 65_536, 65_536,
+        ],
+        labels: ["h", "g", "f", "e", "d", "c", "b", "a"]
+            .map(str::to_owned)
+            .into(),
+        predicates: Vec::new(),
+    };
+    let row_count_order = [0, 1, 2, 3, 4, 5, 6, 7];
+
+    // Act
+    let selected = super::enumerate_join_order(&inputs);
+    let checked_minimum = row_count_order.iter().copied().enumerate().try_fold(
+        super::cost::CheckedPrefix::empty(),
+        |score, (position, index)| score.extend(&row_count_order[..position], index, &inputs),
+    );
+
+    // Assert
+    assert_eq!(
+        checked_minimum.expect("the minimum fits exactly").total,
+        u128::MAX
+    );
+    assert_eq!(selected, [7, 6, 5, 4, 3, 2, 1, 0]);
+}
+
+#[test]
+fn should_score_selective_orders_with_a_deferred_whole_on() {
+    // Arrange
+    let sql = "SELECT a.id FROM a JOIN b ON a.id=b.id AND flag=TRUE \
+               JOIN c ON TRUE JOIN d ON TRUE JOIN e ON a.id=e.id";
+    let stats = fixture::Stats::from([
+        ("a".to_owned(), fixture::collection(2, &[("id", 2)])),
+        ("b".to_owned(), fixture::collection(3, &[])),
+        ("c".to_owned(), fixture::collection(100, &[])),
+        ("d".to_owned(), fixture::collection(1_000, &[])),
+        (
+            "e".to_owned(),
+            fixture::collection(10_000, &[("id", 10_000)]),
+        ),
+    ]);
+    let source = fixture::source(sql);
+    let terms = InnerJoinTerms::from_source(&source).expect("eligible source");
+    let inputs = inputs::resolve(&terms.relations, &terms.predicates, &stats);
+    let expected = terms.rebuild(&reference_order(&inputs), &inputs);
+    CHECKED_STEPS.with(|steps| steps.set(Some(0)));
+
+    // Act
+    let optimized = super::optimize_inner_joins(source, &stats);
+    let steps = CHECKED_STEPS.with(std::cell::Cell::take);
+
+    // Assert
+    assert!(inputs
+        .predicates
+        .iter()
+        .any(|term| !term.equalities.is_empty()));
+    assert!(steps.is_some_and(|count| count > 0));
+    assert_eq!(super::join_order(&optimized), ["a", "e", "b", "c", "d"]);
+    assert_eq!(
+        serde_json::to_value(optimized).expect("serialized optimized source"),
+        serde_json::to_value(expected).expect("serialized reference source"),
+    );
+}
+
+#[test]
 fn should_score_each_exhaustive_join_prefix_once() {
     // Arrange
     let inputs = JoinInputs {

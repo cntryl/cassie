@@ -329,7 +329,7 @@ under #769 CON-05.
 
 `EXPLAIN` must identify scans, ordering, filters, estimates, join order and algorithm, legality barriers, fallback reasons, and memory bounds relevant to the selected tree.
 
-Inner-join planning exhaustively enumerates deterministic relation orders through eight relations and uses deterministic greedy expansion above eight. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback and lexical tie-breaking, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
+Inner-join planning selects the exact minimum-cost relation order through eight relations and uses deterministic greedy expansion above eight. For five through eight relations with no usable distinct-count selectivity, the planner orders positive row counts directly. It preserves lexical and input-order ties, including when all costs saturate. The other exact cases continue to enumerate candidate orders. The `exhaustive` EXPLAIN label continues to describe exact order selection. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
 
 ### Ordered partial-index reads with unique dimension joins
 

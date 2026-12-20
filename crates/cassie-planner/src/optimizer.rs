@@ -182,6 +182,14 @@ fn flatten_inner_joins<A: Clone>(
 fn enumerate_join_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
     let count = inputs.rows.len();
     if count <= 8 {
+        if count >= 5
+            && inputs
+                .predicates
+                .iter()
+                .all(|predicate| predicate.equalities.is_empty())
+        {
+            return row_count_order(inputs);
+        }
         let mut best = None;
         enumerate_permutations(
             &mut Vec::with_capacity(count),
@@ -194,6 +202,29 @@ fn enumerate_join_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
     } else {
         greedy_order(inputs)
     }
+}
+
+fn row_count_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
+    let mut order: Vec<_> = (0..inputs.rows.len()).collect();
+    let by_label = |left: &usize, right: &usize| {
+        inputs.labels[*left]
+            .cmp(&inputs.labels[*right])
+            .then_with(|| left.cmp(right))
+    };
+    // Every divisor is one, and resolved row counts are positive. Swapping
+    // adjacent descending counts lowers the first affected prefix product.
+    // Later products contain the same factors. Equal counts give equal costs.
+    order.sort_unstable_by(|left, right| {
+        inputs.rows[*left]
+            .cmp(&inputs.rows[*right])
+            .then_with(|| by_label(left, right))
+    });
+    if cost::legacy_cost(&order, &inputs.rows) == u128::MAX {
+        // The minimum reaches MAX. Every complete order ties under the
+        // saturating cost, so labels and original index determine the order.
+        order.sort_unstable_by(by_label);
+    }
+    order
 }
 
 fn enumerate_permutations(

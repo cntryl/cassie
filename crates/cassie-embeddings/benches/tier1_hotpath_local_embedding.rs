@@ -4,6 +4,8 @@ use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_embeddings::local::{LocalProvider, LocalProviderConfig};
 use cassie_embeddings::EmbeddingProvider;
 
+mod local_embedding_kernel;
+
 const DIMENSIONS: usize = 768;
 const BATCH_SIZE: u64 = 32;
 const INPUTS: [&str; 8] = [
@@ -58,6 +60,7 @@ fn main() {
             },
         );
     }
+    local_embedding_kernel::run(&mut runner);
     runner.finish();
 }
 

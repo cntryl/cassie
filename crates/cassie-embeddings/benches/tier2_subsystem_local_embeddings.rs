@@ -4,6 +4,15 @@ use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_embeddings::local::{LocalProvider, LocalProviderConfig};
 use cassie_embeddings::EmbeddingProvider;
 
+#[path = "embedding_subsystem_workloads/local_batches.rs"]
+mod local_batches;
+#[path = "embedding_subsystem_workloads/oracles.rs"]
+mod oracles;
+#[path = "embedding_subsystem_workloads/remote.rs"]
+mod remote;
+
+const BENCHMARK: &str = "tier2_subsystem_local_embeddings";
+
 const DIMENSIONS: usize = 768;
 const DOCUMENTS: usize = 32;
 const INPUTS: [&str; DOCUMENTS] = [
@@ -42,10 +51,7 @@ const INPUTS: [&str; DOCUMENTS] = [
 ];
 
 fn main() {
-    let mut runner = stress::runner(
-        performance_benchmarks::BenchmarkTier::Tier2,
-        "tier2_subsystem_local_embeddings",
-    );
+    let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier2, BENCHMARK);
     let case = stress::StressCase::new("local_document_embedding_batch", "32x768")
         .parameter("documents_per_batch", DOCUMENTS.to_string())
         .parameter("dimensions", DIMENSIONS.to_string())
@@ -80,6 +86,8 @@ fn main() {
             },
         );
     }
+    local_batches::run(&mut runner);
+    remote::run(&mut runner);
     runner.finish();
 }
 
@@ -109,4 +117,20 @@ fn should_preserve_input_order_and_document_domain(provider: &LocalProvider, inp
     assert!(batch
         .windows(2)
         .all(|pair| pair[0].values != pair[1].values));
+}
+
+fn subsystem_case(
+    workload: &str,
+    scale: &str,
+    rows: usize,
+    unit: stress::OperationUnit,
+) -> stress::StressCase {
+    stress::StressCase::new(workload, scale).runtime_contract(
+        stress::FixtureDeclaration::new(
+            performance_benchmarks::FixtureClass::Subsystem,
+            rows,
+            format!("{BENCHMARK}/{scale}"),
+        ),
+        unit,
+    )
 }

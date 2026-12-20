@@ -16,7 +16,8 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 4 | cassie-vector | Reviewed, accepted for the next crate |
 | 5 | cassie-catalog | Reviewed, accepted for the next crate |
 | 6 | cassie-ddl | Measured, awaiting review |
-| 7–10 | cassie-embeddings, cassie-expressions, cassie-planner, cassie-search | Pending |
+| 7 | cassie-embeddings | In progress |
+| 8–10 | cassie-expressions, cassie-planner, cassie-search | Pending |
 | 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -667,3 +668,30 @@ above both 5% and twice the median absolute deviation for a speed
 claim. Repeat controls with more than 5% median or p95 slowdown
 or inconsistent quality. Keep the index-attachment and wrong-suffix
 paths as controls and record the singleton key case separately.
+
+## Embeddings audit
+
+The inherited kernels measure eight short query texts at 768 dimensions
+and one batch of 32 short documents at 768 dimensions. The only
+production difference between the published checkpoints is in
+`local/provider.rs`. B constructs the common SHA-256 input prefix once
+per embedding and evaluates counters using the existing library, keeping
+the vector representation and normalization. A restores the original
+implementation while retaining the current compatibility tests and
+the accepted upstream crate changes.
+
+The engine constructs providers in `app/embeddings.rs`. Source-derived
+vector writes use `app/vector_write.rs` and text vector search uses
+`app/vector_search/cache.rs`; the latter can serve a previously computed
+embedding. Existing SQL vector and opt-in Tier 5 workload benches often
+supply precomputed vectors, so their retrieval latency alone does not
+establish provider generation costs.
+
+| Behavior and owner | Production callers | Tier 1 | Tier 2 | Tier 3 | Variations and independent oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Deterministic local generation, output conversion and normalization, `local/provider.rs` | Source-derived vectors and uncached query embeddings | Existing 768-dimension query plus single-output, partial-output, short and long input, Unicode and both domains | Existing 32-document case plus small, mixed large and controlled batches | Embedded source-derived SQL UPDATE on a populated table | Check bit representation against the original one-shot reference, exact order, dimension and finite unit length | Planned | Every generated vector exercises normalization. Its private degenerate-output fallback is suitable for a focused correctness oracle if normalization changes |
+| Provider setup and empty input, `local/provider.rs`, `{openai,compatible,tei,ollama,voyage,cohere}/provider.rs` | Cassie startup and provider trait calls | Local empty-text input and untimed admission control | Empty-batch preflight and live loopback providers with explicit configuration and request counts | Engine startup and configuration tests | Invalid models, dimensions and batch limits use existing correctness tests; an empty batch produces no requests | Planned | Client construction and wiring run at startup. Fixture setup remains outside request timing |
+| Request preparation, chunking and response mapping, remote provider modules | Embedding provider trait dispatch for query and document generation | — | Deterministic bound loopback requests for all six adapters | Embedded provider integration tests exercise routing and write admission | Payload options, uneven final batch, order, independent known vectors, exact request counts, response format families | Planned | Shape construction, serialization, HTTP and decoding are private pieces of the process. Tier 2 exercises them together. Third-party inference and WAN latency are outside the host comparison |
+| Response body bounds, lossy UTF-8, error excerpts and value validation, `response.rs` and remote provider modules | Every remote success or error path | — | Size and shape variation, indexed reordering, malformed or over-limit outcome, exact error semantics | Existing response-limit and provider integration tests | Content-Length and streamed bodies, valid and rejected count/index/dimensions, finite values, capped and sanitized text | Planned | The reader depends on the HTTP response stream. Full response handling is measured on loopback. Authentication and TLS correctness use existing provider contracts |
+| Retry classification, deadline, backoff and active work retirement, `provider.rs` and remote provider modules | Controlled query calls and provider retries, inherited trait defaults | Pre-canceled or expired local entry points | Controlled remote operation, observed request counts, retry/exhaustion and response limits | Existing synchronized remote cancellation and deadline tests | Distinguish no network work on admission denial, exact result/error, worker count retired | Planned | Active cancellation and deliberate timeouts use synchronization-based semantic tests. External wait time and transport scheduling make them unsuitable as kernel speed claims |
+| Typed error bridge, `error.rs`, `runtime_error.rs`, and payload wrapper, `types.rs` | Provider callers, query and REST error reporting | — | Exact success and failure oracles above | Integration tests assert the exposed error | Preserve error category, message and dimension metadata | Excluded | The wrappers have no independent processing loop. Conversion occurs on the measured or verified provider paths |

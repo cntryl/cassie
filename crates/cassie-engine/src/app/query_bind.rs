@@ -68,6 +68,51 @@ impl Cassie {
         result
     }
 
+    #[doc(hidden)]
+    pub fn validate_pgwire_bind_with_prepared_key(
+        &self,
+        session: &CassieSession,
+        parsed: ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_types: &[i32],
+        parameters: &[crate::types::Value],
+        authority: (&QueryCancellationHandle, &QueryExecutionControls),
+        describe_key: Option<&cassie_runtime::cache::PlanCacheKey>,
+    ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
+        let (cancellation, retention) = authority;
+        let started = Instant::now();
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation.clone());
+        session.apply_statement_timeout(&mut controls, started);
+        let result = self
+            .validate_pgwire_bind_with_controls_and_describe_key(
+                session,
+                parsed,
+                sql_fingerprint,
+                parameter_types,
+                parameters,
+                &controls,
+                describe_key,
+            )
+            .and_then(|needs_data| {
+                needs_data
+                    .map(|needs_data| {
+                        session.capture_bound_read_view(
+                            &self.midge,
+                            session.current_database().unwrap_or(&self.default_database),
+                            needs_data,
+                            &controls,
+                            retention,
+                        )
+                    })
+                    .transpose()
+                    .map(Option::flatten)
+            });
+        self.runtime.record_query_memory(&controls);
+        result
+    }
+
     fn validate_pgwire_bind_with_controls(
         &self,
         session: &CassieSession,
@@ -76,6 +121,27 @@ impl Cassie {
         parameter_types: &[i32],
         parameters: &[crate::types::Value],
         controls: &QueryExecutionControls,
+    ) -> Result<Option<BoundReadData>, CassieError> {
+        self.validate_pgwire_bind_with_controls_and_describe_key(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameter_types,
+            parameters,
+            controls,
+            None,
+        )
+    }
+
+    pub(super) fn validate_pgwire_bind_with_controls_and_describe_key(
+        &self,
+        session: &CassieSession,
+        parsed: ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_types: &[i32],
+        parameters: &[crate::types::Value],
+        controls: &QueryExecutionControls,
+        describe_key: Option<&cassie_runtime::cache::PlanCacheKey>,
     ) -> Result<Option<BoundReadData>, CassieError> {
         self.check_storage_statement_admission(&parsed.statement)?;
         if self.check_storage_recovery_required().is_err() {
@@ -92,6 +158,7 @@ impl Cassie {
                 | QueryStatement::Insert(_)
                 | QueryStatement::Update(_)
                 | QueryStatement::Delete(_)
+                | QueryStatement::Merge(_)
         ) {
             return Ok(
                 (Self::analysis_requires_snapshot(&parsed) || !parameters.is_empty())
@@ -131,6 +198,41 @@ impl Cassie {
                         parameter_types,
                     )?
                     .0
+            } else if Cassie::is_prepared_dml_statement(&parsed.statement)
+                && catalog_overlay.is_none()
+                && descriptor_owner.is_none()
+            {
+                let live_key = scoped_cassie.dml_plan_cache_key_from_fingerprint(
+                    &parsed,
+                    sql_fingerprint,
+                    parameter_types,
+                    session.database.clone(),
+                    &session.search_path(),
+                    session,
+                );
+                scoped_cassie.revalidate_prepared_dml_plan_authority(
+                    describe_key,
+                    live_key.as_ref(),
+                    controls,
+                )?;
+                if let Some(key) = live_key {
+                    scoped_cassie
+                        .resolve_physical_plan_with_parameter_oids(
+                            parsed,
+                            key,
+                            Some(session),
+                            Some(controls),
+                            parameter_types,
+                        )?
+                        .0
+                } else {
+                    scoped_cassie.compile_physical_plan_with_parameter_oids(
+                        parsed,
+                        Some(session),
+                        Some(controls),
+                        parameter_types,
+                    )?
+                }
             } else {
                 scoped_cassie.compile_physical_plan_with_parameter_oids(
                     parsed,

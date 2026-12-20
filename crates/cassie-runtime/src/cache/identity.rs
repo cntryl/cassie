@@ -27,6 +27,16 @@ pub struct PlanCacheKey {
     pub database: Option<String>,
     #[serde(default)]
     pub search_path: Vec<String>,
+    #[serde(default)]
+    pub dml_target: Option<String>,
+    #[serde(default)]
+    pub dml_target_identity: u64,
+    #[serde(default)]
+    pub dml_target_revision: u64,
+    #[serde(default)]
+    pub dml_catalog_epoch: u64,
+    #[serde(default)]
+    pub dml_parameter_oids: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

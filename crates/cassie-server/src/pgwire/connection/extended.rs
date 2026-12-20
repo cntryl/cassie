@@ -280,6 +280,20 @@ async fn handle_describe(
             let catalog_version = current_catalog_version(&cassie, session);
             let columns = describe_prepared(cassie, session.clone(), prepared.clone()).await?;
             reject_result_describe_in_failed_transaction(session, &columns)?;
+            if let Some(parsed) = prepared.parsed.as_deref() {
+                if let Some(key) = cassie.prepared_dml_plan_cache_key_for_session(
+                    session,
+                    parsed,
+                    prepared.sql_fingerprint,
+                    &prepared.parameter_types,
+                ) {
+                    state.dml_plan_cache_keys.insert(prepared.id, key);
+                } else {
+                    state.dml_plan_cache_keys.remove(&prepared.id);
+                }
+            } else {
+                state.dml_plan_cache_keys.remove(&prepared.id);
+            }
             let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
             validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
             let descriptor = match previous_descriptor {
@@ -315,8 +329,23 @@ async fn handle_describe(
             let prepared_id = prepared.id;
             let returns_row_set = returns_row_set(&prepared);
             let catalog_version = current_catalog_version(&cassie, session);
-            let columns = describe_prepared(cassie, session.clone(), prepared).await?;
+            let columns =
+                describe_prepared(cassie.clone(), session.clone(), prepared.clone()).await?;
             reject_result_describe_in_failed_transaction(session, &columns)?;
+            if let Some(parsed) = prepared.parsed.as_deref() {
+                if let Some(key) = cassie.prepared_dml_plan_cache_key_for_session(
+                    session,
+                    parsed,
+                    prepared.sql_fingerprint,
+                    &prepared.parameter_types,
+                ) {
+                    state.dml_plan_cache_keys.insert(prepared.id, key);
+                } else {
+                    state.dml_plan_cache_keys.remove(&prepared.id);
+                }
+            } else {
+                state.dml_plan_cache_keys.remove(&prepared.id);
+            }
             let previous_descriptor = state.prepared_result_descriptors.get(&prepared_id).cloned();
             validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
             let descriptor = match previous_descriptor {

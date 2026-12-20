@@ -25,16 +25,18 @@ pub(super) async fn validate(
     let handle = cancellation.handle();
     let session = session.clone();
     let retention = state.portal_memory_controls.clone();
+    let describe_key = state.dml_plan_cache_keys.get(&prepared.id).cloned();
     run_pgwire_blocking(cassie, "pgwire_bind_plan", move |cassie| {
         let retained = prepared;
         let owned_parameters = parameters;
-        let read = cassie.validate_pgwire_bind(
+        let read = cassie.validate_pgwire_bind_with_prepared_key(
             &session,
             parsed,
             retained.sql_fingerprint,
             &retained.parameter_types,
             &owned_parameters.values,
             (&handle, &retention),
+            describe_key.as_ref(),
         )?;
         Ok((owned_parameters, read))
     })

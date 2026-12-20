@@ -4,32 +4,25 @@ use crate::runtime::query_cache;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 use cassie_runtime::cache::ExecutionMode;
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 struct Fixture {
     cassie: Option<Cassie>,
-    path: PathBuf,
 }
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("cassie-bind-cache-{}", uuid::Uuid::new_v4()));
         let mut config = crate::config::CassieRuntimeConfig::default();
         config.limits.cf2_plan_ttl_seconds = 60;
-        let cassie = Cassie::new_with_data_dir_and_config(path.to_str().expect("path"), config)
+        let cassie = Cassie::new_in_memory_with_config(config)
             .expect("Cassie");
-        Self {
-            cassie: Some(cassie),
-            path,
-        }
+        cassie.startup().expect("startup");
+        Self { cassie: Some(cassie) }
     }
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
         drop(self.cassie.take());
-        if self.path.exists() {
-            std::fs::remove_dir_all(&self.path).expect("retired cache fixture");
-        }
     }
 }
 struct Evidence {
@@ -152,4 +145,131 @@ fn should_reject_legacy_l2_integer_plans_given_bind_validation_when_current_sign
     assert!(evidence.misses > 0);
     assert_eq!(evidence.live_bytes, 0);
     assert!(evidence.legacy_readable);
+}
+
+#[test]
+fn should_reuse_prepared_dml_describe_plan_at_authoritative_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE prepared_dml_reuse (id INT PRIMARY KEY, n BIGINT)",
+        "INSERT INTO prepared_dml_reuse VALUES (1, 10)",
+    ] {
+        cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
+    }
+    let parsed =
+        crate::sql::parse_statement("UPDATE prepared_dml_reuse SET n = n + $1 WHERE id = 1")
+            .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let before = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    cassie
+        .describe_pgwire_parsed_statement_for_session(
+            &session,
+            parsed.clone(),
+            fingerprint,
+            &[20],
+        )
+        .expect("describe prepared DML");
+    let after_describe = cassie.runtime.snapshot().plan_cache;
+    cassie
+        .validate_pgwire_bind_with_controls(
+            &session,
+            parsed,
+            fingerprint,
+            &[20],
+            &[Value::Int64(3)],
+            &controls,
+        )
+        .expect("authoritative Bind");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert!(
+        after_describe.misses > before.misses,
+        "Describe must enter a DML plan in the cache"
+    );
+    assert_eq!(
+        after_describe.entries,
+        1,
+        "Describe must publish one DML plan entry"
+    );
+    assert!(
+        after_bind.hits > after_describe.hits,
+        "authoritative Bind must hit the Describe plan entry"
+    );
+}
+
+#[test]
+fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE SCHEMA authority_shadow",
+        "CREATE TABLE public.prepared_dml_authority_target (id INT PRIMARY KEY, n BIGINT)",
+        "CREATE TABLE authority_shadow.prepared_dml_authority_target (id INT PRIMARY KEY, shadow_n BIGINT)",
+        "INSERT INTO public.prepared_dml_authority_target VALUES (1, 10)",
+        "INSERT INTO authority_shadow.prepared_dml_authority_target VALUES (1, 20)",
+    ] {
+        cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
+    }
+    session.set_search_path(vec!["public".to_owned()]);
+    let parsed = crate::sql::parse_statement(
+        "UPDATE prepared_dml_authority_target SET n = n + $1 WHERE id = 1",
+    )
+    .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+        .describe_pgwire_parsed_statement_for_session(
+            &session,
+            parsed.clone(),
+            fingerprint,
+            &[20],
+        )
+        .expect("describe public target");
+
+    // Act
+    session.set_search_path(vec!["authority_shadow".to_owned(), "public".to_owned()]);
+    let error = cassie
+        .validate_pgwire_bind_with_controls(
+            &session,
+            parsed,
+            fingerprint,
+            &[20],
+            &[Value::Int64(3)],
+            &controls,
+        )
+        .expect_err("shadow target must fail authoritative Bind");
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(
+        cassie
+            .execute_sql(
+                &session,
+                "SELECT n FROM public.prepared_dml_authority_target",
+                Vec::new(),
+            )
+            .expect("public rows")
+            .rows(),
+        &[vec![Value::Int64(10)]]
+    );
+    assert_eq!(
+        cassie
+            .execute_sql(
+                &session,
+                "SELECT shadow_n FROM authority_shadow.prepared_dml_authority_target",
+                Vec::new(),
+            )
+            .expect("shadow rows")
+            .rows(),
+        &[vec![Value::Int64(20)]]
+    );
 }

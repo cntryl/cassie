@@ -292,6 +292,191 @@ async fn assert_connection_reusable(client: &mut Client) {
     assert_row(&client.through_ready().await, b'9');
 }
 
+async fn send_parameter_parse(client: &mut Client, sql: &[u8], parameter_oids: &[i32]) {
+    let mut body = Vec::new();
+    body.push(0);
+    body.extend_from_slice(sql);
+    body.push(0);
+    body.extend_from_slice(
+        &i16::try_from(parameter_oids.len())
+            .expect("parameter OID count")
+            .to_be_bytes(),
+    );
+    for oid in parameter_oids {
+        body.extend_from_slice(&oid.to_be_bytes());
+    }
+    client.send(b'P', &body).await;
+}
+
+async fn send_statement_describe(client: &mut Client) {
+    client.send(b'D', b"S\0".as_slice()).await;
+}
+
+async fn send_bind(
+    client: &mut Client,
+    parameter_formats: &[i16],
+    parameters: &[Option<Vec<u8>>],
+    result_formats: &[i16],
+) {
+    let mut body = Vec::new();
+    body.push(0);
+    body.push(0);
+    body.extend_from_slice(
+        &i16::try_from(parameter_formats.len())
+            .expect("parameter format count")
+            .to_be_bytes(),
+    );
+    for format in parameter_formats {
+        body.extend_from_slice(&format.to_be_bytes());
+    }
+    body.extend_from_slice(
+        &i16::try_from(parameters.len())
+            .expect("parameter count")
+            .to_be_bytes(),
+    );
+    for parameter in parameters {
+        match parameter {
+            None => body.extend_from_slice(&(-1_i32).to_be_bytes()),
+            Some(value) => {
+                body.extend_from_slice(
+                    &i32::try_from(value.len())
+                        .expect("parameter value length")
+                        .to_be_bytes(),
+                );
+                body.extend_from_slice(value);
+            }
+        }
+    }
+    body.extend_from_slice(
+        &i16::try_from(result_formats.len())
+            .expect("result format count")
+            .to_be_bytes(),
+    );
+    for format in result_formats {
+        body.extend_from_slice(&format.to_be_bytes());
+    }
+    client.send(b'B', &body).await;
+}
+
+#[test]
+fn should_reject_prepared_dml_shadow_target_before_bind_complete() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        for sql in [
+            "CREATE SCHEMA pgwire_authority_shadow",
+            "CREATE TABLE public.pgwire_prepared_dml_authority_target (id INT PRIMARY KEY, n BIGINT)",
+            "CREATE TABLE pgwire_authority_shadow.pgwire_prepared_dml_authority_target (id INT PRIMARY KEY, shadow_n BIGINT)",
+            "INSERT INTO public.pgwire_prepared_dml_authority_target VALUES (1, 10)",
+            "INSERT INTO pgwire_authority_shadow.pgwire_prepared_dml_authority_target VALUES (1, 20)",
+        ] {
+            harness
+                .cassie
+                .execute_sql(&harness.session, sql, Vec::new())
+                .expect(sql);
+        }
+
+        send_parameter_parse(
+            &mut client,
+            b"UPDATE pgwire_prepared_dml_authority_target SET n = n + $1 WHERE id = 1",
+            &[20],
+        )
+        .await;
+        send_statement_describe(&mut client).await;
+        client.send(b'S', &[]).await;
+        let described = client.through_ready().await;
+
+        // Act
+        client
+            .simple(b"SET search_path TO pgwire_authority_shadow, public\0")
+            .await;
+        let _ = client.through_ready().await;
+        send_bind(
+            &mut client,
+            &[1],
+            &[Some(3_i64.to_be_bytes().to_vec())],
+            &[],
+        )
+        .await;
+        client.send(b'S', &[]).await;
+        let bound = client.through_ready().await;
+
+        // Assert
+        assert!(
+            described.iter().all(|(tag, _)| *tag != b'E'),
+            "Describe unexpectedly failed: {described:?}"
+        );
+        assert!(
+            bound.iter().all(|(tag, _)| *tag != b'2'),
+            "BindComplete must follow only authoritative planning: {bound:?}"
+        );
+        assert!(
+            bound.iter().any(|(tag, body)| {
+                *tag == b'E'
+                    && body
+                        .split(|byte| *byte == 0)
+                        .any(|field| field == b"C42601")
+            }),
+            "expected SQLSTATE 42601 before BindComplete: {bound:?}"
+        );
+        assert_eq!(
+            harness
+                .query(
+                    "SELECT n FROM public.pgwire_prepared_dml_authority_target",
+                )
+                .unwrap()
+                .rows(),
+            &[vec![crate::types::Value::Int64(10)]]
+        );
+        assert_eq!(
+            harness
+                .query(
+                    "SELECT shadow_n FROM pgwire_authority_shadow.pgwire_prepared_dml_authority_target",
+                )
+                .unwrap()
+                .rows(),
+            &[vec![crate::types::Value::Int64(20)]]
+        );
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_preserve_parameter_count_precedence_before_result_formats() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        send_parameter_parse(&mut client, b"SELECT $1::int", &[23]).await;
+        send_bind(
+            &mut client,
+            &[],
+            &[],
+            &[0, 0, 0],
+        )
+        .await;
+
+        // Act
+        client.send(b'S', &[]).await;
+        let frames = client.through_ready().await;
+
+        // Assert
+        assert!(
+            frames.iter().all(|(tag, _)| *tag != b'2'),
+            "malformed Bind must not publish BindComplete: {frames:?}"
+        );
+        assert!(
+            frames.iter().any(|(tag, body)| {
+                *tag == b'E'
+                    && body
+                        .split(|byte| *byte == 0)
+                        .any(|field| field == b"C08P01")
+            }),
+            "parameter count must precede result formats: {frames:?}"
+        );
+        harness.stop().await;
+    });
+}
+
 #[test]
 fn should_cancel_simple_query_before_implicit_commit() {
     run_test(async {

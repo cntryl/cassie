@@ -25,7 +25,7 @@ impl Cassie {
         controls.check_interruption()?;
         let params_hash = cassie_runtime::cache::hash_params(params);
         let settings_fingerprint = session.settings_fingerprint();
-        session.with_search_path(|path| {
+        let admitted = session.with_search_path(|path| {
             let bytes = key_bytes(session, path, controls)?;
             controls.check_interruption()?;
             let memory = controls.reserve_query_memory(bytes)?;
@@ -49,7 +49,11 @@ impl Cassie {
             };
             controls.check_interruption()?;
             Ok((key, memory))
-        })
+        })?;
+        tracing::trace!(target: "cassie::typed_profile", event = "sql_execution_result_key_admitted",
+            keys = 1_u64, admitted_bytes = admitted.1.bytes(),
+        );
+        Ok(admitted)
     }
 }
 

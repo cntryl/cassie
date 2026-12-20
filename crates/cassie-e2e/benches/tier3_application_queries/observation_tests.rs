@@ -23,6 +23,10 @@ fn should_capture_only_typed_work_on_the_request_thread() {
             rows = 3_u64, retained_entries_copied = 9_u64);
         tracing::trace!(target: "cassie::typed_profile", event = "projection_distinct_work",
             path = "generic", input_rows = 3_u64, generic_input_rows = 3_u64, output_rows = 2_u64);
+        tracing::trace!(target: "cassie::typed_profile", event = "sql_execution_result_key_admitted",
+            keys = 1_u64, admitted_bytes = 144_u64);
+        tracing::trace!(target: "cassie::typed_profile", event = "sql_execution_result_key_attempted",
+            keys = 1_u64);
     });
     transport(7);
 
@@ -36,6 +40,7 @@ fn should_capture_only_typed_work_on_the_request_thread() {
             json!({"event": "typed_join_output_maps", "rows": 3, "retained_entries_copied": 9}),
             json!({"event": "projection_distinct_work", "path": "generic", "input_rows": 3,
                 "generic_input_rows": 3, "output_rows": 2}),
+            json!({"event": "sql_execution_result_key_admitted", "keys": 1, "admitted_bytes": 144}),
         ]
     );
     assert_eq!(omitted, 0);

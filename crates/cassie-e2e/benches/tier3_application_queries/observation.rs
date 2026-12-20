@@ -123,6 +123,7 @@ impl<S: Subscriber> Layer<S> for Capture {
                     | "typed_cached_lane_selection_complete"
                     | "typed_join_output_maps"
                     | "projection_distinct_work"
+                    | "sql_execution_result_key_admitted"
             )
         ) {
             return;

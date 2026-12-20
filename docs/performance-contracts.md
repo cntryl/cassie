@@ -183,7 +183,7 @@ only plain columns of the final relation under `SELECT DISTINCT` can
 expand each integer key once per step. Every step must read its key
 from the immediately preceding relation. Each first visit checks all
 matching rows and their own predicates. Only the final row supplies
-output fields, and the normal ordering and DISTINCT phases still run.
+output fields, and normal ordering still runs before projection.
 Grouping, HAVING, windows, computed outputs and DISTINCT ON retain the
 ordinary traversal. A literal equality on the final join key can reject
 other keys before lookup and bind the second field of the preceding
@@ -191,6 +191,19 @@ two-field index when that field supplies the key. The final join still
 checks the authoritative row. Each key set and both seek components
 are charged to the request. A fresh refusal discards this attempt and
 uses the same ordinary rerun described below.
+
+The completed terminal-only traversal can discharge DISTINCT after ordinary
+ordering and projection by checking a projected integer key. The terminal
+index locator must verify a unique, single-field scalar join key. The
+leading ORDER BY must name that exact qualified column, and the projection
+must contain it as a direct column. The check uses its actual projection
+position, including when it follows other output fields. Every projected
+key must be a non-NULL integer in strictly ascending or descending order
+across all batches. Other projected cells must have ordinary integer,
+text or NULL values with compatible metadata. Keep the existing projection
+admission through result delivery and check interruption throughout the
+proof. Nonunique indexes, ordinary traversal retries, unsupported projection
+shapes, unretained output, and declined proofs still use generic DISTINCT.
 
 In this traversal a predicate-free intermediate step can pass the next
 integer key directly from an authoritative point read. A whole-row proof

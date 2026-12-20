@@ -1289,3 +1289,48 @@ Issues [#1862](https://github.com/cntryl/cassie/issues/1862),
 [#1872](https://github.com/cntryl/cassie/issues/1872) cover separate
 read, executor and write orchestration work. The published parent
 lookup in [#1914](https://github.com/cntryl/cassie/pull/1914) stays fixed.
+
+### Storage optimization targets
+
+Across six alternating pairs, the borrowed key framing reduced
+median latency by 14.93% to 44.13% across the four framing
+shapes and 21.42% on the inherited row-key round trip. The
+historical ALP changes reduced nullable encode latency by
+12.96%, while full JSON decode rose 19.14% and selected JSON
+decode rose 12.77%. Both codec regressions repeated in all six
+pairs. The compact upsert and both embedded ALP statements
+stayed within the 5% regression guard.
+
+B's nullable ALP encode profile recorded 897 top frames in
+Dragon decimal formatting, 132 in Grisu formatting and 858 in
+bit packing. The scaled integer conversion and the JSON
+materialization raised distinct performance questions. The
+integer result must preserve decimal ties-to-even behavior,
+signed 64-bit bounds, exact float reconstruction and the
+earliest shortest persisted payload. Selected decoding must
+validate the full ALP block payload and preserve the validity
+bitmap's dense-to-physical ordinal mapping.
+
+| Workload | Measured baseline | Candidate goal |
+| --- | ---: | ---: |
+| Exact-hundredths scaling | 66.828 ns | ≤50.121 ns |
+| Nullable ALP chunk encode | 278.921 µs | ≤209.191 µs |
+| Selected nullable ALP chunk decode | 5.948 µs | ≤3.866 µs |
+| Indexed ALP projection | 9.604 ms | ≤8.164 ms |
+| ALP index build | 705.448 ms | ≤634.903 ms |
+| Full ALP JSON decode | 30.345 µs on A | ≤31.862 µs and paired median/p95 within 5% of A |
+
+A claimed gain requires at least five faster pairs out of six, a
+paired median reduction of at least 5%, and a change beyond
+twice the median absolute deviation. The compact upsert,
+typed decoding, plain fallback and unrelated controls keep a
+5% paired median and p95 regression guard. Retain the pinned
+Midge version, query resource contracts, native observations,
+codec selection, encoded bytes and SQL result semantics.
+
+The inherited heap-lane fixture opens a complete-source cursor
+with the default lane cache. Its untimed complete scan populates
+that cache for the timed repeats. The cases measure cached typed
+pages and cursor setup. The row-codec kernels cover direct decode.
+The existing typed primitive and paired storage campaigns attest
+to the heap query paths.

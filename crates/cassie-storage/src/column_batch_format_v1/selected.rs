@@ -1,5 +1,6 @@
 use crate::StorageCodecError;
 
+use super::alp;
 use super::binary::{invalid, Reader};
 use super::chunk::{
     self, bit_is_set, checked_count, checked_length, checked_u64_length, decode_for_blocks,
@@ -47,30 +48,48 @@ pub(super) fn decode(bytes: &[u8], selection: &[bool]) -> Result<DecodedChunk, S
     reader.finish()?;
     let non_null_count = value_count - null_count;
 
-    if codec == Codec::Fsst {
-        let values =
-            decode_selected_fsst_values(logical_type, value_count, validity, payload, selection)?;
-        return Ok(DecodedChunk {
-            values,
-            logical_type,
-            codec,
-            encoded_len: bytes.len(),
-            decoded_len,
-        });
-    }
-
-    if codec != Codec::Dictionary {
-        let mut decoded = chunk::decode(bytes)?;
-        for (position, value) in decoded.values.iter_mut().enumerate() {
-            if !selection[position] {
-                *value = serde_json::Value::Null;
-            }
+    let values = match codec {
+        Codec::Fsst => {
+            decode_selected_fsst_values(logical_type, value_count, validity, payload, selection)?
         }
-        return Ok(decoded);
-    }
+        Codec::Alp => {
+            decode_selected_alp_values(logical_type, validity, payload, selection, non_null_count)?
+        }
+        Codec::Dictionary => decode_selected_dictionary_values(
+            logical_type,
+            validity,
+            payload,
+            selection,
+            non_null_count,
+        )?,
+        _ => {
+            let mut decoded = chunk::decode(bytes)?;
+            for (position, value) in decoded.values.iter_mut().enumerate() {
+                if !selection[position] {
+                    *value = serde_json::Value::Null;
+                }
+            }
+            return Ok(decoded);
+        }
+    };
+    Ok(DecodedChunk {
+        values,
+        logical_type,
+        codec,
+        encoded_len: bytes.len(),
+        decoded_len,
+    })
+}
 
+fn decode_selected_dictionary_values(
+    logical_type: LogicalType,
+    validity: &[u8],
+    payload: &[u8],
+    selection: &[bool],
+    non_null_count: usize,
+) -> Result<Vec<serde_json::Value>, StorageCodecError> {
     let (dictionary, indices) = decode_dictionary_parts(logical_type, payload, non_null_count)?;
-    let mut values = Vec::with_capacity(value_count);
+    let mut values = Vec::with_capacity(selection.len());
     let mut non_null_position = 0usize;
     for (position, selected) in selection.iter().copied().enumerate() {
         if !bit_is_set(validity, position) {
@@ -94,13 +113,39 @@ pub(super) fn decode(bytes: &[u8], selection: &[bool]) -> Result<DecodedChunk, S
     if non_null_position != non_null_count {
         return Err(invalid("column-batch decoded count mismatch"));
     }
-    Ok(DecodedChunk {
-        values,
-        logical_type,
-        codec,
-        encoded_len: bytes.len(),
-        decoded_len,
-    })
+    Ok(values)
+}
+
+fn decode_selected_alp_values(
+    logical_type: LogicalType,
+    validity: &[u8],
+    payload: &[u8],
+    selection: &[bool],
+    non_null_count: usize,
+) -> Result<Vec<serde_json::Value>, StorageCodecError> {
+    if logical_type != LogicalType::Float64 {
+        return Err(invalid("ALP requires floats"));
+    }
+    let mut dense = alp::decode_f64(payload, non_null_count)?.into_iter();
+    let mut values = Vec::with_capacity(selection.len());
+    for (position, selected) in selection.iter().copied().enumerate() {
+        if !bit_is_set(validity, position) {
+            values.push(serde_json::Value::Null);
+            continue;
+        }
+        let value = dense
+            .next()
+            .ok_or_else(|| invalid("column-batch decoded value missing"))?;
+        values.push(if selected {
+            alp::json_value(value)?
+        } else {
+            serde_json::Value::Null
+        });
+    }
+    if dense.next().is_some() {
+        return Err(invalid("trailing decoded column-batch values"));
+    }
+    Ok(values)
 }
 
 fn decode_selected_fsst_values(
@@ -170,4 +215,114 @@ fn decode_dictionary_parts(
     let indices = decode_for_blocks(&mut reader, count)?;
     reader.finish()?;
     Ok((dictionary, indices))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    const ROWS: usize = 145;
+
+    fn nullable_alp_fixture() -> (Vec<Value>, Vec<u8>) {
+        let source = (0..ROWS)
+            .map(|row| {
+                if row.is_multiple_of(10) {
+                    Value::Null
+                } else {
+                    let hundredths = i32::try_from(row).expect("fixture index") - 72;
+                    Value::from(f64::from(hundredths) / 100.0)
+                }
+            })
+            .collect::<Vec<_>>();
+        let encoded =
+            chunk::encode(LogicalType::Float64, &source).expect("encode nullable fixture");
+        assert_eq!(encoded.codec, Codec::Alp);
+        assert_eq!(encoded.null_count, 15);
+        (source, encoded.bytes)
+    }
+
+    fn second_alp_block_start(bytes: &[u8]) -> usize {
+        let parts = chunk::parse_chunk(bytes).expect("fixture envelope");
+        let payload_start = bytes.len() - parts.payload.len();
+        let packed_len =
+            u32::from_le_bytes(parts.payload[16..20].try_into().expect("block header"));
+        payload_start + 20 + usize::try_from(packed_len).expect("fixture block length")
+    }
+
+    #[test]
+    fn should_select_alp_across_nullable_block_boundaries() {
+        // Arrange
+        let (source, bytes) = nullable_alp_fixture();
+        let none = vec![false; ROWS];
+        let all = vec![true; ROWS];
+        let sparse = (0..ROWS)
+            .map(|row| matches!(row, 0 | 2 | 140 | 142..=144))
+            .collect();
+        for selection in [none, all, sparse] {
+            let expected = source.iter().zip(&selection).map(|(value, selected)| {
+                if *selected {
+                    value.as_f64().map(f64::to_bits)
+                } else {
+                    None
+                }
+            });
+            // Act
+            let actual = decode(&bytes, &selection).expect("decode ALP selection");
+            // Assert
+            assert_eq!(actual.codec, Codec::Alp);
+            assert_eq!(actual.logical_type, LogicalType::Float64);
+            assert_eq!(actual.encoded_len, bytes.len());
+            assert!(actual
+                .values
+                .iter()
+                .map(|value| value.as_f64().map(f64::to_bits))
+                .eq(expected));
+        }
+    }
+
+    #[test]
+    fn should_reject_masked_alp_block_corruption() {
+        // Arrange
+        let (_, bytes) = nullable_alp_fixture();
+        let second = second_alp_block_start(&bytes);
+        let mut invalid_width = bytes.clone();
+        invalid_width[second + 1] = 65;
+        let mut overflowing_delta = bytes;
+        overflowing_delta[(second + 2)..(second + 10)].copy_from_slice(&i64::MAX.to_le_bytes());
+        let mut selection = vec![false; ROWS];
+        selection[2] = true;
+        for (bytes, message) in [
+            (invalid_width, "invalid ALP block"),
+            (overflowing_delta, "ALP scaled value exceeds i64"),
+        ] {
+            let expected = chunk::decode(&bytes).unwrap_err();
+            // Act
+            let actual = decode(&bytes, &selection).unwrap_err();
+            // Assert
+            assert_eq!(expected, invalid(message));
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn should_preserve_alp_selection_error_precedence() {
+        // Arrange
+        let (_, mut bytes) = nullable_alp_fixture();
+        let second = second_alp_block_start(&bytes);
+        bytes[second + 1] = 65;
+        bytes[6] = LogicalType::Int64 as u8;
+        for (selection, message) in [
+            (
+                vec![true; ROWS - 1],
+                "column-batch selection length mismatch",
+            ),
+            (vec![true; ROWS], "ALP requires floats"),
+        ] {
+            // Act
+            let actual = decode(&bytes, &selection).unwrap_err();
+            // Assert
+            assert_eq!(actual, invalid(message));
+        }
+    }
 }

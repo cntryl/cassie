@@ -1,5 +1,5 @@
 use crate::StorageCodecError;
-use cassie_core::types::numeric::i64_to_f64;
+use cassie_core::types::{extended::temporal::tokens::truncate_f64, numeric::i64_to_f64};
 
 use super::binary::{invalid, write_i64, write_u32, Reader};
 use super::bitpack;
@@ -34,16 +34,16 @@ pub(super) fn decode(
     payload: &[u8],
     count: usize,
 ) -> Result<Vec<serde_json::Value>, StorageCodecError> {
-    let (scale, scaled) = decode_scaled(payload, count)?;
-    let factor = scale_factor(scale);
-    scaled
+    decode_f64(payload, count)?
         .into_iter()
-        .map(|value| {
-            serde_json::Number::from_f64(i64_to_f64(value) / factor)
-                .map(serde_json::Value::Number)
-                .ok_or_else(|| invalid("invalid ALP decoded float"))
-        })
+        .map(json_value)
         .collect()
+}
+
+pub(super) fn json_value(value: f64) -> Result<serde_json::Value, StorageCodecError> {
+    serde_json::Number::from_f64(value)
+        .map(serde_json::Value::Number)
+        .ok_or_else(|| invalid("invalid ALP decoded float"))
 }
 
 pub(super) fn decode_f64(payload: &[u8], count: usize) -> Result<Vec<f64>, StorageCodecError> {
@@ -107,7 +107,7 @@ fn scale_value(value: &serde_json::Value, scale: u8) -> Option<i64> {
     if !scaled.is_finite() {
         return None;
     }
-    let scaled = format!("{scaled:.0}").parse::<i64>().ok()?;
+    let scaled = truncate_f64(scaled.round_ties_even())?;
     let reconstructed = i64_to_f64(scaled) / factor;
     (reconstructed.to_bits() == value.to_bits()).then_some(scaled)
 }
@@ -200,6 +200,85 @@ mod tests {
             let actual = values.map(|value| scale_value_at(&serde_json::Value::from(value), scale));
             // Assert
             assert_eq!(actual, expected, "scale {scale}");
+        }
+    }
+
+    #[test]
+    fn should_match_decimal_rounding_at_reachable_ties() {
+        // Arrange
+        let tie = f64::from_bits(0x42c4_7ae1_47ae_1471);
+        let limit = 9_223_372_036_854_775_808.0_f64;
+        let cases = [
+            (tie.next_down(), 2, None),
+            (tie, 2, Some(4_503_599_627_370_488)),
+            (tie.next_up(), 2, Some(4_503_599_627_370_489)),
+            (-tie.next_down(), 2, None),
+            (-tie, 2, Some(-4_503_599_627_370_488)),
+            (-tie.next_up(), 2, Some(-4_503_599_627_370_489)),
+            (-0.0, 0, None),
+            (0.0, 0, Some(0)),
+            ((-limit).next_down(), 0, None),
+            (-limit, 0, Some(i64::MIN)),
+            ((-limit).next_up(), 0, Some(i64::MIN + 1_024)),
+            (limit.next_down(), 0, Some(i64::MAX - 1_023)),
+            (limit, 0, None),
+            (limit.next_up(), 0, None),
+        ];
+        assert_eq!(
+            (tie * 100.0).to_bits(),
+            4_503_599_627_370_488.5_f64.to_bits()
+        );
+        for (value, scale, expected) in cases {
+            // Act
+            let actual = scale_value_at(&serde_json::Value::from(value), scale);
+            // Assert
+            assert_eq!(decimal_round_trip(value, scale), expected);
+            assert_eq!(
+                actual,
+                expected,
+                "float bits {:016x} at scale {scale}",
+                value.to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn should_preserve_decimal_scale_payloads() {
+        // Arrange
+        let tie = f64::from_bits(0x42c4_7ae1_47ae_1471);
+        let repeated = vec![1.25, 1.25];
+        let golden = [
+            2, 0, 1, 0, 0, 0, // scale, flags, one block
+            2, 0, 125, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // two equal values
+        ];
+        let blocks = (-64..=64).map(|n| f64::from(n) / 100.0).collect();
+        for (values, golden) in [
+            (repeated, Some(golden)),
+            (blocks, None),
+            (vec![-tie, tie, tie.next_up()], None),
+        ] {
+            let expected = (0..=MAX_SCALE)
+                .filter_map(|scale| {
+                    let scaled = values
+                        .iter()
+                        .map(|value| decimal_round_trip(*value, scale))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(encode_scaled(&scaled, scale).expect("persisted ALP blocks"))
+                })
+                .min_by_key(Vec::len)
+                .expect("eligible decimal scale");
+            let json = values
+                .into_iter()
+                .map(serde_json::Value::from)
+                .collect::<Vec<_>>();
+            let borrowed = json.iter().collect::<Vec<_>>();
+            // Act
+            let actual = encode(&borrowed).expect("encode ALP payload");
+            // Assert
+            assert_eq!(actual, expected);
+            if let Some(golden) = golden {
+                assert_eq!(actual, golden);
+            }
         }
     }
 

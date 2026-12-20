@@ -116,22 +116,7 @@ pub(in crate::executor::execution) fn try_execute(
             mul(inputs.len(), size_of::<State>())?,
         )?,
     };
-    let pack_cached_facts = !plan.grouping_subtotal
-        && inputs.iter().all(|input| {
-            input.filter.is_none()
-                && matches!(input.template, State::Count(_) | State::Sum { .. })
-                && input.column.as_ref().is_none_or(|name| {
-                    types.fields.iter().any(|field| {
-                        &field.name == name
-                            && matches!(
-                                field.data_type,
-                                crate::types::DataType::SmallInt
-                                    | crate::types::DataType::Int
-                                    | crate::types::DataType::BigInt
-                            )
-                    })
-                })
-        });
+    let pack_cached_facts = allows_cached_fact_packing(plan, &inputs, &types);
     if !join.run(env, selected, pack_cached_facts, &mut |batch| {
         fold.batch(env, batch)
     })? {
@@ -173,6 +158,29 @@ pub(in crate::executor::execution) fn try_execute(
     })?;
     drop(memory);
     Ok(Some(batches))
+}
+
+fn allows_cached_fact_packing(
+    plan: &LogicalPlan,
+    inputs: &[Input],
+    types: &crate::types::Schema,
+) -> bool {
+    !plan.grouping_subtotal
+        && inputs.iter().all(|input| {
+            input.filter.is_none()
+                && matches!(input.template, State::Count(_) | State::Sum { .. })
+                && input.column.as_ref().is_none_or(|name| {
+                    types.fields.iter().any(|field| {
+                        &field.name == name
+                            && matches!(
+                                field.data_type,
+                                crate::types::DataType::SmallInt
+                                    | crate::types::DataType::Int
+                                    | crate::types::DataType::BigInt
+                            )
+                    })
+                })
+        })
 }
 
 impl Fold<'_> {

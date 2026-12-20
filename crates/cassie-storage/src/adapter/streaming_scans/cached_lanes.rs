@@ -196,18 +196,17 @@ fn pack_page(
     let mut positions = [0; STORAGE_SCAN_PAGE_ENTRIES];
     let mut kept = 0;
     let mut end = start;
-    for (position, value) in values.iter().enumerate().skip(start) {
-        if (position - start).is_multiple_of(DEADLINE_CHECK_ROWS) {
-            controls.check_interruption()?;
-        } else if controls.is_canceled() {
-            return Err(CassieError::QueryCanceled);
-        }
-        end = position + 1;
-        if bounds.contains(value) {
-            positions[kept] = position;
-            kept += 1;
-            if kept == limit {
-                break;
+    'page: for chunk in values[start..].chunks(DEADLINE_CHECK_ROWS) {
+        controls.check_interruption()?;
+        for value in chunk {
+            let position = end;
+            end += 1;
+            if bounds.contains(value) {
+                positions[kept] = position;
+                kept += 1;
+                if kept == limit {
+                    break 'page;
+                }
             }
         }
     }

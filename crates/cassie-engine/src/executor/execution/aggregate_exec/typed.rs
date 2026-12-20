@@ -475,18 +475,7 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     };
     crate::executor::execution::projected_read::prune_stream(&mut stream, plan.filter.as_ref());
-    if cassie.runtime.limits().parallel_aggregation_workers <= 1
-        && prepared.specs.iter().all(|spec| {
-            matches!(spec.state, State::Count(_) | State::Sum { .. })
-                && spec.filter.is_none()
-                && spec.distinct.is_none()
-                && spec.expression.is_none()
-        })
-    {
-        if let Some(predicate) = plan.filter.as_ref() {
-            stream.pack_cached_integer_where(predicate, |reference, stored| reference == stored);
-        }
-    }
+    configure_cached_filter(cassie, plan, &prepared.specs, &mut stream);
     let diagnostic = workers::consume_stream(
         cassie,
         stream,
@@ -543,6 +532,27 @@ pub(in crate::executor::execution) fn try_execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+fn configure_cached_filter(
+    cassie: &Cassie,
+    plan: &LogicalPlan,
+    specs: &[Spec],
+    stream: &mut scan::TypedScanStream<'_>,
+) {
+    let Some(predicate) = plan.filter.as_ref() else {
+        return;
+    };
+    if cassie.runtime.limits().parallel_aggregation_workers <= 1
+        && specs.iter().all(|spec| {
+            matches!(spec.state, State::Count(_) | State::Sum { .. })
+                && spec.filter.is_none()
+                && spec.distinct.is_none()
+                && spec.expression.is_none()
+        })
+    {
+        stream.pack_cached_integer_where(predicate, |reference, stored| reference == stored);
+    }
 }
 
 struct PreparedSpecs {

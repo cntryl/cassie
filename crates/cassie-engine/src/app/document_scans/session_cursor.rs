@@ -132,12 +132,13 @@ impl SessionRowCursor {
             return Ok(None);
         }
         let request = controls.storage_request();
-        if let Some((field, bounds)) = filter {
+        let result = if let Some((field, bounds)) = filter {
             self.persisted
                 .try_next_lanes_with_integer_filter(midge, limit, &request, field, bounds)
         } else {
             self.persisted.try_next_lanes(midge, limit, &request)
-        }
+        };
+        result.map_err(Into::into)
     }
 
     /// Typed lanes for the persisted rows named by `ids`, only while no staged

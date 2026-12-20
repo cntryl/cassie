@@ -189,6 +189,9 @@ the median absolute deviation of the paired changes. Inspect p95 and
 retain the same harness, fixtures, compiler settings and resource controls
 for both arms.
 
+The first runtime candidate is recorded in the
+[Tier 3 cached fact selection report](../tier3-bounded-facts-2026-12-20/README.md).
+
 ## Validation
 
 The observation runner is qualified at source `8e2fe6da`. Its three

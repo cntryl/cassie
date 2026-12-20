@@ -21,7 +21,7 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 9 | cassie-planner | Reviewed, accepted for the next crate |
 | 10 | cassie-search | Reviewed, accepted for the next crate |
 | 11 | cassie-binder | Accepted |
-| 12 | cassie-maintenance | In qualification |
+| 12 | cassie-maintenance | Measured, awaiting review |
 | 13–15 | cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
@@ -1045,6 +1045,11 @@ and +4.15% for mixed conditional coercion.
 
 ## Maintenance audit
 
+The suite adds 19 isolated kernels, 15 subsystem workloads and two
+embedded SQL statements. The two inherited cases bring the total to
+38. The report records paired measurements and the reasons for
+rejecting the unit-dispatch trial. [Maintenance evidence](evidence/maintenance-2026-12-19/README.md)
+
 The original schedule kernel exercises five dispatch states through
 `due_window_preparation`. It never parses a retention duration. The
 inherited window batch composes timestamp conversion, duration parsing,
@@ -1070,13 +1075,13 @@ verify the work performed per statement.
 
 | Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Duration and cutoff conversion, `retention::window` | Policy enforcement, scheduled cutoff and progress | Valid, mixed-case and plural, Unicode whitespace, invalid amount and unit, overflow, timestamp conversion | Inherited window batch | Stationary explicit enforcement at a fixed UTC instant | Exact durations, cutoff, retained rows, skipped NULLs and error messages | Implemented | CREATE validates the policy with separate SQL-side rules. Explicit enforcement reaches the maintenance parser on every invocation |
-| Dispatch, pending windows, and policy state, `retention` | External DUE tick, explicit enforcement, committed and failed batch bookkeeping | Inherited schedule states and isolated failure progress | Small and batch-sized policy compositions | Explicit enforcement and existing scheduled/recovery integration tests | Early tick, resumable work, legacy duration, scoped ownership, cursor and timestamps | Implemented | Scheduled deletion advances durable progress. The recovery suites exercise that changing state. The stationary timing requires the same scan on every invocation |
-| Canonical aggregate and predicate SQL, `rollup_expression`, `rollups` | Bind, create, persist, reload, and match eligible rollup rewrites | Aggregate and predicate rendering, definition comparison, result type and order-column lookup | Existing definition and rewrite tests | Incremental-update fixture verifies a query using the published result | Quoted identifiers, escaped literals, supported shapes, deterministic definition and result columns | Implemented | Engine binding and SQL rewrite own the full query setup. The rendering kernel isolates the crate's SQL construction |
-| Incremental admission and affected groups, `rollups::incremental` | Mutation-triggered refresh and publication | Refresh eligibility and fallback reason | Small, capped, and overflow group decisions and aggregate admission | Incremental update on a known UTC-day group | Old and new keys, duplicates, nulls, negative time and eligible versus rejected changes. Existing unit tests cover the 64 KiB retained-key boundary | Implemented | Engine owns native-index matching and publication generation. The maintenance crate owns the 256-group and retained-key byte limits |
-| Aggregate state, result payload, and persisted identity, `rollups::{incremental,group_payload,row_identity}` | Per-group indexed refresh, rebuild and rollup output | Stable bucket and group identity | Small and larger mixed COUNT, SUM, MIN and MAX payloads | Incremental update with exact rollup result plus existing full-refresh capacity workload | Null inputs, order independence, integer overflow, JSON payload and exact identity | Implemented | Disk refresh has a separate Tier 5 source-row cadence and retention configuration |
-| Materialized projection schema, output, definitions, and index eligibility, `projections` | Generation build, update, index matching and reload | Projection metadata and identity decisions | Small and wide reference, schema and output batches | Existing materialized projection SQL and lifecycle suites | Traversal order, duplicate references, output relabeling, type and index admission, identity sensitivity to case and position | Implemented | Publication and storage are engine-owned lifecycle operations. Existing integration suites verify their coupled result |
-| Manifest admission, verification scope, and repair, `projections::{manifest,verification,repair_plan}` | Engine generation verification, administrative repair and output selection | Metadata decision fixture | Small and wide projection decision batches | Existing verification and repair suites plus full-verification capacity workload | Exact version, generation and collection checks, refusal paths, repair scope and consent | Implemented | The crate validates metadata and plans bounded work. Reading storage, executing repair, and publishing generations use existing engine owners |
+| Duration and cutoff conversion, `retention::window` | Policy enforcement, scheduled cutoff and progress | Valid, mixed-case and plural, Unicode whitespace, invalid amount and unit, overflow, timestamp conversion | Inherited window batch | Stationary explicit enforcement at a fixed UTC instant | Exact durations, cutoff, retained rows, skipped NULLs and error messages | Measured and optimized | CREATE validates the policy with separate SQL-side rules. Explicit enforcement reaches the maintenance parser on every invocation |
+| Dispatch, pending windows, and policy state, `retention` | External DUE tick, explicit enforcement, committed and failed batch bookkeeping | Inherited schedule states and isolated failure progress | Small and batch-sized policy compositions | Explicit enforcement and existing scheduled/recovery integration tests | Early tick, resumable work, legacy duration, scoped ownership, cursor and timestamps | Measured | Scheduled deletion advances durable progress. The recovery suites exercise that changing state. The stationary timing requires the same scan on every invocation |
+| Canonical aggregate and predicate SQL, `rollup_expression`, `rollups` | Bind, create, persist, reload, and match eligible rollup rewrites | Aggregate and predicate rendering, definition comparison, result type and order-column lookup | Existing definition and rewrite tests | Incremental-update fixture verifies a query using the published result | Quoted identifiers, escaped literals, supported shapes, deterministic definition and result columns | Measured | Engine binding and SQL rewrite own the full query setup. The rendering kernel isolates the crate's SQL construction |
+| Incremental admission and affected groups, `rollups::incremental` | Mutation-triggered refresh and publication | Refresh eligibility and fallback reason | Small, capped, and overflow group decisions and aggregate admission | Incremental update on a known UTC-day group | Old and new keys, duplicates, nulls, negative time and eligible versus rejected changes. Existing unit tests cover the 64 KiB retained-key boundary | Measured | Engine owns native-index matching and publication generation. The maintenance crate owns the 256-group and retained-key byte limits |
+| Aggregate state, result payload, and persisted identity, `rollups::{incremental,group_payload,row_identity}` | Per-group indexed refresh, rebuild and rollup output | Stable bucket and group identity | Small and larger mixed COUNT, SUM, MIN and MAX payloads | Incremental update with exact rollup result plus existing full-refresh capacity workload | Null inputs, order independence, integer overflow, JSON payload and exact identity | Measured | Disk refresh has a separate Tier 5 source-row cadence and retention configuration |
+| Materialized projection schema, output, definitions, and index eligibility, `projections` | Generation build, update, index matching and reload | Projection metadata and identity decisions | Small and wide reference, schema and output batches | Existing materialized projection SQL and lifecycle suites | Traversal order, duplicate references, output relabeling, type and index admission, identity sensitivity to case and position | Measured | Publication and storage are engine-owned lifecycle operations. Existing integration suites verify their coupled result |
+| Manifest admission, verification scope, and repair, `projections::{manifest,verification,repair_plan}` | Engine generation verification, administrative repair and output selection | Metadata decision fixture | Small and wide projection decision batches | Existing verification and repair suites plus full-verification capacity workload | Exact version, generation and collection checks, refusal paths, repair scope and consent | Measured | The crate validates metadata and plans bounded work. Reading storage, executing repair, and publishing generations use existing engine owners |
 
 ### Maintenance optimization targets
 
@@ -1122,7 +1127,7 @@ median absolute deviation. The benchmark commit keeps B's parser.
 The window profile also recorded 236 top frames in `window::micros`.
 B's compiled function calls signed 128-bit division to reduce Unix
 nanoseconds to microseconds. A fresh six-pair control put B's
-timestamp conversion at 14.41 ns. Jev selected splitting whole
+timestamp conversion at 14.404546 ns. Jev selected splitting whole
 seconds and the subsecond contribution (0.86). Keep the checked
 conversion at the end. For a pre-epoch instant, round its positive
 subsecond term up before adding it to floor Unix seconds. That
@@ -1135,3 +1140,20 @@ The same paired acceptance rule and 5% guard apply to duration
 grammar, composed policy and both embedded statements. The
 regressions compare exact UTC microseconds and the previous
 calculation at non-UTC offsets and the supported date bounds.
+
+The retained change reached 12.70 ns for timestamp conversion,
+28.79 ns per inherited plan, and 27.95 ns per cutoff. Paired
+medians fell 16.30%, 5.71%, and 8.68%, respectively. The explicit
+retention and incremental rollup statements moved +1.02% and
+−0.09% at the median. Their p95 changes were +1.15% and +1.01%.
+Both kept their exact SQL and lifecycle results. Retention scanned
+100,000 rows, skipped two, and peaked at 3,227 accounted bytes.
+Rollup recomputed one group and peaked at 9,008 or 9,013 bytes
+according to the updated value, with both values verified on
+all three builds.
+
+The first paired retention run put both builds above the earlier
+86.78 ms absolute guard. Six fresh pairs measured 80.28 ms on B
+and 80.86 ms on the retained candidate, below that guard. Their
+paired median moved +0.24% and p95 moved +0.46%. Fresh rollup
+pairs moved −0.15% at the median and +0.08% at p95.

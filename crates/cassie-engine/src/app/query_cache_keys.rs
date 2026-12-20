@@ -25,7 +25,7 @@ impl Cassie {
         controls.check_interruption()?;
         let params_hash = cassie_runtime::cache::hash_params(params);
         let settings_fingerprint = session.settings_fingerprint();
-        let admitted = session.with_search_path(|path| {
+        let admitted = session.with_search_path(|path| -> Result<_, CassieError> {
             let bytes = key_bytes(session, path, controls)?;
             controls.check_interruption()?;
             let memory = controls.reserve_query_memory(bytes)?;

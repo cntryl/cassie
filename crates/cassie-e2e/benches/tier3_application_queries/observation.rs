@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use cassie::runtime::RuntimeMetricsSnapshot;
 use serde_json::{json, Map, Value};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
@@ -55,6 +56,7 @@ pub(super) fn receipt(db: &Database, workload: &str, query: &Query) -> Value {
     drop(result);
     let observed = work::delta(&before, &after, &memory, result_bytes)
         .unwrap_or_else(|error| panic!("{}: {error}", query.name));
+    let cache_and_feedback = cache_and_feedback_work(&before, &after);
     assert_eq!(
         memory.current_bytes(),
         0,
@@ -71,6 +73,7 @@ pub(super) fn receipt(db: &Database, workload: &str, query: &Query) -> Value {
             "scope": "one_checked_embedded_statement",
             "verified_rows": verified_rows,
             "work": observed,
+            "cache_and_feedback": cache_and_feedback,
             "statement_work": {
                 "data_reads": statement.data_reads,
                 "data_writes": statement.data_writes,
@@ -86,6 +89,43 @@ pub(super) fn receipt(db: &Database, workload: &str, query: &Query) -> Value {
             },
         },
         "planned": { "source": "EXPLAIN", "plan": plan },
+    })
+}
+
+fn cache_and_feedback_work(
+    before: &RuntimeMetricsSnapshot,
+    after: &RuntimeMetricsSnapshot,
+) -> Value {
+    let delta = |before, after: u64| {
+        after
+            .checked_sub(before)
+            .expect("monotonic cache and feedback diagnostic counter")
+    };
+    let bypass = |reason| {
+        let count = |snapshot: &RuntimeMetricsSnapshot| {
+            snapshot
+                .execution_result_cache
+                .bypass_reasons
+                .get(reason)
+                .copied()
+                .unwrap_or_default()
+        };
+        delta(count(before), count(after))
+    };
+    json!({
+        "result_cache_bypasses": {
+            "disabled": bypass("disabled"),
+            "memory_budget": bypass("memory_budget"),
+        },
+        "feedback": {
+            "hits": delta(before.feedback.hits, after.feedback.hits),
+            "misses": delta(before.feedback.misses, after.feedback.misses),
+            "writes": delta(before.feedback.writes, after.feedback.writes),
+        },
+        "schema_storage": {
+            "writes": delta(before.storage.schema.writes, after.storage.schema.writes),
+            "errors": delta(before.storage.schema.errors, after.storage.schema.errors),
+        },
     })
 }
 

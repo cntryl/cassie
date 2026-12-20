@@ -45,3 +45,46 @@ fn should_capture_only_typed_work_on_the_request_thread() {
     );
     assert_eq!(omitted, 0);
 }
+
+#[test]
+fn should_report_only_cache_and_feedback_work_within_the_observed_request() {
+    use super::cache_and_feedback_work;
+    use cassie::runtime::RuntimeMetricsSnapshot;
+    use serde_json::json;
+
+    // Arrange
+    let mut before = RuntimeMetricsSnapshot::default();
+    before
+        .execution_result_cache
+        .bypass_reasons
+        .insert("disabled".into(), 16);
+    before.feedback.hits = 3;
+    before.feedback.writes = 6;
+    before.storage.schema.writes = 22;
+    let mut after = before.clone();
+    after
+        .execution_result_cache
+        .bypass_reasons
+        .insert("disabled".into(), 17);
+    after
+        .execution_result_cache
+        .bypass_reasons
+        .insert("memory_budget".into(), 1);
+    after.feedback.hits += 1;
+    after.feedback.misses += 2;
+    after.feedback.writes += 3;
+    after.storage.schema.writes += 1;
+
+    // Act
+    let work = cache_and_feedback_work(&before, &after);
+
+    // Assert
+    assert_eq!(
+        work,
+        json!({
+            "result_cache_bypasses": {"disabled": 1, "memory_budget": 1},
+            "feedback": {"hits": 1, "misses": 2, "writes": 3},
+            "schema_storage": {"writes": 1, "errors": 0},
+        })
+    );
+}

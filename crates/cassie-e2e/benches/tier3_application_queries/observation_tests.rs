@@ -1,0 +1,32 @@
+use super::{capture_typed_work, CaptureData};
+use serde_json::json;
+
+#[test]
+fn should_capture_only_typed_work_on_the_request_thread() {
+    // Arrange
+    fn transport(rows: u64) {
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_transport_batch", rows);
+    }
+
+    // Act
+    transport(1);
+    let ((), CaptureData { events, omitted }) = capture_typed_work(|| {
+        transport(2);
+        tracing::trace!(target: "cassie::unrelated", event = "typed_transport_batch", rows = 3);
+        tracing::trace!(target: "cassie::typed_profile", event = "unrelated_event", rows = 4);
+        std::thread::spawn(|| transport(5)).join().expect("worker");
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_grouped_aggregate_complete",
+            output_groups = 6_u64);
+    });
+    transport(7);
+
+    // Assert
+    assert_eq!(
+        events,
+        [
+            json!({"event": "typed_transport_batch", "rows": 2}),
+            json!({"event": "typed_grouped_aggregate_complete", "output_groups": 6}),
+        ]
+    );
+    assert_eq!(omitted, 0);
+}

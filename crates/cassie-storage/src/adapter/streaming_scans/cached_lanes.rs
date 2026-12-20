@@ -97,8 +97,8 @@ impl MidgeRowCursor {
                 *selection = CachedSelection::choose(entry, proof.names(), filter.as_ref());
             }
             if let CachedSelection::Packed { column, bounds } = selection {
-                if !filter.as_ref().is_some_and(|(field, current)| {
-                    *field == proof.names()[*column].as_str() && current == &*bounds
+                if !filter.is_some_and(|(field, current)| {
+                    field == proof.names()[*column].as_str() && current == *bounds
                 }) {
                     return Err(CassieError::Execution(
                         "a packed cached scan cannot change its predicate".to_owned(),

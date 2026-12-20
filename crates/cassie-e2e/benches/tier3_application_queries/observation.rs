@@ -121,6 +121,7 @@ impl<S: Subscriber> Layer<S> for Capture {
                     | "typed_aggregate_complete"
                     | "typed_grouped_aggregate_complete"
                     | "typed_cached_lane_selection_complete"
+                    | "typed_join_output_maps"
             )
         ) {
             return;

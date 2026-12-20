@@ -138,6 +138,20 @@ instrumented runtime counters.
    with that domain. Preserve nullable dictionaries,
    outer-join NULL extension, composed views, order and reservation
    lifetimes. Follow the sequence in the [typed batch contract](../../typed-batch-contract.md).
+
+   The first slice shares one admitted position owner for direct left
+   gather columns and one for all-matched right dictionaries. Right entry
+   validity still belongs to its source column. Mixed or empty outer input
+   and left Slice or Gather composition use their existing view rules. Add a
+   private completion receipt to count output rows, matches, NULL extensions,
+   retained map owners and copied entries for the observed request. An
+   entry copy in this receipt is a duplicate from a prepared position
+   vector into a retained owner. Initial position writes and temporary
+   composition scratch have separate lifetimes and are outside this count.
+   The warm monthly query targets 30 to 12 owners and 7,245 to zero copied
+   entries at the same match and result cardinality. Check the other 13
+   answers and report separate paired local latency and request-memory evidence.
+
    For the accounting reports, all three currently count 3,142 source rows
    and 14 storage calls. Before changing aggregate kernels, separate
    dimension join work from repeated CASE inputs and measure the open

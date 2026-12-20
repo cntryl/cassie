@@ -451,7 +451,21 @@ fn gather_output(
         .chain(right.schema())
         .cloned()
         .collect::<Vec<_>>();
-    TypedBatch::from_views(controls, &schema, &columns, left_lanes.len(), None)
+    let batch = TypedBatch::from_views(controls, &schema, &columns, left_lanes.len(), None)?;
+    if tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE) {
+        let rows = right_lanes.len();
+        let matched_rows = right_lanes.iter().filter(|lane| lane.is_some()).count();
+        let left_columns = left.schema().len();
+        let right_columns = right.schema().len();
+        let left_map_owners = left_columns;
+        let right_map_owners = if right.len() == 0 { 0 } else { right_columns };
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_join_output_maps",
+            rows, matched_rows, null_extended_rows = rows - matched_rows,
+            left_columns, right_columns, left_map_owners, right_map_owners,
+            retained_entries_copied = rows.saturating_mul(left_map_owners + right_map_owners),
+        );
+    }
+    Ok(batch)
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {

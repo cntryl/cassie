@@ -1,3 +1,6 @@
+#[path = "mutation_workloads/mod.rs"]
+mod mutation_workloads;
+
 use std::collections::HashSet;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -48,6 +51,7 @@ fn main() {
             DECISIONS_PER_SAMPLE
         });
     }
+    mutation_workloads::run(&mut runner, performance_benchmarks::BenchmarkTier::Tier1);
     runner.finish();
 }
 

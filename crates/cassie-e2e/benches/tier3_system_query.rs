@@ -50,6 +50,8 @@ mod expressions;
 mod fixture_dir;
 #[path = "tier3_system_query/maintenance.rs"]
 mod maintenance;
+#[path = "tier3_system_query/mutations.rs"]
+mod mutations;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "tier3_system_query/planner.rs"]
@@ -72,6 +74,7 @@ fn main() {
     search::run(&mut runner);
     binder::run(&mut runner);
     maintenance::run(&mut runner);
+    mutations::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

@@ -1,3 +1,6 @@
+#[path = "mutation_workloads/mod.rs"]
+mod mutation_workloads;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -46,6 +49,7 @@ fn main() {
             },
         );
     }
+    mutation_workloads::run(&mut runner, performance_benchmarks::BenchmarkTier::Tier2);
     runner.finish();
 }
 

@@ -182,6 +182,12 @@ impl Cassie {
         } else if let Some(snapshot) = session.transaction_catalog_snapshot() {
             scoped_cassie.catalog = snapshot.catalog().clone();
         }
+        if matches!(parsed.statement, QueryStatement::Select(_))
+            && session.has_transaction_catalog_snapshot()
+        {
+            scoped_cassie.catalog = self.publication_catalog.clone();
+            scoped_cassie.catalog_owner = None;
+        }
         let physical =
             if matches!(parsed.statement, QueryStatement::Select(_)) && catalog_overlay.is_none() {
                 let key = self.plan_cache_key_from_fingerprint(

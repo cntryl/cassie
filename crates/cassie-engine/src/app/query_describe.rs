@@ -131,6 +131,15 @@ impl Cassie {
             scoped_cassie.catalog = owner.catalog().clone();
             can_use_shared_plan_cache = false;
         }
+        if matches!(
+            &parsed.statement,
+            crate::sql::ast::QueryStatement::Select(_)
+        ) && session.is_some_and(|session| session.has_transaction_catalog_snapshot())
+        {
+            scoped_cassie.catalog = self.publication_catalog.clone();
+            scoped_cassie.catalog_owner = None;
+            can_use_shared_plan_cache = false;
+        }
         scoped_cassie.catalog_owner.clone_from(&descriptor_owner);
         let admitted = super::query_parameters::admit_parameter_types(
             &scoped_cassie,

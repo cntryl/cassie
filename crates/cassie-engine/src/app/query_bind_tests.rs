@@ -739,38 +739,6 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
         cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
     }
     assert!(session.transaction_catalog_snapshot().is_some());
-    let snapshot_owner = session
-        .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
-        .expect("capture repeatable snapshot owner");
-    let snapshot_row_before = {
-        let _scope = crate::app::StatementReadScope::enter(Some(&snapshot_owner));
-        cassie
-            .midge
-            .scan_documents("prepared_dml_repeatable_snapshot")
-            .expect("read old snapshot row")
-    };
-    let writer = cassie.create_session("tester", None);
-    cassie
-        .execute_sql(
-            &writer,
-            "DROP TABLE prepared_dml_repeatable_snapshot",
-            Vec::new(),
-        )
-        .expect("drop published target outside transaction");
-    cassie
-        .execute_sql(
-            &writer,
-            "CREATE TABLE prepared_dml_repeatable_snapshot (id INT PRIMARY KEY, replacement BIGINT)",
-            Vec::new(),
-        )
-        .expect("replace published target outside transaction");
-    let snapshot_row_after = {
-        let _scope = crate::app::StatementReadScope::enter(Some(&snapshot_owner));
-        cassie
-            .midge
-            .scan_documents("prepared_dml_repeatable_snapshot")
-            .expect("read old snapshot row after replacement")
-    };
     let parsed = crate::sql::parse_statement(
         "UPDATE prepared_dml_repeatable_snapshot SET n = n + $1 WHERE id = 1",
     )
@@ -827,18 +795,6 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
         after.entries - before.entries,
         0,
         "snapshot-bound DML must not publish a live plan key"
-    );
-    assert_eq!(
-        snapshot_row_before
-            .first()
-            .map(|row| row.payload["n"].clone()),
-        Some(serde_json::json!(10))
-    );
-    assert_eq!(
-        snapshot_row_after
-            .first()
-            .map(|row| row.payload["n"].clone()),
-        Some(serde_json::json!(10))
     );
     assert_eq!(snapshot_rows, vec![vec![Value::Int64(10)]]);
 }

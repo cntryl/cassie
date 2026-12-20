@@ -363,13 +363,17 @@ impl Cassie {
                 controls,
             )?;
         }
-        let descriptor_owner = if catalog_statement {
+        let repeatable_select_snapshot = session.has_transaction_catalog_snapshot()
+            && matches!(&parsed.statement, QueryStatement::Select(_));
+        let descriptor_owner = if catalog_statement || repeatable_select_snapshot {
             None
         } else {
             session.command_descriptor_snapshot(&self.publication_catalog, controls)?
         };
         let catalog = if let Some(owner) = &descriptor_owner {
             owner.catalog().clone()
+        } else if repeatable_select_snapshot {
+            self.publication_catalog.clone()
         } else if transaction_active {
             if catalog_statement && session.transaction_catalog_overlay().is_none() {
                 session.begin_transaction_catalog_overlay(

@@ -23,3 +23,16 @@ uuid.workspace = true
 
 [features]
 test-hooks = ["cassie-runtime/test-hooks"]
+
+[dev-dependencies]
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_expressions"
+harness = false
+path = "benches/tier1_hotpath_expressions.rs"
+
+[[bench]]
+name = "tier2_subsystem_expressions"
+harness = false
+path = "benches/tier2_subsystem_expressions.rs"

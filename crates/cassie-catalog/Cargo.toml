@@ -17,3 +17,16 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 jiff.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+cassie-bench-support.workspace = true
+
+[[bench]]
+name = "tier1_hotpath_catalog"
+harness = false
+path = "benches/tier1_hotpath_catalog.rs"
+
+[[bench]]
+name = "tier2_subsystem_catalog"
+harness = false
+path = "benches/tier2_subsystem_catalog.rs"

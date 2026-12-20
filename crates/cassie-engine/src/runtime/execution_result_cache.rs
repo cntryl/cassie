@@ -7,6 +7,10 @@ use super::RuntimeState;
 use cassie_runtime::controls::QueryExecutionControls;
 
 impl RuntimeState {
+    pub(crate) const fn execution_result_cache_enabled(&self) -> bool {
+        self.limits.execution_result_cache_enabled.is_enabled()
+    }
+
     pub(crate) fn install_shared_cache_reclaimer(
         self: &Arc<Self>,
         reclaim_vector: impl Fn() -> bool + Send + Sync + 'static,

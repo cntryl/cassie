@@ -28,5 +28,10 @@ name = "tier1_hotpath_request_controls"
 harness = false
 path = "benches/tier1_hotpath_request_controls.rs"
 
+[[bench]]
+name = "tier2_subsystem_core"
+harness = false
+path = "benches/tier2_subsystem_core.rs"
+
 [lints]
 workspace = true

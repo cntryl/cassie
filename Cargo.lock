@@ -825,6 +825,7 @@ dependencies = [
 name = "cassie-binder"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-catalog",
  "cassie-core",
  "cassie-runtime",
@@ -836,6 +837,7 @@ dependencies = [
 name = "cassie-catalog"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "cassie-runtime",
  "cassie-sql",
@@ -869,6 +871,7 @@ dependencies = [
 name = "cassie-ddl"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "cassie-runtime",
  "cassie-sql",
@@ -1003,6 +1006,7 @@ dependencies = [
 name = "cassie-executor"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "cassie-expressions",
  "cassie-runtime",
@@ -1019,6 +1023,7 @@ dependencies = [
 name = "cassie-expressions"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "cassie-runtime",
  "cassie-sql",
@@ -1037,6 +1042,7 @@ dependencies = [
 name = "cassie-maintenance"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-catalog",
  "cassie-core",
  "cassie-sql",
@@ -1048,6 +1054,7 @@ dependencies = [
 name = "cassie-mutations"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-catalog",
  "cassie-core",
  "cassie-runtime",
@@ -1059,6 +1066,7 @@ dependencies = [
 name = "cassie-planner"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "cassie-runtime",
  "cassie-sql",
@@ -1070,6 +1078,7 @@ dependencies = [
 name = "cassie-runtime"
 version = "0.1.0"
 dependencies = [
+ "cassie-bench-support",
  "cassie-core",
  "parking_lot 0.13.0",
  "serde",

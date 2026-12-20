@@ -142,15 +142,18 @@ fn encode(family: &[u8], components: &[&[u8]], trailing_separator: bool) -> Vec<
     const ROOT: &[u8] = b"cassie";
     const BASELINE: &[u8] = b"\x01";
 
-    let mut parts = Vec::with_capacity(3 + components.len());
-    parts.push(ROOT);
-    parts.push(BASELINE);
-    parts.push(family);
-    parts.extend_from_slice(components);
-
-    let capacity = parts.iter().map(|part| part.len()).sum::<usize>() + parts.len();
+    let header = [ROOT, BASELINE, family];
+    let capacity = ROOT.len()
+        + BASELINE.len()
+        + family.len()
+        + header.len()
+        + components.iter().map(|part| part.len() + 1).sum::<usize>();
     let mut encoder = Encoder::with_capacity(capacity);
-    encoder.encode_composite_into_buf(&parts);
+    encoder.encode_composite_into_buf(&header);
+    if !components.is_empty() {
+        encoder.push_separator();
+        encoder.encode_composite_into_buf(components);
+    }
     if trailing_separator {
         encoder.push_separator();
     }
@@ -161,6 +164,25 @@ fn encode(family: &[u8], components: &[&[u8]], trailing_separator: bool) -> Vec<
 mod tests {
     use super::{encode_key, encode_prefix};
     use cntryl_lexkey::Encoder;
+
+    #[test]
+    fn should_preserve_composite_framing_for_binary_component_slices() {
+        // Arrange
+        let components: [&[u8]; 4] = [b"", b"a\0b", b"\xff", b""];
+        for count in 0..=components.len() {
+            let mut parts: Vec<&[u8]> = vec![b"cassie", b"\x01", b"row"];
+            parts.extend_from_slice(&components[..count]);
+            let mut expected = Encoder::with_capacity(32);
+            expected.encode_composite_into_buf(&parts);
+            // Act
+            let key = encode_key(b"row", &components[..count]);
+            let prefix = encode_prefix(b"row", &components[..count]);
+            // Assert
+            assert_eq!(key, expected.as_slice());
+            expected.push_separator();
+            assert_eq!(prefix, expected.as_slice());
+        }
+    }
 
     #[test]
     fn should_preserve_existing_composite_key_bytes() {

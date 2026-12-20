@@ -173,11 +173,11 @@ impl ElementRef {
     /// # Errors
     /// Returns a message when `descriptors` does not describe the types.
     pub fn to_value(&self, descriptors: &GraphDescriptors) -> Result<Value, String> {
-        let parts = self
-            .key
-            .iter()
-            .map(|part| part.to_value(descriptors))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut parts = Vec::with_capacity(self.key.len());
+        for part in &self.key {
+            parts.push(part.to_value(descriptors)?);
+        }
+        let parts = array(parts)?;
         record(
             &descriptors.element_ref,
             vec![
@@ -185,7 +185,7 @@ impl ElementRef {
                 Value::String(self.graph_id.to_string()),
                 Value::String(self.mapping_id.to_string()),
                 Value::Int64(i64::from(self.kind.tag())),
-                array(parts)?,
+                parts,
             ],
         )
     }
@@ -197,25 +197,21 @@ impl Path {
     /// # Errors
     /// Returns a message when `descriptors` does not describe the types.
     pub fn to_value(&self, descriptors: &GraphDescriptors) -> Result<Value, String> {
-        let references = |elements: &[ElementRef]| {
-            elements
-                .iter()
-                .map(|element| element.to_value(descriptors))
-                .collect::<Result<Vec<_>, _>>()
-                .and_then(array)
-        };
-        let directions = self
-            .directions
-            .iter()
-            .map(|direction| Value::Int64(i64::from(direction.tag())))
-            .collect();
-        record(
-            &descriptors.path,
-            vec![
-                references(&self.vertices)?,
-                references(&self.edges)?,
-                array(directions)?,
-            ],
-        )
+        let mut vertices = Vec::with_capacity(self.vertices.len());
+        for vertex in &self.vertices {
+            vertices.push(vertex.to_value(descriptors)?);
+        }
+        let vertices = array(vertices)?;
+        let mut edges = Vec::with_capacity(self.edges.len());
+        for edge in &self.edges {
+            edges.push(edge.to_value(descriptors)?);
+        }
+        let edges = array(edges)?;
+        let mut directions = Vec::with_capacity(self.directions.len());
+        for direction in &self.directions {
+            directions.push(Value::Int64(i64::from(direction.tag())));
+        }
+        let directions = array(directions)?;
+        record(&descriptors.path, vec![vertices, edges, directions])
     }
 }

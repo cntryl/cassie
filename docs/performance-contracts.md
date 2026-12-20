@@ -94,6 +94,13 @@ The executor preserves the selected index and covering paths. [#1674](https://gi
 
 Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Active transactions, virtual catalogs, provider-backed work, session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, schema epoch, and data epoch.
 
+When SQL execution-result caching is disabled, a cacheable statement still
+prepares its normal plan-cache identity and checks the request controls.
+It skips the separate execution-result key and its query-memory admission.
+The existing result stage reports the disabled bypass at the same point.
+A skipped admission has no result-key memory-budget bypass. Enabled result
+cache keys retain their normal input identity, admission and lifetime.
+
 Typed heap scans keep a decoded-lane cache, configured by `CASSIE_LANE_CACHE_MAX_BYTES` (default `67108864`, `0` disables). Unlike the result cache it caches no query output: every statement still plans, filters, joins and aggregates, but a complete typed-lane scan of a table that has not changed since a previous scan reads its decoded column lanes from memory instead of decoding heap rows. A table is admitted on its second unchanged scan. Each database family's publication owner records the publication epoch of every heap change per relation, a read-only snapshot records the epoch it holds, and an entry serves a snapshot only while the relation is unchanged after the older of the two epochs. Range deletes, native writable handles, database retirement, writer handoff and cloud storage retire or disable the cache conservatively.
 
 Point reads of heap rows, through primary-key and secondary-index lookups, keep a row cache configured by `CASSIE_ROW_CACHE_MAX_BYTES` (default `33554432`, `0` disables). It applies the same validity rule per row: an entry records the publication epoch of the snapshot that read it and serves another read-only snapshot only while the row's table is unchanged after the older of the two epochs. Snapshots with staged or uncommitted changes neither read nor fill it. Entries live in two generations bounded by the byte budget; a full current generation retires the previous one.
@@ -183,7 +190,7 @@ only plain columns of the final relation under `SELECT DISTINCT` can
 expand each integer key once per step. Every step must read its key
 from the immediately preceding relation. Each first visit checks all
 matching rows and their own predicates. Only the final row supplies
-output fields, and the normal ordering and DISTINCT phases still run.
+output fields, and normal ordering still runs before projection.
 Grouping, HAVING, windows, computed outputs and DISTINCT ON retain the
 ordinary traversal. A literal equality on the final join key can reject
 other keys before lookup and bind the second field of the preceding
@@ -191,6 +198,19 @@ two-field index when that field supplies the key. The final join still
 checks the authoritative row. Each key set and both seek components
 are charged to the request. A fresh refusal discards this attempt and
 uses the same ordinary rerun described below.
+
+The completed terminal-only traversal can discharge DISTINCT after ordinary
+ordering and projection by checking a projected integer key. The terminal
+index locator must verify a unique, single-field scalar join key. The
+leading ORDER BY must name that exact qualified column, and the projection
+must contain it as a direct column. The check uses its actual projection
+position, including when it follows other output fields. Every projected
+key must be a non-NULL integer in strictly ascending or descending order
+across all batches. Other projected cells must have ordinary integer,
+text or NULL values with compatible metadata. Keep the existing projection
+admission through result delivery and check interruption throughout the
+proof. Nonunique indexes, ordinary traversal retries, unsupported projection
+shapes, unretained output, and declined proofs still use generic DISTINCT.
 
 In this traversal a predicate-free intermediate step can pass the next
 integer key directly from an authoritative point read. A whole-row proof
@@ -329,7 +349,7 @@ under #769 CON-05.
 
 `EXPLAIN` must identify scans, ordering, filters, estimates, join order and algorithm, legality barriers, fallback reasons, and memory bounds relevant to the selected tree.
 
-Inner-join planning exhaustively enumerates deterministic relation orders through eight relations and uses deterministic greedy expansion above eight. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback and lexical tie-breaking, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
+Inner-join planning selects the exact minimum-cost relation order through eight relations and uses deterministic greedy expansion above eight. For five through eight relations with no usable distinct-count selectivity, the planner orders positive row counts directly. It preserves lexical and input-order ties, including when all costs saturate. The other exact cases continue to enumerate candidate orders. The `exhaustive` EXPLAIN label continues to describe exact order selection. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
 
 ### Ordered partial-index reads with unique dimension joins
 
@@ -804,6 +824,24 @@ Cassie follows the `cntryl-stress` Tier 1-6 taxonomy. Tiers 1-4 are the normal d
 | 5 - Scaling/saturation | Curves and limits | Query, retrieval, lifecycle, and transport owners over 10k, 100k, and 250k fixture classes, including column decode curves and one-row column DML amplification; clients at 1/2/4/8/16; and workers at 1/2/4. Large SQL, join, search, vector, hybrid, replay, rebuild, and concurrency cases belong here. |
 | 6 - Soak/endurance | Long-lived stability | Three default scenarios: mixed query/ingest/retrieval over a 100k-row indexed fixture, pgwire/HTTP lifecycle over 10k rows, and concurrent pgwire ingest and indexed lookup against a growing local store seeded with 10k rows. Each scenario measures one hour by default. |
 
+Crate benchmarks isolate one production kernel in Tier 1 and exercise a
+distinct subsystem operation in Tier 2. Build reusable inputs and verify the
+expected outputs before timing. Normalize batches by completed work in the
+declared unit. For example, Tier 2 request accounting holds 128 reservations
+concurrently against both a request budget and a shared budget. Its preflight
+checks the exact peaks, refusal at the boundary and full release in both
+trackers. Tier 1 measures a single reserve and release at a time.
+
+The Tier 2 core and runtime benchmarks use a fresh request tracker after
+preflight. After each timed batch, record the tracker's peak bytes across
+repetitions of the same workload. This high-water mark is independent of
+the completed operation count. Do not sum it or divide it by the batch size.
+
+Keep Cargo target names stable. A material change to the timed operation or
+unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,
+where each relevant embedded access path exercises its contributing crates
+together. A helper without a distinct system workload needs no Tier 3 target.
+
 Tier 2 projection-replay samples use one shared Cassie runtime but consume separate, prebuilt empty projection lanes. Each timed batch therefore exercises the same 2,048-event production replay path from an equivalent source position without including fixture setup or accumulating prior samples' event history. Runtime evidence remains scoped to the shared runtime, and the gate continues to report one logical event per applied event.
 
 The qualified [CBC1 Plain Boolean handoff](boolean-handoff-qualification.md)
@@ -935,6 +973,20 @@ A run taken without these conditions is labeled not-quiet and is evidence that
 the harness works, not an advantage measurement.
 
 When a scenario changes owners without changing behavior, it keeps its existing scenario ID. When a Tier 3 representative case is intentionally repeated as part of a Tier 5 curve, the scale case uses a distinct `perf.scale.*` ID.
+
+### Tier 3 query accounting
+
+In `tier3_system_query`, the exact vector, HNSW, IVFFlat and vectorized join
+closures each execute one query. The join must return 50 distinct in-range
+`user-N` names, each paired with the fixture total `N % 100`. The SQL has
+no ordering requirement. The column aggregate executes 32 queries per
+closure and records one result row per query.
+
+These Tier 3 scenarios retain their IDs, SQL, fixtures and query units.
+Discard earlier rates and normalized counters for the four single-query
+cases. The old accounting reported 2, 4, 4 and 4 operations respectively.
+Discard earlier column cardinality values of 32 as well. Capture fresh
+baselines before using `--baseline` or `STRESS_BASELINE` for these cases.
 
 ## Typed Runners and Timing
 

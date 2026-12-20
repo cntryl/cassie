@@ -262,6 +262,7 @@ impl<'p> StarJoin<'p> {
         &self,
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
+        pack_cached_facts: bool,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
         // Every stream opens before any reads, so a decline costs no rows.
@@ -302,32 +303,53 @@ impl<'p> StarJoin<'p> {
         let fact_relation = &self.relations[0];
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);
-        let mut fold_fact = |batch: &TypedBatch| {
+        let mut fold_fact = |batch: &TypedBatch, probe_rows| {
             let batch = filter(
                 env,
                 qualify(env, batch, fact_relation)?,
                 fact_filter.as_ref(),
             )?;
-            fold(env, &batch, &builds, joined_filter.as_ref(), leaf)
+            fold(
+                env,
+                &batch,
+                &builds,
+                joined_filter.as_ref(),
+                probe_rows,
+                leaf,
+            )
         };
         let selected = selected.filter(|rows| rows.collection == fact_relation.collection);
         if let Some(selected) = selected {
             if let Some(batches) = read_selected(&mut fact, selected)? {
                 for batch in &batches {
-                    fold_fact(batch)?;
+                    fold_fact(batch, DEFAULT_BATCH_SIZE)?;
                 }
                 check_controls(env.controls)?;
                 selected.record(env);
                 return Ok(true);
             }
+        } else if pack_cached_facts
+            && self.joined_filter.is_empty()
+            && self.relations[1..]
+                .iter()
+                .all(|relation| relation.filter.is_empty())
+        {
+            if let [predicate] = fact_relation.filter.as_slice() {
+                fact.pack_cached_integer_where(predicate, |reference, field| {
+                    fact_relation.canonical(field) == reference
+                });
+            }
         }
         let mut rows = 0;
         while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
             rows += batch.len();
-            fold_fact(&batch)?;
+            fold_fact(
+                &batch,
+                fact.packed_batch_bound().unwrap_or(DEFAULT_BATCH_SIZE),
+            )?;
         }
         check_controls(env.controls)?;
-        fact_relation.record_scan(env, rows);
+        fact_relation.record_scan(env, fact.packed_examined_rows().unwrap_or(rows));
         Ok(true)
     }
 }
@@ -503,7 +525,7 @@ impl<'p> Star<'p> {
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
-        let served = self.join.run(env, selected, &mut |batch| {
+        let served = self.join.run(env, selected, false, &mut |batch| {
             for spec in specs.iter_mut() {
                 consume_spec(spec, batch, env.params, env.controls)?;
             }
@@ -693,6 +715,7 @@ fn fold(
     batch: &TypedBatch,
     builds: &[(HashJoinBuild<'_>, &str)],
     joined_filter: Option<&Expr>,
+    probe_rows: usize,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
     if batch.len() == 0 {
@@ -706,9 +729,9 @@ fn fold(
         return leaf(&batch);
     };
     let key = batch.column_index(key).ok_or_else(missing_key)?;
-    let mut probe = build.probe_batch(batch, key, false, DEFAULT_BATCH_SIZE)?;
+    let mut probe = build.probe_batch(batch, key, false, probe_rows)?;
     while let Some(matched) = probe.next_batch(usize::MAX)? {
-        fold(env, &matched.batch, rest, joined_filter, leaf)?;
+        fold(env, &matched.batch, rest, joined_filter, probe_rows, leaf)?;
     }
     Ok(())
 }

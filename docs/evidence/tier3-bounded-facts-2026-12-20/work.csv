@@ -1,0 +1,67 @@
+side,state,query,verified,planned,typed_rows,typed_batches,examined_in_packed_path,transported_in_packed_path,fact_rows,fact_batches,instrumented_visits,runtime_reads,statement_reads,counted_scan_rows,scan_fields,peak_bytes,postdrop_bytes,fallback_reasons,result_bytes
+A,warm,regional_quarter_rollup,9,runtime_join,12373,50,,,,,0,50,50,12373,7,134765,0,{},2717
+A,warm,monthly_sales_trend,12,unknown,12365,49,,,12000,47,937,49,49,12365,5,74735,0,{},2641
+A,warm,regional_category_sales,6,runtime_join,468,2,,,,,1044,2,2,120,2,115388,0,{},1624
+A,warm,quarter_fact_scan,1,collection_scan,12000,47,,,12000,47,0,47,47,0,0,15487,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+A,warm,effective_permissions,41,runtime_join,0,0,,,,,188,0,0,0,0,386555,0,{},6905
+A,warm,permission_granted,1,runtime_join,0,0,,,,,20,0,0,0,0,366538,0,{},720
+A,warm,permission_ungranted,0,runtime_join,0,0,,,,,14,0,0,0,0,366540,0,{},507
+A,warm,user_without_membership,0,runtime_join,0,0,,,,,2,0,0,0,0,366528,0,{},507
+A,warm,users_with_permission,194,runtime_join,0,0,,,,,812,0,0,0,0,1814925,0,{},27409
+A,warm,profit_and_loss,1,runtime_join,3142,14,,,,,0,14,14,3142,8,277202,0,{},794
+A,warm,balance_sheet,1,runtime_join,3142,14,,,,,0,14,14,3142,8,389246,0,{},1332
+A,warm,cash_flow,1,runtime_join,3142,14,,,,,0,14,14,3142,9,237575,0,{},1261
+A,warm,unbalanced_journals,0,collection_scan,2148,9,,,,,0,9,9,0,0,979234,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",507
+A,warm,large_posting_totals,1,collection_scan,2148,9,,,,,0,9,9,0,0,19635,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788
+A,zero_all,regional_quarter_rollup,9,runtime_join,12373,50,,,,,12373,50,50,12373,7,134765,0,{},2717
+A,zero_all,monthly_sales_trend,12,unknown,12365,49,,,12000,47,13302,49,49,12365,5,74791,0,{},2641
+A,zero_all,regional_category_sales,6,runtime_join,468,2,,,,,1164,2,2,120,2,115388,0,{},1624
+A,zero_all,quarter_fact_scan,1,collection_scan,12000,47,,,12000,47,12000,47,47,0,0,16073,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+A,zero_all,effective_permissions,41,runtime_join,0,0,,,,,188,0,0,0,0,386555,0,{},6905
+A,zero_all,permission_granted,1,runtime_join,0,0,,,,,20,0,0,0,0,366538,0,{},720
+A,zero_all,permission_ungranted,0,runtime_join,0,0,,,,,14,0,0,0,0,366540,0,{},507
+A,zero_all,user_without_membership,0,runtime_join,0,0,,,,,2,0,0,0,0,366528,0,{},507
+A,zero_all,users_with_permission,194,runtime_join,0,0,,,,,812,0,0,0,0,1814925,0,{},27409
+A,zero_all,profit_and_loss,1,runtime_join,3142,14,,,,,3142,14,14,3142,8,277258,0,{},794
+A,zero_all,balance_sheet,1,runtime_join,3142,14,,,,,3142,14,14,3142,8,389302,0,{},1332
+A,zero_all,cash_flow,1,runtime_join,3142,14,,,,,994,14,14,3142,9,237575,0,{},1261
+A,zero_all,unbalanced_journals,0,collection_scan,2148,9,,,,,2148,9,9,0,0,979290,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",507
+A,zero_all,large_posting_totals,1,collection_scan,2148,9,,,,,2148,9,9,0,0,20221,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788
+A,fresh_db,regional_quarter_rollup,9,runtime_join,12373,50,,,,,12373,50,50,12373,7,134765,0,{},2717
+A,fresh_db,monthly_sales_trend,12,unknown,12365,49,,,12000,47,13302,49,49,12365,5,74791,0,{},2641
+A,fresh_db,regional_category_sales,6,runtime_join,468,2,,,,,1164,2,2,120,2,115388,0,{},1624
+A,fresh_db,quarter_fact_scan,1,collection_scan,12000,47,,,12000,47,12000,47,47,0,0,16073,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+A,fresh_db,large_posting_totals,1,collection_scan,2148,9,,,,,2148,9,9,0,0,20221,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788
+D,warm,regional_quarter_rollup,9,runtime_join,12373,50,,,,,0,50,50,12373,7,134765,0,{},2717
+D,warm,monthly_sales_trend,12,unknown,1814,8,12000,1449,1449,6,937,8,8,12365,5,68330,0,{},2641
+D,warm,regional_category_sales,6,runtime_join,468,2,,,,,1044,2,2,120,2,115388,0,{},1624
+D,warm,quarter_fact_scan,1,collection_scan,2994,12,12000,2994,2994,12,0,12,12,0,0,15487,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+D,warm,effective_permissions,41,runtime_join,0,0,,,,,188,0,0,0,0,386555,0,{},6905
+D,warm,permission_granted,1,runtime_join,0,0,,,,,20,0,0,0,0,366538,0,{},720
+D,warm,permission_ungranted,0,runtime_join,0,0,,,,,14,0,0,0,0,366540,0,{},507
+D,warm,user_without_membership,0,runtime_join,0,0,,,,,2,0,0,0,0,366528,0,{},507
+D,warm,users_with_permission,194,runtime_join,0,0,,,,,812,0,0,0,0,1814925,0,{},27409
+D,warm,profit_and_loss,1,runtime_join,3142,14,,,,,0,14,14,3142,8,277202,0,{},794
+D,warm,balance_sheet,1,runtime_join,3142,14,,,,,0,14,14,3142,8,389246,0,{},1332
+D,warm,cash_flow,1,runtime_join,3142,14,,,,,0,14,14,3142,9,237575,0,{},1261
+D,warm,unbalanced_journals,0,collection_scan,2148,9,,,,,0,9,9,0,0,979234,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",507
+D,warm,large_posting_totals,1,collection_scan,2148,9,,,,,0,9,9,0,0,19635,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788
+D,zero_all,regional_quarter_rollup,9,runtime_join,12373,50,,,,,12373,50,50,12373,7,134765,0,{},2717
+D,zero_all,monthly_sales_trend,12,unknown,12365,49,,,12000,47,13302,49,49,12365,5,74791,0,{},2641
+D,zero_all,regional_category_sales,6,runtime_join,468,2,,,,,1164,2,2,120,2,115388,0,{},1624
+D,zero_all,quarter_fact_scan,1,collection_scan,12000,47,,,12000,47,12000,47,47,0,0,16073,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+D,zero_all,effective_permissions,41,runtime_join,0,0,,,,,188,0,0,0,0,386555,0,{},6905
+D,zero_all,permission_granted,1,runtime_join,0,0,,,,,20,0,0,0,0,366538,0,{},720
+D,zero_all,permission_ungranted,0,runtime_join,0,0,,,,,14,0,0,0,0,366540,0,{},507
+D,zero_all,user_without_membership,0,runtime_join,0,0,,,,,2,0,0,0,0,366528,0,{},507
+D,zero_all,users_with_permission,194,runtime_join,0,0,,,,,812,0,0,0,0,1814925,0,{},27409
+D,zero_all,profit_and_loss,1,runtime_join,3142,14,,,,,3142,14,14,3142,8,277258,0,{},794
+D,zero_all,balance_sheet,1,runtime_join,3142,14,,,,,3142,14,14,3142,8,389302,0,{},1332
+D,zero_all,cash_flow,1,runtime_join,3142,14,,,,,994,14,14,3142,9,237575,0,{},1261
+D,zero_all,unbalanced_journals,0,collection_scan,2148,9,,,,,2148,9,9,0,0,979290,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",507
+D,zero_all,large_posting_totals,1,collection_scan,2148,9,,,,,2148,9,9,0,0,20221,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788
+D,fresh_db,regional_quarter_rollup,9,runtime_join,12373,50,,,,,12373,50,50,12373,7,134765,0,{},2717
+D,fresh_db,monthly_sales_trend,12,unknown,12365,49,,,12000,47,13302,49,49,12365,5,74791,0,{},2641
+D,fresh_db,regional_category_sales,6,runtime_join,468,2,,,,,1164,2,2,120,2,115388,0,{},1624
+D,fresh_db,quarter_fact_scan,1,collection_scan,12000,47,,,12000,47,12000,47,47,0,0,16073,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",706
+D,fresh_db,large_posting_totals,1,collection_scan,2148,9,,,,,2148,9,9,0,0,20221,0,"{""parallel_aggregation"": ""typed-worker-limit-one""}",788

@@ -1,3 +1,6 @@
+#[path = "support/snapshot_range.rs"]
+mod snapshot_range;
+
 #[path = "support/heap_lanes.rs"]
 mod heap_lanes;
 
@@ -9,71 +12,64 @@ use cassie_storage::{
     key_codec,
 };
 
+type Entry = (Vec<u8>, Vec<u8>);
 const ROWS: usize = 1_024;
 const WORKLOAD: &str = "tier2_subsystem_storage";
 
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier2, WORKLOAD);
     measure_heap_lanes(&mut runner);
-    let lookup = declared_case("indexed_lookup", stress::OperationUnit::Lookup);
-    let batch = declared_case("committed_write_batch", stress::OperationUnit::Batch);
-    if !runner.is_enabled(&lookup) && !runner.is_enabled(&batch) {
+    snapshot_range::measure(&mut runner);
+    let lookup = declared_case("prepared_index_lookup", stress::OperationUnit::Lookup);
+    let batch = declared_case("prepared_write_batch", stress::OperationUnit::Batch);
+    let read = runner.is_enabled(&lookup);
+    let write = runner.is_enabled(&batch);
+    if !read && !write {
         runner.finish();
         return;
     }
-    let setup_started = Instant::now();
-    let midge = Midge::new_in_memory("postgres").expect("open benchmark Midge");
-    let mut tx = midge
-        .begin_raw_family_adapter_tx(
-            StorageFamily::Data,
-            cntryl_midge::TransactionMode::ReadWrite,
-        )
-        .expect("begin indexed fixture write");
-    for row in 0..ROWS {
-        tx.put(index_key(row), index_value(row), None)
-            .expect("stage indexed fixture row");
-    }
-    tx.commit(midge.write_options_buffered())
-        .expect("commit indexed fixture");
-    let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
-
-    if runner.is_enabled(&lookup) {
-        let lookup = declared_case("indexed_lookup", stress::OperationUnit::Lookup)
-            .metadata("setup_time_ns", &setup_time_ns);
-        let key = index_key(ROWS / 2);
-        let expected = index_value(ROWS / 2);
-        assert_eq!(
-            midge
-                .raw_get(StorageFamily::Data, &key)
-                .expect("indexed preflight"),
-            Some(expected.clone())
+    let started = Instant::now();
+    let midge = Midge::new_in_memory("postgres").expect("open shared storage fixture");
+    let entries = (0..ROWS)
+        .map(|row| (index_key(row), index_value(row)))
+        .collect::<Vec<_>>();
+    commit_batch(&midge, &entries);
+    should_read_the_entire_shared_fixture(&midge, &entries);
+    let shared_setup = started.elapsed();
+    if read {
+        runner.measure_counted_batch(
+            lookup.metadata("setup_time_ns", shared_setup.as_nanos().max(1).to_string()),
+            4,
+            || {
+                for (key, expected) in &entries {
+                    let value = midge
+                        .raw_get(StorageFamily::Data, key)
+                        .expect("indexed lookup")
+                        .expect("fixture row");
+                    assert_eq!(&value, expected);
+                }
+                u64::try_from(entries.len()).expect("lookup count fits")
+            },
         );
-        runner.measure_counted(lookup, || {
-            let value = midge
-                .raw_get(StorageFamily::Data, &key)
-                .expect("indexed lookup");
-            assert_eq!(value, Some(expected.clone()));
-            1
-        });
     }
-    if runner.is_enabled(&batch) {
-        let batch = declared_case("committed_write_batch", stress::OperationUnit::Batch)
-            .metadata("setup_time_ns", &setup_time_ns);
-        runner.measure_counted(batch, || {
-            let mut tx = midge
-                .begin_raw_family_adapter_tx(
-                    StorageFamily::Data,
-                    cntryl_midge::TransactionMode::ReadWrite,
-                )
-                .expect("begin committed benchmark batch");
-            for row in 0..ROWS {
-                tx.put(batch_key(row), index_value(row), None)
-                    .expect("stage committed benchmark row");
-            }
-            tx.commit(midge.write_options_buffered())
-                .expect("commit benchmark batch");
+    if write {
+        let start = Instant::now();
+        let replacement = (0..ROWS)
+            .map(|row| (index_key(row), index_value(row + ROWS)))
+            .collect::<Vec<_>>();
+        should_replace_and_restore_every_value(&midge, &entries, &replacement);
+        let setup = (shared_setup + start.elapsed())
+            .as_nanos()
+            .max(1)
+            .to_string();
+        let batches = [&entries, &replacement];
+        let mut active = 0;
+        runner.measure_counted(batch.metadata("setup_time_ns", setup), || {
+            active ^= 1;
+            commit_batch(&midge, batches[active]);
             1
         });
+        should_read_the_entire_shared_fixture(&midge, batches[active]);
     }
     runner.finish();
 }
@@ -126,10 +122,54 @@ fn index_key(row: usize) -> Vec<u8> {
     key_codec::encode_key(b"benchmark-index", &[format!("{row:04}").as_bytes()])
 }
 
-fn batch_key(row: usize) -> Vec<u8> {
-    key_codec::encode_key(b"benchmark-batch", &[format!("{row:04}").as_bytes()])
-}
-
 fn index_value(row: usize) -> Vec<u8> {
     format!("document-{row:04}").into_bytes()
+}
+
+fn commit_batch(midge: &Midge, entries: &[Entry]) {
+    let mut tx = midge
+        .begin_raw_family_adapter_tx(
+            StorageFamily::Data,
+            cntryl_midge::TransactionMode::ReadWrite,
+        )
+        .expect("begin committed benchmark batch");
+    for (key, value) in entries {
+        tx.put(key.clone(), value.clone(), None)
+            .expect("stage committed benchmark row");
+    }
+    tx.commit(midge.write_options_buffered())
+        .expect("commit benchmark batch");
+}
+
+fn should_read_the_entire_shared_fixture(midge: &Midge, entries: &[Entry]) {
+    // Arrange
+    assert_eq!(entries.len(), ROWS);
+    for (row, (key, expected)) in entries.iter().enumerate() {
+        // Act
+        let actual = midge
+            .raw_get(StorageFamily::Data, key)
+            .expect("read fixture row");
+        // Assert
+        assert_eq!(key, &index_key(row));
+        assert_eq!(actual.as_ref(), Some(expected));
+    }
+}
+
+fn should_replace_and_restore_every_value(
+    midge: &Midge,
+    original: &[Entry],
+    replacement: &[Entry],
+) {
+    // Arrange
+    assert_eq!(original.len(), replacement.len());
+    for ((key, value), (other_key, other_value)) in original.iter().zip(replacement) {
+        assert_eq!(key, other_key);
+        assert_ne!(value, other_value);
+    }
+    // Act
+    commit_batch(midge, replacement);
+    // Assert
+    should_read_the_entire_shared_fixture(midge, replacement);
+    commit_batch(midge, original);
+    should_read_the_entire_shared_fixture(midge, original);
 }

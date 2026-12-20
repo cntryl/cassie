@@ -3,7 +3,95 @@ use super::{
     DocumentWriteBatchOptions, DocumentWriteBatchReport, DocumentWriteOp, ReplayBatchCommit,
 };
 
+pub type CollectionTruncateRange = (Vec<u8>, Vec<u8>);
+
 impl Midge {
+    /// Returns the bounded key ranges owned by a collection.
+    ///
+    /// # Errors
+    /// Returns an error if collection metadata cannot be read.
+    pub fn collection_truncate_ranges(
+        &self,
+        collection: &str,
+    ) -> Result<Vec<CollectionTruncateRange>, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let row_schema = self.row_schema(&collection)?;
+        let mut prefixes = vec![
+            crate::adapter::key_encoding::row_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::column_store_collection_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::column_batch_collection_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::scalar_index_collection_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::time_series_index_collection_prefix(
+                row_schema.relation_id,
+            ),
+            crate::adapter::key_encoding::fulltext_index_collection_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::normalized_vector_collection_prefix(
+                row_schema.relation_id,
+            ),
+            crate::adapter::key_encoding::vector_index_collection_prefix(&collection),
+            crate::adapter::key_encoding::vector_index_state_prefix(row_schema.relation_id),
+            crate::adapter::key_encoding::unique_constraint_reservation_prefix(&collection),
+            crate::adapter::key_encoding::unique_index_reservation_prefix(&collection),
+            crate::adapter::key_encoding::generated_unique_index_reservations_prefix(&collection),
+            crate::adapter::key_encoding::doc_prefix(&collection),
+            crate::adapter::key_encoding::row_hash_prefix(&collection),
+            crate::adapter::key_encoding::range_hash_prefix(&collection),
+            crate::adapter::key_encoding::root_hash_key(&collection),
+            crate::adapter::key_encoding::cardinality_key(&collection),
+        ];
+        prefixes.sort();
+        prefixes.dedup();
+        Ok(prefixes
+            .into_iter()
+            .map(|start| {
+                let end = cntryl_lexkey::LexKey::prefix_end(&start);
+                (start, end)
+            })
+            .collect())
+    }
+
+    /// Installs a committed row for replay and durability probes.
+    ///
+    /// # Errors
+    /// Returns validation, encoding, or native transaction failures.
+    #[cfg(all(
+        feature = "replay-benchmark-observation",
+        any(test, feature = "storage-test-hooks")
+    ))]
+    #[doc(hidden)]
+    pub fn inject_committed_document_for_test(
+        &self,
+        collection: &str,
+        id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let row_schema = self.row_schema(&collection)?;
+        let schema = self
+            .collection_schema(&collection)
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.clone()))?;
+        let value_hooks = self.value_hooks();
+        Self::validate_document(&schema, payload, &value_hooks)?;
+        let encoded = crate::row_blob::encode_row(&row_schema, payload)?;
+        let context = self.document_write_batch_context::<()>(
+            &collection,
+            &DocumentWriteBatchOptions::buffered(self.write_options_buffered()),
+        )?;
+        let mut tx = self.begin_data_rw_tx_for(&collection)?;
+        tx.put(Self::row_key(row_schema.relation_id, id), encoded, None)
+            .map_err(CassieError::from)?;
+        Self::sync_unique_reservations_for_document(
+            &mut tx,
+            &collection,
+            &context,
+            id,
+            None,
+            Some(payload),
+        )?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
     ///
     /// # Errors
     /// Returns an error if replay validation, writes, or commit fails.

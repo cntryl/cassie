@@ -6,6 +6,7 @@
 
 use super::VirtualRow;
 use crate::app::CassieSession;
+use crate::catalog::Catalog;
 use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
@@ -116,4 +117,42 @@ fn timestamp(name: &str, micros: i64) -> (String, Value) {
         name.to_string(),
         Value::Typed(TypedValue::TimestampTz(micros)),
     )
+}
+
+pub(in crate::catalog) fn optional_timestamp_value(
+    name: &str,
+    value: Option<i64>,
+) -> (String, Value) {
+    (
+        name.to_string(),
+        value.map_or(Value::Null, |micros| {
+            let postgres_epoch_offset =
+                crate::types::extended::temporal::calendar::UNIX_TO_POSTGRES_SECS
+                    * crate::types::extended::temporal::calendar::USECS_PER_SEC;
+            micros
+                .checked_sub(postgres_epoch_offset)
+                .map_or(Value::Null, |micros| {
+                    Value::Typed(crate::types::typed::TypedValue::TimestampTz(micros))
+                })
+        }),
+    )
+}
+
+/// Whether `session` may read a relation, for the `information_schema` filters.
+/// With no session every relation is visible.
+pub(in crate::catalog) fn session_readable<'a>(
+    catalog: &'a Catalog,
+    current_database: Option<&'a str>,
+    session: Option<&'a CassieSession>,
+) -> impl Fn(&str) -> bool + 'a {
+    move |name| {
+        session.is_none_or(|session| {
+            crate::app::relation_readable(
+                catalog,
+                current_database.unwrap_or("postgres"),
+                session,
+                name,
+            )
+        })
+    }
 }

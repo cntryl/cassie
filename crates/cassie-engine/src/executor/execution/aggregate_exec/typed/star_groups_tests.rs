@@ -449,3 +449,141 @@ fn should_stop_remembering_groups_past_the_batch_limit() {
         None
     );
 }
+
+#[test]
+fn should_count_the_examined_fact_rows_when_packed_star_output_is_empty() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for sql in [
+        "CREATE TABLE sparse_fact (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, \
+            dimension INTEGER NOT NULL, amount INTEGER NOT NULL)",
+        "CREATE TABLE sparse_dimension (id INTEGER PRIMARY KEY)",
+        "INSERT INTO sparse_dimension VALUES (1), (2)",
+        "INSERT INTO sparse_fact VALUES (1,9,1,2), (2,9,2,10), (3,9,2,100)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT d.id, SUM(f.amount) FROM sparse_fact AS f \
+        JOIN sparse_dimension AS d ON d.id = f.dimension WHERE f.bucket = 3 \
+        GROUP BY d.id ORDER BY d.id";
+    let before = cassie.runtime.snapshot();
+    let (cold, _) = answer(&cassie, &session, sql);
+    answer(&cassie, &session, sql);
+    let warm_before = cassie.runtime.snapshot();
+
+    // Act
+    let (warm, _) = answer(&cassie, &session, sql);
+    let warm_after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(cold, Vec::<Vec<Value>>::new());
+    assert_eq!(warm, cold);
+    assert_eq!(
+        warm_after.read_paths.collection_scan_rows - warm_before.read_paths.collection_scan_rows,
+        5
+    );
+    assert_eq!(
+        warm_after.storage.data.reads - warm_before.storage.data.reads,
+        1
+    );
+    assert!(warm_before.storage.data.reads > before.storage.data.reads);
+}
+
+#[test]
+fn should_pack_a_warm_scalar_literal_between_before_transport() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for sql in [
+        "CREATE TABLE sparse_aggregate (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, amount INTEGER NOT NULL)",
+        "INSERT INTO sparse_aggregate VALUES (1,9,2), (2,11,10), (3,12,100)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT SUM(amount), COUNT(*) FROM sparse_aggregate WHERE bucket BETWEEN 2 AND 4";
+    let (cold, _) = answer(&cassie, &session, sql);
+    answer(&cassie, &session, sql);
+    let before = cassie.runtime.snapshot();
+
+    // Act
+    let (warm, _) = answer(&cassie, &session, sql);
+    let after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(cold, [vec![Value::Null, Value::Int64(0)]]);
+    assert_eq!(warm, cold);
+    assert_eq!(after.storage.data.reads, before.storage.data.reads);
+}
+
+#[test]
+fn should_admit_duplicate_star_matches_in_bounded_packed_probes() {
+    // Arrange
+    const MATCHES: i64 = 257;
+    let (cassie, session) = ledger();
+    let dimension_rows = (1..=MATCHES)
+        .map(|id| format!("({id}, 1, 2)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for sql in [
+        "CREATE TABLE packed_probe_fact (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, \
+            join_key INTEGER NOT NULL, amount INTEGER NOT NULL)"
+            .to_owned(),
+        "CREATE TABLE packed_probe_dim (id INTEGER PRIMARY KEY, join_key INTEGER NOT NULL, \
+            target INTEGER NOT NULL)"
+            .to_owned(),
+        "CREATE TABLE packed_probe_target (id INTEGER PRIMARY KEY, target INTEGER NOT NULL)"
+            .to_owned(),
+        "INSERT INTO packed_probe_fact VALUES (1,1,1,3), (2,9,1,99), (3,9,1,99)".to_owned(),
+        format!("INSERT INTO packed_probe_dim VALUES {dimension_rows}"),
+        "INSERT INTO packed_probe_target VALUES (1,2), (2,2)".to_owned(),
+    ] {
+        cassie.execute_sql(&session, &sql, vec![]).expect("fixture");
+    }
+    let query = "SELECT t.target, COUNT(*), SUM(f.amount) FROM packed_probe_fact AS f \
+        JOIN packed_probe_dim AS d ON d.join_key = f.join_key \
+        JOIN packed_probe_target AS t ON t.target = d.target \
+        WHERE BUCKET GROUP BY t.target ORDER BY t.target";
+    let packed = query.replace("BUCKET", "f.bucket = 1");
+    let unpacked = query.replace("BUCKET", "1 = f.bucket");
+    for sql in [&packed, &unpacked] {
+        answer(&cassie, &session, sql);
+        answer(&cassie, &session, sql);
+    }
+    let measure = |sql| {
+        let (result, memory) = cassie
+            .execute_sql_with_cancellation_converted(
+                &session,
+                sql,
+                vec![],
+                &cassie_runtime::controls::QueryCancellationHandle::new(),
+                |result, controls| Ok((result, controls.request_memory().clone())),
+            )
+            .expect("query");
+        let rows = result.rows().to_vec();
+        drop(result);
+        (rows, memory.peak_bytes(), memory.current_bytes())
+    };
+
+    // Act
+    let (packed_rows, packed_peak, packed_remaining) = measure(&packed);
+    let (unpacked_rows, unpacked_peak, unpacked_remaining) = measure(&unpacked);
+
+    // Assert
+    assert_eq!(
+        packed_rows,
+        [vec![
+            Value::Int64(2),
+            Value::Int64(2 * MATCHES),
+            Value::Int64(6 * MATCHES)
+        ]]
+    );
+    assert_eq!(packed_rows, unpacked_rows);
+    // Observe a conservative fraction of the probe reservation difference on
+    // the same warm relation and for the same duplicate matches.
+    let saved_bytes =
+        (crate::executor::batch::DEFAULT_BATCH_SIZE - 256) * std::mem::size_of::<usize>();
+    assert!(
+        unpacked_peak.saturating_sub(packed_peak) >= saved_bytes,
+        "{packed_peak} vs {unpacked_peak}"
+    );
+    assert_eq!((packed_remaining, unpacked_remaining), (0, 0));
+}

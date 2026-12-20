@@ -1,11 +1,15 @@
 //! Finite INNER/LEFT typed payload hash join with bounded match batches.
 use crate::types::semantic_index::KeyedMap;
 use std::mem::size_of;
+use std::sync::Arc;
 
-use super::{check_controls, check_lane_controls, invalid, Column, QueryError, TypedBatch};
+use super::{
+    check_controls, check_lane_controls, invalid, owner_bytes, Column, QueryError, TypedBatch,
+};
 use crate::executor::semantic::SemanticValue;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, hash_table_bytes, mul};
@@ -399,6 +403,67 @@ fn key(
     Ok(Some(SemanticValue::from_value(value.as_ref())))
 }
 
+/// A join's logical lanes mapped once into one input batch's physical domain.
+/// Scratch charges move with the backing when a direct column retains it.
+struct OutputPositions {
+    domain: usize,
+    scratch: Vec<usize>,
+    scratch_memory: Option<QueryMemoryReservation>,
+    shared: Option<Arc<Accounted<Vec<usize>>>>,
+}
+
+impl OutputPositions {
+    fn read(
+        controls: &QueryExecutionControls,
+        input: &TypedBatch,
+        lanes: impl ExactSizeIterator<Item = Option<usize>>,
+    ) -> Result<Self, QueryError> {
+        let memory = controls.reserve_query_memory(mul(lanes.len(), size_of::<usize>())?)?;
+        let mut scratch = Vec::with_capacity(lanes.len());
+        for lane in lanes {
+            // position checks the logical lane. The batch constructor has
+            // already checked every selected position against its domain.
+            scratch.push(lane.map_or(Ok(0), |lane| input.position(lane))?);
+        }
+        Ok(Self {
+            domain: input.domain,
+            scratch,
+            scratch_memory: Some(memory),
+            shared: None,
+        })
+    }
+
+    fn as_slice(&self) -> &[usize] {
+        self.shared
+            .as_ref()
+            .map_or(self.scratch.as_slice(), |owner| owner.get().as_slice())
+    }
+
+    fn share_for(&mut self, column: &Column) -> Result<Arc<Accounted<Vec<usize>>>, QueryError> {
+        if column.len() != self.domain {
+            return Err(invalid("join position map and column domain disagree"));
+        }
+        if let Some(owner) = &self.shared {
+            return Ok(Arc::clone(owner));
+        }
+        let memory = self
+            .scratch_memory
+            .as_mut()
+            .expect("join position scratch owner");
+        memory.try_grow(owner_bytes::<Vec<usize>>(0)?)?;
+        let memory = self
+            .scratch_memory
+            .take()
+            .expect("join position scratch owner");
+        let owner = Arc::new(Accounted::from_admitted(
+            std::mem::take(&mut self.scratch),
+            memory,
+        ));
+        self.shared = Some(Arc::clone(&owner));
+        Ok(owner)
+    }
+}
+
 fn gather_output(
     controls: &QueryExecutionControls,
     left: &TypedBatch,
@@ -407,12 +472,16 @@ fn gather_output(
     right_lanes: &[Option<usize>],
 ) -> Result<TypedBatch, QueryError> {
     let width = add(left.schema().len(), right.schema().len())?;
-    let maps = mul(
-        left_lanes.len(),
-        add(2 * size_of::<usize>(), size_of::<bool>())?,
+    let right_nonempty = right.len() != 0;
+    let share_right =
+        right_nonempty && !right_lanes.is_empty() && right_lanes.iter().all(Option::is_some);
+    let nullable_right = right_nonempty && !share_right;
+    let flags_bytes = mul(
+        if nullable_right { right_lanes.len() } else { 0 },
+        size_of::<bool>(),
     )?;
     let mut bytes = add(
-        maps,
+        flags_bytes,
         mul(
             width,
             add(size_of::<Column>(), size_of::<(String, DataType)>())?,
@@ -422,27 +491,36 @@ fn gather_output(
         bytes = add(bytes, add(name.len(), data_type_clone_bytes(data_type)?)?)?;
     }
     let _memory = controls.reserve_query_memory(bytes)?;
-    let mut left_positions = Vec::with_capacity(left_lanes.len());
-    let mut right_positions = Vec::with_capacity(right_lanes.len());
-    let mut validity = Vec::with_capacity(right_lanes.len());
-    for lane in left_lanes {
-        left_positions.push(left.position(*lane)?);
-    }
-    for lane in right_lanes {
-        right_positions.push(lane.map_or(Ok(0), |lane| right.position(lane))?);
-        validity.push(lane.is_some());
-    }
+    let mut left_positions =
+        OutputPositions::read(controls, left, left_lanes.iter().copied().map(Some))?;
+    let mut right_positions = OutputPositions::read(controls, right, right_lanes.iter().copied())?;
+    let validity: Vec<bool> = if nullable_right {
+        right_lanes.iter().map(Option::is_some).collect()
+    } else {
+        Vec::new()
+    };
+    let observe = tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE);
+    let mut left_map_copies = 0;
     let mut columns = Vec::with_capacity(width);
     for column in left.columns.get() {
         check_controls(controls)?;
-        columns.push(column.gather(controls, &left_positions)?);
+        columns.push(
+            if !left_lanes.is_empty() && column.can_share_join_gather() {
+                column.gather_with_join_map(controls, left_positions.share_for(column)?)?
+            } else {
+                left_map_copies += usize::from(observe);
+                column.gather(controls, left_positions.as_slice())?
+            },
+        );
     }
     for column in right.columns.get() {
         check_controls(controls)?;
-        columns.push(if right.len() == 0 {
+        columns.push(if !right_nonempty {
             Column::constant(controls, column.data_type(), &Value::Null, left_lanes.len())?
+        } else if share_right {
+            column.dictionary_with_join_map(controls, right_positions.share_for(column)?)?
         } else {
-            column.dictionary(controls, &right_positions, &validity)?
+            column.dictionary(controls, right_positions.as_slice(), &validity)?
         });
     }
     let schema = left
@@ -451,7 +529,22 @@ fn gather_output(
         .chain(right.schema())
         .cloned()
         .collect::<Vec<_>>();
-    TypedBatch::from_views(controls, &schema, &columns, left_lanes.len(), None)
+    let batch = TypedBatch::from_views(controls, &schema, &columns, left_lanes.len(), None)?;
+    if observe {
+        let rows = right_lanes.len();
+        let matched_rows = right_lanes.iter().filter(|lane| lane.is_some()).count();
+        let left_columns = left.schema().len();
+        let right_columns = right.schema().len();
+        let left_map_owners = left_map_copies + usize::from(left_positions.shared.is_some());
+        let right_map_copies = if nullable_right { right_columns } else { 0 };
+        let right_map_owners = right_map_copies + usize::from(right_positions.shared.is_some());
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_join_output_maps",
+            rows, matched_rows, null_extended_rows = rows - matched_rows,
+            left_columns, right_columns, left_map_owners, right_map_owners,
+            retained_entries_copied = rows.saturating_mul(left_map_copies + right_map_copies),
+        );
+    }
+    Ok(batch)
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {

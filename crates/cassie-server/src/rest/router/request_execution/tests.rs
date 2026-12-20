@@ -1,4 +1,5 @@
 use super::*;
+use crate::transport::tls_identity::server_config_builder;
 use uuid::Uuid;
 
 #[test]
@@ -75,7 +76,7 @@ fn should_expire_rest_overflow_before_a_late_tls_permit_is_used() {
                 rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der()),
             );
             let tls = Arc::new(
-                rustls::ServerConfig::builder()
+                server_config_builder()
                     .with_no_client_auth()
                     .with_single_cert(vec![identity.cert.der().clone()], key)
                     .unwrap(),

@@ -6,10 +6,11 @@ use super::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-pub type CollectionTruncateRange = (Vec<u8>, Vec<u8>);
-
 #[path = "documents/commit.rs"]
 mod commit;
+#[path = "documents/context.rs"]
+mod context;
+use context::{DocumentWriteBatchContext, ExistingDocumentState, PreparedDocumentWriteBatches};
 #[path = "documents/options.rs"]
 mod options;
 #[path = "documents/ordered_scan.rs"]
@@ -36,121 +37,9 @@ pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 mod prepare;
 use prepare::{prepare_vector_writes, AsDocumentWrite, PreparedVectorWrites, PreparedWrite};
 pub use prepare::{DocumentWriteOp, DocumentWriteRef};
-
-use super::vector_indexes::VectorBatchWork;
-
-struct DocumentWriteBatchContext<A = ()> {
-    schema: Schema,
-    row_schema: RowSchema,
-    target_generation: u64,
-    uses_column_store: bool,
-    vector_indexes: Vec<crate::embeddings::VectorIndexRecord>,
-    vector_fields: Vec<String>,
-    unique_constraints: Vec<FieldConstraint<A>>,
-    unique_scalar_indexes: Vec<IndexMeta>,
-    scalar_indexes: Vec<super::IndexMeta>,
-    time_series_indexes: Vec<super::IndexMeta>,
-    fulltext_indexes: Vec<super::IndexMeta>,
-    needs_existing_payload: bool,
-}
-
-#[derive(Default)]
-struct PreparedDocumentWriteBatches {
-    reports: BTreeMap<String, DocumentWriteBatchReport>,
-    changed_collections: Vec<String>,
-    vector: VectorBatchWork,
-    fulltext_indexes_by_collection: BTreeMap<String, Vec<IndexMeta>>,
-}
-
-struct ExistingDocumentState {
-    payload: Option<serde_json::Value>,
-    row_exists: bool,
-    legacy_exists: bool,
-}
+pub use replay::CollectionTruncateRange;
 
 impl Midge {
-    /// Returns the bounded key ranges owned by a collection.
-    ///
-    /// # Errors
-    /// Returns an error if collection metadata cannot be read.
-    pub fn collection_truncate_ranges(
-        &self,
-        collection: &str,
-    ) -> Result<Vec<CollectionTruncateRange>, CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        let row_schema = self.row_schema(&collection)?;
-        let mut prefixes = vec![
-            key_encoding::row_prefix(row_schema.relation_id),
-            key_encoding::column_store_collection_prefix(row_schema.relation_id),
-            key_encoding::column_batch_collection_prefix(row_schema.relation_id),
-            key_encoding::scalar_index_collection_prefix(row_schema.relation_id),
-            key_encoding::time_series_index_collection_prefix(row_schema.relation_id),
-            key_encoding::fulltext_index_collection_prefix(row_schema.relation_id),
-            key_encoding::normalized_vector_collection_prefix(row_schema.relation_id),
-            key_encoding::vector_index_collection_prefix(&collection),
-            key_encoding::vector_index_state_prefix(row_schema.relation_id),
-            key_encoding::unique_constraint_reservation_prefix(&collection),
-            key_encoding::unique_index_reservation_prefix(&collection),
-            key_encoding::generated_unique_index_reservations_prefix(&collection),
-            key_encoding::doc_prefix(&collection),
-            key_encoding::row_hash_prefix(&collection),
-            key_encoding::range_hash_prefix(&collection),
-            key_encoding::root_hash_key(&collection),
-            key_encoding::cardinality_key(&collection),
-        ];
-        prefixes.sort();
-        prefixes.dedup();
-        Ok(prefixes
-            .into_iter()
-            .map(|start| {
-                let end = cntryl_lexkey::LexKey::prefix_end(&start);
-                (start, end)
-            })
-            .collect())
-    }
-
-    /// Installs a committed row for replay and durability probes.
-    ///
-    /// # Errors
-    /// Returns validation, encoding, or native transaction failures.
-    #[cfg(all(
-        feature = "replay-benchmark-observation",
-        any(test, feature = "storage-test-hooks")
-    ))]
-    #[doc(hidden)]
-    pub fn inject_committed_document_for_test(
-        &self,
-        collection: &str,
-        id: &str,
-        payload: &serde_json::Value,
-    ) -> Result<(), CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        let row_schema = self.row_schema(&collection)?;
-        let schema = self
-            .collection_schema(&collection)
-            .ok_or_else(|| CassieError::CollectionNotFound(collection.clone()))?;
-        let value_hooks = self.value_hooks();
-        Self::validate_document(&schema, payload, &value_hooks)?;
-        let encoded = crate::row_blob::encode_row(&row_schema, payload)?;
-        let context = self.document_write_batch_context::<()>(
-            &collection,
-            &DocumentWriteBatchOptions::buffered(self.write_options_buffered()),
-        )?;
-        let mut tx = self.begin_data_rw_tx_for(&collection)?;
-        tx.put(Self::row_key(row_schema.relation_id, id), encoded, None)
-            .map_err(CassieError::from)?;
-        Self::sync_unique_reservations_for_document(
-            &mut tx,
-            &collection,
-            &context,
-            id,
-            None,
-            Some(payload),
-        )?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
-    }
-
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
@@ -689,7 +578,7 @@ impl Midge {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let constraints = cassie_sql::attachment::rebind_attachment::<A, _>(constraints);
+        let constraints = cassie_sql::declarations::rebind_field_constraints::<A>(constraints);
         let needs_existing_payload = !constraints.is_empty()
             || !unique_scalar_indexes.is_empty()
             || !scalar_indexes.is_empty()

@@ -502,28 +502,29 @@ impl Cassie {
                 &session.search_path(),
             )
         });
-        let (exec_cache_key, key_memory) = if is_select {
-            match self.admitted_execution_result_cache_key(
-                session,
-                super::query_parameters::parameter_cache_fingerprint(
-                    sql_fingerprint,
-                    parameter_type_oids,
-                ),
-                params,
-                mode,
-                controls,
-            ) {
-                Ok((key, memory)) => (Some(key), Some(memory)),
-                Err(CassieError::ResourceLimit(_)) => {
-                    self.runtime
-                        .record_execution_result_cache_bypass("memory_budget");
-                    (None, None)
+        let (exec_cache_key, key_memory) =
+            if is_select && self.runtime.execution_result_cache_enabled() {
+                match self.admitted_execution_result_cache_key(
+                    session,
+                    super::query_parameters::parameter_cache_fingerprint(
+                        sql_fingerprint,
+                        parameter_type_oids,
+                    ),
+                    params,
+                    mode,
+                    controls,
+                ) {
+                    Ok((key, memory)) => (Some(key), Some(memory)),
+                    Err(CassieError::ResourceLimit(_)) => {
+                        self.runtime
+                            .record_execution_result_cache_bypass("memory_budget");
+                        (None, None)
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
-            }
-        } else {
-            (None, None)
-        };
+            } else {
+                (None, None)
+            };
         let context = QueryCacheContext {
             is_select,
             cache_key,
@@ -551,12 +552,7 @@ impl Cassie {
         session: &CassieSession,
         physical: &crate::planner::physical::PhysicalPlan,
     ) -> Option<&'static str> {
-        if !self
-            .runtime
-            .limits()
-            .execution_result_cache_enabled
-            .is_enabled()
-        {
+        if !self.runtime.execution_result_cache_enabled() {
             return Some("disabled");
         }
         if session.read_transaction_is_active() {

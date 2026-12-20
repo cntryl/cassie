@@ -1,0 +1,4 @@
+query,metric,baseline_ns,candidate_ns,median_pct,mad_pp,faster,paired_pct
+user_without_membership,p50_ns,32302.0,32177.0,-1.05941,2.26761,4,1.23349 -0.19325 4.6631 -12.4562 -3.30173 -1.92557
+user_without_membership,p95_ns,39625.0,36937.5,-1.68941,2.41156,4,0.2098 -3.03635 1.23451 -13.245 -6.63745 -0.34247
+user_without_membership,first_ns,3988750.0,3829209.0,-3.29167,2.69299,5,3.38231 -2.12573 -3.34665 -11.30851 -7.51172 -3.2367

@@ -1,3 +1,8 @@
+#[path = "search_workloads/search_lexical_oracles.rs"]
+mod search_lexical_oracles;
+#[path = "search_workloads/search_lexical_workloads.rs"]
+mod search_lexical_workloads;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -30,6 +35,7 @@ fn main() {
     );
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
+        should_fold_case_and_remove_stop_words();
         runner.measure_micro_batch(
             case.metadata(
                 "setup_time_ns",
@@ -39,6 +45,7 @@ fn main() {
             tokenization_batch,
         );
     }
+    search_lexical_workloads::run(&mut runner);
     runner.finish();
 }
 
@@ -54,4 +61,13 @@ fn tokenization_batch() -> u64 {
         );
     }
     u64::try_from(std::hint::black_box(observed_tokens)).expect("token total fits u64")
+}
+
+fn should_fold_case_and_remove_stop_words() {
+    // Arrange
+    let text = TOKENIZATION_INPUTS[0];
+    // Act
+    let terms = tokenize(text);
+    // Assert
+    assert_eq!(terms, ["alpha", "beta", "gamma", "delta"]);
 }

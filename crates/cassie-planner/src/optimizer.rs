@@ -108,8 +108,15 @@ impl<A: Clone> InnerJoinTerms<A> {
 
     fn rebuild(self, order: &[usize], inputs: &inputs::JoinInputs) -> QuerySource<A> {
         let mut unused = self.predicates.into_iter().enumerate().collect::<Vec<_>>();
-        let first = order[0];
-        let mut source = self.relations[first].clone();
+        // A complete order visits each input once. Keep its original index
+        // stable while moving its owned relation into the reordered tree.
+        let mut relations = self.relations;
+        let mut take_relation = |index: usize| {
+            let relation = std::mem::replace(&mut relations[index], QuerySource::SingleRow);
+            debug_assert!(matches!(relation, QuerySource::Collection(_)));
+            relation
+        };
+        let mut source = take_relation(order[0]);
 
         for (position, index) in order.iter().copied().enumerate().skip(1) {
             let last = position + 1 == order.len();
@@ -129,7 +136,7 @@ impl<A: Clone> InnerJoinTerms<A> {
             unused = remaining;
             source = QuerySource::Join {
                 left: Box::new(source),
-                right: Box::new(self.relations[index].clone()),
+                right: Box::new(take_relation(index)),
                 kind: JoinKind::Inner,
                 on: combine_predicates(selected),
                 using: Vec::new(),
@@ -175,6 +182,14 @@ fn flatten_inner_joins<A: Clone>(
 fn enumerate_join_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
     let count = inputs.rows.len();
     if count <= 8 {
+        if count >= 5
+            && inputs
+                .predicates
+                .iter()
+                .all(|predicate| predicate.equalities.is_empty())
+        {
+            return row_count_order(inputs);
+        }
         let mut best = None;
         enumerate_permutations(
             &mut Vec::with_capacity(count),
@@ -187,6 +202,29 @@ fn enumerate_join_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
     } else {
         greedy_order(inputs)
     }
+}
+
+fn row_count_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
+    let mut order: Vec<_> = (0..inputs.rows.len()).collect();
+    let by_label = |left: &usize, right: &usize| {
+        inputs.labels[*left]
+            .cmp(&inputs.labels[*right])
+            .then_with(|| left.cmp(right))
+    };
+    // Every divisor is one, and resolved row counts are positive. Swapping
+    // adjacent descending counts lowers the first affected prefix product.
+    // Later products contain the same factors. Equal counts give equal costs.
+    order.sort_unstable_by(|left, right| {
+        inputs.rows[*left]
+            .cmp(&inputs.rows[*right])
+            .then_with(|| by_label(left, right))
+    });
+    if cost::legacy_cost(&order, &inputs.rows) == u128::MAX {
+        // The minimum reaches MAX. Every complete order ties under the
+        // saturating cost, so labels and original index determine the order.
+        order.sort_unstable_by(by_label);
+    }
+    order
 }
 
 fn enumerate_permutations(

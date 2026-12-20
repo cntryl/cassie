@@ -116,12 +116,13 @@ mod tests {
         }
     }
 
-    struct TestControls(RequestMemory);
+    struct TestControls(RequestMemory, std::cell::Cell<usize>);
 
     impl ResultControls for TestControls {
         type Error = TestError;
 
         fn check_interruption(&self) -> Result<(), Self::Error> {
+            self.1.set(self.1.get() + 1);
             Ok(())
         }
 
@@ -147,6 +148,19 @@ mod tests {
     }
 
     #[test]
+    fn should_observe_interruption_checks_for_plain_rendering() {
+        // Arrange
+        let controls = TestControls(RequestMemory::new(0), std::cell::Cell::new(0));
+        let plain = [Value::String("id".into()), Value::Null, Value::Int64(2)];
+        // Act
+        let lease = admit(plain.iter(), &controls, &TemporalSession::default()).expect("plain row");
+        // Assert
+        assert_eq!(lease.bytes(), 0);
+        assert!(lease.belongs_to(&controls.0));
+        assert_eq!(controls.1.get(), plain.len());
+    }
+
+    #[test]
     fn should_admit_native_numeric_rendering_before_either_result_text_allocation() {
         // Arrange
         let value = Value::Typed(TypedValue::Numeric(
@@ -155,7 +169,7 @@ mod tests {
 
         for (budget, accepted, expected_renders) in [(4_096, false, 0), (32_768, true, 2)] {
             // Arrange
-            let controls = TestControls(RequestMemory::new(budget));
+            let controls = TestControls(RequestMemory::new(budget), std::cell::Cell::new(0));
             RENDER_COUNT.with(|count| count.set(0));
             let mut builder = QueryResult::try_builder(&controls).expect("result owner");
 

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use super::super::scored;
-use super::source_rows::plan_uses_aggregate;
+use super::source_rows::{plan_uses_aggregate, TerminalDistinctKey};
 use super::{
     check_timeout, ensure_query_memory_budget, load_source_batches, scan, Batch, BatchRow,
     CteContext, LogicalPlan, QueryError, QuerySource, SourceExecutionEnv, Value,
@@ -24,6 +24,7 @@ pub(super) struct LoadedSource {
     pub(super) scanned_rows: Option<usize>,
     /// Whether the source already applied the plan's whole `WHERE`.
     pub(super) filter_applied: bool,
+    pub(super) terminal_key: Option<TerminalDistinctKey>,
 }
 
 /// Loads the plan's source rows: the exact vector candidates when the plan orders a plain table
@@ -34,11 +35,12 @@ pub(super) fn load(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<LoadedSource, QueryError> {
-    let loaded = |(batches, text_fields), filter_applied| LoadedSource {
+    let loaded = |(batches, text_fields), filter_applied, terminal_key| LoadedSource {
         batches,
         text_fields,
         scanned_rows: None,
         filter_applied,
+        terminal_key,
     };
     if outer_row.is_none() {
         if let Some(loaded) = try_candidate_batches(env, plan, cte_context)? {
@@ -47,15 +49,17 @@ pub(super) fn load(
         if let Some(joined) =
             super::source_join::try_execute_selective_indexed_join(env, plan, cte_context)?
         {
-            return Ok(loaded(joined, false));
+            return Ok(loaded(joined, false, None));
         }
         // The chain evaluates every `WHERE` term on the relation it names.
-        if let Some(joined) = super::source_join::try_execute_indexed_join_chain(env, plan)? {
-            return Ok(loaded(joined, true));
+        if let Some((batches, text_fields, terminal_key)) =
+            super::source_join::try_execute_indexed_join_chain(env, plan)?
+        {
+            return Ok(loaded((batches, text_fields), true, terminal_key));
         }
     }
     let source = load_source_batches(env, plan, cte_context, outer_row)?;
-    Ok(loaded(source, false))
+    Ok(loaded(source, false, None))
 }
 
 /// The exact candidate rows of a vector-distance ordering and the rows scanned to find them, or
@@ -128,6 +132,7 @@ fn try_candidate_batches(
         text_fields: env.cassie.catalog.text_fields(collection),
         scanned_rows: Some(scanned_rows),
         filter_applied: false,
+        terminal_key: None,
     }))
 }
 

@@ -1,0 +1,256 @@
+//! Executor validity, selected lanes, aggregation, ordering and merge workloads.
+
+use super::{
+    BenchmarkTier, BenchmarkTimingMode, EvidenceRole, FixtureClass, PerformanceBenchmarkScenario,
+    ResultCachePolicy,
+};
+
+macro_rules! kernels {
+    ($owner:literal, $workload:literal, $scale:literal, $rows:literal, $unit:literal, $access:literal, $family:literal) => {
+        scenario!(
+            concat!("perf.executor.", $workload, ".", $scale),
+            $family,
+            $access,
+            $owner,
+            $workload,
+            $scale,
+            $rows,
+            Tier1,
+            Micro,
+            Kernel,
+            $unit,
+            Disabled,
+            None,
+            None
+        )
+    };
+}
+
+pub const KERNELS: &[PerformanceBenchmarkScenario] = &[
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "tiny-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "63-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "64-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "65-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "2048-sparse",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "2048-clustered",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "2048-all-valid",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_flags",
+        "2048-all-null",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_words",
+        "65-word-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_words",
+        "65-tail-refusal",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+    kernels!(
+        "tier1_hotpath_executor",
+        "executor_validity_values",
+        "2048-mixed",
+        0,
+        "operation",
+        "validity",
+        "core_read"
+    ),
+];
+
+macro_rules! subsystems {
+    ($owner:literal, $workload:literal, $scale:literal, $rows:literal, $unit:literal, $access:literal, $family:literal) => {
+        scenario!(
+            concat!("perf.executor.", $workload, ".", $scale),
+            $family,
+            $access,
+            $owner,
+            $workload,
+            $scale,
+            $rows,
+            Tier2,
+            Counted,
+            Subsystem,
+            $unit,
+            Disabled,
+            None,
+            None
+        )
+    };
+}
+
+pub const SUBSYSTEMS: &[PerformanceBenchmarkScenario] = &[
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_integer_pipeline",
+        "256-dense",
+        256,
+        "batch",
+        "selected_aggregate",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_integer_pipeline",
+        "2048-null",
+        2_048,
+        "batch",
+        "selected_aggregate",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_integer_pipeline",
+        "2048-gapped",
+        2_048,
+        "batch",
+        "selected_aggregate",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_integer_pipeline",
+        "2048-duplicate",
+        2_048,
+        "batch",
+        "selected_aggregate",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_merge_walk",
+        "256-interleaved",
+        256,
+        "batch",
+        "merge_run",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_merge_walk",
+        "2048-skewed",
+        2_048,
+        "batch",
+        "merge_run",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_ranked_top_k",
+        "2048-ties",
+        2_048,
+        "batch",
+        "ranked_top_k",
+        "core_read"
+    ),
+    subsystems!(
+        "tier2_subsystem_executor_crate",
+        "executor_numeric_sort_keys",
+        "256-controlled",
+        256,
+        "batch",
+        "numeric_sort_key",
+        "core_read"
+    ),
+];
+
+macro_rules! embedded {
+    ($owner:literal, $workload:literal, $scale:literal, $rows:literal, $unit:literal, $access:literal, $family:literal) => {
+        scenario!(
+            concat!("perf.executor.", $workload, ".", $scale),
+            $family,
+            $access,
+            $owner,
+            $workload,
+            $scale,
+            $rows,
+            Tier3,
+            Batch,
+            Representative,
+            $unit,
+            Disabled,
+            None,
+            None
+        )
+    };
+}
+
+pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[embedded!(
+    "tier3_system_query",
+    "executor_skewed_merge",
+    "100k-skewed-merge",
+    100_000,
+    "statement",
+    "join",
+    "relational"
+)];

@@ -90,9 +90,8 @@ a six-hour job limit. Smoke results are diagnostic. Each timed owner gets its
 own job and report. Manual Bench Smoke runs each timed and product owner
 once at the smoke profile.
 
-Existing benchmark target names and artifact identities are preserved. The
-internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
-respectively.
+The workflows use the registered Cargo target names. The internal registry
+tiers 4, 5, and 6 map to Integration, Endurance, and Soak, respectively.
 
 The registry classifies `relevance_cranfield`, `tier3_application_queries`,
 `tier3_replay_durability` and `tier4_pgwire_fixture_profile` as diagnostics.
@@ -110,14 +109,83 @@ uploaded as workflow artifacts; only product results are retained. Missing
 private input blocks hosted full vector measurement without affecting other
 product or timed runs.
 
+## Compare a kernel with its subsystem
+
+Run a single crate's Tier 1 and Tier 2 owners, then choose a relevant embedded
+case from [the Tier 3 catalog](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier3.rs).
+For example, these commands check SQL identifier and literal handling, parsing,
+and a query that joins two tables.
+
+```sh
+STRESS_PROFILE=smoke cargo bench --locked -p cassie-sql --bench 'tier[12]_*'
+STRESS_PROFILE=smoke cargo bench --locked -p cassie-e2e --bench tier3_system_query -- --workload vectorized_join_query
+```
+
+Read the `operation_unit` and `fixture_rows` metadata together. One core
+batch includes admission and release of all 128 leases. One catalog batch
+creates a detached snapshot and looks up all 128 databases. Runtime reports
+each row materialized into a tracked query result. Both core and runtime
+record the measured tracker's peak in bytes after timing. DDL reports each drop
+plan, including the owned copy of the 128 declarations it consumes.
+
+The following workloads replace older measurements. Capture a fresh
+baseline for each replacement. The [Tier 1](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier1.rs)
+and [Tier 2](../crates/cassie-bench-support/src/performance_benchmark_catalog_tier2.rs)
+catalogs list the corresponding scenario IDs.
+
+| Crate | Retired workload | Current workload |
+| --- | --- | --- |
+| Core | `request_memory_reserve_release_batch` | `shared_lease_batch` |
+| Runtime | `error_classification`, `error_classification_batch` | `classify_prebuilt_error`, `materialize_result_rows` |
+| SQL | `identifier_reference_key` | `prebuilt_identifier_key` |
+| Catalog | `catalog_database_map_batch` | `snapshot_database_lookups` |
+| DDL | `composite_primary_key_name`, `constraint_drop_plan` | `assign_prebuilt_key_name`, `owned_constraint_drop_plan` |
+| Expressions | `like_match`, `like_match_batch` | `like_prebuilt_escape`, `numeric_template_eval` |
+| Planner | `cte_dependency_mask_batch` | `optimize_inner_joins` |
+| Binder | `expression_parse_rebind`, `statement_parse_rebind` | `common_case_type`, `resolve_aliased_columns` |
+| Maintenance | `retention_due_window`, `retention_due_batch` | `retention_schedule_states`, `retention_window_plan` |
+| Mutations | `insert_conflict_decision`, `insert_payload_batch` | `insert_conflict_targets`, `insert_payload_rows` |
+| Storage | `key_encode_decode`, `indexed_lookup`, `committed_write_batch` | `prebuilt_id_key_round_trip`, `prepared_index_lookup`, `prepared_write_batch` |
+| Executor | `validity_bitmap_build`, `integer_lane_visit` | `pack_validity_bitmap`, `selected_integer_sum` |
+
+The additional SQL kernel `dollar_quoted_content` isolates matching delimiters.
+The planner takes one parsed three-relation join and hydrated statistics as
+input. It counts each reordering as one plan. The binder resolves 128
+qualified references against two namespaces. For separate binding, logical
+planning and physical planning measurements, run the engine's
+`tier2_subsystem_sql_planning` target.
+
+For mutations, discard the old `insert_payload_batch` row rates. The owner
+counted the 128 fields of a single payload as 128 rows. Each invocation of
+`insert_payload_rows` builds 128 independent three-field payloads and counts
+only completed rows. A sample with 32 invocations therefore covers 4,096 rows.
+
+The storage lookup visits all 1,024 prepared keys and counts each lookup.
+The write workload counts one buffered transaction that overwrites 1,024
+prepared entries. Both use Midge in memory mode.
+
+For the executor, one Tier 1 operation packs 2,048 validity flags. One
+Tier 2 batch sums 85 non-null integers from 128 selected lanes of a 256-lane
+input. The engine's `tier2_subsystem_executor` separately measures filters,
+projections and top-k selection.
+
+The search and vector owners preflight known results before timing tokenization,
+BM25, posting merges, distances and candidate or probe selection. For full
+retrieval, `tier3_system_query` uses a supplied vector. To measure generation,
+run `tier1_hotpath_local_embedding` and `tier2_subsystem_local_embeddings`
+in `cassie-embeddings`.
+
+For system measurements, follow the [Tier 3 accounting rules](performance-contracts.md#tier-3-query-accounting)
+before comparing historical results.
+
 ## Find application query hotspots
 
-Run one embedded row-store query from the repository root with Python 3.10+
-and the Rust toolchain. The [fixture builders](../crates/cassie-e2e/benches/tier3_application_queries/)
-use only the Python standard library. The benchmark verifies the seed 42,
-scale 1 inputs, SQL and ordered answers against the SHA-256 of the 14-query
-comparison fixture before creating a database. It needs no exported file,
-PostgreSQL server or downloaded data.
+Run the embedded diagnostic from the repository root with the Rust
+toolchain. It checks the SHA-256 of the committed seed 42, scale 1
+fixture before creating a database, then verifies answers against the
+exact same inputs and SQL used in the 14-query comparison. See the
+[fixture regeneration command](../tools/parity/README.md) and the
+[Tier 3 application baseline](evidence/tier3-application-2026-12-20/README.md).
 
 ```sh
 BENCH_APPLICATION_FILTER=regional_quarter_rollup BENCH_APPLICATION_QUERY_MIB=256 BENCH_APPLICATION_WARMUPS=2 BENCH_APPLICATION_SAMPLES=5 CASSIE_STORAGE_MODE=memory cargo bench --locked -p cassie-e2e --bench tier3_application_queries
@@ -145,8 +213,9 @@ sample. `sample_work` follows the order of `samples_ns`. The benchmark
 captures access, plan-cache, join and storage counters immediately around
 each statement, outside the timer. A join strategy requires a positive
 execution delta and reports the last strategy within that statement.
-Memory comes from that request's tracker. Storage reads
-count runtime storage operations. SQL result caching is disabled.
+Memory comes from that request's tracker. `storage_data.reads` is the
+runtime's data-read counter. One read count does not describe the entries
+a scan visits or physical I/O. SQL result caching is disabled.
 
 Use the same filter, storage mode, budget and sample counts before and
 after a change. Repeat the unchanged binary first to estimate local
@@ -161,9 +230,10 @@ measured repetition runs the embedded request, then the same SQL over the
 wire. The wire answer is checked as text against the same expected rows,
 with integers compared as numbers. A query line keeps the embedded fields
 and adds a `pgwire` object with `first_ns`, `samples_ns`, `p50_ns`,
-`p95_ns` and `overhead_p50_ns`. The overhead is the wire median minus the
-embedded median: what each statement pays for protocol handling, row
-encoding and the client read.
+`p95_ns` and `overhead_p50_ns`. That last field is the difference between
+the two interleaved medians, clamped at zero. It includes differences
+between the embedded and loopback paths. All work counters in the
+query event describe the embedded statement.
 
 The work counters also cover access that is not a row scan: aggregate
 acceleration, column batches, covering indexes, time-series buckets,
@@ -173,6 +243,38 @@ uses a path the runtime does not count yet. `fallback_reasons` names the
 runtime's last fallback reason for parallel aggregation, column batches,
 time series, rollups and joins, only when that fallback counter moved during
 the statement.
+
+### Work observed for a single statement
+
+Run the embedded observation mode on the same pinned fixture and ordered
+answers. Omit the filter to observe all 14 queries. The mode runs the
+configured warmups without a trace collector, checks one additional
+execution, and then obtains the plan with plain `EXPLAIN`.
+
+```sh
+BENCH_APPLICATION_OBSERVE=1 BENCH_APPLICATION_FILTER=users_with_permission \
+CASSIE_STORAGE_MODE=memory cargo bench --locked -p cassie-e2e --bench tier3_application_queries
+```
+
+The `observation_profile` JSON line identifies the fixture, settings and
+selection. Each `query_observation` line has separate `execution` and
+`planned` objects. Execution includes the verified row count, request
+memory after result drop, runtime counter deltas, statement work counts and
+the adapter's instrumented scan entries. Statement data-read counts track
+operations charged to the request. Instrumented scan entries count visits
+reported by participating native cursors. These counts have different
+units and neither counts physical disk I/O.
+
+The typed profile captures transport batches and scalar or grouped
+aggregate completions emitted on the calling thread during the observed
+request. An empty event list cannot rule out typed execution or decoding.
+An event only describes its own batch or operator. The plan comes from a
+separate plain `EXPLAIN` request and is serialized as structured data by
+the embedded API. It describes the planned work.
+
+Observation mode emits no latency samples and rejects combinations with
+`BENCH_APPLICATION_CLIENT=pgwire` or `BENCH_APPLICATION_PROFILE`.
+The receipt is part of the work tracked in [#1869](https://github.com/cntryl/cassie/issues/1869).
 
 ### Where the time goes
 
@@ -271,3 +373,7 @@ workload queries, then times those queries with 2 vCPU and 4 GiB per server. The
 ```sh
 python -m tools.parity
 ```
+
+The [PostgreSQL 19.0 baseline](evidence/postgresql-19-baseline-2026-12-19/README.md)
+records the 14-query matrix and performance goal for PR #1952. It includes
+raw measurements and exact reproduction steps.

@@ -4,7 +4,7 @@
 //! input keys then visit identical suffixes in this statement snapshot. The
 //! first visit still checks every hit, including nonunique terminal payloads.
 
-use crate::sql::ast::SelectItem;
+use crate::sql::ast::{SelectItem, SortDirection};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::KeyedSet;
 use cassie_runtime::accounted::Accounted;
@@ -13,10 +13,11 @@ use cassie_runtime::memory::owned::try_reserve_vec;
 use cassie_runtime::CassieError;
 
 use super::compact::{Action, Shape};
+use super::projection::simple_qualified_field;
 use super::{
     combine_output, integer_predicate, reserve_probe_key, scan, visit_index_hits, BatchRow,
     ChainOutput, ColumnIdentifierPath, Expr, JoinRows, LogicalPlan, Probe, QueryError, ReadCounts,
-    Seek, SourceExecutionEnv, Value,
+    Seek, SourceExecutionEnv, TerminalDistinctKey, Value,
 };
 
 /// The caller also verifies that all output fields belong to the final relation.
@@ -38,6 +39,34 @@ pub(super) fn eligible(plan: &LogicalPlan, probes: &[Probe<'_>]) -> bool {
             .iter()
             .enumerate()
             .all(|(at, probe)| probe.source == at)
+}
+
+/// The terminal locator has been verified on the statement snapshot.
+pub(super) fn terminal_key(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    probes: &[Probe<'_>],
+) -> Option<TerminalDistinctKey> {
+    if !plan.ctes.is_empty() || env.controls.uses_relational_cte_boundary() {
+        return None;
+    }
+    let terminal = probes.last()?;
+    let (qualifier, _) = simple_qualified_field(terminal.right)?;
+    let order = plan.order.first()?;
+    if !terminal.unique_key()
+        || qualifier != terminal.relation.qualifier
+        || !matches!(&order.expr, Expr::Column(name) if name == terminal.right)
+    {
+        return None;
+    }
+    let column = plan.projection.iter().position(
+        |item| matches!(item, SelectItem::Column { name, .. } if name == terminal.right),
+    )?;
+    Some(TerminalDistinctKey::new(
+        column,
+        plan.projection.len(),
+        matches!(order.direction, SortDirection::Desc),
+    ))
 }
 
 pub(super) struct Step {

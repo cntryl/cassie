@@ -103,10 +103,28 @@ instrumented runtime counters.
    typed scan in [#1849](https://github.com/cntryl/cassie/issues/1849).
    The work target is fewer entries and fact lanes visited, with the
    same dates, totals and bounded fallback. Use `quarter_fact_scan`
-   and `large_posting_totals` as narrow aggregate controls. Once the
-   earlier dependency qualifies, test that the selected access extends
-   to the actual grouped joins. The monthly case should approach the
-   1,449 relevant facts instead of walking the full fact relation.
+   and `large_posting_totals` as narrow aggregate controls.
+
+   The first slice packs qualifying rows from a snapshot-validated, complete
+   typed heap lane cache hit. The entire fact predicate must be a stored SQL
+   integer column equal to an integer literal or a non-negated, non-symmetric
+   inclusive `BETWEEN` with integer literal bounds. The fact lanes must be
+   all-valid native integers. The operators are complete scalar and grouped
+   star SUM and COUNT over direct integer inputs. Aggregate FILTER,
+   DISTINCT, grouping subtotals and joined or dimension filters keep their
+   ordinary execution. SQL still rechecks the predicate. Each page keeps
+   source order and at most 256 retained positions. Cold, staged,
+   unsupported and dense reads use ordinary paths. Existing index
+   thresholds and planned EXPLAIN stay in force.
+
+   Warm targets are 2,994 transported facts in 12 batches for
+   `quarter_fact_scan` and 1,814 transported rows in at most eight batches
+   for `monthly_sales_trend`, including 365 calendar rows. Both statements
+   still examine 12,000 cached fact predicate positions. Check exact ordered
+   answers and preserve indexed `regional_category_sales` and the other
+   controls. Compare warm and cold costs separately. Composite suffix
+   access and pushing calendar dates into the fact side of the quarterly
+   rollup remain separate work under #1849.
 
 2. **Remove duplicate join-output maps and unnecessary materialization.**
    The quarterly rollup's hash probe accounted for 26–31% of sampled

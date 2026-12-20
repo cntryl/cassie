@@ -178,3 +178,173 @@ fn should_scan_storage_when_the_lane_cache_budget_is_zero() {
     assert_eq!(scans, [vec![1, 2, 3], vec![1, 2, 3], vec![1, 2, 3]]);
     assert_eq!(counts(midge.lane_cache_metrics()), (0, 0));
 }
+
+fn projected_fixture(nullable: bool) -> (Midge, TestRequest) {
+    let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+    midge.ensure_families_ready().expect("families");
+    let fields = vec![
+        FieldSchema {
+            name: "measure".to_owned(),
+            data_type: DataType::BigInt,
+            nullable,
+        },
+        FieldSchema {
+            name: "qty".to_owned(),
+            data_type: DataType::BigInt,
+            nullable: false,
+        },
+    ];
+    midge
+        .create_collection(TABLES[0], Schema { fields })
+        .expect("heap");
+    for id in 0..11 {
+        let measure = if nullable && id == 2 {
+            serde_json::Value::Null
+        } else {
+            json!(id * 10)
+        };
+        let qty = if matches!(id, 1 | 4 | 8) { 4 } else { 9 };
+        midge
+            .put_document(
+                TABLES[0],
+                Some(format!("row-{id:04}")),
+                json!({"measure": measure, "qty": qty}),
+            )
+            .expect("row");
+    }
+    let owner = TestRequest::default();
+    for _ in 0..2 {
+        let mut cursor = projected_cursor(&midge);
+        while cursor
+            .try_next_lanes(&midge, 2, &owner.context())
+            .expect("read")
+            .expect("eligible")
+            .rows()
+            > 0
+        {}
+    }
+    assert_eq!(midge.lane_cache_metrics().fills, 1);
+    (midge, owner)
+}
+
+fn projected_cursor(midge: &Midge) -> MidgeRowCursor {
+    midge
+        .open_row_cursor(
+            TABLES[0],
+            RowDecode::ProjectedHistorical(vec!["qty".to_owned(), "measure".to_owned()]),
+        )
+        .expect("open")
+        .expect("cursor")
+}
+
+#[test]
+fn should_pack_sparse_cached_rows_in_source_order() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, owner) = projected_fixture(false);
+    let mut cursor = projected_cursor(&midge);
+
+    // Act
+    let mut read = || {
+        cursor
+            .try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 3..=4)
+            .expect("read")
+            .expect("eligible")
+    };
+    let pages = [read(), read(), read()];
+
+    // Assert
+    assert_eq!(
+        pages.each_ref().map(super::super::LanePage::rows),
+        [2, 1, 0]
+    );
+    assert_eq!(
+        pages
+            .iter()
+            .map(super::super::LanePage::examined_rows)
+            .sum::<usize>(),
+        11
+    );
+    assert_eq!(pages[0].fields(), ["measure", "qty"]);
+    assert_eq!(
+        pages[0].lanes()[0].value_at(0),
+        cassie_core::types::Value::Int64(10)
+    );
+    assert_eq!(
+        pages[0].lanes()[0].value_at(1),
+        cassie_core::types::Value::Int64(40)
+    );
+    assert_eq!(
+        pages[1].lanes()[0].value_at(0),
+        cassie_core::types::Value::Int64(80)
+    );
+}
+
+#[test]
+fn should_report_inspected_rows_for_an_empty_cached_selection() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, owner) = projected_fixture(false);
+    let mut cursor = projected_cursor(&midge);
+
+    // Act
+    let page = cursor
+        .try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 7..=7)
+        .expect("read")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(page.rows(), 0);
+    assert_eq!(page.examined_rows(), 11);
+}
+
+#[test]
+fn should_keep_nullable_cached_lanes_unfiltered() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, owner) = projected_fixture(true);
+    let mut cursor = projected_cursor(&midge);
+
+    // Act
+    let read = cursor
+        .try_next_lanes_with_integer_filter(&midge, 3, &owner.context(), "qty", 4..=4)
+        .expect("read")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(read.rows(), 3);
+    assert_eq!(read.lanes()[0].value_at(2), cassie_core::types::Value::Null);
+}
+
+#[test]
+fn should_leave_a_refused_cached_page_available() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, owner) = projected_fixture(false);
+    let constrained = TestRequest::with_budget(1);
+    let mut cursor = projected_cursor(&midge);
+
+    // Act
+    let refused =
+        cursor.try_next_lanes_with_integer_filter(&midge, 2, &constrained.context(), "qty", 4..=4);
+    let retried = cursor
+        .try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 4..=4)
+        .expect("retry read")
+        .expect("eligible");
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(crate::adapter::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(constrained.current_query_memory_bytes(), 0);
+    assert_eq!(retried.rows(), 2);
+    assert_eq!(
+        retried.lanes()[0].value_at(0),
+        cassie_core::types::Value::Int64(10)
+    );
+    assert_eq!(
+        retried.lanes()[0].value_at(1),
+        cassie_core::types::Value::Int64(40)
+    );
+}

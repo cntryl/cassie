@@ -19,14 +19,24 @@ pub struct Case {
     pub not_false: bool,
     pub authority: &'static str,
     pub derived_index: bool,
+    shape: Shape,
 }
-pub const CASES: [Case; 6] = [
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Existing,
+    Repeated,
+    UniqueControl,
+}
+
+pub const CASES: [Case; 8] = [
     Case {
         name: "row_true",
         table: "primitive_row",
         not_false: false,
         authority: "row",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "column_true",
@@ -34,6 +44,7 @@ pub const CASES: [Case; 6] = [
         not_false: false,
         authority: "column",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "indexed_true",
@@ -41,6 +52,7 @@ pub const CASES: [Case; 6] = [
         not_false: false,
         authority: "row",
         derived_index: true,
+        shape: Shape::Existing,
     },
     Case {
         name: "row_not_false",
@@ -48,6 +60,7 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "row",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "column_not_false",
@@ -55,6 +68,7 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "column",
         derived_index: false,
+        shape: Shape::Existing,
     },
     Case {
         name: "indexed_not_false",
@@ -62,29 +76,91 @@ pub const CASES: [Case; 6] = [
         not_false: true,
         authority: "row",
         derived_index: true,
+        shape: Shape::Existing,
+    },
+    Case {
+        name: "reuse_repeated_case",
+        table: "primitive_row",
+        not_false: false,
+        authority: "row",
+        derived_index: false,
+        shape: Shape::Repeated,
+    },
+    Case {
+        name: "reuse_unique_control",
+        table: "primitive_row",
+        not_false: false,
+        authority: "row",
+        derived_index: false,
+        shape: Shape::UniqueControl,
     },
 ];
 impl Case {
     pub fn sql(self) -> String {
-        format!(
-            "SELECT SUM(n),COUNT(n),COUNT(*) FROM {} WHERE b IS {} AND n>=0",
-            self.table,
-            if self.not_false { "NOT FALSE" } else { "TRUE" }
-        )
+        match self.shape {
+            Shape::Existing => format!(
+                "SELECT SUM(n),COUNT(n),COUNT(*) FROM {} WHERE b IS {} AND n>=0",
+                self.table,
+                if self.not_false { "NOT FALSE" } else { "TRUE" }
+            ),
+            Shape::Repeated => format!(
+                "SELECT SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END), \
+                 SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END), \
+                 SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 0 END) FROM {}",
+                self.table
+            ),
+            Shape::UniqueControl => format!(
+                "SELECT SUM(CASE WHEN b THEN n ELSE 0 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 1 END), \
+                 SUM(CASE WHEN b THEN n ELSE 2 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 3 END), \
+                 SUM(CASE WHEN b THEN n ELSE 4 END), \
+                 COUNT(CASE WHEN b THEN n ELSE 5 END) FROM {}",
+                self.table
+            ),
+        }
     }
+
+    pub const fn requires_typed_completion(self) -> bool {
+        !matches!(self.shape, Shape::Existing)
+    }
+
+    pub const fn expected_column_oids(self) -> &'static [i64] {
+        match self.shape {
+            Shape::Existing => &[1700, 20, 20],
+            Shape::Repeated | Shape::UniqueControl => &[1700, 20, 1700, 20, 1700, 20],
+        }
+    }
+
     pub fn expected(self) -> Vec<Vec<Value>> {
         // Independent exhaustive arithmetic oracle for the declared 100k formula,
         // checked separately from CSV generation (assembler's Python receipt).
-        let (sum, count): (i128, i64) = if self.not_false {
-            (54_043_195_543_578_022, 30_288)
-        } else {
-            (27_021_597_771_773_687, 15_121)
+        let expected: &[i64] = match self.shape {
+            Shape::Existing if self.not_false => &[54_043_195_543_578_022, 30_288, 30_288],
+            Shape::Existing => &[27_021_597_771_773_687, 15_121, 15_121],
+            // TRUE retains n, including SQL NULL. FALSE and NULL use the ELSE
+            // literal on exactly 66,666 rows. COUNT ignores 3,031 true NULLs.
+            Shape::Repeated => &[
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_175_462,
+                96_969,
+            ],
+            Shape::UniqueControl => &[
+                27_021_597_764_175_462,
+                96_969,
+                27_021_597_764_308_794,
+                96_969,
+                27_021_597_764_442_126,
+                96_969,
+            ],
         };
-        vec![vec![
-            Value::Int64(i64::try_from(sum).expect("fixture SUM fits BIGINT")),
-            Value::Int64(count),
-            Value::Int64(count),
-        ]]
+        vec![expected.iter().copied().map(Value::Int64).collect()]
     }
 }
 fn integer(id: usize) -> Option<i64> {
@@ -159,12 +235,12 @@ impl Db {
             .execute_sql(&self.session, sql, vec![])
             .unwrap_or_else(|error| panic!("primitive SQL failed: {sql}: {error}"))
     }
-    pub fn checked(&self, sql: &str, expected: &[Vec<Value>]) {
+    pub fn checked(&self, sql: &str, expected: &[Vec<Value>], oids: &[i64]) {
         let result = self.query(sql);
         assert_eq!(result.rows(), expected);
-        assert_eq!(result.columns().len(), 3);
-        for (column, oid) in result.columns().iter().zip([1700, 20, 20]) {
-            assert_eq!(column.type_oid, oid);
+        assert_eq!(result.columns().len(), oids.len());
+        for (column, oid) in result.columns().iter().zip(oids) {
+            assert_eq!(column.type_oid, *oid);
         }
     }
 }

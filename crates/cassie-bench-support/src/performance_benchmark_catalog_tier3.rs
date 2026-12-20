@@ -631,4 +631,36 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None,
         Some(1)
     ),
+    scenario!(
+        "perf.typed_primitive.reuse_repeated_case.100k",
+        "core_read",
+        "column_analytics",
+        "tier3_system_typed_primitive",
+        "reuse_repeated_case",
+        "100k",
+        100_000,
+        Tier3,
+        Batch,
+        Representative,
+        "query",
+        Disabled,
+        None,
+        Some(1)
+    ),
+    scenario!(
+        "perf.typed_primitive.reuse_unique_control.100k",
+        "core_read",
+        "column_analytics",
+        "tier3_system_typed_primitive",
+        "reuse_unique_control",
+        "100k",
+        100_000,
+        Tier3,
+        Batch,
+        Representative,
+        "query",
+        Disabled,
+        None,
+        Some(1)
+    ),
 ];

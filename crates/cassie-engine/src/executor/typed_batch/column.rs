@@ -354,6 +354,63 @@ fn same_carrier(left: &Value, right: &Value) -> bool {
 }
 
 impl Column {
+    /// A direct gather can retain the join's checked map without composing a view.
+    pub(super) fn can_share_join_gather(&self) -> bool {
+        !matches!(
+            &self.0.get().storage,
+            Storage::Gather { .. } | Storage::Slice { .. }
+        )
+    }
+
+    /// Retains the map whose domain the join checked against this column.
+    pub(super) fn gather_with_join_map(
+        &self,
+        controls: &QueryExecutionControls,
+        positions: Arc<Accounted<Vec<usize>>>,
+    ) -> Result<Self, QueryError> {
+        self.view(
+            controls,
+            positions.get().len(),
+            Storage::Gather {
+                parent: self.clone(),
+                positions,
+            },
+        )
+    }
+
+    /// All right lanes matched. Entry validity stays on the source column.
+    pub(super) fn dictionary_with_join_map(
+        &self,
+        controls: &QueryExecutionControls,
+        codes: Arc<Accounted<Vec<usize>>>,
+    ) -> Result<Self, QueryError> {
+        self.view(
+            controls,
+            codes.get().len(),
+            Storage::Dictionary {
+                entries: self.clone(),
+                codes,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_position_owner(&self, other: &Self) -> bool {
+        fn position_owner(column: &Column) -> Option<&Arc<Accounted<Vec<usize>>>> {
+            match &column.0.get().storage {
+                Storage::Gather { positions, .. }
+                | Storage::Dictionary {
+                    codes: positions, ..
+                } => Some(positions),
+                _ => None,
+            }
+        }
+
+        position_owner(self)
+            .zip(position_owner(other))
+            .is_some_and(|(left, right)| Arc::ptr_eq(left, right))
+    }
+
     pub(crate) fn gather(
         &self,
         controls: &QueryExecutionControls,

@@ -861,3 +861,6 @@ mod null_safe_tests;
 
 #[cfg(test)]
 mod vector_tests;
+
+#[cfg(test)]
+mod expression_sql_tests;

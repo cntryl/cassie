@@ -175,32 +175,42 @@ fn should_reuse_prepared_dml_describe_plan_at_authoritative_bind() {
             &[20],
         )
         .expect("describe prepared DML");
+    let describe_key = cassie
+        .prepared_dml_plan_cache_key_for_session(
+            &session,
+            &parsed,
+            fingerprint,
+            &[20],
+        )
+        .expect("Describe DML plan key");
     let after_describe = cassie.runtime.snapshot().plan_cache;
     cassie
-        .validate_pgwire_bind_with_controls(
+        .validate_pgwire_bind_with_controls_and_describe_key(
             &session,
             parsed,
             fingerprint,
             &[20],
             &[Value::Int64(3)],
             &controls,
+            Some(&describe_key),
         )
         .expect("authoritative Bind");
     let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
+    assert_eq!(
+        after_describe.entries - before.entries,
+        1,
+        "Describe must add exactly one DML plan entry"
+    );
     assert!(
-        after_describe.misses > before.misses,
-        "Describe must enter a DML plan in the cache"
+        after_bind.hits - after_describe.hits == 1,
+        "authoritative Bind must hit the Describe plan entry"
     );
     assert_eq!(
-        after_describe.entries,
-        1,
-        "Describe must publish one DML plan entry"
-    );
-    assert!(
-        after_bind.hits > after_describe.hits,
-        "authoritative Bind must hit the Describe plan entry"
+        after_bind.entries - after_describe.entries,
+        0,
+        "authoritative Bind must not add a duplicate plan entry"
     );
 }
 
@@ -234,22 +244,43 @@ fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
             &[20],
         )
         .expect("describe public target");
+    let describe_key = cassie
+        .prepared_dml_plan_cache_key_for_session(
+            &session,
+            &parsed,
+            fingerprint,
+            &[20],
+        )
+        .expect("Describe target key");
+    let before_bind = cassie.runtime.snapshot().plan_cache;
 
     // Act
     session.set_search_path(vec!["authority_shadow".to_owned(), "public".to_owned()]);
     let error = cassie
-        .validate_pgwire_bind_with_controls(
+        .validate_pgwire_bind_with_controls_and_describe_key(
             &session,
             parsed,
             fingerprint,
             &[20],
             &[Value::Int64(3)],
             &controls,
+            Some(&describe_key),
         )
         .expect_err("shadow target must fail authoritative Bind");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
     assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(
+        after_bind.hits - before_bind.hits,
+        0,
+        "shadow target must not reuse the public target plan"
+    );
+    assert_eq!(
+        after_bind.entries - before_bind.entries,
+        0,
+        "shadow target must not publish a replacement plan entry"
+    );
     assert_eq!(
         cassie
             .execute_sql(
@@ -271,5 +302,423 @@ fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
             .expect("shadow rows")
             .rows(),
         &[vec![Value::Int64(20)]]
+    );
+}
+
+#[test]
+fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE prepared_dml_oid_mismatch (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("create target");
+    let parsed =
+            crate::sql::parse_statement("UPDATE prepared_dml_oid_mismatch SET n = n + $1 WHERE id = 1")
+                .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+            .describe_pgwire_parsed_statement_for_session(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+            )
+            .expect("describe with BIGINT parameter");
+    let describe_key = cassie
+            .prepared_dml_plan_cache_key_for_session(
+                &session,
+                &parsed,
+                fingerprint,
+                &[20],
+            )
+            .expect("Describe OID key");
+    let before_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    cassie
+            .validate_pgwire_bind_with_controls_and_describe_key(
+                &session,
+                parsed,
+                fingerprint,
+                &[21],
+                &[Value::Int64(3)],
+                &controls,
+                Some(&describe_key),
+            )
+            .expect("different parameter OID is a live replan, not the old plan");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(
+            after_bind.hits - before_bind.hits,
+            0,
+            "parameter OID mismatch must not reuse the Describe plan"
+    );
+    assert_eq!(
+            after_bind.entries - before_bind.entries,
+            1,
+            "parameter OID mismatch must add one live DML plan entry"
+    );
+}
+
+#[test]
+fn should_reject_prepared_dml_missing_column_after_describe_at_authoritative_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+            "CREATE TABLE prepared_dml_missing_column (id INT PRIMARY KEY, n BIGINT)",
+            "INSERT INTO prepared_dml_missing_column VALUES (1, 10)",
+    ] {
+            cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
+    }
+    let parsed =
+            crate::sql::parse_statement("UPDATE prepared_dml_missing_column SET n = n + $1 WHERE id = 1")
+                .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+            .describe_pgwire_parsed_statement_for_session(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+            )
+            .expect("describe before column drop");
+    let describe_key = cassie
+            .prepared_dml_plan_cache_key_for_session(
+                &session,
+                &parsed,
+                fingerprint,
+                &[20],
+            )
+            .expect("Describe target key");
+
+    // Act
+    cassie
+            .execute_sql(
+                &session,
+                "ALTER TABLE prepared_dml_missing_column DROP COLUMN n",
+                Vec::new(),
+            )
+            .expect("drop live target column");
+    let error = cassie
+            .validate_pgwire_bind_with_controls_and_describe_key(
+                &session,
+                parsed,
+                fingerprint,
+                &[20],
+                &[Value::Int64(3)],
+                &controls,
+                Some(&describe_key),
+            )
+            .expect_err("missing target column must fail Bind");
+    let rows = cassie
+            .execute_sql(
+                &session,
+                "SELECT id FROM prepared_dml_missing_column",
+                Vec::new(),
+            )
+            .expect("read unchanged target")
+            .rows()
+            .to_vec();
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(rows, vec![vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_reject_prepared_dml_catalog_epoch_change_without_reuse() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE prepared_dml_catalog_epoch (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("create target");
+    let parsed =
+            crate::sql::parse_statement("UPDATE prepared_dml_catalog_epoch SET n = n + $1 WHERE id = 1")
+                .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+            .describe_pgwire_parsed_statement_for_session(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+            )
+            .expect("describe target");
+    let describe_key = cassie
+            .prepared_dml_plan_cache_key_for_session(
+                &session,
+                &parsed,
+                fingerprint,
+                &[20],
+            )
+            .expect("Describe catalog key");
+
+    // Act
+    cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE unrelated_catalog_epoch_witness (id INT)",
+                Vec::new(),
+            )
+            .expect("advance live catalog epoch");
+    let after_catalog_change = cassie.runtime.snapshot().plan_cache;
+    cassie
+            .validate_pgwire_bind_with_controls_and_describe_key(
+                &session,
+                parsed,
+                fingerprint,
+                &[20],
+                &[Value::Int64(3)],
+                &controls,
+                Some(&describe_key),
+            )
+            .expect("live catalog epoch replan");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(
+            after_bind.hits - after_catalog_change.hits,
+            0,
+            "catalog epoch change must not reuse the old Describe plan"
+    );
+    assert_eq!(
+            after_bind.entries - after_catalog_change.entries,
+            1,
+            "catalog epoch change must publish one live plan entry"
+    );
+}
+
+#[test]
+fn should_reuse_prepared_dml_plan_across_repeated_data_epochs() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE prepared_dml_data_epoch (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("create target");
+    cassie
+            .execute_sql(
+                &session,
+                "INSERT INTO prepared_dml_data_epoch VALUES (1, 10)",
+                Vec::new(),
+            )
+            .expect("seed target");
+    let parsed =
+            crate::sql::parse_statement("UPDATE prepared_dml_data_epoch SET n = n + $1 WHERE id = 1")
+                .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+            .describe_pgwire_parsed_statement_for_session(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+            )
+            .expect("describe target");
+    let describe_key = cassie
+            .prepared_dml_plan_cache_key_for_session(
+                &session,
+                &parsed,
+                fingerprint,
+                &[20],
+            )
+            .expect("Describe DML key");
+    cassie
+            .validate_pgwire_bind_with_controls_and_describe_key(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+                &[Value::Int64(3)],
+                &controls,
+                Some(&describe_key),
+            )
+            .expect("Bind target");
+    let before_executes = cassie.runtime.snapshot().plan_cache;
+    let before_data_epoch = cassie.runtime.data_epoch();
+
+    // Act
+    cassie
+            .execute_sql_with_controls(
+                &session,
+                "UPDATE prepared_dml_data_epoch SET n = n + $1 WHERE id = 1",
+                vec![Value::Int64(3)],
+                ExecutionMode::ExtendedQuery,
+                &controls,
+            )
+            .expect("first live DML execution");
+    let after_first = cassie.runtime.snapshot().plan_cache;
+    let after_first_data_epoch = cassie.runtime.data_epoch();
+    cassie
+            .execute_sql_with_controls(
+                &session,
+                "UPDATE prepared_dml_data_epoch SET n = n + $1 WHERE id = 1",
+                vec![Value::Int64(4)],
+                ExecutionMode::ExtendedQuery,
+                &controls,
+            )
+            .expect("second live DML execution");
+    let after_second = cassie.runtime.snapshot().plan_cache;
+    let rows = cassie
+            .execute_sql(
+                &session,
+                "SELECT n FROM prepared_dml_data_epoch",
+                Vec::new(),
+            )
+            .expect("read repeated DML result")
+            .rows()
+            .to_vec();
+
+    // Assert
+    assert!(after_first_data_epoch > before_data_epoch);
+    assert_eq!(
+            after_first.hits - before_executes.hits,
+            1,
+            "first execution must reuse the prepared DML plan"
+    );
+    assert_eq!(
+            after_second.hits - after_first.hits,
+            1,
+            "second execution must reuse the same plan after a data epoch change"
+    );
+    assert_eq!(
+            after_second.entries - before_executes.entries,
+            0,
+            "repeated executions must not add plan entries"
+    );
+    assert_eq!(rows, vec![vec![Value::Int64(17)]]);
+}
+
+#[test]
+fn should_keep_utility_and_session_objects_out_of_prepared_dml_plan_cache() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let before = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    for (sql, oids) in [
+            ("SET search_path TO public", &[][..]),
+            ("PREPARE cold_session_plan AS SELECT 1", &[][..]),
+    ] {
+            let parsed = crate::sql::parse_statement(sql).expect("parse non-DML statement");
+            let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+            cassie
+                .describe_pgwire_parsed_statement_for_session(
+                    &session,
+                    parsed.clone(),
+                    fingerprint,
+                    oids,
+                )
+                .expect("describe non-DML object");
+            cassie
+                .validate_pgwire_bind_with_controls(
+                    &session,
+                    parsed,
+                    fingerprint,
+                    oids,
+                    &[],
+                    &controls,
+                )
+                .expect("Bind non-DML object");
+    }
+    let after = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(
+            after.entries - before.entries,
+            0,
+            "utility/session objects must remain cold"
+    );
+}
+
+#[test]
+fn should_keep_transaction_catalog_overlay_out_of_prepared_dml_plan_cache() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE prepared_dml_overlay_cold (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("create target");
+    session.begin_transaction(None).expect("begin");
+    cassie
+            .execute_sql(
+                &session,
+                "ALTER TABLE prepared_dml_overlay_cold ADD COLUMN extra TEXT",
+                Vec::new(),
+            )
+            .expect("create catalog overlay");
+    assert!(session.transaction_catalog_overlay().is_some());
+    let parsed = crate::sql::parse_statement(
+            "UPDATE prepared_dml_overlay_cold SET n = n + $1 WHERE id = 1",
+    )
+    .expect("parse overlay DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let before = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    cassie
+            .describe_pgwire_parsed_statement_for_session(
+                &session,
+                parsed.clone(),
+                fingerprint,
+                &[20],
+            )
+            .expect("Describe overlay DML");
+    let after_describe = cassie.runtime.snapshot().plan_cache;
+    cassie
+            .validate_pgwire_bind_with_controls(
+                &session,
+                parsed,
+                fingerprint,
+                &[20],
+                &[Value::Int64(3)],
+                &controls,
+            )
+            .expect("Bind overlay DML");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(
+            after_describe.entries - before.entries,
+            0,
+            "Describe must not cache a transaction catalog overlay"
+    );
+    assert_eq!(
+            after_bind.entries - after_describe.entries,
+            0,
+            "Bind must not cache a transaction catalog overlay"
     );
 }

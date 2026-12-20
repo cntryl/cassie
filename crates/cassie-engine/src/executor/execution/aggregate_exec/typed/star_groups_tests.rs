@@ -449,3 +449,67 @@ fn should_stop_remembering_groups_past_the_batch_limit() {
         None
     );
 }
+
+#[test]
+fn should_count_the_examined_fact_rows_when_packed_star_output_is_empty() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for sql in [
+        "CREATE TABLE sparse_fact (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, \
+            dimension INTEGER NOT NULL, amount INTEGER NOT NULL)",
+        "CREATE TABLE sparse_dimension (id INTEGER PRIMARY KEY)",
+        "INSERT INTO sparse_dimension VALUES (1), (2)",
+        "INSERT INTO sparse_fact VALUES (1,9,1,2), (2,9,2,10), (3,9,2,100)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT d.id, SUM(f.amount) FROM sparse_fact AS f \
+        JOIN sparse_dimension AS d ON d.id = f.dimension WHERE f.bucket = 3 \
+        GROUP BY d.id ORDER BY d.id";
+    let before = cassie.runtime.snapshot();
+    let (cold, _) = answer(&cassie, &session, sql);
+    answer(&cassie, &session, sql);
+    let warm_before = cassie.runtime.snapshot();
+
+    // Act
+    let (warm, _) = answer(&cassie, &session, sql);
+    let warm_after = cassie.runtime.snapshot();
+
+    // Assert
+    assert!(cold.is_empty());
+    assert_eq!(warm, cold);
+    assert_eq!(
+        warm_after.read_paths.collection_scan_rows - warm_before.read_paths.collection_scan_rows,
+        5
+    );
+    assert_eq!(
+        warm_after.storage.data.reads - warm_before.storage.data.reads,
+        1
+    );
+    assert!(warm_before.storage.data.reads > before.storage.data.reads);
+}
+
+#[test]
+fn should_pack_a_warm_scalar_literal_between_before_transport() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for sql in [
+        "CREATE TABLE sparse_aggregate (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, amount INTEGER NOT NULL)",
+        "INSERT INTO sparse_aggregate VALUES (1,9,2), (2,11,10), (3,12,100)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT SUM(amount), COUNT(*) FROM sparse_aggregate WHERE bucket BETWEEN 2 AND 4";
+    let (cold, _) = answer(&cassie, &session, sql);
+    answer(&cassie, &session, sql);
+    let before = cassie.runtime.snapshot();
+
+    // Act
+    let (warm, _) = answer(&cassie, &session, sql);
+    let after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(cold, [vec![Value::Null, Value::Int64(0)]]);
+    assert_eq!(warm, cold);
+    assert_eq!(after.storage.data.reads, before.storage.data.reads);
+}

@@ -17,6 +17,8 @@ fn should_capture_only_typed_work_on_the_request_thread() {
         std::thread::spawn(|| transport(5)).join().expect("worker");
         tracing::trace!(target: "cassie::typed_profile", event = "typed_grouped_aggregate_complete",
             output_groups = 6_u64);
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_cached_lane_selection_complete",
+            examined_rows = 11_u64, transported_rows = 0_u64);
     });
     transport(7);
 
@@ -26,6 +28,7 @@ fn should_capture_only_typed_work_on_the_request_thread() {
         [
             json!({"event": "typed_transport_batch", "rows": 2}),
             json!({"event": "typed_grouped_aggregate_complete", "output_groups": 6}),
+            json!({"event": "typed_cached_lane_selection_complete", "examined_rows": 11, "transported_rows": 0}),
         ]
     );
     assert_eq!(omitted, 0);

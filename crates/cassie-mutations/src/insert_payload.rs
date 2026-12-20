@@ -63,10 +63,9 @@ pub fn build_insert_payload<F, E>(
         if field_type(field).is_json() && matches!(value, Value::Null) {
             explicit_json_nulls.push(field_name(field));
         }
-        object.insert(
-            field_name(field).to_owned(),
-            encode_value(field, value, kind)?,
-        );
+        let name = field_name(field);
+        let encoded = encode_value(field, value, kind)?;
+        object.insert(name.to_owned(), encoded);
     }
     apply_defaults(serde_json::Value::Object(object), &explicit_json_nulls)
 }
@@ -84,16 +83,16 @@ pub fn build_excluded_arguments<F>(
     field_type: impl Fn(&F) -> &DataType,
     mut decode_value: impl FnMut(&serde_json::Value, Option<&DataType>) -> Value,
 ) -> HashMap<String, Value> {
-    let mut output = HashMap::new();
     let Some(object) = payload.as_object() else {
-        return output;
+        return HashMap::new();
     };
+    let mut output = HashMap::with_capacity(object.len());
 
     for field in fields
         .iter()
         .filter(|field| !object.contains_key(field_name(field)))
     {
-        let key = ColumnIdentifierPath::from_field_name(field_name(field)).lookup_key();
+        let key = ColumnIdentifierPath::stored_field_key(field_name(field));
         output.insert(format!("excluded.{key}"), Value::Null);
     }
     for (name, value) in object {
@@ -102,7 +101,7 @@ pub fn build_excluded_arguments<F>(
             .find(|field| field_name(field) == name.as_str())
             .map(&field_type);
         let value = decode_value(value, declared_type);
-        let key = ColumnIdentifierPath::from_field_name(name).lookup_key();
+        let key = ColumnIdentifierPath::stored_field_key(name);
         output.insert(format!("excluded.{key}"), value);
     }
     output

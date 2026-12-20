@@ -106,8 +106,19 @@ pub fn resolve_reference(
     single: bool,
 ) -> Result<String, AliasResolutionError> {
     let path = ColumnIdentifierPath::parse(name).map_err(AliasResolutionError::InvalidReference)?;
+    let qualifier = path.namespace_qualifier();
+    resolve_parsed_reference(name, &path, qualifier.as_deref(), namespaces, single)
+}
+
+fn resolve_parsed_reference(
+    name: &str,
+    path: &ColumnIdentifierPath,
+    qualifier: Option<&str>,
+    namespaces: &[Namespace],
+    single: bool,
+) -> Result<String, AliasResolutionError> {
     let field = path.field_lookup_key();
-    if path.is_qualified() && path.namespace_qualifier().is_none() {
+    if path.is_qualified() && qualifier.is_none() {
         if single {
             return Err(AliasResolutionError::Planner(format!(
                 "unknown relation qualifier in '{name}'"
@@ -115,7 +126,7 @@ pub fn resolve_reference(
         }
         return Ok(name.to_string());
     }
-    if let Some(qualifier) = path.namespace_qualifier() {
+    if let Some(qualifier) = qualifier {
         if namespaces
             .iter()
             .any(|namespace| namespace.qualifier == qualifier)
@@ -129,7 +140,7 @@ pub fn resolve_reference(
             if single
                 && namespaces
                     .iter()
-                    .any(|space| space.hidden.iter().any(|name| name == &qualifier))
+                    .any(|space| space.hidden.iter().any(|name| name.as_str() == qualifier))
             {
                 return Err(AliasResolutionError::Planner(format!(
                     "unknown relation qualifier '{qualifier}'"
@@ -141,48 +152,24 @@ pub fn resolve_reference(
         if namespace.qualifier_only {
             return Ok(format!("{}.{field}", namespace.qualifier));
         }
-        if ambiguous_field(namespace, &field) {
-            return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
-        }
-        let physical = if field == "_id" && namespace.reserved_identity {
-            "_id"
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-                .ok_or_else(|| AliasResolutionError::UndefinedColumn(name.to_string()))?
-        };
+        let physical = resolve_field(namespace, &field, name)?
+            .ok_or_else(|| AliasResolutionError::UndefinedColumn(name.to_string()))?;
         return Ok(if single {
             physical.to_string()
         } else {
             format!("{}.{}", namespace.qualifier, physical)
         });
     }
-    if namespaces.iter().any(|space| {
-        space
-            .fields
-            .iter()
-            .filter(|(visible, _)| *visible == field)
-            .count()
-            > 1
-    }) {
-        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+    let mut resolved = None;
+    for namespace in namespaces {
+        if let Some(physical) = resolve_field(namespace, &field, name)? {
+            if resolved.is_some() {
+                return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+            }
+            resolved = Some((namespace, physical));
+        }
     }
-    let mut matches = namespaces.iter().filter_map(|namespace| {
-        let physical = if field == "_id" && namespace.reserved_identity {
-            Some("_id")
-        } else {
-            namespace
-                .fields
-                .iter()
-                .find(|(visible, _)| *visible == field)
-                .map(|(_, physical)| physical.as_str())
-        }?;
-        Some((namespace, physical))
-    });
-    let Some((namespace, physical)) = matches.next() else {
+    let Some((namespace, physical)) = resolved else {
         if namespaces.iter().any(|space| {
             space
                 .fields
@@ -193,9 +180,6 @@ pub fn resolve_reference(
         }
         return Ok(name.to_string());
     };
-    if matches.next().is_some() {
-        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
-    }
     Ok(if single {
         physical.to_string()
     } else {
@@ -217,7 +201,8 @@ pub fn resolve_reference_with_outer(
     outer_fields: &HashSet<String, impl BuildHasher>,
 ) -> Result<String, AliasResolutionError> {
     let path = ColumnIdentifierPath::parse(name).map_err(AliasResolutionError::InvalidReference)?;
-    if let Some(qualifier) = path.namespace_qualifier() {
+    let qualifier = path.namespace_qualifier();
+    if let Some(qualifier) = qualifier.as_deref() {
         let claimed_here = namespaces
             .iter()
             .any(|space| space.name == qualifier || space.qualifier == qualifier);
@@ -225,7 +210,7 @@ pub fn resolve_reference_with_outer(
             return Ok(name.to_string());
         }
     }
-    match resolve_reference(name, namespaces, single) {
+    match resolve_parsed_reference(name, &path, qualifier.as_deref(), namespaces, single) {
         Err(AliasResolutionError::UndefinedColumn(_))
             if !path.is_qualified() && outer_fields.contains(&path.lookup_key()) =>
         {
@@ -235,13 +220,23 @@ pub fn resolve_reference_with_outer(
     }
 }
 
-fn ambiguous_field(namespace: &Namespace, field: &str) -> bool {
-    namespace
+fn resolve_field<'a>(
+    namespace: &'a Namespace,
+    field: &str,
+    name: &str,
+) -> Result<Option<&'a str>, AliasResolutionError> {
+    let mut matches = namespace
         .fields
         .iter()
-        .filter(|(visible, _)| visible == field)
-        .count()
-        > 1
+        .filter(|(visible, _)| visible == field);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
+    }
+    if field == "_id" && namespace.reserved_identity {
+        return Ok(Some("_id"));
+    }
+    Ok(first.map(|(_, physical)| physical.as_str()))
 }
 
 #[cfg(test)]
@@ -266,6 +261,31 @@ mod tests {
             hidden: Vec::new(),
             qualifier_only: false,
         }
+    }
+
+    #[test]
+    fn should_reject_duplicate_fields_before_applying_reserved_identity() {
+        // Arrange
+        let namespaces = [namespace(
+            "a",
+            "a_row",
+            &[("_id", "left"), ("other", "middle"), ("_id", "right")],
+            true,
+        )];
+        // Act
+        let qualified = resolve_reference("A._id", &namespaces, false);
+        let bare = resolve_reference("_id", &namespaces, true);
+        let unique = resolve_reference("A.other", &namespaces, true);
+        // Assert
+        assert_eq!(
+            qualified,
+            Err(AliasResolutionError::AmbiguousColumn("A._id".into()))
+        );
+        assert_eq!(
+            bare,
+            Err(AliasResolutionError::AmbiguousColumn("_id".into()))
+        );
+        assert_eq!(unique, Ok("middle".into()));
     }
 
     #[test]
@@ -319,6 +339,98 @@ mod tests {
 
         // Assert
         assert_eq!(result, Ok("item_row.inner_id".to_owned()));
+    }
+
+    #[test]
+    fn should_keep_internal_qualifier_precedence_over_a_visible_alias() {
+        // Arrange
+        let visible = namespace("Carrier", "other_row", &[("label", "other_label")], false);
+        let internal = namespace("base", "Carrier", &[("label", "base_label")], false);
+        let visible_first = [visible.clone(), internal.clone()];
+        let internal_first = [internal, visible];
+        let name = r#"  "Carrier" . label  "#;
+        let outer = HashSet::from(["carrier.label".to_owned()]);
+
+        // Act
+        let direct = resolve_reference(name, &visible_first, false);
+        let with_outer = [&visible_first, &internal_first]
+            .map(|spaces| resolve_reference_with_outer(name, spaces, true, &outer));
+
+        // Assert
+        assert_eq!(direct, Ok(name.to_owned()));
+        assert_eq!(with_outer, [Ok(name.to_owned()), Ok(name.to_owned())]);
+    }
+
+    #[test]
+    fn should_preserve_quoted_local_claim_given_folded_outer_key() {
+        // Arrange
+        let mut local = namespace(r#"Mi.X"Q"#, "item_row", &[(r#""Shown""#, "stored")], false);
+        local.hidden.push(r#"MI.X"Q"#.to_owned());
+        let namespaces = [local];
+        let outer = HashSet::from([
+            r#""mi.x""q"."Shown""#.to_owned(),
+            r#""mi.x""q"."Missing""#.to_owned(),
+        ]);
+        let local = r#""Mi.X""Q" . "Shown""#;
+        let claimed_miss = r#""Mi.X""Q" . "Missing""#;
+        let outer_hit = r#"  "MI.X""Q" . "Shown"  "#;
+
+        // Act
+        let local = resolve_reference_with_outer(local, &namespaces, true, &outer);
+        let missing = resolve_reference_with_outer(claimed_miss, &namespaces, true, &outer);
+        let inherited = resolve_reference_with_outer(outer_hit, &namespaces, true, &outer);
+        let hidden = resolve_reference_with_outer(outer_hit, &namespaces, true, &HashSet::new());
+
+        // Assert
+        assert_eq!(local, Ok("stored".to_owned()));
+        assert_eq!(
+            missing,
+            Err(AliasResolutionError::UndefinedColumn(
+                claimed_miss.to_owned()
+            ))
+        );
+        assert_eq!(inherited, Ok(outer_hit.to_owned()));
+        assert_eq!(
+            hidden,
+            Err(AliasResolutionError::Planner(
+                r#"unknown relation qualifier 'MI.X"Q'"#.to_owned(),
+            ))
+        );
+    }
+
+    #[test]
+    fn should_preserve_reference_spelling_across_scope_outcomes() {
+        // Arrange
+        let namespaces = [namespace(
+            "item",
+            "item_row",
+            &[("shown", "physical")],
+            false,
+        )];
+        let outer = HashSet::from([
+            "catalog.schema.item.field".to_owned(),
+            "physical".to_owned(),
+        ]);
+        let catalog = "  Catalog.Schema.Item  . FIELD  ";
+        let bare = "  Physical  ";
+        let unclaimed = "  Unrelated  ";
+
+        // Act
+        let deferred = resolve_reference_with_outer(catalog, &namespaces, false, &outer);
+        let rejected = resolve_reference_with_outer(catalog, &namespaces, true, &outer);
+        let recovered = resolve_reference_with_outer(bare, &namespaces, true, &outer);
+        let unchanged = resolve_reference_with_outer(unclaimed, &namespaces, true, &outer);
+
+        // Assert
+        assert_eq!(deferred, Ok(catalog.to_owned()));
+        assert_eq!(
+            rejected,
+            Err(AliasResolutionError::Planner(
+                "unknown relation qualifier in '  Catalog.Schema.Item  . FIELD  '".to_owned(),
+            ))
+        );
+        assert_eq!(recovered, Ok(bare.to_owned()));
+        assert_eq!(unchanged, Ok(unclaimed.to_owned()));
     }
 
     #[test]

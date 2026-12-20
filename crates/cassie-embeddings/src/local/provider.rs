@@ -56,28 +56,32 @@ impl LocalProvider {
 
     fn derive_embedding(&self, input: &str, domain: EmbeddingDomain) -> Embedding {
         let mut values = Vec::with_capacity(self.dimensions);
-        let mut counter = 0u64;
+        let last_group = (self.dimensions - 1) / COORDINATES_PER_GROUP;
+        let last_counter = u64::try_from(last_group).expect("embedding group count fits u64");
 
-        while values.len() < self.dimensions {
-            let mut hasher = Sha256::new();
-            hasher.update(self.model.as_bytes());
-            hasher.update([0]);
-            hasher.update(domain.label());
-            hasher.update([0]);
-            hasher.update(input.as_bytes());
+        let mut prefix = Sha256::new();
+        prefix.update(self.model.as_bytes());
+        prefix.update([0]);
+        prefix.update(domain.label());
+        prefix.update([0]);
+        prefix.update(input.as_bytes());
+
+        for counter in 0..last_counter {
+            let mut hasher = prefix.clone();
             hasher.update(counter.to_be_bytes());
             let digest = hasher.finalize();
+            values.extend_from_slice(&coordinate_group(digest.as_chunks::<4>().0));
+        }
 
-            for chunk in digest.as_chunks::<4>().0 {
-                if values.len() == self.dimensions {
-                    break;
-                }
-                let raw = u32::from_be_bytes(*chunk);
-                let scaled = f32::from_bits(0x3F80_0000 | (raw >> 9)) - 1.0;
-                values.push((scaled * 2.0) - 1.0);
-            }
-
-            counter = counter.saturating_add(1);
+        // The final calculation owns the prefix state because there are no more groups.
+        prefix.update(last_counter.to_be_bytes());
+        let digest = prefix.finalize();
+        let words = digest.as_chunks::<4>().0;
+        let remaining = self.dimensions - values.len();
+        if remaining == COORDINATES_PER_GROUP {
+            values.extend_from_slice(&coordinate_group(words));
+        } else {
+            values.extend(words[..remaining].iter().copied().map(coordinate));
         }
 
         normalize(&mut values);
@@ -121,6 +125,20 @@ impl EmbeddingProvider for LocalProvider {
     }
 }
 
+const COORDINATES_PER_GROUP: usize = 8;
+
+fn coordinate_group(words: &[[u8; 4]]) -> [f32; COORDINATES_PER_GROUP] {
+    let words: [[u8; 4]; COORDINATES_PER_GROUP] =
+        words.try_into().expect("digest contains eight words");
+    words.map(coordinate)
+}
+
+fn coordinate(bytes: [u8; 4]) -> f32 {
+    let raw = u32::from_be_bytes(bytes);
+    let scaled = f32::from_bits(0x3F80_0000 | (raw >> 9)) - 1.0;
+    (scaled * 2.0) - 1.0
+}
+
 fn normalize(values: &mut [f32]) {
     let magnitude = values.iter().map(|value| value * value).sum::<f32>().sqrt();
     if magnitude <= f32::EPSILON {
@@ -141,6 +159,84 @@ fn normalize(values: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reference_coordinates(model: &str, label: &str, input: &str, dimensions: usize) -> Vec<f32> {
+        let mut coordinates = Vec::new();
+        for counter in 0..u64::try_from(dimensions.div_ceil(8)).expect("test counter fits u64") {
+            let mut message = format!("{model}\0{label}\0{input}").into_bytes();
+            message.extend_from_slice(&counter.to_be_bytes());
+            let digest = Sha256::digest(message);
+            for bytes in digest.as_chunks::<4>().0 {
+                let fraction = u32::from_be_bytes(*bytes) >> 9;
+                let coordinate = f32::from_bits(0x3F80_0000 + fraction) - 1.0;
+                coordinates.push((coordinate * 2.0) - 1.0);
+            }
+        }
+        coordinates.truncate(dimensions);
+
+        let magnitude = coordinates
+            .iter()
+            .fold(0.0_f32, |sum, value| sum + value * value)
+            .sqrt();
+        if magnitude <= f32::EPSILON {
+            coordinates.fill(0.0);
+            coordinates[0] = 1.0;
+        } else {
+            for value in &mut coordinates {
+                *value /= magnitude;
+            }
+        }
+        coordinates
+    }
+
+    #[test]
+    fn should_preserve_embedding_bits_across_coordinate_groups() {
+        const MODEL: &str = "compat-model";
+
+        for dimensions in [1, 7, 8, 9, 15, 16, 17] {
+            let provider = LocalProvider::with_config(LocalProviderConfig {
+                model: MODEL.to_owned(),
+                dimensions,
+            })
+            .expect("positive embedding dimensions");
+            for (domain, label) in [
+                (EmbeddingDomain::Document, "document"),
+                (EmbeddingDomain::Query, "query"),
+            ] {
+                let framing_bytes = MODEL.len() + label.len() + 2 + 8;
+                for message_bytes in [55, 56, 57, 63, 64, 65, 129] {
+                    // Arrange
+                    let input_bytes = message_bytes - framing_bytes;
+                    let mut input = "é".repeat(input_bytes / 2);
+                    if input_bytes % 2 == 1 {
+                        input.push('x');
+                    }
+                    assert_eq!(input.len(), input_bytes);
+                    let expected = reference_coordinates(MODEL, label, &input, dimensions);
+
+                    // Act
+                    let actual = match domain {
+                        EmbeddingDomain::Document => provider
+                            .embed_documents(std::slice::from_ref(&input))
+                            .expect("one document embedding")
+                            .pop()
+                            .expect("one document"),
+                        EmbeddingDomain::Query => provider.embed_query(&input).expect("query"),
+                    };
+
+                    // Assert
+                    assert_eq!(actual.values.len(), dimensions);
+                    for (actual, expected) in actual.values.iter().zip(expected) {
+                        assert_eq!(
+                            actual.to_bits(),
+                            expected.to_bits(),
+                            "{label}, {dimensions} dimensions, {message_bytes} message bytes"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn should_preserve_deterministic_local_embedding_domains() {

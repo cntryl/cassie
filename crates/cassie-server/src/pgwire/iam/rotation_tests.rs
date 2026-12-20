@@ -13,6 +13,7 @@ use tokio_rustls::TlsAcceptor;
 
 use super::{claims, jwk, sign, signing_key, trust, ISSUER, NOW};
 use crate::pgwire::iam::{client_builder, FixtureClock, Verifier};
+use crate::transport::tls_identity::server_config_builder;
 
 const GUARD: Duration = Duration::from_secs(10);
 
@@ -51,7 +52,7 @@ impl IssuerFixture {
         let private = rustls::pki_types::PrivateKeyDer::Pkcs8(
             rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der()),
         );
-        let server_tls = rustls::ServerConfig::builder()
+        let server_tls = server_config_builder()
             .with_no_client_auth()
             .with_single_cert(vec![identity.cert.der().clone()], private)
             .unwrap();

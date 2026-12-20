@@ -17,5 +17,10 @@ name = "tier2_subsystem_parser"
 harness = false
 path = "benches/tier2_subsystem_parser.rs"
 
+[[bench]]
+name = "tier1_hotpath_sql"
+harness = false
+path = "benches/tier1_hotpath_sql.rs"
+
 [lints]
 workspace = true

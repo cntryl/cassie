@@ -14,6 +14,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 mod authoritative;
+mod cached_filter;
 mod lanes;
 pub(crate) use authoritative::{PartitionBatches, PartitionedScan, Partitioning};
 
@@ -28,6 +29,7 @@ pub(crate) struct TypedScanStream<'a> {
     /// Each schema column's lane, matched once against a cursor's shared
     /// field names.
     lane_slots: Option<(std::sync::Arc<[String]>, Vec<usize>)>,
+    cached_filter: Option<cached_filter::CachedFilter>,
     schema: Vec<(String, DataType)>,
     controls: &'a QueryExecutionControls,
     _schema_memory: QueryMemoryReservation,
@@ -159,6 +161,7 @@ impl<'a> TypedScanStream<'a> {
                         encoded: Some(source),
                         encoded_position: 0,
                         lane_slots: None,
+                        cached_filter: None,
                         schema,
                         controls,
                         _schema_memory: memory,
@@ -183,6 +186,7 @@ impl<'a> TypedScanStream<'a> {
                 encoded: None,
                 encoded_position: 0,
                 lane_slots: None,
+                cached_filter: None,
                 schema,
                 controls,
                 _schema_memory: memory,
@@ -211,6 +215,7 @@ impl<'a> TypedScanStream<'a> {
             encoded: None,
             encoded_position: 0,
             lane_slots: None,
+            cached_filter: None,
             schema,
             controls,
             _schema_memory: memory,
@@ -318,19 +323,23 @@ impl<'a> TypedScanStream<'a> {
         if !self.lanes_admitted() {
             return Ok(LaneRead::Declined);
         }
+        let filter = self
+            .cached_filter
+            .as_ref()
+            .map(|filter| (self.schema[filter.column].0.as_str(), filter.bounds.clone()));
+        let limit = DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows);
         let Some(page) = self
             .cursor
             .as_mut()
             .expect("row source exists without encoded source")
-            .try_next_lanes(
-                &self.cassie.midge,
-                DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
-                self.controls,
-            )
+            .try_next_lanes(&self.cassie.midge, limit, self.controls, filter)
             .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?
         else {
             return Ok(LaneRead::Declined);
         };
+        if let Some(filter) = &mut self.cached_filter {
+            filter.record_page(&page, limit);
+        }
         if page.rows() == 0 {
             return Ok(LaneRead::Exhausted);
         }

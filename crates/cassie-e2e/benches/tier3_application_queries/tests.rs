@@ -4,6 +4,8 @@
 mod classify;
 #[path = "fixture.rs"]
 mod fixture;
+#[path = "observation.rs"]
+mod observation;
 #[path = "work.rs"]
 mod work;
 
@@ -45,6 +47,54 @@ fn tiny() -> Workload {
         ],
     }))
     .expect("tiny application fixture")
+}
+
+#[test]
+fn should_separate_the_checked_request_from_the_planned_sql() {
+    // Arrange
+    let workload = tiny();
+    let db = Database::seed(&workload, "memory", 16 * 1024 * 1024);
+    let query = &workload.queries[0];
+    query.verify(&db.execute(&query.sql)).expect("warm answer");
+    let before = db.cassie.runtime().snapshot().query.count;
+
+    // Act
+    let receipt = observation::receipt(&db, &workload.name, query);
+
+    // Assert
+    assert_eq!(receipt["event"], "query_observation");
+    assert_eq!(receipt["execution"]["verified_rows"], 2);
+    assert_eq!(
+        receipt["execution"]["work"]["execution_result_cache"]["hits"],
+        0
+    );
+    assert_eq!(
+        receipt["execution"]["work"]["query_memory"]["after_drop_bytes"],
+        0
+    );
+    assert_eq!(receipt["planned"]["source"], "EXPLAIN");
+    assert!(receipt["planned"]["plan"]["summary"]["access_path"].is_string());
+    assert!(receipt["planned"]["plan"]["analyze"].is_null());
+    assert_eq!(db.cassie.runtime().snapshot().query.count - before, 2);
+    assert!(receipt.get("samples_ns").is_none());
+}
+
+#[test]
+fn should_require_an_exclusive_embedded_observation_mode() {
+    // Arrange
+    let enabled = Some("1");
+
+    // Act
+    let selected = observation::enabled(enabled, false, false);
+    let wire = observation::enabled(enabled, true, false);
+    let profiled = observation::enabled(enabled, false, true);
+    let default = observation::enabled(None, true, true);
+
+    // Assert
+    assert_eq!(selected, Ok(true));
+    assert!(wire.is_err());
+    assert!(profiled.is_err());
+    assert_eq!(default, Ok(false));
 }
 
 #[test]

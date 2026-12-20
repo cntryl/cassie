@@ -86,6 +86,9 @@ mod exists_projection_phase;
 
 #[path = "source_phases.rs"]
 mod phases;
+#[path = "source_projection.rs"]
+mod source_projection;
+use source_projection::apply_projection_phase;
 #[path = "source_star_groups.rs"]
 mod star_groups;
 
@@ -589,15 +592,7 @@ pub(super) fn execute_source_query_with_outer_row(
             search_context.as_ref(),
         )?)
     } else {
-        apply_projection_phase(
-            batches,
-            plan,
-            env.params,
-            search_context.as_ref(),
-            env.user_functions,
-            env.session,
-            env.controls,
-        )?
+        source_projection::apply_with_terminal_key(batches, plan, &phase_env, loaded.terminal_key)?
     };
 
     let rows = finalize_plan_rows(&phase_env, plan, cte_context, batches, outer_row)?;
@@ -821,39 +816,6 @@ fn apply_aggregate_phase(
         batches,
         env.search_context,
     )
-}
-
-fn apply_projection_phase(
-    mut batches: Vec<Batch>,
-    plan: &LogicalPlan,
-    params: &[Value],
-    search_context: Option<&filter::SearchContext>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
-) -> Result<projection::OwnedExpanded, QueryError> {
-    let grouped_projection = plan_uses_aggregate(plan)
-        .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
-    let projection = grouped_projection.as_deref().unwrap_or(&plan.projection);
-    let (output_memory, _) = super::projection_handoff::ProjectionOutputMemory::admit(
-        controls, &batches, projection, false, true,
-    )?;
-    batches = projection::project_batches(
-        batches,
-        projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-    )?;
-    let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;
-    let _output_memory = output_memory.retain(controls, expanded.batches_mut())?;
-    ensure_query_memory_budget(controls, expanded.batches())?;
-    if plan.distinct {
-        expanded.transform(|batches| distinct_batches(batches, controls))?;
-        ensure_query_memory_budget(controls, expanded.batches())?;
-    }
-    Ok(expanded)
 }
 
 fn finalize_plan_rows(

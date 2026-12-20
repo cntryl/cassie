@@ -65,6 +65,48 @@ impl CachedLanes {
             .map(|lane| lane_slice_bytes(lane, start, end))
             .sum()
     }
+
+    /// Whether this complete projection supports direct integer packing.
+    pub(super) fn all_valid_integers(&self) -> bool {
+        self.lanes.iter().all(|lane| {
+            matches!(lane, RawLanes::I64 { values, validity: LaneValidity::AllValid }
+                if values.len() == self.rows)
+        })
+    }
+
+    pub(super) fn integer_column(&self, column: usize) -> &[i64] {
+        let RawLanes::I64 { values, .. } = &self.lanes[column] else {
+            unreachable!("validated native integer projection");
+        };
+        values
+    }
+
+    pub(super) fn pack_integers(
+        &self,
+        positions: &[usize],
+        controls: &super::StorageRequestContext<'_>,
+    ) -> Result<(Vec<RawLanes>, super::QueryMemoryReservation), super::CassieError> {
+        use cassie_core::request::accounted::retained::{add, mul};
+
+        let bytes = mul(
+            self.lanes.len(),
+            add(
+                size_of::<RawLanes>(),
+                mul(positions.len(), size_of::<i64>())?,
+            )?,
+        )?;
+        let memory = controls.reserve_query_memory(bytes)?;
+        let lanes = (0..self.lanes.len())
+            .map(|column| {
+                let values = self.integer_column(column);
+                RawLanes::I64 {
+                    values: positions.iter().map(|&position| values[position]).collect(),
+                    validity: LaneValidity::AllValid,
+                }
+            })
+            .collect();
+        Ok((lanes, memory))
+    }
 }
 
 /// Lanes accumulating across one cursor's pages until its scan completes.

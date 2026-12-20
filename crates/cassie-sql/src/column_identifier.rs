@@ -1,4 +1,5 @@
 use crate::sql::ast::IdentifierComponent;
+use cassie_core::catalog::scope::canonical_identifier_component;
 
 /// A column reference keeps delimiter state for its final component while
 /// retaining the engine's existing case-insensitive relation qualifiers.
@@ -27,10 +28,7 @@ impl ColumnIdentifierPath {
             .enumerate()
             .map(|(index, component)| {
                 if index == last {
-                    Self {
-                        components: vec![component.clone()],
-                    }
-                    .lookup_key()
+                    self.field_lookup_key()
                 } else if component.is_delimited()
                     && (component.value() != component.value().to_ascii_lowercase()
                         || component.value().contains(['.', '"'])
@@ -82,7 +80,7 @@ impl ColumnIdentifierPath {
     #[doc(hidden)]
     #[must_use]
     pub fn stored_field_key(raw: &str) -> String {
-        Self::from_field_name(raw).lookup_key()
+        canonical_identifier_component(raw)
     }
 
     /// Returns a row entry key with relation qualifiers folded and the final
@@ -232,20 +230,10 @@ impl ColumnIdentifierPath {
             .iter()
             .enumerate()
             .map(|(index, component)| {
-                let preserve_case = index == last && component.is_delimited();
-                let value = if preserve_case {
-                    component.value().to_string()
+                if index == last {
+                    self.field_lookup_key()
                 } else {
-                    component.value().to_ascii_lowercase()
-                };
-                if preserve_case
-                    && (value != value.to_ascii_lowercase()
-                        || value.contains(['.', '"'])
-                        || value.chars().any(char::is_whitespace))
-                {
-                    format!("\"{}\"", value.replace('"', "\"\""))
-                } else {
-                    cassie_core::catalog::scope::canonical_identifier_component(&value)
+                    canonical_identifier_component(&component.value().to_ascii_lowercase())
                 }
             })
             .collect::<Vec<_>>()
@@ -260,10 +248,11 @@ impl ColumnIdentifierPath {
             .components
             .last()
             .expect("column identifier paths contain a component");
-        Self {
-            components: vec![component.clone()],
+        if component.is_delimited() {
+            canonical_identifier_component(component.value())
+        } else {
+            canonical_identifier_component(&component.value().to_ascii_lowercase())
         }
-        .lookup_key()
     }
 
     #[doc(hidden)]
@@ -386,6 +375,27 @@ mod matching_tests;
 #[cfg(test)]
 mod tests {
     use super::ColumnIdentifierPath;
+
+    #[test]
+    fn should_resolve_qualified_delimited_fields_to_the_stored_key() {
+        // Arrange
+        for (spelling, key) in [
+            ("word", "word"),
+            ("Ärg", "Ärg"),
+            ("MiXeD", r#""MiXeD""#),
+            ("a.b", r#""a.b""#),
+            ("a b", r#""a b""#),
+            (r#"a"b"#, r#""a""b""#),
+        ] {
+            let reference = format!("APP.{key}");
+            // Act
+            let stored = ColumnIdentifierPath::stored_field_key(spelling);
+            let field = ColumnIdentifierPath::reference_field_key(&reference);
+            // Assert
+            assert_eq!(stored, key);
+            assert_eq!(field, key);
+        }
+    }
 
     #[test]
     fn should_fold_only_undelimited_column_components() {

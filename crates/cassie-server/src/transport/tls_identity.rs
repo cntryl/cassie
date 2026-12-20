@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{pem, CertificateDer, PrivateKeyDer};
 use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
-use rustls::{Error, InconsistentKeys};
+use rustls::{ConfigBuilder, Error, InconsistentKeys, ServerConfig, WantsVerifier};
 use x509_parser::certificate::X509CertificateParser;
 use x509_parser::nom::Parser;
 
@@ -15,6 +16,28 @@ mod file;
 pub(crate) use acm::load_acm_tls;
 pub(crate) use expiry::{ActiveIdentity, ExpiryObserver, ServerTls, ValidatedIdentity};
 pub(crate) use file::{load_file_tls, PGWIRE_FILE_SETTINGS, REST_FILE_SETTINGS};
+
+fn process_crypto_provider() -> Arc<CryptoProvider> {
+    if CryptoProvider::get_default().is_none() {
+        // AWS-LC is the compiled default. Re-read the process choice if a
+        // concurrent installer won before our default could be installed.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+    Arc::clone(CryptoProvider::get_default().expect("process TLS crypto provider"))
+}
+
+pub(crate) fn server_config_builder() -> ConfigBuilder<ServerConfig, WantsVerifier> {
+    ServerConfig::builder_with_provider(process_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("process TLS provider supports safe default protocols")
+}
+
+#[cfg(test)]
+pub(crate) fn client_config_builder() -> ConfigBuilder<rustls::ClientConfig, WantsVerifier> {
+    rustls::ClientConfig::builder_with_provider(process_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("process TLS provider supports safe default protocols")
+}
 
 struct BlockingValidation<T>(tokio::task::JoinHandle<T>);
 

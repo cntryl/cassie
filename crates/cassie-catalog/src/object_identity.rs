@@ -31,6 +31,8 @@ pub use routines::{
 mod enum_types_tests;
 #[path = "object_identity/identify.rs"]
 mod identify;
+#[cfg(test)]
+mod relation_tests;
 #[path = "object_identity/user_routines.rs"]
 mod user_routines;
 #[path = "object_identity/user_types.rs"]
@@ -233,8 +235,7 @@ impl<'a> ObjectScope<'a> {
         let found = match schema {
             None => self
                 .scope
-                .relation_search_order()
-                .into_iter()
+                .relation_search_iter()
                 .find_map(|schema| self.relation_in_schema(schema, &name.value)),
             Some(schema) => self.relation_in_schema(&schema.value, &name.value),
         };
@@ -281,7 +282,7 @@ impl<'a> ObjectScope<'a> {
             // their unscoped names, whatever the session's binding scope.
             // With databases registered, a bare name could match a relation
             // in another database, so that fallback stays disabled.
-            if !self.catalog.list_databases().is_empty() {
+            if !self.catalog.database_map_is_empty() {
                 return None;
             }
             let unscoped = Self::unscoped_relation_name(&canonical, schema, name);
@@ -321,7 +322,7 @@ impl<'a> ObjectScope<'a> {
                 || self.catalog.get_view(stored).is_some()
                 || self.catalog.get_sequence(stored).is_some()
         };
-        if exists(&canonical) || !self.catalog.list_databases().is_empty() {
+        if exists(&canonical) || !self.catalog.database_map_is_empty() {
             return canonical;
         }
         let unscoped = Self::unscoped_relation_name(&canonical, schema, name);
@@ -423,10 +424,7 @@ impl<'a> ObjectScope<'a> {
         }
         let name = self
             .catalog
-            .list_collections_canonical()
-            .into_iter()
-            .find(|collection| collection.storage_id == id)
-            .map(|collection| collection.name)
+            .collection_name_by_storage_id(id)
             .or_else(|| {
                 self.catalog
                     .list_views()
@@ -474,8 +472,7 @@ impl<'a> ObjectScope<'a> {
         let relation = self.relation_by_oid(oid)?;
         let visible = self
             .scope
-            .relation_search_order()
-            .into_iter()
+            .relation_search_iter()
             .find_map(|schema| self.relation_in_schema(schema, &relation.name))
             .is_some_and(|found| found.oid == oid);
         Some(if visible {

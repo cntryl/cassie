@@ -7,6 +7,13 @@ use super::binary::{
 };
 use super::bitpack;
 
+#[path = "chunk/validation.rs"]
+mod validation;
+pub(super) use validation::{
+    bit_is_set, checked_count, checked_length, checked_u64_length, validate_count, validate_scalar,
+    validate_validity, validity_bitmap,
+};
+
 #[path = "constant.rs"]
 mod constant;
 use constant::constant_eligible;
@@ -929,86 +936,6 @@ pub(super) fn scalar_from_bytes(
     };
     reader.finish()?;
     Ok(value)
-}
-
-fn validate_scalar(
-    logical_type: LogicalType,
-    value: &serde_json::Value,
-) -> Result<(), StorageCodecError> {
-    scalar_bytes(logical_type, value).map(|_| ())
-}
-
-fn validity_bitmap(values: &[serde_json::Value]) -> Vec<u8> {
-    let mut validity = vec![0_u8; values.len().div_ceil(8)];
-    for (position, value) in values.iter().enumerate() {
-        if !value.is_null() {
-            validity[position / 8] |= 1_u8 << (position % 8);
-        }
-    }
-    validity
-}
-
-pub(super) fn validate_validity(
-    validity: &[u8],
-    value_count: usize,
-    null_count: usize,
-) -> Result<(), StorageCodecError> {
-    if !value_count.is_multiple_of(8) {
-        let trailing_mask = !((1_u8 << (value_count % 8)) - 1);
-        if validity
-            .last()
-            .is_some_and(|byte| byte & trailing_mask != 0)
-        {
-            return Err(invalid("non-zero trailing validity bits"));
-        }
-    }
-    let valid_count = validity
-        .iter()
-        .map(|byte| byte.count_ones() as usize)
-        .try_fold(0usize, usize::checked_add)
-        .ok_or_else(|| invalid("column-batch validity count overflow"))?;
-    if value_count.saturating_sub(valid_count) != null_count {
-        return Err(invalid("column-batch null count mismatch"));
-    }
-    Ok(())
-}
-
-pub(super) fn bit_is_set(bitmap: &[u8], position: usize) -> bool {
-    bitmap
-        .get(position / 8)
-        .is_some_and(|byte| byte & (1_u8 << (position % 8)) != 0)
-}
-
-fn validate_count(count: usize) -> Result<(), StorageCodecError> {
-    if count > MAX_VALUE_COUNT {
-        return Err(invalid("column-batch value count exceeds limit"));
-    }
-    Ok(())
-}
-
-pub(super) fn checked_count(count: u32) -> Result<usize, StorageCodecError> {
-    let count =
-        usize::try_from(count).map_err(|_| invalid("column-batch count conversion overflow"))?;
-    validate_count(count)?;
-    Ok(count)
-}
-
-pub(super) fn checked_length(length: u32, maximum: usize) -> Result<usize, StorageCodecError> {
-    let length =
-        usize::try_from(length).map_err(|_| invalid("column-batch length conversion overflow"))?;
-    if length > maximum {
-        return Err(invalid("column-batch length exceeds limit"));
-    }
-    Ok(length)
-}
-
-pub(super) fn checked_u64_length(length: u64, maximum: usize) -> Result<usize, StorageCodecError> {
-    let length =
-        usize::try_from(length).map_err(|_| invalid("column-batch length conversion overflow"))?;
-    if length > maximum {
-        return Err(invalid("column-batch length exceeds limit"));
-    }
-    Ok(length)
 }
 
 #[cfg(test)]

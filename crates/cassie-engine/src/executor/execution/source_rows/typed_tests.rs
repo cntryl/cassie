@@ -339,3 +339,104 @@ fn should_release_multiset_scratch_given_failed_controls_when_selection_is_admit
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }
+
+#[test]
+fn should_decline_a_terminal_key_tie_across_batches() {
+    // Arrange
+    let controls = controls();
+    let batches = vec![rows(&[Value::Int64(1)]), rows(&[Value::Int64(1)])];
+
+    // Act
+    let verified = TerminalDistinctKey::new(0, 1, false)
+        .proves_unique(&batches, &controls)
+        .expect("proof");
+
+    // Assert
+    assert!(!verified);
+}
+
+#[test]
+fn should_decline_unsupported_payloads_in_a_terminal_distinct_proof() {
+    // Arrange
+    let controls = controls();
+    let input = [
+        BatchRow::new(vec![
+            ("id".into(), Value::Int64(1)),
+            ("doc".into(), Value::Json(serde_json::json!({"x": 1}))),
+        ]),
+        BatchRow::new(vec![
+            ("id".into(), Value::Int64(2)),
+            ("doc".into(), Value::Json(serde_json::json!({"x": 2}))),
+        ]),
+    ];
+
+    // Act
+    let verified = TerminalDistinctKey::new(0, 2, false)
+        .proves_unique(&[Vec::from(input)], &controls)
+        .expect("proof");
+
+    // Assert
+    assert!(!verified);
+}
+
+#[test]
+fn should_admit_a_tracked_flatten_after_terminal_distinct_discharge() {
+    // Arrange
+    let controls = controls();
+    let lease = std::sync::Arc::new(
+        controls
+            .reserve_query_memory(1024)
+            .expect("projection owner"),
+    );
+    let projected = |value| {
+        let mut row = BatchRow::new(vec![("id".into(), Value::Int64(value))]);
+        row.attach_operator_memory(&controls, std::sync::Arc::clone(&lease))
+            .expect("owner");
+        vec![row]
+    };
+    let mut output =
+        crate::executor::projection::OwnedExpanded::untracked(vec![projected(1), projected(2)]);
+    drop(lease);
+
+    // Act
+    apply_projected_distinct(
+        &mut output,
+        &controls,
+        Some(TerminalDistinctKey::new(0, 1, false)),
+    )
+    .expect("terminal DISTINCT");
+    let rows = output.flatten(&controls).expect("tracked output");
+
+    // Assert
+    assert!(rows.is_tracked());
+    assert_eq!(rows.directory_bytes(), 2 * std::mem::size_of::<BatchRow>());
+    assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "verified_terminal_order"))
+    );
+    assert!(controls.current_query_memory_bytes() >= 1024 + rows.directory_bytes());
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_honor_interruption_during_the_terminal_distinct_proof() {
+    // Arrange
+    let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let batches = vec![rows(&[Value::Int64(1), Value::Int64(2)])];
+    cancellation.cancel();
+
+    // Act
+    let result = TerminalDistinctKey::new(0, 1, false).proves_unique(&batches, &controls);
+
+    // Assert
+    assert!(matches!(
+        result.map_err(cassie_runtime::CassieError::from),
+        Err(cassie_runtime::CassieError::QueryCanceled)
+    ));
+}

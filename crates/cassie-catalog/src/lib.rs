@@ -52,6 +52,17 @@ impl<'a> LookupScope<'a> {
         order.extend(self.search_path.iter().map(String::as_str));
         order
     }
+
+    fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
+        let explicit = self
+            .search_path
+            .iter()
+            .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA));
+        (!explicit)
+            .then_some(PG_CATALOG_SCHEMA)
+            .into_iter()
+            .chain(self.search_path.iter().map(String::as_str))
+    }
 }
 
 #[must_use]
@@ -70,6 +81,36 @@ pub fn normalize_search_path(path: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::LookupScope;
+
+    #[test]
+    fn should_preserve_search_order_with_repeated_catalog_entries() {
+        // Arrange
+        let path = ["app", "PG_Catalog", "app", "pg_catalog"].map(str::to_owned);
+        let scope = LookupScope {
+            database: "db",
+            search_path: &path,
+            enforce_database_scope: true,
+        };
+        // Act
+        let explicit = scope.relation_search_order();
+        let empty = LookupScope {
+            search_path: &[],
+            ..scope
+        };
+        let implicit = LookupScope {
+            search_path: &path[..1],
+            ..scope
+        };
+        let empty_order = empty.relation_search_order();
+        let implicit_order = implicit.relation_search_order();
+        // Assert
+        assert_eq!(explicit, ["app", "PG_Catalog", "app", "pg_catalog"]);
+        assert_eq!(empty_order, ["pg_catalog"]);
+        assert_eq!(implicit_order, ["pg_catalog", "app"]);
+        assert!(scope.relation_search_iter().eq(explicit));
+        assert!(empty.relation_search_iter().eq(empty_order));
+        assert!(implicit.relation_search_iter().eq(implicit_order));
+    }
 
     #[test]
     fn should_respect_pg_catalog_search_precedence() {

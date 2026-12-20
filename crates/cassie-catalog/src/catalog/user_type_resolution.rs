@@ -60,7 +60,7 @@ impl UserTypeLookup for Catalog {
     }
 
     fn database_catalog_is_empty(&self) -> bool {
-        self.list_databases().is_empty()
+        self.database_map_is_empty()
     }
 }
 

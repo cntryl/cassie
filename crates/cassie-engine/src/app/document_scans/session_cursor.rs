@@ -126,13 +126,19 @@ impl SessionRowCursor {
         midge: &Midge,
         limit: usize,
         controls: &QueryExecutionControls,
+        filter: Option<(&str, std::ops::RangeInclusive<i64>)>,
     ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
         if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
             return Ok(None);
         }
-        Ok(self
-            .persisted
-            .try_next_lanes(midge, limit, &controls.storage_request())?)
+        let request = controls.storage_request();
+        let result = if let Some((field, bounds)) = filter {
+            self.persisted
+                .try_next_lanes_with_integer_filter(midge, limit, &request, field, bounds)
+        } else {
+            self.persisted.try_next_lanes(midge, limit, &request)
+        };
+        result.map_err(Into::into)
     }
 
     /// Typed lanes for the persisted rows named by `ids`, only while no staged

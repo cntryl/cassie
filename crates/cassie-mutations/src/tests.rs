@@ -1,7 +1,7 @@
 use super::*;
 use cassie_core::types::{DataType, Value};
 use cassie_sql::ast::InsertConflictAction;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct TestField {
     name: String,
@@ -202,4 +202,189 @@ fn should_reject_updating_the_same_conflicting_row_twice() {
 
     // Assert
     assert_eq!(decision, Err(ConflictDecisionError::CardinalityViolation));
+}
+
+#[test]
+fn should_preserve_callback_order_on_encoder_failure() {
+    // Arrange
+    let fields = [TestField {
+        name: "doc".into(),
+        data_type: DataType::Jsonb,
+    }];
+    let cells = [InsertValue::Value(Value::Null)];
+    let trace = std::cell::RefCell::new(Vec::new());
+    // Act
+    let result = build_insert_payload(
+        &fields,
+        &cells,
+        |field| {
+            trace.borrow_mut().push("name");
+            &field.name
+        },
+        |field| {
+            trace.borrow_mut().push("type");
+            &field.data_type
+        },
+        |_, _, _| {
+            trace.borrow_mut().push("encode");
+            Err("conversion")
+        },
+        |_, _| panic!("defaults cannot follow failed encoding"),
+    );
+    // Assert
+    assert_eq!(result, Err("conversion"));
+    assert_eq!(trace.into_inner(), ["type", "name", "name", "encode"]);
+}
+
+#[test]
+fn should_treat_each_excluded_name_as_one_delimited_component() {
+    // Arrange
+    use cassie_sql::column_identifier::ColumnIdentifierPath;
+    let fields = ["Missing.Name", "A\"B"].map(|name| TestField {
+        name: name.to_owned(),
+        data_type: DataType::Text,
+    });
+    let payload = serde_json::json!({"A\"B": "proposal"});
+    let expected_key = |name| {
+        format!(
+            "excluded.{}",
+            ColumnIdentifierPath::from_field_name(name).lookup_key()
+        )
+    };
+    // Act
+    let excluded = build_excluded_arguments(
+        &payload,
+        &fields,
+        |field| &field.name,
+        |field| &field.data_type,
+        |_, _| Value::String("proposal".into()),
+    );
+    // Assert
+    assert_eq!(excluded.len(), 2);
+    assert_eq!(excluded[&expected_key("Missing.Name")], Value::Null);
+    assert_eq!(
+        excluded[&expected_key("A\"B")],
+        Value::String("proposal".into())
+    );
+}
+
+#[test]
+fn should_skip_excluded_callbacks_for_non_object_payload() {
+    // Arrange
+    let payload = serde_json::json!([1, 2]);
+    let fields = ["missing"];
+
+    // Act
+    let excluded = build_excluded_arguments(
+        &payload,
+        &fields,
+        |_| panic!("non-object payload must not inspect a field name"),
+        |_| panic!("non-object payload must not inspect a field type"),
+        |_, _| panic!("non-object payload must not decode a value"),
+    );
+
+    // Assert
+    assert_eq!(excluded, HashMap::new());
+}
+
+#[test]
+fn should_materialize_unique_excluded_names_for_empty_object() {
+    // Arrange
+    let payload = serde_json::json!({});
+    let fields = ["Missing.Name", "Missing.Name", "other"];
+
+    // Act
+    let excluded = build_excluded_arguments(
+        &payload,
+        &fields,
+        |field| field,
+        |_| panic!("absent payload field must not inspect a declared type"),
+        |_, _| panic!("empty payload must not decode a value"),
+    );
+
+    // Assert
+    assert_eq!(
+        excluded,
+        HashMap::from([
+            ("excluded.\"Missing.Name\"".into(), Value::Null),
+            ("excluded.other".into(), Value::Null),
+        ])
+    );
+}
+
+#[test]
+fn should_preserve_excluded_callback_order() {
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        Name(usize),
+        Type(usize),
+        Decode(i64),
+    }
+    use Call::{Decode, Name, Type};
+
+    // Arrange
+    let payload = serde_json::json!({"known": 7, "unknown.key": 11});
+    let fields = [
+        (0, "Missing.Name", DataType::Text),
+        (1, "known", DataType::BigInt),
+        (2, "Missing.Name", DataType::Boolean),
+        (3, "known", DataType::Text),
+    ];
+    let trace = std::cell::RefCell::new(Vec::new());
+
+    // Act
+    let excluded = build_excluded_arguments(
+        &payload,
+        &fields,
+        |field| {
+            trace.borrow_mut().push(Name(field.0));
+            field.1
+        },
+        |field| {
+            trace.borrow_mut().push(Type(field.0));
+            &field.2
+        },
+        |value, declared| {
+            let number = value.as_i64().expect("fixture contains only integers");
+            trace.borrow_mut().push(Decode(number));
+            match declared {
+                Some(DataType::BigInt) => Value::Int64(number),
+                None => Value::Json(value.clone()),
+                _ => panic!("fixture must use the first exact field match"),
+            }
+        },
+    );
+
+    // Assert
+    assert_eq!(
+        trace.into_inner(),
+        [
+            Name(0),
+            Name(0),
+            Name(1),
+            Name(2),
+            Name(2),
+            Name(3),
+            Name(0),
+            Name(1),
+            Type(1),
+            Decode(7),
+            Name(0),
+            Name(1),
+            Name(2),
+            Name(3),
+            Decode(11),
+        ]
+    );
+    assert_eq!(
+        excluded,
+        HashMap::from([
+            ("excluded.\"Missing.Name\"".into(), Value::Null),
+            ("excluded.known".into(), Value::Int64(7)),
+            (
+                "excluded.\"unknown.key\"".into(),
+                Value::Json(serde_json::json!(11))
+            ),
+        ])
+    );
 }

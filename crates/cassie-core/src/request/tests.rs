@@ -517,3 +517,119 @@ fn should_keep_the_highest_live_total_as_peak_on_both_levels() {
     assert_eq!((query.current_bytes(), pool.current_bytes()), (0, 0));
     assert_eq!((query.peak_bytes(), pool.peak_bytes()), (210, 210));
 }
+
+#[test]
+fn should_publish_nested_lease_peaks_only_after_shared_admission() {
+    // Arrange
+    let root = RequestMemory::new(5);
+    // Growth reaches both local limits. The next lease can fit only after rollback.
+    let pool = RequestMemory::with_shared_budget(6, &root);
+    let request = RequestMemory::with_shared_budget(6, &pool);
+    let mut lease = request.reserve(3).expect("initial lease");
+    // Act
+    let refused = lease.try_grow(3);
+    let rollback = [&request, &pool, &root].map(|tracker| {
+        (
+            tracker.current_bytes(),
+            tracker.peak_bytes(),
+            tracker.budget_refusal_revision(),
+        )
+    });
+    lease.absorb(lease.try_sibling(2).expect("fill remaining space"));
+    lease.shrink_to(4);
+    // Assert
+    assert_eq!(refused.expect_err("shared refusal").budget, 5);
+    assert_eq!(rollback, [(3, 3, 1), (3, 3, 0), (3, 3, 0)]);
+    for tracker in [&request, &pool, &root] {
+        assert_eq!(tracker.current_bytes(), 4);
+        assert_eq!(tracker.peak_bytes(), 5);
+    }
+    drop(lease);
+    for tracker in [&request, &pool, &root] {
+        assert_eq!(tracker.current_bytes(), 0);
+    }
+}
+
+#[test]
+fn should_keep_empty_leases_on_the_full_nested_tracker_until_growth() {
+    // Arrange
+    use super::MemoryDenialObservation;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let root = RequestMemory::new(5);
+    let pool = RequestMemory::with_shared_budget(5, &root);
+    let request = RequestMemory::with_shared_budget(5, &pool);
+    let mut held = request.reserve(5).expect("fill all three budgets");
+    let observation = Arc::new(MemoryDenialObservation::default());
+    request.observe_denials(&observation);
+    let pressure = Arc::new(AtomicUsize::new(0));
+    let trackers = [&request, &pool, &root];
+    for tracker in trackers {
+        let calls = Arc::clone(&pressure);
+        tracker.install_pressure_reclaimer(move || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            false
+        });
+    }
+
+    // Act
+    let mut empty = request.reserve(0).expect("empty owner");
+    let sibling = held.try_sibling(0).expect("empty sibling");
+    empty.try_grow(0).expect("empty growth");
+    let prior_calls = pressure.load(Ordering::Relaxed);
+    let prior_denial = observation.snapshot();
+    let prior_revisions = trackers.map(RequestMemory::budget_refusal_revision);
+    held.shrink_to(4);
+    let other = root.reserve(1).expect("fill only the shared budget");
+    let refusal = empty.try_grow(1).expect_err("no shared headroom");
+    let denied_bytes = empty.bytes();
+    drop(other);
+    empty.try_grow(1).expect("reuse released space");
+
+    // Assert
+    assert!(empty.belongs_to(&request));
+    assert!(sibling.same_tracker(&empty));
+    assert_eq!((sibling.bytes(), denied_bytes, empty.bytes()), (0, 0, 1));
+    assert_eq!(prior_calls, 0);
+    assert!(prior_denial.is_none());
+    assert_eq!(prior_revisions, [0; 3]);
+    assert_eq!(
+        refusal,
+        MemoryBudgetError {
+            budget: 5,
+            requested: 6
+        }
+    );
+    assert_eq!(pressure.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        observation.snapshot().expect("shared denial").error,
+        refusal
+    );
+    assert_eq!(
+        trackers.map(RequestMemory::budget_refusal_revision),
+        [1, 0, 0]
+    );
+    assert_eq!(trackers.map(RequestMemory::current_bytes), [5; 3]);
+    assert_eq!(trackers.map(RequestMemory::peak_bytes), [5; 3]);
+    drop((held, empty, sibling));
+    assert_eq!(trackers.map(RequestMemory::current_bytes), [0; 3]);
+}
+
+#[test]
+fn should_keep_the_tracker_alive_through_an_empty_sibling() {
+    // Arrange
+    let request = RequestMemory::new(1);
+    let tracker = request.downgrade();
+    let empty = request.reserve(0).expect("empty owner");
+
+    // Act
+    let mut sibling = empty.try_sibling(0).expect("empty sibling");
+    drop((empty, request));
+    sibling.try_grow(1).expect("the original budget survives");
+
+    // Assert
+    assert_eq!(tracker.upgrade().expect("live tracker").current_bytes(), 1);
+    drop(sibling);
+    assert!(tracker.upgrade().is_none());
+}

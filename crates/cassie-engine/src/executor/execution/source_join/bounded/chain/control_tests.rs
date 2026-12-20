@@ -925,8 +925,11 @@ fn should_restart_distinct_traversal_from_scratch_on_memory_refusal() {
     )
     .expect("ordinary traversal after refusal");
     let after = cassie.runtime.snapshot();
-
     // Assert
+    assert_eq!(
+        crate::executor::typed_batch::relational_diagnostics::last_path(),
+        Some(("distinct", "bounded_semantic_keys"))
+    );
     assert_eq!(
         result,
         [

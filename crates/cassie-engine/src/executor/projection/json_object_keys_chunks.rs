@@ -70,6 +70,19 @@ impl OwnedExpanded {
         self.batches = operation(batches)?;
         Ok(())
     }
+
+    /// The existing rows retain their projection admission. Admit a separate
+    /// final directory before moving them out of their batches.
+    pub(crate) fn require_accounted_flatten(
+        &mut self,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), QueryError> {
+        if self.chunk_memory.is_none() {
+            self.chunk_memory = Some(controls.reserve_query_memory(0)?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn flatten(
         mut self,
         controls: &QueryExecutionControls,

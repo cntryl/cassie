@@ -262,6 +262,7 @@ impl<'p> StarJoin<'p> {
         &self,
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
+        pack_cached_facts: bool,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
         // Every stream opens before any reads, so a decline costs no rows.
@@ -320,6 +321,17 @@ impl<'p> StarJoin<'p> {
                 selected.record(env);
                 return Ok(true);
             }
+        } else if pack_cached_facts
+            && self.joined_filter.is_empty()
+            && self.relations[1..]
+                .iter()
+                .all(|relation| relation.filter.is_empty())
+        {
+            if let [predicate] = fact_relation.filter.as_slice() {
+                fact.pack_cached_integer_where(predicate, |reference, field| {
+                    fact_relation.canonical(field) == reference
+                });
+            }
         }
         let mut rows = 0;
         while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
@@ -327,7 +339,7 @@ impl<'p> StarJoin<'p> {
             fold_fact(&batch)?;
         }
         check_controls(env.controls)?;
-        fact_relation.record_scan(env, rows);
+        fact_relation.record_scan(env, fact.packed_examined_rows().unwrap_or(rows));
         Ok(true)
     }
 }
@@ -503,7 +515,7 @@ impl<'p> Star<'p> {
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
-        let served = self.join.run(env, selected, &mut |batch| {
+        let served = self.join.run(env, selected, false, &mut |batch| {
             for spec in specs.iter_mut() {
                 consume_spec(spec, batch, env.params, env.controls)?;
             }

@@ -24,6 +24,7 @@ pub struct LanePage {
     fields: std::sync::Arc<[String]>,
     lanes: Vec<RawLanes>,
     rows: usize,
+    packed_examined_rows: Option<usize>,
     _memory: QueryMemoryReservation,
 }
 
@@ -42,6 +43,7 @@ impl LanePage {
                 .map(lane_proof::LaneBuilder::finish)
                 .collect(),
             rows,
+            packed_examined_rows: None,
             _memory: memory,
         }
     }
@@ -51,12 +53,14 @@ impl LanePage {
         fields: std::sync::Arc<[String]>,
         lanes: Vec<RawLanes>,
         rows: usize,
+        packed_examined_rows: Option<usize>,
         memory: QueryMemoryReservation,
     ) -> Self {
         Self {
             fields,
             lanes,
             rows,
+            packed_examined_rows,
             _memory: memory,
         }
     }
@@ -89,6 +93,19 @@ impl LanePage {
     pub fn rows(&self) -> usize {
         self.rows
     }
+
+    /// Visible rows examined to produce this page, including discarded cached positions.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn examined_rows(&self) -> usize {
+        self.packed_examined_rows.unwrap_or(self.rows)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_packed(&self) -> bool {
+        self.packed_examined_rows.is_some()
+    }
 }
 
 impl MidgeRowCursor {
@@ -105,6 +122,33 @@ impl MidgeRowCursor {
         midge: &Midge,
         limit: usize,
         controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<LanePage>, CassieError> {
+        self.try_next_lanes_inner(midge, limit, controls, None)
+    }
+
+    /// Packs a bounded page from a proven cached integer projection when selective.
+    /// The caller must apply the ordinary predicate to every emitted row.
+    ///
+    /// # Errors
+    /// Returns request-control, storage and admission errors.
+    #[doc(hidden)]
+    pub fn try_next_lanes_with_integer_filter(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &StorageRequestContext<'_>,
+        field: &str,
+        bounds: std::ops::RangeInclusive<i64>,
+    ) -> Result<Option<LanePage>, CassieError> {
+        self.try_next_lanes_inner(midge, limit, controls, Some((field, bounds)))
+    }
+
+    fn try_next_lanes_inner(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &StorageRequestContext<'_>,
+        filter: Option<(&str, std::ops::RangeInclusive<i64>)>,
     ) -> Result<Option<LanePage>, CassieError> {
         check_controls(controls)?;
         if self.storage != CursorStorage::Row || self.pending.is_some() || limit == 0 {
@@ -124,7 +168,7 @@ impl MidgeRowCursor {
         };
         let result = match &resolved {
             lane_proof::LaneSelection::Proven(proof) => {
-                self.read_lanes_cached(midge, limit, controls, proof)
+                self.read_lanes_cached(midge, limit, controls, proof, filter)
             }
             _ => Ok(None),
         };
@@ -174,6 +218,7 @@ impl MidgeRowCursor {
                 .map(lane_proof::LaneBuilder::finish)
                 .collect(),
             rows,
+            packed_examined_rows: None,
             _memory: memory,
         }))
     }

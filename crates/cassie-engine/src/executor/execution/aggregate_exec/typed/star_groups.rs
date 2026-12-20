@@ -116,7 +116,25 @@ pub(in crate::executor::execution) fn try_execute(
             mul(inputs.len(), size_of::<State>())?,
         )?,
     };
-    if !join.run(env, selected, &mut |batch| fold.batch(env, batch))? {
+    let pack_cached_facts = !plan.grouping_subtotal
+        && inputs.iter().all(|input| {
+            input.filter.is_none()
+                && matches!(input.template, State::Count(_) | State::Sum { .. })
+                && input.column.as_ref().is_none_or(|name| {
+                    types.fields.iter().any(|field| {
+                        &field.name == name
+                            && matches!(
+                                field.data_type,
+                                crate::types::DataType::SmallInt
+                                    | crate::types::DataType::Int
+                                    | crate::types::DataType::BigInt
+                            )
+                    })
+                })
+        });
+    if !join.run(env, selected, pack_cached_facts, &mut |batch| {
+        fold.batch(env, batch)
+    })? {
         return Ok(None);
     }
     let Fold {

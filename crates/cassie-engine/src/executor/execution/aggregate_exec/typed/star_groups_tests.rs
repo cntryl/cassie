@@ -476,7 +476,7 @@ fn should_count_the_examined_fact_rows_when_packed_star_output_is_empty() {
     let warm_after = cassie.runtime.snapshot();
 
     // Assert
-    assert!(cold.is_empty());
+    assert_eq!(cold, Vec::<Vec<Value>>::new());
     assert_eq!(warm, cold);
     assert_eq!(
         warm_after.read_paths.collection_scan_rows - warm_before.read_paths.collection_scan_rows,

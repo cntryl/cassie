@@ -475,6 +475,18 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     };
     crate::executor::execution::projected_read::prune_stream(&mut stream, plan.filter.as_ref());
+    if cassie.runtime.limits().parallel_aggregation_workers <= 1
+        && prepared.specs.iter().all(|spec| {
+            matches!(spec.state, State::Count(_) | State::Sum { .. })
+                && spec.filter.is_none()
+                && spec.distinct.is_none()
+                && spec.expression.is_none()
+        })
+    {
+        if let Some(predicate) = plan.filter.as_ref() {
+            stream.pack_cached_integer_where(predicate, |reference, stored| reference == stored);
+        }
+    }
     let diagnostic = workers::consume_stream(
         cassie,
         stream,

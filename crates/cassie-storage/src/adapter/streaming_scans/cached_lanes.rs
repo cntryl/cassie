@@ -6,9 +6,14 @@
 //! fill copies each decoded page and stores the whole relation once the
 //! scan ends without meeting a row outside the proof.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use super::{lane_proof, typed_lanes::LanePage, CursorStorage, MidgeRowCursor};
+use super::{
+    lane_proof,
+    typed_lanes::{LanePage, DEADLINE_CHECK_ROWS},
+    CursorStorage, MidgeRowCursor, STORAGE_SCAN_PAGE_ENTRIES,
+};
 use crate::adapter::lane_cache::{CachedLanes, LaneCacheKey, LaneFill};
 use crate::adapter::{CassieError, Midge, StorageRequestContext};
 
@@ -21,7 +26,52 @@ pub(super) enum LaneCacheState {
     Serving {
         entry: Arc<CachedLanes>,
         offset: usize,
+        selection: CachedSelection,
     },
+}
+
+#[derive(Debug, Default)]
+pub(super) enum CachedSelection {
+    #[default]
+    Undecided,
+    Whole,
+    Packed {
+        column: usize,
+        bounds: RangeInclusive<i64>,
+    },
+}
+
+impl CachedSelection {
+    fn choose(
+        entry: &CachedLanes,
+        fields: &[String],
+        filter: Option<&(&str, RangeInclusive<i64>)>,
+    ) -> Self {
+        let Some((field, bounds)) = filter else {
+            return Self::Whole;
+        };
+        let Some(column) = fields.iter().position(|name| name.as_str() == *field) else {
+            return Self::Whole;
+        };
+        if !entry.all_valid_integers() {
+            return Self::Whole;
+        }
+        let values = entry.integer_column(column);
+        let sample = &values[..values.len().min(DEADLINE_CHECK_ROWS)];
+        // The one-page sample bounds the overhead of declining a dense filter.
+        if sample
+            .iter()
+            .filter(|value| bounds.contains(*value))
+            .count()
+            > sample.len() / 2
+        {
+            return Self::Whole;
+        }
+        Self::Packed {
+            column,
+            bounds: bounds.clone(),
+        }
+    }
 }
 
 impl MidgeRowCursor {
@@ -31,12 +81,34 @@ impl MidgeRowCursor {
         limit: usize,
         controls: &StorageRequestContext<'_>,
         proof: &lane_proof::LaneProof,
+        filter: Option<(&str, RangeInclusive<i64>)>,
     ) -> Result<Option<LanePage>, CassieError> {
         if matches!(self.lane_cache, LaneCacheState::Undecided) {
             self.lane_cache = self.decide_lane_cache(midge, proof);
         }
-        let limit = limit.min(super::STORAGE_SCAN_PAGE_ENTRIES);
-        if let LaneCacheState::Serving { entry, offset } = &mut self.lane_cache {
+        let limit = limit.min(STORAGE_SCAN_PAGE_ENTRIES);
+        if let LaneCacheState::Serving {
+            entry,
+            offset,
+            selection,
+        } = &mut self.lane_cache
+        {
+            if matches!(selection, CachedSelection::Undecided) {
+                *selection = CachedSelection::choose(entry, proof.names(), filter.as_ref());
+            }
+            if let CachedSelection::Packed { column, bounds } = selection {
+                if !filter.as_ref().is_some_and(|(field, current)| {
+                    *field == proof.names()[*column].as_str() && current == &*bounds
+                }) {
+                    return Err(CassieError::Execution(
+                        "a packed cached scan cannot change its predicate".to_owned(),
+                    ));
+                }
+                let page = pack_page(entry, proof, *offset, limit, controls, *column, bounds)?;
+                *offset += page.examined_rows();
+                self.exhausted = *offset == entry.rows();
+                return Ok(Some(page));
+            }
             let start = *offset;
             let end = start.saturating_add(limit).min(entry.rows());
             let memory = controls.reserve_query_memory(entry.slice_bytes(start, end))?;
@@ -49,6 +121,7 @@ impl MidgeRowCursor {
                 Arc::clone(proof.names()),
                 lanes,
                 end - start,
+                None,
                 memory,
             )));
         }
@@ -88,7 +161,11 @@ impl MidgeRowCursor {
             proof: proof.cache_key(),
         };
         match midge.lane_cache.lookup(key, epoch, epochs) {
-            Ok(entry) => LaneCacheState::Serving { entry, offset: 0 },
+            Ok(entry) => LaneCacheState::Serving {
+                entry,
+                offset: 0,
+                selection: CachedSelection::Undecided,
+            },
             Err(Some(fill)) => LaneCacheState::Filling(fill),
             Err(None) => LaneCacheState::Off,
         }
@@ -104,6 +181,45 @@ impl MidgeRowCursor {
             _ => Ok(()),
         }
     }
+}
+
+fn pack_page(
+    entry: &CachedLanes,
+    proof: &lane_proof::LaneProof,
+    start: usize,
+    limit: usize,
+    controls: &StorageRequestContext<'_>,
+    column: usize,
+    bounds: &RangeInclusive<i64>,
+) -> Result<LanePage, CassieError> {
+    let values = entry.integer_column(column);
+    let mut positions = [0; STORAGE_SCAN_PAGE_ENTRIES];
+    let mut kept = 0;
+    let mut end = start;
+    for (position, value) in values.iter().enumerate().skip(start) {
+        if (position - start).is_multiple_of(DEADLINE_CHECK_ROWS) {
+            controls.check_interruption()?;
+        } else if controls.is_canceled() {
+            return Err(CassieError::QueryCanceled);
+        }
+        end = position + 1;
+        if bounds.contains(value) {
+            positions[kept] = position;
+            kept += 1;
+            if kept == limit {
+                break;
+            }
+        }
+    }
+    let (lanes, memory) = entry.pack_integers(&positions[..kept], controls)?;
+    controls.check_interruption()?;
+    Ok(LanePage::from_lanes(
+        Arc::clone(proof.names()),
+        lanes,
+        kept,
+        Some(end - start),
+        memory,
+    ))
 }
 
 impl Midge {

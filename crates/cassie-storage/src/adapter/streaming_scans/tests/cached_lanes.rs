@@ -348,3 +348,39 @@ fn should_leave_a_refused_cached_page_available() {
         cassie_core::types::Value::Int64(40)
     );
 }
+
+#[test]
+fn should_refuse_a_changed_cached_predicate_after_output() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, owner) = projected_fixture(false);
+    let mut cursor = projected_cursor(&midge);
+    cursor
+        .try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 4..=4)
+        .expect("read")
+        .expect("eligible");
+
+    // Act
+    let changed =
+        cursor.try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 9..=9);
+    let removed = cursor.try_next_lanes(&midge, 2, &owner.context());
+    let continued = cursor
+        .try_next_lanes_with_integer_filter(&midge, 2, &owner.context(), "qty", 4..=4)
+        .expect("continue")
+        .expect("eligible");
+
+    // Assert
+    assert!(matches!(
+        changed,
+        Err(crate::adapter::CassieError::Execution(_))
+    ));
+    assert!(matches!(
+        removed,
+        Err(crate::adapter::CassieError::Execution(_))
+    ));
+    assert_eq!(continued.rows(), 1);
+    assert_eq!(
+        continued.lanes()[0].value_at(0),
+        cassie_core::types::Value::Int64(80)
+    );
+}

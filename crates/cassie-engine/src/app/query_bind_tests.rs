@@ -438,7 +438,7 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
     let before_bind = cassie.runtime.snapshot().plan_cache;
 
     // Act
-    cassie
+    let error = cassie
             .validate_pgwire_bind_with_controls_and_describe_key(
                 &session,
                 parsed,
@@ -448,10 +448,11 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
                 &controls,
                 Some(&describe_key),
             )
-            .expect("different parameter OID is a live replan, not the old plan");
+            .expect_err("different parameter OID must not reuse the Describe plan");
     let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
+    assert_eq!(error.descriptor().sql_state, "42601");
     assert_eq!(
             after_bind.hits - before_bind.hits,
             0,
@@ -459,8 +460,8 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
     );
     assert_eq!(
             after_bind.entries - before_bind.entries,
-            1,
-            "parameter OID mismatch must add one live DML plan entry"
+            0,
+            "parameter OID mismatch must not publish a live DML plan entry"
     );
 }
 
@@ -707,6 +708,97 @@ fn should_reuse_prepared_dml_plan_across_repeated_data_epochs() {
             "repeated executions must not add plan entries"
     );
     assert_eq!(rows, vec![vec![Value::Int64(17)]]);
+}
+
+#[test]
+fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_plan_key_reuse() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE prepared_dml_repeatable_snapshot (id INT PRIMARY KEY, n BIGINT)",
+        "INSERT INTO prepared_dml_repeatable_snapshot VALUES (1, 10)",
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE",
+        "SELECT n FROM prepared_dml_repeatable_snapshot",
+    ] {
+        cassie.execute_sql(&session, sql, Vec::new()).expect(sql);
+    }
+    assert!(session.transaction_catalog_snapshot().is_some());
+    let writer = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &writer,
+            "DROP TABLE prepared_dml_repeatable_snapshot",
+            Vec::new(),
+        )
+        .expect("drop published target outside transaction");
+    cassie
+        .execute_sql(
+            &writer,
+            "CREATE TABLE prepared_dml_repeatable_snapshot (id INT PRIMARY KEY, replacement BIGINT)",
+            Vec::new(),
+        )
+        .expect("replace published target outside transaction");
+    let parsed = crate::sql::parse_statement(
+        "UPDATE prepared_dml_repeatable_snapshot SET n = n + $1 WHERE id = 1",
+    )
+    .expect("parse snapshot DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let before = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    let snapshot_key = cassie
+        .prepared_dml_plan_cache_key_for_session(
+            &session,
+            &parsed,
+            fingerprint,
+            &[20],
+        );
+    cassie
+        .describe_pgwire_parsed_statement_for_session(
+            &session,
+            parsed.clone(),
+            fingerprint,
+            &[20],
+        )
+        .expect("Describe must use the retained snapshot catalog");
+    cassie
+        .validate_pgwire_bind_with_controls_and_describe_key(
+            &session,
+            parsed,
+            fingerprint,
+            &[20],
+            &[Value::Int64(3)],
+            &controls,
+            snapshot_key.as_ref(),
+        )
+        .expect("Bind must compile cold against the retained snapshot catalog");
+    let after = cassie.runtime.snapshot().plan_cache;
+    let snapshot_rows = cassie
+        .execute_sql(
+            &session,
+            "SELECT n FROM prepared_dml_repeatable_snapshot",
+            Vec::new(),
+        )
+        .expect("snapshot catalog and row view remain readable")
+        .rows()
+        .to_vec();
+
+    // Assert
+    assert!(snapshot_key.is_none());
+    assert_eq!(
+        after.hits - before.hits,
+        0,
+        "snapshot-bound DML must not reuse a live plan"
+    );
+    assert_eq!(
+        after.entries - before.entries,
+        0,
+        "snapshot-bound DML must not publish a live plan key"
+    );
+    assert_eq!(snapshot_rows, vec![vec![Value::Int64(10)]]);
 }
 
 #[test]

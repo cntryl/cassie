@@ -442,6 +442,172 @@ fn should_reject_prepared_dml_shadow_target_before_bind_complete() {
 }
 
 #[test]
+fn should_reject_prepared_dml_stale_descriptor_refresh_across_target_replacement() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        for sql in [
+            "CREATE TABLE pgwire_dml_stale_descriptor_target (id INT PRIMARY KEY, n BIGINT)",
+            "INSERT INTO pgwire_dml_stale_descriptor_target VALUES (1, 10)",
+        ] {
+            harness
+                .cassie
+                .execute_sql(&harness.session, sql, Vec::new())
+                .expect(sql);
+        }
+        send_parameter_parse(
+            &mut client,
+            b"UPDATE pgwire_dml_stale_descriptor_target SET n = n + $1 WHERE id = 1",
+            &[20],
+        )
+        .await;
+        send_statement_describe(&mut client).await;
+        client.send(b'S', &[]).await;
+        let described = client.through_ready().await;
+        assert!(
+            described.iter().all(|(tag, _)| *tag != b'E'),
+            "Describe unexpectedly failed: {described:?}"
+        );
+
+        harness
+            .cassie
+            .execute_sql(
+                &harness.session,
+                "DROP TABLE pgwire_dml_stale_descriptor_target",
+                Vec::new(),
+            )
+            .expect("drop stale target");
+        harness
+            .cassie
+            .execute_sql(
+                &harness.session,
+                "CREATE TABLE pgwire_dml_stale_descriptor_target (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("replace stale target");
+
+        // Act
+        send_bind(
+            &mut client,
+            &[1],
+            &[Some(3_i64.to_be_bytes().to_vec())],
+            &[],
+        )
+        .await;
+        client.send(b'S', &[]).await;
+        let bound = client.through_ready().await;
+
+        // Assert
+        assert!(
+            bound.iter().all(|(tag, _)| *tag != b'2'),
+            "stale descriptor refresh must not publish BindComplete: {bound:?}"
+        );
+        assert!(
+            bound.iter().any(|(tag, body)| {
+                *tag == b'E'
+                    && body
+                        .split(|byte| *byte == 0)
+                        .any(|field| field == b"C42601")
+            }),
+            "stale target replacement must return SQLSTATE 42601: {bound:?}"
+        );
+        assert_eq!(
+            harness
+                .query(
+                    "SELECT n FROM pgwire_dml_stale_descriptor_target",
+                )
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_reject_prepared_dml_nonempty_result_format_refresh_across_target_replacement() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        for sql in [
+            "CREATE TABLE pgwire_dml_format_refresh_target (id INT PRIMARY KEY, n BIGINT)",
+            "INSERT INTO pgwire_dml_format_refresh_target VALUES (1, 10)",
+        ] {
+            harness
+                .cassie
+                .execute_sql(&harness.session, sql, Vec::new())
+                .expect(sql);
+        }
+        send_parameter_parse(
+            &mut client,
+            b"UPDATE pgwire_dml_format_refresh_target SET n = n + $1 WHERE id = 1 RETURNING n",
+            &[20],
+        )
+        .await;
+        send_statement_describe(&mut client).await;
+        client.send(b'S', &[]).await;
+        let described = client.through_ready().await;
+        assert!(
+            described.iter().all(|(tag, _)| *tag != b'E'),
+            "Describe unexpectedly failed: {described:?}"
+        );
+
+        harness
+            .cassie
+            .execute_sql(
+                &harness.session,
+                "DROP TABLE pgwire_dml_format_refresh_target",
+                Vec::new(),
+            )
+            .expect("drop format-refresh target");
+        harness
+            .cassie
+            .execute_sql(
+                &harness.session,
+                "CREATE TABLE pgwire_dml_format_refresh_target (id INT PRIMARY KEY, n BIGINT)",
+                Vec::new(),
+            )
+            .expect("replace format-refresh target");
+
+        // Act
+        send_bind(
+            &mut client,
+            &[1],
+            &[Some(3_i64.to_be_bytes().to_vec())],
+            &[0],
+        )
+        .await;
+        client.send(b'S', &[]).await;
+        let bound = client.through_ready().await;
+
+        // Assert
+        assert!(
+            bound.iter().all(|(tag, _)| *tag != b'2'),
+            "nonempty result-format refresh must not publish BindComplete: {bound:?}"
+        );
+        assert!(
+            bound.iter().any(|(tag, body)| {
+                *tag == b'E'
+                    && body
+                        .split(|byte| *byte == 0)
+                        .any(|field| field == b"C42601")
+            }),
+            "format-refresh target replacement must return SQLSTATE 42601: {bound:?}"
+        );
+        assert_eq!(
+            harness
+                .query(
+                    "SELECT n FROM pgwire_dml_format_refresh_target",
+                )
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
+        harness.stop().await;
+    });
+}
+
+#[test]
 fn should_preserve_parameter_count_precedence_before_result_formats() {
     run_test(async {
         // Arrange

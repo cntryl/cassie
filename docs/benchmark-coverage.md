@@ -1195,3 +1195,39 @@ conflict and EXCLUDED route in the engine on stationary tables.
 | Predicate classification and RETURNING types, `write::{equality,returning_types}` | Keyed UPDATE/DELETE candidate selection, staged composite equality, and array-aware RETURNING input preparation | Conjunction and equality extraction, exact and parsed field names | Wider predicate and output schemas | Existing keyed UPDATE and array RETURNING tests. New upserts verify adjacent typed results | Top-level AND order, OR and NULL refusal, reverse equality, exact name precedence, typed misses | Implemented | The upsert fixture returns scalar and text values from proposals with a JSON field. The crate's RETURNING type helper attaches input metadata for schemas with array columns. Engine owns the final projected column types and row admission |
 | Array update shape, `write::array_assignment` | UPDATE array elements and slices after binding | In-bounds advance, growth and refusal | Decode, grow and replace stored arrays | Existing UPDATE array suites | Nonstandard lower bounds, NULL gaps, JSON array element shape, source length and resource SQLSTATE | Implemented | Core owns stored array codec and absolute dimension limits. Engine owns assignment expression evaluation and staged writes |
 | Referential actions, row-wait witness capture, and truncate scope, `write::{referential_action,referential_row_wait,truncate}` | DELETE/UPDATE constraint handling, wait and recheck for shared publication, TRUNCATE dependencies | Stored action admission and default policy | Catalog-backed reverse witnesses and cyclic graph expansion | Existing cascade, staged DELETE/UPDATE, row-wait and TRUNCATE suites | Exact action, changed versus unchanged witness, reservation release, cycle and case deduplication, first missing reference | Implemented | Engine owns parent lookups, locking, waits and Midge commit. The batch parent lookup in #1872 is separate engine/storage work |
+
+### Mutations optimization targets
+
+Six alternating A/B pairs reduced EXCLUDED construction by
+24.45% for eight fields, 20.95% for 64 dense fields, and 26.07%
+for 64 sparse fields. Early encoder failures improved 12.44%.
+The dense composed payload fell 13.07% and the sparse composed
+payload fell 21.91%. The first compact and wide upsert medians
+moved +0.44% and −0.62%. Fresh upsert pairs retain the same exact
+result and work contracts.
+
+Five-second profiles on B found 110 top frames in hash-table
+growth for the 64-field dense kernel, 161 for sparse, and 74 for
+the composed dense rows. Field-name comparisons and canonicalization
+also contribute. Jev selected pre-sizing the EXCLUDED result map
+from the proposed object's field count (0.88). Each proposed map
+key yields one distinct qualified result key. The caller already
+charges those entries, and missing schema fields can add entries.
+Keep the decoder order, first matching declared type, exact
+stored-name spelling, and empty result for a non-object proposal.
+
+| Workload | B median | Candidate median goal |
+| --- | ---: | ---: |
+| EXCLUDED, eight fields | 1.126 µs | ≤1.04 µs |
+| EXCLUDED, 64 dense fields | 8.94 µs | ≤8.23 µs |
+| Dense payload and EXCLUDED, per row | 31.59 µs | ≤30.01 µs |
+| Compact indexed upsert | 376.68 µs | Paired median and p95 within the 5% regression guard |
+| Wide indexed upsert | 1.403 ms | Paired median and p95 within the 5% regression guard |
+
+Require at least five faster pairs out of six for a claimed gain,
+a paired median reduction of at least 5%, and a change beyond
+twice the median absolute deviation. Guard sparse EXCLUDED,
+encoder diagnostics and unrelated mutation paths against a
+repeatable median or p95 increase above 5%. Preserve exact
+rows, lookup and publication counters, cache behavior and
+tracked query memory.

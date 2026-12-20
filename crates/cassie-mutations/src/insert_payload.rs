@@ -83,10 +83,10 @@ pub fn build_excluded_arguments<F>(
     field_type: impl Fn(&F) -> &DataType,
     mut decode_value: impl FnMut(&serde_json::Value, Option<&DataType>) -> Value,
 ) -> HashMap<String, Value> {
-    let mut output = HashMap::new();
     let Some(object) = payload.as_object() else {
-        return output;
+        return HashMap::new();
     };
+    let mut output = HashMap::with_capacity(object.len());
 
     for field in fields
         .iter()

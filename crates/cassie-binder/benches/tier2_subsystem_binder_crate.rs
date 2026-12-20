@@ -1,3 +1,16 @@
+#[path = "binder_workloads/catalog_fixtures.rs"]
+mod catalog_fixtures;
+#[path = "binder_workloads/coercion_fixtures.rs"]
+mod coercion_fixtures;
+#[path = "binder_workloads/namespace_fixtures.rs"]
+mod namespace_fixtures;
+#[path = "binder_workloads/rewrite_fixtures.rs"]
+mod rewrite_fixtures;
+#[path = "binder_workloads/stored_definition_fixtures.rs"]
+mod stored_definition_fixtures;
+#[path = "binder_workloads/tier2.rs"]
+mod tier2;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -58,6 +71,7 @@ fn main() {
             },
         );
     }
+    tier2::run(&mut runner);
     runner.finish();
 }
 

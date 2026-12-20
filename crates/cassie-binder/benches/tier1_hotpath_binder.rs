@@ -1,3 +1,14 @@
+#[path = "binder_workloads/alias_fixtures.rs"]
+mod alias_fixtures;
+#[path = "binder_workloads/definition_fixtures.rs"]
+mod definition_fixtures;
+#[path = "binder_workloads/namespace_fixtures.rs"]
+mod namespace_fixtures;
+#[path = "binder_workloads/tier1.rs"]
+mod tier1;
+#[path = "binder_workloads/type_fixtures.rs"]
+mod type_fixtures;
+
 use cassie_bench_support::{performance_benchmarks, stress};
 use cassie_binder::conditional::common_case_type;
 use cassie_core::types::DataType;
@@ -29,6 +40,7 @@ fn main() {
             TYPES_PER_SAMPLE
         });
     }
+    tier1::run(&mut runner);
     runner.finish();
 }
 

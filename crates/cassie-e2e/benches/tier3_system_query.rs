@@ -36,6 +36,8 @@ const ANN_RECALL_FLOOR: f64 = 0.90;
 
 #[path = "support/ann_recall.rs"]
 mod ann_recall;
+#[path = "tier3_system_query/binder.rs"]
+mod binder;
 #[path = "support/column_diagnostics.rs"]
 mod column_diagnostics;
 #[path = "tier3_system_query/ddl.rs"]
@@ -66,6 +68,7 @@ fn main() {
     expressions::run(&mut runner);
     planner::run(&mut runner);
     search::run(&mut runner);
+    binder::run(&mut runner);
     let core_cases = CoreCases::select(&runner);
     let join_case = selected_case(&runner, "vectorized_join_query");
     let time_series_cases = TimeSeriesCases::select(&runner);

@@ -34,6 +34,8 @@ macro_rules! scenario {
     };
 }
 
+#[path = "performance_benchmark_catalog_binder.rs"]
+mod binder_cases;
 #[path = "performance_benchmark_catalog_catalog.rs"]
 mod catalog_cases;
 #[path = "performance_benchmark_catalog_core.rs"]
@@ -84,6 +86,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(expression_cases::KERNELS)
         .chain(planner_cases::KERNELS)
         .chain(search_cases::KERNELS)
+        .chain(binder_cases::KERNELS)
         .chain(tier2::SCENARIOS)
         .chain(core_cases::BATCHES)
         .chain(runtime_cases::SUBSYSTEMS)
@@ -95,6 +98,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(expression_cases::SUBSYSTEMS)
         .chain(planner_cases::SUBSYSTEMS)
         .chain(search_cases::SUBSYSTEMS)
+        .chain(binder_cases::SUBSYSTEMS)
         .chain(tier2_application::SCENARIOS)
         .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)
@@ -104,6 +108,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .chain(expression_cases::EMBEDDED)
         .chain(planner_cases::EMBEDDED)
         .chain(search_cases::EMBEDDED)
+        .chain(binder_cases::EMBEDDED)
         .chain(tier4::SCENARIOS)
         .chain(tier5::SCENARIOS)
         .chain(tier5::LEGACY_SCENARIOS)

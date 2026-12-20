@@ -19,8 +19,9 @@ optimization result. See [how to run the benchmarks](benchmarks.md) and the
 | 7 | cassie-embeddings | Reviewed, accepted for the next crate |
 | 8 | cassie-expressions | Reviewed, accepted for the next crate |
 | 9 | cassie-planner | Reviewed, accepted for the next crate |
-| 10 | cassie-search | Measured, awaiting review |
-| 11–15 | cassie-binder, cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
+| 10 | cassie-search | Reviewed, accepted for the next crate |
+| 11 | cassie-binder | Audit complete, benchmark qualification in progress |
+| 12–15 | cassie-maintenance, cassie-mutations, cassie-storage, cassie-executor | Pending |
 
 ## Core audit
 
@@ -959,3 +960,35 @@ and +0.96%. Ranked retrieval still reads three posting blocks and
 fetches eight rows from 32 candidates. The computed score still uses
 one scalar seek over 32 rows. Peak query memory is 33,383 and 135,638
 bytes respectively, with zero result-cache hits and zero fallbacks.
+
+## Binder audit
+
+The original crate kernels score one `INT` and `BIGINT` common-type
+selection and resolve 128 qualified references across two 64-field
+namespaces. The alias workload performs 32 complete fixture invocations
+per sample and checks exact physical names. Its ambiguity and miss
+oracles run before timing. The engine's `sql_binder/128` binds already
+parsed statements with three fields, a predicate, ordering and a
+limit. Its fixture has no aliased relation, so it bypasses the changed
+namespace lowering. `parameter_type_admission/128` checks already
+declared wire OIDs. Those engine benchmarks provide surrounding
+controls. The logical and physical plan variants belong to planning.
+
+The only binder production delta from `3d764419` to `46ba6fa4` is in
+`aliases::resolve_reference`. B reuses the extracted qualifier and
+finds a field and its second match in a single iterator pass. The
+original A checked duplicates before finding each match. Both must
+preserve the exact error and original reference spelling, especially
+for duplicate `_id`, shadowed and hidden fields, and names deferred
+to the catalog. The comparator restores the original production code
+and retains the current duplicate-identity regression.
+
+| Behavior and owner | Callers | Tier 1 | Tier 2 | Tier 3 | Variations and oracle | Status | Exclusion |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qualifier encoding and positional field maps, `aliases::{qualifier,ordered_fields}` | Engine alias admission, source namespaces, result-shape and execution lowering | Identifier encoding, positional prefix and overflow | Aliased join and wide projection | Wide aliased cold read | Exact visible-to-physical pairs, declaration order, quoted case, unchanged row spelling and typed overflow | In qualification | Identifier grammar and canonical SQL spelling are covered by the SQL crate |
+| Qualified, bare and outer reference resolution, `aliases::{resolve_reference,resolve_reference_with_outer}` | Engine `aliases` projection, predicate and join lowering, nested-query scope | Narrow and wide lookups, first and late matches, miss, ambiguity, hidden, local and correlated paths | Inherited qualified batch, join and correlated rewrite | Cold indexed alias read and correlated query | Exact physical names, typed errors, duplicate reserved identity, passthrough spelling and local qualifier precedence | In qualification | The engine discovers concrete sources and catalog-owned names. The crate decides the alias namespace behavior |
+| Expression traversal and row expansion, `aliases/rewrite` | Aliased SELECT, JOIN ON, projection slots and nested statements | Leaf resolution above | Mixed and wide JOIN expressions, row comparison, correlated callback and rejection | Cold indexed alias read and correlated query | Complete rewritten AST, retained projection slots, ordered row fields, nested callback and error order | In qualification | Concrete nested source discovery, set and aggregate planning, and SQL evaluation use their own owners |
+| CASE-like type policy and conditional carriers, `conditional` | Engine type inference, CASE, COALESCE, NULLIF, GREATEST, LEAST, set and join outputs, typed executor | Common numeric and character types, equal descriptors and invalid domains | Mixed CASE-like and COALESCE coercion | Correlated conditional projection and existing SQL suites | Null propagation, numeric widening, exact typed carriers, arity and incompatible type diagnostics | In qualification | Full function and operator overload resolution, parameter constraints and run-time conversion are engine policy |
+| Database and type scope, `BindingContext`, `catalog_scope`, `parser` | Session entitlements, stored view and projection reparse, catalog-scoped composite, domain and enum resolution | Scope and scope-order controls where isolated | Scoped parsing with real catalog, type shadowing and callback admission | Existing stored definition suites | Ordered path, explicit database, exact type descriptor and invalid qualified names | In qualification | The parser and attachment conversion have SQL-crate measurements. The embedded runtime catalog owns SQL session and stored-query orchestration |
+| Persisted definition and CHECK admission, `definition_guard`, `check_comparison` | New and reloaded index, view, rollup, routine and CHECK definitions | Accepted and rejected parsed definitions and CHECK shapes | Published and legacy definition batch | Existing schema and constraint suites | Exact supported syntax, typed failure and original cast/operand metadata at the binder boundary | In qualification | The guarded AST traversal lives in the SQL crate. Publication, storage and execution belong to their existing owners |
+| CTE identity, physical collection identity and concrete AST attachments, `cte_identity`, `source_identity`, `ast` | Engine CTE resolution, physical source admission, typed planner and executor AST aliases | — | Checked alias and scoped parsing batches | Correlated CTE and indexed alias SQL | One-component versus qualified identities, quoted labels, aliased source shape | Associated | Type aliases add no runtime work. Identity helpers delegate spelling or peel a source wrapper. Source discovery and CTE planning have separate owners |

@@ -187,6 +187,8 @@ instrumented runtime counters.
    separately. Preserve its existing persisted semantics.
    [Feedback work](https://github.com/cntryl/cassie/issues/1856)
 
+   [Tier 3 disabled result-cache key results](../tier3-disabled-result-key-2026-12-20/README.md)
+
 The two embedded profile passes used 997 Hz and 197 Hz in separate loops
 after timing. The historical parity matrix puts the largest absolute
 p95 gaps at 443 µs for the reverse permission query, 346 µs for monthly

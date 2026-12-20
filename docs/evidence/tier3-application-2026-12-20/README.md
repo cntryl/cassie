@@ -174,6 +174,8 @@ instrumented runtime counters.
    lower peak on the reverse query.
    [Indexed traversal scope](https://github.com/cntryl/cassie/issues/1854)
 
+   [Tier 3 indexed permission query results](../tier3-rbac-terminal-2026-12-20/README.md)
+
 4. **Avoid statement work that buys nothing in the active mode.**
    With SQL result caching disabled, eligible reads can still build
    and reserve an execution-result cache key before the disabled

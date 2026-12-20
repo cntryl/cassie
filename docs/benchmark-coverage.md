@@ -1077,3 +1077,61 @@ verify the work performed per statement.
 | Aggregate state, result payload, and persisted identity, `rollups::{incremental,group_payload,row_identity}` | Per-group indexed refresh, rebuild and rollup output | Stable bucket and group identity | Small and larger mixed COUNT, SUM, MIN and MAX payloads | Incremental update with exact rollup result plus existing full-refresh capacity workload | Null inputs, order independence, integer overflow, JSON payload and exact identity | Implemented | Disk refresh has a separate Tier 5 source-row cadence and retention configuration |
 | Materialized projection schema, output, definitions, and index eligibility, `projections` | Generation build, update, index matching and reload | Projection metadata and identity decisions | Small and wide reference, schema and output batches | Existing materialized projection SQL and lifecycle suites | Traversal order, duplicate references, output relabeling, type and index admission, identity sensitivity to case and position | Implemented | Publication and storage are engine-owned lifecycle operations. Existing integration suites verify their coupled result |
 | Manifest admission, verification scope, and repair, `projections::{manifest,verification,repair_plan}` | Engine generation verification, administrative repair and output selection | Metadata decision fixture | Small and wide projection decision batches | Existing verification and repair suites plus full-verification capacity workload | Exact version, generation and collection checks, refusal paths, repair scope and consent | Implemented | The crate validates metadata and plans bounded work. Reading storage, executing repair, and publishing generations use existing engine owners |
+
+### Maintenance optimization targets
+
+The six alternating A/B pairs put short duration parsing at 11.56 ns
+and mixed-case parsing at 12.72 ns. B reduced their paired medians
+by 37.50% and 34.01%. The inherited window batch reached 31.56 ns
+per plan, down 18.85%. The fresh cutoff pairs put B at 30.79 ns,
+down 20.69%. Explicit enforcement and incremental rollup moved
++0.06% and +0.93% at the median.
+
+Five-second samples on B put 2,613 short-parser top frames and 817
+window-batch top frames in Unicode whitespace splitting. The
+`parse_duration` function itself accounted for 1,470 and 428 top
+frames. Jev selected changing the already extracted unit (0.64).
+Keep the whitespace and signed-number parser. Recognize the trailing
+ASCII plural byte and dispatch by the remaining byte length before
+one case-insensitive exact comparison. Probe UTF-8 unit boundaries,
+repeated suffixes, and malformed input precedence.
+
+| Workload | B median | Candidate median goal |
+| --- | ---: | ---: |
+| Short duration text | 11.56 ns | ≤10.64 ns |
+| Mixed-case and plural duration text | 12.72 ns | ≤11.71 ns |
+| Inherited window batch, per plan | 31.56 ns | ≤29.98 ns |
+| Cutoff calculation | 30.79 ns | ≤29.25 ns |
+| Explicit retention, 100k rows | 82.65 ms | ≤86.78 ms guard |
+| Incremental rollup update, 100k rows | 568.77 µs | ≤597.20 µs guard |
+
+Require at least five faster pairs out of six for a claimed gain,
+a paired median reduction of at least 5%, and an effect greater
+than twice the median absolute deviation. Guard the valid Unicode,
+malformed, unknown-unit, overflow, composed policy and embedded
+cases against repeatable median or p95 increases above 5%.
+Preserve exact seconds, cutoff instants and messages, persisted
+progress, scan and rollup work, and tracked query memory.
+
+The unit-dispatch trial `fd7ef52d` missed these targets. Its paired
+median moved +3.00% on short durations and +0.85% on the inherited
+window batch. The 256-policy case moved +5.44%. The mixed-case
+case improved in four pairs and its effect was within twice the
+median absolute deviation. The benchmark commit keeps B's parser.
+
+The window profile also recorded 236 top frames in `window::micros`.
+B's compiled function calls signed 128-bit division to reduce Unix
+nanoseconds to microseconds. A fresh six-pair control put B's
+timestamp conversion at 14.41 ns. Jev selected splitting whole
+seconds and the subsecond contribution (0.86). Keep the checked
+conversion at the end. For a pre-epoch instant, round its positive
+subsecond term up before adding it to floor Unix seconds. That
+preserves division toward zero across the epoch and second
+boundaries, including sub-microsecond inputs.
+
+The follow-up goals are at most 13.25 ns for timestamp conversion,
+29.98 ns for window planning, and 29.25 ns for cutoff calculation.
+The same paired acceptance rule and 5% guard apply to duration
+grammar, composed policy and both embedded statements. The
+regressions compare exact UTC microseconds and the previous
+calculation at non-UTC offsets and the supported date bounds.

@@ -71,8 +71,17 @@ pub fn millis(timestamp: OffsetDateTime) -> u64 {
 ///
 /// Returns a message when the value does not fit in `i64` microseconds.
 pub fn micros(timestamp: OffsetDateTime) -> Result<i64, String> {
-    i64::try_from(timestamp.unix_timestamp_nanos() / 1_000)
-        .map_err(|_| "retention timestamp exceeds UTC microseconds".into())
+    let seconds = timestamp.unix_timestamp();
+    let nanos = timestamp.nanosecond();
+    // Unix seconds round down. For negative instants, round the fraction up
+    // to preserve truncation toward zero.
+    let subsec_micros = if seconds < 0 {
+        nanos.div_ceil(1_000)
+    } else {
+        nanos / 1_000
+    };
+    let micros = i128::from(seconds) * 1_000_000 + i128::from(subsec_micros);
+    i64::try_from(micros).map_err(|_| "retention timestamp exceeds UTC microseconds".into())
 }
 
 /// Converts UTC microseconds back to a timestamp.
@@ -87,7 +96,8 @@ pub fn from_micros(value: i64) -> Result<OffsetDateTime, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_duration;
+    use super::{micros, parse_duration};
+    use time::{Date, OffsetDateTime, UtcOffset};
 
     #[test]
     fn should_parse_retention_durations_with_mixed_case_units() {
@@ -115,5 +125,65 @@ mod tests {
             overflow.unwrap_err(),
             "retention duration exceeds the supported range"
         );
+    }
+
+    #[test]
+    fn should_truncate_timestamp_micros_toward_zero() {
+        // Arrange
+        let inputs = [
+            (-1_000_001_001, -1_000_001),
+            (-1_000_001_000, -1_000_001),
+            (-1_000_000_999, -1_000_000),
+            (-1_000_000_000, -1_000_000),
+            (-999_999_999, -999_999),
+            (-1_001, -1),
+            (-1_000, -1),
+            (-999, 0),
+            (-1, 0),
+            (0, 0),
+            (1, 0),
+            (999, 0),
+            (1_000, 1),
+            (1_001, 1),
+            (999_999_999, 999_999),
+            (1_000_000_000, 1_000_000),
+            (1_000_000_999, 1_000_000),
+            (1_000_001_000, 1_000_001),
+            (1_000_001_001, 1_000_001),
+        ];
+        let offsets = [
+            UtcOffset::UTC,
+            UtcOffset::from_hms(5, 30, 0).expect("valid east offset"),
+            UtcOffset::from_hms(-4, 0, 0).expect("valid west offset"),
+        ];
+        let extremes = [
+            Date::MIN.midnight().assume_utc(),
+            Date::MAX
+                .with_hms_nano(23, 59, 59, 999_999_999)
+                .expect("last supported UTC instant")
+                .assume_utc(),
+        ];
+        let expected_extremes = extremes.map(|timestamp| {
+            i64::try_from(timestamp.unix_timestamp_nanos() / 1_000)
+                .map_err(|_| "retention timestamp exceeds UTC microseconds".to_owned())
+        });
+
+        // Act
+        let actual = inputs.map(|(nanos, _)| {
+            let timestamp =
+                OffsetDateTime::from_unix_timestamp_nanos(nanos).expect("valid instant");
+            offsets.map(|offset| micros(timestamp.to_offset(offset)))
+        });
+        let actual_extremes = extremes.map(micros);
+
+        // Assert
+        for ((nanos, expected), results) in inputs.into_iter().zip(actual) {
+            assert_eq!(
+                results,
+                [Ok(expected), Ok(expected), Ok(expected)],
+                "{nanos} ns"
+            );
+        }
+        assert_eq!(actual_extremes, expected_extremes);
     }
 }

@@ -334,19 +334,107 @@ pub(super) fn project_rows_to_schema(
 pub(super) fn apply_projected_distinct(
     projected: &mut crate::executor::projection::OwnedExpanded,
     controls: &QueryExecutionControls,
+    terminal_key: Option<TerminalDistinctKey>,
 ) -> Result<(), QueryError> {
     let row_count = |batches: &[Batch]| batches.iter().map(Vec::len).sum::<usize>();
     let input_rows = tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE)
         .then(|| row_count(projected.batches()));
-    projected.transform(|batches| distinct_batches(batches, controls))?;
+    let unique =
+        if let Some(key) = terminal_key.filter(|_| !controls.uses_relational_cte_boundary()) {
+            key.proves_unique(projected.batches(), controls)?
+        } else {
+            false
+        };
+    if unique {
+        projected.require_accounted_flatten(controls)?;
+    } else {
+        projected.transform(|batches| distinct_batches(batches, controls))?;
+    }
     super::ensure_query_memory_budget(controls, projected.batches())?;
+    if unique {
+        controls.check_interruption()?;
+        crate::executor::typed_batch::relational_diagnostics::publish(
+            "distinct",
+            "verified_terminal_order",
+        );
+    }
     if let Some(input_rows) = input_rows {
         tracing::trace!(target: "cassie::typed_profile", event = "projection_distinct_work",
-            path = "generic", input_rows, generic_input_rows = input_rows,
+            path = if unique { "verified_terminal_order" } else { "generic" },
+            input_rows, generic_input_rows = if unique { 0 } else { input_rows },
             output_rows = row_count(projected.batches()),
         );
     }
     Ok(())
+}
+
+/// A direct projected ordinal from a successfully completed terminal chain.
+#[derive(Clone, Copy)]
+pub(super) struct TerminalDistinctKey {
+    column: usize,
+    width: usize,
+    descending: bool,
+}
+
+impl TerminalDistinctKey {
+    pub(super) const fn new(column: usize, width: usize, descending: bool) -> Self {
+        Self {
+            column,
+            width,
+            descending,
+        }
+    }
+
+    fn proves_unique(
+        self,
+        batches: &[Batch],
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, QueryError> {
+        controls.check_interruption()?;
+        let mut previous = None;
+        for (position, row) in batches.iter().flatten().enumerate() {
+            controls.check_interruption_at(position)?;
+            let entries = row.entries();
+            let types = row.data_types();
+            if entries.len() != self.width || (!types.is_empty() && types.len() != self.width) {
+                return Ok(false);
+            }
+            let Some((_, Value::Int64(current))) = entries.get(self.column) else {
+                return Ok(false);
+            };
+            if previous.is_some_and(|prior| {
+                if self.descending {
+                    prior <= *current
+                } else {
+                    prior >= *current
+                }
+            }) {
+                return Ok(false);
+            }
+            if entries
+                .iter()
+                .enumerate()
+                .any(|(slot, (_, value))| !plain_terminal_cell(value, types.get(slot)))
+            {
+                return Ok(false);
+            }
+            previous = Some(*current);
+        }
+        controls.check_interruption()?;
+        Ok(previous.is_some())
+    }
+}
+
+const fn plain_terminal_cell(value: &Value, data_type: Option<&DataType>) -> bool {
+    match data_type {
+        None => matches!(value, Value::Int64(_) | Value::String(_) | Value::Null),
+        Some(DataType::SmallInt | DataType::Int | DataType::BigInt) => {
+            matches!(value, Value::Int64(_) | Value::Null)
+        }
+        Some(DataType::Text) => matches!(value, Value::String(_) | Value::Null),
+        Some(DataType::Null) => matches!(value, Value::Null),
+        _ => false,
+    }
 }
 
 pub(super) fn distinct_batches(

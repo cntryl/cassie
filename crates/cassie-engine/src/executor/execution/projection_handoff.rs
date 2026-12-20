@@ -136,10 +136,20 @@ impl ProjectionOutputMemory {
     }
 
     pub(super) fn retain(
-        mut self,
+        self,
         controls: &QueryExecutionControls,
         batches: &mut Vec<batch::Batch>,
     ) -> Result<QueryMemoryReservation, QueryError> {
+        self.retain_with_output_lease(controls, batches)
+            .map(|(memory, _)| memory)
+    }
+
+    /// Reports whether this projection attached a fresh reservation to its rows.
+    pub(super) fn retain_with_output_lease(
+        mut self,
+        controls: &QueryExecutionControls,
+        batches: &mut Vec<batch::Batch>,
+    ) -> Result<(QueryMemoryReservation, bool), QueryError> {
         if !self.retain {
             if self.scalar_boundary {
                 crate::executor::typed_batch::relational_diagnostics::publish(
@@ -147,7 +157,7 @@ impl ProjectionOutputMemory {
                     "scalar_expression_projection",
                 );
             }
-            return Ok(self.memory);
+            return Ok((self.memory, false));
         }
         if self.tighten {
             let retained = match check_timeout(controls)
@@ -186,7 +196,7 @@ impl ProjectionOutputMemory {
         // Operator roots now own the retained reservation; keep the legacy caller's
         // local reservation type without charging an additional body copy.
         match controls.reserve_query_memory(0) {
-            Ok(local) => Ok(local),
+            Ok(local) => Ok((local, batches.iter().any(|batch| !batch.is_empty()))),
             Err(error) => {
                 *batches = Vec::new();
                 Err(error.into())

@@ -95,9 +95,11 @@ fn plan_key(fingerprint: u64) -> PlanCacheKey {
 }
 
 fn runtime_with_capacity(entries: usize) -> RuntimeState {
-    let mut limits = crate::config::CassieRuntimeLimits::default();
-    limits.plan_cache_entries = entries;
-    RuntimeState::new(limits).unwrap()
+    RuntimeState::new(crate::config::CassieRuntimeLimits {
+        plan_cache_entries: entries,
+        ..crate::config::CassieRuntimeLimits::default()
+    })
+    .unwrap()
 }
 
 fn store(runtime: &RuntimeState, fingerprint: u64) -> Arc<PhysicalPlan> {

@@ -244,16 +244,4 @@ impl CassieSession {
             .as_ref()
             .map(|owner| Arc::clone(&owner.catalog))
     }
-
-    /// Whether this session is retaining a repeatable-read catalog snapshot.
-    ///
-    /// This is a coldness authority check for Describe/Bind planning only.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn has_transaction_catalog_snapshot(&self) -> bool {
-        self.transaction
-            .lock()
-            .repeatable_read
-            .is_some()
-    }
 }

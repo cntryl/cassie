@@ -421,9 +421,7 @@ fn should_reject_prepared_dml_shadow_target_before_bind_complete() {
         );
         assert_eq!(
             harness
-                .query(
-                    "SELECT n FROM public.pgwire_prepared_dml_authority_target",
-                )
+                .query("SELECT n FROM public.pgwire_prepared_dml_authority_target",)
                 .unwrap()
                 .rows(),
             &[vec![crate::types::Value::Int64(10)]]
@@ -513,9 +511,7 @@ fn should_reject_prepared_dml_stale_descriptor_refresh_across_target_replacement
         );
         assert_eq!(
             harness
-                .query(
-                    "SELECT n FROM pgwire_dml_stale_descriptor_target",
-                )
+                .query("SELECT n FROM pgwire_dml_stale_descriptor_target",)
                 .unwrap()
                 .rows(),
             &[] as &[Vec<crate::types::Value>]
@@ -596,9 +592,7 @@ fn should_reject_prepared_dml_nonempty_result_format_refresh_across_target_repla
         );
         assert_eq!(
             harness
-                .query(
-                    "SELECT n FROM pgwire_dml_format_refresh_target",
-                )
+                .query("SELECT n FROM pgwire_dml_format_refresh_target",)
                 .unwrap()
                 .rows(),
             &[] as &[Vec<crate::types::Value>]
@@ -613,13 +607,7 @@ fn should_preserve_parameter_count_precedence_before_result_formats() {
         // Arrange
         let (harness, mut client) = WireHarness::bind(2).await;
         send_parameter_parse(&mut client, b"SELECT $1::int", &[23]).await;
-        send_bind(
-            &mut client,
-            &[],
-            &[],
-            &[0, 0, 0],
-        )
-        .await;
+        send_bind(&mut client, &[], &[], &[0, 0, 0]).await;
 
         // Act
         client.send(b'S', &[]).await;

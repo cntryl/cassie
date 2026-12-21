@@ -25,13 +25,8 @@ pub(super) async fn validate(
     let handle = cancellation.handle();
     let session = session.clone();
     let retention = state.portal_memory_controls.clone();
-    let describe_key = if session.transaction_catalog_overlay().is_none()
-        && !session.has_transaction_catalog_snapshot()
-    {
-        state.dml_plan_cache_keys.get(&prepared.id).cloned()
-    } else {
-        None
-    };
+    // The engine ignores this key inside transaction overlays and snapshots.
+    let describe_key = state.dml_plan_cache_keys.get(&prepared.id).cloned();
     run_pgwire_blocking(cassie, "pgwire_bind_plan", move |cassie| {
         let retained = prepared;
         let owned_parameters = parameters;

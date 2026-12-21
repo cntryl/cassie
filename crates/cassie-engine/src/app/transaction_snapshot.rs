@@ -37,14 +37,6 @@ impl Cassie {
                 command_controls,
             ));
         }
-        if session.has_transaction_catalog_snapshot()
-            && Self::repeatable_catalog_surface_query(parsed)
-        {
-            return Ok((
-                super::CommandCatalogScope::enter(session, None),
-                command_controls,
-            ));
-        }
         self.ensure_session_database_access(session)?;
         self.ensure_statement_can_execute(session, parsed, controls)?;
         // Standalone setup takes the cancellable writer guard on the same

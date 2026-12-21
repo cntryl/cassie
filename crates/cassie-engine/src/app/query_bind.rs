@@ -179,10 +179,6 @@ impl Cassie {
             scoped_cassie.catalog = owner.catalog().clone();
         } else if let Some(catalog) = catalog_overlay.as_ref() {
             scoped_cassie.catalog = catalog.clone();
-        } else if let Some(snapshot) = session.transaction_catalog_snapshot() {
-            scoped_cassie.catalog = self
-                .repeatable_catalog_for_statement(session)
-                .unwrap_or_else(|| snapshot.catalog().detached_transaction_snapshot());
         }
         let physical =
             if matches!(parsed.statement, QueryStatement::Select(_)) && catalog_overlay.is_none() {
@@ -246,12 +242,6 @@ impl Cassie {
                     parameter_types,
                 )?
             };
-        if session.has_transaction_catalog_snapshot() {
-            scoped_cassie.validate_repeatable_snapshot_collection_identity(
-                session,
-                &physical.logical.collection,
-            )?;
-        }
         crate::executor::check_bound_plan_constants(&physical.logical, controls, parameters)?;
         controls.check_interruption()?;
         Ok(Some(BoundReadData {

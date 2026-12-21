@@ -363,33 +363,13 @@ impl Cassie {
                 controls,
             )?;
         }
-        let repeatable_runtime_snapshot = session.has_transaction_catalog_snapshot()
-            && session.transaction_catalog_overlay().is_none()
-            && matches!(
-                &parsed.statement,
-                QueryStatement::Select(_)
-                    | QueryStatement::Insert(_)
-                    | QueryStatement::Update(_)
-                    | QueryStatement::Delete(_)
-                    | QueryStatement::Merge(_)
-            );
-        let descriptor_owner = if catalog_statement || repeatable_runtime_snapshot {
+        let descriptor_owner = if catalog_statement {
             None
         } else {
             session.command_descriptor_snapshot(&self.publication_catalog, controls)?
         };
         let catalog = if let Some(owner) = &descriptor_owner {
             owner.catalog().clone()
-        } else if repeatable_runtime_snapshot {
-            session
-                .transaction_catalog_snapshot()
-                .and_then(|_| self.repeatable_catalog_for_statement(session))
-                .unwrap_or_else(|| {
-                    session.transaction_catalog_snapshot().map_or_else(
-                        || self.publication_catalog.clone(),
-                        |snapshot| snapshot.catalog().detached_transaction_snapshot(),
-                    )
-                })
         } else if transaction_active {
             if catalog_statement && session.transaction_catalog_overlay().is_none() {
                 session.begin_transaction_catalog_overlay(
@@ -398,12 +378,10 @@ impl Cassie {
                     guarded_table,
                     controls,
                 )?
-            } else if let Some(catalog) = session.transaction_catalog_overlay() {
-                catalog
-            } else if let Some(snapshot) = session.transaction_catalog_snapshot() {
-                snapshot.catalog().detached_transaction_snapshot()
             } else {
-                self.publication_catalog.clone()
+                session
+                    .transaction_catalog_overlay()
+                    .unwrap_or_else(|| self.publication_catalog.clone())
             }
         } else {
             self.publication_catalog.clone()
@@ -583,12 +561,6 @@ impl Cassie {
             controls,
             parameter_type_oids,
         )?;
-        if session.has_transaction_catalog_snapshot() {
-            self.validate_repeatable_snapshot_collection_identity(
-                session,
-                &physical.logical.collection,
-            )?;
-        }
         let mut output_columns = self.validated_statement_output_columns(
             session,
             &physical,

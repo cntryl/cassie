@@ -139,9 +139,7 @@ async fn validate_bind_result(
                         &prepared.parameter_types,
                         Some(describe_key),
                     )
-                    .map_err(|error| {
-                        ExtendedQueryError::cassie(&error)
-                    })?;
+                    .map_err(|error| ExtendedQueryError::cassie(&error))?;
             }
         }
         let columns =

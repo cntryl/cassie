@@ -124,8 +124,7 @@ pub(super) struct SessionState {
     prepared_directory: Option<QueryMemoryReservation>,
     pub(super) prepared_result_descriptors:
         HashMap<u64, std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>>,
-    pub(super) dml_plan_cache_keys:
-        HashMap<u64, cassie_runtime::cache::PlanCacheKey>,
+    pub(super) dml_plan_cache_keys: HashMap<u64, cassie_runtime::cache::PlanCacheKey>,
     pub(super) portals: HashMap<String, Portal>,
     portal_directory: Option<QueryMemoryReservation>,
     /// The statement each portal was bound from. A portal keeps what it needs

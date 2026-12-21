@@ -4,11 +4,13 @@ use crate::runtime::query_cache;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 use cassie_runtime::cache::ExecutionMode;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 struct Fixture {
     cassie: Option<Cassie>,
+    path: Option<PathBuf>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -18,12 +20,29 @@ impl Fixture {
         cassie.startup().expect("startup");
         Self {
             cassie: Some(cassie),
+            path: None,
+        }
+    }
+
+    /// Durable (L2) plan records exist only on local storage.
+    fn local() -> Self {
+        let path = std::env::temp_dir().join(format!("cassie-bind-cache-{}", uuid::Uuid::new_v4()));
+        let mut config = crate::config::CassieRuntimeConfig::default();
+        config.limits.cf2_plan_ttl_seconds = 60;
+        let cassie = Cassie::new_with_data_dir_and_config(path.to_str().expect("path"), config)
+            .expect("Cassie");
+        Self {
+            cassie: Some(cassie),
+            path: Some(path),
         }
     }
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
         drop(self.cassie.take());
+        if let Some(path) = self.path.take().filter(|path| path.exists()) {
+            std::fs::remove_dir_all(&path).expect("retired cache fixture");
+        }
     }
 }
 struct Evidence {
@@ -45,7 +64,11 @@ fn without_integer_signature(expr: &Expr) -> Expr {
 }
 
 fn probe(persisted: bool) -> Evidence {
-    let fixture = Fixture::new();
+    let fixture = if persisted {
+        Fixture::local()
+    } else {
+        Fixture::new()
+    };
     let cassie = fixture.cassie.as_ref().expect("live Cassie");
     let session = cassie.create_session("tester", None);
     let parsed = crate::sql::parse_statement("SELECT 2147483647::INT+1 AS n").expect("parse");

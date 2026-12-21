@@ -12,6 +12,9 @@ mod ownership_tests;
 #[cfg(test)]
 #[path = "cache_state_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "plan_cache_tests.rs"]
+mod plan_cache_tests;
 
 impl RuntimeState {
     /// # Panics

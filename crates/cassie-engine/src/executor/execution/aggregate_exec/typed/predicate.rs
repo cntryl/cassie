@@ -119,6 +119,12 @@ fn collect_between_where_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_between_where_fields(expr, schema, params, fields, memory)
         }
+        Expr::InList { expr, values, .. } => {
+            if !list_members_are_literals(values) || kind(expr) != Some(SimpleOperand::Scalar) {
+                return Ok(false);
+            }
+            collect_fields(expression, schema, fields, memory)
+        }
         Expr::Binary { left, op, right } => {
             let comparison = is_comparison(op);
             let operand = |expr: &Expr| {
@@ -233,6 +239,14 @@ fn simple_comparison_operand(
     }
 }
 
+/// The members of an IN list that the typed kernels can probe: integer and
+/// text literals, which the session-free evaluator compares without a cast.
+fn list_members_are_literals(values: &[Expr]) -> bool {
+    values
+        .iter()
+        .all(|value| matches!(value, Expr::IntegerLiteral(_) | Expr::StringLiteral(_)))
+}
+
 const fn is_comparison(op: &BinaryOp) -> bool {
     matches!(
         op,
@@ -333,6 +347,9 @@ pub(super) fn collect_fields(
         {
             Ok(collect_fields(left, schema, fields, memory)?
                 && collect_fields(right, schema, fields, memory)?)
+        }
+        Expr::InList { expr, values, .. } => {
+            Ok(list_members_are_literals(values) && collect_fields(expr, schema, fields, memory)?)
         }
         _ => Ok(false),
     }

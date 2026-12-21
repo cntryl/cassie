@@ -42,6 +42,8 @@ mod postgresql18_uuid_hash_lsn;
 mod postgresql18_values_aggregate_inventory_wave2;
 #[path = "relations/values_rows.rs"]
 mod postgresql18_values_rows;
+#[path = "aggregates/typed_where_in_list.rs"]
+mod typed_where_in_list;
 
 #[path = "set_returning/series.rs"]
 mod series_sources;

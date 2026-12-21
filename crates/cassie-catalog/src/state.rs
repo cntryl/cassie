@@ -29,13 +29,33 @@ use crate::{CatalogRevisions, CollectionSchema};
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct CatalogState<A = ()> {
+    /// Every map handle behind one allocation, so cloning a state is one
+    /// reference-count increment rather than one per map.
+    maps: Arc<StateMaps<A>>,
+    revisions: Arc<CatalogRevisions>,
+}
+
+#[derive(Debug)]
+struct StateMaps<A> {
     databases: CatalogMap<DatabaseMeta>,
     collections: CatalogMap<CollectionMeta>,
     namespaces: CatalogMap<NamespaceMeta>,
     schemas: CatalogMap<CollectionSchema>,
     projections: CatalogMap<ProjectionMeta>,
     objects: CatalogObjectMaps<A>,
-    revisions: Arc<CatalogRevisions>,
+}
+
+impl<A> Clone for StateMaps<A> {
+    fn clone(&self) -> Self {
+        Self {
+            databases: self.databases.clone(),
+            collections: self.collections.clone(),
+            namespaces: self.namespaces.clone(),
+            schemas: self.schemas.clone(),
+            projections: self.projections.clone(),
+            objects: self.objects.clone(),
+        }
+    }
 }
 
 impl<A: Clone> Default for CatalogState<A> {
@@ -49,12 +69,14 @@ impl<A: Clone> CatalogState<A> {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            databases: CatalogMap::new(),
-            collections: CatalogMap::new(),
-            namespaces: CatalogMap::new(),
-            schemas: CatalogMap::new(),
-            projections: CatalogMap::new(),
-            objects: CatalogObjectMaps::default(),
+            maps: Arc::new(StateMaps {
+                databases: CatalogMap::new(),
+                collections: CatalogMap::new(),
+                namespaces: CatalogMap::new(),
+                schemas: CatalogMap::new(),
+                projections: CatalogMap::new(),
+                objects: CatalogObjectMaps::default(),
+            }),
             revisions: Arc::new(CatalogRevisions::default()),
         }
     }
@@ -71,12 +93,14 @@ impl<A: Clone> CatalogState<A> {
         projections: HashMap<String, ProjectionMeta>,
     ) -> Self {
         Self {
-            databases: CatalogMap::from_map(databases),
-            collections: CatalogMap::from_map(collections),
-            namespaces: CatalogMap::from_map(namespaces),
-            schemas: CatalogMap::from_map(schemas),
-            projections: CatalogMap::from_map(projections),
-            objects: CatalogObjectMaps::default(),
+            maps: Arc::new(StateMaps {
+                databases: CatalogMap::from_map(databases),
+                collections: CatalogMap::from_map(collections),
+                namespaces: CatalogMap::from_map(namespaces),
+                schemas: CatalogMap::from_map(schemas),
+                projections: CatalogMap::from_map(projections),
+                objects: CatalogObjectMaps::default(),
+            }),
             revisions,
         }
     }
@@ -84,36 +108,37 @@ impl<A: Clone> CatalogState<A> {
     /// Returns the database map without exposing its lock.
     #[must_use]
     pub fn database_map(&self) -> &CatalogMap<DatabaseMeta> {
-        &self.databases
+        &self.maps.databases
     }
 
     /// Returns the collection map without exposing its lock.
     #[must_use]
     pub fn collections(&self) -> &CatalogMap<CollectionMeta> {
-        &self.collections
+        &self.maps.collections
     }
 
     /// Returns the namespace map without exposing its lock.
     #[must_use]
     pub fn namespaces(&self) -> &CatalogMap<NamespaceMeta> {
-        &self.namespaces
+        &self.maps.namespaces
     }
 
     /// Returns the schema map without exposing its lock.
     #[must_use]
     pub fn schemas(&self) -> &CatalogMap<CollectionSchema> {
-        &self.schemas
+        &self.maps.schemas
     }
 
     /// Returns the projection map without exposing its lock.
     #[must_use]
     pub fn projections(&self) -> &CatalogMap<ProjectionMeta> {
-        &self.projections
+        &self.maps.projections
     }
 
     /// Registers database metadata and advances the catalog binding revision.
     pub fn register_database(&self, database: DatabaseMeta) {
-        self.databases
+        self.maps
+            .databases
             .write()
             .insert(database.name.clone(), database);
         self.bump_catalog_revision();
@@ -121,26 +146,32 @@ impl<A: Clone> CatalogState<A> {
 
     /// Removes database metadata and advances the catalog binding revision.
     pub fn unregister_database(&self, name: &str) {
-        self.databases.write().remove(name);
+        self.maps.databases.write().remove(name);
         self.bump_catalog_revision();
     }
 
     /// Returns the exact stored database record, if present.
     #[must_use]
     pub fn get_database(&self, name: &str) -> Option<DatabaseMeta> {
-        self.databases.read().get(name).cloned()
+        self.maps.databases.read().get(name).cloned()
     }
 
     /// Reports whether the exact database key is present.
     #[must_use]
     pub fn database_exists(&self, name: &str) -> bool {
-        self.databases.read().contains_key(name)
+        self.maps.databases.read().contains_key(name)
     }
 
     /// Returns database records in the established case-insensitive name order.
     #[must_use]
     pub fn list_databases(&self) -> Vec<DatabaseMeta> {
-        let mut databases = self.databases.read().values().cloned().collect::<Vec<_>>();
+        let mut databases = self
+            .maps
+            .databases
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         databases.sort_by_key(|database| database.name.to_ascii_lowercase());
         databases
     }
@@ -150,12 +181,13 @@ impl<A: Clone> CatalogState<A> {
     #[must_use]
     pub fn shares_state_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.revisions, &other.revisions)
-            && self.databases.ptr_eq(&other.databases)
-            && self.collections.ptr_eq(&other.collections)
-            && self.namespaces.ptr_eq(&other.namespaces)
-            && self.schemas.ptr_eq(&other.schemas)
-            && self.projections.ptr_eq(&other.projections)
-            && self.objects.ptr_eq(&other.objects)
+            && (Arc::ptr_eq(&self.maps, &other.maps)
+                || (self.maps.databases.ptr_eq(&other.maps.databases)
+                    && self.maps.collections.ptr_eq(&other.maps.collections)
+                    && self.maps.namespaces.ptr_eq(&other.maps.namespaces)
+                    && self.maps.schemas.ptr_eq(&other.maps.schemas)
+                    && self.maps.projections.ptr_eq(&other.maps.projections)
+                    && self.maps.objects.ptr_eq(&other.maps.objects)))
     }
 
     /// Returns the current catalog publication revision.
@@ -197,12 +229,7 @@ impl<A: Clone> CatalogState<A> {
     #[must_use]
     pub fn detached_revision_owner(&self, version: u64) -> Self {
         Self {
-            databases: self.databases.clone(),
-            collections: self.collections.clone(),
-            namespaces: self.namespaces.clone(),
-            schemas: self.schemas.clone(),
-            projections: self.projections.clone(),
-            objects: self.objects.clone(),
+            maps: Arc::clone(&self.maps),
             revisions: self.detached_revisions_at(version),
         }
     }
@@ -211,12 +238,14 @@ impl<A: Clone> CatalogState<A> {
     #[must_use]
     pub fn detached_at(&self, version: u64) -> Self {
         Self {
-            databases: self.databases.detached_clone(),
-            collections: self.collections.detached_clone(),
-            namespaces: self.namespaces.detached_clone(),
-            schemas: self.schemas.detached_clone(),
-            projections: self.projections.detached_clone(),
-            objects: self.objects.detached_clone(),
+            maps: Arc::new(StateMaps {
+                databases: self.maps.databases.detached_clone(),
+                collections: self.maps.collections.detached_clone(),
+                namespaces: self.maps.namespaces.detached_clone(),
+                schemas: self.maps.schemas.detached_clone(),
+                projections: self.maps.projections.detached_clone(),
+                objects: self.maps.objects.detached_clone(),
+            }),
             revisions: self.detached_revisions_at(version),
         }
     }
@@ -226,62 +255,65 @@ impl<A: Clone> CatalogState<A> {
     /// constraints, cardinality, indexes and sequences.
     #[must_use]
     pub fn fork_guarded_table_snapshot(&self, version: u64) -> Self {
+        let maps = &self.maps;
         Self {
-            databases: self.databases.clone(),
-            collections: self.collections.detached_clone(),
-            namespaces: self.namespaces.clone(),
-            schemas: self.schemas.detached_clone(),
-            projections: self.projections.detached_clone(),
-            objects: CatalogObjectMaps {
-                constraints: self.objects.constraints.detached_clone(),
-                cardinality: self.objects.cardinality.detached_clone(),
-                indexes: self.objects.indexes.detached_clone(),
-                sequences: self.objects.sequences.detached_clone(),
-                ..self.objects.clone()
-            },
+            maps: Arc::new(StateMaps {
+                databases: maps.databases.clone(),
+                collections: maps.collections.detached_clone(),
+                namespaces: maps.namespaces.clone(),
+                schemas: maps.schemas.detached_clone(),
+                projections: maps.projections.detached_clone(),
+                objects: CatalogObjectMaps {
+                    constraints: maps.objects.constraints.detached_clone(),
+                    cardinality: maps.objects.cardinality.detached_clone(),
+                    indexes: maps.objects.indexes.detached_clone(),
+                    sequences: maps.objects.sequences.detached_clone(),
+                    ..maps.objects.clone()
+                },
+            }),
             revisions: self.detached_revisions_at(version),
         }
     }
 
     /// Replaces the database map owned by this state value.
     pub fn replace_database_map(&mut self, databases: HashMap<String, DatabaseMeta>) {
-        self.databases = CatalogMap::from_map(databases);
+        Arc::make_mut(&mut self.maps).databases = CatalogMap::from_map(databases);
     }
 
     /// Replaces the collection map owned by this state value.
     pub fn replace_collection_map(&mut self, collections: HashMap<String, CollectionMeta>) {
-        self.collections = CatalogMap::from_map(collections);
+        Arc::make_mut(&mut self.maps).collections = CatalogMap::from_map(collections);
     }
 
     /// Replaces the namespace map owned by this state value.
     pub fn replace_namespace_map(&mut self, namespaces: HashMap<String, NamespaceMeta>) {
-        self.namespaces = CatalogMap::from_map(namespaces);
+        Arc::make_mut(&mut self.maps).namespaces = CatalogMap::from_map(namespaces);
     }
 
     /// Replaces the schema map owned by this state value.
     pub fn replace_schema_map(&mut self, schemas: HashMap<String, CollectionSchema>) {
-        self.schemas = CatalogMap::from_map(schemas);
+        Arc::make_mut(&mut self.maps).schemas = CatalogMap::from_map(schemas);
     }
 
     /// Replaces the projection map owned by this state value.
     pub fn replace_projection_map(&mut self, projections: HashMap<String, ProjectionMeta>) {
-        self.projections = CatalogMap::from_map(projections);
+        Arc::make_mut(&mut self.maps).projections = CatalogMap::from_map(projections);
     }
 
     /// Returns the stored-object maps for reading and writing their entries.
     #[must_use]
     pub fn objects(&self) -> &CatalogObjectMaps<A> {
-        &self.objects
+        &self.maps.objects
     }
 
     /// Returns the stored-object maps so a snapshot can replace whole maps.
     pub fn objects_mut(&mut self) -> &mut CatalogObjectMaps<A> {
-        &mut self.objects
+        &mut Arc::make_mut(&mut self.maps).objects
     }
 
     /// Reports whether this and another state value share their schema backing.
     #[must_use]
     pub fn shares_schema_backing_with(&self, other: &Self) -> bool {
-        self.schemas.shares_backing_with(&other.schemas)
+        self.maps.schemas.shares_backing_with(&other.maps.schemas)
     }
 }

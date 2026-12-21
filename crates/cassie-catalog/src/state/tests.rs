@@ -101,3 +101,20 @@ fn should_report_shared_state_only_for_clones_of_the_same_live_maps() {
     assert!(!state.shares_state_with(&detached));
     assert!(!state.shares_state_with(&independent));
 }
+
+#[test]
+fn should_keep_a_replaced_map_private_to_the_state_that_replaced_it() {
+    // Arrange
+    let state = CatalogState::<()>::new();
+    let database = DatabaseMeta::with_physical_family("orders", None, "midge-family-9");
+    state.register_database(database);
+    let mut clone = state.clone();
+
+    // Act
+    clone.replace_database_map(HashMap::new());
+
+    // Assert
+    assert!(state.database_exists("orders"));
+    assert!(!clone.database_exists("orders"));
+    assert!(!state.shares_state_with(&clone));
+}

@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use super::{CassieSession, SessionTransactionStatus};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 #[cfg(test)]
@@ -60,6 +61,15 @@ impl CassieSession {
     /// The temporal view DDL literals resolve under while binding, or `None`
     /// when the session settings cannot be read (the binder then reads UTC).
     pub(crate) fn binding_temporal_session(&self) -> Option<Arc<TemporalSession>> {
+        // A statement installs its temporal view once, when its text is
+        // captured; binding that statement reads the same view instead of
+        // parsing the settings again.
+        if let Some(installed) = self
+            .statement_execution_controls()
+            .and_then(QueryExecutionControls::temporal_session)
+        {
+            return Some(installed);
+        }
         self.temporal_session_and_origin()
             .ok()
             .map(|(session, _)| Arc::new(session))

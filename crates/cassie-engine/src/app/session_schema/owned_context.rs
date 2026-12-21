@@ -86,9 +86,23 @@ impl OwnedSessionSchemaContext {
             .as_mut()
             .filter(|context| context.default_database == app.default_database)
         {
-            context.catalog = app.catalog.clone();
-            context.write_catalog = app.metadata_write_catalog.clone();
-            context.publication_catalog = app.publication_catalog.clone();
+            // Each statement attaches again; a catalog that already shares the
+            // application's live maps needs no clone of every map handle.
+            if !context.catalog.shares_state_with(&app.catalog) {
+                context.catalog = app.catalog.clone();
+            }
+            if !context
+                .write_catalog
+                .shares_state_with(&app.metadata_write_catalog)
+            {
+                context.write_catalog = app.metadata_write_catalog.clone();
+            }
+            if !context
+                .publication_catalog
+                .shares_state_with(&app.publication_catalog)
+            {
+                context.publication_catalog = app.publication_catalog.clone();
+            }
             context.owner.clone_from(&app.catalog_owner);
             context.midge = Arc::downgrade(&app.midge);
             return Ok(());

@@ -90,6 +90,13 @@ impl Catalog {
         self.state.version()
     }
 
+    /// Whether `other` is this catalog's own live state, so replacing one with
+    /// a clone of the other changes nothing.
+    #[must_use]
+    pub fn shares_state_with(&self, other: &Self) -> bool {
+        self.state.shares_state_with(&other.state)
+    }
+
     #[must_use]
     pub fn binding_revision(&self) -> u64 {
         self.state.binding_revision()

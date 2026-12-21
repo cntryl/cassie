@@ -65,6 +65,14 @@ macro_rules! object_maps {
             }
         }
 
+        impl<A> CatalogObjectMaps<A> {
+            /// Whether every map shares its backing allocation with `other`'s.
+            #[must_use]
+            pub fn ptr_eq(&self, other: &Self) -> bool {
+                true $(&& self.$field.ptr_eq(&other.$field))*
+            }
+        }
+
         impl<A: Clone> CatalogObjectMaps<A> {
             /// Copies every map into an independent backing allocation.
             #[must_use]

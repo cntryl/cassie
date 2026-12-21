@@ -84,3 +84,20 @@ fn should_detach_portable_relation_namespaces_from_projection_maps() {
     assert_eq!(state.namespaces().read().len(), 1);
     assert_eq!(state.projections().read().len(), 1);
 }
+
+#[test]
+fn should_report_shared_state_only_for_clones_of_the_same_live_maps() {
+    // Arrange
+    let state = CatalogState::<()>::new();
+    let version = state.version();
+
+    // Act
+    let clone = state.clone();
+    let detached = state.detached_at(version);
+    let independent = CatalogState::<()>::new();
+
+    // Assert
+    assert!(state.shares_state_with(&clone));
+    assert!(!state.shares_state_with(&detached));
+    assert!(!state.shares_state_with(&independent));
+}

@@ -231,3 +231,23 @@ fn should_preserve_now_through_an_actual_nested_procedure_call() {
     assert!(!session.is_transaction_active());
     assert!(!session.is_transaction_failed());
 }
+
+#[test]
+fn should_bind_a_statement_under_the_temporal_view_installed_for_it() {
+    // Arrange
+    let (cassie, session) = fixture();
+    session.commit_transaction();
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &CassieRuntimeConfig::default().limits,
+        std::time::Instant::now(),
+    );
+    let statement = session.with_statement_text("SELECT 1", &controls).unwrap();
+    let installed = controls.temporal_session().unwrap();
+
+    // Act
+    let bound = statement.binding_temporal_session().unwrap();
+
+    // Assert
+    assert!(Arc::ptr_eq(&installed, &bound));
+    drop(cassie);
+}

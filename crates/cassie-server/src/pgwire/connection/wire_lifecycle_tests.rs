@@ -440,7 +440,7 @@ fn should_reject_prepared_dml_shadow_target_before_bind_complete() {
 }
 
 #[test]
-fn should_reject_prepared_dml_stale_descriptor_refresh_across_target_replacement() {
+fn should_replan_prepared_dml_stale_descriptor_refresh_across_identical_target_replacement() {
     run_test(async {
         // Arrange
         let (harness, mut client) = WireHarness::bind(2).await;
@@ -497,17 +497,12 @@ fn should_reject_prepared_dml_stale_descriptor_refresh_across_target_replacement
 
         // Assert
         assert!(
-            bound.iter().all(|(tag, _)| *tag != b'2'),
-            "stale descriptor refresh must not publish BindComplete: {bound:?}"
+            bound.iter().all(|(tag, _)| *tag != b'E'),
+            "an identical replacement replans as PostgreSQL does: {bound:?}"
         );
         assert!(
-            bound.iter().any(|(tag, body)| {
-                *tag == b'E'
-                    && body
-                        .split(|byte| *byte == 0)
-                        .any(|field| field == b"C42601")
-            }),
-            "stale target replacement must return SQLSTATE 42601: {bound:?}"
+            bound.iter().any(|(tag, _)| *tag == b'2'),
+            "stale descriptor refresh must publish BindComplete: {bound:?}"
         );
         assert_eq!(
             harness
@@ -521,7 +516,7 @@ fn should_reject_prepared_dml_stale_descriptor_refresh_across_target_replacement
 }
 
 #[test]
-fn should_reject_prepared_dml_nonempty_result_format_refresh_across_target_replacement() {
+fn should_replan_prepared_dml_nonempty_result_format_refresh_across_identical_target_replacement() {
     run_test(async {
         // Arrange
         let (harness, mut client) = WireHarness::bind(2).await;
@@ -578,17 +573,12 @@ fn should_reject_prepared_dml_nonempty_result_format_refresh_across_target_repla
 
         // Assert
         assert!(
-            bound.iter().all(|(tag, _)| *tag != b'2'),
-            "nonempty result-format refresh must not publish BindComplete: {bound:?}"
+            bound.iter().all(|(tag, _)| *tag != b'E'),
+            "an identical replacement replans as PostgreSQL does: {bound:?}"
         );
         assert!(
-            bound.iter().any(|(tag, body)| {
-                *tag == b'E'
-                    && body
-                        .split(|byte| *byte == 0)
-                        .any(|field| field == b"C42601")
-            }),
-            "format-refresh target replacement must return SQLSTATE 42601: {bound:?}"
+            bound.iter().any(|(tag, _)| *tag == b'2'),
+            "nonempty result-format refresh must publish BindComplete: {bound:?}"
         );
         assert_eq!(
             harness
@@ -899,3 +889,6 @@ mod local_sort_spill;
 
 #[path = "wire_lifecycle_tests/copy_write_pressure.rs"]
 pub(super) mod copy_write_pressure;
+
+#[path = "wire_lifecycle_tests/dml_precedence.rs"]
+mod dml_precedence;

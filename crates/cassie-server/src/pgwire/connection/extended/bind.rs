@@ -129,19 +129,6 @@ async fn validate_bind_result(
             || descriptor.catalog_version() != catalog_version
     });
     if !result_formats.is_empty() || descriptor_is_stale {
-        if let Some(parsed) = prepared.parsed.as_deref() {
-            if let Some(describe_key) = state.dml_plan_cache_keys.get(&prepared.id) {
-                cassie
-                    .validate_prepared_dml_describe_authority(
-                        session,
-                        parsed,
-                        prepared.sql_fingerprint,
-                        &prepared.parameter_types,
-                        Some(describe_key),
-                    )
-                    .map_err(|error| ExtendedQueryError::cassie(&error))?;
-            }
-        }
         let columns =
             describe_prepared(Arc::clone(cassie), session.clone(), prepared.clone()).await?;
         validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;

@@ -1,7 +1,10 @@
-//! Prepared-DML plan-cache identity and Describe-to-Bind authority checks.
+//! Prepared-DML plan-cache identity and Describe-to-Bind reuse.
 //!
 //! A prepared DML plan is shared only outside transaction catalog overlays and
-//! repeatable-read catalog snapshots; those sessions always compile cold.
+//! repeatable-read catalog snapshots; those sessions always compile cold. When
+//! the target authority recorded at Describe no longer matches the live catalog
+//! at Bind, Bind compiles against the live catalog, as PostgreSQL replans: a
+//! still-valid statement succeeds and an invalid one reports its own error.
 
 use super::Cassie;
 use super::CassieSession;
@@ -13,12 +16,6 @@ use cassie_runtime::CassieError;
 use std::sync::Arc;
 
 use crate::planner::physical::PhysicalPlan;
-
-fn target_changed() -> CassieError {
-    CassieError::Planner(
-        "prepared DML target relation changed before authoritative Bind".to_owned(),
-    )
-}
 
 fn same_prepared_dml_authority(describe: &PlanCacheKey, live: &PlanCacheKey) -> bool {
     let same_target = match (&describe.dml, &live.dml) {
@@ -123,69 +120,13 @@ impl Cassie {
         Some(key)
     }
 
-    /// Confirm that a prepared DML statement's Describe-time target still
-    /// matches the live catalog before Bind refreshes its result descriptor.
-    ///
-    /// # Errors
-    /// Returns a planner error when the target relation, its identity or
-    /// revision, the database, search path, or parameter types changed.
-    pub fn validate_prepared_dml_describe_authority(
-        &self,
-        session: &CassieSession,
-        parsed: &ParsedStatement,
-        sql_fingerprint: u64,
-        parameter_type_oids: &[i32],
+    /// Whether Bind may reuse the shared plan for `live_key`: only when Describe
+    /// recorded the same target authority. Any difference compiles cold.
+    fn describe_authority_holds(
         describe_key: Option<&PlanCacheKey>,
-    ) -> Result<(), CassieError> {
-        if session.transaction_catalog_overlay().is_some()
-            || session.transaction_catalog_snapshot().is_some()
-        {
-            return Ok(());
-        }
-        let Some(describe) = describe_key else {
-            return Ok(());
-        };
-        if describe.dml.is_none() {
-            return Ok(());
-        }
-        let live = self.dml_plan_cache_key_from_fingerprint(
-            parsed,
-            sql_fingerprint,
-            parameter_type_oids,
-            session.database.clone(),
-            &session.search_path(),
-            session,
-        );
-        if live.is_some_and(|live| same_prepared_dml_authority(describe, &live)) {
-            Ok(())
-        } else {
-            Err(target_changed())
-        }
-    }
-
-    fn revalidate_prepared_dml_plan_authority(
-        describe_key: Option<&PlanCacheKey>,
-        live_key: Option<&PlanCacheKey>,
-        session: &CassieSession,
-        controls: &QueryExecutionControls,
-    ) -> Result<(), CassieError> {
-        controls.check_interruption()?;
-        if session.transaction_catalog_overlay().is_some()
-            || session.transaction_catalog_snapshot().is_some()
-        {
-            return Ok(());
-        }
-        let (Some(describe), Some(live)) = (describe_key, live_key) else {
-            if describe_key.is_some() && live_key.is_none() {
-                return Err(target_changed());
-            }
-            return Ok(());
-        };
-        if same_prepared_dml_authority(describe, live) {
-            Ok(())
-        } else {
-            Err(target_changed())
-        }
+        live_key: &PlanCacheKey,
+    ) -> bool {
+        describe_key.is_none_or(|describe| same_prepared_dml_authority(describe, live_key))
     }
 
     pub(super) fn revalidate_live_dml_plan_key(
@@ -202,27 +143,28 @@ impl Cassie {
         {
             return Ok(false);
         }
-        let Ok(Some(live)) = self.live_prepared_dml_target(parsed, session) else {
-            return Err(target_changed());
+        // A missing or changed target compiles against the live catalog, which
+        // reports a genuine resolution error itself.
+        let Ok(Some((target, identity, revision, catalog_epoch))) =
+            self.live_prepared_dml_target(parsed, session)
+        else {
+            return Ok(false);
         };
-        let (target, identity, revision, catalog_epoch) = live;
         let Some(dml) = &key.dml else {
-            return Err(target_changed());
+            return Ok(false);
         };
-        if dml.target != target
-            || dml.target_identity != identity
-            || dml.target_revision != revision
-        {
-            return Err(target_changed());
-        }
-        Ok(dml.catalog_epoch == catalog_epoch
+        Ok(dml.target == target
+            && dml.target_identity == identity
+            && dml.target_revision == revision
+            && dml.catalog_epoch == catalog_epoch
             && key.database == session.database
             && key.search_path == session.search_path()
             && dml.parameter_oids == parameter_type_oids)
     }
 
     /// Resolve the Bind-time plan for prepared DML, reusing the shared plan
-    /// only when the Describe-time target authority still holds.
+    /// only when the Describe-time target authority still holds and compiling
+    /// against the live catalog otherwise.
     pub(super) fn prepared_dml_bind_plan(
         &self,
         parsed: ParsedStatement,
@@ -240,14 +182,9 @@ impl Cassie {
             &session.search_path(),
             session,
         );
-        Self::revalidate_prepared_dml_plan_authority(
-            describe_key,
-            live_key.as_ref(),
-            session,
-            controls,
-        )?;
+        controls.check_interruption()?;
         match live_key {
-            Some(key) => Ok(self
+            Some(key) if Self::describe_authority_holds(describe_key, &key) => Ok(self
                 .resolve_physical_plan_with_parameter_oids(
                     parsed,
                     key,
@@ -256,7 +193,7 @@ impl Cassie {
                     parameter_types,
                 )?
                 .0),
-            None => self.compile_physical_plan_with_parameter_oids(
+            _ => self.compile_physical_plan_with_parameter_oids(
                 parsed,
                 Some(session),
                 Some(controls),

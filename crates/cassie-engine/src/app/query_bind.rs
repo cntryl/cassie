@@ -219,3 +219,7 @@ mod tests;
 #[cfg(test)]
 #[path = "query_bind/read_view_tests.rs"]
 mod read_view_tests;
+
+#[cfg(test)]
+#[path = "query_bind/dml_replan_tests.rs"]
+mod dml_replan_tests;

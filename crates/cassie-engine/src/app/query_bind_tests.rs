@@ -401,7 +401,7 @@ fn should_reject_prepared_dml_same_search_path_target_replacement_at_authoritati
 }
 
 #[test]
-fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
+fn should_compile_prepared_dml_cold_when_bind_parameter_oids_differ_from_describe() {
     // Arrange
     let fixture = Fixture::new();
     let cassie = fixture.cassie.as_ref().expect("live Cassie");
@@ -427,7 +427,7 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
     let before_bind = cassie.runtime.snapshot().plan_cache;
 
     // Act
-    let error = cassie
+    cassie
         .validate_pgwire_bind_with_controls_and_describe_key(
             &session,
             parsed,
@@ -436,20 +436,14 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
             &[Value::Int64(3)],
             (&controls, Some(&describe_key)),
         )
-        .expect_err("different parameter OID must not reuse the Describe plan");
+        .expect("different parameter OIDs compile against the live catalog");
     let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
-    assert_eq!(error.descriptor().sql_state, "42601");
     assert_eq!(
         after_bind.hits - before_bind.hits,
         0,
         "parameter OID mismatch must not reuse the Describe plan"
-    );
-    assert_eq!(
-        after_bind.entries - before_bind.entries,
-        0,
-        "parameter OID mismatch must not publish a live DML plan entry"
     );
 }
 

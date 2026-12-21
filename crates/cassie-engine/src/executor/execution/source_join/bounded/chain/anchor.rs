@@ -155,11 +155,24 @@ impl Anchor {
     }
 }
 
-/// An in-place heap sort needs no second directory and can stop mid-sift.
+/// The most candidate IDs sorted in one uninterruptible call. Past it the
+/// sort could outlast a deadline, so the heap sort below checks as it goes.
+pub(super) const DIRECT_SORT_LIMIT: usize = 16_384;
+
+/// In-place sorts need no second directory. Small sets sort in one call after
+/// a single interruption check; large sets use a heap sort that can stop
+/// mid-sift.
 pub(super) fn restore_order(
     ids: &mut [String],
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
+    if ids.len() <= DIRECT_SORT_LIMIT {
+        #[cfg(test)]
+        let _pressure = super::control_tests::at(controls, super::control_tests::Step::Order)?;
+        controls.check_interruption()?;
+        ids.sort_unstable();
+        return Ok(());
+    }
     for root in (0..ids.len() / 2).rev() {
         sift(ids, root, controls)?;
     }

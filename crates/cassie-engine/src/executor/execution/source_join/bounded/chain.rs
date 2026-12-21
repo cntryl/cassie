@@ -64,6 +64,10 @@ mod tests;
 mod search_tests;
 
 #[cfg(test)]
+#[path = "chain/anchor_tests.rs"]
+mod anchor_tests;
+
+#[cfg(test)]
 #[path = "chain/control_tests.rs"]
 mod control_tests;
 

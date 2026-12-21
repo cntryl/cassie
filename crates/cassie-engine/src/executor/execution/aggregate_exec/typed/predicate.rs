@@ -65,12 +65,42 @@ fn collect(
             &mut prepared.memory,
         );
     }
-    collect_fields(
+    collect_filter_fields(
         expression,
         schema,
         &mut prepared.fields,
         &mut prepared.memory,
     )
+}
+
+/// Field collection for the WHERE tree alone: integer arithmetic may sit
+/// inside its comparisons, which aggregate arguments still decline.
+fn collect_filter_fields(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    fields: &mut Vec<String>,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
+) -> Result<bool, QueryError> {
+    match expression {
+        Expr::Binary { left, op, right }
+            if is_comparison(op)
+                || matches!(
+                    op,
+                    BinaryOp::And
+                        | BinaryOp::Or
+                        | BinaryOp::Add
+                        | BinaryOp::Sub
+                        | BinaryOp::Mul
+                        | BinaryOp::Div
+                        | BinaryOp::Modulo
+                        | BinaryOp::Integer { .. }
+                ) =>
+        {
+            Ok(collect_filter_fields(left, schema, fields, memory)?
+                && collect_filter_fields(right, schema, fields, memory)?)
+        }
+        _ => collect_fields(expression, schema, fields, memory),
+    }
 }
 
 fn contains_between(expression: &Expr) -> ControlFlow<()> {

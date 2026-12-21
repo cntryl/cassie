@@ -160,3 +160,51 @@ fn should_match_the_plain_evaluator_for_text_then_date_list_filters() {
     assert_eq!(by_date, vec![Value::Int64(2), Value::Int64(5)]);
     assert_eq!(by_date_and_text, vec![Value::Int64(1), Value::Int64(2)]);
 }
+
+#[test]
+fn should_aggregate_an_arithmetic_filter_within_a_small_query_budget() {
+    // Arrange
+    let (cassie, session) = fixture();
+
+    // Act
+    let actual = count_and_sum(&cassie, &session, "region + 0 = 3 OR day * 2 > 50");
+
+    // Assert
+    assert_eq!(actual, expected(|id| region(id) == 3 || day(id) * 2 > 50));
+}
+
+#[test]
+fn should_keep_integer_division_semantics_in_arithmetic_filters() {
+    // Arrange
+    let (cassie, session) = fixture();
+
+    // Act
+    let divided = count_and_sum(&cassie, &session, "amount / 3 > 1000");
+    let remainder = count_and_sum(&cassie, &session, "amount % 7 = 0");
+
+    // Assert
+    assert_eq!(divided, expected(|id| id / 3 > 1000));
+    assert_eq!(remainder, expected(|id| id % 7 == 0));
+}
+
+#[test]
+fn should_report_division_by_zero_from_arithmetic_filters() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let run = |filter: &str| {
+        cassie
+            .execute_sql(
+                &session,
+                &format!("SELECT COUNT(*) FROM {TABLE} WHERE {filter}"),
+                vec![],
+            )
+            .expect_err(filter)
+            .to_string()
+    };
+
+    // Act
+    let zero = run("amount / (region - region) = 1");
+
+    // Assert
+    assert!(zero.contains("division by zero"), "{zero}");
+}

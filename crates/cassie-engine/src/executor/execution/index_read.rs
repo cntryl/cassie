@@ -23,6 +23,7 @@ pub(super) mod materialized_view;
 pub(super) mod ordered_join;
 mod prefix_top_k;
 mod range_top_k;
+mod suffix_range;
 
 #[cfg(test)]
 #[path = "index_read/numeric_tests.rs"]
@@ -92,30 +93,10 @@ fn execute_scalar_spec(
         ..
     } = finalization;
 
-    let hits = if spec.timestamp_fields.is_empty() {
-        cassie.midge.scan_scalar_index_controlled(
-            &spec.index,
-            &spec.request,
-            &controls.storage_request(),
-        )?
-    } else {
-        let Some(window) = spec.request.limit else {
-            return Ok(None);
-        };
-        let Some(hits) = key_order::timestamp_page(
-            cassie,
-            &spec.index,
-            &spec.request,
-            &spec.timestamp_fields,
-            window,
-            controls,
-        )?
-        else {
-            return Ok(None);
-        };
-        hits
+    let Some(hits) = scalar_spec_hits(cassie, session, spec, controls)? else {
+        return Ok(None);
     };
-    let (mut hits, _hits_memory) = hits.into_parts();
+    let (mut hits, _hits_memory) = hits;
     let visited = hits.len();
     if let Some(window) = spec.request.limit {
         hits.truncate(window);
@@ -172,6 +153,51 @@ fn execute_scalar_spec(
         batches,
     )?;
     Ok(Some(rows))
+}
+
+type ScalarSpecHits = (
+    Vec<cassie_storage::adapter::ScalarIndexScanHit>,
+    Vec<cassie_core::request::RequestMemoryReservation>,
+);
+
+/// Reads the index hits for `spec`, or `None` when the read must decline.
+fn scalar_spec_hits(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    spec: &ScalarIndexReadSpec,
+    controls: &QueryExecutionControls,
+) -> Result<Option<ScalarSpecHits>, QueryError> {
+    Ok(Some(if spec.path == ScalarIndexPlanPath::SuffixRangeScan {
+        let Some((hits, reservations)) =
+            suffix_range::suffix_range_hits(cassie, session, spec, controls)?
+        else {
+            return Ok(None);
+        };
+        (hits, reservations)
+    } else if spec.timestamp_fields.is_empty() {
+        let (hits, memory) = cassie
+            .midge
+            .scan_scalar_index_controlled(&spec.index, &spec.request, &controls.storage_request())?
+            .into_parts();
+        (hits, vec![memory])
+    } else {
+        let Some(window) = spec.request.limit else {
+            return Ok(None);
+        };
+        let Some(hits) = key_order::timestamp_page(
+            cassie,
+            &spec.index,
+            &spec.request,
+            &spec.timestamp_fields,
+            window,
+            controls,
+        )?
+        else {
+            return Ok(None);
+        };
+        let (hits, memory) = hits.into_parts();
+        (hits, vec![memory])
+    }))
 }
 
 #[derive(Debug, Clone)]
@@ -794,7 +820,7 @@ fn record_scalar_index_read_path(cassie: &Cassie, spec: &ScalarIndexReadSpec, ro
                 .runtime
                 .record_read_path_prefix_scan(&spec.collection, rows, &spec.index.name);
         }
-        ScalarIndexPlanPath::RangeScan => {
+        ScalarIndexPlanPath::RangeScan | ScalarIndexPlanPath::SuffixRangeScan => {
             cassie
                 .runtime
                 .record_read_path_range_scan(&spec.collection, rows, &spec.index.name);

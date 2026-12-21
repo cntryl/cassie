@@ -406,6 +406,7 @@ pub(super) fn preferred_access_path_route(
         cassie_planner::physical::ReadAccessPath::IndexSeek
         | cassie_planner::physical::ReadAccessPath::PrefixScan
         | cassie_planner::physical::ReadAccessPath::RangeScan
+        | cassie_planner::physical::ReadAccessPath::SuffixRangeScan
         | cassie_planner::physical::ReadAccessPath::OrderedBoundedScan => {
             Some(AccessPathRoute::ScalarIndex)
         }

@@ -7,6 +7,9 @@ pub enum ScalarIndexPlanPath {
     IndexSeek,
     PrefixScan,
     RangeScan,
+    /// A range on the second key with no constraint on the NOT NULL leading
+    /// key, answered by one range scan for each distinct leading value.
+    SuffixRangeScan,
     OrderedBoundedScan,
 }
 
@@ -176,6 +179,10 @@ fn field_index_plan_shape<A: Clone + std::fmt::Debug>(
         });
     }
 
+    if let Some(shape) = suffix_range_shape(plan, fields, constraints, equality_prefix_len) {
+        return Some(shape);
+    }
+
     if order_shape.order_columns_used > 0 && plan.limit_value().is_some() {
         if !order_shape.order_satisfied
             && (equality_prefix_len > 0
@@ -210,6 +217,40 @@ fn field_index_plan_shape<A: Clone + std::fmt::Debug>(
     }
 
     None
+}
+
+/// A bounded range on the second key of a NOT NULL leading key, with the
+/// filter constraining nothing else and no ordering or row window. The
+/// executor enumerates the distinct leading values and scans each one's range.
+fn suffix_range_shape<A: Clone + std::fmt::Debug>(
+    plan: &LogicalPlan<A>,
+    fields: &[String],
+    constraints: &BTreeMap<String, FieldConstraintShape>,
+    equality_prefix_len: usize,
+) -> Option<ScalarIndexPlanShape> {
+    let suffix = fields.get(1)?;
+    let only_suffix_range = constraints.len() == 1
+        && constraints
+            .get(suffix)
+            .is_some_and(|constraint| constraint.has_range() && !constraint.equality);
+    if equality_prefix_len != 0
+        || !only_suffix_range
+        || !plan.order.is_empty()
+        || plan.limit_value().is_some()
+        || plan.offset_value().is_some()
+    {
+        return None;
+    }
+    Some(ScalarIndexPlanShape {
+        path: ScalarIndexPlanPath::SuffixRangeScan,
+        equality_prefix_len: 0,
+        range_field_index: Some(1),
+        order_columns_used: 0,
+        order_by_row_id: false,
+        reverse: false,
+        order_satisfied: true,
+        null_keys: ScalarIndexNullKeys::Excluded,
+    })
 }
 
 pub fn scalar_index_order_proof_missing_candidate<A: Clone + std::fmt::Debug>(

@@ -257,6 +257,7 @@ fn scalar_index_path_rank(path: ScalarIndexPlanPath) -> u8 {
         ScalarIndexPlanPath::PrefixScan => 1,
         ScalarIndexPlanPath::RangeScan => 2,
         ScalarIndexPlanPath::OrderedBoundedScan => 3,
+        ScalarIndexPlanPath::SuffixRangeScan => 4,
     }
 }
 

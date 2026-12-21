@@ -27,16 +27,19 @@ pub struct PlanCacheKey {
     pub database: Option<String>,
     #[serde(default)]
     pub search_path: Vec<String>,
+    /// Target authority of a shared prepared-DML plan; `None` for other plans.
     #[serde(default)]
-    pub dml_target: Option<String>,
-    #[serde(default)]
-    pub dml_target_identity: u64,
-    #[serde(default)]
-    pub dml_target_revision: u64,
-    #[serde(default)]
-    pub dml_catalog_epoch: u64,
-    #[serde(default)]
-    pub dml_parameter_oids: Vec<i32>,
+    pub dml: Option<DmlPlanIdentity>,
+}
+
+/// The resolved target relation a prepared-DML plan was compiled against.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DmlPlanIdentity {
+    pub target: String,
+    pub target_identity: u64,
+    pub target_revision: u64,
+    pub catalog_epoch: u64,
+    pub parameter_oids: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

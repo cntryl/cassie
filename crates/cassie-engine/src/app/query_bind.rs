@@ -1,5 +1,5 @@
 //! Validate executable plans at Bind without reading rows or applying writes.
-use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 use std::time::Instant;
 
 use super::{Cassie, CassieSession};
@@ -36,38 +36,21 @@ impl Cassie {
         authority: (&QueryCancellationHandle, &QueryExecutionControls),
     ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
         let (cancellation, retention) = authority;
-        let started = Instant::now();
-        let mut controls = self
-            .runtime
-            .query_controls_with_cancellation(started, cancellation.clone());
-        session.apply_statement_timeout(&mut controls, started);
-        let result = self
-            .validate_pgwire_bind_with_controls(
-                session,
-                parsed,
-                sql_fingerprint,
-                parameter_types,
-                parameters,
-                &controls,
-            )
-            .and_then(|needs_data| {
-                needs_data
-                    .map(|needs_data| {
-                        session.capture_bound_read_view(
-                            &self.midge,
-                            session.current_database().unwrap_or(&self.default_database),
-                            needs_data,
-                            &controls,
-                            retention,
-                        )
-                    })
-                    .transpose()
-                    .map(Option::flatten)
-            });
-        self.runtime.record_query_memory(&controls);
-        result
+        self.validate_pgwire_bind_with_prepared_key(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameter_types,
+            parameters,
+            (cancellation, retention, None),
+        )
     }
 
+    /// Bind with the prepared statement's Describe-time DML plan key, if any.
+    ///
+    /// # Errors
+    /// Returns an error if the statement or parameters cannot be bound or
+    /// admitted, or if the prepared DML target changed after Describe.
     #[doc(hidden)]
     pub fn validate_pgwire_bind_with_prepared_key(
         &self,
@@ -76,10 +59,13 @@ impl Cassie {
         sql_fingerprint: u64,
         parameter_types: &[i32],
         parameters: &[crate::types::Value],
-        authority: (&QueryCancellationHandle, &QueryExecutionControls),
-        describe_key: Option<&cassie_runtime::cache::PlanCacheKey>,
+        authority: (
+            &QueryCancellationHandle,
+            &QueryExecutionControls,
+            Option<&PlanCacheKey>,
+        ),
     ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
-        let (cancellation, retention) = authority;
+        let (cancellation, retention, describe_key) = authority;
         let started = Instant::now();
         let mut controls = self
             .runtime
@@ -92,8 +78,7 @@ impl Cassie {
                 sql_fingerprint,
                 parameter_types,
                 parameters,
-                &controls,
-                describe_key,
+                (&controls, describe_key),
             )
             .and_then(|needs_data| {
                 needs_data
@@ -113,6 +98,7 @@ impl Cassie {
         result
     }
 
+    #[cfg(test)]
     fn validate_pgwire_bind_with_controls(
         &self,
         session: &CassieSession,
@@ -128,8 +114,7 @@ impl Cassie {
             sql_fingerprint,
             parameter_types,
             parameters,
-            controls,
-            None,
+            (controls, None),
         )
     }
 
@@ -140,9 +125,9 @@ impl Cassie {
         sql_fingerprint: u64,
         parameter_types: &[i32],
         parameters: &[crate::types::Value],
-        controls: &QueryExecutionControls,
-        describe_key: Option<&cassie_runtime::cache::PlanCacheKey>,
+        planning: (&QueryExecutionControls, Option<&PlanCacheKey>),
     ) -> Result<Option<BoundReadData>, CassieError> {
+        let (controls, describe_key) = planning;
         self.check_storage_statement_admission(&parsed.statement)?;
         if self.check_storage_recovery_required().is_err() {
             return Ok(None);
@@ -202,38 +187,13 @@ impl Cassie {
                 && catalog_overlay.is_none()
                 && descriptor_owner.is_none()
             {
-                let live_key = scoped_cassie.dml_plan_cache_key_from_fingerprint(
-                    &parsed,
-                    sql_fingerprint,
+                scoped_cassie.prepared_dml_bind_plan(
+                    parsed,
+                    session,
                     parameter_types,
-                    session.database.clone(),
-                    &session.search_path(),
-                    session,
-                );
-                scoped_cassie.revalidate_prepared_dml_plan_authority(
+                    (sql_fingerprint, controls),
                     describe_key,
-                    live_key.as_ref(),
-                    session,
-                    controls,
-                )?;
-                if let Some(key) = live_key {
-                    scoped_cassie
-                        .resolve_physical_plan_with_parameter_oids(
-                            parsed,
-                            key,
-                            Some(session),
-                            Some(controls),
-                            parameter_types,
-                        )?
-                        .0
-                } else {
-                    scoped_cassie.compile_physical_plan_with_parameter_oids(
-                        parsed,
-                        Some(session),
-                        Some(controls),
-                        parameter_types,
-                    )?
-                }
+                )?
             } else {
                 scoped_cassie.compile_physical_plan_with_parameter_oids(
                     parsed,

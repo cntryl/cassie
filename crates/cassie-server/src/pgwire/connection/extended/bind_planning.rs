@@ -36,8 +36,7 @@ pub(super) async fn validate(
             retained.sql_fingerprint,
             &retained.parameter_types,
             &owned_parameters.values,
-            (&handle, &retention),
-            describe_key.as_ref(),
+            (&handle, &retention, describe_key.as_ref()),
         )?;
         Ok((owned_parameters, read))
     })

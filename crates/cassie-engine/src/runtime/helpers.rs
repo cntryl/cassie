@@ -179,11 +179,7 @@ mod tests {
             mode: ExecutionMode::SimpleQuery,
             database: Some("postgres".to_string()),
             search_path: vec!["public".to_string()],
-            dml_target: None,
-            dml_target_identity: 0,
-            dml_target_revision: 0,
-            dml_catalog_epoch: 0,
-            dml_parameter_oids: Vec::new(),
+            dml: None,
         };
         runtime.plan_cache_store(key.clone(), Arc::new(sample_plan()), false);
 

@@ -359,11 +359,7 @@ fn identities(runner: &mut CassieStressRunner) {
             mode: ExecutionMode::ExtendedQuery,
             database: Some("app".into()),
             search_path: vec!["app".into(), "public".into()],
-            dml_target: None,
-            dml_target_identity: 0,
-            dml_target_revision: 0,
-            dml_catalog_epoch: 0,
-            dml_parameter_oids: Vec::new(),
+            dml: None,
         },
         key_hash,
         |input, actual| {

@@ -262,6 +262,32 @@ fn session_vector_oid(cassie: &Cassie, session: &CassieSession) -> Option<i32> {
     .and_then(|oid| i32::try_from(oid).ok())
 }
 
+/// Remember the prepared-DML plan key after a successful Describe so Bind can
+/// confirm the target relation it was described against.
+fn record_dml_describe_key(
+    cassie: &Cassie,
+    session: &CassieSession,
+    state: &mut SessionState,
+    prepared: &PreparedStatement,
+) {
+    let key = prepared.parsed.as_deref().and_then(|parsed| {
+        cassie.prepared_dml_plan_cache_key_for_session(
+            session,
+            parsed,
+            prepared.sql_fingerprint,
+            &prepared.parameter_types,
+        )
+    });
+    match key {
+        Some(key) => {
+            state.dml_plan_cache_keys.insert(prepared.id, key);
+        }
+        None => {
+            state.dml_plan_cache_keys.remove(&prepared.id);
+        }
+    }
+}
+
 async fn handle_describe(
     cassie: Arc<Cassie>,
     write_half: &mut (impl AsyncWrite + Unpin),
@@ -299,20 +325,7 @@ async fn handle_describe(
                 .await
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
             write_frame(write_half, &row_frame).await?;
-            if let Some(parsed) = prepared.parsed.as_deref() {
-                if let Some(key) = cassie.prepared_dml_plan_cache_key_for_session(
-                    session,
-                    parsed,
-                    prepared.sql_fingerprint,
-                    &prepared.parameter_types,
-                ) {
-                    state.dml_plan_cache_keys.insert(prepared.id, key);
-                } else {
-                    state.dml_plan_cache_keys.remove(&prepared.id);
-                }
-            } else {
-                state.dml_plan_cache_keys.remove(&prepared.id);
-            }
+            record_dml_describe_key(&cassie, session, state, &prepared);
             if let Some(statement) = state.prepared_statements.get_mut(&name) {
                 statement.described = true;
             }
@@ -348,20 +361,7 @@ async fn handle_describe(
                 returns_row_set,
             )?;
             write_frame(write_half, &row_frame).await?;
-            if let Some(parsed) = prepared.parsed.as_deref() {
-                if let Some(key) = cassie.prepared_dml_plan_cache_key_for_session(
-                    session,
-                    parsed,
-                    prepared.sql_fingerprint,
-                    &prepared.parameter_types,
-                ) {
-                    state.dml_plan_cache_keys.insert(prepared.id, key);
-                } else {
-                    state.dml_plan_cache_keys.remove(&prepared.id);
-                }
-            } else {
-                state.dml_plan_cache_keys.remove(&prepared.id);
-            }
+            record_dml_describe_key(&cassie, session, state, &prepared);
             if let Some(portal) = state.portals.get_mut(&name) {
                 portal.described = true;
             }

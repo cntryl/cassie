@@ -79,11 +79,7 @@ impl Cassie {
             mode,
             database,
             search_path: search_path.to_owned(),
-            dml_target: None,
-            dml_target_identity: 0,
-            dml_target_revision: 0,
-            dml_catalog_epoch: 0,
-            dml_parameter_oids: Vec::new(),
+            dml: None,
         }
     }
 
@@ -196,7 +192,7 @@ impl Cassie {
         ),
         CassieError,
     > {
-        if key.dml_target.is_some() {
+        if key.dml.is_some() {
             if let (Some(session), Some(controls)) = (session, controls) {
                 if !self.revalidate_live_dml_plan_key(
                     &parsed,

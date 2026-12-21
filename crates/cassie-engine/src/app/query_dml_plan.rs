@@ -7,9 +7,12 @@ use super::Cassie;
 use super::CassieSession;
 use super::QueryStatement;
 use crate::sql::ast::{IdentifierPath, ParsedStatement};
-use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
+use cassie_runtime::cache::{DmlPlanIdentity, ExecutionMode, PlanCacheKey};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
+use std::sync::Arc;
+
+use crate::planner::physical::PhysicalPlan;
 
 fn target_changed() -> CassieError {
     CassieError::Planner(
@@ -18,12 +21,17 @@ fn target_changed() -> CassieError {
 }
 
 fn same_prepared_dml_authority(describe: &PlanCacheKey, live: &PlanCacheKey) -> bool {
-    describe.dml_target.as_deref() == live.dml_target.as_deref()
-        && describe.dml_target_identity == live.dml_target_identity
-        && describe.dml_target_revision == live.dml_target_revision
-        && describe.database == live.database
-        && describe.search_path == live.search_path
-        && describe.dml_parameter_oids == live.dml_parameter_oids
+    let same_target = match (&describe.dml, &live.dml) {
+        (Some(describe), Some(live)) => {
+            describe.target == live.target
+                && describe.target_identity == live.target_identity
+                && describe.target_revision == live.target_revision
+                && describe.parameter_oids == live.parameter_oids
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    same_target && describe.database == live.database && describe.search_path == live.search_path
 }
 
 impl Cassie {
@@ -105,14 +113,22 @@ impl Cassie {
         );
         // A physical DML plan is independent of row data epochs.
         key.data_epoch = 0;
-        key.dml_target = Some(target);
-        key.dml_target_identity = identity;
-        key.dml_target_revision = revision;
-        key.dml_catalog_epoch = catalog_epoch;
-        key.dml_parameter_oids = parameter_type_oids.to_vec();
+        key.dml = Some(DmlPlanIdentity {
+            target,
+            target_identity: identity,
+            target_revision: revision,
+            catalog_epoch,
+            parameter_oids: parameter_type_oids.to_vec(),
+        });
         Some(key)
     }
 
+    /// Confirm that a prepared DML statement's Describe-time target still
+    /// matches the live catalog before Bind refreshes its result descriptor.
+    ///
+    /// # Errors
+    /// Returns a planner error when the target relation, its identity or
+    /// revision, the database, search path, or parameter types changed.
     pub fn validate_prepared_dml_describe_authority(
         &self,
         session: &CassieSession,
@@ -129,7 +145,7 @@ impl Cassie {
         let Some(describe) = describe_key else {
             return Ok(());
         };
-        if describe.dml_target.is_none() {
+        if describe.dml.is_none() {
             return Ok(());
         }
         let live = self.dml_plan_cache_key_from_fingerprint(
@@ -147,8 +163,7 @@ impl Cassie {
         }
     }
 
-    pub(super) fn revalidate_prepared_dml_plan_authority(
-        &self,
+    fn revalidate_prepared_dml_plan_authority(
         describe_key: Option<&PlanCacheKey>,
         live_key: Option<&PlanCacheKey>,
         session: &CassieSession,
@@ -187,22 +202,66 @@ impl Cassie {
         {
             return Ok(false);
         }
-        let live = match self.live_prepared_dml_target(parsed, session) {
-            Ok(Some(live)) => live,
-            Ok(None) | Err(_) => {
-                return Err(target_changed());
-            }
+        let Ok(Some(live)) = self.live_prepared_dml_target(parsed, session) else {
+            return Err(target_changed());
         };
         let (target, identity, revision, catalog_epoch) = live;
-        if key.dml_target.as_deref() != Some(target.as_str())
-            || key.dml_target_identity != identity
-            || key.dml_target_revision != revision
+        let Some(dml) = &key.dml else {
+            return Err(target_changed());
+        };
+        if dml.target != target
+            || dml.target_identity != identity
+            || dml.target_revision != revision
         {
             return Err(target_changed());
         }
-        Ok(key.dml_catalog_epoch == catalog_epoch
-            && key.database == session.database.clone()
+        Ok(dml.catalog_epoch == catalog_epoch
+            && key.database == session.database
             && key.search_path == session.search_path()
-            && key.dml_parameter_oids == parameter_type_oids)
+            && dml.parameter_oids == parameter_type_oids)
+    }
+
+    /// Resolve the Bind-time plan for prepared DML, reusing the shared plan
+    /// only when the Describe-time target authority still holds.
+    pub(super) fn prepared_dml_bind_plan(
+        &self,
+        parsed: ParsedStatement,
+        session: &CassieSession,
+        parameter_types: &[i32],
+        planning: (u64, &QueryExecutionControls),
+        describe_key: Option<&PlanCacheKey>,
+    ) -> Result<Arc<PhysicalPlan>, CassieError> {
+        let (sql_fingerprint, controls) = planning;
+        let live_key = self.dml_plan_cache_key_from_fingerprint(
+            &parsed,
+            sql_fingerprint,
+            parameter_types,
+            session.database.clone(),
+            &session.search_path(),
+            session,
+        );
+        Self::revalidate_prepared_dml_plan_authority(
+            describe_key,
+            live_key.as_ref(),
+            session,
+            controls,
+        )?;
+        match live_key {
+            Some(key) => Ok(self
+                .resolve_physical_plan_with_parameter_oids(
+                    parsed,
+                    key,
+                    Some(session),
+                    Some(controls),
+                    parameter_types,
+                )?
+                .0),
+            None => self.compile_physical_plan_with_parameter_oids(
+                parsed,
+                Some(session),
+                Some(controls),
+                parameter_types,
+            ),
+        }
     }
 }

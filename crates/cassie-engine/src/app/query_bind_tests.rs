@@ -119,7 +119,14 @@ fn probe(persisted: bool) -> Evidence {
     }
     let before = cassie.runtime.snapshot().plan_cache.misses;
     let error = cassie
-        .validate_pgwire_bind_with_controls(&session, parsed, fingerprint, &[], &[], &controls)
+        .validate_pgwire_bind_with_controls_and_describe_key(
+            &session,
+            parsed,
+            fingerprint,
+            &[],
+            &[],
+            (&controls, None),
+        )
         .expect_err("current int4 signature overflows");
     let legacy_readable = if persisted {
         query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &key)
@@ -205,8 +212,7 @@ fn should_reuse_prepared_dml_describe_plan_at_authoritative_bind() {
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect("authoritative Bind");
     let after_bind = cassie.runtime.snapshot().plan_cache;
@@ -267,8 +273,7 @@ fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect_err("shadow target must fail authoritative Bind");
     let after_bind = cassie.runtime.snapshot().plan_cache;
@@ -365,8 +370,7 @@ fn should_reject_prepared_dml_same_search_path_target_replacement_at_authoritati
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect_err("same-name replacement must fail authoritative Bind");
     let after_bind = cassie.runtime.snapshot().plan_cache;
@@ -430,8 +434,7 @@ fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
             fingerprint,
             &[21],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect_err("different parameter OID must not reuse the Describe plan");
     let after_bind = cassie.runtime.snapshot().plan_cache;
@@ -490,8 +493,7 @@ fn should_reject_prepared_dml_missing_column_after_describe_at_authoritative_bin
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect_err("missing target column must fail Bind");
     let rows = cassie
@@ -551,8 +553,7 @@ fn should_reject_prepared_dml_catalog_epoch_change_without_reuse() {
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect("live catalog epoch replan");
     let after_bind = cassie.runtime.snapshot().plan_cache;
@@ -608,8 +609,7 @@ fn should_reuse_prepared_dml_plan_across_repeated_data_epochs() {
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            Some(&describe_key),
+            (&controls, Some(&describe_key)),
         )
         .expect("Bind target");
     let before_executes = cassie.runtime.snapshot().plan_cache;
@@ -710,8 +710,7 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
             fingerprint,
             &[20],
             &[Value::Int64(3)],
-            &controls,
-            snapshot_key.as_ref(),
+            (&controls, snapshot_key.as_ref()),
         )
         .expect("Bind must compile cold against the retained snapshot catalog");
     let after = cassie.runtime.snapshot().plan_cache;

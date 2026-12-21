@@ -728,7 +728,7 @@ impl Cassie {
         let preserve_prepared_dml_key = cache_context
             .cache_key
             .as_ref()
-            .is_some_and(|key| key.dml_target.is_some());
+            .is_some_and(|key| key.dml.is_some());
         if session.transaction_catalog_overlay().is_some()
             || (bound_parameters && !preserve_prepared_dml_key)
         {

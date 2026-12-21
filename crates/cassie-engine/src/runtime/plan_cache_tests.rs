@@ -152,24 +152,37 @@ fn should_protect_a_plan_hit_from_the_next_eviction() {
 }
 
 #[test]
-fn should_refresh_recency_and_plan_when_replacing_a_resident_key() {
+fn should_serve_the_replacement_plan_for_a_resident_key() {
+    // Arrange
+    let runtime = runtime_with_capacity(2);
+    store(&runtime, 1);
+
+    // Act
+    let replacement = store(&runtime, 1);
+
+    // Assert
+    assert_eq!(runtime.plan_cache_entry_count(), 1);
+    let hit = runtime
+        .plan_cache_lookup(&plan_key(1))
+        .expect("replaced plan");
+    assert!(Arc::ptr_eq(&hit.plan, &replacement));
+}
+
+#[test]
+fn should_refresh_recency_when_replacing_a_resident_key() {
     // Arrange
     let runtime = runtime_with_capacity(2);
     store(&runtime, 1);
     store(&runtime, 2);
 
     // Act
-    let replacement = store(&runtime, 1);
+    store(&runtime, 1);
     store(&runtime, 3);
 
     // Assert
-    assert_eq!(runtime.plan_cache_entry_count(), 2);
     assert_eq!(runtime.snapshot().plan_cache.evictions, 1);
-    let hit = runtime
-        .plan_cache_lookup(&plan_key(1))
-        .expect("replaced plan");
-    assert!(Arc::ptr_eq(&hit.plan, &replacement));
-    assert_eq!(resident(&runtime, &[2, 3]), vec![false, true]);
+    assert_eq!(resident(&runtime, &[2]), vec![false]);
+    assert_eq!(resident(&runtime, &[1, 3]), vec![true, true]);
 }
 
 #[test]

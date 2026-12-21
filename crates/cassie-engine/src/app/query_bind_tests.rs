@@ -740,7 +740,7 @@ fn should_compile_prepared_dml_against_repeatable_read_snapshot_without_live_pla
 }
 
 #[test]
-fn should_keep_utility_and_session_objects_out_of_prepared_dml_plan_cache() {
+fn should_keep_utility_statements_out_of_prepared_dml_plan_cache() {
     // Arrange
     let fixture = Fixture::new();
     let cassie = fixture.cassie.as_ref().expect("live Cassie");

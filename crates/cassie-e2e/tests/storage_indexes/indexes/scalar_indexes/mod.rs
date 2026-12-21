@@ -59,3 +59,5 @@ fn create_indexed_and_plain_tables(
 include!("parameters.rs");
 
 include!("nulls.rs");
+
+include!("suffix_range.rs");

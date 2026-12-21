@@ -41,6 +41,7 @@ pub(super) fn determine_read_access_path<A: Clone + std::fmt::Debug>(
             ScalarIndexPlanPath::IndexSeek => ReadAccessPath::IndexSeek,
             ScalarIndexPlanPath::PrefixScan => ReadAccessPath::PrefixScan,
             ScalarIndexPlanPath::RangeScan => ReadAccessPath::RangeScan,
+            ScalarIndexPlanPath::SuffixRangeScan => ReadAccessPath::SuffixRangeScan,
             ScalarIndexPlanPath::OrderedBoundedScan => ReadAccessPath::OrderedBoundedScan,
         };
     }
@@ -206,6 +207,7 @@ pub(super) fn read_access_path_reason<A: Clone + std::fmt::Debug>(
         ReadAccessPath::IndexSeek => "scalar-index-seek".to_string(),
         ReadAccessPath::PrefixScan => "scalar-index-prefix".to_string(),
         ReadAccessPath::RangeScan => "scalar-index-range".to_string(),
+        ReadAccessPath::SuffixRangeScan => "scalar-index-suffix-range".to_string(),
         ReadAccessPath::OrderedBoundedScan => "scalar-index-ordered-bounded".to_string(),
         ReadAccessPath::TableFunction => "table-function".to_string(),
         ReadAccessPath::RuntimeJoin => "runtime-join".to_string(),

@@ -3,7 +3,22 @@ fn suffix_range_cassie(
     leading_definition: &str,
     leading_values: &[i64],
 ) -> (Cassie, cassie::app::CassieSession) {
-    let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+    suffix_range_cassie_with_budget(table, leading_definition, leading_values, None)
+}
+
+fn suffix_range_cassie_with_budget(
+    table: &str,
+    leading_definition: &str,
+    leading_values: &[i64],
+    query_memory_budget_bytes: Option<usize>,
+) -> (Cassie, cassie::app::CassieSession) {
+    let mut config = cassie::config::CassieRuntimeConfig::from_env().unwrap();
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    if let Some(budget) = query_memory_budget_bytes {
+        config.limits.query_memory_budget_bytes = budget;
+    }
+    let cassie = Cassie::new_in_memory_with_config(crate::support_sql::with_test_root_password(config)).unwrap();
     let session = cassie.create_session("tester", None);
     for name in [table.to_string(), format!("{table}_plain")] {
         cassie
@@ -174,4 +189,50 @@ fn should_keep_windowed_suffix_reads_off_the_suffix_range_path() {
         // Assert
         assert!(!plan.contains("access_path=suffix_range_scan"), "{sql}: {plan}");
     }
+}
+
+const SUFFIX_LOW_SQL: &str =
+    "SELECT SUM(amount), COUNT(*) FROM suffix_low WHERE day_id BETWEEN 5 AND 15";
+
+#[test]
+fn should_refuse_a_suffix_range_read_that_exceeds_the_query_memory_budget() {
+    // Arrange
+    let leading: Vec<i64> = (0..40).collect();
+    let (cassie, session) =
+        suffix_range_cassie_with_budget("suffix_low", "INTEGER NOT NULL", &leading, Some(32_768));
+
+    // Act
+    let error = cassie
+        .execute_sql(&session, SUFFIX_LOW_SQL, vec![])
+        .expect_err("a 32 KiB budget cannot hold the suffix range read");
+
+    // Assert
+    assert!(
+        matches!(error, cassie_runtime::CassieError::ResourceLimit(_)),
+        "{error:?}"
+    );
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"].as_u64(),
+        Some(0)
+    );
+}
+
+#[test]
+fn should_match_collection_scan_for_suffix_ranges_within_a_small_query_memory_budget() {
+    // Arrange
+    let leading: Vec<i64> = (0..40).collect();
+    let (cassie, session) =
+        suffix_range_cassie_with_budget("suffix_low", "INTEGER NOT NULL", &leading, Some(65_536));
+
+    // Act
+    let indexed = cassie
+        .execute_sql(&session, SUFFIX_LOW_SQL, vec![])
+        .unwrap();
+    let plain = cassie
+        .execute_sql(&session, &SUFFIX_LOW_SQL.replace("suffix_low", "suffix_low_plain"), vec![])
+        .unwrap();
+
+    // Assert
+    assert_eq!(indexed.rows(), plain.rows());
+    assert_eq!(indexed.rows()[0][1], Value::Int64(120));
 }

@@ -61,8 +61,8 @@ pub(super) async fn handle_bind(
     ensure_bindable_in_transaction(session, &prepared)?;
     reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
-    validate_bind_result(&cassie, state, session, &prepared, &result_formats).await?;
-
+    // PostgreSQL decodes the parameters before it revalidates the cached plan,
+    // so a malformed value outranks a relation dropped since Parse.
     let vector_oid = session_vector_oid(&cassie, session);
     let user_types = bind_parameters::UserParameters::new(&cassie, session);
     let decoded = bind_parameters::decode(
@@ -70,6 +70,7 @@ pub(super) async fn handle_bind(
         &state.portal_memory_controls,
         (vector_oid, Some(user_types)),
     )?;
+    validate_bind_result(&cassie, state, session, &prepared, &result_formats).await?;
 
     drop(parameters);
     drop(parameter_formats);

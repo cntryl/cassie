@@ -1,11 +1,16 @@
 //! Prepared-DML Bind error precedence after the target relation is dropped.
 //!
-//! A one-byte binary BIGINT is malformed. With a result format, Bind describes
-//! the statement before decoding and reports the missing relation first, as
-//! the #1630 malformed-parameter witness requires.
+//! A one-byte binary BIGINT is malformed. Bind decodes the parameters before it
+//! revalidates the statement, so the malformed value is reported first with or
+//! without a result format, as PostgreSQL does (#1965). A well-formed value
+//! still reaches the dropped relation.
 use super::*;
 
-async fn bind_after_drop(table: &str, result_formats: &[i16]) -> Vec<(u8, Vec<u8>)> {
+async fn bind_after_drop(
+    table: &str,
+    parameter: Vec<u8>,
+    result_formats: &[i16],
+) -> Vec<(u8, Vec<u8>)> {
     let (harness, mut client) = WireHarness::bind(2).await;
     harness
         .cassie
@@ -32,7 +37,7 @@ async fn bind_after_drop(table: &str, result_formats: &[i16]) -> Vec<(u8, Vec<u8
         .cassie
         .execute_sql(&harness.session, &format!("DROP TABLE {table}"), Vec::new())
         .expect("drop target");
-    send_bind(&mut client, &[1], &[Some(vec![7])], result_formats).await;
+    send_bind(&mut client, &[1], &[Some(parameter)], result_formats).await;
     client.send(b'S', &[]).await;
     let frames = client.through_ready().await;
     harness.stop().await;
@@ -49,14 +54,47 @@ fn sqlstate(frames: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
         })
 }
 
+const MALFORMED: [u8; 1] = [7];
+const WELL_FORMED: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 7];
+
 #[test]
-fn should_report_the_dropped_relation_before_a_malformed_parameter_with_a_result_format() {
+fn should_report_a_malformed_parameter_before_the_dropped_relation_with_a_result_format() {
     run_test(async {
         // Arrange
         let table = "pgwire_dml_precedence_with_format";
 
         // Act
-        let frames = bind_after_drop(table, &[0]).await;
+        let frames = bind_after_drop(table, MALFORMED.to_vec(), &[0]).await;
+
+        // Assert
+        assert!(frames.iter().all(|(tag, _)| *tag != b'2'), "{frames:?}");
+        assert_eq!(sqlstate(&frames), Some(b"08P01".to_vec()), "{frames:?}");
+    });
+}
+
+#[test]
+fn should_report_a_malformed_parameter_before_the_dropped_relation_without_a_result_format() {
+    run_test(async {
+        // Arrange
+        let table = "pgwire_dml_precedence_without_format";
+
+        // Act
+        let frames = bind_after_drop(table, MALFORMED.to_vec(), &[]).await;
+
+        // Assert
+        assert!(frames.iter().all(|(tag, _)| *tag != b'2'), "{frames:?}");
+        assert_eq!(sqlstate(&frames), Some(b"08P01".to_vec()), "{frames:?}");
+    });
+}
+
+#[test]
+fn should_report_the_dropped_relation_for_a_well_formed_parameter() {
+    run_test(async {
+        // Arrange
+        let table = "pgwire_dml_precedence_well_formed";
+
+        // Act
+        let frames = bind_after_drop(table, WELL_FORMED.to_vec(), &[0]).await;
 
         // Assert
         assert!(frames.iter().all(|(tag, _)| *tag != b'2'), "{frames:?}");

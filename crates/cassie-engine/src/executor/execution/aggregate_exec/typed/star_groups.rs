@@ -311,7 +311,7 @@ impl Fold<'_> {
 
 /// Groups found earlier in one batch, by lane identity.
 pub(super) struct Memo {
-    slots: std::collections::HashMap<Box<[u64]>, usize>,
+    slots: std::collections::HashMap<Box<[u64]>, usize, foldhash::fast::RandomState>,
     memory: cassie_runtime::controls::QueryMemoryReservation,
     entry_bytes: usize,
 }
@@ -326,7 +326,7 @@ impl Memo {
         keys: usize,
     ) -> Result<Self, QueryError> {
         Ok(Self {
-            slots: std::collections::HashMap::new(),
+            slots: std::collections::HashMap::default(),
             memory: controls.reserve_query_memory(0)?,
             entry_bytes: add(mul(keys, size_of::<u64>())?, 64)?,
         })

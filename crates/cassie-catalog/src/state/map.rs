@@ -51,6 +51,12 @@ impl<T> CatalogMap<T> {
         }
     }
 
+    /// Whether both handles share one backing allocation.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.entries, &other.entries)
+    }
+
     /// Borrows the entries for reading while keeping the lock private.
     #[must_use]
     pub fn read(&self) -> CatalogMapReadGuard<'_, T> {

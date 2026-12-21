@@ -145,6 +145,19 @@ impl<A: Clone> CatalogState<A> {
         databases
     }
 
+    /// Whether `other` reads and publishes through the very maps and revision
+    /// owner of this state, so assigning a clone of it would change nothing.
+    #[must_use]
+    pub fn shares_state_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.revisions, &other.revisions)
+            && self.databases.ptr_eq(&other.databases)
+            && self.collections.ptr_eq(&other.collections)
+            && self.namespaces.ptr_eq(&other.namespaces)
+            && self.schemas.ptr_eq(&other.schemas)
+            && self.projections.ptr_eq(&other.projections)
+            && self.objects.ptr_eq(&other.objects)
+    }
+
     /// Returns the current catalog publication revision.
     #[must_use]
     pub fn version(&self) -> u64 {

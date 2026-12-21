@@ -131,7 +131,7 @@ pub use snapshots::*;
 
 #[derive(Debug, Default)]
 struct RuntimeFeedbackState {
-    entries: HashMap<RuntimeFeedbackKey, RuntimeFeedbackRecord>,
+    entries: HashMap<RuntimeFeedbackKey, RuntimeFeedbackRecord, foldhash::fast::RandomState>,
     order: VecDeque<RuntimeFeedbackKey>,
     pending_deletes: Vec<RuntimeFeedbackKey>,
 }
@@ -180,7 +180,7 @@ struct L1PlanEntry {
 /// hit moves one key in `O(log n)` and eviction takes the smallest tick.
 #[derive(Debug, Default)]
 struct PlanCacheState {
-    entries: HashMap<PlanCacheKey, L1PlanEntry>,
+    entries: HashMap<PlanCacheKey, L1PlanEntry, foldhash::fast::RandomState>,
     order: std::collections::BTreeMap<u64, PlanCacheKey>,
     next_recency: u64,
 }

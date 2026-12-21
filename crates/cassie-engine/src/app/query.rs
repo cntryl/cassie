@@ -154,8 +154,10 @@ impl Cassie {
         {
             return None;
         }
-        let (target, identity, revision, catalog_epoch) =
-            self.live_prepared_dml_target(parsed, session).ok().flatten()?;
+        let (target, identity, revision, catalog_epoch) = self
+            .live_prepared_dml_target(parsed, session)
+            .ok()
+            .flatten()?;
         let mut key = self.plan_cache_key_from_fingerprint(
             sql_fingerprint,
             parameter_type_oids,
@@ -171,6 +173,104 @@ impl Cassie {
         key.dml_catalog_epoch = catalog_epoch;
         key.dml_parameter_oids = parameter_type_oids.to_vec();
         Some(key)
+    }
+
+    pub(super) fn repeatable_descriptor_catalog(
+        &self,
+        session: &CassieSession,
+    ) -> Option<crate::catalog::Catalog> {
+        let snapshot = session
+            .transaction_catalog_snapshot()?
+            .catalog()
+            .detached_transaction_snapshot();
+        for old in snapshot.list_collections_canonical() {
+            if old.storage_id == 0 {
+                continue;
+            }
+            let Some(live) = self.publication_catalog.get_collection(&old.name) else {
+                continue;
+            };
+            if live.storage_id != old.storage_id {
+                continue;
+            }
+            let Some(schema) = self.publication_catalog.get_schema(&old.name) else {
+                continue;
+            };
+            let fields = schema
+                .fields
+                .iter()
+                .map(|field| (field.name.clone(), field.data_type.clone()))
+                .collect();
+            let constraints = self.publication_catalog.get_constraints(&old.name);
+            snapshot.register_collection_meta_with_constraints(live, fields, constraints);
+        }
+        for enum_type in self.publication_catalog.list_enum_types() {
+            snapshot.register_enum_type(enum_type);
+        }
+        Some(snapshot)
+    }
+
+    pub(super) fn repeatable_catalog_for_statement(
+        &self,
+        session: &CassieSession,
+    ) -> Option<crate::catalog::Catalog> {
+        self.repeatable_descriptor_catalog(session)
+    }
+
+    pub(super) fn repeatable_catalog_surface_query(
+        parsed: &crate::sql::ast::ParsedStatement,
+    ) -> bool {
+        let sql = parsed.raw_sql.to_ascii_lowercase();
+        [
+            "information_schema",
+            "pg_catalog",
+            "pg_enum",
+            "pg_type",
+            "pg_class",
+            "pg_namespace",
+            "pg_attribute",
+            "pg_constraint",
+            "pg_indexes",
+            "pg_tables",
+            "pg_roles",
+            "pg_views",
+            "pg_matviews",
+            "pg_proc",
+            "pg_description",
+            "pg_settings",
+        ]
+        .iter()
+        .any(|name| sql.contains(name))
+    }
+
+    pub(super) fn validate_repeatable_snapshot_collection_identity(
+        &self,
+        session: &CassieSession,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let Some(snapshot) = session.transaction_catalog_snapshot() else {
+            return Ok(());
+        };
+        if collection.is_empty() {
+            return Ok(());
+        }
+        let old = snapshot.catalog().get_collection(collection);
+        let live = self.publication_catalog.get_collection(collection);
+        match (old, live) {
+            (Some(old), Some(live))
+                if old.storage_id != 0
+                    && live.storage_id != 0
+                    && old.storage_id != live.storage_id =>
+            {
+                Err(CassieError::Planner(
+                    "repeatable-read target relation was replaced before this statement".to_owned(),
+                ))
+            }
+            (Some(_), None) => Err(CassieError::Planner(
+                "repeatable-read target relation is missing before this statement".to_owned(),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub fn validate_prepared_dml_describe_authority(
@@ -725,9 +825,8 @@ impl Cassie {
                 Self::is_query_cacheable(&parsed.statement)
             });
         // Existing compiled-plan inputs remain separate from the admitted SQL result key.
-        let is_prepared_dml =
-            mode == ExecutionMode::ExtendedQuery
-                && Self::is_prepared_dml_statement(&parsed.statement);
+        let is_prepared_dml = mode == ExecutionMode::ExtendedQuery
+            && Self::is_prepared_dml_statement(&parsed.statement);
         let cache_key = if is_select {
             Some(self.plan_cache_key_from_fingerprint(
                 sql_fingerprint,

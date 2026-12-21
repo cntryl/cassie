@@ -402,6 +402,104 @@ fn should_reject_prepared_dml_same_search_path_target_replacement_at_authoritati
 }
 
 #[test]
+fn should_reject_prepared_dml_same_name_replacement_in_repeatable_snapshot_at_bind() {
+    // Arrange
+    let fixture = Fixture::new();
+    let cassie = fixture.cassie.as_ref().expect("live Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE prepared_dml_repeatable_replaced_target (id INT PRIMARY KEY, n BIGINT)",
+            Vec::new(),
+        )
+        .expect("create original target");
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO prepared_dml_repeatable_replaced_target VALUES (1, 10)",
+            Vec::new(),
+        )
+        .expect("seed original target");
+    cassie
+        .execute_sql(
+            &session,
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE",
+            Vec::new(),
+        )
+        .expect("begin repeatable snapshot");
+    cassie
+        .execute_sql(
+            &session,
+            "SELECT n FROM prepared_dml_repeatable_replaced_target",
+            Vec::new(),
+        )
+        .expect("capture repeatable snapshot");
+    let parsed =
+        crate::sql::parse_statement(
+            "UPDATE prepared_dml_repeatable_replaced_target SET n = n + $1 WHERE id = 1",
+        )
+        .expect("parse prepared DML");
+    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    cassie
+        .describe_pgwire_parsed_statement_for_session(
+            &session,
+            parsed.clone(),
+            fingerprint,
+            &[20],
+        )
+        .expect("Describe retains the original snapshot target");
+    let describe_key =
+        cassie.prepared_dml_plan_cache_key_for_session(&session, &parsed, fingerprint, &[20]);
+    assert!(describe_key.is_none());
+
+    let writer = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &writer,
+            "DROP TABLE prepared_dml_repeatable_replaced_target",
+            Vec::new(),
+        )
+        .expect("drop original target outside the snapshot");
+    cassie
+        .execute_sql(
+            &writer,
+            "CREATE TABLE prepared_dml_repeatable_replaced_target (id INT PRIMARY KEY, replacement BIGINT)",
+            Vec::new(),
+        )
+        .expect("replace target at the same name outside the snapshot");
+    let before_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Act
+    let error = cassie
+        .validate_pgwire_bind_with_controls_and_describe_key(
+            &session,
+            parsed,
+            fingerprint,
+            &[20],
+            &[Value::Int64(3)],
+            &controls,
+            None,
+        )
+        .expect_err("same-name live replacement must not escape the repeatable snapshot");
+    let after_bind = cassie.runtime.snapshot().plan_cache;
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(
+        after_bind.hits - before_bind.hits,
+        0,
+        "same-name replacement must not hit a live DML plan"
+    );
+    assert_eq!(
+        after_bind.entries - before_bind.entries,
+        0,
+        "same-name replacement must not publish a live DML plan"
+    );
+}
+
+#[test]
 fn should_reject_prepared_dml_parameter_oid_mismatch_at_authoritative_bind() {
     // Arrange
     let fixture = Fixture::new();

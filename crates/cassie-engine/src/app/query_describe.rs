@@ -127,18 +127,23 @@ impl Cassie {
             .flatten();
         let (mut scoped_cassie, mut can_use_shared_plan_cache) =
             self.catalog_scope_for_session(session);
+        let repeatable_catalog_surface = session.is_some_and(|session| {
+            session.has_transaction_catalog_snapshot()
+                && Self::repeatable_catalog_surface_query(&parsed)
+        });
         if let Some(owner) = &descriptor_owner {
-            scoped_cassie.catalog = owner.catalog().clone();
-            can_use_shared_plan_cache = false;
-        }
-        if matches!(
-            &parsed.statement,
-            crate::sql::ast::QueryStatement::Select(_)
-        ) && session.is_some_and(|session| session.has_transaction_catalog_snapshot())
-        {
-            scoped_cassie.catalog = self.publication_catalog.clone();
-            scoped_cassie.catalog_owner = None;
-            can_use_shared_plan_cache = false;
+            if repeatable_catalog_surface {
+                if let Some(session) = session {
+                    if let Some(snapshot) = session.transaction_catalog_snapshot() {
+                        scoped_cassie.catalog = snapshot.catalog().detached_transaction_snapshot();
+                        scoped_cassie.catalog_owner = None;
+                        can_use_shared_plan_cache = false;
+                    }
+                }
+            } else {
+                scoped_cassie.catalog = owner.catalog().clone();
+                can_use_shared_plan_cache = false;
+            }
         }
         scoped_cassie.catalog_owner.clone_from(&descriptor_owner);
         let admitted = super::query_parameters::admit_parameter_types(
@@ -186,6 +191,14 @@ impl Cassie {
                 PlanCacheProvenance::Compiled,
             )
         };
+        if let Some(session) = session {
+            if session.has_transaction_catalog_snapshot() {
+                self.validate_repeatable_snapshot_collection_identity(
+                    session,
+                    &physical.logical.collection,
+                )?;
+            }
+        }
 
         crate::sql::binder::validate_coalesce_plan(
             &physical.logical,
@@ -220,14 +233,18 @@ impl Cassie {
 
     fn catalog_scope_for_session(&self, session: Option<&super::CassieSession>) -> (Self, bool) {
         let catalog_overlay = session.and_then(super::CassieSession::transaction_catalog_overlay);
-        let catalog_snapshot =
-            session.and_then(super::CassieSession::transaction_catalog_snapshot);
+        let catalog_snapshot = session.and_then(super::CassieSession::transaction_catalog_snapshot);
         let mut scoped_cassie = self.clone();
         scoped_cassie.catalog = self.publication_catalog.clone();
         if let Some(catalog) = catalog_overlay.as_ref() {
             scoped_cassie.catalog = catalog.clone();
         } else if let Some(snapshot) = catalog_snapshot.as_ref() {
-            scoped_cassie.catalog = snapshot.catalog().clone();
+            scoped_cassie.catalog = session
+                .and_then(|session| self.repeatable_catalog_for_statement(session))
+                .map_or_else(
+                    || snapshot.catalog().detached_transaction_snapshot(),
+                    |catalog| catalog,
+                );
         }
         (
             scoped_cassie,

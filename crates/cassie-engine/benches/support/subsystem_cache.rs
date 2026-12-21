@@ -137,6 +137,7 @@ fn plan_key(sql_fingerprint: u64) -> PlanCacheKey {
         mode: ExecutionMode::SimpleQuery,
         database: None,
         search_path: Vec::new(),
+        dml: None,
     }
 }
 

@@ -172,12 +172,17 @@ struct L1PlanEntry {
     plan: Arc<PhysicalPlan>,
     durable: bool,
     candidate_expires_at_ms: Option<u64>,
+    /// Position in `PlanCacheState::order`; larger is more recent.
+    recency: u64,
 }
 
+/// Bounded L1 plans. `order` maps each entry's recency tick to its key, so a
+/// hit moves one key in `O(log n)` and eviction takes the smallest tick.
 #[derive(Debug, Default)]
 struct PlanCacheState {
     entries: HashMap<PlanCacheKey, L1PlanEntry>,
-    order: VecDeque<PlanCacheKey>,
+    order: std::collections::BTreeMap<u64, PlanCacheKey>,
+    next_recency: u64,
 }
 
 #[derive(Debug, Clone)]

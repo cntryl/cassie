@@ -158,6 +158,7 @@ mod query_bound;
 mod query_cache_keys;
 mod query_ctas;
 mod query_describe;
+mod query_dml_plan;
 mod query_explain;
 mod query_feedback;
 mod query_implicit_ddl;

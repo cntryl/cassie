@@ -124,6 +124,7 @@ pub(super) struct SessionState {
     prepared_directory: Option<QueryMemoryReservation>,
     pub(super) prepared_result_descriptors:
         HashMap<u64, std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>>,
+    pub(super) dml_plan_cache_keys: HashMap<u64, cassie_runtime::cache::PlanCacheKey>,
     pub(super) portals: HashMap<String, Portal>,
     portal_directory: Option<QueryMemoryReservation>,
     /// The statement each portal was bound from. A portal keeps what it needs
@@ -185,6 +186,7 @@ impl SessionState {
             prepared_statements: HashMap::new(),
             prepared_directory: None,
             prepared_result_descriptors: HashMap::new(),
+            dml_plan_cache_keys: HashMap::new(),
             portals: HashMap::new(),
             portal_directory: None,
             portal_statements: HashMap::new(),
@@ -263,6 +265,7 @@ impl SessionState {
             .any(|portal| portal.prepared_id == prepared_id);
         if !named && !bound {
             self.prepared_result_descriptors.remove(&prepared_id);
+            self.dml_plan_cache_keys.remove(&prepared_id);
         }
     }
 
@@ -516,6 +519,7 @@ impl SessionState {
         self.prepared_statements.clear();
         self.release_empty_prepared_directory();
         self.prepared_result_descriptors.clear();
+        self.dml_plan_cache_keys.clear();
         let portal_names = self.portals.keys().cloned().collect::<Vec<_>>();
         for name in portal_names {
             self.remove_portal(&name);

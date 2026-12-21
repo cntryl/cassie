@@ -342,6 +342,7 @@ mod tests {
             mode: ExecutionMode::SimpleQuery,
             database: Some("postgres".to_string()),
             search_path: vec!["public".to_string()],
+            dml: None,
         }
     }
 

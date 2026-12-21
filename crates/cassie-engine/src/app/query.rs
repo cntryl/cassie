@@ -79,6 +79,7 @@ impl Cassie {
             mode,
             database,
             search_path: search_path.to_owned(),
+            dml: None,
         }
     }
 
@@ -191,6 +192,26 @@ impl Cassie {
         ),
         CassieError,
     > {
+        if key.dml.is_some() {
+            if let (Some(session), Some(controls)) = (session, controls) {
+                if !self.revalidate_live_dml_plan_key(
+                    &parsed,
+                    &key,
+                    session,
+                    controls,
+                    parameter_type_oids,
+                )? {
+                    let plan = self.compile_physical_plan_with_parameter_oids(
+                        parsed,
+                        Some(session),
+                        Some(controls),
+                        parameter_type_oids,
+                    )?;
+                    self.runtime.plan_cache_store(key, plan.clone(), false);
+                    return Ok((plan, PlanCacheProvenance::Compiled));
+                }
+            }
+        }
         if let Some(hit) = self.runtime.plan_cache_lookup(&key) {
             return Ok(Self::plan_cache_provenance(hit));
         }
@@ -493,15 +514,28 @@ impl Cassie {
                 Self::is_query_cacheable(&parsed.statement)
             });
         // Existing compiled-plan inputs remain separate from the admitted SQL result key.
-        let cache_key = is_select.then(|| {
-            self.plan_cache_key_from_fingerprint(
+        let is_prepared_dml = mode == ExecutionMode::ExtendedQuery
+            && Self::is_prepared_dml_statement(&parsed.statement);
+        let cache_key = if is_select {
+            Some(self.plan_cache_key_from_fingerprint(
                 sql_fingerprint,
                 parameter_type_oids,
                 mode,
                 session.database.clone(),
                 &session.search_path(),
+            ))
+        } else if is_prepared_dml {
+            self.dml_plan_cache_key_from_fingerprint(
+                parsed,
+                sql_fingerprint,
+                parameter_type_oids,
+                session.database.clone(),
+                &session.search_path(),
+                session,
             )
-        });
+        } else {
+            None
+        };
         let (exec_cache_key, key_memory) =
             if is_select && self.runtime.execution_result_cache_enabled() {
                 match self.admitted_execution_result_cache_key(

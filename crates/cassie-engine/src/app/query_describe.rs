@@ -63,6 +63,31 @@ impl Cassie {
         )
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn prepared_dml_plan_cache_key_for_session(
+        &self,
+        session: &super::CassieSession,
+        parsed: &crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_type_oids: &[i32],
+    ) -> Option<cassie_runtime::cache::PlanCacheKey> {
+        if session.transaction_catalog_overlay().is_some()
+            || session.transaction_catalog_snapshot().is_some()
+        {
+            return None;
+        }
+        // Bind derives its live key from the same session fields.
+        self.dml_plan_cache_key_from_fingerprint(
+            parsed,
+            sql_fingerprint,
+            parameter_type_oids,
+            session.database.clone(),
+            &session.search_path(),
+            session,
+        )
+    }
+
     fn describe_parsed_statement_in_session(
         &self,
         session: Option<&super::CassieSession>,
@@ -410,12 +435,7 @@ fn describe_plan_cache_key(
     parameter_type_oids: &[i32],
     session: Option<&super::CassieSession>,
 ) -> Option<cassie_runtime::cache::PlanCacheKey> {
-    if !can_use_shared_plan_cache
-        || !matches!(
-            &parsed.statement,
-            crate::sql::ast::QueryStatement::Select(_)
-        )
-    {
+    if !can_use_shared_plan_cache {
         return None;
     }
     let search_path = session.map_or_else(
@@ -425,6 +445,23 @@ fn describe_plan_cache_key(
     let database = session
         .and_then(super::CassieSession::current_database)
         .map(str::to_string);
+    if Cassie::is_prepared_dml_statement(&parsed.statement) {
+        let session = session?;
+        return cassie.dml_plan_cache_key_from_fingerprint(
+            parsed,
+            sql_fingerprint,
+            parameter_type_oids,
+            database,
+            &search_path,
+            session,
+        );
+    }
+    if !matches!(
+        &parsed.statement,
+        crate::sql::ast::QueryStatement::Select(_)
+    ) {
+        return None;
+    }
     Some(cassie.plan_cache_key_from_fingerprint(
         sql_fingerprint,
         parameter_type_oids,

@@ -4,14 +4,35 @@ use std::sync::Arc;
 use crate::planner::physical::PhysicalPlan;
 use cassie_runtime::cache::PlanCacheKey;
 
-use super::{current_time_millis, touch, L1PlanEntry, L1PlanHit, RuntimeState};
+use super::{current_time_millis, L1PlanEntry, L1PlanHit, PlanCacheState, RuntimeState};
 
 #[cfg(test)]
 #[path = "cache_ownership_tests.rs"]
 mod ownership_tests;
 #[cfg(test)]
+#[path = "plan_cache_tests.rs"]
+mod plan_cache_tests;
+#[cfg(test)]
 #[path = "cache_state_tests.rs"]
 mod tests;
+
+impl PlanCacheState {
+    fn take_recency(&mut self) -> u64 {
+        let recency = self.next_recency;
+        self.next_recency = self.next_recency.wrapping_add(1);
+        recency
+    }
+
+    /// Moves a resident key from `previous` to a fresh, most-recent tick
+    /// without cloning or searching for the key.
+    fn refresh(&mut self, previous: u64) -> u64 {
+        let recency = self.take_recency();
+        if let Some(key) = self.order.remove(&previous) {
+            self.order.insert(recency, key);
+        }
+        recency
+    }
+}
 
 impl RuntimeState {
     /// # Panics
@@ -19,15 +40,18 @@ impl RuntimeState {
     /// Panics if an internal invariant required by this operation is violated.
     pub fn plan_cache_lookup(&self, key: &PlanCacheKey) -> Option<L1PlanHit> {
         let mut cache = self.plan_cache.lock().expect("plan cache");
-        if let Some(plan) = cache.entries.get(key).cloned() {
-            touch(&mut cache.order, key);
+        if let Some(previous) = cache.entries.get(key).map(|entry| entry.recency) {
+            let recency = cache.refresh(previous);
+            let entry = cache.entries.get_mut(key).expect("resident plan");
+            entry.recency = recency;
+            let hit = L1PlanHit {
+                plan: Arc::clone(&entry.plan),
+                durable: entry.durable,
+                candidate_expires_at_ms: entry.candidate_expires_at_ms,
+            };
             drop(cache);
             self.record_query_cache_l1_hit();
-            return Some(L1PlanHit {
-                plan: plan.plan,
-                durable: plan.durable,
-                candidate_expires_at_ms: plan.candidate_expires_at_ms,
-            });
+            return Some(hit);
         }
 
         drop(cache);
@@ -42,26 +66,38 @@ impl RuntimeState {
         let max_entries = self.limits.plan_cache_entries.max(1);
         let mut cache = self.plan_cache.lock().expect("plan cache");
         let mut evictions = 0;
-        let entry = L1PlanEntry {
-            plan,
-            durable,
-            candidate_expires_at_ms: None,
-        };
 
-        if cache.entries.contains_key(&key) {
-            cache.entries.insert(key.clone(), entry);
-            touch(&mut cache.order, &key);
+        if let Some(previous) = cache.entries.get(&key).map(|entry| entry.recency) {
+            let recency = cache.refresh(previous);
+            cache.entries.insert(
+                key,
+                L1PlanEntry {
+                    plan,
+                    durable,
+                    candidate_expires_at_ms: None,
+                    recency,
+                },
+            );
         } else {
             if cache.entries.len() >= max_entries {
-                if let Some(oldest) = cache.order.pop_front() {
+                if let Some((_, oldest)) = cache.order.pop_first() {
                     if cache.entries.remove(&oldest).is_some() {
                         evictions += 1;
                     }
                 }
             }
 
-            cache.entries.insert(key.clone(), entry);
-            cache.order.push_back(key);
+            let recency = cache.take_recency();
+            cache.order.insert(recency, key.clone());
+            cache.entries.insert(
+                key,
+                L1PlanEntry {
+                    plan,
+                    durable,
+                    candidate_expires_at_ms: None,
+                    recency,
+                },
+            );
         }
 
         drop(cache);

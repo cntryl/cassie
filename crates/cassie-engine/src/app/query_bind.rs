@@ -1,5 +1,5 @@
 //! Validate executable plans at Bind without reading rows or applying writes.
-use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::cache::{ExecutionMode, PlanCacheKey};
 use std::time::Instant;
 
 use super::{Cassie, CassieSession};
@@ -36,19 +36,49 @@ impl Cassie {
         authority: (&QueryCancellationHandle, &QueryExecutionControls),
     ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
         let (cancellation, retention) = authority;
+        self.validate_pgwire_bind_with_prepared_key(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameter_types,
+            parameters,
+            (cancellation, retention, None),
+        )
+    }
+
+    /// Bind with the prepared statement's Describe-time DML plan key, if any.
+    ///
+    /// # Errors
+    /// Returns an error if the statement or parameters cannot be bound or
+    /// admitted, or if the prepared DML target changed after Describe.
+    #[doc(hidden)]
+    pub fn validate_pgwire_bind_with_prepared_key(
+        &self,
+        session: &CassieSession,
+        parsed: ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_types: &[i32],
+        parameters: &[crate::types::Value],
+        authority: (
+            &QueryCancellationHandle,
+            &QueryExecutionControls,
+            Option<&PlanCacheKey>,
+        ),
+    ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
+        let (cancellation, retention, describe_key) = authority;
         let started = Instant::now();
         let mut controls = self
             .runtime
             .query_controls_with_cancellation(started, cancellation.clone());
         session.apply_statement_timeout(&mut controls, started);
         let result = self
-            .validate_pgwire_bind_with_controls(
+            .validate_pgwire_bind_with_controls_and_describe_key(
                 session,
                 parsed,
                 sql_fingerprint,
                 parameter_types,
                 parameters,
-                &controls,
+                (&controls, describe_key),
             )
             .and_then(|needs_data| {
                 needs_data
@@ -68,6 +98,7 @@ impl Cassie {
         result
     }
 
+    #[cfg(test)]
     fn validate_pgwire_bind_with_controls(
         &self,
         session: &CassieSession,
@@ -77,6 +108,26 @@ impl Cassie {
         parameters: &[crate::types::Value],
         controls: &QueryExecutionControls,
     ) -> Result<Option<BoundReadData>, CassieError> {
+        self.validate_pgwire_bind_with_controls_and_describe_key(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameter_types,
+            parameters,
+            (controls, None),
+        )
+    }
+
+    pub(super) fn validate_pgwire_bind_with_controls_and_describe_key(
+        &self,
+        session: &CassieSession,
+        parsed: ParsedStatement,
+        sql_fingerprint: u64,
+        parameter_types: &[i32],
+        parameters: &[crate::types::Value],
+        planning: (&QueryExecutionControls, Option<&PlanCacheKey>),
+    ) -> Result<Option<BoundReadData>, CassieError> {
+        let (controls, describe_key) = planning;
         self.check_storage_statement_admission(&parsed.statement)?;
         if self.check_storage_recovery_required().is_err() {
             return Ok(None);
@@ -92,6 +143,7 @@ impl Cassie {
                 | QueryStatement::Insert(_)
                 | QueryStatement::Update(_)
                 | QueryStatement::Delete(_)
+                | QueryStatement::Merge(_)
         ) {
             return Ok(
                 (Self::analysis_requires_snapshot(&parsed) || !parameters.is_empty())
@@ -131,6 +183,17 @@ impl Cassie {
                         parameter_types,
                     )?
                     .0
+            } else if Cassie::is_prepared_dml_statement(&parsed.statement)
+                && catalog_overlay.is_none()
+                && descriptor_owner.is_none()
+            {
+                scoped_cassie.prepared_dml_bind_plan(
+                    parsed,
+                    session,
+                    parameter_types,
+                    (sql_fingerprint, controls),
+                    describe_key,
+                )?
             } else {
                 scoped_cassie.compile_physical_plan_with_parameter_oids(
                     parsed,
@@ -156,3 +219,7 @@ mod tests;
 #[cfg(test)]
 #[path = "query_bind/read_view_tests.rs"]
 mod read_view_tests;
+
+#[cfg(test)]
+#[path = "query_bind/dml_replan_tests.rs"]
+mod dml_replan_tests;

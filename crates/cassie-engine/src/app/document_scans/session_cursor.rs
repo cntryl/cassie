@@ -163,6 +163,13 @@ impl SessionRowCursor {
         limit: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Vec<AccountedDocument>, CassieError> {
+        if self.persisted_pending.is_none() && self.staged_changes.get().is_empty() {
+            return Ok(self.persisted.next_accounted_rows(
+                midge,
+                limit,
+                &controls.storage_request(),
+            )?);
+        }
         let mut output = Vec::new();
         while output.len() < limit {
             let Some(document) = self.next_accounted_document(midge, controls)? else {

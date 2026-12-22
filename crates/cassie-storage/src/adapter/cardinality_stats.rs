@@ -483,12 +483,14 @@ mod tests {
                 },
             )
             .unwrap();
+        // Rows too wide to read ahead leave only the bytes the rebuild needs.
+        let wide = "x".repeat(crate::adapter::scan_read_ahead::MAX_BYTES);
         for row in 0..8 {
             midge
                 .put_document(
                     collection,
                     Some(row.to_string()),
-                    serde_json::json!({"value": format!("{row}{}", "x".repeat(256))}),
+                    serde_json::json!({"value": format!("{row}{wide}")}),
                 )
                 .unwrap();
         }

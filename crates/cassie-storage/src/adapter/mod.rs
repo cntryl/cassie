@@ -500,6 +500,7 @@ pub use scalar_indexes::{
     PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
 };
 mod namespaces;
+mod scan_read_ahead;
 mod scan_types;
 mod schema_cleanup;
 #[doc(hidden)]

@@ -66,7 +66,7 @@ fn read(
 }
 
 #[test]
-fn should_build_provisional_terms_once_per_reached_heap_page() {
+fn should_build_provisional_terms_once_per_cursor_that_reaches_a_row() {
     // Arrange
     use super::super::accounted_page::TERM_BUILDS;
 
@@ -100,7 +100,7 @@ fn should_build_provisional_terms_once_per_reached_heap_page() {
     assert_eq!((none.len(), first.len(), tail.len()), (0, 2, 1));
     assert!(matches!(interrupted, Err(CassieError::QueryCanceled)));
     assert!(matches!(refusal, Err(CassieError::ResourceLimit(_))));
-    assert_eq!((skipped, first_builds, tail_builds), (0, 1, 1));
+    assert_eq!((skipped, first_builds, tail_builds), (0, 1, 0));
     assert_eq!(
         (first[0].id(), first[1].id(), tail[0].id()),
         ("a", "b-long", "c")
@@ -451,11 +451,11 @@ fn read_after_long_key(
 ) -> Result<Vec<AccountedDocument>, CassieError> {
     let request = context(memory);
     let mut source = cursor(midge);
-    let first = source
-        .next_accounted_document(midge, &request)?
-        .expect("long key");
-    assert_eq!(first.id().len(), 1024);
-    drop(first);
+    let first = source.next_accounted_document(midge, &request)?;
+    assert_eq!(first.expect("first").id(), "0");
+    // The first scan ends at the long key, so the next one starts after it.
+    let long = source.next_accounted_document(midge, &request)?;
+    assert_eq!(long.expect("long key").id().len(), 1024);
     if batched {
         read(&mut source, midge, 2, &request)
     } else {
@@ -471,18 +471,19 @@ fn should_release_only_the_temporary_resume_key_before_a_wider_later_row() {
     // Arrange
     let _guard = query_scan_control_test_guard();
     let midge = fixture(CollectionStorageMode::RowStore);
-    put(&midge, &"a".repeat(1024), "first");
+    let long_key = "a".repeat(1024);
+    put(&midge, "0", "first");
+    put(&midge, &long_key, "second");
     put(&midge, "b", "narrow");
     put(&midge, "c", &"x".repeat(8192));
     let reference = RequestMemory::new(64 * 1024);
     let ordinary = read_after_long_key(&midge, &reference, false).expect("single reads");
-    let previous = reference.peak_bytes();
-    // At c's provisional decode, the ordinary scan retains its query's
-    // extra b + NUL copy. Both paths still owe the prefix and c's key.
-    let schema = midge.row_schema(TABLE).expect("schema");
-    let required = previous - (Midge::row_key(schema.relation_id, "b").len() + 1);
+    // At c's decode both paths owe the open scan's prefix and c's key, but no
+    // longer the long key the scan started after.
+    let required = reference.peak_bytes();
+    let with_resume_key = required + long_key.len();
     for shared in [false, true] {
-        for limit in [previous, required, required - 1] {
+        for limit in [with_resume_key, required, required - 1] {
             let (memory, pool) = budget(limit, shared);
 
             // Act

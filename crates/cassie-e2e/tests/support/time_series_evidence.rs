@@ -1,10 +1,13 @@
 use crate::support_sql::{new_in_memory_cassie, time_series_sidecar_records};
 use cassie::app::{Cassie, CassieSession};
+use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 use serde_json::Value as JsonValue;
+use std::num::NonZeroUsize;
 
 const TABLE: &str = "time_series_width_evidence";
 const INDEX: &str = "time_series_width_evidence_idx";
+const SHARED_BUDGET: usize = 256 * 1024 * 1024;
 
 pub struct TimeSeriesWidthEvidence {
     cases: Vec<WidthObservation>,
@@ -108,17 +111,18 @@ impl TimeSeriesWidthEvidence {
                     .unwrap_or_default()
                     > 0
             );
-            assert_eq!(case.metrics["execution_result_cache"]["entries"], 1);
+            // Four range reads, and the latest of the repeated whole-table reads.
+            assert_eq!(case.metrics["execution_result_cache"]["entries"], 5);
             assert!(
-                case.metrics["query"]["current_accounted_memory_bytes"]
+                case.metrics["query"]["shared_current_accounted_memory_bytes"]
                     .as_u64()
                     .expect("retained query bytes")
                     > 0
             );
             assert_eq!(
-                case.metrics["query"]["current_accounted_memory_bytes"],
+                case.metrics["query"]["shared_current_accounted_memory_bytes"],
                 case.metrics["execution_result_cache"]["accounted_retained_bytes"],
-                "the final cold SELECT retains exactly its cache-owned capacity"
+                "finished SELECTs retain exactly their cache-owned capacity"
             );
             assert_eq!(case.metrics["runtime"]["active_operator_workers"], 0);
         }
@@ -146,7 +150,7 @@ fn width_cases() -> [WidthCase; 3] {
 }
 
 fn observe_width(case: &WidthCase) -> WidthObservation {
-    let indexed = new_in_memory_cassie().expect("indexed Cassie");
+    let indexed = indexed_cassie();
     let baseline = new_in_memory_cassie().expect("baseline Cassie");
     indexed.startup().expect("start indexed Cassie");
     baseline.startup().expect("start baseline Cassie");
@@ -188,6 +192,14 @@ fn observe_width(case: &WidthCase) -> WidthObservation {
         sidecars_after_retention,
         rows_after_retention,
     }
+}
+
+/// Each cached result stays charged to the query that produced it; the shared
+/// budget adds those charges up.
+fn indexed_cassie() -> Cassie {
+    let mut config = CassieRuntimeConfig::from_env().expect("time-series evidence config");
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(SHARED_BUDGET);
+    Cassie::new_in_memory_with_config(config).expect("indexed Cassie")
 }
 
 fn seed_fixture(cassie: &Cassie, session: &CassieSession, width: Option<&str>) {

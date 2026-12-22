@@ -135,7 +135,7 @@ where
     T: serde::de::DeserializeOwned + Send + Sync + 'static,
 {
     let kind = TypeId::of::<T>();
-    let snapshot = tx.heap_snapshot();
+    let snapshot = tx.exact_snapshot();
     if let Some((epochs, epoch)) = snapshot {
         if let Some((raw_len, value)) = epochs.metadata.lookup::<T>(kind, epoch, key) {
             return guard_decode::shared_hit(value, raw_len, controls).map(Some);
@@ -174,7 +174,7 @@ where
     T: Clone + Send + Sync + 'static,
 {
     let kind = TypeId::of::<Owned<T>>();
-    let snapshot = tx.heap_snapshot();
+    let snapshot = tx.exact_snapshot();
     if let Some((epochs, epoch)) = snapshot {
         if let Some((_, value)) = epochs.metadata.lookup::<T>(kind, epoch, key) {
             return Ok(Some((*value).clone()));

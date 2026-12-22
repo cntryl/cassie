@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::types::Value;
-use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, ResultVersion};
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
 
@@ -10,7 +10,7 @@ fn key(id: u64) -> ExecutionResultCacheKey {
         sql_fingerprint: id,
         params_hash: 0,
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "reader".into(),
         database: Some("postgres".into()),
         search_path: vec!["public".into()],
@@ -181,7 +181,7 @@ fn should_not_invalidate_result_cache_when_a_stale_data_epoch_is_published() {
     let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut current = key(1);
-    current.data_epoch = 6;
+    current.version = ResultVersion::Database(6);
     runtime.execution_result_cache_store(&current, result(8));
 
     // Act
@@ -197,7 +197,7 @@ fn should_not_store_result_keyed_at_an_older_data_epoch_than_the_runtime() {
     let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut stale = key(1);
-    stale.data_epoch = 5;
+    stale.version = ResultVersion::Database(5);
 
     // Act
     runtime.execution_result_cache_store(&stale, result(8));
@@ -227,7 +227,7 @@ fn should_store_result_keyed_at_the_current_data_epoch() {
     let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut current = key(1);
-    current.data_epoch = 6;
+    current.version = ResultVersion::Database(6);
 
     // Act
     runtime.execution_result_cache_store(&current, result(8));

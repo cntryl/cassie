@@ -90,17 +90,22 @@ pub struct AdapterTransaction {
     heap_ranges: bool,
     /// Relations whose scalar index entries this transaction wrote.
     index_relations: Vec<u64>,
-    /// The publication epoch whose committed heap this read-only snapshot
-    /// holds exactly, when known.
-    heap_epoch: Option<u64>,
+    /// Where this read-only snapshot sits in its family's publications.
+    epoch: Option<super::publication::SnapshotEpoch>,
     value_hooks: super::StorageValueHooks,
 }
 
 impl AdapterTransaction {
-    /// The change tracker of this read-only snapshot's family and the
-    /// publication epoch whose committed heap the snapshot holds exactly.
+    /// The change tracker of this read-only snapshot's family and an epoch up
+    /// to which the snapshot holds every committed row.
     pub(super) fn heap_snapshot(&self) -> Option<(&Arc<super::publication::ChangeEpochs>, u64)> {
-        Some((&self.publication.as_ref()?.epochs, self.heap_epoch?))
+        Some((&self.publication.as_ref()?.epochs, self.epoch?.at_least()))
+    }
+
+    /// As [`Self::heap_snapshot`], with the epoch whose committed family
+    /// state, metadata included, the snapshot holds exactly.
+    pub(super) fn exact_snapshot(&self) -> Option<(&Arc<super::publication::ChangeEpochs>, u64)> {
+        Some((&self.publication.as_ref()?.epochs, self.epoch?.exact()?))
     }
 
     pub(super) fn raw(
@@ -117,7 +122,7 @@ impl AdapterTransaction {
             row_keys: None,
             heap_ranges: false,
             index_relations: Vec::new(),
-            heap_epoch: None,
+            epoch: None,
             value_hooks,
         }
     }
@@ -139,7 +144,7 @@ impl AdapterTransaction {
             row_keys: None,
             heap_ranges: false,
             index_relations: Vec::new(),
-            heap_epoch: None,
+            epoch: None,
             value_hooks,
         }
     }
@@ -515,7 +520,7 @@ impl Midge {
             .observe(|| self.begin_scoped_adapter_tx(family_id, mode))?;
         // A scope's staged overlay makes this snapshot differ from the epoch.
         if mode == TransactionMode::ReadOnly && transaction.overlay.is_none() {
-            transaction.heap_epoch = epoch;
+            transaction.epoch = epoch;
         }
         transaction.publication = Some(publication);
         Ok(transaction)
@@ -535,7 +540,7 @@ impl Midge {
                 .map_err(CassieError::from)
         })?;
         let mut transaction = AdapterTransaction::raw(inner, self.value_hooks());
-        transaction.heap_epoch = epoch;
+        transaction.epoch = epoch;
         transaction.publication = Some(publication);
         Ok(transaction)
     }

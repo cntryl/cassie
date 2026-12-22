@@ -26,7 +26,8 @@ fn should_sum_bigint_beyond_int64_exactly_without_publishing_acceleration() {
     );
     assert_eq!(exact, accelerated);
     assert_eq!(metrics["aggregate_acceleration"]["scans"], 0);
-    assert_eq!(metrics["aggregate_acceleration"]["row_blob_fallbacks"], 1);
+    // Both sums fold rows: the metadata write ends the first result's reuse.
+    assert_eq!(metrics["aggregate_acceleration"]["row_blob_fallbacks"], 2);
 
     let _ = std::fs::remove_dir_all(&fixture.path);
 }

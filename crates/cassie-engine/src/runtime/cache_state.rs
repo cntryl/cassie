@@ -154,18 +154,19 @@ impl RuntimeState {
 
     pub fn bump_data_epoch(&self) {
         self.data_epoch.fetch_add(1, Ordering::SeqCst);
-        self.invalidate_execution_result_cache();
+        self.execution_result_cache.invalidate_database_versions();
     }
 
     /// Publishes a committed or recovered storage epoch.
     ///
     /// Publication is monotonic: writers to different collections commit under different
     /// gates and may publish out of order, so a late, lower epoch must never regress the
-    /// runtime epoch. Result-cache entries are invalidated only when the epoch advances.
+    /// runtime epoch. An advance drops the cached results that any write outdates;
+    /// results of known tables carry those tables' own version instead.
     /// No caller lowers the epoch; the runtime starts at zero and open/recovery only raises it.
     pub fn set_data_epoch(&self, epoch: u64) {
         if self.data_epoch.fetch_max(epoch, Ordering::SeqCst) < epoch {
-            self.invalidate_execution_result_cache();
+            self.execution_result_cache.invalidate_database_versions();
         }
     }
 

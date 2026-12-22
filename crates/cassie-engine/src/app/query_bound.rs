@@ -4,7 +4,7 @@ use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::app::session::PublicationFenceScope;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
 use crate::app::StatementReadControls;
-use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::cache::{ExecutionMode, ResultVersion};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
@@ -605,12 +605,15 @@ impl Cassie {
         let BoundPlan {
             physical,
             provenance,
-            cache_context,
+            mut cache_context,
             mut output_columns,
         } = plan;
         let (controls, authority, offer) = scope;
-        let result_cache_bypass =
-            self.execution_result_cache_bypass_reason(session, &physical, &parameters.0);
+        let sharing = self.execution_result_sharing(session, &physical, &parameters.0);
+        let result_cache_bypass = sharing.bypass_reason();
+        if let Some(key) = cache_context.exec_cache_key.as_mut() {
+            key.version = sharing.version(controls, key.version);
+        }
         if let Some(reason) = result_cache_bypass {
             self.runtime.record_execution_result_cache_bypass(reason);
         } else if let Some(mut cached) =
@@ -826,7 +829,7 @@ impl Cassie {
             cache_context.exec_cache_key.as_mut(),
             controls.statement_read(),
         ) {
-            key.data_epoch = owner.data_epoch();
+            key.version = ResultVersion::Database(owner.data_epoch());
         }
         let read_scope = crate::app::StatementReadScope::enter(controls.statement_read());
 

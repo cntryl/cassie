@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod materialized_outputs;
+mod table_versions;
 
 thread_local! {
     static CURRENT_READ: RefCell<Option<ScopedNativeRead>> = const { RefCell::new(None) };

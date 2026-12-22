@@ -24,7 +24,8 @@ fn epoch(epochs: &ChangeEpochs) -> u64 {
         .observe(|| Ok::<_, ()>(()))
         .expect("open")
         .1
-        .expect("quiet epoch")
+        .expect("snapshot epoch")
+        .at_least()
 }
 
 /// Scans `relation` twice at `at`, filling the cache with `values`.
@@ -35,6 +36,26 @@ fn fill(cache: &LaneCache, epochs: &ChangeEpochs, relation: u64, at: u64, values
     };
     assert!(fill.push(&integers(values), values.len()));
     cache.insert(fill);
+}
+
+#[test]
+fn should_serve_a_relation_while_a_commit_to_another_is_in_flight() {
+    // Arrange
+    let epochs = ChangeEpochs::default();
+    drop(epochs.begin([HeapChange::Relation(7)]));
+    let cache = LaneCache::default();
+    fill(&cache, &epochs, 7, epoch(&epochs), &[1, 2]);
+    let unrelated = epochs.begin([HeapChange::Relation(8)]);
+
+    // Act
+    let during_unrelated = cache.lookup(key(7), epoch(&epochs), &epochs).is_ok();
+    drop(unrelated);
+    let own = epochs.begin([HeapChange::Relation(7)]);
+    let during_own = cache.lookup(key(7), epoch(&epochs), &epochs).is_ok();
+    drop(own);
+
+    // Assert
+    assert_eq!((during_unrelated, during_own), (true, false));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, ResultVersion};
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
@@ -24,7 +24,7 @@ fn key() -> ExecutionResultCacheKey {
         sql_fingerprint: 101,
         params_hash: 0,
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "reader".to_owned(),
         database: Some("postgres".to_owned()),
         search_path: vec!["public".to_owned()],

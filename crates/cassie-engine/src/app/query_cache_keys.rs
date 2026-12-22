@@ -1,6 +1,6 @@
 //! Scoped SQL result-cache inputs; the caller namespaces SQL by admitted parameter OIDs.
 
-use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey};
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, ResultVersion};
 use std::mem::size_of;
 
 use crate::catalog::DEFAULT_SCHEMA;
@@ -40,7 +40,7 @@ impl Cassie {
                 sql_fingerprint,
                 params_hash,
                 schema_epoch: self.runtime.schema_epoch(),
-                data_epoch: self.runtime.data_epoch(),
+                version: ResultVersion::Database(self.runtime.data_epoch()),
                 user,
                 database,
                 search_path,

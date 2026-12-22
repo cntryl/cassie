@@ -14,9 +14,11 @@ target/parity-venv/bin/python -m tools.parity --quick    # one profile, one tria
 ```
 
 The run builds `cassie-parity:<HEAD>` from a clean checkout; pass
-`--cassie-image` to reuse an image. It needs Python 3.12 and a Docker daemon
-with CPU, memory and swap limits and room for two 2-CPU, 4-GiB servers. Use an
-idle machine for a full run. The report goes to `target/parity/report.json`, and
+`--cassie-image` to reuse an image. A fresh build compiles Cassie twice
+to apply profile-guided optimization, which can take 20 minutes or more. The
+training SQL shares no tables or queries with this comparison. The run needs
+Python 3.12 and a Docker daemon with CPU, memory and swap limits and room for
+two 2-CPU, 4-GiB servers. Use an idle machine for a full run. The report goes to `target/parity/report.json`, and
 the exit code is 0 only when everything passes.
 
 ## 1. Correctness

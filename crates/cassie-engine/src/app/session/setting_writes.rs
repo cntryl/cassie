@@ -7,10 +7,34 @@
 
 use std::collections::BTreeMap;
 
+use super::search_path::SEARCH_PATH;
 use super::{CassieSession, SessionTransactionState, SessionTransactionStatus};
 use cassie_runtime::CassieError;
 
-pub(super) type SessionWrites = BTreeMap<String, Option<String>>;
+#[derive(Debug, Clone, Default)]
+pub(super) struct SessionWrites {
+    pub(super) settings: BTreeMap<String, Option<String>>,
+    pub(super) search_path: Option<Vec<String>>,
+}
+
+impl SessionTransactionState {
+    /// Runs a `SET LOCAL` write and marks the setting for restoration. Outside
+    /// a transaction the write has no effect.
+    pub(super) fn apply_local_write(
+        &mut self,
+        name: &str,
+        write: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        if self.status != SessionTransactionStatus::InTransaction {
+            return Ok(());
+        }
+        let name = name.trim().to_ascii_lowercase();
+        if !self.local_settings.contains(&name) {
+            self.local_settings.push(name);
+        }
+        write()
+    }
+}
 
 impl CassieSession {
     /// Runs a session-level setting write and, inside a transaction, records
@@ -43,11 +67,14 @@ impl CassieSession {
         }
         let settings = self.settings.lock();
         for name in names {
-            if let Some((canonical, stored)) = settings.stored_entry(name) {
-                transaction
-                    .session_writes
-                    .insert(canonical.to_owned(), stored);
+            let Some((canonical, stored)) = settings.stored_entry(name) else {
+                continue;
+            };
+            let writes = &mut transaction.session_writes;
+            if canonical == SEARCH_PATH {
+                writes.search_path = Some(self.search_path.lock().clone());
             }
+            writes.settings.insert(canonical.to_owned(), stored);
         }
     }
 }

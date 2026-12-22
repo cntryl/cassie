@@ -1,5 +1,4 @@
 use super::{CassieSession, QueryError};
-use crate::catalog::DEFAULT_SCHEMA;
 use crate::sql::ast::SettingAction;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
@@ -134,11 +133,8 @@ pub(super) fn execute_set(
         {
             session.set_projection_write_mode(None)?;
         }
+        SettingAction::SetDefault if statement.local => session.reset_local_setting(&variable)?,
         SettingAction::Reset | SettingAction::SetDefault => session.reset_setting(&variable)?,
-        SettingAction::Set if variable == "search_path" => {
-            let path = parse_search_path(statement.value.as_deref().unwrap_or(""));
-            session.set_search_path_for_operation(path)?;
-        }
         SettingAction::Set if variable == "transaction_isolation" => {
             session.set_transaction_isolation(statement.value.as_deref().unwrap_or(""))?;
         }
@@ -169,41 +165,4 @@ fn setting_display_name(name: &str) -> &str {
         "intervalstyle" => "IntervalStyle",
         _ => name,
     }
-}
-
-fn parse_search_path(raw: &str) -> Vec<String> {
-    let mut quoted = false;
-    let mut start = 0;
-    let mut path = Vec::new();
-    for (position, character) in raw.char_indices() {
-        match character {
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                push_search_path_entry(&mut path, &raw[start..position]);
-                start = position + 1;
-            }
-            _ => {}
-        }
-    }
-    push_search_path_entry(&mut path, &raw[start..]);
-    if path.is_empty() {
-        return vec![DEFAULT_SCHEMA.to_string()];
-    }
-    path
-}
-
-fn push_search_path_entry(path: &mut Vec<String>, entry: &str) {
-    let entry = entry.trim();
-    if entry.is_empty() {
-        return;
-    }
-    path.push(
-        entry
-            .strip_prefix('"')
-            .and_then(|name| name.strip_suffix('"'))
-            .map_or_else(
-                || entry.to_ascii_lowercase(),
-                |name| name.replace("\"\"", "\""),
-            ),
-    );
 }

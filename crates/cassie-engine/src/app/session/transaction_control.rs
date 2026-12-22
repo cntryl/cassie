@@ -1,5 +1,7 @@
 //! Session transaction characteristics and ownership boundaries.
 
+use super::search_path::{parse_search_path, SEARCH_PATH};
+use super::setting_writes::SessionWrites;
 use super::{
     Arc, CassieSession, DeferredFailure, Mutex, SessionTransactionStatus, SharedTransactionWrites,
     TransactionIsolation,
@@ -164,7 +166,7 @@ impl CassieSession {
         transaction.private_outputs = None;
         transaction.session_state = Some(session_state);
         transaction.local_settings.clear();
-        transaction.session_writes.clear();
+        transaction.session_writes = SessionWrites::default();
         transaction.projection_write = Arc::default();
         transaction.sealed_for_commit = false;
         transaction.commit_thread = None;
@@ -478,9 +480,12 @@ impl CassieSession {
         }
         self.end_transaction_objects(true);
         if let Some(state) = session_state {
+            if locals.iter().any(|name| name == SEARCH_PATH) {
+                self.restore_local_search_path(&state, session_writes.search_path);
+            }
             let mut settings = self.settings.lock();
             for name in locals {
-                settings.restore_local(&name, &state.settings, &session_writes);
+                settings.restore_local(&name, &state.settings, &session_writes.settings);
             }
         }
         #[cfg(test)]
@@ -535,36 +540,43 @@ impl CassieSession {
         if super::is_projection_write_mode(name) {
             return self.set_projection_write_mode(Some(value));
         }
+        self.apply_local_write(name, || {
+            if name.trim().eq_ignore_ascii_case(SEARCH_PATH) {
+                self.set_search_path_locked(parse_search_path(value));
+                return Ok(());
+            }
+            self.settings.lock().set(name, value).map(|_| ())
+        })
+    }
+
+    /// `SET LOCAL ... TO DEFAULT`: resets a setting until the transaction ends.
+    pub(crate) fn reset_local_setting(&self, name: &str) -> Result<(), CassieError> {
+        Self::require_resettable(name)?;
+        self.apply_local_write(name, || self.reset_setting_locked(name))
+    }
+
+    fn apply_local_write(
+        &self,
+        name: &str,
+        write: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let write = || {
+            #[cfg(test)]
+            self.observe_local_setting_write_for_test();
+            write()
+        };
         self.with_owned_setting_transaction(|transaction| {
             if self.owns_transaction_lifecycle {
-                self.set_local_setting_locked(transaction, name, value)
+                transaction.apply_local_write(name, write)
             } else if transaction.status == SessionTransactionStatus::InTransaction {
                 // Statement forks retain private settings. Their restoration
                 // keys must stay with that same private payload, while the
                 // actual-root guard still fences the whole mutation.
-                self.set_local_setting_locked(&mut self.transaction.lock(), name, value)
+                self.transaction.lock().apply_local_write(name, write)
             } else {
                 Ok(())
             }
         })
-    }
-
-    fn set_local_setting_locked(
-        &self,
-        transaction: &mut super::SessionTransactionState,
-        name: &str,
-        value: &str,
-    ) -> Result<(), CassieError> {
-        if transaction.status != SessionTransactionStatus::InTransaction {
-            return Ok(());
-        }
-        let name = name.to_ascii_lowercase();
-        if !transaction.local_settings.contains(&name) {
-            transaction.local_settings.push(name.clone());
-        }
-        #[cfg(test)]
-        self.observe_local_setting_write_for_test();
-        self.settings.lock().set(&name, value).map(|_| ())
     }
 
     /// The transaction status a client should be told. While a COMMIT runs on
@@ -622,7 +634,7 @@ impl CassieSession {
         ));
         transaction.private_outputs = None;
         transaction.local_settings.clear();
-        transaction.session_writes.clear();
+        transaction.session_writes = SessionWrites::default();
         transaction.projection_write = Arc::default();
         transaction.sealed_for_commit = false;
         transaction.commit_thread = None;

@@ -16,6 +16,11 @@ impl CassieSession {
     }
 
     pub(crate) fn reset_setting(&self, name: &str) -> Result<(), CassieError> {
+        Self::require_resettable(name)?;
+        self.apply_session_write(&[name], || self.reset_setting_locked(name))
+    }
+
+    pub(super) fn require_resettable(name: &str) -> Result<(), CassieError> {
         Self::reject_projection_write_mode_change(name)?;
         if matches!(
             name.to_ascii_lowercase().as_str(),
@@ -25,18 +30,20 @@ impl CassieSession {
                 "parameter \"{name}\" cannot be reset"
             )));
         }
-        self.apply_session_write(&[name], || {
-            let value = self.settings.lock().reset(name)?;
-            if name.eq_ignore_ascii_case("search_path") {
-                self.set_search_path_locked(
-                    value
-                        .split(',')
-                        .map(|name| name.trim().to_owned())
-                        .collect(),
-                );
-            }
-            Ok(())
-        })
+        Ok(())
+    }
+
+    pub(super) fn reset_setting_locked(&self, name: &str) -> Result<(), CassieError> {
+        let value = self.settings.lock().reset(name)?;
+        if name.eq_ignore_ascii_case("search_path") {
+            self.set_search_path_locked(
+                value
+                    .split(',')
+                    .map(|name| name.trim().to_owned())
+                    .collect(),
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn reset_all_settings(&self) -> Result<(), CassieError> {

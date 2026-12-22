@@ -17,6 +17,9 @@ pub(crate) use command_catalog::CommandCatalogScope;
 pub(crate) use conflict_intents::ConflictIntentInput;
 use conflict_intents::ConflictIntents;
 mod failure_authority;
+#[cfg(test)]
+mod local_search_path_tests;
+mod search_path;
 mod sequence_effect;
 #[cfg(test)]
 mod sequence_effect_tests;
@@ -369,7 +372,7 @@ impl CassieSession {
                 private_outputs: None,
                 session_state: None,
                 local_settings: Vec::new(),
-                session_writes: setting_writes::SessionWrites::new(),
+                session_writes: setting_writes::SessionWrites::default(),
                 projection_write: Arc::default(),
                 sealed_for_commit: false,
                 commit_thread: None,
@@ -452,38 +455,6 @@ impl CassieSession {
             .unwrap_or_else(|| DEFAULT_SCHEMA.to_string())
     }
 
-    #[must_use]
-    pub fn search_path(&self) -> Vec<String> {
-        let mut path = self.search_path.lock().clone();
-        if path.is_empty() {
-            path.push(DEFAULT_SCHEMA.to_string());
-        }
-        path
-    }
-
-    pub fn set_search_path(&self, path: Vec<String>) {
-        let _ = self.set_search_path_for_operation(path);
-    }
-
-    pub(crate) fn set_search_path_for_operation(
-        &self,
-        path: Vec<String>,
-    ) -> Result<(), CassieError> {
-        self.with_owned_setting_state(|| {
-            self.set_search_path_locked(path);
-            Ok(())
-        })
-    }
-
-    fn set_search_path_locked(&self, path: Vec<String>) {
-        let normalized = if path.is_empty() {
-            vec![DEFAULT_SCHEMA.to_string()]
-        } else {
-            path
-        };
-        *self.search_path.lock() = normalized;
-    }
-
     fn session_state_snapshot(&self) -> SessionStateSnapshot {
         SessionStateSnapshot {
             search_path: self.search_path(),
@@ -527,6 +498,10 @@ impl CassieSession {
             return self.set_transaction_read_only(value);
         }
         Self::reject_projection_write_mode_change(name)?;
+        if name.trim().eq_ignore_ascii_case(search_path::SEARCH_PATH) {
+            self.set_search_path_for_operation(search_path::parse_search_path(value))?;
+            return self.setting(name);
+        }
         self.apply_session_write(&[name], || self.settings.lock().set(name, value))
     }
 

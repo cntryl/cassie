@@ -158,7 +158,7 @@ impl CassieSession {
             },
             session_state: None,
             local_settings: Vec::new(),
-            session_writes: super::setting_writes::SessionWrites::new(),
+            session_writes: super::setting_writes::SessionWrites::default(),
             // Forks share the authority so effects they cause stay classified.
             projection_write: Arc::clone(&current.projection_write),
             sealed_for_commit: false,

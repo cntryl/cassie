@@ -53,8 +53,11 @@ Projection mode remains transaction-owned on the actual root and retains its
 shared staged-effect freeze; it is not a private setting snapshot. The private mutable-root
 setting helper does not grant the shared-object own-retirement exception to mode
 or transaction state. Direct lifecycle-owning APIs without an execution context
-retain their existing current-session behavior; startup configuration and the
-existing SET LOCAL search_path semantics are unchanged.
+retain their existing current-session behavior; startup configuration is
+unchanged. SET LOCAL search_path, like every other SET LOCAL, ends with its
+transaction: COMMIT restores the last session-level value set in the
+transaction, or the BEGIN-time path. set_config('search_path', ...) sets the
+same session path that SET does.
 
 DISCARD ALL validates its owner before any destruction and retains output
 admission before resetting state. Its final reset takes sequence history then

@@ -20,9 +20,10 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 # Cargo hashes these settings into symbol names, so the profile applies only to
 # a build that uses the same ones.
+# Fat LTO of the instrumented server exhausts the memory of the hosted arm64 runner.
 FROM chef AS release-settings
 
-ENV CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+ENV CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 
 # Runs an instrumented server under crates/cassie-server/examples/train_pgo.rs
 # and records the profile that `builder` compiles with.

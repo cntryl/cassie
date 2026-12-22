@@ -63,7 +63,7 @@ Pushes to `main` trigger the `Containers` workflow to build `linux/amd64` and
 
 The image build compiles Cassie twice. It first runs an instrumented server under
 [`train_pgo`](crates/cassie-server/examples/train_pgo.rs), then compiles the released
-binary with that profile and fat LTO. Expect a fresh image build to take 20 minutes or
+binary with that profile and thin LTO. Expect a fresh image build to take 20 minutes or
 more. `cargo build --release` uses neither, so its timings do not describe the image.
 
 The `Release` workflow releases `ghcr.io/cntryl/cassie` from `main`. Its called

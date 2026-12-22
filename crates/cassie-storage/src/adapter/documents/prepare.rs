@@ -258,7 +258,7 @@ pub(super) fn prepare_index_payload<'a>(
         let Some(value) = payload.get(&field.name) else {
             continue;
         };
-        let field_bytes = match field.data_type {
+        let field_bytes = match field.data_type.flattened() {
             DataType::Float if value.as_number().is_some_and(|number| !number.is_f64()) => 64,
             DataType::Bytea | DataType::Char { .. } => match value.as_str() {
                 Some(text) => add(mul(text.len(), 3)?, 64)?,

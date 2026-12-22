@@ -906,9 +906,7 @@ fn scalar_index_order_needs_sql_sort(
         .take(shape.order_columns_used)
         .any(|field| {
             let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
-            super::index_probe_canonicalization::domain_keys_differ_from_base(
-                cassie, collection, &field,
-            ) || !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
+            !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
                 cassie.catalog.field_type(collection, &field).as_ref(),
             )
         })

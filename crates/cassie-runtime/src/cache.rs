@@ -8,5 +8,5 @@ pub use execution_result::{
 };
 pub use identity::{
     hash_params, parameter_shape, DmlPlanIdentity, ExecutionMode, ExecutionResultCacheKey,
-    ParameterShape, PlanCacheKey,
+    ParameterShape, PlanCacheKey, ResultVersion,
 };

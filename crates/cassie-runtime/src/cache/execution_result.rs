@@ -10,7 +10,7 @@ use cassie_core::request::RequestMemoryReservation;
 
 use crate::result::{QueryResult, ResultControls};
 
-use super::ExecutionResultCacheKey;
+use super::{ExecutionResultCacheKey, ResultVersion};
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -102,6 +102,41 @@ struct Entry {
     key_memory: RequestMemoryReservation,
 }
 
+impl State {
+    /// Whether a reader of newer rows already stored `key`'s statement.
+    fn holds_newer_than(&self, key: &ExecutionResultCacheKey) -> bool {
+        self.order.iter().any(|held| {
+            held.same_statement(key)
+                && held.schema_epoch == key.schema_epoch
+                && key.version.is_older_than(held.version)
+        })
+    }
+
+    /// Drops the older versions of `key`'s statement, so that a statement over
+    /// a busy table holds one entry rather than one for each change.
+    fn remove_superseded_by(&mut self, key: &ExecutionResultCacheKey) {
+        self.retain(|held| !held.same_statement(key));
+    }
+
+    fn retain(&mut self, keep: impl Fn(&ExecutionResultCacheKey) -> bool) {
+        let Self {
+            order,
+            entries,
+            bytes,
+            ..
+        } = self;
+        order.retain(|held| {
+            let kept = keep(held);
+            if !kept {
+                if let Some(removed) = entries.remove(held) {
+                    *bytes = bytes.saturating_sub(removed.bytes);
+                }
+            }
+            kept
+        });
+    }
+}
+
 /// The bounded SQL result cache. Application settings, epochs and metrics stay with the engine.
 #[derive(Debug, Default)]
 pub struct ExecutionResultCache {
@@ -188,7 +223,11 @@ impl ExecutionResultCache {
         }
 
         let mut state = self.state.lock().expect("execution result cache");
-        if key.data_epoch < current_data_epoch() || key.schema_epoch < current_schema_epoch() {
+        let current = ResultVersion::Database(current_data_epoch());
+        if key.version.is_older_than(current)
+            || key.schema_epoch < current_schema_epoch()
+            || state.holds_newer_than(key)
+        {
             drop(state);
             return CacheStoreOutcome::bypass(CacheBypassReason::StaleEpoch);
         }
@@ -202,6 +241,7 @@ impl ExecutionResultCache {
                 .saturating_add(bytes);
             touch(&mut state.order, key);
         } else {
+            state.remove_superseded_by(key);
             let admission = result.admission();
             // Admit both key copies and the directory before cloning either key.
             let prepared = key_clone_bytes(key)
@@ -245,6 +285,20 @@ impl ExecutionResultCache {
         }
         drop(state);
         CacheStoreOutcome::evicted(evictions)
+    }
+
+    /// Drops results that any write to the database outdates. Results of known
+    /// tables stay: a lookup asks for the version of those tables it reads.
+    ///
+    /// # Panics
+    /// Panics if the cache lock is poisoned.
+    pub fn invalidate_database_versions(&self) {
+        let mut state = self.state.lock().expect("execution result cache");
+        state.retain(|held| matches!(held.version, ResultVersion::Tables(_)));
+        if state.entries.is_empty() {
+            let retired = std::mem::take(&mut *state);
+            drop(retired);
+        }
     }
 
     /// Releases all retired entries and backing capacity before unlocking the cache.

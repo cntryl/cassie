@@ -228,16 +228,19 @@ impl HistoryState {
 
 impl MutationKeys {
     /// The heap changes these keys publish, plus a family-wide change for
-    /// `heap_ranges`. Keys outside the heap row space change no heap scan; a
-    /// heap key without a relation is attributed to the whole family.
+    /// `heap_ranges`. A heap key without a relation, or a legacy document,
+    /// which carries only its collection's name, may belong to any relation.
+    /// Column-store rows change no heap scan.
     pub(in crate::adapter) fn heap_changes(
         &self,
         heap_ranges: bool,
     ) -> impl Iterator<Item = super::HeapChange> + '_ {
-        use crate::adapter::key_encoding::{heap_row_relation, is_heap_row_space_key};
+        use crate::adapter::key_encoding::{
+            heap_row_relation, is_heap_row_space_key, is_legacy_document_key,
+        };
         self.values
             .iter()
-            .filter(|key| is_heap_row_space_key(&key.value))
+            .filter(|key| is_heap_row_space_key(&key.value) || is_legacy_document_key(&key.value))
             .map(|key| {
                 heap_row_relation(&key.value)
                     .map_or(super::HeapChange::Family, super::HeapChange::Relation)

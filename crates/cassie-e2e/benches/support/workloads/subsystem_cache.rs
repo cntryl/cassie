@@ -1,5 +1,5 @@
 //! Production cache benchmark fixtures and their managed setup payloads.
-use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey};
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, ResultVersion};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -131,7 +131,7 @@ fn result_key(sql_fingerprint: u64) -> ExecutionResultCacheKey {
         sql_fingerprint,
         params_hash: 0,
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "benchmark".to_string(),
         database: None,
         search_path: Vec::new(),

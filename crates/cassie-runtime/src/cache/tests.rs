@@ -6,7 +6,10 @@ use cassie_core::request::accounted::AccountingError;
 use cassie_core::request::RequestMemory;
 use cassie_core::types::Value;
 
-use crate::cache::{CacheSettings, ExecutionMode, ExecutionResultCache, ExecutionResultCacheKey};
+use crate::cache::{
+    CacheBypassReason, CacheSettings, ExecutionMode, ExecutionResultCache, ExecutionResultCacheKey,
+    ResultVersion,
+};
 use crate::result::{ResultControls, ResultRenderError};
 use crate::{ColumnMeta, QueryResult};
 
@@ -79,7 +82,7 @@ fn key(sql_fingerprint: u64) -> ExecutionResultCacheKey {
         sql_fingerprint,
         params_hash: 0,
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "reader".to_owned(),
         database: Some("postgres".to_owned()),
         search_path: vec!["public".to_owned()],
@@ -274,7 +277,7 @@ fn should_read_live_epochs_while_the_cache_lock_is_held() {
     let controls = TestControls::new(RequestMemory::new(1_048_576));
     let cache = ExecutionResultCache::default();
     let mut stale = key(1);
-    stale.data_epoch = 1;
+    stale.version = ResultVersion::Database(1);
     let data_read_locked = AtomicBool::new(false);
 
     // Act
@@ -377,4 +380,82 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
     assert_eq!(requester_after, requester_before);
     assert_eq!(requester.memory.current_bytes(), 0);
     assert_eq!(producer.memory.current_bytes(), 0);
+}
+
+const ROOMY: CacheSettings = CacheSettings {
+    enabled: true,
+    max_entries: 8,
+    max_bytes: 1_000_000,
+};
+
+fn at(sql_fingerprint: u64, version: ResultVersion) -> ExecutionResultCacheKey {
+    ExecutionResultCacheKey {
+        version,
+        ..key(sql_fingerprint)
+    }
+}
+
+#[test]
+fn should_keep_only_table_versions_when_the_database_changes() {
+    // Arrange
+    let controls = TestControls::new(RequestMemory::new(1_048_576));
+    let cache = ExecutionResultCache::default();
+    let database = at(1, ResultVersion::Database(1));
+    let tables = at(2, ResultVersion::Tables(1));
+    for key in [&database, &tables] {
+        let stored = cache.store(key, result(&controls, "kept"), ROOMY, || 1, || 1);
+        assert_eq!(stored.bypass_reason(), None);
+    }
+    let payload = cache.size().1 / 2;
+
+    // Act
+    cache.invalidate_database_versions();
+
+    // Assert
+    assert!(cache.lookup(&database).is_none());
+    assert!(cache.lookup(&tables).is_some());
+    assert_eq!(cache.size(), (1, payload));
+}
+
+#[test]
+fn should_replace_a_statements_older_table_version() {
+    // Arrange
+    let controls = TestControls::new(RequestMemory::new(1_048_576));
+    let cache = ExecutionResultCache::default();
+    let older = at(1, ResultVersion::Tables(3));
+    let newer = at(1, ResultVersion::Tables(4));
+    let other = at(2, ResultVersion::Tables(3));
+    for key in [&older, &other] {
+        let stored = cache.store(key, result(&controls, "older"), ROOMY, || 9, || 1);
+        assert_eq!(stored.bypass_reason(), None);
+    }
+
+    // Act
+    let replaced = cache.store(&newer, result(&controls, "newer"), ROOMY, || 9, || 1);
+
+    // Assert
+    assert_eq!(replaced.bypass_reason(), None);
+    assert!(cache.lookup(&older).is_none());
+    assert!(cache.lookup(&newer).is_some());
+    assert!(cache.lookup(&other).is_some());
+    assert_eq!(cache.size().0, 2);
+}
+
+#[test]
+fn should_keep_a_newer_table_version_when_an_older_reader_finishes_late() {
+    // Arrange
+    let controls = TestControls::new(RequestMemory::new(1_048_576));
+    let cache = ExecutionResultCache::default();
+    let older = at(1, ResultVersion::Tables(3));
+    let newer = at(1, ResultVersion::Tables(4));
+    let stored = cache.store(&newer, result(&controls, "newer"), ROOMY, || 9, || 1);
+    assert_eq!(stored.bypass_reason(), None);
+
+    // Act
+    let late = cache.store(&older, result(&controls, "older"), ROOMY, || 9, || 1);
+
+    // Assert
+    assert_eq!(late.bypass_reason(), Some(CacheBypassReason::StaleEpoch));
+    assert!(cache.lookup(&older).is_none());
+    assert!(cache.lookup(&newer).is_some());
 }

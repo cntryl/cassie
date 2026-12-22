@@ -187,6 +187,12 @@ impl StatementDataRead {
         self.snapshot.data_epoch()
     }
 
+    /// A version of the committed rows this statement reads from `relations`,
+    /// by storage relation id, or `None` when it cannot be known.
+    pub(crate) fn table_version(&self, relations: &[u64]) -> Option<u64> {
+        self.snapshot.table_version(relations)
+    }
+
     pub(crate) fn overlay(&self) -> Option<&Arc<StatementOverlay>> {
         self.overlay.as_ref()
     }

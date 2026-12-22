@@ -39,11 +39,11 @@ fn snapshot(midge: &Midge) -> AdapterTransaction {
 }
 
 fn epoch(midge: &Midge) -> Option<u64> {
-    snapshot(midge).heap_snapshot().map(|(_, epoch)| epoch)
+    snapshot(midge).exact_snapshot().map(|(_, epoch)| epoch)
 }
 
 fn hits(tx: &AdapterTransaction) -> u64 {
-    tx.heap_snapshot()
+    tx.exact_snapshot()
         .map_or(0, |(epochs, _)| epochs.metadata.metrics().hits)
 }
 
@@ -166,7 +166,7 @@ fn should_bypass_the_cache_for_a_snapshot_without_an_epoch() {
     let second = read_owned(&writable, &key, |raw| Ok(Arc::<[u8]>::from(raw))).expect("read");
 
     // Assert
-    assert!(writable.heap_snapshot().is_none());
+    assert!(writable.exact_snapshot().is_none());
     assert_eq!(first, second);
     assert!(first.is_some());
 }

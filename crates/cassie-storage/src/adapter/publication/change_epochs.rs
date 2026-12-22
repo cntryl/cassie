@@ -6,11 +6,13 @@
 //! after; one that changes heap rows also records the epoch for each relation
 //! it touches.
 //!
-//! A read snapshot opened while no publication was in flight, with the epoch
-//! unchanged across the open, holds exactly the heap state at that epoch. Two
-//! such snapshots see the same rows of a relation when the relation has not
-//! changed after the older of their epochs. A family that ever issued a native
-//! writable handle can change rows outside this order, so it reports no
+//! A read snapshot holds at least every publication that had finished when it
+//! opened. Two snapshots see the same rows of a relation when the relation has
+//! not changed after the older of those epochs, so a publication in flight
+//! costs only the relations it touches. A snapshot opened while no publication
+//! was in flight, with the epoch unchanged across the open, holds exactly the
+//! family state at that epoch, metadata included. A family that ever issued a
+//! native writable handle can change rows outside this order, so it reports no
 //! epochs from then on.
 
 use std::collections::HashMap;
@@ -24,6 +26,32 @@ pub(in crate::adapter) enum HeapChange {
     Relation(u64),
     /// Rows of any relation, such as a range delete.
     Family,
+}
+
+/// Where a read snapshot sits in its family's publication order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::adapter) struct SnapshotEpoch {
+    /// The latest publication that had finished before the snapshot opened.
+    finished: u64,
+    /// No publication ran while the snapshot opened.
+    quiet: bool,
+}
+
+impl SnapshotEpoch {
+    /// The snapshot holds every publication up to this epoch, and may hold
+    /// later ones.
+    pub(in crate::adapter) const fn at_least(self) -> u64 {
+        self.finished
+    }
+
+    /// The epoch whose family state the snapshot holds exactly, when known.
+    pub(in crate::adapter) const fn exact(self) -> Option<u64> {
+        if self.quiet {
+            Some(self.finished)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -79,22 +107,26 @@ impl ChangeEpochs {
         InFlight { epochs: self }
     }
 
-    /// Opens a read snapshot with `open`, returning it with the epoch whose
-    /// heap state it holds, or `None` when that cannot be known.
+    /// Opens a read snapshot with `open`, returning it with its place in the
+    /// publication order, or `None` once a native writer broke that order.
     ///
     /// # Errors
     /// Returns `open`'s error.
     pub(in crate::adapter) fn observe<T, E>(
         &self,
         open: impl FnOnce() -> Result<T, E>,
-    ) -> Result<(T, Option<u64>), E> {
-        let before = {
+    ) -> Result<(T, Option<SnapshotEpoch>), E> {
+        let (published, in_flight, ordered) = {
             let state = self.state.lock();
-            (!state.in_flight && !state.native_writer).then_some(state.published)
+            (state.published, state.in_flight, !state.native_writer)
         };
         let opened = open()?;
-        let after = self.state.lock().published;
-        Ok((opened, before.filter(|epoch| *epoch == after)))
+        let quiet = !in_flight && self.state.lock().published == published;
+        let epoch = SnapshotEpoch {
+            finished: published - u64::from(in_flight),
+            quiet,
+        };
+        Ok((opened, ordered.then_some(epoch)))
     }
 
     /// Whether `relation`'s heap rows are the same in every snapshot whose
@@ -107,6 +139,18 @@ impl ChangeEpochs {
                 .relations
                 .get(&relation)
                 .is_none_or(|changed| *changed <= epoch)
+    }
+
+    /// The epoch of the last change to any of `relations`, or `None` when a
+    /// snapshot that holds at least `epoch` may miss it. Snapshots given the
+    /// same answer for the same relations read the same rows from them.
+    pub(in crate::adapter) fn last_change(&self, relations: &[u64], epoch: u64) -> Option<u64> {
+        let state = self.state.lock();
+        let last = relations
+            .iter()
+            .filter_map(|relation| state.relations.get(relation).copied())
+            .fold(state.family, u64::max);
+        (!state.native_writer && last <= epoch).then_some(last)
     }
 
     /// Stops reporting epochs: a native writable handle can change rows

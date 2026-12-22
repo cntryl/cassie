@@ -27,6 +27,16 @@ pub(in crate::adapter) fn is_authoritative_row_key(key: &[u8]) -> bool {
         .is_some_and(|suffix| suffix.starts_with(b"\0r\0"))
 }
 
+/// Whether `key` holds a document stored before rows had their own family.
+pub(in crate::adapter) fn is_legacy_document_key(key: &[u8]) -> bool {
+    key.strip_prefix(ROOT)
+        .and_then(|key| key.strip_prefix(b"\0"))
+        .and_then(|key| key.strip_prefix(BASELINE))
+        .and_then(|key| key.strip_prefix(b"\0"))
+        .and_then(|key| key.strip_prefix(FAMILY_LEGACY_DOC))
+        .is_some_and(|key| key.starts_with(b"\0"))
+}
+
 /// The storage relation id of a heap row key, or `None` for any other key,
 /// including legacy document and column-store rows.
 pub(in crate::adapter) fn heap_row_relation(key: &[u8]) -> Option<u64> {

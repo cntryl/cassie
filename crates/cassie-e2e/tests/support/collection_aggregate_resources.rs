@@ -212,9 +212,11 @@ async fn cancel_and_wait_for_close(address: SocketAddr, process_id: i32, secret_
 pub fn assert_aggregate_pause_targets_one_backend() {
     let runtime = current_thread_runtime();
     runtime.block_on(async {
-        let config = crate::support_sql::with_test_root_password(
+        let mut config = crate::support_sql::with_test_root_password(
             CassieRuntimeConfig::from_env().expect("runtime config"),
         );
+        // The siblings run the target's statement; it must still execute.
+        config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         let first = Arc::new(configured_instance(config.clone()));
         let second = Arc::new(configured_instance(config.clone()));
         first.startup().expect("start first instance");

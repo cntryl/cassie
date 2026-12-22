@@ -27,6 +27,7 @@ fn sample_plan(collection: &str) -> PhysicalPlan {
         },
         output_memo: cassie_planner::physical::PlanOutputMemo::default(),
         wire_output_memo: cassie_planner::physical::PlanOutputMemo::default(),
+        result_cache_memo: cassie_planner::physical::PlanOutputMemo::default(),
         collection_schema: None,
         logical: LogicalPlan {
             command: None,

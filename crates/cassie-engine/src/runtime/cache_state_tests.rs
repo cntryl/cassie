@@ -16,6 +16,7 @@ fn key(id: u64) -> ExecutionResultCacheKey {
         search_path: vec!["public".into()],
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
+        wire_output: false,
     }
 }
 

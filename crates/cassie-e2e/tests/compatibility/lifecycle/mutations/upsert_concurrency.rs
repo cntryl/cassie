@@ -20,6 +20,15 @@ async fn create_upsert_fixture(client: &tokio_postgres::Client) {
         .expect("hold the unique key in an uncommitted transaction");
 }
 
+/// Finished statements keep no memory beyond the results they left cached.
+fn assert_only_cached_results_hold_memory(server: &CompatibilityServer) {
+    let metrics = server.cassie.metrics();
+    assert_eq!(
+        metrics["query"]["current_accounted_memory_bytes"],
+        metrics["execution_result_cache"]["accounted_retained_bytes"]
+    );
+}
+
 fn start_waiting_upsert(
     waiter: tokio_postgres::Client,
 ) -> tokio::task::JoinHandle<Result<tokio_postgres::Row, tokio_postgres::Error>> {
@@ -317,10 +326,7 @@ fn should_release_waiting_upsert_candidates_given_cancellation_when_the_owner_st
         assert_eq!(row.get::<_, String>(0), "owner");
         assert_eq!(row.get::<_, i32>(1), 0);
         assert_eq!(server.cassie.metrics()["transactions"]["unique_waiters"], 0);
-        assert_eq!(
-            server.cassie.metrics()["query"]["current_accounted_memory_bytes"],
-            0
-        );
+        assert_only_cached_results_hold_memory(&server);
         drop(owner);
         server.shutdown(owner_connection).await;
         waiter_connection.abort();
@@ -492,7 +498,7 @@ fn should_preserve_json_sql_null_given_owner_resolution_when_upsert_has_a_column
             // Assert
             assert!(returned.get::<_, bool>(0));
             assert!(stored.get::<_, bool>(0));
-            assert_eq!(server.cassie.metrics()["query"]["current_accounted_memory_bytes"], 0);
+            assert_only_cached_results_hold_memory(&server);
             drop(owner);
             server.shutdown(owner_connection).await;
             waiter_connection.abort();

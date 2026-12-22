@@ -554,6 +554,9 @@ impl Cassie {
             bound_parameters,
             &mut cache_context,
         );
+        if let Some(key) = cache_context.exec_cache_key.as_mut() {
+            key.wire_output = wire_output;
+        }
         let (physical, provenance) = self.resolve_statement_plan(
             parsed,
             &cache_context,
@@ -606,7 +609,8 @@ impl Cassie {
             mut output_columns,
         } = plan;
         let (controls, authority, offer) = scope;
-        let result_cache_bypass = self.execution_result_cache_bypass_reason(session, &physical);
+        let result_cache_bypass =
+            self.execution_result_cache_bypass_reason(session, &physical, &parameters.0);
         if let Some(reason) = result_cache_bypass {
             self.runtime.record_execution_result_cache_bypass(reason);
         } else if let Some(mut cached) =
@@ -624,10 +628,9 @@ impl Cassie {
         controls.check_interruption()?;
 
         let offer = offer.filter(|_| {
-            result_cache_bypass.is_some()
-                && output_columns
-                    .as_ref()
-                    .is_some_and(|columns| columns.len() == 2)
+            output_columns
+                .as_ref()
+                .is_some_and(|columns| columns.len() == 2)
                 && sorted::eligible(self, session, &physical, controls)
         });
         let execution = self.execute_bound_plan_with_feedback(

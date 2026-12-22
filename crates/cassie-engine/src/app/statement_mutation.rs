@@ -58,9 +58,26 @@ impl Cassie {
             if overlay.has_changes() {
                 let database = staging.current_database().unwrap_or(&self.default_database);
                 self.midge.commit_storage_overlay(database, &overlay)?;
+                self.publish_range_deletion_epoch(database, &overlay);
             }
         }
         Ok(())
+    }
+
+    /// Publishes the data epoch that a committed overlay's range deletions
+    /// advanced: no row report carries it. The commit is acknowledged, so a
+    /// failed read must not fail it.
+    fn publish_range_deletion_epoch(
+        &self,
+        database: &str,
+        overlay: &cassie_storage::adapter::StorageOverlay,
+    ) {
+        if overlay.deletes_ranges() {
+            match self.midge.data_epoch_for_database(database) {
+                Ok(epoch) => self.runtime.set_data_epoch(epoch),
+                Err(_) => self.runtime.bump_data_epoch(),
+            }
+        }
     }
 
     /// A statement's metadata side effects join its working catalog stage;
@@ -151,7 +168,16 @@ impl Cassie {
         controls: Option<&QueryExecutionControls>,
         transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
     ) -> Result<CommittedWriteBatch, CassieError> {
-        self.apply_staged_write_batches_with_data_writes(staging, controls, transactional_ddl, None)
+        let committed = self.apply_staged_write_batches_with_data_writes(
+            staging,
+            controls,
+            transactional_ddl,
+            None,
+        )?;
+        if let Some((database, overlay)) = transactional_ddl {
+            self.publish_range_deletion_epoch(database, overlay);
+        }
+        Ok(committed)
     }
 
     fn apply_staged_write_batches_with_data_writes(

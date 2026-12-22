@@ -152,6 +152,7 @@ fn result_key(sql_fingerprint: u64) -> ExecutionResultCacheKey {
         search_path: Vec::new(),
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
+        wire_output: false,
     }
 }
 

@@ -756,7 +756,7 @@ fn should_mark_order_limit_as_ordered_bounded_scan_when_index_matches() {
 }
 
 #[test]
-fn should_report_fallback_when_secondary_ordering_proof_is_missing() {
+fn should_seek_the_filter_index_when_it_does_not_provide_the_order() {
     // Arrange
     let catalog = Catalog::new();
     register_collection_fields(
@@ -807,11 +807,10 @@ fn should_report_fallback_when_secondary_ordering_proof_is_missing() {
             physical_plan.read.selected_index.as_deref(),
             Some("planner_ordering_fallback_title_idx")
         );
-        assert_eq!(physical_plan.read.access_path, cassie_planner::physical::ReadAccessPath::CollectionScan);
-        assert_eq!(
-            physical_plan.read.fallback_reason.as_deref(),
-            Some("index-order-proof-missing")
-        );
+        assert_eq!(physical_plan.read.access_path, cassie_planner::physical::ReadAccessPath::IndexSeek);
+        assert_eq!(physical_plan.read.fallback_reason, None);
+        assert_eq!(physical_plan.read.early_stop, cassie_planner::physical::EarlyStopMode::None);
+        assert_eq!(physical_plan.top_k.mode, cassie_planner::physical::TopKMode::Heap);
     });
 }
 

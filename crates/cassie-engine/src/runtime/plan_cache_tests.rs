@@ -12,6 +12,7 @@ fn sample_plan(collection: &str) -> PhysicalPlan {
         collection: collection.to_string(),
         operators: vec![Operator::Scan, Operator::Filter, Operator::Project],
         estimates: cassie_planner::physical::PlanEstimates::default(),
+        statistics: Vec::new(),
         operator_feedback: cassie_planner::physical::OperatorFeedbackPlanDiagnostics::default(),
         adaptive_plan: cassie_planner::physical::AdaptivePlanDiagnostics::default(),
         read: cassie_planner::physical::PhysicalReadPlan {
@@ -59,7 +60,6 @@ fn should_reuse_cached_plan_arc_on_lookup() {
     let key = PlanCacheKey {
         sql_fingerprint: 42,
         schema_epoch: 1,
-        data_epoch: 2,
         index_feedback_epoch: 3,
         cost_model_version: 1,
         adaptive_config_hash: 0,
@@ -72,8 +72,12 @@ fn should_reuse_cached_plan_arc_on_lookup() {
     runtime.plan_cache_store(key.clone(), Arc::new(sample_plan("bench_documents")), false);
 
     // Act
-    let first = runtime.plan_cache_lookup(&key).expect("cached plan");
-    let second = runtime.plan_cache_lookup(&key).expect("cached plan");
+    let first = runtime
+        .plan_cache_lookup(&key, |_| true)
+        .expect("cached plan");
+    let second = runtime
+        .plan_cache_lookup(&key, |_| true)
+        .expect("cached plan");
 
     // Assert
     assert!(Arc::ptr_eq(&first.plan, &second.plan));
@@ -83,7 +87,6 @@ fn plan_key(fingerprint: u64) -> PlanCacheKey {
     PlanCacheKey {
         sql_fingerprint: fingerprint,
         schema_epoch: 1,
-        data_epoch: 1,
         index_feedback_epoch: 0,
         cost_model_version: 1,
         adaptive_config_hash: 0,
@@ -112,7 +115,11 @@ fn store(runtime: &RuntimeState, fingerprint: u64) -> Arc<PhysicalPlan> {
 fn resident(runtime: &RuntimeState, fingerprints: &[u64]) -> Vec<bool> {
     fingerprints
         .iter()
-        .map(|fingerprint| runtime.plan_cache_lookup(&plan_key(*fingerprint)).is_some())
+        .map(|fingerprint| {
+            runtime
+                .plan_cache_lookup(&plan_key(*fingerprint), |_| true)
+                .is_some()
+        })
         .collect()
 }
 
@@ -140,7 +147,7 @@ fn should_protect_a_plan_hit_from_the_next_eviction() {
     store(&runtime, 2);
     store(&runtime, 3);
     runtime
-        .plan_cache_lookup(&plan_key(1))
+        .plan_cache_lookup(&plan_key(1), |_| true)
         .expect("hit the oldest plan");
 
     // Act
@@ -164,7 +171,7 @@ fn should_serve_the_replacement_plan_for_a_resident_key() {
     // Assert
     assert_eq!(runtime.plan_cache_entry_count(), 1);
     let hit = runtime
-        .plan_cache_lookup(&plan_key(1))
+        .plan_cache_lookup(&plan_key(1), |_| true)
         .expect("replaced plan");
     assert!(Arc::ptr_eq(&hit.plan, &replacement));
 }
@@ -195,7 +202,7 @@ fn should_evict_in_recency_order_after_repeated_hits() {
     store(&runtime, 3);
     for fingerprint in [3, 1, 2, 1] {
         runtime
-            .plan_cache_lookup(&plan_key(fingerprint))
+            .plan_cache_lookup(&plan_key(fingerprint), |_| true)
             .expect("hit");
     }
 

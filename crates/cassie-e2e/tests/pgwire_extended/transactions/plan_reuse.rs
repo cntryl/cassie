@@ -1,0 +1,177 @@
+//! Cached plans outlive writes, and follow the schema and table sizes.
+
+use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture, WireSession};
+
+async fn read(session: &mut WireSession, sql: &str, extended: bool) -> Rows {
+    if extended {
+        session.extended_rows(sql, &[]).await
+    } else {
+        session.rows(sql).await
+    }
+}
+
+/// Plans compiled so far.
+fn compiled(fixture: &WireFixture) -> u64 {
+    fixture.cassie.metrics()["plan_cache"]["misses"]
+        .as_u64()
+        .expect("compiled plans")
+}
+
+fn single(count: i32) -> Rows {
+    vec![vec![Some(count.to_string())]]
+}
+
+#[test]
+fn should_keep_plans_across_writes() {
+    // Arrange
+    let queries = [
+        "SELECT name FROM users WHERE id = 1",
+        "SELECT COUNT(*) FROM users u JOIN members m ON m.user_id = u.id",
+    ];
+
+    // Act
+    let (replanned, counts) = with_wire_fixture(|fixture| async move {
+        let mut writer = fixture.connect().await;
+        let mut reader = fixture.connect().await;
+        for statement in [
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+            "CREATE TABLE members (id INTEGER PRIMARY KEY, user_id INTEGER)",
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, state TEXT NOT NULL)",
+            "INSERT INTO users VALUES (1, 'ann'), (2, 'bob')",
+        ] {
+            writer.rows(statement).await;
+        }
+        for extended in [false, true] {
+            for query in queries {
+                read(&mut reader, query, extended).await;
+            }
+        }
+        let warm = compiled(&fixture);
+        let mut replanned = 0;
+        let mut counts = Vec::new();
+        for id in 1..=20 {
+            for statement in [
+                format!("INSERT INTO events VALUES ({id}, 'active')"),
+                format!("INSERT INTO members VALUES ({id}, {})", 1 + id % 2),
+                "UPDATE users SET name = name || '.' WHERE id = 1".to_owned(),
+            ] {
+                let before = compiled(&fixture);
+                writer.rows(&statement).await;
+                replanned -= i64::try_from(compiled(&fixture) - before).expect("write plans");
+            }
+            for extended in [false, true] {
+                read(&mut reader, queries[0], extended).await;
+                counts.push(read(&mut reader, queries[1], extended).await);
+            }
+        }
+        replanned += i64::try_from(compiled(&fixture) - warm).expect("all plans");
+        (replanned, counts)
+    });
+
+    // Assert
+    assert_eq!(replanned, 0);
+    let expected = (1..=20)
+        .flat_map(|id| [single(id), single(id)])
+        .collect::<Vec<_>>();
+    assert_eq!(counts, expected);
+}
+
+#[test]
+fn should_plan_again_once_a_table_outgrows_its_estimate() {
+    // Arrange
+    let query = "SELECT COUNT(*) FROM growing WHERE id > 0";
+
+    // Act
+    let (replanned, counts) = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows("CREATE TABLE growing (id INTEGER PRIMARY KEY)")
+            .await;
+        let mut replanned = Vec::new();
+        let mut counts = Vec::new();
+        for (first, last) in [(1, 10), (11, 61), (62, 62), (63, 63)] {
+            session
+                .rows(&format!(
+                    "INSERT INTO growing SELECT n FROM generate_series({first}, {last}) AS g(n)"
+                ))
+                .await;
+            let before = compiled(&fixture);
+            counts.push(session.rows(query).await);
+            replanned.push(compiled(&fixture) - before);
+        }
+        (replanned, counts)
+    });
+
+    // Assert
+    assert_eq!(replanned, [1, 0, 1, 0]);
+    assert_eq!(counts, [10, 61, 62, 63].map(single));
+}
+
+#[test]
+fn should_read_a_refreshed_materialized_view_through_its_index() {
+    // Arrange
+    let query = "SELECT total FROM totals WHERE id = 1";
+
+    // Act
+    let reads = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        for statement in [
+            "CREATE TABLE amounts (id INTEGER, amount INTEGER)",
+            "INSERT INTO amounts VALUES (1, 5), (2, 7)",
+            "CREATE MATERIALIZED VIEW totals AS \
+             SELECT id, SUM(amount) AS total FROM amounts GROUP BY id",
+            "CREATE UNIQUE INDEX totals_id ON totals (id)",
+        ] {
+            session.rows(statement).await;
+        }
+        let mut reads = Vec::new();
+        for refresh in [
+            "REFRESH MATERIALIZED VIEW totals",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY totals",
+        ] {
+            reads.push(session.rows(query).await);
+            session.rows("INSERT INTO amounts VALUES (1, 1)").await;
+            session.rows(refresh).await;
+        }
+        reads.push(session.rows(query).await);
+        reads
+    });
+
+    // Assert
+    assert_eq!(reads, [5, 6, 7].map(single));
+}
+
+/// A statement reads the schema as of its own start, as in `PostgreSQL`, so
+/// one plan serves a repeatable-read transaction and its neighbors.
+#[test]
+fn should_plan_for_the_current_schema_in_an_older_transaction() {
+    // Arrange
+    let query = "SELECT * FROM reshaped ORDER BY id";
+    let expected: Rows = vec![vec![Some("1".to_owned()), None]];
+
+    // Act
+    let reads = [(false, false), (false, true), (true, false), (true, true)].map(
+        |(extended, current_first)| {
+            with_wire_fixture(|fixture| async move {
+                let mut old = fixture.connect().await;
+                let mut live = fixture.connect().await;
+                live.rows("CREATE TABLE reshaped (id INTEGER)").await;
+                live.rows("INSERT INTO reshaped VALUES (1)").await;
+                old.rows("BEGIN ISOLATION LEVEL REPEATABLE READ").await;
+                old.rows("SELECT COUNT(*) FROM reshaped").await;
+                live.rows("ALTER TABLE reshaped ADD COLUMN note TEXT").await;
+                if current_first {
+                    read(&mut live, query, extended).await;
+                }
+                let pinned = read(&mut old, query, extended).await;
+                let current = read(&mut live, query, extended).await;
+                (pinned, current)
+            })
+        },
+    );
+
+    // Assert
+    for (pinned, current) in reads {
+        assert_eq!((pinned, current), (expected.clone(), expected.clone()));
+    }
+}

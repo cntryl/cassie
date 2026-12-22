@@ -83,3 +83,69 @@ fn should_reuse_cf2_cached_plan_after_restart_without_l1_state() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+/// Plan-cache hits and misses of the first `read` after a restart, once 200
+/// rows were inserted, `after_inserts` ran and the plan was stored.
+fn first_read_after_restart(name: &str, after_inserts: &[&str]) -> (u64, u64) {
+    let path = data_dir(name);
+    let read = "SELECT title FROM grown_docs WHERE id = 7";
+    let open = || {
+        let cassie = Cassie::new_with_data_dir(&path).expect("open");
+        cassie.startup().expect("start");
+        let session = cassie.create_session("alice", None);
+        (cassie, session)
+    };
+    {
+        let (cassie, session) = open();
+        let run = |sql: &str| {
+            cassie
+                .execute_sql(&session, sql, vec![])
+                .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        };
+        run("CREATE TABLE grown_docs (id INT PRIMARY KEY, title TEXT NOT NULL)");
+        let rows = (0..200)
+            .map(|id| format!("({id}, 'doc {id}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        run(&format!("INSERT INTO grown_docs VALUES {rows}"));
+        for sql in after_inserts {
+            run(sql);
+        }
+        for _ in 0..2 {
+            assert_eq!(run(read).rows().len(), 1);
+        }
+        cassie.shutdown();
+    }
+    let (restarted, session) = open();
+    let result = restarted.execute_sql(&session, read, vec![]).expect("read");
+    assert_eq!(result.rows()[0], [cassie::types::Value::String("doc 7".to_owned())]);
+    let plans = restarted.metrics()["plan_cache"].clone();
+    let _ = std::fs::remove_dir_all(path);
+    let count = |name: &str| plans[name].as_u64().expect("plan cache counter");
+    (count("hits"), count("misses"))
+}
+
+#[test]
+fn should_reuse_a_stored_plan_after_restart_while_statistics_are_current() {
+    // Arrange
+    use_local_storage();
+    let build_statistics = ["CREATE INDEX grown_docs_title ON grown_docs (title)"];
+
+    // Act
+    let (hits, misses) = first_read_after_restart("restart_current_statistics", &build_statistics);
+
+    // Assert
+    assert_eq!((hits, misses), (1, 0));
+}
+
+#[test]
+fn should_plan_again_after_restart_from_newly_built_statistics() {
+    // Arrange
+    use_local_storage();
+
+    // Act
+    let (hits, misses) = first_read_after_restart("restart_new_statistics", &[]);
+
+    // Assert
+    assert_eq!((hits, misses), (0, 1));
+}

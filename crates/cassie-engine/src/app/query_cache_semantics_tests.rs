@@ -51,6 +51,14 @@ fn legacy_plan(
     assert_eq!(removed, 1, "fixture reproduces the pre-marker compiled AST");
     Arc::<crate::planner::physical::PhysicalPlan>::new(cassie_planner::physical::build(logical))
 }
+fn readable(cassie: &Cassie, key: &PlanCacheKey, layer: Layer) -> bool {
+    match layer {
+        Layer::L1 => cassie.runtime.plan_cache_lookup(key, |_| true).is_some(),
+        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, key, |_| true)
+            .expect("read stored plan")
+            .is_some(),
+    }
+}
 fn probe(layer: Layer) -> Evidence {
     let path = std::env::temp_dir().join(format!("cassie-semantic-cache-{}", uuid::Uuid::new_v4()));
     let mut config = crate::config::CassieRuntimeConfig::default();
@@ -97,13 +105,9 @@ fn probe(layer: Layer) -> Evidence {
                 outcome,
                 query_cache::NonDurablePlanOutcome::Durable
             ));
+            assert!(readable(&cassie, &old_key, Layer::L2));
             assert!(
-                query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key)
-                    .expect("read prior artifact")
-                    .is_some()
-            );
-            assert!(
-                cassie.runtime.plan_cache_lookup(&old_key).is_none(),
+                !readable(&cassie, &old_key, Layer::L1),
                 "persisted-only fixture"
             );
         }
@@ -123,12 +127,7 @@ fn probe(layer: Layer) -> Evidence {
             &[],
         )
         .expect("read chosen plan");
-    let old_plan_still_readable = match layer {
-        Layer::L1 => cassie.runtime.plan_cache_lookup(&old_key).is_some(),
-        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key)
-            .expect("old derived artifact remains isolated")
-            .is_some(),
-    };
+    let old_plan_still_readable = readable(&cassie, &old_key, layer);
     let evidence = Evidence {
         old_rows,
         rows,

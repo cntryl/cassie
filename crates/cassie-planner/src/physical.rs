@@ -24,6 +24,7 @@ mod read_paths;
 mod scalar_paths;
 mod source_identity;
 mod state;
+mod statistics;
 mod time_series;
 
 pub use adaptive::select_adaptive_read_operator;
@@ -46,6 +47,7 @@ pub use state::{
     PhysicalTopKPlan, PhysicalVectorizedJoinPlan, PlanEstimates, PlanOutputMemo, ProjectionShape,
     ReadAccessPath, TopKMode,
 };
+pub use statistics::PlannedStatistics;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Operator {
@@ -134,11 +136,13 @@ pub fn build_with_selection<S: BuildHasher, A: Clone + std::fmt::Debug, Schema>(
     let operators = physical_operators(&plan);
     let estimates =
         PlanEstimates::from_plan(&plan, read.selected_index.as_deref(), cardinality_stats);
+    let statistics = PlannedStatistics::of_plan(&plan, cardinality_stats);
 
     query_physical_plan(QueryPhysicalPlanInput {
         plan,
         operators,
         estimates,
+        statistics,
         operator_feedback,
         adaptive_plan,
         read,
@@ -160,6 +164,7 @@ fn command_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         logical: plan,
         collection_schema: None,
         estimates: PlanEstimates::default(),
+        statistics: Vec::new(),
         operator_feedback,
         adaptive_plan,
         read: PhysicalReadPlan {
@@ -350,6 +355,7 @@ struct QueryPhysicalPlanInput<A> {
     plan: LogicalPlan<A>,
     operators: Vec<Operator>,
     estimates: PlanEstimates,
+    statistics: Vec<PlannedStatistics>,
     operator_feedback: OperatorFeedbackPlanDiagnostics,
     adaptive_plan: AdaptivePlanDiagnostics,
     read: PhysicalReadPlan,
@@ -368,6 +374,7 @@ fn query_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         logical: input.plan,
         collection_schema: None,
         estimates: input.estimates,
+        statistics: input.statistics,
         operator_feedback: input.operator_feedback,
         adaptive_plan: input.adaptive_plan,
         read: input.read,

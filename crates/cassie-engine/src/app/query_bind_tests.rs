@@ -129,11 +129,11 @@ fn probe(persisted: bool) -> Evidence {
         )
         .expect_err("current int4 signature overflows");
     let legacy_readable = if persisted {
-        query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &key)
+        query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &key, |_| true)
             .expect("legacy derived record")
             .is_some()
     } else {
-        cassie.runtime.plan_cache_lookup(&key).is_some()
+        cassie.runtime.plan_cache_lookup(&key, |_| true).is_some()
     };
     Evidence {
         legacy_rows,

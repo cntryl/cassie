@@ -96,6 +96,8 @@ Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED
 
 That version belongs to the tables a statement reads, followed through views, joins, subqueries and CTEs, so a write to any other table leaves the result in the cache. Two reads that find the same last change among those tables read the same rows. A statement whose result may depend on more than those rows uses the database's data epoch instead, and any write in the database outdates it. That applies to user functions, system functions, table functions other than `unnest` and `generate_series`, column-store tables, materialized outputs, tables with a rollup, tables with a full-text, vector or hybrid index, and views whose body has a CTE. A newer result replaces the older one for the same statement, so a busy table holds one entry for each statement.
 
+Cached query plans outlive writes. Rows change which plan is cheapest, not whether a plan is right, so a plan records the row count and sample generation that its estimates used for each table in its `FROM` clause. Both the in-process and the stored plan cache reuse it until one of those tables gains or loses more than 50 rows plus a tenth of its planned row count, or its statistics are built again. Startup builds statistics again for a table written since they were last built, so its stored plans are made again from the new samples. Schema, role, feedback and settings changes invalidate plans as before.
+
 When SQL execution-result caching is disabled, a cacheable statement still
 prepares its normal plan-cache identity and checks the request controls.
 It skips the separate execution-result key and its query-memory admission.

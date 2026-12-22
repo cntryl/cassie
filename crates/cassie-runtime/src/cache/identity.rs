@@ -17,7 +17,6 @@ pub enum ExecutionMode {
 pub struct PlanCacheKey {
     pub sql_fingerprint: u64,
     pub schema_epoch: u64,
-    pub data_epoch: u64,
     pub index_feedback_epoch: u64,
     pub cost_model_version: u32,
     #[serde(default)]

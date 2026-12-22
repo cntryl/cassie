@@ -61,10 +61,8 @@ The Tier 1-6 ownership, timing, fixture, evidence, and full-suite acceptance rul
 Pushes to `main` trigger the `Containers` workflow to build `linux/amd64` and
 `linux/arm64` images and publish the rolling `:main` and `:latest` tags.
 
-The image build compiles Cassie twice. It first runs an instrumented server under
-[`train_pgo`](crates/cassie-server/examples/train_pgo.rs), then compiles the released
-binary with that profile and thin LTO. Expect a fresh image build to take 20 minutes or
-more. `cargo build --release` uses neither, so its timings do not describe the image.
+The image build uses fat link-time optimization with one codegen unit.
+`cargo build --release` does not, so its timings do not describe the image.
 
 The `Release` workflow releases `ghcr.io/cntryl/cassie` from `main`. Its called
 `Containers` workflow publishes the immutable `:<semver>` manifest plus

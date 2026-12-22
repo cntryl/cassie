@@ -18,39 +18,9 @@ FROM chef AS planner
 COPY . .
 RUN cargo chef prepare --recipe-path recipe.json
 
-# Cargo hashes these settings into symbol names, so the profile applies only to
-# a build that uses the same ones.
-# Fat LTO of the instrumented server exhausts the memory of the hosted arm64 runner.
-FROM chef AS release-settings
+FROM chef AS builder
 
-ENV CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-
-# Runs an instrumented server under crates/cassie-server/examples/train_pgo.rs
-# and records the profile that `builder` compiles with.
-FROM release-settings AS pgo-trainer
-
-RUN rustup component add llvm-tools
-
-COPY . .
-
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-	RUSTFLAGS="-Cprofile-generate=/pgo/raw" cargo build --release --locked --bin cassie --target-dir /pgo/target \
-	&& cargo build --locked -p cassie --example train_pgo
-
-RUN set -eu; \
-	export CASSIE_ROOT_PASSWORD=pgo-training CASSIE_STORAGE_PATH=/pgo/data; \
-	export CASSIE_EXECUTION_RESULT_CACHE_ENABLED=false CASSIE_QUERY_MEMORY_BUDGET_BYTES=268435456; \
-	/pgo/target/release/cassie & server=$!; \
-	CASSIE_PGO_TARGET="host=127.0.0.1 user=root password=pgo-training dbname=postgres" target/debug/examples/train_pgo; \
-	kill -TERM "$server"; \
-	wait "$server"; \
-	"$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-profdata" merge --sparse -o /pgo/cassie.profdata /pgo/raw
-
-FROM release-settings AS builder
-
-COPY --from=pgo-trainer /pgo/cassie.profdata /pgo/cassie.profdata
-
-ENV RUSTFLAGS="-Cprofile-use=/pgo/cassie.profdata"
+ENV CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 
 COPY --from=planner /usr/src/cassie/recipe.json recipe.json
 

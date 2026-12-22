@@ -222,6 +222,21 @@ pub fn clock_dependent(encoded: &str) -> bool {
         .any(|input| lower.contains(&format!("\"stringliteral\":\"{input}\"")))
 }
 
+/// Whether `text` could name the current time when read as a date/time value,
+/// such as `now` or `today 12:00`. `PostgreSQL` rejects longer date/time input.
+#[must_use]
+pub fn is_clock_input(text: &str) -> bool {
+    const MAX_DATE_INPUT_BYTES: usize = 128;
+    text.len() <= MAX_DATE_INPUT_BYTES
+        && text
+            .split(|character: char| !character.is_ascii_alphabetic())
+            .any(|word| {
+                CLOCK_INPUTS
+                    .iter()
+                    .any(|input| word.eq_ignore_ascii_case(input))
+            })
+}
+
 /// Whether `name` is a date/time builtin.
 #[must_use]
 pub fn is_temporal(name: &str) -> bool {

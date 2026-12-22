@@ -105,6 +105,8 @@ pub(crate) fn volatile_builtin(name: &str, id: FunctionId) -> bool {
             | FunctionId::Currval
             | FunctionId::Setval
             | FunctionId::Lastval
+            | FunctionId::ArrayShuffle
+            | FunctionId::ArraySample
             | FunctionId::Math(
                 MathFunction::Random | MathFunction::RandomNormal | MathFunction::Setseed
             )

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crate::planner::logical::LogicalPlan;
+use crate::sql::functions::FunctionId;
 
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
@@ -13,6 +14,8 @@ enum ResultCacheBypassDependency {
     VirtualCatalog,
     Volatile,
     ClockDependent,
+    /// Session identity, authority or transaction state outside the cache key.
+    Connection,
 }
 
 impl ResultCacheBypassDependency {
@@ -25,6 +28,8 @@ impl ResultCacheBypassDependency {
                         crate::planner::cte_inlining::volatile_builtin(&function.name, metadata.id)
                     })
             }
+            Self::Connection => crate::sql::functions::function(&function.name)
+                .is_some_and(|metadata| connection_function(metadata.id)),
             Self::ClockDependent => {
                 crate::sql::functions::function(&function.name).is_some_and(|metadata| {
                     metadata.id == crate::sql::functions::FunctionId::Temporal
@@ -46,6 +51,18 @@ impl ResultCacheBypassDependency {
         };
         is_temporal_type(data_type) && contains_clock_input(expr)
     }
+}
+
+fn connection_function(id: FunctionId) -> bool {
+    matches!(
+        id,
+        FunctionId::PgBackendPid
+            | FunctionId::CurrentSetting
+            | FunctionId::PgShowAllSettings
+            | FunctionId::HasDatabasePrivilege
+            | FunctionId::HasSchemaPrivilege
+            | FunctionId::HasTablePrivilege
+    )
 }
 
 fn clock_function(name: &str, argument_count: usize) -> bool {
@@ -84,52 +101,37 @@ fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
 
 fn contains_clock_input(expression: &Expr) -> bool {
     if let Expr::StringLiteral(value) = expression {
-        if ["now", "today", "tomorrow", "yesterday"]
-            .iter()
-            .any(|clock_input| value.eq_ignore_ascii_case(clock_input))
-        {
+        if crate::sql::functions::is_clock_input(value) {
             return true;
         }
     }
     expression.any_child(contains_clock_input)
 }
 
-pub(crate) fn plan_uses_virtual_catalog_including_views(
+/// The first dependency that makes a result unfit for another statement, as
+/// its result-cache bypass reason.
+pub(crate) fn plan_dependence_including_views(
     plan: &LogicalPlan,
     catalog: &crate::catalog::Catalog,
-) -> bool {
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut HashSet::new(),
-        ResultCacheBypassDependency::VirtualCatalog,
-    )
-}
-
-pub(crate) fn plan_uses_volatile_builtin_including_views(
-    plan: &LogicalPlan,
-    catalog: &crate::catalog::Catalog,
-) -> bool {
-    let mut visited_views = HashSet::new();
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut visited_views,
-        ResultCacheBypassDependency::Volatile,
-    )
-}
-
-pub(crate) fn plan_uses_clock_dependent_builtin_including_views(
-    plan: &LogicalPlan,
-    catalog: &crate::catalog::Catalog,
-) -> bool {
-    let mut visited_views = HashSet::new();
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut visited_views,
-        ResultCacheBypassDependency::ClockDependent,
-    )
+) -> Option<&'static str> {
+    [
+        (
+            ResultCacheBypassDependency::VirtualCatalog,
+            "virtual_catalog",
+        ),
+        (ResultCacheBypassDependency::Volatile, "volatile_builtin"),
+        (
+            ResultCacheBypassDependency::ClockDependent,
+            "clock_dependent_builtin",
+        ),
+        (
+            ResultCacheBypassDependency::Connection,
+            "connection_dependent_function",
+        ),
+    ]
+    .into_iter()
+    .find(|(dependency, _)| plan_uses_with_views(plan, catalog, &mut HashSet::new(), *dependency))
+    .map(|(_, reason)| reason)
 }
 
 fn plan_uses_with_views(
@@ -307,7 +309,9 @@ fn source_uses_with_views(
             repeatable,
             ..
         } => {
-            source_uses_with_views(source, catalog, visited_views, builtin)
+            // A sample without a seed draws different rows on every read.
+            (repeatable.is_none() && matches!(builtin, ResultCacheBypassDependency::Volatile))
+                || source_uses_with_views(source, catalog, visited_views, builtin)
                 || expr_uses_with_views(rate, catalog, visited_views, builtin)
                 || repeatable
                     .as_ref()

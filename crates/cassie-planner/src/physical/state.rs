@@ -198,6 +198,9 @@ pub struct PhysicalPlan<A = (), Schema = ()> {
     /// The pgwire row description, kept apart from the executor's result shape.
     #[serde(skip)]
     pub wire_output_memo: PlanOutputMemo,
+    /// Whether results of this plan may be replayed, under one catalog binding.
+    #[serde(skip)]
+    pub result_cache_memo: PlanOutputMemo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

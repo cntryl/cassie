@@ -18,6 +18,7 @@ pub(super) fn key(id: i64) -> ExecutionResultCacheKey {
         search_path: vec!["app".into(), "public".into()],
         settings_fingerprint: 0,
         mode: ExecutionMode::ExtendedQuery,
+        wire_output: false,
     }
 }
 

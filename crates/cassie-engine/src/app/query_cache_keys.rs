@@ -46,6 +46,7 @@ impl Cassie {
                 search_path,
                 settings_fingerprint,
                 mode,
+                wire_output: false,
             };
             controls.check_interruption()?;
             Ok((key, memory))

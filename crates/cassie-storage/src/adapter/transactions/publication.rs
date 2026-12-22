@@ -2,7 +2,7 @@
 //! and the ordered native operations that apply it.
 
 use super::{AdapterTransaction, StorageOverlay};
-use crate::adapter::CassieError;
+use crate::adapter::{CassieError, Midge};
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]
@@ -19,9 +19,17 @@ impl StorageOverlay {
 }
 
 impl StorageOverlay {
+    /// Whether this overlay deletes rows by range, as `TRUNCATE` does.
+    #[must_use]
+    pub fn deletes_ranges(&self) -> bool {
+        !self.ranges.is_empty()
+    }
+
     /// Applies this overlay to the commit transaction: its range deletions,
     /// the preimage assertions Midge validates against committed state at
-    /// commit, then its writes and deletions.
+    /// commit, then its writes and deletions. Rows deleted by range advance
+    /// the data epoch as rows deleted by key do; the caller holds the
+    /// family's epoch write lock.
     ///
     /// # Errors
     /// Returns the native error from registering an assertion or staging a
@@ -45,6 +53,9 @@ impl StorageOverlay {
             } else {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
             }
+        }
+        if self.deletes_ranges() {
+            Midge::increment_data_epoch_in_tx(tx)?;
         }
         Ok(())
     }

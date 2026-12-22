@@ -680,6 +680,11 @@ impl Midge {
         if overlay.changes.is_empty() && overlay.ranges.is_empty() {
             return Ok(());
         }
+        let (_, publication) = self.data_epoch_publication(database)?;
+        let _epoch_write = overlay
+            .deletes_ranges()
+            .then(|| publication.lock_data_epoch_write())
+            .transpose()?;
         let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
         tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
         overlay.apply_to_transaction(&mut tx)?;

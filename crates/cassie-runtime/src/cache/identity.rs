@@ -65,6 +65,8 @@ pub struct ExecutionResultCacheKey {
     pub search_path: Vec<String>,
     pub settings_fingerprint: u64,
     pub mode: ExecutionMode,
+    /// Wire results carry `PostgreSQL` row descriptions, not embedded ones.
+    pub wire_output: bool,
 }
 
 /// Hashes parameter values without materializing JSON serialization buffers.

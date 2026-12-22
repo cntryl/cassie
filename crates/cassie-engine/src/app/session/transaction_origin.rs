@@ -37,6 +37,12 @@ impl CassieSession {
         self.transaction.lock().implicit
     }
 
+    /// Whether a read in this implicit transaction sees exactly the committed
+    /// state of its statement snapshot, as any other session's read would.
+    pub(crate) fn implicit_read_is_shareable(&self) -> bool {
+        !self.read_transaction_is_explicit() && self.implicit_transaction_publishes_nothing()
+    }
+
     /// Whether this session's open implicit transaction would publish nothing
     /// at COMMIT: no staged row, catalog, private output, or conflict intent.
     /// Its COMMIT then only retires the transaction, so a read can commit on

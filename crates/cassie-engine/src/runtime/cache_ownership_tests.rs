@@ -30,6 +30,7 @@ fn key() -> ExecutionResultCacheKey {
         search_path: vec!["public".to_owned()],
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
+        wire_output: false,
     }
 }
 

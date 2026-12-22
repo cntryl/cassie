@@ -520,6 +520,17 @@ Hybrid retrieval combines persisted text, vector, and structured candidates befo
 
 Remote embedding providers expose controlled document and query methods. Each request, retry, and backoff observes cancellation and clamps its transport timeout to the remaining query deadline. Provider success and error bodies are bounded by `CASSIE_EMBEDDINGS_MAX_RESPONSE_BYTES` (default 8 MiB), declared oversized bodies are rejected before reading, chunked bodies stop at the limit plus one byte, and propagated provider-error excerpts are control-free and capped at 1 KiB. These controls establish Cassie's protocol behavior and deterministic local contract evidence, not the availability or latency of third-party services.
 
+### Unique checks and staged rows
+
+`INSERT`, `UPDATE` and `ON CONFLICT` find the owner of a unique key with one lookup of its storage reservation and one lookup among the transaction's staged rows. This covers primary keys, `UNIQUE` constraints and unique scalar indexes, including composite, partial and expression indexes. The size of the table and the number of rows staged before do not add to the cost. Stored, staged and new rows are compared by the key that storage reserves, so `1.5` and `1.50` are one `NUMERIC` value in all three.
+
+A check reads the table's stored rows in two cases:
+
+- Storage holds no reservations for the rule yet, for example because the same transaction created it on a table that already had rows.
+- A `NULLS NOT DISTINCT` constraint checks a NULL that nothing has reserved. Earlier builds did not reserve every such NULL.
+
+The versions of a transaction's staged rows share every row that they have in common. A statement, savepoint or read does not copy what was staged before it, so publishing a statement costs as much as the rows it changed. Each version still charges query memory for all of its rows, because any version can be the last one to keep a row alive.
+
 ## Time-Series, Graph, and Column Batches
 
 - Time-series queries use ordered partition/timestamp bounds and point-fetch candidate rows. FLOAT zero partition equality conservatively scans the selected timestamp range across partitions because stored signed-zero spellings differ; authoritative SQL residual filtering preserves equality under the same query controls. Nonzero partition values retain narrowing. Unsupported shapes use a labelled row fallback.

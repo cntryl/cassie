@@ -1,10 +1,10 @@
 //! Isolated statement mutation forks and atomic publication into the session.
 
-use super::write_memory::{self, row_bytes, WriteMap};
+use super::write_memory;
 use super::{
-    Arc, CassieSession, Catalog, DeferredFailure, Mutex, SessionTransactionState,
-    SessionTransactionStatus, SharedTransactionWrites, StatementMutationBatch,
-    StatementMutationDelta, StatementRowMutation, StorageOverlay,
+    Arc, CassieSession, Catalog, CollectionChanges, DeferredFailure, Mutex,
+    SessionTransactionState, SessionTransactionStatus, SharedTransactionWrites,
+    StatementMutationBatch, StatementMutationDelta, StatementRowMutation, StorageOverlay,
 };
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -64,6 +64,7 @@ impl CassieSession {
             transaction_unique_waits: Arc::clone(&self.transaction_unique_waits),
             defer_unique_wait_duplicate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             owns_transaction_lifecycle: false,
+            statement_rules: Some(Arc::default()),
             procedure_calls: Arc::new(Mutex::new(self.procedure_calls.lock().clone())),
             random: Arc::clone(&self.random),
             session_objects: Arc::clone(&self.session_objects),
@@ -228,7 +229,9 @@ impl CassieSession {
         batch: &StatementMutationBatch,
         delta: StatementMutationDelta,
     ) -> Result<(), CassieError> {
-        for mutation in &delta.rows {
+        // The transaction still holds the version the statement started from.
+        let is_unchanged = Arc::ptr_eq(&transaction.writes, &batch.base_writes);
+        for mutation in delta.rows.iter().filter(|_| !is_unchanged) {
             let current = transaction
                 .writes
                 .get(&mutation.collection)
@@ -275,7 +278,7 @@ impl CassieSession {
         // Transferring the existing private write owners is enough when this
         // statement is still based on the current rows. Concurrent unrelated
         // mutations merge into a separately admitted directory before publishing.
-        let writes = if Arc::ptr_eq(&transaction.writes, &batch.base_writes) {
+        let writes = if is_unchanged {
             delta.working
         } else {
             merged_write_delta(&transaction.writes, &delta, controls.as_ref())?
@@ -369,26 +372,18 @@ impl StatementMutationBatch {
             .map(|controls| controls.reserve_query_memory(0))
             .transpose()?;
         let mut rows = Vec::new();
-        for (collection, working_rows) in transaction.writes.iter() {
-            let base_rows = self.base_writes.get(collection);
-            if base_rows.is_some_and(|base| Arc::ptr_eq(base, working_rows)) {
-                continue;
-            }
-            for (id, change) in working_rows.iter() {
-                if base_rows.and_then(|base| base.get(id)) != Some(change) {
-                    push_row_mutation(&mut rows, &mut row_memory, collection, id)?;
-                }
-            }
+        let nothing_staged = CollectionChanges::default();
+        for (collection, working) in transaction.writes.iter() {
+            let base = self.base_writes.get(collection);
+            working.try_for_each_difference(base.map_or(&nothing_staged, Arc::as_ref), |id| {
+                push_row_mutation(&mut rows, &mut row_memory, collection, id)
+            })?;
         }
-        for (collection, base_rows) in self.base_writes.iter() {
-            let working_rows = transaction.writes.get(collection);
-            if working_rows.is_some_and(|working| Arc::ptr_eq(working, base_rows)) {
-                continue;
-            }
-            for id in base_rows.keys() {
-                if working_rows.is_none_or(|working| !working.contains_key(id)) {
-                    push_row_mutation(&mut rows, &mut row_memory, collection, id)?;
-                }
+        for (collection, base) in self.base_writes.iter() {
+            if !transaction.writes.contains_key(collection) {
+                nothing_staged.try_for_each_difference(base, |id| {
+                    push_row_mutation(&mut rows, &mut row_memory, collection, id)
+                })?;
             }
         }
 
@@ -427,31 +422,13 @@ fn merged_write_delta(
 ) -> Result<SharedTransactionWrites, CassieError> {
     let mut merged = current.clone();
     for mutation in &delta.rows {
-        let after = delta
-            .working
-            .get(&mutation.collection)
-            .and_then(|rows| rows.get(&mutation.id));
-        if let Some(after) = after {
-            let root = WriteMap::make_mut(&mut merged, controls, |_| Ok(0))?;
-            if let Some(rows) = root.get_mut(&mutation.collection) {
-                WriteMap::make_mut(rows, controls, row_bytes)?.insert_clone(
-                    &mutation.id,
-                    after,
-                    controls,
-                    row_bytes,
-                )?;
-            } else {
-                let mut rows = WriteMap::default();
-                rows.insert_clone(&mutation.id, after, controls, row_bytes)?;
-                root.insert(
-                    mutation.collection.clone(),
-                    Arc::new(rows),
-                    controls,
-                    |_| Ok(0),
-                )?;
+        let StatementRowMutation { collection, id } = mutation;
+        match delta.working.get(collection) {
+            Some(working) if working.contains_key(id) => {
+                write_memory::staged_rows(&mut merged, collection, controls)?
+                    .copy_row_from(working, id, controls)?;
             }
-        } else {
-            write_memory::remove_row(&mut merged, &mutation.collection, &mutation.id, controls)?;
+            _ => write_memory::remove_row(&mut merged, collection, id, controls)?,
         }
     }
     Ok(merged)

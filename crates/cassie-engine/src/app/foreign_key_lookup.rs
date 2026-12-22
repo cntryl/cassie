@@ -1,37 +1,22 @@
-//! Proves FOREIGN KEY references through the parent's unique scalar index.
+//! Proves FOREIGN KEY references through the parent's unique key.
 //!
 //! The referential scan reads the latest committed rows of the referenced
-//! table plus the session's staged changes. A unique scalar index answers the
-//! same question with one exact read: its published reservation names the
-//! committed row holding the key, and the session's staged changes then
-//! confirm, retract or add an owner, as they do for uniqueness checks.
+//! table plus the session's staged changes. A unique rule on the referenced
+//! column answers the same question with one lookup.
 
+use std::sync::Arc;
+
+use super::unique_rules::UniqueRules;
+use super::{Cassie, CassieSession};
+use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 
-use cassie_storage::row_blob::RowSchema;
-
-use super::document_uniqueness::{has_conflicting_owner, published_owner, PublishedOwner};
-use super::foreign_key_checks::column_value_key;
-use super::transaction_unique_waits::is_jsonb_constraint_field;
-use super::{Cassie, CassieSession};
-use crate::catalog::{IndexKind, IndexMeta};
-use crate::midge::scalar_expression;
-use cassie_catalog::CollectionSchema;
-use cassie_runtime::CassieError;
-
-/// The unique index whose whole key is one referenced column.
-struct KeyIndex {
-    index: IndexMeta,
-    row_schema: RowSchema,
-    schema: Option<CollectionSchema>,
-}
-
-/// Exact reference lookups for one validation. Each referenced
-/// (table, column) resolves its index once.
+/// Exact reference lookups for one validation. Each referenced table resolves
+/// its rules once.
 pub(super) struct ReferenceLookups<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
-    indexes: BTreeMap<(&'a str, &'a str), Option<KeyIndex>>,
+    rules: BTreeMap<&'a str, Arc<UniqueRules>>,
 }
 
 impl<'a> ReferenceLookups<'a> {
@@ -39,78 +24,38 @@ impl<'a> ReferenceLookups<'a> {
         Self {
             cassie,
             session,
-            indexes: BTreeMap::new(),
+            rules: BTreeMap::new(),
         }
     }
 
     /// Whether `table` holds `value`, already in the stored form of `column`.
-    /// `None` when no unique index can answer, so the caller scans.
+    /// `None` when no unique rule can answer, so the caller scans.
     pub(super) fn holds(
         &mut self,
         table: &'a str,
-        column: &'a str,
+        column: &str,
         value: &serde_json::Value,
     ) -> Result<Option<bool>, CassieError> {
-        let cassie = self.cassie;
-        let key_index = match self.indexes.entry((table, column)) {
+        let rules = match self.rules.entry(table) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(key_index(cassie, table, column)?)
+                entry.insert(self.cassie.unique_rules(self.session, table)?)
             }
         };
-        let Some(KeyIndex {
-            index,
-            row_schema,
-            schema,
-        }) = key_index
-        else {
+        let Some(rule) = rules.iter().find(|rule| rule.compares_plain_column(column)) else {
             return Ok(None);
         };
         let candidate = serde_json::Value::Object(serde_json::Map::from_iter([(
             column.to_owned(),
             value.clone(),
         )]));
-        let Some(key) = scalar_expression::key_values(index, &candidate, row_schema)? else {
+        let Some(key) = rule.key_of(&candidate)? else {
             return Ok(None);
         };
-        let owner = published_owner(cassie, table, index, &key)?;
-        if matches!(owner, PublishedOwner::Unavailable) {
-            return Ok(None);
-        }
-        let expected = column_value_key(schema.as_ref(), column, value);
-        has_conflicting_owner(cassie, self.session, table, owner, None, |row| {
-            Ok(row
-                .get(column)
-                .is_some_and(|held| column_value_key(schema.as_ref(), column, held) == expected))
-        })
-        .map(Some)
+        self.cassie
+            .unique_key_owner(self.session, table, rule, &key, None)
+            .map(|owner| Some(owner.is_some()))
     }
-}
-
-fn key_index(cassie: &Cassie, table: &str, column: &str) -> Result<Option<KeyIndex>, CassieError> {
-    let schema = cassie.catalog.get_schema(table);
-    if is_jsonb_constraint_field(schema.as_ref(), column) {
-        return Ok(None);
-    }
-    let Some(index) = cassie
-        .catalog
-        .list_indexes(table)
-        .into_iter()
-        .find(|index| {
-            index.unique
-                && index.kind == IndexKind::Scalar
-                && index.predicate.is_none()
-                && index.normalized_expressions().is_empty()
-                && matches!(index.normalized_fields().as_slice(), [field] if field == column)
-        })
-    else {
-        return Ok(None);
-    };
-    Ok(Some(KeyIndex {
-        index,
-        row_schema: cassie.midge.row_schema(table)?,
-        schema,
-    }))
 }
 
 #[cfg(test)]

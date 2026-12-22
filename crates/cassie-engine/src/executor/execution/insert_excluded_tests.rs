@@ -1,6 +1,6 @@
 use super::excluded_local_args;
 use crate::config::CassieRuntimeLimits;
-use crate::types::{DataType, Value};
+use crate::types::{extended::ExtendedType, DataType, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -76,25 +76,12 @@ fn should_reject_excluded_scope_given_cancellation_before_materializing_fields()
 }
 
 #[test]
-fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
+fn should_reserve_numeric_key_workspace_beyond_a_copy_of_the_row() {
     // Arrange
-    let cassie = crate::app::Cassie::new_in_memory_with_config(
-        crate::config::CassieRuntimeConfig::default(),
-    )
-    .expect("memory fixture");
-    cassie.startup().expect("startup");
-    let session = cassie.create_session("tester", None);
-    cassie
-        .execute_sql(
-            &session,
-            "CREATE TABLE probe_memory (id NUMERIC PRIMARY KEY)",
-            vec![],
-        )
-        .expect("create probe table");
-    let input = serde_json::json!("-123456789012345678901234567890123456789.625");
-    let payload = serde_json::json!({"id": input.clone()});
-    let clone_bytes =
-        cassie_runtime::accounted::json::retained_bytes(&payload).expect("clone size");
+    let mut schema = schema();
+    schema.fields[0].data_type = DataType::Extended(ExtendedType::Numeric(None));
+    let payload = serde_json::json!({"nullable": "-123456789012345678901234567890123456789.625"});
+    let copy_bytes = cassie_runtime::accounted::json::retained_bytes(&payload).expect("copy size");
     let controls = |budget| {
         QueryExecutionControls::from_limits(
             &CassieRuntimeLimits {
@@ -104,16 +91,15 @@ fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
             Instant::now(),
         )
     };
-    let tight = controls(clone_bytes);
+    let tight = controls(copy_bytes);
     let ample = controls(8192);
 
     // Act
-    let denied = super::canonical_conflict_probe_payload(&cassie, "probe_memory", &payload, &tight);
-    let admitted =
-        super::canonical_conflict_probe_payload(&cassie, "probe_memory", &payload, &ample)
-            .expect("fit payload and numeric scratch");
-    let expected =
-        crate::types::extended::index_key::numeric_index_carrier(&input).expect("numeric key");
+    let denied = super::reserve_key_workspace(&payload, &schema, &tight);
+    let admitted = super::reserve_key_workspace(&payload, &schema, &ample)
+        .expect("fit the row and numeric scratch");
+    let admitted_bytes = admitted.bytes();
+    drop(admitted);
 
     // Assert
     assert!(matches!(
@@ -123,8 +109,6 @@ fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
         ))
     ));
     assert_eq!(tight.current_query_memory_bytes(), 0);
-    assert_eq!(admitted.get()["id"], expected);
-    assert!(ample.peak_query_memory_bytes() > ample.current_query_memory_bytes());
-    drop(admitted);
+    assert!(admitted_bytes > copy_bytes);
     assert_eq!(ample.current_query_memory_bytes(), 0);
 }

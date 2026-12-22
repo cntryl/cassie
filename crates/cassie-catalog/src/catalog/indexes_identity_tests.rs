@@ -1,4 +1,3 @@
-use crate::catalog::EngineIndexMetaExt;
 use std::collections::BTreeMap;
 
 use super::{IndexKind, IndexMeta, ReservationIdentity};
@@ -26,24 +25,24 @@ fn should_resolve_unique_reservation_identity_across_generation_changes() {
 
     // Act
     let legacy_matches = matches!(
-        original.reservation_identity(),
+        original.reservation_identity_details(),
         Ok(ReservationIdentity::Legacy("t_key"))
     );
     original.set_storage_ids(7, 42);
     original.set_reservation_generation(42).expect("generation");
     let generated_matches = matches!(
-        original.reservation_identity(),
+        original.reservation_identity_details(),
         Ok(ReservationIdentity::Generation(42))
     );
     let definition_matches = original.read_definition_matches(&index());
     original.name = "renamed".into();
     let renamed_matches = matches!(
-        original.reservation_identity(),
+        original.reservation_identity_details(),
         Ok(ReservationIdentity::Generation(42))
     );
     let copied = original.clone_for_relation("public.other", "other_key");
     let copied_matches = matches!(
-        copied.reservation_identity(),
+        copied.reservation_identity_details(),
         Ok(ReservationIdentity::Legacy("other_key"))
     );
 
@@ -68,7 +67,7 @@ fn should_fail_closed_on_invalid_or_zero_persisted_reservation_generation() {
                 "__cassie_unique_reservation_generation".into(),
                 invalid.into(),
             );
-            (invalid, original.reservation_identity().is_err())
+            (invalid, original.reservation_identity_details().is_err())
         })
         .collect();
     let zero_rejected = original.set_reservation_generation(0).is_err();

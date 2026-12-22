@@ -8,39 +8,8 @@ use crate::config::CassieRuntimeLimits;
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 
-use super::{
-    BTreeMap, CassieSession, CollectionChanges, StagedWriteSnapshot, TransactionRowChange,
-};
+use super::{CassieSession, TransactionRowChange};
 use cassie_runtime::CassieError;
-
-#[test]
-fn should_include_staged_snapshot_btree_nodes_before_retaining_shared_changes() {
-    // Arrange
-    let snapshot = StagedWriteSnapshot {
-        changes: Arc::new(super::WriteMap::from_untracked(BTreeMap::from([(
-            "one".to_owned(),
-            TransactionRowChange::Delete,
-        )]))),
-    };
-    let node_bytes = 11
-        * (std::mem::size_of::<String>() + std::mem::size_of::<TransactionRowChange>())
-        + 16 * std::mem::size_of::<usize>();
-    let owned_container_bytes = std::mem::size_of::<CollectionChanges>()
-        + 2 * std::mem::size_of::<usize>()
-        + node_bytes
-        + "one".len();
-
-    // Act
-    let estimated_bytes = snapshot
-        .estimated_retained_bytes()
-        .expect("snapshot retained estimate");
-
-    // Assert
-    assert!(
-        estimated_bytes >= owned_container_bytes,
-        "a retained snapshot owns BTree slots and its Arc allocation"
-    );
-}
 
 #[test]
 fn should_reserve_sparse_staged_snapshot_json_before_retaining_owned_changes() {
@@ -68,7 +37,7 @@ fn should_reserve_sparse_staged_snapshot_json_before_retaining_owned_changes() {
     let result = Accounted::try_new(
         &controls,
         snapshot
-            .estimated_retained_bytes()
+            .retained_bytes()
             .expect("snapshot retained estimate"),
         || {
             retained_calls.set(retained_calls.get() + 1);
@@ -101,7 +70,7 @@ fn should_keep_staged_write_snapshot_immutable_when_session_changes() {
     let snapshot = session.staged_write_snapshot("snapshot_items");
     let shared_changes = snapshot.shared_changes();
     let retained_bytes = snapshot
-        .estimated_retained_bytes()
+        .retained_bytes()
         .expect("snapshot retained estimate");
 
     // Act

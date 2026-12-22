@@ -428,10 +428,7 @@ impl Cassie {
         exclude_id: Option<&str>,
     ) -> Result<(), CassieError> {
         self.validate_row_constraints(collection, payload, constraints)?;
-        let object = payload
-            .as_object()
-            .ok_or_else(|| Self::type_input_error("document", payload))?;
-        self.validate_uniques(session, collection, object, constraints, exclude_id)
+        self.validate_unique_rules(session, collection, payload, exclude_id)
     }
 
     pub(super) fn validate_row_constraints(

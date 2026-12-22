@@ -193,6 +193,13 @@ pub(super) fn separator_end(input: &str, start: usize) -> usize {
     }
 }
 
+/// `input` without the whitespace and comments it starts with.
+pub(super) fn skip_separators(input: &str) -> &str {
+    &input[separator_end(input, 0)..]
+}
+
+/// `input` without the whitespace and comments around it. Finding where they
+/// begin at the end takes reading all of `input`.
 pub(super) fn trim_separators(input: &str) -> &str {
     let start = separator_end(input, 0);
     let mut index = start;

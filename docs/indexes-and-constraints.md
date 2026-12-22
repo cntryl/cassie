@@ -75,9 +75,10 @@ metadata and cleanup intent are written atomically. The existing gate order and
 recovery machinery remain in use.
 
 Cassie is predeployment. This repair selects canonical keys directly; no legacy
-record migration or compatibility reader is required. The application validation
-fallback remains in place, and broader constraint ingress/integration acceptance
-remains tracked by #769. The namespace/backing repair is tracked by #953;
+record migration or compatibility reader is required. SQL writes check a unique
+value against its reservation instead of reading the table
+([performance contract](performance-contracts.md#unique-checks-and-staged-rows)).
+Broader constraint ingress/integration acceptance remains tracked by #769. The namespace/backing repair is tracked by #953;
 executed results are recorded in [Validation](testing/validation.md). The repair does not establish the broader constraint acceptance criteria.
 
 ## Scalar and Composite Indexes
@@ -146,7 +147,7 @@ Whole-number `FLOAT` keys:
 
 - Integer-shaped values written to a `FLOAT` column (for example `INSERT ... VALUES (5)` or an `INT8` bind parameter) are indexed as floats, matching index backfill and query bounds. Unique reservation keys for `FLOAT` `UNIQUE` and primary key columns, and for unique scalar indexes, use the same float encoding.
 - Scalar indexes on `FLOAT` columns that received such writes after the index was created, on a build before this rule, can hold entries that range and equality lookups miss. Drop and recreate those indexes to rebuild them from row blobs. No automatic migration runs.
-- Rows written that way on an earlier build also hold integer-encoded unique reservation keys. A new write of the same whole-number value uses the float encoding and does not collide with them, and the write-time uniqueness scan compares stored JSON values exactly (`5` and `5.0` differ), so it does not close that gap. Rewrite affected rows (for example `UPDATE t SET price = price`) so they store float-encoded reservations before relying on uniqueness for those values.
+- Rows written that way on an earlier build also hold integer-encoded unique reservation keys. A new write of the same whole-number value uses the float encoding, so its uniqueness check does not find them. Rewrite affected rows (for example `UPDATE t SET price = price`) so they store float-encoded reservations before relying on uniqueness for those values.
 
 Out of scope unless separately documented:
 
@@ -203,7 +204,7 @@ Current guarantee:
 - Planner matching uses Cassie expression normalization.
 - `pg_get_indexdef` formats accepted stored expression nodes as SQL; the cast and conditional-expression forms are covered by [`should_render_supported_expression_index_definitions`](../tests/compatibility/lifecycle/indexes/expression_index_definition.rs).
 - Exact equality predicates on deterministic expression keys are storage-backed scalar index seeks.
-- Untargeted `ON CONFLICT` resolves unique expression-index conflicts through committed reservation keys and checks only staged transaction changes by iteration.
+- `ON CONFLICT` resolves unique expression-index conflicts through committed reservation keys and the transaction's staged keys.
 - Projection fields that are not stored in the index are fetched from row blobs.
 - Non-equivalent or unsupported expressions fall back to non-expression paths.
 

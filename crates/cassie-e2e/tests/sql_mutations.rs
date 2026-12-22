@@ -242,6 +242,12 @@ mod composite_unique_constraints;
 #[path = "sql_mutations/constraints/unique/char_unique_trailing_blanks.rs"]
 mod char_unique_trailing_blanks;
 
+#[path = "sql_mutations/constraints/unique/equal_key_spellings.rs"]
+mod equal_key_spellings;
+
+#[path = "sql_mutations/constraints/unique/schema_change_in_transaction.rs"]
+mod unique_schema_change_in_transaction;
+
 #[path = "sql_mutations/ddl/alter_column_declared_case.rs"]
 mod alter_column_declared_case;
 #[path = "sql_mutations/types/arrays/array_bound_limits.rs"]

@@ -263,6 +263,45 @@ fn plain_unique(label: &str) -> SqlFixture {
 }
 
 #[test]
+fn should_probe_plain_unique_reservations_given_many_new_rows_when_committed_rows_exist() {
+    // Arrange
+    let fixture = plain_unique("issue952-plain-many");
+    let values = |from: u32| {
+        (from..from + 50)
+            .map(|number| format!("('value-{number}')"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    fixture
+        .execute(&format!("INSERT INTO issue952_plain VALUES {}", values(0)))
+        .expect("committed rows");
+    // Isolate validation from the once-per-commit cardinality refresh.
+    fixture.execute("BEGIN").unwrap();
+    let before = scans(&fixture);
+    // Act
+    fixture
+        .execute(&format!("INSERT INTO issue952_plain VALUES {}", values(50)))
+        .expect("fresh keys");
+    fixture
+        .execute(&format!(
+            "INSERT INTO issue952_plain VALUES {} ON CONFLICT (code) DO NOTHING",
+            values(25)
+        ))
+        .expect("known keys");
+    let read_entries = scans(&fixture) - before;
+    fixture.execute("COMMIT").expect("publish inserted rows");
+    // Assert
+    assert_eq!(read_entries, 0, "validation must not scan committed rows");
+    assert_eq!(
+        fixture
+            .execute("SELECT count(*) FROM issue952_plain")
+            .unwrap()
+            .rows(),
+        &[vec![Value::Int64(101)]]
+    );
+}
+
+#[test]
 fn should_preserve_plain_unique_given_committed_owner_when_duplicate_is_inserted() {
     // Arrange
     let fixture = plain_unique("issue952-plain-committed");

@@ -1,4 +1,4 @@
-//! Namespace/backing probes for #953; ordinary SQL fallback remains authoritative.
+//! Namespace/backing probes for #953. SQL writes rely on these reservations.
 use crate::support_catalog_directory::CatalogDirectory;
 use crate::support_constraint_namespace::{
     fixture, local_unpublished_fixture, unpublished_fixture, CANONICAL,

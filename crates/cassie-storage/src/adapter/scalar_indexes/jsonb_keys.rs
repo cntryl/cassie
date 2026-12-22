@@ -115,9 +115,9 @@ impl From<cassie_core::types::extended::TypeInputError> for KeyError {
 }
 
 pub(crate) fn is_jsonb_field(schema: &RowSchema, name: &str) -> bool {
-    schema.fields.iter().any(|field| {
-        !field.retired && field.name == name && field.data_type.flattened() == &DataType::Jsonb
-    })
+    schema
+        .active_field(name)
+        .is_some_and(|field| field.data_type.flattened() == &DataType::Jsonb)
 }
 
 impl Midge {

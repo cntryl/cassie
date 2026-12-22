@@ -209,7 +209,7 @@ impl Cassie {
             return Ok(removed);
         }
         let snapshot = session.exact_current_write_snapshot(collection);
-        for (row_id, change) in snapshot.ordered_changes() {
+        for (row_id, change) in snapshot.ordered_changes().iter() {
             let Some(committed) = self.midge.get_document(collection, row_id)? else {
                 continue;
             };

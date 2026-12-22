@@ -27,7 +27,7 @@ pub const TYPE_COMPOSITE: u8 = 0x0F;
 pub const TYPE_DOMAIN: u8 = 0x10;
 pub const TYPE_ENUM: u8 = 0x11;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RowSchema {
     #[serde(default)]
     pub relation_id: u64,
@@ -38,7 +38,7 @@ pub struct RowSchema {
     pub column_revision_floor: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RowFieldMeta {
     pub field_id: u32,
     pub name: String,
@@ -207,6 +207,15 @@ impl RowSchema {
         field.retired = true;
         self.schema_version += 1;
         true
+    }
+
+    /// The column that is called `name` now. A dropped column keeps its name
+    /// in the schema, so a later column can have the same one.
+    #[must_use]
+    pub fn active_field(&self, name: &str) -> Option<&RowFieldMeta> {
+        self.fields
+            .iter()
+            .find(|field| !field.retired && field.name == name)
     }
 
     #[must_use]

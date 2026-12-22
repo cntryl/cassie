@@ -324,7 +324,7 @@ fn fetch_staged_composite_rows(
         fields.try_push_with(equality.field.len(), || equality.field.to_owned())?;
     }
     let (fields, field_memory) = fields.into_parts();
-    for (id, change) in snapshot.ordered_changes() {
+    for (id, change) in snapshot.ordered_changes().iter() {
         check_timeout(controls)?;
         let TransactionRowChange::Upsert(payload) = change else {
             continue;

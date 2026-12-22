@@ -5,14 +5,13 @@
 
 use std::collections::HashMap;
 
-use cassie_core::catalog::declarations::UniqueNullPolicy;
 use cassie_core::types::{extended::ExtendedType, DataType};
 
 use super::{
-    index_key_field_value, scalar_expression_evaluator, scalar_index_canonical_payload,
-    unique_index_violation, CassieError, Midge, RowDecode, RowSchema,
+    scalar_expression_evaluator, scalar_index_canonical_payload, unique_index_violation,
+    CassieError, Midge, RowDecode, RowSchema,
 };
-use crate::adapter::key_encoding;
+use crate::adapter::{key_encoding, unique_keys::constraint_key_value};
 
 type Entries = Vec<(Vec<u8>, Vec<u8>)>;
 
@@ -109,9 +108,9 @@ impl Midge {
             .iter()
             .filter(|constraint| {
                 crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-                    && row_schema.fields.iter().any(|field| {
-                        field.name == constraint.field && is_number_domain(&field.data_type)
-                    })
+                    && row_schema
+                        .active_field(&constraint.field)
+                        .is_some_and(|field| is_number_domain(&field.data_type))
             })
             .collect::<Vec<_>>();
         let mut indexes = Vec::new();
@@ -150,17 +149,13 @@ impl Midge {
         for row in self.scan_rows_for_rebuild(collection, RowDecode::Full)? {
             let payload = scalar_index_canonical_payload(row_schema, &row.payload);
             for constraint in &constraints {
-                let Some(value) = payload.get(&constraint.field) else {
+                let Some(value) = constraint_key_value(constraint, row_schema, &payload) else {
                     continue;
                 };
-                if value.is_null() && constraint.unique_null_policy != UniqueNullPolicy::NotDistinct
-                {
-                    continue;
-                }
                 let key = key_encoding::unique_constraint_reservation_key(
                     collection,
                     &constraint.field,
-                    &index_key_field_value(row_schema, &constraint.field, value),
+                    &value,
                 )?;
                 if owners.insert(key, row.id.clone()).is_some() {
                     return Err(CassieError::UniqueViolation {

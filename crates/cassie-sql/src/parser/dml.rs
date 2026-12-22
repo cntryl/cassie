@@ -187,7 +187,9 @@ pub(super) fn parse_values_rows(
                 .collect::<Result<Vec<_>, _>>()?,
         );
 
-        rest = super::lexical::trim_separators(&rest[close + 1..]);
+        // The end is trimmed already. Trimming it again for every row would
+        // read the rest of the statement each time.
+        rest = super::lexical::skip_separators(&rest[close + 1..]);
         if rest.is_empty() {
             break;
         }
@@ -196,7 +198,7 @@ pub(super) fn parse_values_rows(
                 "unexpected tokens after INSERT source".into(),
             ));
         }
-        rest = rest[1..].trim_start();
+        rest = super::lexical::skip_separators(&rest[1..]);
         if rest.is_empty() {
             return Err(SqlError::new(
                 "INSERT VALUES requires parenthesized list".into(),
@@ -506,3 +508,7 @@ pub(super) fn find_matching_paren(raw: &str, open_at: usize) -> Option<usize> {
 pub(super) fn split_top_level_assignment(raw: &str) -> Option<usize> {
     super::clauses::find_top_level_keyword_span(raw, 0, "=").map(|(position, _)| position)
 }
+
+#[cfg(test)]
+#[path = "dml_values_tests.rs"]
+mod values_tests;

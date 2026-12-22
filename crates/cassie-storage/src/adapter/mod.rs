@@ -475,6 +475,8 @@ mod maintenance;
 pub use maintenance::MaintenanceDebt;
 mod unique_constraint_cleanup;
 mod unique_constraint_publication;
+mod unique_keys;
+pub use unique_keys::unique_constraint_key_value;
 mod vector_publication;
 pub use maintenance::{
     set_fulltext_maintenance_failure_point,
@@ -494,7 +496,9 @@ mod repair;
 mod scalar_indexes;
 #[doc(hidden)]
 pub use scalar_indexes::exact_jsonb_index_key;
-pub use scalar_indexes::{canonical_field_value, index_key_field_value};
+pub use scalar_indexes::{
+    canonical_field_value, index_key_field_value, scalar_index_canonical_payload,
+};
 mod storage_config;
 pub use scalar_indexes::{
     PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,

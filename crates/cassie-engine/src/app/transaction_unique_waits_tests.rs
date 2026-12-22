@@ -187,8 +187,8 @@ fn should_reject_a_unique_key_wait_cycle() {
     let cycle = waits.claim_keys(second, &BTreeSet::from([first_key]));
 
     // Assert
-    assert_eq!(first_claim, UniqueKeyClaim::Claimed);
-    assert_eq!(second_claim, UniqueKeyClaim::Claimed);
+    assert!(matches!(first_claim, UniqueKeyClaim::Claimed(_)));
+    assert!(matches!(second_claim, UniqueKeyClaim::Claimed(_)));
     assert!(matches!(first_wait, UniqueKeyClaim::Wait { .. }));
     assert!(matches!(
         cycle,

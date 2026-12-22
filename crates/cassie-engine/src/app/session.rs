@@ -34,15 +34,20 @@ mod wire_failure;
 mod wire_failure_tests;
 #[doc(hidden)]
 pub use failure_authority::{FailureAuthority, FailureAuthorityIdentity};
+mod collection_changes;
 mod savepoints;
+mod shared_list;
 mod staged_discard;
+mod staged_keys;
 mod transaction_snapshot;
 use transaction_snapshot::TransactionReadSnapshot;
 
 mod statement_batch;
 mod statement_read;
+mod statement_rules;
 mod statement_text;
 mod write_memory;
+pub(crate) use collection_changes::{CollectionChanges, StagedRowCursor};
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadControls, StatementReadScope,
 };
@@ -67,7 +72,9 @@ mod transaction_control;
 mod transaction_origin;
 
 use super::session_settings::SessionSettings;
-use super::{normalize_role_name, Arc, BTreeMap, Mutex, Serialize, TransactionIsolation};
+#[cfg(test)]
+use super::BTreeMap;
+use super::{normalize_role_name, Arc, Mutex, Serialize, TransactionIsolation};
 use crate::catalog::{Catalog, DEFAULT_SCHEMA};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::StorageOverlay;
@@ -109,6 +116,9 @@ pub struct CassieSession {
     defer_unique_wait_duplicate: Arc<AtomicBool>,
     #[serde(skip)]
     owns_transaction_lifecycle: bool,
+    /// Present only in the fork that runs one statement.
+    #[serde(skip)]
+    statement_rules: Option<Arc<statement_rules::StatementRules>>,
     #[serde(skip)]
     procedure_calls: Arc<Mutex<Vec<String>>>,
     #[serde(skip)]
@@ -240,8 +250,7 @@ pub(crate) enum TransactionRowChange {
     Delete,
 }
 
-type CollectionChanges = BTreeMap<String, TransactionRowChange>;
-pub(crate) type SharedCollectionChanges = Arc<WriteMap<TransactionRowChange>>;
+type SharedCollectionChanges = Arc<CollectionChanges>;
 type TransactionWrites = WriteMap<SharedCollectionChanges>;
 type SharedTransactionWrites = Arc<TransactionWrites>;
 
@@ -292,7 +301,7 @@ impl StagedWriteSnapshot {
 
     #[must_use]
     pub(crate) fn ordered_changes(&self) -> &CollectionChanges {
-        self.changes.entries()
+        &self.changes
     }
 
     #[must_use]
@@ -301,12 +310,12 @@ impl StagedWriteSnapshot {
     }
 
     #[must_use]
-    pub(crate) fn shared_changes(&self) -> SharedCollectionChanges {
+    fn shared_changes(&self) -> SharedCollectionChanges {
         Arc::clone(&self.changes)
     }
 
-    pub(crate) fn estimated_retained_bytes(&self) -> Result<usize, CassieError> {
-        statement_read::collection_snapshot_bytes(&self.changes)
+    fn retained_bytes(&self) -> Result<usize, CassieError> {
+        self.changes.retained_bytes()
     }
 }
 
@@ -381,6 +390,7 @@ impl CassieSession {
             transaction_unique_waits: Arc::default(),
             defer_unique_wait_duplicate: Arc::new(AtomicBool::new(false)),
             owns_transaction_lifecycle: true,
+            statement_rules: None,
             procedure_calls: Arc::new(Mutex::new(Vec::new())),
             random: Arc::new(Mutex::new(SessionRandom::default())),
             session_objects: Arc::default(),
@@ -651,15 +661,6 @@ impl CassieSession {
             .and_then(|collection_writes| collection_writes.get(id).cloned())
     }
 
-    pub(crate) fn collection_changes_matching(
-        &self,
-        collection: &str,
-    ) -> BTreeMap<String, TransactionRowChange> {
-        self.staged_write_snapshot(collection)
-            .ordered_changes()
-            .clone()
-    }
-
     #[must_use]
     pub(crate) fn staged_write_snapshot(&self, collection: &str) -> StagedWriteSnapshot {
         if let Some(snapshot) = statement_read::captured_snapshot(self, collection) {
@@ -707,7 +708,12 @@ impl CassieSession {
             .lock()
             .writes
             .iter()
-            .map(|(collection, changes)| (collection.clone(), changes.entries().clone()))
+            .map(|(collection, changes)| {
+                let changes = changes
+                    .iter()
+                    .map(|(id, change)| (id.clone(), change.clone()));
+                (collection.clone(), changes.collect())
+            })
             .collect()
     }
 

@@ -1,14 +1,14 @@
 //! Retained transaction write directories and their copy-on-write ownership.
 //!
-//! A collection-directory entry owns the key and Arc slot. The shared row map
-//! owns its own reservation, so sharing its Arc adds no payload bytes.
+//! A collection-directory entry owns the key and Arc slot. The shared rows own
+//! their own reservation, so sharing their Arc adds no payload bytes.
 
 use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use super::{CassieSession, SharedTransactionWrites, TransactionRowChange};
+use super::{CassieSession, CollectionChanges, SharedTransactionWrites, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -55,15 +55,6 @@ fn overflow() -> CassieError {
     CassieError::ResourceLimit("transaction write memory accounting overflow".to_owned())
 }
 
-pub(super) fn row_bytes(change: &TransactionRowChange) -> Result<usize, CassieError> {
-    match change {
-        TransactionRowChange::Upsert(payload) => {
-            Ok(cassie_core::request::accounted::json::retained_write_payload_bytes(payload)?)
-        }
-        TransactionRowChange::Delete => Ok(0),
-    }
-}
-
 impl<V> WriteMap<V> {
     pub(super) const fn entries(&self) -> &BTreeMap<String, V> {
         &self.entries
@@ -72,26 +63,13 @@ impl<V> WriteMap<V> {
     pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut V> {
         self.entries.get_mut(key)
     }
-
-    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.entries.values_mut()
-    }
-
-    #[cfg(test)]
-    pub(super) fn from_untracked(entries: BTreeMap<String, V>) -> Self {
-        Self {
-            entries,
-            memory: None,
-        }
-    }
 }
 
 impl<V: Clone> WriteMap<V> {
-    /// Pre-admits every private directory and deep payload that the clone will own.
+    /// Pre-admits the private directory that the clone will own.
     pub(super) fn make_mut<'a>(
         owner: &'a mut Arc<Self>,
         controls: Option<&QueryExecutionControls>,
-        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
     ) -> Result<&'a mut Self, CassieError> {
         if Arc::get_mut(owner).is_none() {
             let (memory, entries) = if owner.is_empty() {
@@ -99,15 +77,9 @@ impl<V: Clone> WriteMap<V> {
             } else {
                 let inline = size_of::<Self>() + 2 * size_of::<usize>();
                 let directory = map_directory_bytes::<V>(owner.entries.len())?;
-                let bytes = owner.entries.iter().try_fold(
+                let bytes = owner.entries.keys().try_fold(
                     inline.checked_add(directory).ok_or_else(overflow)?,
-                    |total, (key, value)| {
-                        let value = value_bytes(value)?;
-                        total
-                            .checked_add(key.len())
-                            .and_then(|total| total.checked_add(value))
-                            .ok_or_else(overflow)
-                    },
+                    |total, key| total.checked_add(key.len()).ok_or_else(overflow),
                 )?;
                 let memory = match (controls, owner.memory.as_ref()) {
                     (Some(controls), _) => Some(controls.reserve_query_memory(bytes)?),
@@ -121,99 +93,26 @@ impl<V: Clone> WriteMap<V> {
         Ok(Arc::get_mut(owner).expect("private write map"))
     }
 
-    pub(super) fn insert(
+    /// Adds a key that the map does not have yet.
+    fn insert_new(
         &mut self,
         key: String,
         value: V,
         controls: Option<&QueryExecutionControls>,
-        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
     ) -> Result<(), CassieError> {
-        let value_size = value_bytes(&value)?;
-        let previous = self.entries.get_key_value(key.as_str());
-        let released = previous.map_or(Ok(0), |(_, value)| value_bytes(value))?;
-        let directory = if previous.is_none() {
-            self.new_key_bytes(key.capacity())?
-        } else {
-            0
-        };
-        let split = if previous.is_none() {
-            self.split_bytes()
-        } else {
-            0
-        };
-        self.reserve(
-            directory
-                .checked_add(value_size)
-                .and_then(|bytes| bytes.checked_add(split))
-                .ok_or_else(overflow)?,
-            controls,
-        )?;
-        drop(self.entries.insert(key, value));
-        self.release(released.saturating_add(split));
+        let split = self.split_bytes();
+        let directory = self.new_key_bytes(key.capacity())?;
+        self.reserve(directory.checked_add(split).ok_or_else(overflow)?, controls)?;
+        self.entries.insert(key, value);
+        self.release(split);
         Ok(())
     }
 
-    pub(super) fn insert_clone(
-        &mut self,
-        key: &str,
-        value: &V,
-        controls: Option<&QueryExecutionControls>,
-        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
-    ) -> Result<(), CassieError> {
-        self.insert_copied(
-            key,
-            value_bytes(value)?,
-            || value.clone(),
-            controls,
-            value_bytes,
-        )
-    }
-
-    fn insert_copied(
-        &mut self,
-        key: &str,
-        value_size: usize,
-        copy: impl FnOnce() -> V,
-        controls: Option<&QueryExecutionControls>,
-        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
-    ) -> Result<(), CassieError> {
-        let previous = self.entries.get_key_value(key);
-        let replacing = previous.is_some();
-        let released = previous.map_or(Ok(0), |(_, value)| value_bytes(value))?;
-        let directory = if replacing {
-            key.len()
-        } else {
-            self.new_key_bytes(key.len())?
-        };
-        let split = if replacing { 0 } else { self.split_bytes() };
-        self.reserve(
-            directory
-                .checked_add(value_size)
-                .and_then(|bytes| bytes.checked_add(split))
-                .ok_or_else(overflow)?,
-            controls,
-        )?;
-        drop(self.entries.insert(key.to_owned(), copy()));
-        self.release(if replacing {
-            released.saturating_add(directory)
-        } else {
-            released.saturating_add(split)
-        });
-        Ok(())
-    }
-
-    pub(super) fn remove(
-        &mut self,
-        key: &str,
-        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
-    ) -> Result<(), CassieError> {
-        let Some((stored, value)) = self.entries.get_key_value(key) else {
+    pub(super) fn remove(&mut self, key: &str) -> Result<(), CassieError> {
+        let Some((stored, _)) = self.entries.get_key_value(key) else {
             return Ok(());
         };
-        let removed = stored
-            .capacity()
-            .checked_add(value_bytes(value)?)
-            .ok_or_else(overflow)?;
+        let removed = stored.capacity();
         let old = map_directory_bytes::<V>(self.entries.len())?;
         let remaining = map_directory_bytes::<V>(self.entries.len() - 1)?;
         let released = removed.checked_add(old - remaining).ok_or_else(overflow)?;
@@ -270,7 +169,7 @@ impl<V: Clone> WriteMap<V> {
         }
     }
 
-    pub(super) fn reserve(
+    fn reserve(
         &mut self,
         bytes: usize,
         controls: Option<&QueryExecutionControls>,
@@ -309,25 +208,11 @@ impl CassieSession {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         let controls = controls();
-        let writes = WriteMap::make_mut(&mut transaction.writes, controls.as_ref(), |_| Ok(0))?;
-        if let Some(rows) = writes.get_mut(collection) {
-            WriteMap::make_mut(rows, controls.as_ref(), row_bytes)?.insert(
-                id,
-                change,
-                controls.as_ref(),
-                row_bytes,
-            )?;
-        } else {
-            let mut rows = WriteMap::default();
-            rows.insert(id, change, controls.as_ref(), row_bytes)?;
-            writes.insert(
-                collection.to_owned(),
-                Arc::new(rows),
-                controls.as_ref(),
-                |_| Ok(0),
-            )?;
-        }
-        Ok(())
+        staged_rows(&mut transaction.writes, collection, controls.as_ref())?.insert(
+            id,
+            change,
+            controls.as_ref(),
+        )
     }
 
     pub(crate) fn stage_retry_document_write(
@@ -341,19 +226,11 @@ impl CassieSession {
         self.preflight_transaction_collections(&[collection.to_owned()])?;
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        let controls = Some(controls);
-        let writes = WriteMap::make_mut(&mut transaction.writes, controls, |_| Ok(0))?;
-        let bytes = cassie_core::request::accounted::json::retained_write_payload_bytes(payload)?;
-        let copy = || TransactionRowChange::Upsert(payload.clone());
-        if let Some(rows) = writes.get_mut(collection) {
-            WriteMap::make_mut(rows, controls, row_bytes)?
-                .insert_copied(id, bytes, copy, controls, row_bytes)?;
-        } else {
-            let mut rows = WriteMap::default();
-            rows.insert_copied(id, bytes, copy, controls, row_bytes)?;
-            writes.insert(collection.to_owned(), Arc::new(rows), controls, |_| Ok(0))?;
-        }
-        Ok(())
+        staged_rows(&mut transaction.writes, collection, Some(controls))?.insert_copy(
+            id,
+            payload,
+            Some(controls),
+        )
     }
 
     pub(crate) fn remove_document_change(
@@ -367,26 +244,33 @@ impl CassieSession {
     }
 }
 
+/// This version's own rows of `collection`, ready to change.
+pub(super) fn staged_rows<'a>(
+    writes: &'a mut SharedTransactionWrites,
+    collection: &str,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<&'a mut CollectionChanges, CassieError> {
+    let writes = WriteMap::make_mut(writes, controls)?;
+    if !writes.contains_key(collection) {
+        writes.insert_new(collection.to_owned(), Arc::default(), controls)?;
+    }
+    let rows = writes.get_mut(collection).expect("staged collection");
+    CollectionChanges::make_mut(rows, controls)
+}
+
 pub(super) fn remove_row(
     writes: &mut SharedTransactionWrites,
     collection: &str,
     id: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<(), CassieError> {
-    if !writes
-        .get(collection)
-        .is_some_and(|rows| rows.contains_key(id))
-    {
+    let Some(rows) = writes.get(collection).filter(|rows| rows.contains_key(id)) else {
         return Ok(());
-    }
-    let writes = WriteMap::make_mut(writes, controls, |_| Ok(0))?;
-    let rows = writes.get_mut(collection).expect("checked collection");
+    };
     if rows.len() == 1 {
-        writes.remove(collection, |_| Ok(0))?;
-    } else {
-        WriteMap::make_mut(rows, controls, row_bytes)?.remove(id, row_bytes)?;
+        return WriteMap::make_mut(writes, controls)?.remove(collection);
     }
-    Ok(())
+    staged_rows(writes, collection, controls)?.remove(id, controls)
 }
 
 pub(super) fn without_collection(
@@ -402,9 +286,9 @@ pub(super) fn without_collection(
         return Ok(SharedTransactionWrites::default());
     }
     let mut filtered = Arc::clone(writes);
-    let directory = WriteMap::make_mut(&mut filtered, controls, |_| Ok(0))?;
+    let directory = WriteMap::make_mut(&mut filtered, controls)?;
     for name in writes.keys().filter(|name| matches(name)) {
-        directory.remove(name, |_| Ok(0))?;
+        directory.remove(name)?;
     }
     Ok(filtered)
 }
@@ -418,15 +302,9 @@ pub(super) fn rename_collection(
     if current == next || !writes.contains_key(current) {
         return Ok(());
     }
-    let writes = WriteMap::make_mut(writes, controls, |_| Ok(0))?;
-    if let Some(existing) = writes.rename_key(current, next, controls)? {
-        let merged = writes.get_mut(next).expect("renamed collection");
-        let merged = WriteMap::make_mut(merged, controls, row_bytes)?;
-        for (id, change) in existing.iter() {
-            if !merged.contains_key(id) {
-                merged.insert_clone(id, change, controls, row_bytes)?;
-            }
-        }
+    let replaced = WriteMap::make_mut(writes, controls)?.rename_key(current, next, controls)?;
+    if let Some(replaced) = replaced {
+        staged_rows(writes, next, controls)?.copy_missing_rows_from(&replaced, controls)?;
     }
     Ok(())
 }
@@ -438,8 +316,7 @@ pub(super) fn rename_column(
     next: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<(), CassieError> {
-    let mut updated = writes.clone();
-    let matching: Vec<_> = updated
+    let matching: Vec<_> = writes
         .keys()
         .filter(|name| crate::catalog::name_matches(name, collection))
         .cloned()
@@ -447,22 +324,11 @@ pub(super) fn rename_column(
     if matching.is_empty() {
         return Ok(());
     }
-    let root = WriteMap::make_mut(&mut updated, controls, |_| Ok(0))?;
+    let mut updated = writes.clone();
+    let root = WriteMap::make_mut(&mut updated, controls)?;
     for name in matching {
-        let rows = WriteMap::make_mut(
-            root.get_mut(&name).expect("matched collection"),
-            controls,
-            row_bytes,
-        )?;
-        rows.reserve(
-            rows.len().checked_mul(next.len()).ok_or_else(overflow)?,
-            controls,
-        )?;
-        for change in rows.values_mut() {
-            if let TransactionRowChange::Upsert(payload) = change {
-                super::rename_payload_field(payload, current, next);
-            }
-        }
+        let rows = root.get_mut(&name).expect("matched collection");
+        *rows = Arc::new(rows.with_renamed_column(current, next, controls)?);
     }
     *writes = updated;
     Ok(())

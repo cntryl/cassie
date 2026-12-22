@@ -6,7 +6,6 @@ use super::{
     SharedTransactionWrites, StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
 };
 use cassie_core::request::RequestMemoryReservation;
-use cassie_runtime::accounted::json;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;
@@ -451,7 +450,7 @@ impl CassieSession {
             .ok_or_else(staged_snapshot_accounting_overflow)?;
         let bytes = if let Some(changes) = changes {
             bytes
-                .checked_add(collection_snapshot_bytes(changes)?)
+                .checked_add(changes.retained_bytes()?)
                 .ok_or_else(staged_snapshot_accounting_overflow)?
         } else {
             bytes
@@ -555,7 +554,7 @@ impl CassieSession {
                 .and_then(|bytes| bytes.checked_add(writes.len().checked_mul(node)?))
                 .ok_or_else(staged_snapshot_accounting_overflow)?;
             writes.iter().try_fold(base, |bytes, (name, changes)| {
-                let changes_bytes = collection_snapshot_bytes(changes)?;
+                let changes_bytes = changes.retained_bytes()?;
                 bytes
                     .checked_add(name.capacity())
                     .and_then(|bytes| bytes.checked_add(changes_bytes))
@@ -703,32 +702,6 @@ impl Drop for SessionReadScope {
     fn drop(&mut self) {
         CURRENT_OVERLAY.with(|current| current.replace(self.previous.take()));
     }
-}
-
-pub(super) fn collection_snapshot_bytes(changes: &CollectionChanges) -> Result<usize, CassieError> {
-    // Charge a full internal BTree node per entry, including unused key/value slots.
-    // An empty owned map can retain its root, so its estimate includes one node too.
-    let node_bytes = 11
-        * (std::mem::size_of::<String>() + std::mem::size_of::<TransactionRowChange>())
-        + 16 * std::mem::size_of::<usize>();
-    let container_bytes =
-        std::mem::size_of::<CollectionChanges>() + 2 * std::mem::size_of::<usize>();
-    let map_bytes = changes
-        .len()
-        .max(1)
-        .checked_mul(node_bytes)
-        .and_then(|bytes| bytes.checked_add(container_bytes))
-        .ok_or_else(staged_snapshot_accounting_overflow)?;
-    changes.iter().try_fold(map_bytes, |bytes, (id, change)| {
-        let payload_bytes = match change {
-            TransactionRowChange::Upsert(payload) => json::retained_bytes(payload)?,
-            TransactionRowChange::Delete => 0,
-        };
-        bytes
-            .checked_add(id.capacity())
-            .and_then(|bytes| bytes.checked_add(payload_bytes))
-            .ok_or_else(staged_snapshot_accounting_overflow)
-    })
 }
 
 /// Typed access to the statement read binding carried by query controls.

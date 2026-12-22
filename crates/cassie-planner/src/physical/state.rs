@@ -184,6 +184,8 @@ pub struct PhysicalPlan<A = (), Schema = ()> {
     #[serde(default = "no_collection_schema")]
     pub collection_schema: Option<Schema>,
     pub estimates: PlanEstimates,
+    /// The statistics behind the estimates and choices; none for a command.
+    pub statistics: Vec<super::PlannedStatistics>,
     #[serde(default)]
     pub operator_feedback: OperatorFeedbackPlanDiagnostics,
     #[serde(default)]

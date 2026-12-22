@@ -119,8 +119,11 @@ fn probe(layer: Layer) -> Evidence {
         )
         .expect("read the selected compiled plan");
     let old_plan_still_readable = match layer {
-        Layer::L1 => cassie.runtime.plan_cache_lookup(&old_key).is_some(),
-        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key)
+        Layer::L1 => cassie
+            .runtime
+            .plan_cache_lookup(&old_key, |_| true)
+            .is_some(),
+        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key, |_| true)
             .expect("old derived plan remains isolated")
             .is_some(),
     };
@@ -174,7 +177,7 @@ fn seed_legacy_plan(
                 .plan_cache_store(old_key.clone(), Arc::clone(legacy), true);
             let stored = cassie
                 .runtime
-                .plan_cache_lookup(old_key)
+                .plan_cache_lookup(old_key, |_| true)
                 .expect("read seeded L1 plan");
             assert_eq!(
                 cassie_planner::optimizer::join_order(&stored.plan.logical.source),
@@ -194,9 +197,13 @@ fn seed_legacy_plan(
                 outcome,
                 query_cache::NonDurablePlanOutcome::Durable
             ));
-            assert!(cassie.runtime.plan_cache_lookup(old_key).is_none());
-            let stored = query_cache::lookup_plan(&cassie.midge, &cassie.runtime, old_key)
-                .expect("read prior artifact");
+            assert!(cassie
+                .runtime
+                .plan_cache_lookup(old_key, |_| true)
+                .is_none());
+            let stored =
+                query_cache::lookup_plan(&cassie.midge, &cassie.runtime, old_key, |_| true)
+                    .expect("read prior artifact");
             assert!(stored.is_some());
             assert_eq!(
                 cassie_planner::optimizer::join_order(

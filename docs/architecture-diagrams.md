@@ -259,7 +259,8 @@ flowchart LR
     hydration --> catalog
     hydration --> runtime
     sidecars --> app_caches
-    epochs --> plan_cache
+    epochs -- "schema and feedback epochs" --> plan_cache
+    catalog -- "table statistics" --> plan_cache
     epochs --> result_cache
 ```
 

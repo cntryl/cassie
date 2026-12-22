@@ -108,8 +108,6 @@ impl Cassie {
             database,
             search_path,
         );
-        // A physical DML plan is independent of row data epochs.
-        key.data_epoch = 0;
         key.dml = Some(DmlPlanIdentity {
             target,
             target_identity: identity,

@@ -118,8 +118,11 @@ fn probe(layer: Layer) -> Evidence {
         .rows()
         .to_vec();
     let old_plan_still_readable = match layer {
-        Layer::L1 => cassie.runtime.plan_cache_lookup(&old_key).is_some(),
-        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key)
+        Layer::L1 => cassie
+            .runtime
+            .plan_cache_lookup(&old_key, |_| true)
+            .is_some(),
+        Layer::L2 => query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &old_key, |_| true)
             .expect("old artifact remains isolated")
             .is_some(),
     };
@@ -157,9 +160,12 @@ fn seed_legacy_plan(
                 outcome,
                 query_cache::NonDurablePlanOutcome::Durable
             ));
-            assert!(cassie.runtime.plan_cache_lookup(old_key).is_none());
+            assert!(cassie
+                .runtime
+                .plan_cache_lookup(old_key, |_| true)
+                .is_none());
             assert!(
-                query_cache::lookup_plan(&cassie.midge, &cassie.runtime, old_key)
+                query_cache::lookup_plan(&cassie.midge, &cassie.runtime, old_key, |_| true)
                     .expect("read old derived artifact")
                     .is_some()
             );

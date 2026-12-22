@@ -142,10 +142,13 @@ fn delete_temp_key(midge: &Midge, runtime: &RuntimeState, key: Vec<u8>) -> Resul
     Ok(())
 }
 
+/// The stored plan for `key`, unless `holds` finds that what it was planned
+/// from has changed.
 pub(crate) fn lookup_plan(
     midge: &Midge,
     runtime: &RuntimeState,
     key: &PlanCacheKey,
+    holds: impl FnOnce(&PhysicalPlan) -> bool,
 ) -> Result<Option<Arc<PhysicalPlan>>, CassieError> {
     if temp_cache_ttl(midge, runtime.limits().cf2_plan_ttl_seconds) == 0 {
         runtime.record_query_cache_l2_miss();
@@ -185,6 +188,11 @@ pub(crate) fn lookup_plan(
     if entry.key != *key {
         runtime.record_query_cache_l2_miss();
         let _ = delete_temp_key(midge, runtime, storage_key);
+        return Ok(None);
+    }
+
+    if !holds(&entry.plan) {
+        runtime.record_query_cache_l2_miss();
         return Ok(None);
     }
 
@@ -334,7 +342,6 @@ mod tests {
         PlanCacheKey {
             sql_fingerprint: 42,
             schema_epoch,
-            data_epoch: 3,
             index_feedback_epoch: 4,
             cost_model_version: 2,
             adaptive_config_hash: 0,
@@ -392,7 +399,7 @@ mod tests {
                     .expect("inject malformed entry");
 
                 // Act
-                let result = lookup_plan(midge, runtime, &key).expect("cache lookup");
+                let result = lookup_plan(midge, runtime, &key, |_| true).expect("cache lookup");
 
                 // Assert
                 assert!(result.is_none());
@@ -414,7 +421,7 @@ mod tests {
                     .expect("inject malformed entry");
 
                 // Act
-                lookup_plan(midge, runtime, &key).expect("cache lookup");
+                lookup_plan(midge, runtime, &key, |_| true).expect("cache lookup");
                 let persisted = midge
                     .raw_get(StorageFamily::Temp, &storage_key)
                     .expect("read rejected entry");
@@ -442,7 +449,8 @@ mod tests {
                     .expect("persist mismatched entry");
 
                 // Act
-                let result = lookup_plan(midge, runtime, &requested).expect("cache lookup");
+                let result =
+                    lookup_plan(midge, runtime, &requested, |_| true).expect("cache lookup");
 
                 // Assert
                 assert!(result.is_none());
@@ -474,7 +482,8 @@ mod tests {
                     .expect("persist valid foreign-context entry under requested key");
 
                 // Act
-                let rejected = lookup_plan(midge, runtime, &requested).expect("foreign lookup");
+                let rejected =
+                    lookup_plan(midge, runtime, &requested, |_| true).expect("foreign lookup");
                 let retained = midge
                     .raw_get(StorageFamily::Temp, &storage_key)
                     .expect("read rejected entry");
@@ -485,7 +494,8 @@ mod tests {
                 };
                 put_temp_json(midge, runtime, storage_key, &matching, 60)
                     .expect("persist authoritative matching entry");
-                let accepted = lookup_plan(midge, runtime, &requested).expect("matching lookup");
+                let accepted =
+                    lookup_plan(midge, runtime, &requested, |_| true).expect("matching lookup");
 
                 outcomes = Some((rejected.is_none(), retained.is_none(), accepted.is_some()));
             },
@@ -545,7 +555,7 @@ mod tests {
             let key = cache_key(1);
 
             // Act
-            let result = lookup_plan(midge, runtime, &key).expect("cache lookup");
+            let result = lookup_plan(midge, runtime, &key, |_| true).expect("cache lookup");
 
             // Assert
             assert!(result.is_none());

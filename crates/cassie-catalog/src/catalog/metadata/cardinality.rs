@@ -21,6 +21,14 @@ impl Catalog {
         self.state.objects().cardinality.read().clone()
     }
 
+    /// Reads every relation's statistics in place, without copying them.
+    pub fn read_cardinality_stats<T>(
+        &self,
+        read: impl FnOnce(&HashMap<String, CollectionCardinalityStats>) -> T,
+    ) -> T {
+        read(&self.state.objects().cardinality.read())
+    }
+
     pub fn set_cardinality_stats(&self, collection: &str, stats: CollectionCardinalityStats) {
         self.state
             .objects()

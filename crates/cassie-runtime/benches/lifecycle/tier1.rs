@@ -351,7 +351,6 @@ fn identities(runner: &mut CassieStressRunner) {
         || PlanCacheKey {
             sql_fingerprint: 42,
             schema_epoch: 1,
-            data_epoch: 2,
             index_feedback_epoch: 3,
             cost_model_version: 1,
             adaptive_config_hash: 0,

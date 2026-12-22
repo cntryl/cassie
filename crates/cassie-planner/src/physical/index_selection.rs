@@ -1,6 +1,6 @@
 use super::{
     scalar_index_plan_shape, time_series, BTreeSet, CollectionCardinalityStats, IndexKind,
-    IndexMeta, LogicalPlan, PlanEstimates, ScalarIndexPlanPath,
+    IndexMeta, LogicalPlan, PlanEstimates, ScalarIndexPlanPath, ScalarIndexPlanShape,
 };
 use cassie_core::catalog::scope::name_matches;
 use std::hash::BuildHasher;
@@ -209,8 +209,8 @@ fn compare_scalar_index_candidates<S: BuildHasher, A: Clone + std::fmt::Debug>(
         scalar_index_plan_shape(plan, left, not_null_fields),
         scalar_index_plan_shape(plan, right, not_null_fields),
     ) {
-        (Some(left_shape), Some(right_shape)) => scalar_index_path_rank(left_shape.path)
-            .cmp(&scalar_index_path_rank(right_shape.path))
+        (Some(left_shape), Some(right_shape)) => scalar_index_shape_rank(&left_shape)
+            .cmp(&scalar_index_shape_rank(&right_shape))
             .then_with(|| {
                 right_shape
                     .equality_prefix_len
@@ -251,13 +251,19 @@ fn compare_scalar_index_candidates<S: BuildHasher, A: Clone + std::fmt::Debug>(
     }
 }
 
-fn scalar_index_path_rank(path: ScalarIndexPlanPath) -> u8 {
-    match path {
+/// Reading a filter's candidates and sorting them loses to an index that also
+/// provides the order for the same equality keys, and beats an ordered scan
+/// that has no equality key to seek by.
+fn scalar_index_shape_rank(shape: &ScalarIndexPlanShape) -> u8 {
+    let sorts_candidates = !shape.order_satisfied && shape.order_columns_used == 0;
+    match shape.path {
+        ScalarIndexPlanPath::OrderedBoundedScan if shape.equality_prefix_len > 0 => 3,
+        ScalarIndexPlanPath::OrderedBoundedScan => 5,
+        ScalarIndexPlanPath::SuffixRangeScan => 6,
+        _ if sorts_candidates => 4,
         ScalarIndexPlanPath::IndexSeek => 0,
         ScalarIndexPlanPath::PrefixScan => 1,
         ScalarIndexPlanPath::RangeScan => 2,
-        ScalarIndexPlanPath::OrderedBoundedScan => 3,
-        ScalarIndexPlanPath::SuffixRangeScan => 4,
     }
 }
 

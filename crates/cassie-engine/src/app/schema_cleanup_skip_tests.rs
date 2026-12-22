@@ -13,13 +13,17 @@ fn started() -> Cassie {
 fn should_skip_the_cleanup_scan_after_a_check_left_nothing_pending() {
     // Arrange
     let cassie = started();
-    cassie.run_deferred_schema_cleanup().unwrap();
 
     // Act
-    let generation = cassie.midge.schema_cleanup_check_generation();
+    // The commit count is process-wide, so a commit from a concurrent test can
+    // land between a check and its read; an undisturbed attempt must skip.
+    let skipped = (0..1_000).any(|_| {
+        cassie.run_deferred_schema_cleanup().unwrap();
+        cassie.midge.schema_cleanup_check_generation().is_none()
+    });
 
     // Assert
-    assert_eq!(generation, None);
+    assert!(skipped);
 }
 
 #[test]

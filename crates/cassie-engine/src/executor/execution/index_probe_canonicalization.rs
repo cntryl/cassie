@@ -77,6 +77,30 @@ fn canonicalize_temporal_text(
     }
 }
 
+/// Whether `field` is a domain over a type whose index keys are re-encoded.
+///
+/// Storage keys a domain column by its stored value, while the catalog reports
+/// the base type, so a probe or order built for the base type would not match
+/// the stored keys.
+pub(super) fn domain_keys_differ_from_base(cassie: &Cassie, collection: &str, field: &str) -> bool {
+    use crate::types::extended::ExtendedType;
+    cassie.catalog.get_schema(collection).is_some_and(|schema| {
+        schema.fields.iter().any(|entry| {
+            entry.domain.is_some()
+                && matches!(
+                    entry.data_type,
+                    crate::types::DataType::Float
+                        | crate::types::DataType::Extended(
+                            ExtendedType::Numeric(_) | ExtendedType::Real
+                        )
+                )
+                && (entry.name == field
+                    || crate::sql::ColumnIdentifierPath::parse(field)
+                        .is_ok_and(|reference| reference.matches_field_name(&entry.name)))
+        })
+    })
+}
+
 /// Whether converting a SQL comparison probe to its stored key shape is exact.
 /// TEXT timestamp shapes use instant comparison; FLOAT probes must not round an integer.
 pub(super) fn probe_comparison_is_exact(
@@ -85,6 +109,9 @@ pub(super) fn probe_comparison_is_exact(
     field: &str,
     value: &serde_json::Value,
 ) -> bool {
+    if domain_keys_differ_from_base(cassie, collection, field) {
+        return false;
+    }
     match probe_field_type(cassie, collection, field) {
         Some(
             crate::types::DataType::Text

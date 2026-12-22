@@ -120,6 +120,9 @@ mod support_read_equivalence;
 #[path = "storage_indexes/read_paths/scalar_read_equivalence.rs"]
 mod scalar_read_equivalence;
 
+#[path = "storage_indexes/read_paths/filtered_order_read.rs"]
+mod filtered_order_read;
+
 #[path = "storage_indexes/types/temporal/instant_equality.rs"]
 mod types_temporal_instant_equality;
 

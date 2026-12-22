@@ -905,14 +905,11 @@ fn scalar_index_order_needs_sql_sort(
         .skip(shape.equality_prefix_len)
         .take(shape.order_columns_used)
         .any(|field| {
-            !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
-                cassie
-                    .catalog
-                    .field_type(
-                        collection,
-                        &crate::sql::ColumnIdentifierPath::stored_field_key(field),
-                    )
-                    .as_ref(),
+            let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+            super::index_probe_canonicalization::domain_keys_differ_from_base(
+                cassie, collection, &field,
+            ) || !cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(
+                cassie.catalog.field_type(collection, &field).as_ref(),
             )
         })
     {

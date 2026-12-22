@@ -128,7 +128,9 @@ fn field_index_plan_shape<A: Clone + std::fmt::Debug>(
         .get(equality_prefix_len)
         .and_then(|field| constraints.get(field))
         .and_then(|constraint| constraint.has_range().then_some(equality_prefix_len));
-    let order_shape = order_shape(plan, fields, equality_prefix_len)?;
+    let Some(order_shape) = order_shape(plan, fields, equality_prefix_len) else {
+        return filtered_sort_shape(fields, constraints, equality_prefix_len, range_field_index);
+    };
 
     if equality_prefix_len == fields.len() {
         let path = if fields.len() == 1 && !order_shape.order_by_row_id {
@@ -216,7 +218,42 @@ fn field_index_plan_shape<A: Clone + std::fmt::Debug>(
         });
     }
 
-    None
+    if plan.order.is_empty() {
+        return None;
+    }
+    filtered_sort_shape(fields, constraints, equality_prefix_len, range_field_index)
+}
+
+/// An equality prefix that represents the whole filter, optionally followed by
+/// a range, for an ORDER BY the index does not provide. The executor reads the
+/// matching candidates and sorts them, instead of scanning the collection.
+fn filtered_sort_shape(
+    fields: &[String],
+    constraints: &BTreeMap<String, FieldConstraintShape>,
+    equality_prefix_len: usize,
+    range_field_index: Option<usize>,
+) -> Option<ScalarIndexPlanShape> {
+    if equality_prefix_len == 0 {
+        return None;
+    }
+    let path = if range_field_index.is_some() {
+        ScalarIndexPlanPath::RangeScan
+    } else if fields.len() == 1 {
+        ScalarIndexPlanPath::IndexSeek
+    } else {
+        ScalarIndexPlanPath::PrefixScan
+    };
+    let shape = ScalarIndexPlanShape {
+        path,
+        equality_prefix_len,
+        range_field_index,
+        order_columns_used: 0,
+        order_by_row_id: false,
+        reverse: false,
+        order_satisfied: false,
+        null_keys: ScalarIndexNullKeys::Excluded,
+    };
+    constraints_are_represented(fields, constraints, &shape).then_some(shape)
 }
 
 /// A bounded range on the second key of a NOT NULL leading key, with the

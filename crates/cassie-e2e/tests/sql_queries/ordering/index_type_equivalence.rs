@@ -335,3 +335,76 @@ fn should_use_scalar_index_for_equality_on_domain_over_int() {
     let index = crate::support_sql::canonical_test_index(&fixture.cassie, "t", "t_v");
     assert!(plan.contains(&format!("index={index}")), "{plan}");
 }
+
+#[test]
+fn should_seek_an_index_on_a_domain_over_numeric_by_value() {
+    // Arrange
+    let fixture = sql_fixture(
+        "domain-over-numeric-index-probe",
+        &[
+            "CREATE DOMAIN money_amount AS NUMERIC",
+            "CREATE TABLE t (id INT PRIMARY KEY, v money_amount)",
+            "INSERT INTO t VALUES (1, 0.5), (2, 1), (3, 1.00), (4, 2)",
+            "CREATE INDEX t_v ON t (v)",
+        ],
+    );
+
+    for probe in ["1", "1.0", "CAST(1 AS NUMERIC)", "CAST('1.000' AS NUMERIC)"] {
+        // Act
+        let mut ids = fixture
+            .rows(&format!("SELECT id FROM t WHERE v = {probe}"))
+            .iter()
+            .map(|row| row[0].as_i64().expect("integer id"))
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+
+        // Assert
+        assert_eq!(ids, [2, 3], "v = {probe}");
+    }
+}
+
+#[test]
+fn should_read_indexed_domains_over_encoded_numbers_in_value_order() {
+    for base in ["NUMERIC", "REAL", "DOUBLE PRECISION"] {
+        // Arrange
+        let fixture = sql_fixture(
+            "domain-over-encoded-number-index",
+            &[
+                &format!("CREATE DOMAIN amount AS {base}"),
+                "CREATE TABLE t (id INT PRIMARY KEY, g INT NOT NULL, v amount NOT NULL)",
+                "INSERT INTO t VALUES (1, 1, 10), (2, 1, 9), (3, 1, -1.5), (4, 1, 1.0), \
+                 (5, 2, 1), (6, 2, -20), (7, 1, 100)",
+                "CREATE INDEX t_v ON t (v)",
+                "CREATE INDEX t_g_v ON t (g, v)",
+            ],
+        );
+
+        for (query, expected) in [
+            ("SELECT id FROM t WHERE v >= 9 ORDER BY id", vec![1, 2, 7]),
+            (
+                "SELECT id FROM t WHERE g = 1 AND v = 1 ORDER BY id",
+                vec![4],
+            ),
+            (
+                "SELECT id FROM t WHERE g = 1 AND v >= 9 ORDER BY id",
+                vec![1, 2, 7],
+            ),
+            ("SELECT id FROM t ORDER BY v, id LIMIT 3", vec![6, 3, 4]),
+            ("SELECT id FROM t ORDER BY v DESC, id LIMIT 2", vec![7, 1]),
+            (
+                "SELECT id FROM t WHERE g = 1 ORDER BY v LIMIT 3",
+                vec![3, 4, 2],
+            ),
+        ] {
+            // Act
+            let ids = fixture
+                .rows(query)
+                .iter()
+                .map(|row| row[0].as_i64().expect("integer id"))
+                .collect::<Vec<_>>();
+
+            // Assert
+            assert_eq!(ids, expected, "{base}: {query}");
+        }
+    }
+}

@@ -324,6 +324,7 @@ short-circuit evaluation keep their existing semantics.
 | --- | --- | --- |
 | Primary-key equality | Point lookup | Constant key reads plus row decode |
 | Scalar equality or range | Ordered index prefix/range scan and candidate row fetch | Reads proportional to matching candidates and requested window |
+| Scalar equality prefix with an ORDER BY the index does not provide | Index candidates, then a sort or heap top-k | Reads proportional to matching candidates; an index that also provides the order is preferred for a page |
 | Covered lookup | Covering index decode without base-row fetch | Index entries visited |
 | Ordered page | Order-compatible index scan | Page size plus bounded predicate skips |
 | Keyset page | Exclusive continuation bound | Page size plus bounded predicate skips |

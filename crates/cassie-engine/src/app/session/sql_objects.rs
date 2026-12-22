@@ -204,13 +204,6 @@ impl CassieSession {
         self.with_owned_shared_transaction_inner(false, operation)
     }
 
-    pub(super) fn with_owned_setting_state<T>(
-        &self,
-        operation: impl FnOnce() -> Result<T, CassieError>,
-    ) -> Result<T, CassieError> {
-        self.with_owned_setting_transaction(|_| operation())
-    }
-
     fn with_owned_shared_transaction_inner<T>(
         &self,
         allow_owned_retirement: bool,

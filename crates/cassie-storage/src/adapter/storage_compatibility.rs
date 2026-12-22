@@ -15,6 +15,8 @@ const V050_COLUMNAR_LAYOUT_VERSION: &str = "cassie-midge-layout-v4-0.5.0-columna
 
 const JSONB_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v5-jsonb-index-keys";
 
+const DOMAIN_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v6-domain-index-keys";
+
 /// Ordered minimum-reader levels; a marker never moves to a lower level.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Compatibility {
@@ -23,6 +25,7 @@ pub(super) enum Compatibility {
     V020IndexGeneration,
     V050Columnar,
     JsonbIndexKeys,
+    DomainIndexKeys,
 }
 
 impl Compatibility {
@@ -37,6 +40,9 @@ impl Compatibility {
             value if value == JSONB_INDEX_KEY_LAYOUT_VERSION.as_bytes() => {
                 Some(Self::JsonbIndexKeys)
             }
+            value if value == DOMAIN_INDEX_KEY_LAYOUT_VERSION.as_bytes() => {
+                Some(Self::DomainIndexKeys)
+            }
             _ => None,
         }
     }
@@ -48,6 +54,7 @@ impl Compatibility {
             Self::V020IndexGeneration => V020_INDEX_GENERATION_LAYOUT_VERSION,
             Self::V050Columnar => V050_COLUMNAR_LAYOUT_VERSION,
             Self::JsonbIndexKeys => JSONB_INDEX_KEY_LAYOUT_VERSION,
+            Self::DomainIndexKeys => DOMAIN_INDEX_KEY_LAYOUT_VERSION,
         }
     }
 }
@@ -128,6 +135,15 @@ impl Midge {
 
     pub(in crate::adapter) fn require_jsonb_index_key_layout(&self) -> Result<(), CassieError> {
         self.require_storage_layout_version(JSONB_INDEX_KEY_LAYOUT_VERSION)
+    }
+
+    /// Domain columns over numbers key by value from this layout on.
+    pub(in crate::adapter) fn require_domain_index_key_layout(&self) -> Result<(), CassieError> {
+        self.require_storage_layout_version(DOMAIN_INDEX_KEY_LAYOUT_VERSION)
+    }
+
+    pub(in crate::adapter) fn has_domain_index_key_layout(&self) -> Result<bool, CassieError> {
+        Ok(self.storage_layout_version()? == DOMAIN_INDEX_KEY_LAYOUT_VERSION)
     }
 
     pub(in crate::adapter) fn require_constraint_definitions<A>(

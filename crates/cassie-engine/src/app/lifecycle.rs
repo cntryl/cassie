@@ -349,6 +349,7 @@ impl Cassie {
             .map_err(|error| {
                 CassieError::Storage(format!("index publication recovery: {error}"))
             })?;
+        self.midge.upgrade_domain_index_keys()?;
         self.midge
             .cleanup_vector_publication_staging()
             .map_err(|error| {

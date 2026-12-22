@@ -295,8 +295,10 @@ fn conflict_probe_workspace(
         (data_type, Some(text))
             if matches!(data_type, DataType::Extended(ExtendedType::Real))
                 || matches!(data_type, DataType::Float) && value.is_number()
-                || matches!(data_type, DataType::Date | DataType::Timestamp)
-                    && value.is_string() =>
+                || matches!(
+                    data_type,
+                    DataType::Char { .. } | DataType::Date | DataType::Timestamp
+                ) && value.is_string() =>
         {
             add(mul(text.len(), 4)?, 256)?
         }

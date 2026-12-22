@@ -11,6 +11,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 mod codec;
+mod domain_keys;
+pub(super) use domain_keys::base_keys_by_number;
 mod jsonb_keys;
 pub use jsonb_keys::exact_jsonb_index_key;
 pub(super) use jsonb_keys::is_jsonb_field;
@@ -646,7 +648,8 @@ pub(crate) fn scalar_index_canonical_payload<'a>(
 
 /// The key form of a stored field value. `numeric` and `real` carriers become
 /// order-preserving, value-canonical key text (equal values key equally and the
-/// byte order is the numeric order); every other value is used as stored.
+/// byte order is the numeric order); every other value is used as stored. A
+/// domain column keys as its base type.
 #[doc(hidden)]
 #[must_use]
 pub fn index_key_field_value(
@@ -662,7 +665,7 @@ pub fn index_key_field_value(
     else {
         return value.clone();
     };
-    match &field_meta.data_type {
+    match field_meta.data_type.flattened() {
         DataType::Extended(ExtendedType::Numeric(_)) => index_key::numeric_index_carrier(value),
         DataType::Extended(ExtendedType::Real) => index_key::real_stored_index_carrier(value),
         _ => None,
@@ -676,7 +679,7 @@ pub fn canonical_field_value(
     data_type: &DataType,
     value: &serde_json::Value,
 ) -> Option<serde_json::Value> {
-    let canonical_text = match data_type {
+    let canonical_text = match data_type.flattened() {
         DataType::Uuid => {
             return value
                 .as_str()

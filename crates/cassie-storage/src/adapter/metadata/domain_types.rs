@@ -32,6 +32,9 @@ impl Midge {
     /// Returns an error when validation, serialization or durable publication fails.
     pub fn put_domain_type(&self, metadata: &DomainTypeMeta) -> Result<(), CassieError> {
         validate_domain_type(metadata)?;
+        if super::super::scalar_indexes::base_keys_by_number(&metadata.base) {
+            self.require_domain_index_key_layout()?;
+        }
         let mut tx = self.begin_database_adapter_tx(
             &metadata.database,
             cntryl_midge::TransactionMode::ReadWrite,

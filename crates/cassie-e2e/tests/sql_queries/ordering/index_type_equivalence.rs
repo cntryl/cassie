@@ -311,6 +311,21 @@ equivalence_test!(
     ["9", "10"]
 );
 
+equivalence_test!(
+    should_return_same_rows_with_index_for_domain_over_real,
+    ["CREATE DOMAIN ratio AS REAL"],
+    "ratio",
+    ["2.5", "10", "-1.5", "1", "1.0", "NULL"],
+    ["1", "2.5"]
+);
+equivalence_test!(
+    should_return_same_rows_with_index_for_domain_over_double,
+    ["CREATE DOMAIN reading AS DOUBLE PRECISION"],
+    "reading",
+    ["2.5", "10", "-1.5", "1", "1.0", "NULL"],
+    ["1", "2.5"]
+);
+
 #[test]
 fn should_use_scalar_index_for_equality_on_domain_over_int() {
     // Arrange
@@ -407,4 +422,58 @@ fn should_read_indexed_domains_over_encoded_numbers_in_value_order() {
             assert_eq!(ids, expected, "{base}: {query}");
         }
     }
+}
+
+#[test]
+fn should_reject_equal_numbers_in_a_unique_domain_column() {
+    for base in ["NUMERIC", "REAL", "DOUBLE PRECISION"] {
+        // Arrange
+        let fixture = sql_fixture(
+            "domain-over-number-unique",
+            &[
+                &format!("CREATE DOMAIN amount AS {base}"),
+                "CREATE TABLE p (v amount PRIMARY KEY, n INT)",
+                "CREATE TABLE late (id INT PRIMARY KEY, v amount)",
+                "INSERT INTO p VALUES (1, 0)",
+                "INSERT INTO late VALUES (1, 1)",
+                "ALTER TABLE late ADD CONSTRAINT late_v UNIQUE (v)",
+            ],
+        );
+
+        // Act
+        let duplicate_key = fixture.execute("INSERT INTO p VALUES (1.0, 1)");
+        let duplicate_late = fixture.execute("INSERT INTO late VALUES (2, 1.0)");
+        fixture
+            .execute("INSERT INTO p VALUES (1.0, 5) ON CONFLICT (v) DO UPDATE SET n = EXCLUDED.n")
+            .expect("upsert the equal key");
+
+        // Assert
+        assert!(duplicate_key.is_err(), "{base} primary key");
+        assert!(duplicate_late.is_err(), "{base} added constraint");
+        let rows = fixture.rows("SELECT n FROM p WHERE v = 1");
+        assert_eq!(rows.len(), 1, "{base}");
+        assert_eq!(rows[0][0].as_i64(), Some(5), "{base}");
+    }
+}
+
+#[test]
+fn should_match_a_char_conflict_target_without_its_trailing_blanks() {
+    // Arrange
+    let fixture = sql_fixture(
+        "char-conflict-target",
+        &[
+            "CREATE TABLE t (code CHAR(4) UNIQUE, n INT)",
+            "INSERT INTO t VALUES ('a', 0)",
+        ],
+    );
+
+    // Act
+    fixture
+        .execute("INSERT INTO t VALUES ('a ', 5) ON CONFLICT (code) DO UPDATE SET n = EXCLUDED.n")
+        .expect("upsert the equal key");
+
+    // Assert
+    let rows = fixture.rows("SELECT n FROM t");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0].as_i64(), Some(5));
 }

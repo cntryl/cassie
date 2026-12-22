@@ -12,6 +12,20 @@ struct PendingUniqueConstraintPublication<A = ()> {
     fields: Vec<FieldConstraint<A>>,
 }
 
+/// The reservation key form of a stored value, as document writes compute it.
+fn unique_key_value(
+    row_schema: &super::RowSchema,
+    field: &str,
+    value: &serde_json::Value,
+) -> serde_json::Value {
+    let canonical = row_schema
+        .fields
+        .iter()
+        .find(|entry| entry.name == field)
+        .and_then(|entry| super::canonical_field_value(&entry.data_type, value));
+    super::index_key_field_value(row_schema, field, canonical.as_ref().unwrap_or(value))
+}
+
 impl Midge {
     /// Saves constraints and backfills reservations for newly unique fields before publishing them.
     ///
@@ -175,7 +189,7 @@ impl Midge {
                     let key = key_encoding::unique_constraint_reservation_key(
                         &publication.collection,
                         &constraint.field,
-                        value,
+                        &unique_key_value(&row_schema, &constraint.field, value),
                     )?;
                     tx.put(key, row.id.as_bytes().to_vec(), None)
                         .map_err(CassieError::from)?;
@@ -228,7 +242,7 @@ impl Midge {
                 let key = key_encoding::unique_constraint_reservation_key(
                     &publication.collection,
                     &constraint.field,
-                    value,
+                    &unique_key_value(&row_schema, &constraint.field, value),
                 )?;
                 if owners.insert(key, &row.id).is_some() {
                     return Err(CassieError::UniqueViolation {

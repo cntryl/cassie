@@ -193,6 +193,7 @@ async fn route(
     if response.status().is_server_error() {
         trace.record("otel.status_code", "ERROR");
     }
+    crate::trace_context::finish_span(trace);
     Ok(with_security_headers(response, is_api, secure_transport))
 }
 

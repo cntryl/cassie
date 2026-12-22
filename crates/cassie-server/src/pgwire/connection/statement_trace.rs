@@ -1,0 +1,232 @@
+//! Statement spans, and which of them one transaction commit serves.
+
+use crate::app::CassieSession;
+use crate::sql::ast::{
+    DomainAction, ExtensionAction, QueryStatement, SessionObjectStatement, TransactionAction,
+    TypeAction,
+};
+use crate::trace_context::finish_span;
+use opentelemetry::trace::{SpanContext, TraceContextExt as _};
+use tracing::Span;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+/// The value of `db.system.name` on every statement span.
+pub(super) const DB_SYSTEM_NAME: &str = "cassie";
+
+/// Most spans one commit links to. It matches the exporter's link limit.
+const MAX_LINKED_STATEMENTS: usize = 128;
+
+/// The span of one Simple Query statement, named only by its operation keyword.
+pub(super) fn simple_statement_span(operation: &'static str) -> Span {
+    tracing::info_span!(
+        target: "cassie::otel",
+        "pgwire.simple_query",
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+        db.system.name = DB_SYSTEM_NAME,
+        db.operation.name = operation,
+        db.response.status_code = tracing::field::Empty,
+    )
+}
+
+/// The span of one extended Execute. Its operation is recorded once the portal
+/// is resolved.
+pub(super) fn execute_statement_span() -> Span {
+    tracing::info_span!(
+        target: "cassie::otel",
+        "pgwire.execute",
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+        db.system.name = DB_SYSTEM_NAME,
+        db.operation.name = tracing::field::Empty,
+        db.response.status_code = tracing::field::Empty,
+    )
+}
+
+/// Spans of the statements the open transaction will commit.
+#[derive(Debug, Default)]
+pub(super) struct CommitTrace {
+    /// The last statement of an implicit transaction, held open so its commit
+    /// runs beneath it.
+    awaiting: Option<Span>,
+    /// Earlier statements the same commit serves.
+    earlier: Vec<SpanContext>,
+}
+
+impl CommitTrace {
+    /// Links an explicit `COMMIT` to the statements it publishes.
+    pub(super) fn link_commit(&mut self, commit: &Span, statement: &QueryStatement) {
+        if !commit.is_disabled() && is_commit(statement) {
+            self.link_earlier(commit);
+        }
+    }
+
+    /// Ends `span`, or holds it when an implicit commit still has to run.
+    pub(super) fn statement_finished(
+        &mut self,
+        span: Span,
+        session: &CassieSession,
+        succeeded: bool,
+    ) {
+        if span.is_disabled() {
+            return;
+        }
+        if let Some(previous) = self.awaiting.take() {
+            self.remember(&previous);
+            finish_span(previous);
+        }
+        if succeeded && session.is_transaction_active() && !session.is_transaction_failed() {
+            if session.is_implicit_transaction() {
+                self.awaiting = Some(span);
+                return;
+            }
+            self.remember(&span);
+        } else {
+            self.earlier.clear();
+        }
+        finish_span(span);
+    }
+
+    /// The span an implicit commit belongs under, linked to the statements
+    /// that share it. The caller finishes it after the commit.
+    pub(super) fn take_for_commit(&mut self) -> Option<Span> {
+        let span = self.awaiting.take()?;
+        self.link_earlier(&span);
+        Some(span)
+    }
+
+    fn remember(&mut self, span: &Span) {
+        if self.earlier.len() < MAX_LINKED_STATEMENTS {
+            self.earlier
+                .push(span.context().span().span_context().clone());
+        }
+    }
+
+    fn link_earlier(&mut self, span: &Span) {
+        for context in self.earlier.drain(..) {
+            span.add_link(context);
+        }
+    }
+}
+
+fn is_commit(statement: &QueryStatement) -> bool {
+    matches!(
+        statement,
+        QueryStatement::Transaction(transaction)
+            if matches!(transaction.action, TransactionAction::Commit)
+    )
+}
+
+/// A closed set of keywords. Object names and SQL text never reach it.
+pub(super) fn operation_name(statement: &QueryStatement) -> &'static str {
+    use QueryStatement as Q;
+    match statement {
+        Q::Explain(_) => "EXPLAIN",
+        Q::Select(_) => "SELECT",
+        Q::Show(_) => "SHOW",
+        Q::Set(_) => "SET",
+        Q::Copy(_) => "COPY",
+        Q::Insert(_) => "INSERT",
+        Q::Update(_) => "UPDATE",
+        Q::Delete(_) => "DELETE",
+        Q::Truncate(_) => "TRUNCATE",
+        Q::Merge(_) => "MERGE",
+        Q::Transaction(transaction) => transaction_operation(&transaction.action),
+        Q::SessionObject(object) => session_object_operation(object),
+        Q::CreateTable(_) => "CREATE TABLE",
+        Q::DropTable(_) => "DROP TABLE",
+        Q::AlterTable(_) => "ALTER TABLE",
+        Q::CreateSequence(_) => "CREATE SEQUENCE",
+        Q::AlterSequence(_) => "ALTER SEQUENCE",
+        Q::DropSequence(_) => "DROP SEQUENCE",
+        Q::CreateDatabase(_) => "CREATE DATABASE",
+        Q::DropDatabase(_) => "DROP DATABASE",
+        Q::CreateSchema(_) => "CREATE SCHEMA",
+        Q::DropSchema(_) => "DROP SCHEMA",
+        Q::AlterSchema(_) => "ALTER SCHEMA",
+        Q::CommentOn(_) => "COMMENT",
+        Q::CreateView(_) => "CREATE VIEW",
+        Q::DropView(_) => "DROP VIEW",
+        Q::CreateRole(_) => "CREATE ROLE",
+        Q::AlterRole(_) => "ALTER ROLE",
+        Q::DropRole(_) => "DROP ROLE",
+        Q::GrantDatabaseConnect(_) => "GRANT",
+        Q::RevokeDatabaseConnect(_) => "REVOKE",
+        Q::CreateIndex(_) => "CREATE INDEX",
+        Q::DropIndex(_) => "DROP INDEX",
+        Q::AlterIndex(_) => "ALTER INDEX",
+        Q::Reindex(_) => "REINDEX",
+        Q::CreateRollup(_) => "CREATE ROLLUP",
+        Q::RefreshRollup(_) => "REFRESH ROLLUP",
+        Q::DropRollup(_) => "DROP ROLLUP",
+        Q::CreateMaterializedProjection(_) => "CREATE MATERIALIZED PROJECTION",
+        Q::RefreshMaterializedProjection(_) => "REFRESH MATERIALIZED PROJECTION",
+        Q::DropMaterializedProjection(_) | Q::DropMaterializedProjectionVersion(_) => {
+            "DROP MATERIALIZED PROJECTION"
+        }
+        Q::AlterMaterializedProjection(_) => "ALTER MATERIALIZED PROJECTION",
+        Q::CreateMaterializedView(_) => "CREATE MATERIALIZED VIEW",
+        Q::RefreshMaterializedView(_) => "REFRESH MATERIALIZED VIEW",
+        Q::DropMaterializedView(_) => "DROP MATERIALIZED VIEW",
+        Q::RenameMaterializedView(_) => "ALTER MATERIALIZED VIEW",
+        Q::VerifyProjection(_) => "VERIFY PROJECTION",
+        Q::DiffProjection(_) => "DIFF PROJECTION",
+        Q::CompareProjection(_) => "COMPARE PROJECTION",
+        Q::PlanRepairProjection(_) => "PLAN REPAIR PROJECTION",
+        Q::RepairProjection(_) => "REPAIR PROJECTION",
+        Q::CreateRetentionPolicy(_) => "CREATE RETENTION POLICY",
+        Q::AlterRetentionPolicy(_) => "ALTER RETENTION POLICY",
+        Q::DropRetentionPolicy(_) => "DROP RETENTION POLICY",
+        Q::EnforceRetentionPolicy(_) => "ENFORCE RETENTION POLICY",
+        Q::CreateFunction(_) => "CREATE FUNCTION",
+        Q::DropFunction(_) => "DROP FUNCTION",
+        Q::CreateProcedure(_) => "CREATE PROCEDURE",
+        Q::DropProcedure(_) => "DROP PROCEDURE",
+        Q::CallProcedure(_) => "CALL",
+        Q::Extension(extension) => extension_operation(&extension.action),
+        Q::Type(statement) => type_operation(&statement.action),
+        Q::PropertyGraph(graph) => graph.action.command_tag(),
+    }
+}
+
+fn transaction_operation(action: &TransactionAction) -> &'static str {
+    match action {
+        TransactionAction::Begin => "BEGIN",
+        TransactionAction::Commit => "COMMIT",
+        TransactionAction::Rollback | TransactionAction::RollbackTo { .. } => "ROLLBACK",
+        TransactionAction::Savepoint { .. } => "SAVEPOINT",
+        TransactionAction::Release { .. } => "RELEASE",
+    }
+}
+
+fn session_object_operation(object: &SessionObjectStatement) -> &'static str {
+    use SessionObjectStatement as S;
+    match object {
+        S::Discard(_) => "DISCARD",
+        S::Prepare(_) => "PREPARE",
+        S::Execute(_) => "EXECUTE",
+        S::Deallocate(_) => "DEALLOCATE",
+        S::DeclareCursor(_) => "DECLARE",
+        S::Fetch(_) => "FETCH",
+        S::CloseCursor(_) => "CLOSE",
+    }
+}
+
+fn extension_operation(action: &ExtensionAction) -> &'static str {
+    match action {
+        ExtensionAction::Create { .. } => "CREATE EXTENSION",
+        ExtensionAction::SetSchema { .. } | ExtensionAction::Update { .. } => "ALTER EXTENSION",
+        ExtensionAction::Drop { .. } => "DROP EXTENSION",
+    }
+}
+
+fn type_operation(action: &TypeAction) -> &'static str {
+    match action {
+        TypeAction::Create { .. } | TypeAction::CreateEnum { .. } => "CREATE TYPE",
+        TypeAction::Alter { .. } => "ALTER TYPE",
+        TypeAction::Drop { .. } => "DROP TYPE",
+        TypeAction::Domain(DomainAction::Create { .. }) => "CREATE DOMAIN",
+        TypeAction::Domain(DomainAction::Alter { .. }) => "ALTER DOMAIN",
+        TypeAction::Domain(DomainAction::Drop { .. }) => "DROP DOMAIN",
+    }
+}

@@ -147,6 +147,7 @@ pub struct Midge {
     referential_write_gate: ReentrantMutex<()>,
     pub(super) publication: super::publication::PublicationCoordinator,
     query_scan_entries: AtomicU64,
+    query_scans_opened: AtomicU64,
     write_stall_clear_waits: AtomicUsize,
     graph_reference_reads: AtomicU64,
     column_validation_reads: AtomicU64,
@@ -363,6 +364,7 @@ impl Midge {
             referential_write_gate: ReentrantMutex::new(()),
             publication,
             query_scan_entries: AtomicU64::new(0),
+            query_scans_opened: AtomicU64::new(0),
             write_stall_clear_waits: AtomicUsize::new(0),
             graph_reference_reads: AtomicU64::new(0),
             column_validation_reads: AtomicU64::new(0),
@@ -567,6 +569,14 @@ impl Midge {
         self.query_scan_entries.load(Ordering::Relaxed)
     }
 
+    /// Storage scans opened by row cursors. Each one costs a search of every
+    /// overlapping file, so readers share a scan between rows.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn query_scans_opened_for_diagnostics(&self) -> u64 {
+        self.query_scans_opened.load(Ordering::Relaxed)
+    }
+
     /// Rows, index entries and point reads the `cassie_graph` reference constructors
     /// performed to find their elements (#1355).
     #[doc(hidden)]
@@ -637,6 +647,10 @@ impl Midge {
 
     pub(super) fn record_query_scan_entry(&self) {
         self.query_scan_entries.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn record_query_scan_opened(&self) {
+        self.query_scans_opened.fetch_add(1, Ordering::Relaxed);
     }
 
     /// # Errors

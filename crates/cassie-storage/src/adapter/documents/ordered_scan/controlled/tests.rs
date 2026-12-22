@@ -293,3 +293,72 @@ fn should_keep_ordered_pages_on_the_open_read_snapshot() {
     drop(cursor);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_share_storage_scans_between_ordered_rows_in_both_directions() {
+    for reverse in [false, true] {
+        // Arrange
+        let _guard = query_scan_control_test_guard();
+        let fixture = Fixture::new();
+        for index in 0..60 {
+            fixture
+                .midge()
+                .put_document(
+                    COLLECTION,
+                    Some(format!("m{index:03}")),
+                    serde_json::json!({"value": format!("row {index}")}),
+                )
+                .expect("row");
+        }
+        let bound = |id: &str| OrderedRowBound {
+            id: id.to_owned(),
+            inclusive: true,
+        };
+        let (start, end) = (bound("m005"), bound("m054"));
+        let opened = fixture.midge().query_scans_opened_for_diagnostics();
+        let read = fixture.midge().query_scan_entries_for_diagnostics();
+
+        // Act
+        let entries = fixture.entries(reverse, Some(&start), Some(&end), 1_000);
+
+        // Assert
+        let mut expected: Vec<_> = (5..=54)
+            .map(|index| (format!("m{index:03}"), format!("row {index}")))
+            .collect();
+        if reverse {
+            expected.reverse();
+        }
+        assert_eq!(entries, expected);
+        assert_eq!(
+            fixture.midge().query_scan_entries_for_diagnostics() - read,
+            50
+        );
+        // Four growing pages of rows, and one empty scan of the older row format.
+        assert_eq!(
+            fixture.midge().query_scans_opened_for_diagnostics() - opened,
+            5
+        );
+    }
+}
+
+#[test]
+fn should_find_a_single_key_with_one_scan_of_each_row_format() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let fixture = Fixture::new();
+    let bound = OrderedRowBound {
+        id: "c".to_owned(),
+        inclusive: true,
+    };
+    let opened = fixture.midge().query_scans_opened_for_diagnostics();
+
+    // Act
+    let entries = fixture.entries(false, Some(&bound), Some(&bound), 1_000);
+
+    // Assert
+    assert_eq!(entries, [("c".to_owned(), "snapshot-c".to_owned())]);
+    assert_eq!(
+        fixture.midge().query_scans_opened_for_diagnostics() - opened,
+        2
+    );
+}

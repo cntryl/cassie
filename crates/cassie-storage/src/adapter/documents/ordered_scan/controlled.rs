@@ -3,10 +3,11 @@ use std::mem::size_of;
 
 use bytes::Bytes;
 
-use crate::adapter::streaming_scans::provisional_controlled_document_bytes;
+use crate::adapter::scan_read_ahead::{RawEntry, ReadAhead};
+use crate::adapter::streaming_scans::{provisional_page_bytes, ProvisionalTerms};
 use crate::adapter::AccountedDocument;
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
-use crate::row_blob::{RowFieldMeta, RowSchema};
+use crate::row_blob::{RowDecodePlan, RowFieldMeta, RowSchema};
 use cassie_core::request::accounted::Accounted;
 use cassie_core::types::DataType;
 
@@ -21,6 +22,9 @@ pub struct ControlledOrderedRowCursor {
     row_schema: RowSchema,
     projection: Option<HashSet<String>>,
     include_historical_aliases: bool,
+    /// The payload decode and its charge, fixed with the schema and projection.
+    decode_plan: RowDecodePlan,
+    decode_terms: Option<ProvisionalTerms>,
     row: OrderedSource,
     doc: OrderedSource,
     reverse: bool,
@@ -35,7 +39,17 @@ struct OrderedSource {
     upper: Option<Vec<u8>>,
     last_key: Option<Accounted<Bytes>>,
     next: Option<AccountedRawEntry>,
+    ahead: ReadAhead,
     exhausted: bool,
+}
+
+/// What both sources of one cursor read from.
+struct OrderedRead<'a> {
+    tx: &'a crate::adapter::AdapterTransaction,
+    midge: &'a Midge,
+    reverse: bool,
+    /// Rows the cursor may still return; no scan reads more.
+    remaining: usize,
 }
 
 struct AccountedRawEntry {
@@ -129,11 +143,18 @@ impl Midge {
         let tx = self.begin_data_readonly_tx_for(collection)?;
         check_controls(controls)?;
         let (row_schema, schema_memory) = schema.into_parts();
+        let decode_plan = RowDecodePlan::new(
+            &row_schema,
+            projection.as_ref(),
+            projection.is_some() && include_historical_aliases,
+        );
         Ok(ControlledOrderedRowCursor {
             tx,
             row_schema,
             projection,
             include_historical_aliases,
+            decode_plan,
+            decode_terms: None,
             row,
             doc,
             reverse: request.reverse,
@@ -154,8 +175,14 @@ impl ControlledOrderedRowCursor {
         if self.remaining == 0 {
             return Ok(None);
         }
-        self.row.fill(&self.tx, midge, self.reverse, controls)?;
-        self.doc.fill(&self.tx, midge, self.reverse, controls)?;
+        let read = OrderedRead {
+            tx: &self.tx,
+            midge,
+            reverse: self.reverse,
+            remaining: self.remaining,
+        };
+        self.row.fill(&read, controls)?;
+        self.doc.fill(&read, controls)?;
         let selected = match (&self.row.next, &self.doc.next) {
             (None, None) => return Ok(None),
             (Some(_), None) => self.row.next.take(),
@@ -171,7 +198,8 @@ impl ControlledOrderedRowCursor {
             },
         }
         .expect("a selected ordered source has a lookahead row");
-        let retained = provisional_controlled_document_bytes(
+        let retained = provisional_page_bytes(
+            &mut self.decode_terms,
             &self.row_schema,
             self.projection.as_ref(),
             self.include_historical_aliases,
@@ -181,27 +209,10 @@ impl ControlledOrderedRowCursor {
         let AccountedRawEntry { id, raw, _memory } = selected;
         let document =
             AccountedDocument::try_build_fresh_decode_optional(controls, retained, || {
-                let payload = match self.projection.as_ref() {
-                    Some(fields) if self.include_historical_aliases => {
-                        crate::adapter::decode_projected_row_with_aliases_and_hooks(
-                            &self.row_schema,
-                            &raw,
-                            fields,
-                            self.tx.value_hooks(),
-                        )?
-                    }
-                    Some(fields) => crate::adapter::decode_projected_row_with_hooks(
-                        &self.row_schema,
-                        &raw,
-                        fields,
-                        self.tx.value_hooks(),
-                    )?,
-                    None => crate::adapter::decode_row_with_hooks(
-                        &self.row_schema,
-                        &raw,
-                        self.tx.value_hooks(),
-                    )?,
-                };
+                let payload = self
+                    .decode_plan
+                    .decode(&raw, &self.tx.value_hooks().decode_json)
+                    .map_err(crate::adapter::StorageError::from)?;
                 Ok(Some(DocumentRef { id, payload }))
             })?;
         self.remaining -= 1;
@@ -225,75 +236,29 @@ impl OrderedSource {
             upper,
             last_key: None,
             next: None,
+            ahead: ReadAhead::default(),
             exhausted: false,
         }
     }
 
     fn fill(
         &mut self,
-        tx: &crate::adapter::AdapterTransaction,
-        midge: &Midge,
-        reverse: bool,
+        read: &OrderedRead<'_>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
         while self.next.is_none() && !self.exhausted {
             check_controls(controls)?;
-            let lower_len = if reverse {
-                self.lower.as_ref().map_or(0, Vec::len)
-            } else {
-                self.last_key
-                    .as_ref()
-                    .map_or(self.lower.as_ref().map_or(0, Vec::len), |key| {
-                        key.get().len() + 1
-                    })
+            let entry = match self.ahead.pop() {
+                Some(entry) => Some(entry),
+                None if self.ahead.ends_range() => None,
+                None => self.read_page(read, controls)?,
             };
-            let upper_len = if reverse {
-                self.last_key
-                    .as_ref()
-                    .map_or(self.upper.as_ref().map_or(0, Vec::len), |key| {
-                        key.get().len()
-                    })
-            } else {
-                self.upper.as_ref().map_or(0, Vec::len)
-            };
-            let _query_memory = controls
-                .reserve_query_memory(add(self.prefix.len(), add(lower_len, upper_len)?)?)?;
-            let mut query = Query::new().prefix(self.prefix.clone().into()).limit(1);
-            if reverse {
-                if let Some(lower) = &self.lower {
-                    query = query.start_key(lower.clone().into());
-                }
-                if let Some(last) = &self.last_key {
-                    query = query.end_key(last.get().clone());
-                } else if let Some(upper) = &self.upper {
-                    query = query.end_key(upper.clone().into());
-                }
-                query = query.reverse();
-            } else {
-                if let Some(last) = &self.last_key {
-                    let mut key = Vec::with_capacity(lower_len);
-                    key.extend_from_slice(last.get());
-                    key.push(0);
-                    query = query.start_key(key.into());
-                } else if let Some(lower) = &self.lower {
-                    query = query.start_key(lower.clone().into());
-                }
-                if let Some(upper) = &self.upper {
-                    query = query.end_key(upper.clone().into());
-                }
-            }
-            let entry = tx
-                .scan(&query)
-                .map_err(CassieError::from)?
-                .next()
-                .transpose()
-                .map_err(CassieError::from)?;
             let Some((key, raw)) = entry else {
                 self.exhausted = true;
                 break;
             };
             check_controls(controls)?;
-            midge.record_query_scan_entry();
+            read.midge.record_query_scan_entry();
             if crate::adapter::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);
             }
@@ -321,6 +286,66 @@ impl OrderedSource {
             });
         }
         Ok(())
+    }
+
+    /// Opens one scan after the last key and keeps the entries behind its first.
+    fn read_page(
+        &mut self,
+        read: &OrderedRead<'_>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<RawEntry>, CassieError> {
+        let lower_len = if read.reverse {
+            self.lower.as_ref().map_or(0, Vec::len)
+        } else {
+            self.last_key
+                .as_ref()
+                .map_or(self.lower.as_ref().map_or(0, Vec::len), |key| {
+                    key.get().len() + 1
+                })
+        };
+        let upper_len = if read.reverse {
+            self.last_key
+                .as_ref()
+                .map_or(self.upper.as_ref().map_or(0, Vec::len), |key| {
+                    key.get().len()
+                })
+        } else {
+            self.upper.as_ref().map_or(0, Vec::len)
+        };
+        let _query_memory =
+            controls.reserve_query_memory(add(self.prefix.len(), add(lower_len, upper_len)?)?)?;
+        let page = self.ahead.page_entries(1).min(read.remaining).max(1);
+        let mut query = Query::new().prefix(self.prefix.clone().into()).limit(page);
+        if read.reverse {
+            if let Some(lower) = &self.lower {
+                query = query.start_key(lower.clone().into());
+            }
+            if let Some(last) = &self.last_key {
+                query = query.end_key(last.get().clone());
+            } else if let Some(upper) = &self.upper {
+                query = query.end_key(upper.clone().into());
+            }
+            query = query.reverse();
+        } else {
+            if let Some(last) = &self.last_key {
+                let mut key = Vec::with_capacity(lower_len);
+                key.extend_from_slice(last.get());
+                key.push(0);
+                query = query.start_key(key.into());
+            } else if let Some(lower) = &self.lower {
+                query = query.start_key(lower.clone().into());
+            }
+            if let Some(upper) = &self.upper {
+                query = query.end_key(upper.clone().into());
+            }
+        }
+        read.midge.record_query_scan_opened();
+        let mut scan = read.tx.scan(&query).map_err(CassieError::from)?;
+        let first = scan.next().transpose().map_err(CassieError::from)?;
+        if first.is_some() {
+            self.ahead.fill(&mut scan, page - 1, controls);
+        }
+        Ok(first)
     }
 }
 

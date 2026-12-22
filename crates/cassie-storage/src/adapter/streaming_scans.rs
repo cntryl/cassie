@@ -26,7 +26,7 @@ pub(crate) use lane_proof::LaneProof;
 pub use lane_proof::ProvenValue;
 pub use typed_lanes::LanePage;
 
-const STORAGE_SCAN_PAGE_ENTRIES: usize = 256;
+const STORAGE_SCAN_PAGE_ENTRIES: usize = super::scan_read_ahead::PAGE_ENTRIES;
 
 impl Midge {
     /// The row-authoritative descriptor of a relation in the installed statement
@@ -163,14 +163,16 @@ pub struct MidgeRowCursor {
     include_historical_aliases: bool,
     exhausted: bool,
     pending: Option<AccountedDocument>,
+    ahead: super::scan_read_ahead::ReadAhead,
     last_key_memory: Option<QueryMemoryReservation>,
     storage: CursorStorage,
     collection: String,
     pruning: Option<super::ColumnPruning>,
     /// The integer lane proof, resolved once: schema and projection are fixed.
     lane_selection: lane_proof::LaneSelection,
-    /// The heap payload decode, planned once for the same reason.
+    /// The heap payload decode and its charge, planned once for the same reason.
     decode_plan: crate::row_blob::RowDecodePlan,
+    decode_terms: Option<ProvisionalTerms>,
     lane_cache: cached_lanes::LaneCacheState,
 }
 
@@ -210,6 +212,19 @@ impl MidgeRowCursor {
         let mut documents =
             self.next_accounted_documents(midge, 1, controls, PageRead::Ordinary)?;
         Ok(documents.pop())
+    }
+
+    /// Reads up to `limit` rows, sharing storage scans between them.
+    ///
+    /// # Errors
+    /// Returns an error if the requested documents cannot be read, decoded, or admitted.
+    pub fn next_accounted_rows(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Vec<AccountedDocument>, CassieError> {
+        self.next_accounted_documents(midge, limit, controls, PageRead::Ordinary)
     }
 
     ///
@@ -310,31 +325,39 @@ impl MidgeRowCursor {
     ) -> Result<(), CassieError> {
         check_controls(controls)?;
         let remaining = result_limit.saturating_sub(documents.len());
-        let storage_limit = remaining.clamp(1, STORAGE_SCAN_PAGE_ENTRIES);
-        let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
-        let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
-        if matches!(read, PageRead::Typed) {
+        // A page comes from the entries read ahead or else from one new scan.
+        let mut ahead = std::mem::take(&mut self.ahead);
+        let mut storage_limit = 0;
+        let mut opened = None;
+        if ahead.is_empty() {
+            storage_limit = ahead.page_entries(remaining);
+            let (mut query_key_memory, query) =
+                self.query_for_next_page(controls, storage_limit)?;
+            midge.record_query_scan_opened();
+            let scan = self.tx.scan(&query).map_err(CassieError::from)?;
             // Midge owns its start bound but shares the query's prefix.
             // Retain that charge until the iterator drops.
             drop(query);
             query_key_memory.shrink_to(self.prefix.len());
+            opened = Some((scan, query_key_memory));
         }
         let mut scanned_entries = 0usize;
         // The schema, projection and alias mode stay fixed for this page.
-        // Resolve their charge only when a heap row reaches admission.
-        let mut terms = None;
         let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
             check_controls(controls)?;
-            let Some(entry) = scan.next() else {
-                if scanned_entries < storage_limit {
+            let entry = match opened.as_mut() {
+                Some((scan, _)) => scan.next().transpose().map_err(CassieError::from)?,
+                None => ahead.pop(),
+            };
+            let Some((raw_key, raw_value)) = entry else {
+                if opened.is_some() && scanned_entries < storage_limit {
                     self.exhausted = true;
                 }
                 break;
             };
             check_controls(controls)?;
-            let (raw_key, raw_value) = entry.map_err(CassieError::from)?;
             scanned_entries = scanned_entries.saturating_add(1);
             if let Some(pruning) = self.pruning.as_mut() {
                 if let Some(last_skipped) = pruning.skip_to(midge, &self.tx, &raw_key, controls)? {
@@ -342,6 +365,8 @@ impl MidgeRowCursor {
                     self.last_key = Some(last_skipped);
                     self.last_key_memory = Some(memory);
                     self.resume_at_last_key = false;
+                    ahead.discard();
+                    opened = None;
                     break;
                 }
             }
@@ -365,7 +390,7 @@ impl MidgeRowCursor {
             }
 
             let retained_bytes = accounted_page::provisional_page_bytes(
-                &mut terms,
+                &mut self.decode_terms,
                 &self.row_schema,
                 self.projection.as_ref(),
                 self.include_historical_aliases,
@@ -375,30 +400,45 @@ impl MidgeRowCursor {
             let Some(document) = AccountedDocument::try_build_fresh_decode_optional(
                 controls,
                 retained_bytes,
-                || {
-                    let Some(id) = key_encoding::utf8_suffix_after_prefix(&raw_key, &self.prefix)
-                    else {
-                        return Ok(None);
-                    };
-                    if id.is_empty() {
-                        return Ok(None);
-                    }
-                    if let (PageRead::Typed, Some(fields)) = (read, self.projection.as_ref()) {
-                        if let Some(payload) = integers.decode(&self.row_schema, fields, &raw_value)
-                        {
-                            return Ok(Some(DocumentRef { id, payload }));
-                        }
-                    }
-                    let payload = self.decode_heap_payload(&raw_value)?;
-                    Ok(Some(DocumentRef { id, payload }))
-                },
+                || self.decode_heap_row(&raw_key, &raw_value, read, &integers),
             )?
             else {
                 continue;
             };
             push_accounted_document(documents, document)?;
         }
+        if let Some((scan, _)) = opened.as_mut().filter(|_| !self.exhausted) {
+            ahead.fill(
+                scan,
+                storage_limit.saturating_sub(scanned_entries),
+                controls,
+            );
+        }
+        self.exhausted |= ahead.is_empty() && ahead.ends_range();
+        self.ahead = ahead;
         Ok(())
+    }
+
+    /// Decodes one heap row, or nothing for a key that names no document.
+    fn decode_heap_row(
+        &self,
+        raw_key: &[u8],
+        raw_value: &[u8],
+        read: PageRead,
+        integers: &projection::PageIntegers,
+    ) -> Result<Option<DocumentRef>, CassieError> {
+        let Some(id) = key_encoding::utf8_suffix_after_prefix(raw_key, &self.prefix)
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(None);
+        };
+        if let (PageRead::Typed, Some(fields)) = (read, self.projection.as_ref()) {
+            if let Some(payload) = integers.decode(&self.row_schema, fields, raw_value) {
+                return Ok(Some(DocumentRef { id, payload }));
+            }
+        }
+        let payload = self.decode_heap_payload(raw_value)?;
+        Ok(Some(DocumentRef { id, payload }))
     }
 
     fn decode_heap_payload(&self, raw_value: &[u8]) -> Result<serde_json::Value, CassieError> {
@@ -532,12 +572,14 @@ impl Midge {
             include_historical_aliases,
             exhausted: false,
             pending: None,
+            ahead: super::scan_read_ahead::ReadAhead::default(),
             last_key_memory: None,
             storage: CursorStorage::new(column_store, traversal),
             collection,
             pruning: None,
             lane_selection: lane_proof::LaneSelection::Unresolved,
             decode_plan,
+            decode_terms: None,
             lane_cache: cached_lanes::LaneCacheState::default(),
         })
     }

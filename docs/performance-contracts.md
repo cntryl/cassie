@@ -123,12 +123,23 @@ planning, storage caches and total process RSS are separate observations.
 
 The typed document reader can fill its requested RowStore batch directly
 from the pinned cursor when the session has no staged changes and neither
-cursor holds a pending row. Zero demand leaves the cursor untouched. Each
-Midge scan requests at most 256 entries and never exceeds the remaining
-document demand. A full page does not probe the next key to establish
-exhaustion. Staged changes, either pending row and column sources retain
-the ordinary session merge. Other cursor callers retain their existing
-read behavior.
+cursor holds a pending row. Zero demand leaves the cursor untouched. A
+full page does not probe the next key to establish exhaustion. Staged
+changes, either pending row and column sources retain the ordinary session
+merge.
+
+Row cursors share storage scans between rows. Opening a Midge scan searches
+every memtable and every overlapping file, so its cost grows with recent
+writes to any table; a scan per row made every read slower after a write
+burst. Each scan requests the caller's demand or the cursor's next page,
+whichever is larger, and never more than 256 entries. Pages grow from 2
+entries to 8, 32, 128 and 256, so a cursor that stops early has read little
+it did not use, and an ordered cursor never reads past its row limit.
+Entries beyond the demand wait undecoded in the cursor, so a damaged row is
+reported only when it is reached. They hold at most 64 KiB of query memory
+or a sixteenth of the budget, whichever is smaller, and none once the
+request has used half its budget. Each entry gives its bytes back when it is
+taken. `query_scans_opened_for_diagnostics` counts the scans.
 
 The direct batch keeps per-entry interruption checks, scan hooks, historical
 field projection and admission before decoding. Once the iterator owns
@@ -139,10 +150,10 @@ document covers its page slot through conversion. Midge applies its
 ordinary bounded scan cache policy. Report scan starts, visited keys and
 completed typed batches separately for first and repeated reads.
 
-Each heap page computes the projection's expansion factor and field
-overhead when its first row needs a provisional reservation. The page
-can reuse those two values while the schema, projection and alias mode
-stay fixed. Each row still checks its own key and payload sizes, reserves
+A heap cursor computes the projection's expansion factor and field
+overhead when its first row needs a provisional reservation. It reuses
+those two values because its schema, projection and alias mode stay
+fixed. Each row still checks its own key and payload sizes, reserves
 memory before decoding and adjusts the charge to the decoded size.
 
 After admission and a valid document ID, a typed heap page can resolve

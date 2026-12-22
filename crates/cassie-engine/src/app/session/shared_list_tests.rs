@@ -226,18 +226,31 @@ fn should_drop_a_chunk_that_loses_its_last_entry() {
 }
 
 #[test]
-fn should_read_onwards_from_a_missing_entry() {
+fn should_read_any_range_from_either_side() {
     // Arrange
     let list = filled(300);
-    let at = list
-        .search(|entry| entry.0.cmp(&301))
-        .expect_err("odd keys are absent");
+    let keys = (0..300).map(|key| key * 2).collect::<Vec<_>>();
+    let bounds = [0, 1, 126, 127, 128, 129, 300, 301, 598, 599, 900];
+    let position = |key: u32| list.lower_bound(|entry| entry.0.cmp(&key));
 
-    // Act
-    let rest = list.iter_from(at).map(|pair| pair.0).collect::<Vec<_>>();
+    for from in bounds {
+        for below in bounds {
+            // Act
+            let rows = || list.between(position(from), position(below));
+            let forwards = rows().map(|pair| pair.0).collect::<Vec<_>>();
+            let backwards = rows().rev().map(|pair| pair.0).collect::<Vec<_>>();
 
-    // Assert
-    assert_eq!(rest, (151..300).map(|key| key * 2).collect::<Vec<_>>());
+            // Assert
+            let wanted = keys.iter().copied();
+            let mut expected = wanted
+                .filter(|key| (from..below).contains(key))
+                .collect::<Vec<_>>();
+            assert_eq!(forwards, expected, "{from}..{below}");
+            expected.reverse();
+            assert_eq!(backwards, expected, "{from}..{below} from the end");
+        }
+    }
+    assert_eq!(list.between(position(0), list.end()).count(), 300);
 }
 
 #[test]

@@ -38,8 +38,6 @@ impl<E> Default for SharedList<E> {
 }
 
 impl<E> SharedList<E> {
-    pub(super) const CHUNK_ENTRIES: usize = CHUNK_ENTRIES;
-
     /// One chunk with its shared header, and its slot in a directory that has
     /// just doubled while the previous one is still being copied.
     pub(super) const CHUNK_BYTES: usize = CHUNK_ENTRIES * size_of::<E>()
@@ -74,9 +72,12 @@ impl<E> SharedList<E> {
     }
 
     pub(super) fn get(&self, order: impl Fn(&E) -> Ordering) -> Option<&E> {
-        self.search(order)
-            .ok()
-            .map(|at| &self.chunks[at.chunk][at.slot])
+        self.search(order).ok().map(|at| self.at(at))
+    }
+
+    /// The entry that `search` found.
+    pub(super) fn at(&self, at: Position) -> &E {
+        &self.chunks[at.chunk][at.slot]
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &E> + '_ {
@@ -101,13 +102,44 @@ impl<E> SharedList<E> {
         Some((&self.chunks.get(at.chunk + 1)?[0], next))
     }
 
-    /// The entries from `at` onwards.
-    pub(super) fn iter_from(&self, mut at: Position) -> impl Iterator<Item = &E> + '_ {
-        std::iter::from_fn(move || {
-            let (entry, next) = self.entry_from(at)?;
-            at = next;
-            Some(entry)
-        })
+    /// Where the first entry is that does not precede the wanted one. `order`
+    /// compares an entry with the wanted one.
+    pub(super) fn lower_bound(&self, order: impl Fn(&E) -> Ordering) -> Position {
+        // No entry is equal, so the search ends between two of them.
+        let (Ok(at) | Err(at)) = self.search(|entry| order(entry).then(Ordering::Greater));
+        at
+    }
+
+    /// The position behind the last entry.
+    pub(super) fn end(&self) -> Position {
+        Position {
+            chunk: self.chunks.len(),
+            slot: 0,
+        }
+    }
+
+    /// The entries from `start` up to `end`, readable from either side.
+    pub(super) fn between(
+        &self,
+        start: Position,
+        end: Position,
+    ) -> impl DoubleEndedIterator<Item = &E> + '_ {
+        let last = self.chunks.len().min(end.chunk + 1);
+        self.chunks
+            .get(start.chunk..last)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .flat_map(move |(index, entries)| {
+                let chunk = start.chunk + index;
+                let from = if chunk == start.chunk { start.slot } else { 0 };
+                let to = if chunk == end.chunk {
+                    end.slot
+                } else {
+                    entries.len()
+                };
+                entries.get(from..to).unwrap_or_default()
+            })
     }
 
     /// Visits every entry that differs between `base` and this version, in

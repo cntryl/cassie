@@ -3,14 +3,45 @@
 
 use super::{Cassie, CassieSession, Expr, HashSet, QueryError, Value};
 use crate::catalog::CatalogQueryIndexes;
+use cassie_core::request::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{ScalarIndexScanHit, ScalarIndexScanRequest};
 
 /// Row ids returned by a scalar index probe, with the memory that holds them.
+#[derive(Default)]
 pub(super) struct ControlledScalarCandidates {
     pub(super) ids: HashSet<String>,
     pub(super) memory: Vec<QueryMemoryReservation>,
+}
+
+impl ControlledScalarCandidates {
+    pub(super) fn of_hits(
+        hits: AccountedVec<ScalarIndexScanHit>,
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, QueryError> {
+        let (hits, hit_memory) = hits.into_parts();
+        let retained_bytes = hits.iter().fold(0usize, |bytes, hit| {
+            bytes
+                .saturating_add(std::mem::size_of::<String>())
+                .saturating_add(3 * std::mem::size_of::<usize>())
+                .saturating_add(hit.id.len())
+        });
+        let id_memory = controls.reserve_query_memory(retained_bytes)?;
+        Ok(Self {
+            ids: hits.into_iter().map(|hit| hit.id).collect(),
+            memory: vec![QueryMemoryReservation::from_core(hit_memory), id_memory],
+        })
+    }
+
+    pub(super) fn add(&mut self, other: Self) {
+        self.ids.extend(other.ids);
+        self.memory.extend(other.memory);
+    }
+
+    pub(super) fn keep_common(&mut self, other: &Self) {
+        self.ids.retain(|id| other.ids.contains(id));
+    }
 }
 
 /// Probes the eligible scalar index of `field` for rows whose key equals `value`.
@@ -64,6 +95,7 @@ pub(super) fn probe_scalar_equality(
     }
     probe_scalar_index_prefixes(
         cassie,
+        session,
         &index,
         probe_values.into_iter().map(|value| vec![value]),
         controls,
@@ -71,41 +103,28 @@ pub(super) fn probe_scalar_equality(
     .map(Some)
 }
 
-pub(super) fn probe_scalar_index_prefixes(
+fn probe_scalar_index_prefixes(
     cassie: &Cassie,
+    session: Option<&CassieSession>,
     index: &crate::catalog::IndexMeta,
     prefixes: impl IntoIterator<Item = Vec<serde_json::Value>>,
     controls: &QueryExecutionControls,
 ) -> Result<ControlledScalarCandidates, QueryError> {
-    let mut ids = HashSet::new();
-    let mut memory = Vec::new();
+    let mut candidates = ControlledScalarCandidates::default();
     for equality_prefix in prefixes {
-        let hits = cassie
-            .midge
-            .scan_scalar_index_controlled(
-                index,
-                &cassie_storage::adapter::ScalarIndexScanRequest {
-                    equality_prefix,
-                    ..cassie_storage::adapter::ScalarIndexScanRequest::default()
-                },
-                &controls.storage_request(),
-            )
-            .map_err(QueryError::from)?;
-        let (hits, hit_memory) = hits.into_parts();
-        let retained_bytes = hits.iter().fold(0usize, |bytes, hit| {
-            bytes
-                .saturating_add(std::mem::size_of::<String>())
-                .saturating_add(3 * std::mem::size_of::<usize>())
-                .saturating_add(hit.id.len())
-        });
-        let id_memory = controls.reserve_query_memory(retained_bytes)?;
-        ids.extend(hits.into_iter().map(|hit| hit.id));
-        memory.push(cassie_runtime::controls::QueryMemoryReservation::from_core(
-            hit_memory,
-        ));
-        memory.push(id_memory);
+        let hits = cassie.scan_index(
+            session,
+            &index.collection,
+            index,
+            &ScalarIndexScanRequest {
+                equality_prefix,
+                ..ScalarIndexScanRequest::default()
+            },
+            controls,
+        )?;
+        candidates.add(ControlledScalarCandidates::of_hits(hits, controls)?);
     }
-    Ok(ControlledScalarCandidates { ids, memory })
+    Ok(candidates)
 }
 
 /// The JSON form of a literal or bound parameter, when it has one.

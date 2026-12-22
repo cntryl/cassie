@@ -1,7 +1,8 @@
 //! Unique point reads through a SQL materialized view's published output.
 use super::{
-    execute_scalar_spec, projected_read, selected_scalar_spec, BatchRow, Cassie, Expr, IndexMeta,
-    LogicalPlan, QueryError, ScalarIndexPlanPath, ScalarIndexPredicateResolution,
+    execute_scalar_spec, projected_read, selected_scalar_spec, BatchRow, Cassie, Expr, IndexChoice,
+    IndexMeta, IndexUse, LogicalPlan, QueryError, ScalarIndexPlanPath,
+    ScalarIndexPredicateResolution,
 };
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::sql::ast::{BinaryOp, QuerySource};
@@ -150,10 +151,14 @@ pub(in crate::executor::execution) fn execute(
     }
     output.clone_into(&mut projected.collection);
     let covered = cassie_planner::physical::plan_is_covered_by_index(plan, &index);
-    let Some(spec) = selected_scalar_spec(
-        env.cassie, projected, plan, env.params, index, covered, false,
-    )?
-    else {
+    let not_null_fields = env.cassie.catalog.not_null_fields(output);
+    let choice = IndexChoice {
+        index,
+        covered,
+        not_null_fields: &not_null_fields,
+        use_for: IndexUse::Rows,
+    };
+    let Some(spec) = selected_scalar_spec(env.cassie, projected, plan, env.params, choice)? else {
         return Ok(None);
     };
     if spec.path != ScalarIndexPlanPath::IndexSeek {

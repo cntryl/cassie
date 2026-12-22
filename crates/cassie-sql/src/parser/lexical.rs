@@ -475,6 +475,27 @@ pub(super) fn find_top_level_span(
     start: usize,
     pattern: &str,
 ) -> Option<(usize, usize)> {
+    scan_top_level(input, 0, start, pattern)
+}
+
+/// As [`find_top_level_span`], for a `start` that is itself outside of all
+/// quotes, comments and nested syntax, as the end of an earlier match is.
+/// Finding one match after the other this way reads the input only once.
+pub(super) fn find_next_top_level_span(
+    input: &str,
+    start: usize,
+    pattern: &str,
+) -> Option<(usize, usize)> {
+    scan_top_level(input, start, start, pattern)
+}
+
+/// Finds the first match at or after `start`, reading `input` from `index`.
+fn scan_top_level(
+    input: &str,
+    mut index: usize,
+    start: usize,
+    pattern: &str,
+) -> Option<(usize, usize)> {
     if let Some(&first) = pattern
         .trim_start()
         .as_bytes()
@@ -489,7 +510,6 @@ pub(super) fn find_top_level_span(
             return None;
         }
     }
-    let mut index = 0;
     let mut depth = 0usize;
     let mut brackets = 0usize;
     let mut cases = 0usize;
@@ -576,7 +596,7 @@ pub(super) fn strip_keyword_suffix<'a>(input: &'a str, keyword: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{find_top_level_span, pattern_end};
+    use super::{find_next_top_level_span, find_top_level_span, pattern_end};
 
     #[test]
     fn should_match_keyword_patterns_across_sql_separators() {
@@ -647,6 +667,41 @@ mod tests {
 
         // Assert
         assert_eq!(spans, [None, Some((80, 84))]);
+    }
+
+    #[test]
+    fn should_find_the_same_matches_when_a_search_resumes_at_the_previous_one() {
+        // Arrange
+        let inputs = [
+            "",
+            ",",
+            "a, b,c , ,d,",
+            "1, 'x, y', \"p,q\", $q$r,s$q$, E'\\',t', 2",
+            "f(a, b), ARRAY[1, 2], (3, (4, 5)), 6",
+            "a /* , */, /* b, */ c, -- d, e\n f, g",
+            "CASE WHEN a, b THEN c END, casement, weekend, d END, e",
+            "a), b], (c, d), [e, f], g",
+            "'unclosed, a, b",
+            "é, 'ü,', Ü,\u{a0}x",
+        ];
+        let matches = |input: &str, search: fn(&str, usize, &str) -> Option<(usize, usize)>| {
+            let mut found = Vec::new();
+            let mut start = 0;
+            while let Some(span) = search(input, start, ",") {
+                found.push(span);
+                start = span.1;
+            }
+            found
+        };
+
+        // Act
+        let resumed = inputs.map(|input| matches(input, find_next_top_level_span));
+
+        // Assert
+        assert_eq!(
+            resumed,
+            inputs.map(|input| matches(input, find_top_level_span))
+        );
     }
 
     #[test]

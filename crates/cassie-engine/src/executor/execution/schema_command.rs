@@ -617,11 +617,7 @@ fn alter_table_add_constraint(
                 )?;
             let mut merged = existing;
             crate::catalog::merge_constraint_set(&mut merged, additions.clone());
-            let mut unique_indexes = super::primary_key_indexes(table, &additions);
-            unique_indexes.extend(crate::catalog::unique_constraint_indexes(table, &additions));
-            unique_indexes.extend(crate::catalog::composite_primary_key_indexes(
-                table, &additions,
-            ));
+            let mut unique_indexes = constraint_indexes(table, &additions);
             if let Some(source_index_name) = attached_index_name {
                 let constraint_name = additions
                     .iter()
@@ -644,14 +640,7 @@ fn alter_table_add_constraint(
                 cassie.catalog.unregister_index(table, &source_index_name);
                 cassie.catalog.register_index(adopted_index);
             } else {
-                for index in &mut unique_indexes {
-                    super::schema_creation::preserve_or_assign_index_catalog_oid(cassie, index)?;
-                    cassie
-                        .midge
-                        .put_index_with_held_collection_gate(index)
-                        .map_err(QueryError::from)?;
-                    super::schema_creation::refresh_jsonb_index_generation(cassie, index)?;
-                }
+                build_indexes_with_held_gate(cassie, &mut unique_indexes)?;
                 cassie
                     .midge
                     .save_constraints_with_unique_reservations(table, merged.as_slice())
@@ -663,6 +652,40 @@ fn alter_table_add_constraint(
             }
             Ok(())
         })
+}
+
+/// The indexes that back the primary key and unique `constraints` of `table`.
+fn constraint_indexes(
+    table: &str,
+    constraints: &[crate::catalog::FieldConstraint],
+) -> Vec<catalog::IndexMeta> {
+    let mut indexes = super::primary_key_indexes(table, constraints);
+    indexes.extend(crate::catalog::unique_constraint_indexes(
+        table,
+        constraints,
+    ));
+    indexes.extend(crate::catalog::composite_primary_key_indexes(
+        table,
+        constraints,
+    ));
+    indexes
+}
+
+/// Builds `indexes` from the rows of their table, whose write gate is held.
+/// The caller registers them once the statement cannot fail any more.
+fn build_indexes_with_held_gate(
+    cassie: &Cassie,
+    indexes: &mut [catalog::IndexMeta],
+) -> Result<(), QueryError> {
+    for index in indexes {
+        super::schema_creation::preserve_or_assign_index_catalog_oid(cassie, index)?;
+        cassie
+            .midge
+            .put_index_with_held_collection_gate(index)
+            .map_err(QueryError::from)?;
+        super::schema_creation::refresh_jsonb_index_generation(cassie, index)?;
+    }
+    Ok(())
 }
 
 fn alter_table_drop_constraint(

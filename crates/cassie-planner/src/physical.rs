@@ -16,6 +16,7 @@ mod aggregate_detection;
 mod column_batches;
 mod cost;
 mod feature_flags;
+mod index_conditions;
 mod index_selection;
 mod join_paths;
 mod numeric_comparison;
@@ -37,6 +38,7 @@ use feature_flags::{
     function_uses_fulltext, function_uses_vector, plan_expressions, plan_uses_fulltext,
     plan_uses_vector,
 };
+pub use index_conditions::{conditions, conditions_on_index, Condition};
 pub use index_selection::{read_operator_selection, ReadOperatorCandidate, ReadOperatorSelection};
 pub use scalar_paths::{
     scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath, ScalarIndexPlanShape,

@@ -40,6 +40,18 @@ enum KeySource {
     Index(IndexMeta),
 }
 
+impl KeySource {
+    fn of_index(index: &IndexMeta, has_jsonb_keys: bool) -> Self {
+        match plain_column(index) {
+            Some(field) if !has_jsonb_keys => Self::Column {
+                field,
+                nulls_are_equal: index.nulls_not_distinct(),
+            },
+            _ => Self::Index(index.clone()),
+        }
+    }
+}
+
 /// The key of one row under one rule, in the form storage reserves.
 #[derive(Debug, Clone)]
 pub(crate) struct UniqueKey {
@@ -78,8 +90,20 @@ impl UniqueKey {
         Ok(Self { values, encoded })
     }
 
-    pub(crate) fn encoded(&self) -> &[u8] {
-        &self.encoded
+    /// The key as an index entry of row `id` stores it.
+    pub(crate) fn into_index_entry(self, id: &str) -> Vec<u8> {
+        let mut entry = self.encoded;
+        cassie_storage::key_codec::append_index_entry_id(&mut entry, id);
+        entry
+    }
+
+    /// What the index entry of every row with this key starts with, and the
+    /// entries of no other row.
+    pub(crate) fn index_entry_prefix(&self) -> Vec<u8> {
+        let mut prefix = self.encoded.clone();
+        cassie_storage::key_codec::append_index_entry_id(&mut prefix, "");
+        prefix.pop();
+        prefix
     }
 }
 
@@ -246,6 +270,18 @@ impl UniqueRules {
 }
 
 impl Cassie {
+    /// How the rows of `collection` get their keys in `index`.
+    pub(crate) fn index_key_definition(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+    ) -> Result<Arc<KeyDefinition>, CassieError> {
+        Ok(Arc::new(KeyDefinition {
+            source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
+            row_schema: Arc::new(self.midge.row_schema(collection)?),
+        }))
+    }
+
     /// The rules that a write to `collection` has to keep.
     pub(crate) fn unique_rules(
         &self,
@@ -477,15 +513,8 @@ impl RuledTable<'_> {
         if has_jsonb_keys && midge.legacy_jsonb_unique_index(index, &self.row_schema)? {
             return Err(cassie_storage::StorageError::LegacyJsonbIndex(index.name.clone()).into());
         }
-        let source = match plain_column(index) {
-            Some(field) if !has_jsonb_keys => KeySource::Column {
-                field,
-                nulls_are_equal: index.nulls_not_distinct(),
-            },
-            _ => KeySource::Index(index.clone()),
-        };
         Ok(UniqueRule {
-            definition: self.definition(source),
+            definition: self.definition(KeySource::of_index(index, has_jsonb_keys)),
             violation: index.unique_violation_details(self.collection),
             reservations: match &stored {
                 Some(stored) if reserves_keys_of(stored, index) => {

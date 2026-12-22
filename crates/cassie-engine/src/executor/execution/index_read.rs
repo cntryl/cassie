@@ -14,10 +14,10 @@ use crate::catalog::IndexMeta;
 use crate::types::DataType;
 use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod candidates;
 pub(super) mod key_order;
 pub(super) mod materialized_view;
 pub(super) mod ordered_join;
@@ -47,6 +47,7 @@ pub(super) fn execute_scalar_index_read(
 
     if session
         .is_some_and(|session| !session.transaction_index_visible(&spec.index, &cassie.catalog))
+        || !cassie.index_scans_see_staged_rows(session, &spec.collection, controls)
     {
         return Ok(None);
     }
@@ -176,8 +177,13 @@ fn scalar_spec_hits(
         (hits, reservations)
     } else if spec.timestamp_fields.is_empty() {
         let (hits, memory) = cassie
-            .midge
-            .scan_scalar_index_controlled(&spec.index, &spec.request, &controls.storage_request())?
+            .scan_index(
+                session,
+                &spec.collection,
+                &spec.index,
+                &spec.request,
+                controls,
+            )?
             .into_parts();
         (hits, vec![memory])
     } else {
@@ -186,6 +192,7 @@ fn scalar_spec_hits(
         };
         let Some(hits) = key_order::timestamp_page(
             cassie,
+            session,
             &spec.index,
             &spec.request,
             &spec.timestamp_fields,
@@ -264,7 +271,9 @@ fn scalar_index_read_spec(
     else {
         return Ok(None);
     };
-    if session.is_some_and(|session| session.has_collection_changes(&projected.collection)) {
+    if for_ordered_join
+        && session.is_some_and(|session| session.has_collection_changes(&projected.collection))
+    {
         return Ok(None);
     }
 
@@ -298,15 +307,37 @@ fn scalar_index_read_spec(
     else {
         return Ok(None);
     };
-    selected_scalar_spec(
-        cassie,
-        projected,
-        plan,
-        params,
+    let choice = IndexChoice {
         index,
-        covered_index,
-        for_ordered_join,
-    )
+        covered: covered_index,
+        not_null_fields: &not_null_fields,
+        use_for: if for_ordered_join {
+            IndexUse::OrderedJoin
+        } else {
+            IndexUse::Rows
+        },
+    };
+    selected_scalar_spec(cassie, projected, plan, params, choice)
+}
+
+/// What a scan of an index is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndexUse {
+    /// The rows of the plan.
+    Rows,
+    /// The rows of the plan, in the order of a join key.
+    OrderedJoin,
+    /// The ids of rows that the reader fetches and checks. It asks for zeros
+    /// of either sign itself.
+    Candidates,
+}
+
+struct IndexChoice<'a> {
+    index: IndexMeta,
+    covered: bool,
+    /// Columns that are not `NULL` in any row that the filter accepts.
+    not_null_fields: &'a BTreeSet<String>,
+    use_for: IndexUse,
 }
 
 fn selected_scalar_spec(
@@ -314,12 +345,15 @@ fn selected_scalar_spec(
     projected: projected_read::ProjectedFilteredReadSpec,
     plan: &LogicalPlan,
     params: &[Value],
-    index: IndexMeta,
-    covered_index: bool,
-    for_ordered_join: bool,
+    choice: IndexChoice<'_>,
 ) -> Result<Option<ScalarIndexReadSpec>, QueryError> {
-    let not_null_fields = cassie.catalog.not_null_fields(&projected.collection);
-    let Some(mut shape) = scalar_index_plan_shape(plan, &index, &not_null_fields) else {
+    let IndexChoice {
+        index,
+        covered,
+        not_null_fields,
+        use_for,
+    } = choice;
+    let Some(mut shape) = scalar_index_plan_shape(plan, &index, not_null_fields) else {
         return Ok(None);
     };
     let new_partial_conjunct = index.predicate.as_deref().is_some_and(|predicate| {
@@ -327,7 +361,7 @@ fn selected_scalar_spec(
             .as_ref()
             .is_some_and(|filter| serde_json::to_string(filter).is_ok_and(|s| s != predicate))
     });
-    let timestamp_fields = if for_ordered_join || new_partial_conjunct {
+    let timestamp_fields = if use_for == IndexUse::OrderedJoin || new_partial_conjunct {
         let Some(fields) = key_order::timestamp_fields(cassie, &index, &shape) else {
             return Ok(None);
         };
@@ -360,7 +394,9 @@ fn selected_scalar_spec(
     if filter_binds_non_finite_param(plan.filter.as_ref(), params) {
         return Ok(None);
     }
-    if scalar_index_reads_unsafe_numeric_bounds(cassie, &projected.collection, &index, plan, params)
+    if use_for != IndexUse::Candidates
+        && scalar_index_reads_float_zero(cassie, &projected.collection, &index, plan, params)
+        || scalar_index_reads_unsafe_expression_bounds(&index, plan, params)
     {
         // LexKey keeps -0.0 and +0.0 as distinct ordered keys, while SQL
         // comparisons treat them as equal. Expression-index metadata also
@@ -381,7 +417,7 @@ fn selected_scalar_spec(
         scan_fields: projected.scan_fields,
         request,
         path: shape.path,
-        covered: covered_index,
+        covered,
         sort_applied: plan.order.is_empty() || shape.order_satisfied,
         null_keys: shape.null_keys,
         predicate_resolution,
@@ -389,33 +425,33 @@ fn selected_scalar_spec(
     }))
 }
 
-fn scalar_index_reads_unsafe_numeric_bounds(
+fn scalar_index_reads_float_zero(
     cassie: &Cassie,
     collection: &str,
     index: &IndexMeta,
     plan: &LogicalPlan,
     params: &[Value],
 ) -> bool {
-    let Some(filter) = plan.filter.as_ref() else {
-        return false;
-    };
+    concrete_constraints(plan.filter.as_ref(), params, FieldBoundEncoding::Original).is_some_and(
+        |constraints| {
+            index.normalized_fields().iter().any(|field| {
+                let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+                cassie.catalog.field_type(collection, &field) == Some(DataType::Float)
+                    && constraints
+                        .get(&field)
+                        .is_some_and(constraint_contains_zero)
+            })
+        },
+    )
+}
 
-    let field_constraint_reads_zero =
-        concrete_constraints(Some(filter), params, FieldBoundEncoding::Original).is_some_and(
-            |constraints| {
-                index.normalized_fields().iter().any(|field| {
-                    cassie.catalog.field_type(
-                        collection,
-                        &crate::sql::ColumnIdentifierPath::stored_field_key(field),
-                    ) == Some(DataType::Float)
-                        && constraints
-                            .get(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
-                            .is_some_and(constraint_contains_zero)
-                })
-            },
-        );
-    let expression_constraint_reads_numeric = !index.expressions.is_empty()
-        && expression_index_constraints(Some(filter), params, FieldBoundEncoding::Original)
+fn scalar_index_reads_unsafe_expression_bounds(
+    index: &IndexMeta,
+    plan: &LogicalPlan,
+    params: &[Value],
+) -> bool {
+    !index.expressions.is_empty()
+        && expression_index_constraints(plan.filter.as_ref(), params, FieldBoundEncoding::Original)
             .is_some_and(|constraints| {
                 index.normalized_expressions().iter().any(|expression| {
                     constraints
@@ -423,9 +459,7 @@ fn scalar_index_reads_unsafe_numeric_bounds(
                         .get(expression)
                         .is_some_and(constraint_contains_unsafe_expression_bound)
                 })
-            });
-
-    field_constraint_reads_zero || expression_constraint_reads_numeric
+            })
 }
 
 fn constraint_contains_zero(constraint: &ConcreteConstraint) -> bool {

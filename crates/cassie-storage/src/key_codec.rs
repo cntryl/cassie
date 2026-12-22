@@ -125,6 +125,12 @@ fn canonicalize_json_object_keys(value: &serde_json::Value) -> serde_json::Value
     }
 }
 
+/// Ends the key of a scalar index entry with the row the entry is for.
+pub fn append_index_entry_id(key: &mut Vec<u8>, id: &str) {
+    key.push(LexKey::SEPARATOR);
+    append_terminated_component(key, id.as_bytes());
+}
+
 fn append_terminated_component(key: &mut Vec<u8>, bytes: &[u8]) {
     for byte in bytes {
         match *byte {

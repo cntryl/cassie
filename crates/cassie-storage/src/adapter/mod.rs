@@ -502,6 +502,7 @@ pub use scalar_indexes::{
 mod storage_config;
 pub use scalar_indexes::{
     PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
+    StagedIndexRow, StagedIndexRows,
 };
 mod namespaces;
 mod scan_read_ahead;

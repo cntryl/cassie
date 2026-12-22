@@ -448,7 +448,17 @@ owning issues and assembly/PR records.
 
 ## Retrieval Access Paths
 
-Single-table `UPDATE` and `DELETE` fetch only keyed candidate rows, charging just those rows to the query memory budget, when the `WHERE` clause has a top-level `AND` conjunct `_id = value` (a point read) or `column = value` conjuncts over eligible unpredicated scalar-indexed `INT`, `TEXT`, `BOOLEAN` or `FLOAT` columns whose bound value has the column's exact shape (indexes are intersected). The full filter is still applied to every fetched row. They scan the whole table when no conjunct qualifies (including `OR`, `NULL` or coerced keys, partial indexes and joined statements), when the target is column-store, or when an index names a row that no longer exists. With staged changes on a RowStore table, an eligible composite scalar-index equality prefix uses a pinned native statement snapshot and the captured transaction overlay. The operator admits probe key scratch to the query budget, merges committed hits and staged changes in storage identity order, and applies the complete original mutation filter before changing rows. Other staged shapes retain the ordinary scan. `read_paths.dml_keyed_row_lookups_total` and `read_paths.dml_full_scan_total` count each outcome.
+Single-table `UPDATE` and `DELETE` fetch only the rows that an index names, charging just those rows to the query memory budget, and apply the complete filter to every fetched row. An index is usable as soon as it covers one top-level `AND` condition of the `WHERE` clause:
+
+- `_id = value` is a point read.
+- A comparison (`=`, `<`, `<=`, `>`, `>=`, `BETWEEN`) uses an index when it covers the index's leading keys. Later keys count while every key before them is compared by equality. Expression indexes and partial indexes whose predicate the filter implies qualify too.
+- An `IN` list or an `OR` uses an index when every alternative does.
+
+When several indexes qualify, each is read a little further in turn until one is finished, so the smallest answer decides the cost. The others are intersected with it while that takes less work than fetching the rows. The statement scans the table when no condition qualifies, when the indexes name more than a third of the table's rows (128 rows are always allowed), when the statement is joined, when the target is column-store, or when an index names a row that no longer exists. A bound has to be a constant of the column's own type; a comparison with a cast or a computed value does not use an index. `read_paths.dml_keyed_row_lookups_total` and `read_paths.dml_full_scan_total` count each outcome.
+
+### Index reads inside a transaction
+
+A transaction that has changed a table still reads it through its scalar indexes. The scan merges the stored entries with the entries that the staged rows would have, in key order, and leaves out the stored entries of rows that the transaction changed or deleted. This serves `SELECT`, `UPDATE` and `DELETE` alike, so the cost of a read by key does not grow with the table. The merged entries are charged to query memory. Column-store tables, joins and aggregates over a changed table still read the table's rows.
 
 For plain READ COMMITTED DELETE that only reads its target rows, admission and the fresh write-gated recheck retain staged changes from the target collection. The admitted IDs and row claims survive the wait, and the admission snapshot drops before recheck. Joined DELETE, data-reading expressions, and modifying CTEs keep their existing statement-start read ownership.
 

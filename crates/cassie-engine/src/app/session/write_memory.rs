@@ -270,7 +270,7 @@ pub(super) fn remove_row(
     if rows.len() == 1 {
         return WriteMap::make_mut(writes, controls)?.remove(collection);
     }
-    staged_rows(writes, collection, controls)?.remove(id, controls)
+    staged_rows(writes, collection, controls)?.remove(id)
 }
 
 pub(super) fn without_collection(

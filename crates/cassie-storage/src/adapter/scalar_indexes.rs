@@ -20,6 +20,8 @@ mod probe_cache;
 mod reservation_owner;
 mod scan;
 pub use scan::PreparedScalarIndexScan;
+mod staged;
+pub use staged::{StagedIndexRow, StagedIndexRows};
 
 use self::codec::encode_covering_fields;
 

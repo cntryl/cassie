@@ -10,9 +10,7 @@ use super::{
     check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, ScalarIndexReadSpec,
 };
 use cassie_core::request::RequestMemoryReservation;
-use cassie_storage::adapter::{
-    QueryStorageRequest, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
-};
+use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest};
 
 /// The most distinct leading values a suffix range read will visit. Past it the
 /// per-value seeks cost more than the scan they replace.
@@ -50,7 +48,9 @@ pub(super) fn suffix_range_hits(
         return Ok(None);
     }
 
-    let storage = controls.storage_request();
+    let scan = |request: &ScalarIndexScanRequest| {
+        cassie.scan_index(session, &spec.collection, &spec.index, request, controls)
+    };
     let mut hits = Vec::new();
     let mut reservations = Vec::new();
     let mut previous: Option<i64> = None;
@@ -66,10 +66,7 @@ pub(super) fn suffix_range_hits(
             reverse: false,
             limit: Some(1),
         };
-        let first = cassie
-            .midge
-            .scan_scalar_index_controlled(&spec.index, &next, &storage)?;
-        let (first, _first_memory) = first.into_parts();
+        let (first, _first_memory) = scan(&next)?.into_parts();
         let Some(first) = first.first() else {
             break;
         };
@@ -93,10 +90,7 @@ pub(super) fn suffix_range_hits(
             equality_prefix: vec![serde_json::Value::from(value)],
             ..spec.request.clone()
         };
-        let part = cassie
-            .midge
-            .scan_scalar_index_controlled(&spec.index, &range, &storage)?;
-        let (part, memory) = part.into_parts();
+        let (part, memory) = scan(&range)?.into_parts();
         hits.extend(part);
         reservations.push(memory);
         previous = Some(value);

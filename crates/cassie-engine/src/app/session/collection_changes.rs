@@ -13,7 +13,7 @@ use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::CassieError;
 
 use super::shared_list::{Position, SharedList};
-use super::staged_keys::StagedKeys;
+use super::staged_keys::{KeyedRow, StagedKeys};
 use super::{CassieSession, Mutex, StagedWriteSnapshot, TransactionRowChange};
 use crate::app::unique_rules::{KeyDefinition, UniqueKey};
 
@@ -103,7 +103,19 @@ impl CollectionChanges {
         if self.is_empty() {
             return Ok(None);
         }
-        self.keys.lock().find(&self.rows, definition, key, except)
+        self.keys
+            .lock()
+            .find(&self.rows, self.memory.as_ref(), definition, key, except)
+    }
+
+    /// The staged rows that have a key under `definition`, in key order.
+    pub(super) fn in_key_order(
+        &self,
+        definition: &Arc<KeyDefinition>,
+    ) -> Result<SharedList<KeyedRow>, CassieError> {
+        self.keys
+            .lock()
+            .in_key_order(&self.rows, self.memory.as_ref(), definition)
     }
 
     /// Everything this version keeps alive.
@@ -150,7 +162,7 @@ impl CollectionChanges {
             return Ok(Self::default());
         }
         let memory = self.sibling_memory(self.retained_bytes()?, controls)?;
-        let keys = self.keys.lock().fork(controls)?;
+        let keys = self.keys.lock().fork(memory.as_ref())?;
         Ok(Self {
             rows: self.rows.clone(),
             row_bytes: self.row_bytes,
@@ -210,7 +222,7 @@ impl CollectionChanges {
     ) -> Result<(), CassieError> {
         match other.row(id) {
             Some(row) => self.put(row.bytes, controls, || Arc::clone(row)),
-            None => self.remove(id, controls),
+            None => self.remove(id),
         }
     }
 
@@ -236,33 +248,33 @@ impl CollectionChanges {
     ) -> Result<(), CassieError> {
         // A full chunk splits before the replaced row is released.
         self.reserve(sum(&[bytes, Rows::CHUNK_BYTES])?, controls)?;
-        self.keys.get_mut().reserve_record(controls)?;
         let row = row();
-        let replaced = match self.rows.search(|other| other.id.cmp(&row.id)) {
-            Ok(at) => Some(self.rows.replace(at, Arc::clone(&row))),
-            Err(at) => {
-                self.rows.insert(at, Arc::clone(&row));
-                None
-            }
-        };
+        let position = self.rows.search(|other| other.id.cmp(&row.id));
+        let keys = self.keys.get_mut().prepare(
+            position.ok().map(|at| self.rows.at(at)),
+            Some(&row),
+            self.memory.as_ref(),
+        )?;
         self.row_bytes += bytes;
-        self.row_bytes -= replaced.as_ref().map_or(0, |row| row.bytes);
-        self.keys.get_mut().record(replaced.as_ref(), Some(&row));
+        match position {
+            Ok(at) => self.row_bytes -= self.rows.replace(at, row).bytes,
+            Err(at) => self.rows.insert(at, row),
+        }
+        self.keys.get_mut().apply(keys);
         self.release()
     }
 
-    pub(super) fn remove(
-        &mut self,
-        id: &str,
-        controls: Option<&QueryExecutionControls>,
-    ) -> Result<(), CassieError> {
+    pub(super) fn remove(&mut self, id: &str) -> Result<(), CassieError> {
         let Ok(at) = self.rows.search(|row| row.id.as_str().cmp(id)) else {
             return Ok(());
         };
-        self.keys.get_mut().reserve_record(controls)?;
-        let removed = self.rows.remove(at);
-        self.row_bytes -= removed.bytes;
-        self.keys.get_mut().record(Some(&removed), None);
+        let removed = Some(self.rows.at(at));
+        let keys = self
+            .keys
+            .get_mut()
+            .prepare(removed, None, self.memory.as_ref())?;
+        self.row_bytes -= self.rows.remove(at).bytes;
+        self.keys.get_mut().apply(keys);
         self.release()
     }
 

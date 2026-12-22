@@ -9,6 +9,7 @@ use super::codec::{
     covering_fields_retained_bytes, decode_covering_fields, integer_covering_fields,
 };
 use super::probe_cache::{self, ProbeKey};
+use super::staged::StagedIndexRows;
 use super::{CassieError, Midge, ScalarIndexScanHit, ScalarIndexScanRequest};
 use crate::adapter::key_encoding;
 
@@ -49,8 +50,23 @@ impl Midge {
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
     ) -> Result<AccountedVec<ScalarIndexScanHit>, CassieError> {
+        self.scan_scalar_index_with_staged(index, request, None, controls)
+    }
+
+    /// As [`Self::scan_scalar_index_controlled`], with the rows a transaction
+    /// has staged in place of the stored versions of them.
+    ///
+    /// # Errors
+    /// Returns index read, range validation, or request-control errors.
+    pub fn scan_scalar_index_with_staged(
+        &self,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        staged: Option<&dyn StagedIndexRows>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<AccountedVec<ScalarIndexScanHit>, CassieError> {
         let mut hits = AccountedVec::try_new(controls.memory())?;
-        self.visit_scalar_entries(index, request, controls, |index, key, raw_value| {
+        self.visit_scalar_entries(index, request, staged, controls, |index, key, raw_value| {
             hits.try_push_with_result(scalar_index_hit_variable_bytes(key, raw_value)?, || {
                 decode_scalar_index_hit(index, key, raw_value)
             })?;
@@ -68,9 +84,25 @@ impl Midge {
         index: &IndexMeta,
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
+        visit: impl FnMut(crate::adapter::DocumentRef) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        self.visit_scalar_index_documents_with_staged(index, request, None, controls, visit)
+    }
+
+    /// As [`Self::visit_scalar_index_documents`], with the rows a transaction
+    /// has staged in place of the stored versions of them.
+    ///
+    /// # Errors
+    /// Returns index read, request-control, or visitor errors.
+    pub fn visit_scalar_index_documents_with_staged<E: From<CassieError>>(
+        &self,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        staged: Option<&dyn StagedIndexRows>,
+        controls: &StorageRequestContext<'_>,
         mut visit: impl FnMut(crate::adapter::DocumentRef) -> Result<bool, E>,
     ) -> Result<(), E> {
-        self.visit_scalar_entries(index, request, controls, |index, key, raw_value| {
+        self.visit_scalar_entries(index, request, staged, controls, |index, key, raw_value| {
             let _memory =
                 controls.reserve_query_memory(scalar_index_hit_variable_bytes(key, raw_value)?)?;
             let hit = decode_scalar_index_hit(index, key, raw_value)?;
@@ -93,7 +125,7 @@ impl Midge {
         controls: &StorageRequestContext<'_>,
         mut visit: impl FnMut(String) -> Result<bool, E>,
     ) -> Result<(), E> {
-        self.visit_scalar_entries(index, request, controls, |index, key, raw_value| {
+        self.visit_scalar_entries(index, request, None, controls, |index, key, raw_value| {
             id_hit(controls, index, key, raw_value, &mut visit)
         })
     }
@@ -111,7 +143,7 @@ impl Midge {
         limit: u64,
     ) -> Result<bool, CassieError> {
         let mut entries = 0_u64;
-        self.visit_scalar_entries(index, request, controls, |_, _, _| {
+        self.visit_scalar_entries(index, request, None, controls, |_, _, _| {
             entries += 1;
             Ok::<_, CassieError>(entries < limit)
         })?;
@@ -165,6 +197,7 @@ impl Midge {
         &self,
         index: &IndexMeta,
         request: &ScalarIndexScanRequest,
+        staged: Option<&dyn StagedIndexRows>,
         controls: &StorageRequestContext<'_>,
         visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
@@ -172,10 +205,13 @@ impl Midge {
         let collection = self.canonical_collection_name(&index.collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
         let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
-        self.scan_resolved_entries(&tx, &index, request, controls, visit)
+        match staged {
+            Some(staged) => self.scan_staged_entries(&tx, &index, request, staged, controls, visit),
+            None => self.scan_resolved_entries(&tx, &index, request, controls, visit),
+        }
     }
 
-    fn scan_resolved_entries<E: From<CassieError>>(
+    pub(super) fn scan_resolved_entries<E: From<CassieError>>(
         &self,
         tx: &crate::adapter::AdapterTransaction,
         index: &IndexMeta,
@@ -302,18 +338,11 @@ impl Midge {
         index: &IndexMeta,
         request: &ScalarIndexScanRequest,
     ) -> Result<Query, CassieError> {
-        let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
-        let data_prefix = Self::scalar_index_data_prefix(relation_id, index_id);
-        let seek_prefix = key_encoding::scalar_index_seek_prefix(
-            relation_id,
-            index_id,
-            &request.equality_prefix,
-        )?;
-        let (start_key, end_key) = key_encoding::scalar_index_query_bounds(
-            &seek_prefix,
-            request.lower_bound.as_ref(),
-            request.upper_bound.as_ref(),
-        )?;
+        let ScanKeys {
+            data_prefix,
+            start_key,
+            end_key,
+        } = ScanKeys::of(index, request)?;
         let mut query = Query::new().prefix(data_prefix.into());
         if let Some(start_key) = start_key {
             query = query.start_key(start_key.into());
@@ -331,7 +360,38 @@ impl Midge {
     }
 }
 
-fn decode_scalar_index_id(index: &IndexMeta, key: &[u8]) -> Result<String, CassieError> {
+/// The keys a scan reads: from `start_key` up to `end_key`, below `data_prefix`.
+pub(super) struct ScanKeys {
+    pub(super) data_prefix: Vec<u8>,
+    pub(super) start_key: Option<Vec<u8>>,
+    pub(super) end_key: Option<Vec<u8>>,
+}
+
+impl ScanKeys {
+    pub(super) fn of(
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+    ) -> Result<Self, CassieError> {
+        let (relation_id, index_id) = Midge::scalar_index_storage_ids(index)?;
+        let seek_prefix = key_encoding::scalar_index_seek_prefix(
+            relation_id,
+            index_id,
+            &request.equality_prefix,
+        )?;
+        let (start_key, end_key) = key_encoding::scalar_index_query_bounds(
+            &seek_prefix,
+            request.lower_bound.as_ref(),
+            request.upper_bound.as_ref(),
+        )?;
+        Ok(Self {
+            data_prefix: Midge::scalar_index_data_prefix(relation_id, index_id),
+            start_key,
+            end_key,
+        })
+    }
+}
+
+pub(super) fn decode_scalar_index_id(index: &IndexMeta, key: &[u8]) -> Result<String, CassieError> {
     key_encoding::utf8_last_component(key)
         .ok_or_else(|| CassieError::Parse(format!("invalid scalar index key for '{}'", index.name)))
 }
@@ -364,7 +424,7 @@ fn scalar_index_hit_variable_bytes(key: &[u8], raw_value: &[u8]) -> Result<usize
 /// Index entries between deadline checks; cancellation is checked on each.
 const DEADLINE_CHECK_ENTRIES: usize = 64;
 
-fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
+pub(super) fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
     if controls.is_canceled() {
         return Err(CassieError::QueryCanceled);
     }

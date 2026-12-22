@@ -813,8 +813,7 @@ pub(super) fn scalar_index_entry_key(
     for value in values {
         append_scalar_value(&mut key, value)?;
     }
-    key.push(LexKey::SEPARATOR);
-    append_terminated_component(&mut key, id.as_bytes());
+    crate::key_codec::append_index_entry_id(&mut key, id);
     Ok(key)
 }
 

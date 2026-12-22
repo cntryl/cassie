@@ -97,7 +97,7 @@ fn should_agree_with_a_map_through_versions_of_random_writes() {
                 .expect("stage row");
             model.insert(id.clone(), change);
         } else {
-            own.remove(&id, Some(&controls)).expect("unstage row");
+            own.remove(&id).expect("unstage row");
             model.remove(&id);
         }
         let code = random.next(150);
@@ -169,7 +169,7 @@ fn should_reserve_what_each_version_can_keep_alive() {
     let before = Arc::clone(&rows);
     CollectionChanges::make_mut(&mut rows, Some(&controls))
         .expect("own version")
-        .remove("row-0001", Some(&controls))
+        .remove("row-0001")
         .expect("unstage row");
     let shared_bytes = controls.current_query_memory_bytes();
     drop(before);

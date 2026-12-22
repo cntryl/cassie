@@ -210,6 +210,11 @@ fn apply_add_column_under_gates(
                 .catalog
                 .register_constraints(context.table, merged_constraints);
         }
+        if let Err(error) = add_constraint_indexes(cassie, context) {
+            // The column and its constraint are committed and enforced. Only
+            // lookups by the column stay slow.
+            tracing::warn!(table = %context.table, %error, "index of the added column was not built");
+        }
         if let Err(error) = refresh_table_cardinality_stats(cassie, context.table) {
             cassie.catalog.clear_cardinality_stats(context.table);
             tracing::warn!(table = %context.table, %error, "cardinality refresh deferred after atomic ADD COLUMN");
@@ -229,8 +234,34 @@ fn apply_add_column_under_gates(
                 .catalog
                 .register_constraints(context.table, merged_constraints);
         }
+        add_constraint_indexes(cassie, context)?;
         refresh_table_cardinality_stats(cassie, context.table)
     }
+}
+
+/// Backs the constraints of the added column with an index, as they are when
+/// the table is created with the column.
+fn add_constraint_indexes(
+    cassie: &Cassie,
+    context: &AddColumnContext<'_>,
+) -> Result<(), QueryError> {
+    let mut indexes = Vec::new();
+    for index in super::constraint_indexes(context.table, context.column.constraints) {
+        // An index of the user keeps its name. The constraint holds without one.
+        if cassie
+            .midge
+            .get_index(context.table, &index.name)
+            .map_err(QueryError::from)?
+            .is_none()
+        {
+            indexes.push(index);
+        }
+    }
+    super::build_indexes_with_held_gate(cassie, &mut indexes)?;
+    for index in indexes {
+        cassie.catalog.register_index(index);
+    }
+    Ok(())
 }
 
 fn finish_resumed_field_add(
@@ -254,6 +285,7 @@ fn finish_resumed_field_add(
             .catalog
             .register_constraints(context.table, merged_constraints.to_vec());
     }
+    add_constraint_indexes(cassie, context)?;
     refresh_table_cardinality_stats(cassie, context.table)
 }
 

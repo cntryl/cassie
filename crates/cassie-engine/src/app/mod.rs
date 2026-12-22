@@ -95,7 +95,7 @@ pub(crate) use session::PrivateOutputs;
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
     CollectionChanges, CommandCatalogScope, ConflictIntentInput, CopyBindingContext, SessionRandom,
-    SessionReadScope, StagedRowCursor, StagedWriteSnapshot, StatementDataRead,
+    SessionReadScope, StagedIndexScan, StagedRowCursor, StagedWriteSnapshot, StatementDataRead,
     StatementMutationBatch, StatementReadControls, StatementReadScope, TransactionRowChange,
 };
 #[doc(hidden)]
@@ -198,6 +198,7 @@ pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{
     RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
 };
+mod index_scans;
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;

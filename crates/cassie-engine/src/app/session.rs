@@ -38,6 +38,7 @@ mod collection_changes;
 mod savepoints;
 mod shared_list;
 mod staged_discard;
+mod staged_index;
 mod staged_keys;
 mod transaction_snapshot;
 use transaction_snapshot::TransactionReadSnapshot;
@@ -48,6 +49,7 @@ mod statement_rules;
 mod statement_text;
 mod write_memory;
 pub(crate) use collection_changes::{CollectionChanges, StagedRowCursor};
+pub(crate) use staged_index::StagedIndexScan;
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadControls, StatementReadScope,
 };

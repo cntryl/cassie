@@ -1,4 +1,6 @@
-use super::fixture::{scalar, small_budget_fixture, small_write_budget_fixture};
+use super::fixture::{
+    scalar, small_budget_fixture, small_upsert_budget_fixture, small_write_budget_fixture,
+};
 
 #[test]
 fn should_copy_a_table_with_insert_select() {
@@ -29,7 +31,7 @@ fn should_insert_a_generated_series() {
 #[test]
 fn should_upsert_from_another_table() {
     // Arrange
-    let fixture = small_write_budget_fixture("everyday-upsert-from-another-table");
+    let fixture = small_upsert_budget_fixture("everyday-upsert-from-another-table");
 
     // Act
     let _ = fixture.rows(

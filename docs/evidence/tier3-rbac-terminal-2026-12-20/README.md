@@ -45,7 +45,7 @@ pairs of six, a paired p50 reduction of at least 5% on a targeted
 query and a reduction exceeding twice the median absolute deviation.
 Inspect p95 and repeat meaningful control regressions in isolation.
 
-[Original Tier 3 audit](../tier3-application-2026-12-20/README.md) · [Indexed traversal contract](../../performance-contracts.md) · [Broader indexed traversal issue](https://github.com/cntryl/cassie/issues/1854)
+[Original Tier 3 audit](../tier3-application-2026-12-20/README.md) · [Indexed traversal contract](../../performance-contracts.md) · [Broader indexed traversal issue](https://github.com/cntryl/cassie/issues/1851)
 
 ## Observed work
 

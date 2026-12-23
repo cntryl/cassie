@@ -62,7 +62,8 @@ the Cassie task, and keep the files private to that task. If you use a DNS
 name under a public domain you control, an exportable ACM public certificate
 is another option even when the service resolves privately. ACM renews
 eligible certificates. Your deployment must export and install the renewed
-files before restarting Cassie. [Private certificate export](https://docs.aws.amazon.com/acm/latest/userguide/export-private.html) ·
+files. Cassie loads changed files without a restart, and it can also
+[fetch the certificate from ACM itself](tls-acm-source.md). [Private certificate export](https://docs.aws.amazon.com/acm/latest/userguide/export-private.html) ·
 [Exportable public certificates](https://docs.aws.amazon.com/acm/latest/userguide/acm-exportable-certificates.html)
 
 For libpq clients, set the following connection options and supply the
@@ -113,7 +114,9 @@ PEM pair. Roll the application clients to `verify-full` and verify fresh
 connections before removing the override. Keep
 `CASSIE_REST_EXTERNAL_HTTPS=true` during that final task rollout. With the global
 override removed, new non-loopback pgwire connections must negotiate TLS.
-Rotate the server PEM files by replacing the Cassie task. When rotating the CA,
+Rotate the server certificate by replacing the PEM files. Cassie checks the new
+pair and uses it for new connections; existing connections continue. Only a
+certificate passed inline through the environment needs a new task. When rotating the CA,
 distribute the new trust root to clients before switching the server certificate.
 
 A pool should acquire a fresh regional STS token when it opens a physical

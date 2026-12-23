@@ -35,9 +35,8 @@ older pages, and mean the milestones in this table.
 This is Cassie's actual unreleased starting point. It establishes durable
 single-node projection writes, replay recovery, schema/object lifecycle,
 rebuild, and the selected PostgreSQL-wire and named-client workflows. The
-remaining transaction-latency qualification in [#1630](https://github.com/cntryl/cassie/issues/1630)
-belongs here because it measures the acknowledgement and maintenance path for
-projection writes while preserving the atomic replay and derived-state contract.
+remaining transaction latency work in [#1630](https://github.com/cntryl/cassie/issues/1630)
+is tracked under [100.100].
 The former v0.2.0 package value and the former v0.3 Projection Store/v0.4 Query
 planning labels are not prior releases or compatibility commitments. The exact
 v0.1.0 release commit still requires its own local gate. Baseline/recovery PR
@@ -46,10 +45,21 @@ v0.1.0 release commit still requires its own local gate. Baseline/recovery PR
 that Actions should be enabled on 2026-11-04; normal push and PR checks are
 authorized under the updated `AGENTS.md`.
 
-The GitHub v0.1.0 milestone reopened for the remaining projection transaction
-latency qualification in [#1630](https://github.com/cntryl/cassie/issues/1630). Qualify the Rust/Midge, Admin UI and
-embedding dependency graph in [#1743](https://github.com/cntryl/cassie/issues/1743) before collecting new latency
-samples. The release record must cite the exact qualified revision and image.
+The GitHub milestone has no open issues. The release record must cite the exact
+qualified revision and image.
+
+## [100.100] - Foundational optimization work: projection store and pgwire
+
+Work on the cost and the concurrency of writes, sessions and the wire protocol.
+
+| Issue | Outcome |
+| --- | --- |
+| [#2001](https://github.com/cntryl/cassie/issues/2001) | A snapshot or a schema change beside a slow statement no longer holds up every new statement |
+| [#1630](https://github.com/cntryl/cassie/issues/1630) | A one-row projection transaction is acknowledged within the documented target |
+| [#1867](https://github.com/cntryl/cassie/issues/1867) | Read fallback, portals and shared scans keep their snapshot and release what they hold |
+| [#1871](https://github.com/cntryl/cassie/issues/1871) | Kept plans are measured under mixed projection traffic |
+| [#1872](https://github.com/cntryl/cassie/issues/1872) | Parent lookups for foreign keys stay bounded for every key type |
+| [#1874](https://github.com/cntryl/cassie/issues/1874) | Waiting for a query worker does not wake every waiter |
 
 ## [201.000] - Query and retrieval basic functionality
 
@@ -70,11 +80,20 @@ This release adds the finite read-side SQL and retrieval feature on top of the
 - Synchronized cancellation correctness probes for query and retrieval paths:
   #954.
 
+### Open issues
+
+| Issue | Outcome |
+| --- | --- |
+| [#2003](https://github.com/cntryl/cassie/issues/2003) | Unique indexes on an array element or a renamed mixed-case column refuse duplicates |
+| [#2004](https://github.com/cntryl/cassie/issues/2004) | An undeclared parameter takes the type of the column it is compared with, for every column type |
+| [#2007](https://github.com/cntryl/cassie/issues/2007) | Row lists, mixed-type conditionals and typed defaults are accepted |
+| [#1365](https://github.com/cntryl/cassie/issues/1365) | Representative vector recall and latency evidence |
+
 ### Relational qualification closeout
 
-[#1742](https://github.com/cntryl/cassie/issues/1742) consolidates one evidence matrix for a frozen revision. Reuse the
-completed #1381–#1390 workflows and qualify the uncovered cases against
-PostgreSQL 18.6, with SQLite checks for portable results.
+[#1742](https://github.com/cntryl/cassie/issues/1742) is complete. It consolidated one evidence matrix for a frozen
+revision, reused the #1381–#1390 workflows and qualified the uncovered cases
+against PostgreSQL 18.6, with SQLite checks for portable results.
 
 | Child | Qualification |
 | --- | --- |
@@ -116,8 +135,26 @@ new features moved to later milestones. On 2026-11-12 #817, #818, #828 and #829
 moved to v0.3.0 and #826 moved to v0.5.0. Forms not delivered under #810
 (`row_to_json`/`array_to_json`, `IS JSON`, `JSON_VALUE`, `JSON_QUERY`,
 `PASSING`; explicit `VARIADIC text[]` for `json*_extract_path` is implemented) and the #844 pgvector
-function-name surface are deferred and are not v0.2.0 acceptance criteria. The tracked closeout items qualify delivered behavior: [#1742](https://github.com/cntryl/cassie/issues/1742) owns qualification of the selected relational profile; [#1687](https://github.com/cntryl/cassie/issues/1687) bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365) adds representative vector recall and latency evidence. The `DATE + TIMETZ` infinity and range defect #1737 was completed by [PR #1740](https://github.com/cntryl/cassie/pull/1740). These are finite query
+function-name surface are deferred and are not v0.2.0 acceptance criteria. The closeout items qualify delivered behavior: [#1742](https://github.com/cntryl/cassie/issues/1742) qualified the selected relational profile and [#1687](https://github.com/cntryl/cassie/issues/1687) bounded repeatable-read history across database families, both complete; [#1365](https://github.com/cntryl/cassie/issues/1365) adds representative vector recall and latency evidence. The `DATE + TIMETZ` infinity and range defect #1737 was completed by [PR #1740](https://github.com/cntryl/cassie/pull/1740). These are finite query
 and retrieval acceptance criteria, not a general SQL-parity program.
+
+## [201.100] - Query and retrieval optimization work
+
+Work on the speed of ordinary queries. [#1864](https://github.com/cntryl/cassie/issues/1864) orders it and records the
+comparison with PostgreSQL, whose 14 queries are a yardstick and not a target.
+
+| Issue | Outcome |
+| --- | --- |
+| [#2005](https://github.com/cntryl/cassie/issues/2005) | Running totals take time in proportion to the rows |
+| [#1860](https://github.com/cntryl/cassie/issues/1860) | Deep keyset pages cost as much as the first page |
+| [#1870](https://github.com/cntryl/cassie/issues/1870) | Tables with later, dropped or omitted columns, and more column types, use the fast read path |
+| [#2006](https://github.com/cntryl/cassie/issues/2006) | `LATERAL` and `ARRAY` subqueries read their source once |
+| [#1869](https://github.com/cntryl/cassie/issues/1869) | `EXPLAIN ANALYZE` reports what ran |
+| [#1851](https://github.com/cntryl/cassie/issues/1851) | Joins and aggregates run column at a time in one general executor |
+| [#1875](https://github.com/cntryl/cassie/issues/1875) | Scans read finished column segments in place |
+| [#1674](https://github.com/cntryl/cassie/issues/1674) | A sort larger than its memory budget uses local disk |
+| [#1866](https://github.com/cntryl/cassie/issues/1866) | One set of answers is checked across all execution paths |
+| [#1856](https://github.com/cntryl/cassie/issues/1856), [#1859](https://github.com/cntryl/cassie/issues/1859), [#1861](https://github.com/cntryl/cassie/issues/1861) | Smaller costs and missing tests |
 
 ## [202.000] - Composite types and JSON recordsets basic functionality
 
@@ -190,10 +227,7 @@ new time-series workload as earlier foundations. It closes the end-to-end
 analytical product path with typed column execution and workload-measured
 advantage, including a correct bounded fallback.
 [#1360](https://github.com/cntryl/cassie/issues/1360) owns the paired heap comparison and [#1602](https://github.com/cntryl/cassie/issues/1602) owns typed
-column operator eligibility. [#1748](https://github.com/cntryl/cassie/issues/1748) qualifies linear work after ordering
-for the selected paginated count and cumulative windows once [#1742](https://github.com/cntryl/cassie/issues/1742)
-establishes the semantic matrix. Sort spill [#1674](https://github.com/cntryl/cassie/issues/1674) depends on a published
-Midge API with query-scoped admission and bounded iteration.
+column operator eligibility.
 
 ## [205.100] - Graph optimization work
 
@@ -210,26 +244,23 @@ This final product outcome builds on v0.1.0 through v0.9.0 and makes the
 supported read-model workloads operable under named deployment profiles. It
 covers AWS identity qualification, pgwire TLS certificate rotation, tracing and
 metrics, bounded process memory, and workload-specific Fargate qualification.
-Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567),
-[#1599](https://github.com/cntryl/cassie/issues/1599),
-[#1614](https://github.com/cntryl/cassie/issues/1614),
-[#1652](https://github.com/cntryl/cassie/issues/1652), and
-[#1689](https://github.com/cntryl/cassie/issues/1689), and [#849](https://github.com/cntryl/cassie/issues/849). Issue #1652 tracks constrained cloud qualification and the separate replay budget contract.
-[#849](https://github.com/cntryl/cassie/issues/849) depends on [#1742](https://github.com/cntryl/cassie/issues/1742) and the production evidence mapped
+Open issues:
+
+| Issue | Outcome |
+| --- | --- |
+| [#1753](https://github.com/cntryl/cassie/issues/1753) | Recovery is rehearsed on the release images |
+| [#849](https://github.com/cntryl/cassie/issues/849), [#1751](https://github.com/cntryl/cassie/issues/1751), [#1752](https://github.com/cntryl/cassie/issues/1752) | Supported workloads, scale and sustained load are measured |
+| [#1864](https://github.com/cntryl/cassie/issues/1864) | Correctness and speed against PostgreSQL are tracked by workload |
+| [#1652](https://github.com/cntryl/cassie/issues/1652) | Process memory stays bounded in constrained cloud tasks |
+| [#1614](https://github.com/cntryl/cassie/issues/1614) | Statement spans show phases, access path and memory, with metrics |
+| [#2008](https://github.com/cntryl/cassie/issues/2008) | Scheduled benchmarks pass on `main` |
+| [#1775](https://github.com/cntryl/cassie/issues/1775) | Index builds wait out a write stall |
+| [#1761](https://github.com/cntryl/cassie/issues/1761) | Evidence to collect if the HTTPS reset recurs |
+| [#1567](https://github.com/cntryl/cassie/issues/1567), [#1689](https://github.com/cntryl/cassie/issues/1689) | Checks that need a real AWS environment |
+
+[#849](https://github.com/cntryl/cassie/issues/849) depends on the production evidence mapped
 in [Production Readiness](production-readiness.md#remaining-deployment-evidence),
 which records the required evidence and support limits.
-
-## Replay durability and throughput
-
-The [replay durability and throughput milestone](https://github.com/cntryl/cassie/milestone/14)
-tracks buffered replay durability and workload evidence
-([#1271](https://github.com/cntryl/cassie/issues/1271)), alongside the public
-checkpoint-view snapshot work ([#1272](https://github.com/cntryl/cassie/issues/1272)).
-The atomic replay prerequisite [#1270](https://github.com/cntryl/cassie/issues/1270)
-is closed. The replay API policy slice [#1276](https://github.com/cntryl/cassie/issues/1276)
-does not complete the SQL projector mode, cloud qualification, or the broader
-performance milestone. Statement-level co-snapshot semantics for the public view
-are not yet claimed.
 
 ## Deferred catalog compatibility
 

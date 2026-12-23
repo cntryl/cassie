@@ -268,13 +268,12 @@ analytical projection lifecycle remain outside this contract.
 ## Remaining Deployment Evidence
 
 [#849](https://github.com/cntryl/cassie/issues/849) owns the final production support envelope and evidence ledger.
-Its prerequisite [#1742](https://github.com/cntryl/cassie/issues/1742) qualifies the selected relational semantics.
+Its prerequisite [#1742](https://github.com/cntryl/cassie/issues/1742), the selected relational semantics, is complete.
 The production children track remaining native evidence on the selected
 workload and frozen revision.
 
 | Owner | Pending deliverable |
 | --- | --- |
-| [#1749](https://github.com/cntryl/cassie/issues/1749) | Validate the complete Tier 5 standard query artifact after the window, join, worker, and column preparation fixes. |
 | [#1751](https://github.com/cntryl/cassie/issues/1751) | Prove relational read efficiency across scale and skew after semantic qualification and the query fixture repair. |
 | [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
 | [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
@@ -306,7 +305,7 @@ The earlier matched 0.10.0 comparison held replay at 256 MiB. With 192 MiB of
 runtime storage, the primary peaked at 469,680,128 cgroup bytes, recorded zero
 limit and OOM events, and verified exact fresh-cache readback. With 256 MiB of
 runtime storage, the primary recorded 43 limit events and the fixture stopped
-before recovery. [Matched profile evidence](https://github.com/cntryl/cassie/issues/1779#issuecomment-7527452298)
+before recovery.
 
 The earlier recovery and orderly shutdown procedure covers rollback from
 Midge 0.9.0 to 0.8.0. [#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
@@ -320,8 +319,8 @@ qualified under [#1750](https://github.com/cntryl/cassie/issues/1750).
 [#1761](https://github.com/cntryl/cassie/issues/1761) tracks evidence to collect
 if the HTTPS reset recurs.
 
-AWS IAM qualification [#1567](https://github.com/cntryl/cassie/issues/1567), pgwire TLS rotation
-[#1599](https://github.com/cntryl/cassie/issues/1599) and statement observability [#1614](https://github.com/cntryl/cassie/issues/1614) have separate acceptance
+AWS IAM qualification and the live check of ACM certificate rotation
+[#1567](https://github.com/cntryl/cassie/issues/1567), and statement observability [#1614](https://github.com/cntryl/cassie/issues/1614), have separate acceptance
 records.
 
 - Database-image checksums detect content changes but do not authenticate who produced an image.

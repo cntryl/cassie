@@ -136,9 +136,9 @@ assigned to an active product milestone. The future sequence is v0.7.0
 [#17](https://github.com/cntryl/cassie/milestone/17), and v1.0.0
 [#23](https://github.com/cntryl/cassie/milestone/23); exact target dates remain
 TBD until capacity-backed forecasts are available. The v0.1–v0.5 GitHub
-milestones were previously closed with no open issues; #1630 has since returned
-v0.1.0 to active issue tracking. Dependency refresh [#1743](https://github.com/cntryl/cassie/issues/1743) precedes new
-projection transaction latency evidence in [#1630](https://github.com/cntryl/cassie/issues/1630). Milestone state is backlog state, not proof of
+milestones have no open issues, except v0.2.0. Projection transaction latency
+[#1630](https://github.com/cntryl/cassie/issues/1630) is tracked with the foundational
+optimization work. Milestone state is backlog state, not proof of
 release publication or exact-head qualification. The v0.6.0
 [graph milestone](https://github.com/cntryl/cassie/milestone/13) has its finite
 implementation and closeout evidence in the [graph qualification record](graph-v060-qualification.md).
@@ -147,23 +147,21 @@ statement's mapped tables through ordinary transactional indexes, with exact
 fallback. The legacy graph feature was removed without conversion. The
 [contract](graph-v060-contract.md) and [guide](graph-guide.md) define the supported
 surface. The qualification review records that noisy local timing evidence is not release or capacity qualification.
-The separate [replay durability and throughput milestone](https://github.com/cntryl/cassie/milestone/14)
-tracks atomic replay, public checkpoint-view snapshot correctness, and workload evidence.
 
 ## Feature releases
 
 | Milestone | Target date | Ships |
 | --- | --- | --- |
 | [[100.000] - Foundational work: projection store](https://github.com/cntryl/cassie/milestone/7) | 2026-12-11 | MVP: a projector maintains durable read models on one Cassie node through the selected PostgreSQL-wire write contract. The replay contract uses one owning-family transaction for projection rows, transactional derived maintenance, duplicate ledger and checkpoint; #1270 qualified its atomic publication and bounded local recovery. The release also covers schema/object lifecycle, rebuild operations, and named driver/ORM/psql workflows. It excludes cross-database transactions and full PostgreSQL parity. |
-| [[201.000] - Query and retrieval basic functionality](https://github.com/cntryl/cassie/milestone/8) | 2027-04-09 | The finite read-side contract for read-model workloads: selected relational SQL, transaction/query semantics, types and functions, catalog/client support, role-based projector and reader access, and full-text, vector and hybrid retrieval. Tracked closeout includes [#1742](https://github.com/cntryl/cassie/issues/1742) and its four relational qualification children tracked in [Release Milestones](release-milestones.md#v020-query-and-retrieval), #1687 repeatable-read history bounds, and #1365 representative vector recall evidence. The temporal correctness issue #1737 was completed by PR #1740. Each capability is bounded by Feature Support and its live issue criteria; this is not PostgreSQL-wide syntax or semantics. |
+| [[201.000] - Query and retrieval basic functionality](https://github.com/cntryl/cassie/milestone/8) | 2027-04-09 | The finite read-side contract for read-model workloads: selected relational SQL, transaction/query semantics, types and functions, catalog/client support, role-based projector and reader access, and full-text, vector and hybrid retrieval. The relational qualification [#1742](https://github.com/cntryl/cassie/issues/1742) and the repeatable-read history bounds #1687 are complete. Open issues are listed in [Release Milestones](release-milestones.md#201000---query-and-retrieval-basic-functionality). The temporal correctness issue #1737 was completed by PR #1740. Each capability is bounded by Feature Support and its live issue criteria; this is not PostgreSQL-wide syntax or semantics. |
 | [[202.000] - Composite types and JSON recordsets basic functionality](https://github.com/cntryl/cassie/milestone/12) | TBD | Composite and domain type behavior, object-identifier conversions, catalog introspection and JSON recordsets. Its issue milestone is closed; composite arrays for graph paths remain a separate v0.6 prerequisite. |
 | [[203.000] - Named enum types basic functionality](https://github.com/cntryl/cassie/milestone/11) | TBD | The finite named ENUM scope in #827. Its issue milestone is closed; this does not add general PostgreSQL type or catalog parity. |
 | [[204.000] - Authoritative columnar tables basic functionality](https://github.com/cntryl/cassie/milestone/10) | TBD | Add an opt-in per-table column-authoritative layout alongside row-authoritative tables, with a versioned contract, durable recovery, mixed-mode queries and writes, constraints, derived indexes, and explicit conversion/image behavior. Midge remains the only storage layer. |
 | [[205.000] - Graphs basic functionality](https://github.com/cntryl/cassie/milestone/13) | TBD | Graph queries and native paths over projector-maintained tables, with transaction, correctness, client and resource evidence defined by the graph contract. Features are delivered on exact reads first and fast adjacency reads last; the legacy `CREATE GRAPH` feature is removed without conversion. Delivered: mapped graph DDL, `GRAPH_TABLE`, native path types, weighted paths, indexed/exact read bounds, EXPLAIN, two real-client workflows, an executed [guide](graph-guide.md), and tier 1-3 plus topology-axis benchmarks. The [qualification record](graph-v060-qualification.md) retains actual outcomes; local timing quality does not establish a regression baseline or capacity claim. |
 | [[206.000] - Time-series read models basic functionality](https://github.com/cntryl/cassie/milestone/16) | TBD | Complete the bounded time-series read-model workload on top of projection storage and query/retrieval behavior. [#1350](https://github.com/cntryl/cassie/issues/1350) owns the mixed ingest, backfill, read, rollup and retention workload, including post-reopen results. |
-| [[204.100] - Analytical read model optimization work](https://github.com/cntryl/cassie/milestone/18) | TBD | Deliver measured columnar advantage and typed column execution on the v0.5 storage feature and v0.7 time-series workload. Open issues: [#1360](https://github.com/cntryl/cassie/issues/1360), [#1602](https://github.com/cntryl/cassie/issues/1602), [#1748](https://github.com/cntryl/cassie/issues/1748), and [#1674](https://github.com/cntryl/cassie/issues/1674). #1748 bounds eligible paginated count and cumulative window work after ordering. #1674 depends on a suitable published Midge API. |
+| [[204.100] - Analytical read model optimization work](https://github.com/cntryl/cassie/milestone/18) | TBD | Deliver measured columnar advantage and typed column execution on the v0.5 storage feature and v0.7 time-series workload. Open issues: [#1360](https://github.com/cntryl/cassie/issues/1360) and [#1602](https://github.com/cntryl/cassie/issues/1602). |
 | [[205.100] - Graph optimization work](https://github.com/cntryl/cassie/milestone/17) | TBD | Build on v0.6 graph semantics and v0.8 bounded execution to deliver documented graph-cost bounds. [#1355](https://github.com/cntryl/cassie/issues/1355) owns topology cost evidence on its registered memory profile and separate applicable native disk comparisons. |
-| [[300.000] - Production readiness and evidence](https://github.com/cntryl/cassie/milestone/23) | TBD | Close the product deployment outcome across named deployment profiles, workload-specific identity and pgwire TLS operations, observability, bounded process memory, and Fargate evidence. Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567), [#1599](https://github.com/cntryl/cassie/issues/1599), [#1614](https://github.com/cntryl/cassie/issues/1614), [#1652](https://github.com/cntryl/cassie/issues/1652), [#1689](https://github.com/cntryl/cassie/issues/1689), and [#849](https://github.com/cntryl/cassie/issues/849) with its five [production evidence children](production-readiness.md#remaining-deployment-evidence). #1652 tracks constrained cloud qualification and the separate replay budget contract. |
+| [[300.000] - Production readiness and evidence](https://github.com/cntryl/cassie/milestone/23) | TBD | Close the product deployment outcome across named deployment profiles, workload-specific identity and pgwire TLS operations, observability, bounded process memory, and Fargate evidence. For open issues, see [Release Milestones](release-milestones.md#300000---production-readiness-and-evidence). |
 
 ## Product milestone exit contract
 
@@ -251,8 +249,8 @@ relational pipeline.
    wider conflict-wait behavior is assigned to #819 in v0.2.0. The former
    parity program is closed and is not a dependency.
 5. Compatibility and release evidence: [#777](https://github.com/cntryl/cassie/issues/777)–[#780](https://github.com/cntryl/cassie/issues/780) qualified the
-   selected client/wire/control/cross-path subset. [#1742](https://github.com/cntryl/cassie/issues/1742) owns the
-   remaining selected relational qualification. [#849](https://github.com/cntryl/cassie/issues/849) consolidates
+   selected client/wire/control/cross-path subset. [#1742](https://github.com/cntryl/cassie/issues/1742) completed the
+   selected relational qualification. [#849](https://github.com/cntryl/cassie/issues/849) consolidates
    native workload efficiency, capacity, soak and recovery evidence for the
    exact revision, image and deployment profile.
 

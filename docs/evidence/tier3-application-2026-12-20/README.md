@@ -172,7 +172,7 @@ instrumented runtime counters.
    same five queries, including grant and both empty outcomes. Demand
    the same 194 ordered rows, at most the existing 202 seeks, and a
    lower peak on the reverse query.
-   [Indexed traversal scope](https://github.com/cntryl/cassie/issues/1854)
+   [Indexed traversal scope](https://github.com/cntryl/cassie/issues/1851)
 
    [Tier 3 indexed permission query results](../tier3-rbac-terminal-2026-12-20/README.md)
 

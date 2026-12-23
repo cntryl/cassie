@@ -179,7 +179,6 @@ impl Cassie {
             &constraints,
             exclude_id,
         )?;
-        self.validate_unique_indexes_for_session(session, collection, &payload, exclude_id, None)?;
 
         Ok((payload, constraints))
     }
@@ -370,7 +369,7 @@ impl Cassie {
             .collect::<BTreeMap<_, _>>();
 
         let collection_changes = collection_changes.expect("nonempty staged snapshot selected");
-        for (id, change) in collection_changes.ordered_changes() {
+        for (id, change) in collection_changes.ordered_changes().iter() {
             match change {
                 TransactionRowChange::Upsert(payload) => {
                     rows.insert(
@@ -407,33 +406,6 @@ impl Cassie {
             .saturating_add(started.elapsed().saturating_sub(measured));
 
         Ok((batches, timings))
-    }
-
-    pub(crate) fn find_document_id_by_fields(
-        &self,
-        session: Option<&CassieSession>,
-        collection: &str,
-        values: &[(&str, &serde_json::Value)],
-        exclude_id: Option<&str>,
-    ) -> Result<Option<String>, CassieError> {
-        for document in self
-            .scan_documents_batched_for_session(session, collection, 1024)?
-            .into_iter()
-            .flatten()
-        {
-            if exclude_id.is_some_and(|id| document.id == id) {
-                continue;
-            }
-
-            if values
-                .iter()
-                .all(|(field, value)| document.payload.get(*field) == Some(*value))
-            {
-                return Ok(Some(document.id));
-            }
-        }
-
-        Ok(None)
     }
 
     pub(crate) fn refresh_projection_metadata(&self, collection: &str) -> Result<(), CassieError> {

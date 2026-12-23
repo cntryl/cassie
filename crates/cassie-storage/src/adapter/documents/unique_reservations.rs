@@ -4,7 +4,7 @@ use super::{
     key_encoding, CassieError, DocumentWriteBatchContext, FieldConstraint, IndexMeta, Midge,
     PreparedWrite, RowSchema,
 };
-use cassie_core::{catalog::declarations::UniqueNullPolicy, types::DataType};
+use cassie_core::catalog::declarations::UniqueNullPolicy;
 
 #[derive(Debug)]
 enum UniqueReservationDescriptor {
@@ -131,21 +131,11 @@ impl Midge {
             {
                 continue;
             }
-            let Some(value) = payload.get(&constraint.field) else {
+            let Some(key_value) =
+                crate::adapter::unique_keys::constraint_key_value(constraint, row_schema, payload)
+            else {
                 continue;
             };
-            if value.is_null()
-                && constraint.unique_null_policy != UniqueNullPolicy::NotDistinct
-                && !row_schema.fields.iter().any(|field_meta| {
-                    field_meta.name == constraint.field
-                        && matches!(field_meta.data_type, DataType::Json | DataType::Jsonb)
-                })
-            {
-                continue;
-            }
-
-            let key_value =
-                crate::adapter::index_key_field_value(row_schema, &constraint.field, value);
             let key = key_encoding::unique_constraint_reservation_key(
                 collection,
                 &constraint.field,

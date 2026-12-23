@@ -103,7 +103,7 @@ fn visit_integer_keys(
     env: &SourceExecutionEnv<'_>,
     collection: &str,
     field: &str,
-    traversal: RowTraversal,
+    traversal: RowTraversal<'static>,
     mut visit: impl FnMut(&DocumentRef, Option<i64>) -> Result<bool, QueryError>,
 ) -> Result<Option<usize>, QueryError> {
     let mut compatible = true;

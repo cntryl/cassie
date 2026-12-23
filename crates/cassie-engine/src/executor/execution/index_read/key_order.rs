@@ -1,13 +1,12 @@
 //! Order equivalence for scalar reads newly admitted by a partial conjunct or joined LIMIT.
-use super::{Cassie, IndexMeta, QueryError, ScalarIndexScanRequest};
+use super::{Cassie, CassieSession, IndexMeta, QueryError, ScalarIndexScanRequest};
 use crate::types::DataType;
 use cassie_core::request::accounted::AccountedVec;
 use cassie_planner::physical::ScalarIndexPlanShape;
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::ScalarIndexScanHit;
 
-/// Integer and boolean keys have exact order encodings. Unconstrained timestamp order keys
+/// Integer, boolean and text keys have exact order encodings. Unconstrained timestamp order keys
 /// require an additional read proof because BC and expanded years also have legal stored text.
 pub(super) fn timestamp_fields(
     cassie: &Cassie,
@@ -30,7 +29,12 @@ pub(super) fn timestamp_fields(
             &index.collection,
             &crate::sql::ColumnIdentifierPath::stored_field_key(&field),
         )? {
-            DataType::Int | DataType::BigInt | DataType::SmallInt | DataType::Boolean => {}
+            DataType::Int
+            | DataType::BigInt
+            | DataType::SmallInt
+            | DataType::Boolean
+            | DataType::Text
+            | DataType::Varchar { .. } => {}
             DataType::Timestamp
                 if position >= shape.equality_prefix_len
                     && shape.range_field_index != Some(position) =>
@@ -47,6 +51,7 @@ pub(super) fn timestamp_fields(
 /// LIMIT proof when the ordered prefix contains more than two result windows.
 pub(in crate::executor::execution) fn timestamp_page(
     cassie: &Cassie,
+    session: Option<&CassieSession>,
     index: &IndexMeta,
     request: &ScalarIndexScanRequest,
     fields: &[String],
@@ -58,10 +63,7 @@ pub(in crate::executor::execution) fn timestamp_page(
         limit: Some(maximum.saturating_add(1)),
         ..request.clone()
     };
-    let hits =
-        cassie
-            .midge
-            .scan_scalar_index_controlled(index, &request, &controls.storage_request())?;
+    let hits = cassie.scan_index(session, &index.collection, index, &request, controls)?;
     let reason = if hits.len() > maximum {
         "prefix_exceeds_window"
     } else if hits.as_slice().iter().all(|hit| {

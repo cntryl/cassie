@@ -1,5 +1,5 @@
 //! Retain only the ordered SQL window when a covered prefix has a different native order.
-use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{QueryStorageRequest, StagedIndexRows};
 use std::mem::size_of;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -55,9 +55,11 @@ pub(super) fn try_execute(
     let mut visited = 0_usize;
     // Native order cannot satisfy this SQL order. Visit the whole eligible
     // prefix and apply OFFSET/LIMIT only after the SQL comparison.
-    cassie.midge.visit_scalar_index_documents(
+    let staged = cassie.staged_index_scan(finalization.session, &spec.collection, &spec.index)?;
+    cassie.midge.visit_scalar_index_documents_with_staged(
         &spec.index,
         &spec.request,
+        staged.as_ref().map(|staged| staged as &dyn StagedIndexRows),
         &controls.storage_request(),
         |document| -> Result<bool, QueryError> {
             // Sizing, conversion and sorting resolve identifiers. Once a hit
@@ -123,7 +125,7 @@ fn supported_window(
     projected_scan_limit(plan.limit_value(), plan.offset_value()).and_then(NonZeroUsize::new)
 }
 
-pub(super) fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> bool {
+fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> bool {
     plan.projection
         .iter()
         .all(|item| matches!(item, SelectItem::Column { name, .. } if unqualified_column(name)))

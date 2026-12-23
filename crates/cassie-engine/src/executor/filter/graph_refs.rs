@@ -329,7 +329,7 @@ fn scan_for_element(
     midge: &Midge,
     resolved: &ResolvedMapping,
     key: &[KeyPart],
-    changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
+    changes: &crate::app::CollectionChanges,
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Option<serde_json::Value>, QueryError> {
     let mut found = None;
@@ -352,7 +352,7 @@ fn scan_for_element(
 
 /// The first pending upsert of the transaction with `key`.
 fn pending_element(
-    changes: &std::collections::BTreeMap<String, crate::app::TransactionRowChange>,
+    changes: &crate::app::CollectionChanges,
     resolved: &ResolvedMapping,
     key: &[KeyPart],
     controls: &cassie_runtime::controls::QueryExecutionControls,

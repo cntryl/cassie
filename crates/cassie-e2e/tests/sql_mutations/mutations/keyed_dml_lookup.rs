@@ -418,9 +418,9 @@ fn should_match_the_scan_path_inside_open_transactions() {
 }
 
 #[test]
-fn should_scan_for_a_table_changed_by_the_open_transaction() {
+fn should_look_up_a_row_that_the_open_transaction_staged() {
     // Arrange
-    let fixture = fixture("keyed_overlay_scan", None);
+    let fixture = fixture("keyed_overlay_lookup", None);
     seed_events(&fixture, "keyed_events", true);
     run(&fixture, "BEGIN", vec![]);
     run(
@@ -449,8 +449,7 @@ fn should_scan_for_a_table_changed_by_the_open_transaction() {
             Value::String("new".into()),
         ]]
     );
-    // Admission scans the table with staged changes. The gated recheck fetches the admitted ID.
-    assert_eq!(after, (before.0, before.1 + 1));
+    assert_eq!(after, (before.0 + 1, before.1));
     assert_eq!(
         fixture.rows("SELECT id FROM keyed_events WHERE id = 2001"),
         Vec::<Vec<Value>>::new()
@@ -818,7 +817,7 @@ fn should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter() {
 }
 
 #[test]
-fn should_scan_staged_changes_without_a_complete_composite_prefix() {
+fn should_look_up_staged_changes_by_the_first_key_of_a_composite_index() {
     // Arrange
     let fixture = small_composite_fixture("keyed_composite_incomplete_prefix");
     run(&fixture, "BEGIN", vec![]);
@@ -840,5 +839,5 @@ fn should_scan_staged_changes_without_a_complete_composite_prefix() {
 
     // Assert
     assert_eq!(sorted_ids(updated, "UPDATE 1"), vec![90]);
-    assert_eq!(after, (before.0, before.1 + 1));
+    assert_eq!(after, (before.0 + 1, before.1));
 }

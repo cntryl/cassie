@@ -157,6 +157,7 @@ impl MidgeRowCursor {
         let Some(fields) = self.projection.as_ref() else {
             return Ok(None);
         };
+        self.ahead.discard();
         let resolved = match std::mem::take(&mut self.lane_selection) {
             lane_proof::LaneSelection::Unresolved => {
                 lane_proof::LaneProof::resolve(&self.row_schema, fields).map_or(
@@ -167,6 +168,9 @@ impl MidgeRowCursor {
             resolved => resolved,
         };
         let result = match &resolved {
+            lane_proof::LaneSelection::Proven(proof) if self.named.is_some() => {
+                self.next_named_lanes(midge, limit, controls, proof)
+            }
             lane_proof::LaneSelection::Proven(proof) => {
                 self.read_lanes_cached(midge, limit, controls, proof, filter)
             }
@@ -244,6 +248,7 @@ impl MidgeRowCursor {
         let mut resume: Option<(Vec<u8>, bool)> = None;
         let prefix = &self.prefix;
         // `None` while the page reads on; `Some(stopped)` once it ends early.
+        midge.record_query_scan_opened();
         let ended = self
             .tx
             .try_fold_scan(&query, None, |_, raw_key, raw_value| {

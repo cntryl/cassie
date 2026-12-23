@@ -71,7 +71,6 @@ impl Cassie {
                 parameter_type_oids,
             ),
             schema_epoch: self.runtime.schema_epoch(),
-            data_epoch: self.runtime.data_epoch(),
             index_feedback_epoch: self.runtime.index_feedback_epoch(),
             cost_model_version: PLAN_CACHE_COST_MODEL_VERSION,
             adaptive_config_hash: self.adaptive_config_hash(),
@@ -144,7 +143,9 @@ impl Cassie {
             database,
             search_path,
         );
-        self.runtime.plan_cache_lookup(&key).is_some()
+        self.runtime
+            .plan_cache_lookup(&key, |plan| self.plan_statistics_hold(plan))
+            .is_some()
     }
 
     fn plan_cache_provenance(
@@ -160,6 +161,17 @@ impl Cassie {
                 candidate_expires_at_ms: hit.candidate_expires_at_ms,
             },
         )
+    }
+
+    /// Whether the tables `plan` was estimated from still have about the same
+    /// statistics. Rows change which plan is cheapest, never whether a plan is
+    /// right, so an ordinary write leaves plans in the cache.
+    fn plan_statistics_hold(&self, plan: &crate::planner::physical::PhysicalPlan) -> bool {
+        self.catalog.read_cardinality_stats(|statistics| {
+            plan.statistics
+                .iter()
+                .all(|planned| planned.hold_in(statistics))
+        })
     }
 
     pub(super) fn resolve_physical_plan(
@@ -212,11 +224,12 @@ impl Cassie {
                 }
             }
         }
-        if let Some(hit) = self.runtime.plan_cache_lookup(&key) {
+        let holds = |plan: &crate::planner::physical::PhysicalPlan| self.plan_statistics_hold(plan);
+        if let Some(hit) = self.runtime.plan_cache_lookup(&key, holds) {
             return Ok(Self::plan_cache_provenance(hit));
         }
 
-        if let Some(plan) = query_cache::lookup_plan(&self.midge, &self.runtime, &key)? {
+        if let Some(plan) = query_cache::lookup_plan(&self.midge, &self.runtime, &key, holds)? {
             self.runtime.plan_cache_store(key, plan.clone(), true);
             return Ok((plan, PlanCacheProvenance::L2));
         }
@@ -579,89 +592,6 @@ impl Cassie {
         };
         self.runtime
             .execution_result_cache_lookup_with_controls(exec_cache_key, controls)
-    }
-
-    pub(super) fn execution_result_cache_bypass_reason(
-        &self,
-        session: &CassieSession,
-        physical: &crate::planner::physical::PhysicalPlan,
-    ) -> Option<&'static str> {
-        if !self.runtime.execution_result_cache_enabled() {
-            return Some("disabled");
-        }
-        if session.read_transaction_is_active() {
-            return Some("active_transaction");
-        }
-        if crate::executor::plan_uses_virtual_catalog_including_views(
-            &physical.logical,
-            &self.catalog,
-        ) {
-            return Some("virtual_catalog");
-        }
-        if crate::executor::plan_uses_volatile_builtin_including_views(
-            &physical.logical,
-            &self.catalog,
-        ) {
-            return Some("volatile_builtin");
-        }
-        if crate::executor::plan_uses_clock_dependent_builtin_including_views(
-            &physical.logical,
-            &self.catalog,
-        ) {
-            return Some("clock_dependent_builtin");
-        }
-        if ["set_config", "pg_catalog.set_config"].iter().any(|name| {
-            crate::executor::plan_uses_function_including_views(
-                &physical.logical,
-                name,
-                &self.catalog,
-            )
-        }) {
-            return Some("session_mutating_function");
-        }
-        if ["current_query", "pg_catalog.current_query"]
-            .iter()
-            .any(|name| {
-                crate::executor::plan_uses_function_including_views(
-                    &physical.logical,
-                    name,
-                    &self.catalog,
-                )
-            })
-        {
-            return Some("statement_text_function");
-        }
-        if crate::executor::plan_uses_function_including_views(
-            &physical.logical,
-            "pg_backend_pid",
-            &self.catalog,
-        ) {
-            return Some("connection_dependent_function");
-        }
-        if crate::sql::functions::SEQUENCE_FUNCTION_NAMES
-            .iter()
-            .any(|name| {
-                crate::executor::plan_uses_function_including_views(
-                    &physical.logical,
-                    name,
-                    &self.catalog,
-                )
-            })
-        {
-            return Some("sequence_function");
-        }
-        let has_non_immutable = self.catalog.list_functions().iter().any(|metadata| {
-            metadata.volatility != crate::catalog::Volatility::Immutable
-                && crate::executor::plan_uses_function_including_views(
-                    &physical.logical,
-                    &metadata.name,
-                    &self.catalog,
-                )
-        });
-        if has_non_immutable {
-            return Some("non_immutable_function");
-        }
-        None
     }
 
     pub(super) fn resolve_statement_plan(

@@ -254,6 +254,7 @@ fn should_fail_unknown_function_during_execution() {
             collection: logical.collection.clone(),
             operators: vec![cassie_planner::physical::Operator::Project],
             estimates: PlanEstimates::default(),
+            statistics: Vec::new(),
             operator_feedback: OperatorFeedbackPlanDiagnostics::default(),
             adaptive_plan: AdaptivePlanDiagnostics::default(),
             read: cassie_planner::physical::PhysicalReadPlan {
@@ -270,6 +271,7 @@ fn should_fail_unknown_function_during_execution() {
             },
             output_memo: cassie_planner::physical::PlanOutputMemo::default(),
             wire_output_memo: cassie_planner::physical::PlanOutputMemo::default(),
+            result_cache_memo: cassie_planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical,
         };

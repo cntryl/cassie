@@ -72,12 +72,12 @@ pub(in crate::executor) use types::ExecutionBreakdownDurations;
 pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError};
 
 mod constant_planning;
+mod table_reads;
 mod volatile_plan_inspection;
 pub(crate) use constant_planning::check_plan as check_plan_constants;
 pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
-pub(crate) use volatile_plan_inspection::plan_uses_clock_dependent_builtin_including_views;
-pub(crate) use volatile_plan_inspection::plan_uses_virtual_catalog_including_views;
-pub(crate) use volatile_plan_inspection::plan_uses_volatile_builtin_including_views;
+pub(crate) use table_reads::plan_table_reads;
+pub(crate) use volatile_plan_inspection::plan_dependence_including_views;
 mod cte;
 mod dispatch;
 mod entrypoints;
@@ -193,12 +193,14 @@ pub(crate) use session_command::show_result_columns;
 mod vector_index_command;
 
 mod source;
+pub(crate) use index_read::named_rows::indexes_that_can_name_rows;
 pub(crate) use source::{aggregate_signature, explain_graph_sources, expr_key, group_expr_name};
 mod scored;
 pub(crate) use scored::{vector_prefilter_fallback_reason, vector_prefilter_supported};
 
 mod analytical_projection;
 mod index_probe_canonicalization;
+mod index_probe_constants;
 mod index_read;
 mod order_alias_shadow;
 mod ordered_read;

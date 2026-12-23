@@ -51,7 +51,7 @@ pub(super) fn split_csv(s: &str) -> Vec<&str> {
 pub(super) fn split_csv_spans(s: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut cursor = 0;
-    while let Some((position, end)) = super::clauses::find_top_level_keyword_span(s, cursor, ",") {
+    while let Some((position, end)) = super::lexical::find_next_top_level_span(s, cursor, ",") {
         let segment = &s[cursor..position];
         let start = cursor + super::lexical::separator_end(segment, 0);
         out.push((start, &s[start..position]));

@@ -16,7 +16,7 @@ use super::decode::{decode_into_lane, LaneBuilder};
 use super::{check_controls, Marker};
 use crate::adapter::column_store::validation::{corrupt_row, field_is_required, missing_field};
 use crate::adapter::CassieError;
-use crate::adapter::{Midge, RowTraversal};
+use crate::adapter::Midge;
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 use crate::row_blob::RowFieldMeta;
 use bytes::Bytes;
@@ -59,7 +59,8 @@ pub(super) struct MergeInput<'a, 'tx> {
     pub relation: &'a str,
     pub fields: &'a [RowFieldMeta],
     pub markers: &'a [Marker],
-    pub traversal: RowTraversal,
+    /// Whether the scan answers for the complete source.
+    pub complete: bool,
     pub controls: &'a StorageRequestContext<'a>,
     pub streams: &'a mut [FieldStream<'tx>],
     pub builders: &'a mut [LaneBuilder],
@@ -89,13 +90,12 @@ pub(super) fn merge_batch(input: MergeInput<'_, '_>) -> Result<(), CassieError> 
         relation,
         fields,
         markers,
-        traversal,
+        complete,
         controls,
         streams,
         builders,
         memory,
     } = input;
-    let strict = traversal == RowTraversal::CompleteSource;
     for marker in markers {
         check_controls(controls)?;
         for ((field, stream), builder) in fields
@@ -108,7 +108,7 @@ pub(super) fn merge_batch(input: MergeInput<'_, '_>) -> Result<(), CassieError> 
                 let order = stream.pending_id().map(|id| id.cmp(marker.id.as_bytes()));
                 match order {
                     Some(Ordering::Less) => {
-                        if strict {
+                        if complete {
                             let id = stream.pending_id().unwrap_or_default();
                             return Err(orphan(relation, id, field));
                         }
@@ -137,7 +137,7 @@ pub(super) fn merge_batch(input: MergeInput<'_, '_>) -> Result<(), CassieError> 
             }
         }
     }
-    if strict {
+    if complete {
         for (field, stream) in fields.iter().zip(streams.iter_mut()) {
             check_controls(controls)?;
             stream.fill()?;

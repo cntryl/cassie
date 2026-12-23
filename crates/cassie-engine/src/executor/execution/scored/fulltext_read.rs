@@ -695,7 +695,7 @@ pub(super) fn scalar_equality_candidates(
     (residual, params): (&Expr, &[Value]),
     controls: &QueryExecutionControls,
 ) -> Result<Option<ControlledScalarCandidates>, QueryError> {
-    let Some((field, value)) = equality_literal(residual, params) else {
+    let Some((field, value)) = equality_literal(cassie, collection, residual, params) else {
         return Ok(None);
     };
     super::super::scalar_equality_probe::probe_scalar_equality(
@@ -707,7 +707,12 @@ pub(super) fn scalar_equality_candidates(
     )
 }
 
-fn equality_literal(expr: &Expr, params: &[Value]) -> Option<(String, serde_json::Value)> {
+fn equality_literal(
+    cassie: &Cassie,
+    collection: &str,
+    expr: &Expr,
+    params: &[Value],
+) -> Option<(String, serde_json::Value)> {
     let Expr::Binary {
         left,
         op: BinaryOp::Eq,
@@ -717,10 +722,13 @@ fn equality_literal(expr: &Expr, params: &[Value]) -> Option<(String, serde_json
         return None;
     };
     match (left.as_ref(), right.as_ref()) {
-        (Expr::Column(field), literal) | (literal, Expr::Column(field)) => Some((
-            crate::catalog::local_name(field),
-            super::super::scalar_equality_probe::expression_literal(literal, params)?,
-        )),
+        (Expr::Column(field), literal) | (literal, Expr::Column(field)) => {
+            let field = crate::catalog::local_name(field);
+            let value = super::super::index_probe_constants::field_constant(
+                cassie, collection, &field, literal, params,
+            )?;
+            Some((field, value))
+        }
         _ => None,
     }
 }

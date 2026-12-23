@@ -1,5 +1,5 @@
 //! Production cache benchmark fixtures and their managed setup payloads.
-use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey};
+use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, PlanCacheKey, ResultVersion};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -83,7 +83,7 @@ impl CacheFixture {
     pub fn plan_hit(&self) -> usize {
         let plan = self
             .plan_runtime
-            .plan_cache_lookup(&self.plan_hit_key)
+            .plan_cache_lookup(&self.plan_hit_key, |_| true)
             .expect("benchmark plan cache should hit");
         std::hint::black_box(plan);
         1
@@ -93,7 +93,7 @@ impl CacheFixture {
     pub fn plan_miss(&self) -> usize {
         assert!(
             self.plan_runtime
-                .plan_cache_lookup(&self.plan_miss_key)
+                .plan_cache_lookup(&self.plan_miss_key, |_| true)
                 .is_none(),
             "benchmark plan cache should miss"
         );
@@ -129,7 +129,6 @@ fn plan_key(sql_fingerprint: u64) -> PlanCacheKey {
     PlanCacheKey {
         sql_fingerprint,
         schema_epoch: 1,
-        data_epoch: 1,
         index_feedback_epoch: 0,
         cost_model_version: 1,
         adaptive_config_hash: 0,
@@ -146,12 +145,13 @@ fn result_key(sql_fingerprint: u64) -> ExecutionResultCacheKey {
         sql_fingerprint,
         params_hash: 0,
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "benchmark".to_string(),
         database: None,
         search_path: Vec::new(),
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
+        wire_output: false,
     }
 }
 

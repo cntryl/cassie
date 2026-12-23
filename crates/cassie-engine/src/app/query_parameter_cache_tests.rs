@@ -58,7 +58,10 @@ fn persisted_probe(legacy: bool) -> (Vec<Vec<Value>>, u64, bool) {
         outcome,
         query_cache::NonDurablePlanOutcome::Durable
     ));
-    assert!(cassie.runtime.plan_cache_lookup(&source_key).is_none());
+    assert!(cassie
+        .runtime
+        .plan_cache_lookup(&source_key, |_| true)
+        .is_none());
     let before = cassie.runtime.snapshot().plan_cache.misses;
     let rows = cassie
         .execute_parsed_statement_core_with_parameter_oids(
@@ -73,9 +76,10 @@ fn persisted_probe(legacy: bool) -> (Vec<Vec<Value>>, u64, bool) {
         .rows()
         .to_vec();
     let misses = cassie.runtime.snapshot().plan_cache.misses - before;
-    let source_readable = query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &source_key)
-        .expect("source artifact remains readable")
-        .is_some();
+    let source_readable =
+        query_cache::lookup_plan(&cassie.midge, &cassie.runtime, &source_key, |_| true)
+            .expect("source artifact remains readable")
+            .is_some();
     drop((plan, session, cassie));
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(controls);

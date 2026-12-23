@@ -66,7 +66,9 @@ impl MidgeRowCursor {
         let storage_limit = result_limit
             .saturating_sub(rows.len())
             .clamp(1, STORAGE_SCAN_PAGE_ENTRIES);
+        self.ahead.discard();
         let (_query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
+        midge.record_query_scan_opened();
         let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
         let mut scanned_entries = 0usize;
         while rows.len() < result_limit {

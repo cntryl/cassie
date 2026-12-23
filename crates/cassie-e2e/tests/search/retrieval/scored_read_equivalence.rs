@@ -118,7 +118,7 @@ fn should_preserve_fulltext_top_k_on_column_store_tables() {
     });
 }
 #[test]
-fn should_preserve_canonical_timestamp_text_matches_in_fulltext_prefilters() {
+fn should_match_timestamp_shaped_text_exactly_in_fulltext_prefilters() {
     // Arrange
     with_fixture("canonical_text_fulltext_prefilter", |cassie, session| {
         sql(
@@ -146,7 +146,7 @@ fn should_preserve_canonical_timestamp_text_matches_in_fulltext_prefilters() {
         let mut narrowed_rows = narrowed.rows().to_vec();
         narrowed_rows.sort_by_key(|row| format!("{row:?}"));
         // Assert
-        assert_eq!(baseline.rows().len(), 2);
+        assert_eq!(baseline.rows().len(), 1);
         assert_eq!(narrowed_rows, baseline_rows);
     });
 }

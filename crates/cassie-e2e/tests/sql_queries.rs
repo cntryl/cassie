@@ -82,6 +82,8 @@ mod integration_sql_ctes;
 // Formerly tests/integration_sql_explain.rs.
 #[path = "sql_queries/planning/explain.rs"]
 mod integration_sql_explain;
+#[path = "sql_queries/joins/needed_rows.rs"]
+mod join_needed_rows;
 // Formerly tests/integration_sql_join_plans.rs.
 #[path = "sql_queries/joins/join_plans.rs"]
 mod integration_sql_join_plans;
@@ -104,6 +106,12 @@ mod own_qualified_references;
 mod integration_sql_ordering;
 
 // Formerly tests/integration_sql_predicates.rs.
+#[path = "sql_queries/predicates/indexed_conditions.rs"]
+mod indexed_conditions;
+#[path = "sql_queries/predicates/indexed_first_rows.rs"]
+mod indexed_first_rows;
+#[path = "sql_queries/predicates/indexed_row_reads.rs"]
+mod indexed_row_reads;
 #[path = "sql_queries/predicates/predicates.rs"]
 mod integration_sql_predicates;
 
@@ -166,6 +174,8 @@ mod window_frames;
 mod sql_typed_literal_predicates;
 
 // Formerly tests/typed_literal_canonicalization.rs.
+#[path = "sql_queries/casts/typed_constants.rs"]
+mod typed_constants;
 #[path = "sql_queries/casts/typed_literal_canonicalization.rs"]
 mod typed_literal_canonicalization;
 

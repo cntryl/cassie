@@ -112,7 +112,7 @@ fn pending_of(
             .try_reserve(count)
             .map_err(|error| allocation_error(&error))?;
         let schema = env.cassie.catalog.get_schema(table);
-        for (id, change) in snapshot.ordered_changes() {
+        for (id, change) in snapshot.ordered_changes().iter() {
             env.controls.check_interruption()?;
             pending.changes += 1;
             #[cfg(test)]

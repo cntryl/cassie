@@ -34,7 +34,7 @@ pub use runtime::{is_loaded_modules, is_runtime_helper, loaded_modules_columns};
 pub use sequences::SEQUENCE_FUNCTION_NAMES;
 pub use temporal::{
     binary_type as temporal_binary_type, clock_dependent as temporal_clock_dependent,
-    return_type as temporal_return_type,
+    is_clock_input, return_type as temporal_return_type,
 };
 pub use window::{aggregate_window_function, window_function, WindowArgumentType, WindowFunction};
 

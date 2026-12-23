@@ -2,12 +2,12 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use cassie_runtime::accounted::{json, Accounted, AccountedVec};
+use cassie_runtime::accounted::json;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
 use super::super::vector_helpers::project_payload_fields;
-use super::super::{CassieSession, TransactionRowChange};
+use super::super::{CassieSession, StagedRowCursor};
 use cassie_runtime::CassieError;
 
 #[derive(Debug)]
@@ -20,9 +20,7 @@ enum StagedProjection {
 pub(crate) struct SessionRowCursor {
     persisted: MidgeRowCursor,
     persisted_pending: Option<AccountedDocument>,
-    staged_changes: Accounted<crate::app::SharedCollectionChanges>,
-    staged_ids: AccountedVec<String>,
-    staged_index: usize,
+    staged: StagedRowCursor,
     projection: StagedProjection,
 }
 
@@ -32,11 +30,8 @@ impl std::fmt::Debug for SessionRowCursor {
             .debug_struct("SessionRowCursor")
             .field("persisted", &self.persisted)
             .field("has_persisted_pending", &self.persisted_pending.is_some())
-            .field("staged_rows", &self.staged_ids.len())
-            .field("staged_empty", &self.staged_ids.is_empty())
-            .field("snapshot_bytes", &self.staged_changes.accounted_bytes())
-            .field("staged_key_bytes", &self.staged_ids.accounted_bytes())
-            .field("staged_index", &self.staged_index)
+            .field("staged_rows", &self.staged.changes().len())
+            .field("next_staged", &self.staged.peek_id())
             .finish_non_exhaustive()
     }
 }
@@ -52,6 +47,19 @@ impl SessionRowCursor {
         self.persisted.set_column_pruning(midge, filter);
     }
 
+    /// Makes a cursor that nobody has read yet return only `rows`, when the
+    /// table has rows that can be read by their ids.
+    pub(super) fn restrict_to(
+        &mut self,
+        rows: &std::sync::Arc<cassie_storage::adapter::NamedRows>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        if self.persisted.restrict_to(std::sync::Arc::clone(rows)) {
+            self.staged.restrict_to(rows, controls)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn new(
         session: Option<&CassieSession>,
         collection: &str,
@@ -59,29 +67,7 @@ impl SessionRowCursor {
         decode: RowDecode,
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
-        let snapshot = session.map_or_else(super::super::StagedWriteSnapshot::default, |session| {
-            session.staged_write_snapshot(collection)
-        });
-        Self::from_snapshot(&snapshot, persisted, decode, controls)
-    }
-
-    fn from_snapshot(
-        snapshot: &super::super::StagedWriteSnapshot,
-        persisted: MidgeRowCursor,
-        decode: RowDecode,
-        controls: &QueryExecutionControls,
-    ) -> Result<Self, CassieError> {
-        let retained_bytes = if snapshot.is_empty() {
-            0
-        } else {
-            snapshot.estimated_retained_bytes()?
-        };
-        let staged_changes =
-            Accounted::try_new(controls, retained_bytes, || snapshot.shared_changes())?;
-        let mut staged_ids = AccountedVec::try_new(controls)?;
-        for id in staged_changes.get().keys() {
-            staged_ids.try_push_clone(id, id.len())?;
-        }
+        let staged = StagedRowCursor::open(session, collection, controls)?;
         let projection = match decode {
             RowDecode::Full => StagedProjection::Full,
             RowDecode::Projected(fields) | RowDecode::ProjectedHistorical(fields) => {
@@ -91,9 +77,7 @@ impl SessionRowCursor {
         Ok(Self {
             persisted,
             persisted_pending: None,
-            staged_changes,
-            staged_ids,
-            staged_index: 0,
+            staged,
             projection,
         })
     }
@@ -107,7 +91,7 @@ impl SessionRowCursor {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        if self.persisted_pending.is_none() && self.staged_changes.get().is_empty() {
+        if self.persisted_pending.is_none() && self.staged.changes().is_empty() {
             if let Some(page) = self.persisted.try_next_typed_documents(
                 midge,
                 limit,
@@ -128,7 +112,7 @@ impl SessionRowCursor {
         controls: &QueryExecutionControls,
         filter: Option<(&str, std::ops::RangeInclusive<i64>)>,
     ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
-        if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
+        if self.persisted_pending.is_some() || !self.staged.changes().is_empty() {
             return Ok(None);
         }
         let request = controls.storage_request();
@@ -149,7 +133,7 @@ impl SessionRowCursor {
         ids: &[String],
         controls: &QueryExecutionControls,
     ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
-        if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
+        if self.persisted_pending.is_some() || !self.staged.changes().is_empty() {
             return Ok(None);
         }
         Ok(self
@@ -163,6 +147,13 @@ impl SessionRowCursor {
         limit: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Vec<AccountedDocument>, CassieError> {
+        if self.persisted_pending.is_none() && self.staged.changes().is_empty() {
+            return Ok(self.persisted.next_accounted_rows(
+                midge,
+                limit,
+                &controls.storage_request(),
+            )?);
+        }
         let mut output = Vec::new();
         while output.len() < limit {
             let Some(document) = self.next_accounted_document(midge, controls)? else {
@@ -190,13 +181,10 @@ impl SessionRowCursor {
                     .next_accounted_document(midge, &controls.storage_request())?;
             }
             let persisted_id = self.persisted_pending.as_ref().map(AccountedDocument::id);
-            let staged_id = self.staged_ids.as_slice().get(self.staged_index);
+            let staged_id = self.staged.peek_id();
 
             match (persisted_id, staged_id) {
-                (None, None) => {
-                    self.staged_ids.clear();
-                    return Ok(None);
-                }
+                (None, None) => return Ok(None),
                 (Some(_), None) => return Ok(self.persisted_pending.take()),
                 (None, Some(_)) => {}
                 (Some(persisted_id), Some(staged_id)) => match persisted_id.cmp(staged_id) {
@@ -216,35 +204,37 @@ impl SessionRowCursor {
         &mut self,
         controls: &QueryExecutionControls,
     ) -> Result<Option<AccountedDocument>, CassieError> {
-        let id = self
-            .staged_ids
-            .as_slice()
-            .get(self.staged_index)
-            .expect("staged cursor index")
-            .as_str();
-        self.staged_index = self.staged_index.saturating_add(1);
-        let change = self
-            .staged_changes
-            .get()
-            .get(id)
-            .expect("staged cursor key");
-        let TransactionRowChange::Upsert(payload) = change else {
-            return Ok(None);
-        };
-        let retained_bytes = staged_document_retained_bytes(id, payload, &self.projection)?;
-        AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
-            let payload = match &self.projection {
-                StagedProjection::Full => payload.clone(),
-                StagedProjection::Fields(fields) => project_payload_fields(payload, fields),
-            };
-            Ok(DocumentRef {
-                id: id.to_string(),
-                payload,
+        let Self {
+            staged, projection, ..
+        } = self;
+        staged
+            .take_next(|id, payload| {
+                payload
+                    .map(|payload| staged_document(id, payload, projection, controls))
+                    .transpose()
             })
-        })
-        .map(Some)
-        .map_err(CassieError::from)
+            .unwrap_or(Ok(None))
     }
+}
+
+fn staged_document(
+    id: &str,
+    payload: &serde_json::Value,
+    projection: &StagedProjection,
+    controls: &QueryExecutionControls,
+) -> Result<AccountedDocument, CassieError> {
+    let retained_bytes = staged_document_retained_bytes(id, payload, projection)?;
+    AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
+        let payload = match projection {
+            StagedProjection::Full => payload.clone(),
+            StagedProjection::Fields(fields) => project_payload_fields(payload, fields),
+        };
+        Ok(DocumentRef {
+            id: id.to_string(),
+            payload,
+        })
+    })
+    .map_err(CassieError::from)
 }
 
 fn push_accounted_document(

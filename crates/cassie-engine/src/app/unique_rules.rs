@@ -1,0 +1,588 @@
+//! Decides which rows duplicate each other under a unique constraint or index.
+//!
+//! Storage reserves a key for every row a rule covers, in the commit that
+//! writes the row. The same key decides here, so a value means the same thing
+//! whether its row is being checked, is staged in the transaction, or is
+//! stored. That also makes each check one lookup instead of a scan.
+
+use std::sync::Arc;
+
+use cassie_runtime::CassieError;
+use cassie_sql::catalog_declarations::UniqueViolationDetails;
+use cassie_storage::adapter::{
+    scalar_index_canonical_payload, unique_constraint_key_value, QueryStorageRequest,
+};
+use cassie_storage::row_blob::RowSchema;
+
+use super::{
+    Cassie, CassieSession, CollectionChanges, FieldConstraint, RowDecode, StagedWriteSnapshot,
+    TransactionRowChange,
+};
+use crate::catalog::{CatalogQueryIndexes, IndexKind, IndexMeta, UniqueNullPolicy};
+use crate::midge::adapter::PublicationControlScope;
+use crate::midge::scalar_expression;
+use crate::types::DataType;
+
+/// How a rule derives a row's key.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyDefinition {
+    source: KeySource,
+    row_schema: Arc<RowSchema>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum KeySource {
+    /// One plain column, whether a constraint or an index covers it.
+    Column {
+        field: String,
+        nulls_are_equal: bool,
+    },
+    Index(IndexMeta),
+}
+
+impl KeySource {
+    fn of_index(index: &IndexMeta, has_jsonb_keys: bool) -> Self {
+        match plain_column(index) {
+            Some(field) if !has_jsonb_keys => Self::Column {
+                field,
+                nulls_are_equal: index.nulls_not_distinct(),
+            },
+            _ => Self::Index(index.clone()),
+        }
+    }
+}
+
+/// The key of one row under one rule, in the form storage reserves.
+#[derive(Debug, Clone)]
+pub(crate) struct UniqueKey {
+    values: Vec<serde_json::Value>,
+    encoded: Vec<u8>,
+}
+
+/// The key as claims compare it: its value, or a list of them.
+impl std::fmt::Display for UniqueKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let [value] = self.values.as_slice() {
+            return write!(formatter, "{value}");
+        }
+        formatter.write_str("[")?;
+        for (position, value) in self.values.iter().enumerate() {
+            let separator = if position == 0 { "" } else { "," };
+            write!(formatter, "{separator}{value}")?;
+        }
+        formatter.write_str("]")
+    }
+}
+
+impl PartialEq for UniqueKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.encoded == other.encoded
+    }
+}
+
+impl UniqueKey {
+    fn new(values: Vec<serde_json::Value>) -> Result<Self, CassieError> {
+        let mut encoded = Vec::new();
+        for value in &values {
+            cassie_storage::key_codec::append_scalar_value(&mut encoded, value)
+                .map_err(cassie_storage::StorageError::from)?;
+        }
+        Ok(Self { values, encoded })
+    }
+
+    /// The key as an index entry of row `id` stores it.
+    pub(crate) fn into_index_entry(self, id: &str) -> Vec<u8> {
+        let mut entry = self.encoded;
+        cassie_storage::key_codec::append_index_entry_id(&mut entry, id);
+        entry
+    }
+
+    /// What the index entry of every row with this key starts with, and the
+    /// entries of no other row.
+    pub(crate) fn index_entry_prefix(&self) -> Vec<u8> {
+        let mut prefix = self.encoded.clone();
+        cassie_storage::key_codec::append_index_entry_id(&mut prefix, "");
+        prefix.pop();
+        prefix
+    }
+}
+
+impl KeyDefinition {
+    pub(crate) fn is(self: &Arc<Self>, other: &Arc<Self>) -> bool {
+        Arc::ptr_eq(self, other) || self == other
+    }
+
+    /// Whether both describe the table as it is at one point in time.
+    pub(crate) fn shares_row_schema(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.row_schema, &other.row_schema) || self.row_schema == other.row_schema
+    }
+
+    /// `None` when no other row can duplicate `payload` under this rule.
+    pub(crate) fn key_of(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<Option<UniqueKey>, CassieError> {
+        let values = match &self.source {
+            KeySource::Column {
+                field,
+                nulls_are_equal,
+            } => unique_constraint_key_value(field, *nulls_are_equal, &self.row_schema, payload)
+                .map(|value| vec![value]),
+            KeySource::Index(index) => {
+                let payload = scalar_index_canonical_payload(&self.row_schema, payload);
+                if !scalar_expression::matches_predicate(index, &payload, &self.row_schema)? {
+                    return Ok(None);
+                }
+                scalar_expression::key_values(index, &payload, &self.row_schema)?
+            }
+        };
+        values.map(UniqueKey::new).transpose()
+    }
+
+    pub(crate) fn key_of_change(
+        &self,
+        change: &TransactionRowChange,
+    ) -> Result<Option<UniqueKey>, CassieError> {
+        match change {
+            TransactionRowChange::Upsert(payload) => self.key_of(payload),
+            TransactionRowChange::Delete => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+impl KeyDefinition {
+    /// The key of one column, for tests that have no table.
+    pub(crate) fn of_column(field: &str, data_type: DataType) -> Arc<Self> {
+        let schema = crate::types::Schema {
+            fields: vec![crate::types::FieldSchema {
+                name: field.to_owned(),
+                data_type,
+                nullable: true,
+            }],
+        };
+        Arc::new(Self {
+            source: KeySource::Column {
+                field: field.to_owned(),
+                nulls_are_equal: false,
+            },
+            row_schema: Arc::new(RowSchema::from_schema(&schema)),
+        })
+    }
+}
+
+/// A unique constraint or index of one table, and where its keys are reserved.
+#[derive(Debug)]
+pub(crate) struct UniqueRule {
+    definition: Arc<KeyDefinition>,
+    reservations: Reservations,
+    violation: UniqueViolationDetails,
+    /// The constraint this rule enforces. Concurrent transactions claim its
+    /// keys, and the second one waits for the first to end.
+    constraint: Option<ConstraintName>,
+}
+
+#[derive(Debug)]
+enum Reservations {
+    Constraint(String),
+    Index(IndexMeta),
+    /// Nothing is reserved because no row is stored.
+    NoStoredRows,
+    /// The rule is new in this transaction, so only the rows can answer.
+    NotReserved,
+}
+
+/// How transactions name a constraint when they claim its keys.
+#[derive(Debug, Clone)]
+pub(crate) struct ConstraintName {
+    pub(crate) name: String,
+    pub(crate) column: String,
+}
+
+impl UniqueRule {
+    pub(crate) fn definition(&self) -> &Arc<KeyDefinition> {
+        &self.definition
+    }
+
+    pub(crate) fn constraint(&self) -> Option<&ConstraintName> {
+        self.constraint.as_ref()
+    }
+
+    pub(crate) fn violation(&self) -> CassieError {
+        let UniqueViolationDetails {
+            table,
+            column,
+            constraint,
+        } = self.violation.clone();
+        CassieError::UniqueViolation {
+            table,
+            column,
+            constraint,
+        }
+    }
+
+    /// The row's key when a duplicate of it would violate the rule.
+    pub(crate) fn key_of(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<Option<UniqueKey>, CassieError> {
+        self.definition.key_of(payload)
+    }
+
+    /// Whether the rule compares exactly the columns in `fields`, in any order.
+    pub(crate) fn compares_columns(&self, fields: &[String]) -> bool {
+        match &self.definition.source {
+            KeySource::Column { field, .. } => fields == std::slice::from_ref(field),
+            KeySource::Index(index) => {
+                let columns = index.normalized_fields();
+                index.predicate.is_none()
+                    && index.expressions.is_empty()
+                    && columns.len() == fields.len()
+                    && columns.iter().all(|column| fields.contains(column))
+            }
+        }
+    }
+
+    /// Whether the rule compares one column by the value it stores.
+    pub(crate) fn compares_plain_column(&self, column: &str) -> bool {
+        matches!(&self.definition.source, KeySource::Column { field, .. } if field == column)
+    }
+
+    /// Whether this is the index that an `ON CONFLICT` clause resolved to.
+    pub(crate) fn is_index(&self, name: &str) -> bool {
+        matches!(&self.definition.source, KeySource::Index(index) if index.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The name violations are reported under.
+    pub(crate) fn name(&self) -> &str {
+        &self.violation.constraint
+    }
+}
+
+/// Every unique rule of one table, resolved once for the rows of a statement.
+#[derive(Debug, Default)]
+pub(crate) struct UniqueRules(Vec<UniqueRule>);
+
+impl UniqueRules {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, UniqueRule> {
+        self.0.iter()
+    }
+}
+
+impl Cassie {
+    /// How the rows of `collection` get their keys in `index`.
+    pub(crate) fn index_key_definition(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+    ) -> Result<Arc<KeyDefinition>, CassieError> {
+        Ok(Arc::new(KeyDefinition {
+            source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
+            row_schema: Arc::new(self.midge.row_schema(collection)?),
+        }))
+    }
+
+    /// The rules that a write to `collection` has to keep.
+    pub(crate) fn unique_rules(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+    ) -> Result<Arc<UniqueRules>, CassieError> {
+        let resolve = || self.resolve_unique_rules(collection).map(Arc::new);
+        match session {
+            Some(session) => {
+                session.unique_rules_of_statement(collection, self.catalog.version(), resolve)
+            }
+            None => resolve(),
+        }
+    }
+
+    fn resolve_unique_rules(&self, collection: &str) -> Result<UniqueRules, CassieError> {
+        let constraints = self.catalog.get_constraints(collection);
+        let mut indexes = self.catalog.list_indexes(collection);
+        indexes.retain(|index| index.unique && index.kind == IndexKind::Scalar);
+        let enforced = constraints
+            .iter()
+            .filter(|constraint| {
+                crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
+            })
+            .collect::<Vec<_>>();
+        if enforced.is_empty() && indexes.is_empty() {
+            return Ok(UniqueRules::default());
+        }
+        let stored = self.midge.load_constraints(collection)?;
+        let table = RuledTable {
+            cassie: self,
+            collection,
+            row_schema: Arc::new(self.midge.row_schema(collection)?),
+            reserved_columns: stored
+                .iter()
+                .filter(|constraint| {
+                    crate::catalog::enforces_single_column_uniqueness(constraint, &stored)
+                })
+                .map(|constraint| constraint.field.clone())
+                .collect(),
+        };
+        let mut rules = Vec::with_capacity(enforced.len() + indexes.len());
+        for constraint in enforced {
+            let nulls_are_equal = nulls_are_equal(constraint);
+            // Exact JSONB keys exist only in the index that backs the constraint.
+            let backing = indexes
+                .iter()
+                .position(|index| index.backs_exact_jsonb_field(&constraint.field, nulls_are_equal))
+                .filter(|_| table.is_jsonb(&constraint.field));
+            let mut rule = match backing {
+                Some(at) => table.index_rule(&indexes.remove(at))?,
+                None => table.constraint_rule(constraint)?,
+            };
+            rule.constraint = Some(ConstraintName {
+                name: constraint.unique_constraint_name(collection),
+                column: constraint.field.clone(),
+            });
+            rules.push(rule);
+        }
+        for index in &indexes {
+            let rule = table.index_rule(index)?;
+            // An index with the same keys as a constraint has the same duplicates.
+            if !rules
+                .iter()
+                .any(|known| known.definition.is(&rule.definition))
+            {
+                rules.push(rule);
+            }
+        }
+        Ok(UniqueRules(rules))
+    }
+
+    /// Fails when another row already holds one of `payload`'s keys.
+    pub(crate) fn validate_unique_rules(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        payload: &serde_json::Value,
+        except: Option<&str>,
+    ) -> Result<(), CassieError> {
+        for rule in self.unique_rules(session, collection)?.iter() {
+            let Some(key) = rule.key_of(payload)? else {
+                continue;
+            };
+            if self
+                .unique_key_owner(session, collection, rule, &key, except)?
+                .is_some()
+                && !self.is_unique_key_contended(session, collection, rule, &key)
+            {
+                return Err(rule.violation());
+            }
+        }
+        Ok(())
+    }
+
+    /// The row that holds `key` in `collection` as `session` sees it, other
+    /// than `except`.
+    pub(crate) fn unique_key_owner(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        rule: &UniqueRule,
+        key: &UniqueKey,
+        except: Option<&str>,
+    ) -> Result<Option<String>, CassieError> {
+        let snapshot = session.map_or_else(StagedWriteSnapshot::default, |session| {
+            session.staged_write_snapshot(collection)
+        });
+        let staged = snapshot.ordered_changes();
+        if let Some(owner) = self.stored_key_owner(collection, rule, key, staged)? {
+            if except != Some(owner.as_str()) {
+                let still_holds_key = match staged.get(&owner) {
+                    Some(change) => rule.definition.key_of_change(change)?.as_ref() == Some(key),
+                    None => true,
+                };
+                if still_holds_key {
+                    return Ok(Some(owner));
+                }
+            }
+        }
+        staged.row_with_key(&rule.definition, key, except)
+    }
+
+    fn stored_key_owner(
+        &self,
+        collection: &str,
+        rule: &UniqueRule,
+        key: &UniqueKey,
+        staged: &CollectionChanges,
+    ) -> Result<Option<String>, CassieError> {
+        match &rule.reservations {
+            Reservations::Constraint(field) => {
+                let value = &key.values[0];
+                let owner = self
+                    .midge
+                    .unique_constraint_reservation_owner(collection, field, value)?;
+                if owner.is_none() && value.is_null() {
+                    // Earlier versions reserved nothing for some NULLs that a
+                    // NULLS NOT DISTINCT constraint compares.
+                    return self.scan_stored_rows_for_key(collection, rule, key, staged);
+                }
+                Ok(owner)
+            }
+            Reservations::Index(index) => Ok(self.midge.unique_scalar_index_reservation_owner(
+                collection,
+                index,
+                &key.values,
+            )?),
+            Reservations::NoStoredRows => Ok(None),
+            Reservations::NotReserved => {
+                self.scan_stored_rows_for_key(collection, rule, key, staged)
+            }
+        }
+    }
+
+    /// Compares every stored row that `staged` neither replaces nor deletes.
+    fn scan_stored_rows_for_key(
+        &self,
+        collection: &str,
+        rule: &UniqueRule,
+        key: &UniqueKey,
+        staged: &CollectionChanges,
+    ) -> Result<Option<String>, CassieError> {
+        let controls = PublicationControlScope::current_query_controls()
+            .unwrap_or_else(|| self.runtime.query_controls(std::time::Instant::now()));
+        let mut owner = None;
+        self.midge.scan_rows_until::<CassieError, _>(
+            collection,
+            RowDecode::Full,
+            &controls.storage_request(),
+            |row| {
+                if !staged.contains_key(&row.id) && rule.key_of(&row.payload)?.as_ref() == Some(key)
+                {
+                    owner = Some(row.id);
+                }
+                Ok(owner.is_none())
+            },
+        )?;
+        Ok(owner)
+    }
+}
+
+/// A table whose rules are being resolved.
+struct RuledTable<'a> {
+    cassie: &'a Cassie,
+    collection: &'a str,
+    row_schema: Arc<RowSchema>,
+    /// The columns whose constraint has its keys in storage.
+    reserved_columns: Vec<String>,
+}
+
+impl RuledTable<'_> {
+    fn is_jsonb(&self, field: &str) -> bool {
+        self.row_schema
+            .active_field(field)
+            .is_some_and(|field| field.data_type.flattened() == &DataType::Jsonb)
+    }
+
+    fn constraint_rule(&self, constraint: &FieldConstraint) -> Result<UniqueRule, CassieError> {
+        let nulls_are_equal = nulls_are_equal(constraint);
+        Ok(UniqueRule {
+            definition: self.definition(KeySource::Column {
+                field: constraint.field.clone(),
+                nulls_are_equal,
+            }),
+            reservations: if self.reserved_columns.contains(&constraint.field) {
+                Reservations::Constraint(constraint.field.clone())
+            } else {
+                self.without_reservations()?
+            },
+            violation: UniqueViolationDetails {
+                table: self.collection.to_owned(),
+                column: constraint.field.clone(),
+                constraint: constraint.unique_constraint_name(self.collection),
+            },
+            constraint: None,
+        })
+    }
+
+    fn index_rule(&self, index: &IndexMeta) -> Result<UniqueRule, CassieError> {
+        let midge = &self.cassie.midge;
+        let stored = midge.get_index(self.collection, &index.name)?;
+        let has_jsonb_keys = self.cassie.catalog.index_has_jsonb_keys(index);
+        // Stored JSONB keys say which format they are in.
+        let index = match &stored {
+            Some(stored) if has_jsonb_keys => stored,
+            _ => index,
+        };
+        if has_jsonb_keys && midge.legacy_jsonb_unique_index(index, &self.row_schema)? {
+            return Err(cassie_storage::StorageError::LegacyJsonbIndex(index.name.clone()).into());
+        }
+        Ok(UniqueRule {
+            definition: self.definition(KeySource::of_index(index, has_jsonb_keys)),
+            violation: index.unique_violation_details(self.collection),
+            reservations: match &stored {
+                Some(stored) if reserves_keys_of(stored, index) => {
+                    Reservations::Index(stored.clone())
+                }
+                _ => self.without_reservations()?,
+            },
+            constraint: None,
+        })
+    }
+
+    fn definition(&self, source: KeySource) -> Arc<KeyDefinition> {
+        Arc::new(KeyDefinition {
+            source,
+            row_schema: Arc::clone(&self.row_schema),
+        })
+    }
+
+    /// A statement sees one version of the stored rows, so a table that starts
+    /// without any keeps none until the statement ends.
+    fn without_reservations(&self) -> Result<Reservations, CassieError> {
+        let first = self.cassie.midge.scan_rows_batched_limit(
+            self.collection,
+            1,
+            RowDecode::Full,
+            Some(1),
+        )?;
+        Ok(if first.iter().all(Vec::is_empty) {
+            Reservations::NoStoredRows
+        } else {
+            Reservations::NotReserved
+        })
+    }
+}
+
+fn nulls_are_equal(constraint: &FieldConstraint) -> bool {
+    constraint.unique_null_policy == UniqueNullPolicy::NotDistinct
+}
+
+/// The only column of an index that has neither expressions nor a predicate.
+fn plain_column(index: &IndexMeta) -> Option<String> {
+    if index.predicate.is_some() || !index.expressions.is_empty() {
+        return None;
+    }
+    let mut fields = index.normalized_fields();
+    if fields.len() == 1 {
+        fields.pop()
+    } else {
+        None
+    }
+}
+
+/// Whether the keys storage reserves for `stored` are the ones `index` defines.
+fn reserves_keys_of(stored: &IndexMeta, index: &IndexMeta) -> bool {
+    stored.unique
+        && stored.kind == IndexKind::Scalar
+        && stored.nulls_not_distinct() == index.nulls_not_distinct()
+        && stored.normalized_fields() == index.normalized_fields()
+        && stored.expressions == index.expressions
+        && stored.predicate == index.predicate
+        && index
+            .storage_id()
+            .is_none_or(|identity| stored.storage_id() == Some(identity))
+        && index
+            .relation_id()
+            .is_none_or(|identity| stored.relation_id() == Some(identity))
+}
+
+#[cfg(test)]
+#[path = "unique_rules_tests.rs"]
+mod tests;

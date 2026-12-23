@@ -402,6 +402,10 @@ pub struct ReadPathSnapshot {
     pub degraded_offset_scans: u64,
     pub heap_top_k_scans: u64,
     pub column_vector_top_k_scans: u64,
+    /// SELECT sources that read only the rows their indexes named.
+    pub index_candidate_reads: u64,
+    /// Rows those indexes named.
+    pub index_candidate_rows: u64,
     /// UPDATE/DELETE statements that fetched only index or identity candidates.
     pub dml_keyed_row_lookups_total: u64,
     /// UPDATE/DELETE statements that scanned the whole target table.

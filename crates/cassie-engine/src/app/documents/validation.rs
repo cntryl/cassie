@@ -428,10 +428,7 @@ impl Cassie {
         exclude_id: Option<&str>,
     ) -> Result<(), CassieError> {
         self.validate_row_constraints(collection, payload, constraints)?;
-        let object = payload
-            .as_object()
-            .ok_or_else(|| Self::type_input_error("document", payload))?;
-        self.validate_uniques(session, collection, object, constraints, exclude_id)
+        self.validate_unique_rules(session, collection, payload, exclude_id)
     }
 
     pub(super) fn validate_row_constraints(
@@ -561,12 +558,9 @@ impl Cassie {
             (serde_json::Value::Number(left), serde_json::Value::Number(right)) => {
                 crate::app::check_numbers::compare_numbers(left, right)
             }
-            // Canonical timestamps are widened first so a CHECK bound written
-            // as `...SSZ` compares by instant against fixed-width values.
-            (serde_json::Value::String(left), serde_json::Value::String(right)) => Some(
-                crate::types::temporal::timestamp_order_text(left)
-                    .cmp(&crate::types::temporal::timestamp_order_text(right)),
-            ),
+            (serde_json::Value::String(left), serde_json::Value::String(right)) => {
+                Some(left.cmp(right))
+            }
             (serde_json::Value::Bool(left), serde_json::Value::Bool(right)) => {
                 Some(left.cmp(right))
             }

@@ -1,15 +1,14 @@
-use super::{BTreeMap, Cassie, CassieSession, DocumentRef, RowDecode, TransactionRowChange};
+use super::{
+    BTreeMap, Cassie, CassieSession, DocumentRef, RowDecode, StagedWriteSnapshot,
+    TransactionRowChange,
+};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 #[path = "document_scans/session_cursor.rs"]
 mod session_cursor;
 
-#[path = "document_scans/staged_rows.rs"]
-mod staged_rows;
-
 pub(crate) use session_cursor::SessionRowCursor;
-pub(crate) use staged_rows::StagedRowSet;
 
 impl Cassie {
     pub(crate) fn open_session_row_cursor(
@@ -33,7 +32,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         decode: RowDecode,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         controls: &QueryExecutionControls,
     ) -> Result<Option<SessionRowCursor>, CassieError> {
         let Some(persisted) =
@@ -42,7 +41,11 @@ impl Cassie {
         else {
             return Ok(None);
         };
-        SessionRowCursor::new(session, collection, persisted, decode, controls).map(Some)
+        let mut cursor = SessionRowCursor::new(session, collection, persisted, decode, controls)?;
+        if let cassie_storage::adapter::RowTraversal::Named(rows) = traversal {
+            cursor.restrict_to(rows, controls)?;
+        }
+        Ok(Some(cursor))
     }
 
     pub(crate) fn scan_documents_batched_for_session(
@@ -61,12 +64,10 @@ impl Cassie {
         batch_size: usize,
         limit: Option<usize>,
     ) -> Result<Vec<Vec<DocumentRef>>, CassieError> {
-        let collection_changes = if let Some(session) = session {
-            session.collection_changes_matching(collection)
-        } else {
-            BTreeMap::new()
-        };
-        if collection_changes.is_empty() {
+        let staged = session.map_or_else(StagedWriteSnapshot::default, |session| {
+            session.staged_write_snapshot(collection)
+        });
+        if staged.is_empty() {
             return Ok(self.midge.scan_rows_batched_limit(
                 collection,
                 batch_size,
@@ -82,13 +83,17 @@ impl Cassie {
             .map(|document| (document.id.clone(), document))
             .collect::<BTreeMap<_, _>>();
 
-        for (id, change) in collection_changes {
+        for (id, change) in staged.ordered_changes().iter() {
             match change {
                 TransactionRowChange::Upsert(payload) => {
-                    rows.insert(id.clone(), DocumentRef { id, payload });
+                    let document = DocumentRef {
+                        id: id.clone(),
+                        payload: payload.clone(),
+                    };
+                    rows.insert(id.clone(), document);
                 }
                 TransactionRowChange::Delete => {
-                    rows.remove(&id);
+                    rows.remove(id);
                 }
             }
         }

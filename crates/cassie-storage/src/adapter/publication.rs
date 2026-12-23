@@ -22,7 +22,7 @@ mod change_epochs;
 mod confirmation_test_hook;
 mod native_access;
 mod row_history;
-pub(super) use change_epochs::{ChangeEpochs, HeapChange};
+pub(super) use change_epochs::{ChangeEpochs, HeapChange, SnapshotEpoch};
 pub use row_history::RetainedRowHistory;
 pub(super) use row_history::{MutationKeys, PreparedKey};
 

@@ -10,7 +10,7 @@ use super::{
     controlled_storage_error, conversion, profile_batch, projected_field_value,
     try_json_to_typed_value, Cassie, CassieSession, DataType, ProfileLanes, QueryError, Value,
 };
-use crate::app::StagedRowSet;
+use crate::app::StagedRowCursor;
 use crate::executor::typed_batch::{Column, TypedBatch};
 use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
@@ -29,7 +29,7 @@ pub(crate) use partitions::{PartitionBatches, PartitionedScan, Partitioning};
 
 pub(super) struct AuthoritativeSource {
     reader: ColumnVectorReader,
-    staged: StagedRowSet,
+    staged: StagedRowCursor,
     current: Option<(ColumnVectorBatch, usize)>,
     persisted_done: bool,
 }
@@ -42,7 +42,7 @@ pub(super) fn open(
     collection: &str,
     fields: &[String],
     schema: &[(String, DataType)],
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AuthoritativeSource>, QueryError> {
     if !cassie.midge.column_vector_enabled()
@@ -75,7 +75,7 @@ pub(super) fn open(
     else {
         return Ok(None);
     };
-    let staged = StagedRowSet::open(session, collection, controls)
+    let staged = StagedRowCursor::open(session, collection, controls)
         .map_err(|error| controlled_storage_error(cassie, controls, error))?;
     Ok(Some(AuthoritativeSource {
         reader,
@@ -94,8 +94,8 @@ impl AuthoritativeSource {
     ) {
         let staged = self
             .staged
-            .ids()
-            .iter()
+            .changes()
+            .keys()
             .map(String::as_str)
             .collect::<Vec<_>>();
         self.reader

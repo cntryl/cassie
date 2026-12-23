@@ -30,6 +30,14 @@ mod pgwire_upsert_destination;
 #[path = "pgwire_extended/parameters/cache_identity.rs"]
 mod parameter_cache_identity;
 
+#[path = "pgwire_extended/transactions/table_result_versions.rs"]
+mod table_result_versions;
+
+#[path = "pgwire_extended/transactions/plan_reuse.rs"]
+mod plan_reuse;
+#[path = "pgwire_extended/transactions/wire_result_cache.rs"]
+mod wire_result_cache;
+
 #[path = "pgwire_extended/parameters/occurrences.rs"]
 mod pgwire_parameter_occurrences;
 
@@ -196,6 +204,9 @@ mod support_fetch;
 
 #[path = "support/pagination_unary.rs"]
 mod support_pagination_unary;
+
+#[path = "support/wire_sessions.rs"]
+mod support_wire_sessions;
 
 #[path = "support/parameter_cache_identity.rs"]
 mod support_parameter_cache_identity;

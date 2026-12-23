@@ -17,7 +17,6 @@ pub enum ExecutionMode {
 pub struct PlanCacheKey {
     pub sql_fingerprint: u64,
     pub schema_epoch: u64,
-    pub data_epoch: u64,
     pub index_feedback_epoch: u64,
     pub cost_model_version: u32,
     #[serde(default)]
@@ -54,17 +53,58 @@ pub enum ParameterShape {
     Json,
 }
 
+/// Which committed rows a result was computed from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResultVersion {
+    /// Every row in the database, at this data epoch.
+    Database(u64),
+    /// The rows of the tables the statement reads, last changed at this
+    /// storage publication. The statement determines its tables.
+    Tables(u64),
+}
+
+impl ResultVersion {
+    /// Whether `self` is known to describe older rows than `other`.
+    #[must_use]
+    pub const fn is_older_than(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Database(old), Self::Database(new)) | (Self::Tables(old), Self::Tables(new)) => {
+                old < new
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExecutionResultCacheKey {
     pub sql_fingerprint: u64,
     pub params_hash: u64,
     pub schema_epoch: u64,
-    pub data_epoch: u64,
+    pub version: ResultVersion,
     pub user: String,
     pub database: Option<String>,
     pub search_path: Vec<String>,
     pub settings_fingerprint: u64,
     pub mode: ExecutionMode,
+    /// Wire results carry `PostgreSQL` row descriptions, not embedded ones.
+    pub wire_output: bool,
+}
+
+impl ExecutionResultCacheKey {
+    /// Whether both keys name one statement in one context, at any version of
+    /// the schema or rows it reads.
+    #[must_use]
+    pub fn same_statement(&self, other: &Self) -> bool {
+        self.sql_fingerprint == other.sql_fingerprint
+            && self.params_hash == other.params_hash
+            && self.settings_fingerprint == other.settings_fingerprint
+            && self.mode == other.mode
+            && self.wire_output == other.wire_output
+            && self.user == other.user
+            && self.database == other.database
+            && self.search_path == other.search_path
+    }
 }
 
 /// Hashes parameter values without materializing JSON serialization buffers.

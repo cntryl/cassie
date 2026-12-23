@@ -94,9 +94,9 @@ pub(crate) use session::PrivateOutputs;
 #[doc(hidden)]
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
-    CommandCatalogScope, ConflictIntentInput, CopyBindingContext, SessionRandom, SessionReadScope,
-    SharedCollectionChanges, StagedWriteSnapshot, StatementDataRead, StatementMutationBatch,
-    StatementReadControls, StatementReadScope, TransactionRowChange,
+    CollectionChanges, CommandCatalogScope, ConflictIntentInput, CopyBindingContext, SessionRandom,
+    SessionReadScope, StagedIndexScan, StagedRowCursor, StagedWriteSnapshot, StatementDataRead,
+    StatementMutationBatch, StatementReadControls, StatementReadScope, TransactionRowChange,
 };
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};
@@ -129,8 +129,7 @@ mod databases;
 mod defaults;
 mod diagnostics;
 mod document_scans;
-pub(crate) use document_scans::{SessionRowCursor, StagedRowSet};
-mod document_uniqueness;
+pub(crate) use document_scans::SessionRowCursor;
 mod documents;
 mod embeddings;
 mod existing_constraint_checks;
@@ -168,6 +167,7 @@ mod skip_notice;
 pub use query_schema_batch::is_indexed_table_batch;
 mod query_lifecycle;
 mod query_operation;
+mod query_result_eligibility;
 mod query_wire;
 mod query_wire_memo;
 pub(crate) use domain_enforcement::DomainRowRule;
@@ -189,27 +189,25 @@ mod roles;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
-mod composite_unique_keys;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
 mod transaction_unique_waits;
-pub(crate) use composite_unique_keys::{
-    collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,
-    composite_arbiter_index,
-};
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{
-    collect_statement_unique_keys, collect_unique_keys, collect_upsert_unique_keys,
-    has_unique_wait_owner, validate_unique_key_candidate, RowKeyClaim, RowTransactionKey,
-    TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
+    RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
 };
+mod index_scans;
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;
+mod unique_rules;
+pub(crate) use unique_rules::UniqueRule;
+mod unique_wait_keys;
 #[doc(hidden)]
 pub use transaction_semantics::implicit_ddl_supported;
+pub(crate) use unique_wait_keys::{composite_arbiter_index, ArbiterKeys, StatementUniqueKeys};
 mod vector_helpers;
 mod vector_search;
 #[doc(hidden)]

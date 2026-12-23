@@ -18,8 +18,7 @@ use crate::executor::batch::Batch;
 use crate::executor::semantic::compare_numeric_values;
 use crate::executor::QueryError;
 use crate::search::analyzer::AnalyzerConfig;
-use crate::sql::ast::FunctionCall;
-use crate::sql::ast::{BinaryOp, Expr};
+use crate::sql::ast::{BinaryOp, Expr, FunctionCall};
 use crate::types::{DataType, Value};
 
 #[path = "filter/catalog_dependencies.rs"]
@@ -129,6 +128,8 @@ mod search;
 mod search_functions;
 #[path = "filter/search_prepared.rs"]
 mod search_prepared;
+#[path = "filter/statement_constants.rs"]
+pub(crate) mod statement_constants;
 #[path = "filter/temporal.rs"]
 pub(crate) mod temporal;
 #[path = "filter/temporal_format.rs"]
@@ -820,16 +821,8 @@ fn ordered_cmp(
         _ => left
             .as_str()
             .zip(right.as_str())
-            .map(|(left, right)| cmp(compare_text(left, right))),
+            .map(|(left, right)| cmp(left.cmp(right))),
     }
-}
-
-/// Compares strings the way the executor orders them everywhere else:
-/// canonical timestamps written in the pre-fixed-width `...SSZ` form are
-/// widened first so whole and fractional seconds compare by instant.
-fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
-    use crate::types::temporal::timestamp_order_text;
-    timestamp_order_text(left).cmp(&timestamp_order_text(right))
 }
 
 fn binary_math(
@@ -866,9 +859,7 @@ fn eq_value(left: &ScalarValue, right: &ScalarValue) -> Option<bool> {
             ScalarValue::Int(_) | ScalarValue::Float(_),
         ) => compare_numeric_values(&left.to_value(), &right.to_value())
             .map(std::cmp::Ordering::is_eq),
-        (ScalarValue::Str(left), ScalarValue::Str(right)) => {
-            Some(compare_text(left, right).is_eq())
-        }
+        (ScalarValue::Str(left), ScalarValue::Str(right)) => Some(left == right),
         (ScalarValue::Json(left), ScalarValue::Str(right) | ScalarValue::Json(right))
         | (ScalarValue::Str(left), ScalarValue::Json(right)) => json_equality::equal(left, right),
         (ScalarValue::Bool(left), ScalarValue::Int(right)) => {

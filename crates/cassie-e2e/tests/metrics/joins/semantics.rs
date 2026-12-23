@@ -155,7 +155,7 @@ fn should_reject_loaded_join_inputs_before_operator_selection() {
 
     runtime.block_on(async {
         let mut config = vectorized_join_config(2);
-        config.limits.query_memory_budget_bytes = 1_023;
+        config.limits.query_memory_budget_bytes = 1_031;
         let cassie = Cassie::new_in_memory_with_config(config).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("tester", None);

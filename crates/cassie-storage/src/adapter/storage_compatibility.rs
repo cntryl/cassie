@@ -17,6 +17,8 @@ const JSONB_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v5-jsonb-index
 
 const DOMAIN_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v6-domain-index-keys";
 
+const DATE_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v7-date-index-keys";
+
 /// Ordered minimum-reader levels; a marker never moves to a lower level.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Compatibility {
@@ -26,6 +28,7 @@ pub(super) enum Compatibility {
     V050Columnar,
     JsonbIndexKeys,
     DomainIndexKeys,
+    DateIndexKeys,
 }
 
 impl Compatibility {
@@ -43,6 +46,7 @@ impl Compatibility {
             value if value == DOMAIN_INDEX_KEY_LAYOUT_VERSION.as_bytes() => {
                 Some(Self::DomainIndexKeys)
             }
+            value if value == DATE_INDEX_KEY_LAYOUT_VERSION.as_bytes() => Some(Self::DateIndexKeys),
             _ => None,
         }
     }
@@ -55,11 +59,22 @@ impl Compatibility {
             Self::V050Columnar => V050_COLUMNAR_LAYOUT_VERSION,
             Self::JsonbIndexKeys => JSONB_INDEX_KEY_LAYOUT_VERSION,
             Self::DomainIndexKeys => DOMAIN_INDEX_KEY_LAYOUT_VERSION,
+            Self::DateIndexKeys => DATE_INDEX_KEY_LAYOUT_VERSION,
         }
     }
 }
 
 impl Midge {
+    /// Whether data at layout `version` keys number domains by value.
+    pub(in crate::adapter) fn keys_domains_by_number(version: &str) -> bool {
+        Compatibility::parse(version.as_bytes()) >= Some(Compatibility::DomainIndexKeys)
+    }
+
+    /// Whether data at layout `version` keys dates of every year in time order.
+    pub(in crate::adapter) fn keys_dates_by_time(version: &str) -> bool {
+        Compatibility::parse(version.as_bytes()) >= Some(Compatibility::DateIndexKeys)
+    }
+
     pub(super) fn incompatible_layout_marker(value: &[u8]) -> CassieError {
         let version = String::from_utf8_lossy(value);
         let expected = String::from_utf8_lossy(key_encoding::LAYOUT_MARKER_VALUE);
@@ -143,7 +158,16 @@ impl Midge {
     }
 
     pub(in crate::adapter) fn has_domain_index_key_layout(&self) -> Result<bool, CassieError> {
-        Ok(self.storage_layout_version()? == DOMAIN_INDEX_KEY_LAYOUT_VERSION)
+        Ok(Self::keys_domains_by_number(self.storage_layout_version()?))
+    }
+
+    /// Dates and timestamps of every year key in time order from this layout on.
+    pub(in crate::adapter) fn require_date_index_key_layout(&self) -> Result<(), CassieError> {
+        self.require_storage_layout_version(DATE_INDEX_KEY_LAYOUT_VERSION)
+    }
+
+    pub(in crate::adapter) fn has_date_index_key_layout(&self) -> Result<bool, CassieError> {
+        Ok(Self::keys_dates_by_time(self.storage_layout_version()?))
     }
 
     pub(in crate::adapter) fn require_constraint_definitions<A>(

@@ -1,5 +1,5 @@
 #[cfg(test)]
-use super::volatile_plan_inspection::plan_uses_volatile_builtin_including_views;
+use super::volatile_plan_inspection::plan_dependence_including_views;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, FunctionCall, QuerySource, QueryStatement, SelectItem,
@@ -821,11 +821,10 @@ mod tests {
         let plan = logical_plan_from_select(&query);
 
         // Act
-        let contains_volatile_builtin =
-            plan_uses_volatile_builtin_including_views(&plan, &crate::catalog::Catalog::new());
+        let dependence = plan_dependence_including_views(&plan, &crate::catalog::Catalog::new());
 
         // Assert
-        assert!(contains_volatile_builtin);
+        assert_eq!(dependence, Some("volatile_builtin"));
     }
 
     #[test]
@@ -844,10 +843,10 @@ mod tests {
         let plan = logical_plan_from_select(&query);
 
         // Act
-        let contains_volatile_builtin = plan_uses_volatile_builtin_including_views(&plan, &catalog);
+        let dependence = plan_dependence_including_views(&plan, &catalog);
 
         // Assert
-        assert!(!contains_volatile_builtin);
+        assert_eq!(dependence, None);
     }
 
     #[test]

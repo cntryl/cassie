@@ -1,6 +1,6 @@
 //! Claim the selected arbiter before executing an upsert action or RETURNING.
 use super::{Cassie, CassieSession, FunctionMeta, HashMap, QueryError, Value};
-use crate::app::{UniqueKeyClaim, UniqueTransactionKey};
+use crate::app::{ArbiterKeys, UniqueKeyClaim, UniqueTransactionKey};
 use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -144,31 +144,11 @@ pub(super) struct UpsertRequest<'a> {
     pub(super) arbiter: &'a [String],
 }
 
-impl UpsertRequest<'_> {
-    fn collect_arbiter_keys(
-        &self,
-        payloads: &[serde_json::Value],
-    ) -> Result<BTreeSet<UniqueTransactionKey>, cassie_runtime::CassieError> {
-        let catalog = &self.cassie.catalog;
-        let midge = &self.cassie.midge;
-        let table = &self.statement.table;
-        match self.arbiter {
-            [field] => {
-                crate::app::collect_upsert_unique_keys(catalog, midge, table, field, payloads)
-            }
-            fields => Ok(crate::app::collect_composite_upsert_unique_keys(
-                catalog, midge, table, fields, payloads,
-            )),
-        }
-    }
-}
-
 #[derive(Default)]
 struct PendingUpsert {
     prepared: Option<super::dml::WaitingInsert>,
-    keys: Option<BTreeSet<UniqueTransactionKey>>,
+    keys: Option<ArbiterKeys>,
     owner: Option<uuid::Uuid>,
-    previous: Option<BTreeSet<UniqueTransactionKey>>,
     anonymous_session: Option<CassieSession>,
 }
 
@@ -217,13 +197,12 @@ impl PendingUpsert {
             params,
             functions,
             controls,
-            ..
+            arbiter,
         } = request;
         let Self {
             prepared,
             keys,
             owner,
-            previous,
             anonymous_session,
         } = self;
         controls.check_interruption()?;
@@ -257,17 +236,17 @@ impl PendingUpsert {
             Some(keys) => keys,
             slot @ None => {
                 let payloads = prepared.as_ref().expect("prepared candidates").payloads();
-                slot.insert(request.collect_arbiter_keys(payloads)?)
+                slot.insert(working_cassie.upsert_arbiter_keys(
+                    Some(batch.session()),
+                    &statement.table,
+                    arbiter,
+                    payloads,
+                )?)
             }
         };
-        let previous = previous.get_or_insert_with(|| {
-            cassie
-                .transaction_unique_waits
-                .snapshot_owner_keys(current_owner)
-        });
-        match cassie
+        let claimed = match cassie
             .transaction_unique_waits
-            .claim_keys(current_owner, keys)?
+            .claim_keys(current_owner, keys.claims())?
         {
             UniqueKeyClaim::Wait {
                 key,
@@ -281,24 +260,27 @@ impl PendingUpsert {
                     wait_id,
                 })
             }
-            UniqueKeyClaim::Claimed => {}
-        }
+            UniqueKeyClaim::Claimed(claimed) => claimed,
+        };
         let result = publish_prepared_upsert(PreparedUpsertPublication {
             request,
             controls,
             working_cassie: &working_cassie,
             batch,
             prepared,
-            current_owner,
-            previous,
             keys,
         });
-        if result.is_err() || !session.is_some_and(CassieSession::is_transaction_active) {
-            cassie
-                .transaction_unique_waits
-                .restore_owner_keys(current_owner, previous)?;
-        }
-        result.map(Attempt::Published)
+        // An open transaction keeps the claims of the rows it wrote.
+        let released = match &result {
+            Ok((_, unused)) if session.is_some_and(CassieSession::is_transaction_active) => {
+                claimed.intersection(unused).cloned().collect()
+            }
+            _ => claimed,
+        };
+        cassie
+            .transaction_unique_waits
+            .release_keys(current_owner, &released);
+        result.map(|(result, _)| Attempt::Published(result))
     }
 }
 
@@ -308,22 +290,19 @@ struct PreparedUpsertPublication<'a> {
     working_cassie: &'a Cassie,
     batch: crate::app::StatementMutationBatch,
     prepared: &'a mut Option<super::dml::WaitingInsert>,
-    current_owner: uuid::Uuid,
-    previous: &'a BTreeSet<UniqueTransactionKey>,
-    keys: &'a BTreeSet<UniqueTransactionKey>,
+    keys: &'a ArbiterKeys,
 }
 
+/// Returns the result and the claims that no written row needs.
 fn publish_prepared_upsert(
     publication: PreparedUpsertPublication<'_>,
-) -> Result<QueryResult, QueryError> {
+) -> Result<(QueryResult, BTreeSet<UniqueTransactionKey>), QueryError> {
     let PreparedUpsertPublication {
         request,
         controls,
         working_cassie,
         batch,
         prepared,
-        current_owner,
-        previous,
         keys,
     } = publication;
     let UpsertRequest {
@@ -332,8 +311,7 @@ fn publish_prepared_upsert(
         statement,
         params,
         functions,
-        controls: _,
-        arbiter,
+        ..
     } = request;
     let result = super::dml::execute_prepared_insert(
         working_cassie,
@@ -344,26 +322,9 @@ fn publish_prepared_upsert(
         controls,
         prepared.take().expect("prepared candidates"),
     )?;
-    let mut actual =
-        crate::app::collect_unique_keys(&cassie.catalog, &cassie.midge, batch.session())?;
-    if arbiter.len() > 1 {
-        actual.extend(crate::app::collect_written_composite_unique_keys(
-            &cassie.catalog,
-            &cassie.midge,
-            batch.session(),
-            &statement.table,
-            arbiter,
-        ));
-    }
-    let mut retained = previous.clone();
-    retained.extend(keys.intersection(&actual).cloned());
+    let unused = keys.unused_claims(batch.session(), &statement.table)?;
     cassie.publish_statement_batch(session, batch, controls)?;
-    if session.is_some_and(CassieSession::is_transaction_active) {
-        cassie
-            .transaction_unique_waits
-            .restore_owner_keys(current_owner, &retained)?;
-    }
-    Ok(result)
+    Ok((result, unused))
 }
 
 enum Attempt {

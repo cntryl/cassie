@@ -475,6 +475,8 @@ mod maintenance;
 pub use maintenance::MaintenanceDebt;
 mod unique_constraint_cleanup;
 mod unique_constraint_publication;
+mod unique_keys;
+pub use unique_keys::unique_constraint_key_value;
 mod vector_publication;
 pub use maintenance::{
     set_fulltext_maintenance_failure_point,
@@ -494,12 +496,16 @@ mod repair;
 mod scalar_indexes;
 #[doc(hidden)]
 pub use scalar_indexes::exact_jsonb_index_key;
-pub use scalar_indexes::{canonical_field_value, index_key_field_value};
+pub use scalar_indexes::{
+    canonical_field_value, index_key_field_value, scalar_index_canonical_payload,
+};
 mod storage_config;
 pub use scalar_indexes::{
     PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
+    StagedIndexRow, StagedIndexRows,
 };
 mod namespaces;
+mod scan_read_ahead;
 mod scan_types;
 mod schema_cleanup;
 #[doc(hidden)]
@@ -519,7 +525,8 @@ mod schema_ops_tests;
 mod sequences;
 mod streaming_scans;
 pub use streaming_scans::{
-    AccountedDocument, AccountedDocumentPage, LanePage, MidgeRowCursor, ProvenValue, RowTraversal,
+    AccountedDocument, AccountedDocumentPage, LanePage, MidgeRowCursor, NamedRows, ProvenValue,
+    RowTraversal,
 };
 pub mod time_series_indexes;
 mod vector_indexes;

@@ -47,6 +47,8 @@ mod keyed_dml_lookup;
 mod skipped_conflict_returning;
 #[path = "sql_mutations/mutations/constant_planning.rs"]
 mod sql_constant_planning;
+#[path = "sql_mutations/mutations/staged_index_access.rs"]
+mod staged_index_access;
 
 #[path = "sql_mutations/transactions/transaction_errors.rs"]
 mod transaction_errors;
@@ -241,6 +243,15 @@ mod composite_unique_constraints;
 
 #[path = "sql_mutations/constraints/unique/char_unique_trailing_blanks.rs"]
 mod char_unique_trailing_blanks;
+
+#[path = "sql_mutations/constraints/unique/equal_key_spellings.rs"]
+mod equal_key_spellings;
+
+#[path = "sql_mutations/constraints/unique/added_column_index.rs"]
+mod added_column_index;
+
+#[path = "sql_mutations/constraints/unique/schema_change_in_transaction.rs"]
+mod unique_schema_change_in_transaction;
 
 #[path = "sql_mutations/ddl/alter_column_declared_case.rs"]
 mod alter_column_declared_case;

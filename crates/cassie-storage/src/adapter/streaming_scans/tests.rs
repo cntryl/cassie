@@ -9,6 +9,8 @@ use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 use super::{CassieError, Midge, RowDecode};
 
 mod cached_lanes;
+mod named_rows;
+mod read_ahead;
 mod row_store;
 mod typed_lanes;
 mod typed_pages;

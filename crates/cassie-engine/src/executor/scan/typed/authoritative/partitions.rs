@@ -77,7 +77,7 @@ impl AuthoritativeSource {
         if requested <= 1 {
             return serial(LIMIT_ONE);
         }
-        if !self.staged.ids().is_empty() {
+        if !self.staged.changes().is_empty() {
             return serial(STAGED_SERIAL);
         }
         if self.current.is_some() || self.persisted_done {

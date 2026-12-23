@@ -2,7 +2,7 @@
 //! parameter for SELECT 42 WHERE $1 IS NOT NULL admits the same payload.
 use cassie_core::types::Value;
 use cassie_runtime::{
-    cache::{hash_params, CacheSettings, ExecutionMode, ExecutionResultCacheKey},
+    cache::{hash_params, CacheSettings, ExecutionMode, ExecutionResultCacheKey, ResultVersion},
     controls::QueryExecutionControls,
     ColumnMeta, QueryResult,
 };
@@ -12,12 +12,13 @@ pub(super) fn key(id: i64) -> ExecutionResultCacheKey {
         sql_fingerprint: 42,
         params_hash: hash_params(&[Value::Int64(id)]),
         schema_epoch: 1,
-        data_epoch: 1,
+        version: ResultVersion::Database(1),
         user: "reader".into(),
         database: Some("app".into()),
         search_path: vec!["app".into(), "public".into()],
         settings_fingerprint: 0,
         mode: ExecutionMode::ExtendedQuery,
+        wire_output: false,
     }
 }
 

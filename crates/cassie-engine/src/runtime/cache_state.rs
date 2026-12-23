@@ -35,28 +35,38 @@ impl PlanCacheState {
 }
 
 impl RuntimeState {
+    /// The resident plan for `key`, unless `holds` finds that what it was
+    /// planned from has changed.
+    ///
     /// # Panics
     ///
     /// Panics if an internal invariant required by this operation is violated.
-    pub fn plan_cache_lookup(&self, key: &PlanCacheKey) -> Option<L1PlanHit> {
-        let mut cache = self.plan_cache.lock().expect("plan cache");
-        if let Some(previous) = cache.entries.get(key).map(|entry| entry.recency) {
-            let recency = cache.refresh(previous);
-            let entry = cache.entries.get_mut(key).expect("resident plan");
-            entry.recency = recency;
-            let hit = L1PlanHit {
-                plan: Arc::clone(&entry.plan),
-                durable: entry.durable,
-                candidate_expires_at_ms: entry.candidate_expires_at_ms,
-            };
-            drop(cache);
+    pub fn plan_cache_lookup(
+        &self,
+        key: &PlanCacheKey,
+        holds: impl FnOnce(&PhysicalPlan) -> bool,
+    ) -> Option<L1PlanHit> {
+        // `holds` may take catalog locks, so it runs after this one is released.
+        let hit = self.resident_plan(key).filter(|hit| holds(&hit.plan));
+        if hit.is_some() {
             self.record_query_cache_l1_hit();
-            return Some(hit);
+        } else {
+            self.record_query_cache_l1_miss();
         }
+        hit
+    }
 
-        drop(cache);
-        self.record_query_cache_l1_miss();
-        None
+    fn resident_plan(&self, key: &PlanCacheKey) -> Option<L1PlanHit> {
+        let mut cache = self.plan_cache.lock().expect("plan cache");
+        let previous = cache.entries.get(key)?.recency;
+        let recency = cache.refresh(previous);
+        let entry = cache.entries.get_mut(key).expect("resident plan");
+        entry.recency = recency;
+        Some(L1PlanHit {
+            plan: Arc::clone(&entry.plan),
+            durable: entry.durable,
+            candidate_expires_at_ms: entry.candidate_expires_at_ms,
+        })
     }
 
     /// # Panics
@@ -154,18 +164,19 @@ impl RuntimeState {
 
     pub fn bump_data_epoch(&self) {
         self.data_epoch.fetch_add(1, Ordering::SeqCst);
-        self.invalidate_execution_result_cache();
+        self.execution_result_cache.invalidate_database_versions();
     }
 
     /// Publishes a committed or recovered storage epoch.
     ///
     /// Publication is monotonic: writers to different collections commit under different
     /// gates and may publish out of order, so a late, lower epoch must never regress the
-    /// runtime epoch. Result-cache entries are invalidated only when the epoch advances.
+    /// runtime epoch. An advance drops the cached results that any write outdates;
+    /// results of known tables carry those tables' own version instead.
     /// No caller lowers the epoch; the runtime starts at zero and open/recovery only raises it.
     pub fn set_data_epoch(&self, epoch: u64) {
         if self.data_epoch.fetch_max(epoch, Ordering::SeqCst) < epoch {
-            self.invalidate_execution_result_cache();
+            self.execution_result_cache.invalidate_database_versions();
         }
     }
 

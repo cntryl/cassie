@@ -155,27 +155,27 @@ fn should_fail_current_owner_after_savepoint_restoration_error() {
     let waits = std::sync::Arc::new(super::TransactionUniqueWaits::default());
     session.attach_transaction_unique_waits(std::sync::Arc::clone(&waits));
     let collection = cassie.midge.canonical_collection_name("epoch_owner_unique");
-    let keys = super::collect_upsert_unique_keys(
-        &cassie.catalog,
-        &cassie.midge,
-        &collection,
-        "id",
-        &[serde_json::json!({"id": 7})],
-    )
-    .expect("collect unique keys");
-    assert!(!keys.is_empty());
+    let keys = cassie
+        .upsert_arbiter_keys(
+            Some(&session),
+            &collection,
+            &["id".to_owned()],
+            &[serde_json::json!({"id": 7})],
+        )
+        .expect("collect unique keys");
+    assert!(!keys.claims().is_empty());
     let owner = session.transaction_unique_owner_id();
     assert!(matches!(
-        waits.claim_keys(owner, &keys),
-        Ok(super::UniqueKeyClaim::Claimed)
+        waits.claim_keys(owner, keys.claims()),
+        Ok(super::UniqueKeyClaim::Claimed(_))
     ));
     session.create_savepoint("s").expect("savepoint");
     let before = session.rollback_epoch_for_test();
     waits.release_owner(owner);
     let other_owner = uuid::Uuid::new_v4();
     assert!(matches!(
-        waits.claim_keys(other_owner, &keys),
-        Ok(super::UniqueKeyClaim::Claimed)
+        waits.claim_keys(other_owner, keys.claims()),
+        Ok(super::UniqueKeyClaim::Claimed(_))
     ));
 
     // Act
@@ -298,27 +298,27 @@ fn should_preserve_later_recovery_after_old_savepoint_restoration_error() {
     let collection = cassie
         .midge
         .canonical_collection_name("epoch_partial_unique");
-    let keys = super::collect_upsert_unique_keys(
-        &cassie.catalog,
-        &cassie.midge,
-        &collection,
-        "id",
-        &[serde_json::json!({"id": 7})],
-    )
-    .expect("collect unique keys");
-    assert!(!keys.is_empty());
+    let keys = cassie
+        .upsert_arbiter_keys(
+            Some(&session),
+            &collection,
+            &["id".to_owned()],
+            &[serde_json::json!({"id": 7})],
+        )
+        .expect("collect unique keys");
+    assert!(!keys.claims().is_empty());
     let owner = session.transaction_unique_owner_id();
     assert!(matches!(
-        waits.claim_keys(owner, &keys),
-        Ok(super::UniqueKeyClaim::Claimed)
+        waits.claim_keys(owner, keys.claims()),
+        Ok(super::UniqueKeyClaim::Claimed(_))
     ));
     session.create_savepoint("s").expect("savepoint");
     let before = session.rollback_epoch_for_test();
     waits.release_owner(owner);
     let other_owner = uuid::Uuid::new_v4();
     assert!(matches!(
-        waits.claim_keys(other_owner, &keys),
-        Ok(super::UniqueKeyClaim::Claimed)
+        waits.claim_keys(other_owner, keys.claims()),
+        Ok(super::UniqueKeyClaim::Claimed(_))
     ));
 
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);

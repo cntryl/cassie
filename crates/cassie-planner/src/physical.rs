@@ -16,6 +16,7 @@ mod aggregate_detection;
 mod column_batches;
 mod cost;
 mod feature_flags;
+mod index_conditions;
 mod index_selection;
 mod join_paths;
 mod numeric_comparison;
@@ -24,6 +25,7 @@ mod read_paths;
 mod scalar_paths;
 mod source_identity;
 mod state;
+mod statistics;
 mod time_series;
 
 pub use adaptive::select_adaptive_read_operator;
@@ -36,6 +38,7 @@ use feature_flags::{
     function_uses_fulltext, function_uses_vector, plan_expressions, plan_uses_fulltext,
     plan_uses_vector,
 };
+pub use index_conditions::{conditions, conditions_on_index, is_comparison, Condition};
 pub use index_selection::{read_operator_selection, ReadOperatorCandidate, ReadOperatorSelection};
 pub use scalar_paths::{
     scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath, ScalarIndexPlanShape,
@@ -46,6 +49,7 @@ pub use state::{
     PhysicalTopKPlan, PhysicalVectorizedJoinPlan, PlanEstimates, PlanOutputMemo, ProjectionShape,
     ReadAccessPath, TopKMode,
 };
+pub use statistics::PlannedStatistics;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Operator {
@@ -134,11 +138,13 @@ pub fn build_with_selection<S: BuildHasher, A: Clone + std::fmt::Debug, Schema>(
     let operators = physical_operators(&plan);
     let estimates =
         PlanEstimates::from_plan(&plan, read.selected_index.as_deref(), cardinality_stats);
+    let statistics = PlannedStatistics::of_plan(&plan, cardinality_stats);
 
     query_physical_plan(QueryPhysicalPlanInput {
         plan,
         operators,
         estimates,
+        statistics,
         operator_feedback,
         adaptive_plan,
         read,
@@ -160,6 +166,7 @@ fn command_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         logical: plan,
         collection_schema: None,
         estimates: PlanEstimates::default(),
+        statistics: Vec::new(),
         operator_feedback,
         adaptive_plan,
         read: PhysicalReadPlan {
@@ -173,6 +180,7 @@ fn command_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         projection: PhysicalProjectionPlan::default(),
         output_memo: PlanOutputMemo::default(),
         wire_output_memo: PlanOutputMemo::default(),
+        result_cache_memo: PlanOutputMemo::default(),
     }
 }
 
@@ -349,6 +357,7 @@ struct QueryPhysicalPlanInput<A> {
     plan: LogicalPlan<A>,
     operators: Vec<Operator>,
     estimates: PlanEstimates,
+    statistics: Vec<PlannedStatistics>,
     operator_feedback: OperatorFeedbackPlanDiagnostics,
     adaptive_plan: AdaptivePlanDiagnostics,
     read: PhysicalReadPlan,
@@ -367,6 +376,7 @@ fn query_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         logical: input.plan,
         collection_schema: None,
         estimates: input.estimates,
+        statistics: input.statistics,
         operator_feedback: input.operator_feedback,
         adaptive_plan: input.adaptive_plan,
         read: input.read,
@@ -376,6 +386,7 @@ fn query_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         projection: input.projection,
         output_memo: PlanOutputMemo::default(),
         wire_output_memo: PlanOutputMemo::default(),
+        result_cache_memo: PlanOutputMemo::default(),
     }
 }
 

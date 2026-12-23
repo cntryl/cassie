@@ -205,6 +205,25 @@ impl ResultTypes {
         )
     }
 
+    /// The types of `source` where the queries of `scope` can be named.
+    pub(super) fn for_cte_scope(
+        source: &crate::sql::ast::QuerySource,
+        ctes: &[crate::sql::ast::CommonTableExpression],
+        catalog: &Catalog,
+        context: &BindingContext,
+        scope: &super::CteScope,
+    ) -> Result<Self, CassieError> {
+        let schemas = scope
+            .iter()
+            .map(|(name, binding)| {
+                let fields = binding.row_fields.clone();
+                (name.clone(), Schema { fields })
+            })
+            .collect();
+        Ok(Self::for_scope(source, ctes, catalog, context, &schemas)?
+            .with_controls(scope.controls()))
+    }
+
     pub(super) fn for_scope(
         source: &crate::sql::ast::QuerySource,
         ctes: &[crate::sql::ast::CommonTableExpression],

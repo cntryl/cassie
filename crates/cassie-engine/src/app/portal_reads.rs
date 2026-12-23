@@ -7,7 +7,7 @@ pub(crate) struct PortalReadSpec {
     pub(crate) collection: String,
     pub(crate) source_fields: Vec<String>,
     pub(crate) includes_wildcard: bool,
-    pub(crate) traversal: cassie_storage::adapter::RowTraversal,
+    pub(crate) traversal: cassie_storage::adapter::RowTraversal<'static>,
 }
 
 impl Cassie {

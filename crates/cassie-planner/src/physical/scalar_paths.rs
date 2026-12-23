@@ -497,6 +497,27 @@ fn single_expression_order_shape<A: Clone + std::fmt::Debug>(
     })
 }
 
+/// The column that `condition` compares with a constant, and whether it has to
+/// equal the constant.
+pub(super) fn compared_column<A: Clone + std::fmt::Debug>(
+    condition: &Expr<A>,
+) -> Option<(String, bool)> {
+    let compared = filter_constraint_shapes(Some(condition))?;
+    let (column, constraint) = compared.into_iter().next()?;
+    Some((column, constraint.equality))
+}
+
+/// Whether `condition` compares a key expression of `index` with constants.
+pub(super) fn compares_an_expression_of<A: Clone + std::fmt::Debug>(
+    condition: &Expr<A>,
+    index: &IndexMeta,
+) -> bool {
+    index
+        .normalized_expressions()
+        .iter()
+        .any(|expression| single_expression_constraint_shape(Some(condition), expression).is_some())
+}
+
 fn single_expression_constraint_shape<A: Clone + std::fmt::Debug>(
     filter: Option<&Expr<A>>,
     expression: &str,

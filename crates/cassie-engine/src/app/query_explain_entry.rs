@@ -122,6 +122,13 @@ impl Cassie {
             (Some(session), &params),
             controls,
         )?;
+        let named_rows = crate::app::query_explain::NamedRows::of(
+            self,
+            session,
+            (&physical, &params),
+            &mut plan,
+            controls,
+        )?;
         let mut structured =
             crate::app::query_explain::structured_plan(self, &physical, &graph, controls)?;
 
@@ -157,6 +164,7 @@ impl Cassie {
                             .format(format_args!(" graph_reads={}", report.deltas.graph.text()))
                     })?;
                 }
+                named_rows.append_count(&self.runtime, &mut plan, controls)?;
                 structured = structured.try_with_analyze_with(controls, |allocation| {
                     structured_analyze(&physical, &report, allocation)
                 })?;

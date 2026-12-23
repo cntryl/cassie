@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 mod codec;
+mod date_keys;
 mod domain_keys;
 pub(super) use domain_keys::base_keys_by_number;
 mod jsonb_keys;
@@ -20,6 +21,8 @@ mod probe_cache;
 mod reservation_owner;
 mod scan;
 pub use scan::PreparedScalarIndexScan;
+mod staged;
+pub use staged::{StagedIndexRow, StagedIndexRows};
 
 use self::codec::encode_covering_fields;
 
@@ -502,23 +505,22 @@ impl Midge {
         for field in index.normalized_fields() {
             let exact_jsonb = index.jsonb_key_version() == Some("1")
                 && jsonb_keys::is_jsonb_field(row_schema, &field);
+            let is_json = row_schema.active_field(&field).is_some_and(|field_meta| {
+                matches!(
+                    field_meta.data_type.flattened(),
+                    DataType::Json | DataType::Jsonb
+                )
+            });
             let Some(value) = payload.get(&field) else {
-                if exact_jsonb && index.nulls_not_distinct() {
+                // A row without the field holds SQL NULL in it. Only an exact
+                // JSONB key tells that apart from a stored JSON null.
+                if index.nulls_not_distinct() && (exact_jsonb || !is_json) {
                     values.push(serde_json::Value::Null);
                     continue;
                 }
                 return Ok(None);
             };
-            if value.is_null()
-                && !index.nulls_not_distinct()
-                && !row_schema.fields.iter().any(|field_meta| {
-                    field_meta.name == field
-                        && matches!(
-                            field_meta.data_type.flattened(),
-                            DataType::Json | DataType::Jsonb
-                        )
-                })
-            {
+            if value.is_null() && !index.nulls_not_distinct() && !is_json {
                 return Ok(None);
             }
             values.push(if exact_jsonb {
@@ -619,7 +621,9 @@ impl Midge {
 /// or non-canonical temporal text (offsets, short fractions, a space
 /// separator); canonicalizing them keeps incrementally maintained keys
 /// identical to the stored values.
-pub(crate) fn scalar_index_canonical_payload<'a>(
+#[doc(hidden)]
+#[must_use]
+pub fn scalar_index_canonical_payload<'a>(
     row_schema: &RowSchema,
     payload: &'a serde_json::Value,
 ) -> Cow<'a, serde_json::Value> {
@@ -646,10 +650,10 @@ pub(crate) fn scalar_index_canonical_payload<'a>(
     Cow::Owned(serde_json::Value::Object(canonical))
 }
 
-/// The key form of a stored field value. `numeric` and `real` carriers become
-/// order-preserving, value-canonical key text (equal values key equally and the
-/// byte order is the numeric order); every other value is used as stored. A
-/// domain column keys as its base type.
+/// The key form of a stored field value. `numeric`, `real`, date and timestamp
+/// carriers become order-preserving, value-canonical key text (equal values key
+/// equally and the byte order is the value order); every other value is used as
+/// stored. A domain column keys as its base type.
 #[doc(hidden)]
 #[must_use]
 pub fn index_key_field_value(
@@ -658,16 +662,13 @@ pub fn index_key_field_value(
     value: &serde_json::Value,
 ) -> serde_json::Value {
     use types::extended::{index_key, ExtendedType};
-    let Some(field_meta) = row_schema
-        .fields
-        .iter()
-        .find(|field_meta| field_meta.name == field)
-    else {
+    let Some(field_meta) = row_schema.active_field(field) else {
         return value.clone();
     };
     match field_meta.data_type.flattened() {
         DataType::Extended(ExtendedType::Numeric(_)) => index_key::numeric_index_carrier(value),
         DataType::Extended(ExtendedType::Real) => index_key::real_stored_index_carrier(value),
+        data_type if index_key::is_keyed_by_date(data_type) => index_key::date_index_carrier(value),
         _ => None,
     }
     .unwrap_or_else(|| value.clone())
@@ -724,9 +725,7 @@ fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(S
         .iter()
         .map(|(field, value)| {
             let data_type = row_schema
-                .fields
-                .iter()
-                .find(|field_meta| field_meta.name == *field)
+                .active_field(field)
                 .map(|field_meta| field_meta.data_type.flattened());
             (field.clone(), json_to_query_value(value, data_type))
         })

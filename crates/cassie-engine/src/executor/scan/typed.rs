@@ -95,7 +95,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_with_policy(
@@ -110,7 +110,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_with_policy(
@@ -123,7 +123,7 @@ impl<'a> TypedScanStream<'a> {
         session: Option<&CassieSession>,
         collection: &str,
         fields: &[String],
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         controls: &'a QueryExecutionControls,
         authoritative_only: bool,
     ) -> Result<Option<Self>, QueryError> {
@@ -137,7 +137,9 @@ impl<'a> TypedScanStream<'a> {
         let Some((schema, memory)) = projected_schema(&catalog_schema, fields, controls)? else {
             return Ok(None);
         };
+        // A column index is read in segments, not by row.
         if !authoritative_only
+            && !matches!(traversal, cassie_storage::adapter::RowTraversal::Named(_))
             && !session.is_some_and(|session| session.has_collection_changes(collection))
             && fields
                 .iter()

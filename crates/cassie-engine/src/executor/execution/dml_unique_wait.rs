@@ -119,6 +119,7 @@ fn execute_atomic_dml_attempt(
                         "transaction changed while DML waited for a unique key".to_owned(),
                     )));
                 };
+                pending.batch.session().forget_unique_rules();
                 return attempt_unique_dml_publication(
                     cassie,
                     original,
@@ -225,16 +226,10 @@ fn attempt_new_unique_dml(
     } else {
         uuid::Uuid::new_v4()
     };
-    let catalog = batch
-        .session()
-        .transaction_catalog_overlay()
-        .unwrap_or_else(|| cassie.catalog.clone());
-    let (keys, candidate_keys) = {
+    let keys = {
         let _read = crate::app::StatementReadScope::enter(None);
         let _overlay = crate::app::SessionReadScope::enter(None);
-        crate::app::collect_statement_unique_keys(
-            &catalog,
-            &cassie.midge,
+        cassie.statement_unique_keys(
             batch.session(),
             &batch.changed_row_ids()?,
             include_preimages,
@@ -249,8 +244,7 @@ fn attempt_new_unique_dml(
             batch,
             result,
             keys,
-            candidate_keys,
-            resolved_keys: std::collections::BTreeSet::new(),
+            has_waited: false,
         },
         wait_for_unique_owner,
     )
@@ -260,9 +254,9 @@ struct PendingUniqueDml {
     owner: uuid::Uuid,
     batch: crate::app::StatementMutationBatch,
     result: QueryResult,
-    keys: std::collections::BTreeSet<crate::app::UniqueTransactionKey>,
-    candidate_keys: std::collections::BTreeSet<crate::app::UniqueTransactionKey>,
-    resolved_keys: std::collections::BTreeSet<crate::app::UniqueTransactionKey>,
+    keys: crate::app::StatementUniqueKeys,
+    /// Whether another transaction may have committed since the rows were checked.
+    has_waited: bool,
 }
 
 enum AtomicDmlAttempt {
@@ -296,7 +290,7 @@ fn attempt_unique_dml_publication(
         wait_id,
     } = claim
     {
-        pending.resolved_keys.insert(key.clone());
+        pending.has_waited = true;
         return Ok(AtomicDmlAttempt::Wait {
             pending: Box::new(pending),
             key,
@@ -325,51 +319,29 @@ fn claim_unique_dml(
     let _read = crate::app::StatementReadScope::enter(None);
     let _overlay = crate::app::SessionReadScope::enter(None);
     let waits = &cassie.transaction_unique_waits;
-    let catalog = pending
-        .batch
-        .session()
-        .transaction_catalog_overlay()
-        .unwrap_or_else(|| cassie.catalog.clone());
-    if !pending.resolved_keys.is_empty() {
-        for key in &pending.candidate_keys {
-            crate::app::validate_unique_key_candidate(
-                cassie,
-                &catalog,
-                &cassie.midge,
-                pending.batch.session(),
-                key,
-            )?;
-        }
+    let session = pending.batch.session();
+    if pending.has_waited {
+        cassie.recheck_unique_constraints(session, &pending.keys.rows)?;
     }
 
-    let previous_keys = waits.snapshot_owner_keys(pending.owner);
     let claim = if wait_for_unique_owner {
-        waits.claim_keys(pending.owner, &pending.keys)
+        waits.claim_keys(pending.owner, &pending.keys.claims)
     } else {
-        waits.claim_keys_without_wait(pending.owner, &pending.keys)
+        waits.claim_keys_without_wait(pending.owner, &pending.keys.claims)
     }?;
-    if matches!(&claim, UniqueKeyClaim::Wait { .. }) {
+    let UniqueKeyClaim::Claimed(claimed) = &claim else {
         return Ok(claim);
-    }
+    };
 
     // Validation may have deferred a committed duplicate to a registered
     // transaction owner. Recheck every staged candidate after claiming, even
     // when that owner resolved before claim_keys found a blocker.
-    pending
-        .batch
-        .session()
-        .set_defer_unique_wait_duplicate(false);
-    let recheck_result = pending.candidate_keys.iter().try_for_each(|key| {
-        crate::app::validate_unique_key_candidate(
-            cassie,
-            &catalog,
-            &cassie.midge,
-            pending.batch.session(),
-            key,
-        )
-    });
-    if let Err(error) = recheck_result.and_then(|()| publish()) {
-        waits.restore_owner_keys(pending.owner, &previous_keys)?;
+    session.set_defer_unique_wait_duplicate(false);
+    if let Err(error) = cassie
+        .recheck_unique_constraints(session, &pending.keys.rows)
+        .and_then(|()| publish())
+    {
+        waits.release_keys(pending.owner, claimed);
         return Err(error);
     }
     Ok(claim)

@@ -16,6 +16,8 @@ pub fn key_order_matches_value_order(data_type: &DataType) -> bool {
             | DataType::Int
             | DataType::BigInt
             | DataType::Boolean
+            | DataType::Text
+            | DataType::Varchar { .. }
             | DataType::Name
             | DataType::Uuid
             | DataType::Bytea
@@ -47,12 +49,19 @@ pub fn index_key_order_is_sort_order(data_type: Option<&DataType>) -> bool {
                 | DataType::BigInt
                 | DataType::Float
                 | DataType::Boolean
+                | DataType::Text
+                | DataType::Varchar { .. }
+                | DataType::Name
                 | DataType::Uuid
                 | DataType::Bytea
                 | DataType::Date
                 | DataType::Time
                 | DataType::Timestamp
-                | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+                | DataType::Extended(
+                    ExtendedType::Numeric(_)
+                        | ExtendedType::Real
+                        | ExtendedType::TimestampTz { .. }
+                )
         )
     )
 }

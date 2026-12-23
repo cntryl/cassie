@@ -114,6 +114,7 @@ fn visit_ordered_source(
     } else {
         let Some(hits) = crate::executor::execution::index_read::key_order::timestamp_page(
             env.cassie,
+            env.session,
             &join.index,
             &join.request,
             &join.timestamp_fields,

@@ -129,7 +129,7 @@ fn should_reuse_same_oid_cached_plans_across_sessions() {
 }
 
 #[test]
-fn should_preserve_transaction_result_cache_bypass_across_sessions() {
+fn should_replay_an_equal_parameterized_result_across_sessions() {
     // Arrange
     let cases = [STRINGS[0]; 2];
     // Act
@@ -138,13 +138,8 @@ fn should_preserve_transaction_result_cache_bypass_across_sessions() {
     for (evidence, case) in evidence.iter().zip(cases) {
         assert_case(evidence, case);
     }
-    assert_eq!(counter(&evidence[1], "execution_result_cache", "hits"), 0);
-    assert!(
-        evidence[1].metrics["execution_result_cache"]["bypass_reasons"]["active_transaction"]
-            .as_u64()
-            .expect("wire transaction bypass")
-            > 0,
-    );
+    assert_eq!(counter(&evidence[0], "execution_result_cache", "hits"), 0);
+    assert_eq!(counter(&evidence[1], "execution_result_cache", "hits"), 1);
 }
 
 #[test]

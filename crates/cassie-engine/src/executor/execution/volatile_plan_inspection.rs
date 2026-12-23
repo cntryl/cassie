@@ -2,21 +2,56 @@
 
 use std::collections::HashSet;
 
+use crate::catalog::ViewMeta;
 use crate::planner::logical::LogicalPlan;
+use crate::sql::functions::FunctionId;
 
 use crate::sql::ast::{
-    CommonTableExpression, CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    CommonTableExpression, CteQuery, Expr, FunctionCall, IdentifierPath, QuerySource,
+    QueryStatement, SelectItem, SelectStatement,
 };
+
+/// Stops a walk over everything a plan evaluates, stored view bodies
+/// included, by answering `true`.
+pub(super) trait PlanProbe {
+    fn function(&mut self, function: &FunctionCall) -> bool;
+
+    fn expression(&mut self, _expression: &Expr) -> bool {
+        false
+    }
+
+    /// A stored relation or view, before the walk enters a view's body.
+    fn relation(&mut self, _name: &IdentifierPath) -> bool {
+        false
+    }
+
+    /// A function that produces the rows of a source.
+    fn table_function(&mut self, _function: &FunctionCall) -> bool {
+        false
+    }
+
+    /// A sample without a seed, which draws different rows on every read.
+    fn unseeded_sample(&mut self) -> bool {
+        false
+    }
+
+    /// A stored view whose body does not parse as a query.
+    fn unreadable_view(&mut self) -> bool {
+        false
+    }
+}
 
 #[derive(Clone, Copy)]
 enum ResultCacheBypassDependency {
     VirtualCatalog,
     Volatile,
     ClockDependent,
+    /// Session identity, authority or transaction state outside the cache key.
+    Connection,
 }
 
 impl ResultCacheBypassDependency {
-    fn matches_function(self, function: &crate::sql::ast::FunctionCall) -> bool {
+    fn matches_function(self, function: &FunctionCall) -> bool {
         match self {
             Self::VirtualCatalog => false,
             Self::Volatile => {
@@ -25,6 +60,8 @@ impl ResultCacheBypassDependency {
                         crate::planner::cte_inlining::volatile_builtin(&function.name, metadata.id)
                     })
             }
+            Self::Connection => crate::sql::functions::function(&function.name)
+                .is_some_and(|metadata| connection_function(metadata.id)),
             Self::ClockDependent => {
                 crate::sql::functions::function(&function.name).is_some_and(|metadata| {
                     metadata.id == crate::sql::functions::FunctionId::Temporal
@@ -46,6 +83,37 @@ impl ResultCacheBypassDependency {
         };
         is_temporal_type(data_type) && contains_clock_input(expr)
     }
+}
+
+impl PlanProbe for ResultCacheBypassDependency {
+    fn function(&mut self, function: &FunctionCall) -> bool {
+        self.matches_function(function)
+    }
+
+    fn expression(&mut self, expression: &Expr) -> bool {
+        self.matches_expression(expression)
+    }
+
+    fn relation(&mut self, name: &IdentifierPath) -> bool {
+        matches!(self, Self::VirtualCatalog)
+            && crate::catalog::virtual_views::schema(name).is_some()
+    }
+
+    fn unseeded_sample(&mut self) -> bool {
+        matches!(self, Self::Volatile)
+    }
+}
+
+fn connection_function(id: FunctionId) -> bool {
+    matches!(
+        id,
+        FunctionId::PgBackendPid
+            | FunctionId::CurrentSetting
+            | FunctionId::PgShowAllSettings
+            | FunctionId::HasDatabasePrivilege
+            | FunctionId::HasSchemaPrivilege
+            | FunctionId::HasTablePrivilege
+    )
 }
 
 fn clock_function(name: &str, argument_count: usize) -> bool {
@@ -84,118 +152,112 @@ fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
 
 fn contains_clock_input(expression: &Expr) -> bool {
     if let Expr::StringLiteral(value) = expression {
-        if ["now", "today", "tomorrow", "yesterday"]
-            .iter()
-            .any(|clock_input| value.eq_ignore_ascii_case(clock_input))
-        {
+        if crate::sql::functions::is_clock_input(value) {
             return true;
         }
     }
     expression.any_child(contains_clock_input)
 }
 
-pub(crate) fn plan_uses_virtual_catalog_including_views(
+/// The first dependency that makes a result unfit for another statement, as
+/// its result-cache bypass reason.
+pub(crate) fn plan_dependence_including_views(
     plan: &LogicalPlan,
     catalog: &crate::catalog::Catalog,
-) -> bool {
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut HashSet::new(),
-        ResultCacheBypassDependency::VirtualCatalog,
-    )
+) -> Option<&'static str> {
+    [
+        (
+            ResultCacheBypassDependency::VirtualCatalog,
+            "virtual_catalog",
+        ),
+        (ResultCacheBypassDependency::Volatile, "volatile_builtin"),
+        (
+            ResultCacheBypassDependency::ClockDependent,
+            "clock_dependent_builtin",
+        ),
+        (
+            ResultCacheBypassDependency::Connection,
+            "connection_dependent_function",
+        ),
+    ]
+    .into_iter()
+    .find(|(dependency, _)| probe_plan(plan, catalog, &mut { *dependency }))
+    .map(|(_, reason)| reason)
 }
 
-pub(crate) fn plan_uses_volatile_builtin_including_views(
+/// Whether `probe` stops a walk over `plan` and the views it reads.
+pub(super) fn probe_plan(
     plan: &LogicalPlan,
     catalog: &crate::catalog::Catalog,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
-    let mut visited_views = HashSet::new();
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut visited_views,
-        ResultCacheBypassDependency::Volatile,
-    )
-}
-
-pub(crate) fn plan_uses_clock_dependent_builtin_including_views(
-    plan: &LogicalPlan,
-    catalog: &crate::catalog::Catalog,
-) -> bool {
-    let mut visited_views = HashSet::new();
-    plan_uses_with_views(
-        plan,
-        catalog,
-        &mut visited_views,
-        ResultCacheBypassDependency::ClockDependent,
-    )
+    plan_uses_with_views(plan, catalog, &mut HashSet::new(), probe)
 }
 
 fn plan_uses_with_views(
     plan: &LogicalPlan,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
-    source_uses_with_views(&plan.source, catalog, visited_views, builtin)
+    source_uses_with_views(&plan.source, catalog, visited_views, probe)
         || plan
             .projection
             .iter()
-            .any(|item| item_uses_with_views(item, catalog, visited_views, builtin))
+            .any(|item| item_uses_with_views(item, catalog, visited_views, probe))
         || plan
             .filter
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .distinct_on
             .iter()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .group_by
             .iter()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .having
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .order
             .iter()
-            .any(|order| expr_uses_with_views(&order.expr, catalog, visited_views, builtin))
+            .any(|order| expr_uses_with_views(&order.expr, catalog, visited_views, probe))
         || plan
             .limit
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .offset
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || plan
             .ctes
             .iter()
-            .any(|cte| cte_uses_with_views(cte, catalog, visited_views, builtin))
+            .any(|cte| cte_uses_with_views(cte, catalog, visited_views, probe))
         || plan
             .set
             .as_ref()
-            .is_some_and(|set| select_uses_with_views(&set.right, catalog, visited_views, builtin))
+            .is_some_and(|set| select_uses_with_views(&set.right, catalog, visited_views, probe))
 }
 
 fn cte_uses_with_views(
     cte: &CommonTableExpression,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
     match &cte.query {
         CteQuery::Simple(statement) => {
-            parsed_statement_uses_with_views(statement, catalog, visited_views, builtin)
+            parsed_statement_uses_with_views(statement, catalog, visited_views, probe)
         }
         CteQuery::Recursive {
             base, recursive, ..
         } => {
-            parsed_statement_uses_with_views(base, catalog, visited_views, builtin)
-                || parsed_statement_uses_with_views(recursive, catalog, visited_views, builtin)
+            parsed_statement_uses_with_views(base, catalog, visited_views, probe)
+                || parsed_statement_uses_with_views(recursive, catalog, visited_views, probe)
         }
     }
 }
@@ -204,11 +266,11 @@ fn parsed_statement_uses_with_views(
     statement: &crate::sql::ast::ParsedStatement,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
     match &statement.statement {
         QueryStatement::Select(select) => {
-            select_uses_with_views(select, catalog, visited_views, builtin)
+            select_uses_with_views(select, catalog, visited_views, probe)
         }
         _ => false,
     }
@@ -218,74 +280,72 @@ fn select_uses_with_views(
     select: &SelectStatement,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
-    source_uses_with_views(&select.source, catalog, visited_views, builtin)
+    source_uses_with_views(&select.source, catalog, visited_views, probe)
         || select
             .projection
             .iter()
-            .any(|item| item_uses_with_views(item, catalog, visited_views, builtin))
+            .any(|item| item_uses_with_views(item, catalog, visited_views, probe))
         || select
             .filter
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .distinct_on
             .iter()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .group_by
             .iter()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .having
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .order
             .iter()
-            .any(|order| expr_uses_with_views(&order.expr, catalog, visited_views, builtin))
+            .any(|order| expr_uses_with_views(&order.expr, catalog, visited_views, probe))
         || select
             .limit
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .offset
             .as_ref()
-            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+            .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         || select
             .ctes
             .iter()
-            .any(|cte| cte_uses_with_views(cte, catalog, visited_views, builtin))
+            .any(|cte| cte_uses_with_views(cte, catalog, visited_views, probe))
         || select
             .set
             .as_ref()
-            .is_some_and(|set| select_uses_with_views(&set.right, catalog, visited_views, builtin))
+            .is_some_and(|set| select_uses_with_views(&set.right, catalog, visited_views, probe))
 }
 
 fn item_uses_with_views(
     item: &SelectItem,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
     match item {
         SelectItem::Function { function, .. } => {
-            builtin.matches_function(function)
+            probe.function(function)
                 || function
                     .expressions()
-                    .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+                    .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         }
-        SelectItem::Expr { expr, .. } => {
-            expr_uses_with_views(expr, catalog, visited_views, builtin)
-        }
+        SelectItem::Expr { expr, .. } => expr_uses_with_views(expr, catalog, visited_views, probe),
         SelectItem::WindowFunction { function, .. } => function
             .args
             .iter()
             .chain(function.filter.as_deref())
             .chain(&function.partition_by)
             .chain(function.order_by.iter().map(|order| &order.expr))
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin)),
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe)),
         SelectItem::Column { .. } | SelectItem::Wildcard => false,
     }
 }
@@ -294,100 +354,124 @@ fn source_uses_with_views(
     source: &QuerySource,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
     match source {
         QuerySource::Values { rows } => rows
             .iter()
             .flatten()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin)),
+            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe)),
         QuerySource::TableSample {
             source,
             rate,
             repeatable,
             ..
         } => {
-            source_uses_with_views(source, catalog, visited_views, builtin)
-                || expr_uses_with_views(rate, catalog, visited_views, builtin)
+            (repeatable.is_none() && probe.unseeded_sample())
+                || source_uses_with_views(source, catalog, visited_views, probe)
+                || expr_uses_with_views(rate, catalog, visited_views, probe)
                 || repeatable
                     .as_ref()
-                    .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin))
+                    .is_some_and(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         }
         QuerySource::Aliased { source, .. } => {
-            source_uses_with_views(source, catalog, visited_views, builtin)
+            source_uses_with_views(source, catalog, visited_views, probe)
         }
         QuerySource::Subquery { select, .. } => {
-            select_uses_with_views(select, catalog, visited_views, builtin)
+            select_uses_with_views(select, catalog, visited_views, probe)
         }
         QuerySource::Join {
             left, right, on, ..
         } => {
-            source_uses_with_views(left, catalog, visited_views, builtin)
-                || source_uses_with_views(right, catalog, visited_views, builtin)
-                || expr_uses_with_views(on, catalog, visited_views, builtin)
+            source_uses_with_views(left, catalog, visited_views, probe)
+                || source_uses_with_views(right, catalog, visited_views, probe)
+                || expr_uses_with_views(on, catalog, visited_views, probe)
         }
-        QuerySource::TableFunction { function, .. } => function
-            .expressions()
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, builtin)),
+        QuerySource::TableFunction { function, .. } => {
+            probe.table_function(function)
+                || function
+                    .expressions()
+                    .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
+        }
         QuerySource::Collection(name) => {
-            if matches!(builtin, ResultCacheBypassDependency::VirtualCatalog)
-                && crate::catalog::virtual_views::schema(name).is_some()
-            {
+            if probe.relation(name) {
                 return true;
             }
-            let Some(view) = catalog.get_view(name) else {
-                return false;
-            };
-            let key = view.name.to_ascii_lowercase();
-            if !visited_views.insert(key.clone()) {
-                return false;
-            }
-            // Stored view bodies resolve type names from the view's own
-            // database and schema, including enum/domain/composite types.
-            let context = cassie_binder::BindingContext::unscoped(
-                crate::catalog::relation_database_name(&view.name)
-                    .unwrap_or_else(|| cassie_binder::BindingContext::default().database),
-                vec![
-                    crate::catalog::relation_schema_name(&view.name),
-                    "public".to_string(),
-                ],
-            );
-            let found = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query)
-                .ok()
-                .and_then(|parsed| match parsed.statement {
-                    QueryStatement::Select(select) => Some(select),
-                    _ => None,
-                })
-                .is_some_and(|select| {
-                    select_uses_with_views(&select, catalog, visited_views, builtin)
-                });
-            visited_views.remove(&key);
-            found
+            views_named(name, catalog)
+                .iter()
+                .any(|view| view_uses_with_views(view, catalog, visited_views, probe))
         }
         QuerySource::Cte(_) | QuerySource::SingleRow => false,
     }
+}
+
+/// The views `name` can mean. A stored view body may keep a short name, whose
+/// schema depends on how that view is bound, so it stands for every match.
+fn views_named(name: &IdentifierPath, catalog: &crate::catalog::Catalog) -> Vec<ViewMeta> {
+    if crate::catalog::relation_database_name(name).is_some() {
+        return catalog.get_view(name).into_iter().collect();
+    }
+    catalog
+        .matching_relation_names(name)
+        .iter()
+        .filter_map(|name| catalog.get_view(name))
+        .collect()
+}
+
+fn view_uses_with_views(
+    view: &ViewMeta,
+    catalog: &crate::catalog::Catalog,
+    visited_views: &mut HashSet<String>,
+    probe: &mut dyn PlanProbe,
+) -> bool {
+    let key = view.name.to_ascii_lowercase();
+    if !visited_views.insert(key.clone()) {
+        return false;
+    }
+    // Stored view bodies resolve type names from the view's own
+    // database and schema, including enum/domain/composite types.
+    let context = cassie_binder::BindingContext::unscoped(
+        crate::catalog::relation_database_name(&view.name)
+            .unwrap_or_else(|| cassie_binder::BindingContext::default().database),
+        vec![
+            crate::catalog::relation_schema_name(&view.name),
+            "public".to_string(),
+        ],
+    );
+    let body = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query)
+        .ok()
+        .and_then(|parsed| match parsed.statement {
+            QueryStatement::Select(select) => Some(select),
+            _ => None,
+        });
+    let found = match body {
+        Some(select) => select_uses_with_views(&select, catalog, visited_views, probe),
+        None => probe.unreadable_view(),
+    };
+    visited_views.remove(&key);
+    found
 }
 
 fn expr_uses_with_views(
     expr: &Expr,
     catalog: &crate::catalog::Catalog,
     visited_views: &mut HashSet<String>,
-    builtin: ResultCacheBypassDependency,
+    probe: &mut dyn PlanProbe,
 ) -> bool {
-    if builtin.matches_expression(expr) {
+    if probe.expression(expr) {
         return true;
     }
     if let Expr::Function(function) = expr {
-        if builtin.matches_function(function) {
+        if probe.function(function) {
             return true;
         }
     }
     if let Some(statement) = expr.subquery_statement() {
-        if parsed_statement_uses_with_views(statement, catalog, visited_views, builtin) {
+        if parsed_statement_uses_with_views(statement, catalog, visited_views, probe) {
             return true;
         }
     }
-    expr.any_child(|child| expr_uses_with_views(child, catalog, visited_views, builtin))
+    expr.any_child(|child| expr_uses_with_views(child, catalog, visited_views, probe))
 }
 
 #[cfg(test)]

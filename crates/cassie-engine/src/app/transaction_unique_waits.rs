@@ -15,13 +15,9 @@ use std::sync::mpsc::Sender;
 #[cfg(test)]
 use std::sync::OnceLock;
 
-use crate::app::{Cassie, CassieSession, TransactionRowChange};
-use crate::catalog::{Catalog, FieldConstraint};
-use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{exact_jsonb_index_key, Midge};
 
 #[cfg(test)]
 static ROW_WAIT_OBSERVER: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
@@ -110,7 +106,8 @@ pub(crate) struct UniqueTransactionKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UniqueKeyClaim {
-    Claimed,
+    /// The keys that the owner had not claimed before.
+    Claimed(BTreeSet<UniqueTransactionKey>),
     Wait {
         key: UniqueTransactionKey,
         owner: Uuid,
@@ -244,15 +241,40 @@ impl TransactionUniqueWaits {
             });
         }
 
+        let mut claimed = BTreeSet::new();
         for key in keys {
-            state.owners.insert(key.clone(), owner);
+            if state.owners.insert(key.clone(), owner).is_none() {
+                claimed.insert(key.clone());
+            }
         }
         state
             .keys_by_owner
             .entry(owner)
             .or_default()
-            .extend(keys.iter().cloned());
-        Ok(UniqueKeyClaim::Claimed)
+            .extend(claimed.iter().cloned());
+        Ok(UniqueKeyClaim::Claimed(claimed))
+    }
+
+    /// Gives up keys that `owner` claimed.
+    pub(crate) fn release_keys(&self, owner: Uuid, keys: &BTreeSet<UniqueTransactionKey>) {
+        if keys.is_empty() {
+            return;
+        }
+        let mut state = self.state.lock();
+        for key in keys {
+            if state.owners.get(key) == Some(&owner) {
+                state.owners.remove(key);
+            }
+        }
+        if let Some(claimed) = state.keys_by_owner.get_mut(&owner) {
+            for key in keys {
+                claimed.remove(key);
+            }
+            if claimed.is_empty() {
+                state.keys_by_owner.remove(&owner);
+            }
+        }
+        self.changed.notify_all();
     }
 
     pub(crate) fn wait_for_key(
@@ -483,307 +505,6 @@ fn release_owner_state(state: &mut RegistryState, owner: Uuid) {
         }
     }
     state.waits_for.remove(&owner);
-}
-
-pub(crate) fn collect_unique_keys(
-    catalog: &Catalog,
-    midge: &Midge,
-    session: &crate::app::CassieSession,
-) -> Result<BTreeSet<UniqueTransactionKey>, CassieError> {
-    let writes = session.transaction_write_snapshot();
-    let mut keys = BTreeSet::new();
-    for (collection, changes) in writes.iter() {
-        let constraints = catalog.get_constraints(collection);
-        if constraints.is_empty() {
-            continue;
-        }
-        let schema = catalog.get_schema(collection);
-        let relation = midge.canonical_collection_name(collection);
-        for constraint in &constraints {
-            if !crate::catalog::enforces_single_column_uniqueness(constraint, &constraints) {
-                continue;
-            }
-            for change in changes.values() {
-                if let TransactionRowChange::Upsert(payload) = change {
-                    collect_constraint_value(
-                        &mut keys,
-                        &relation,
-                        collection,
-                        constraint,
-                        schema.as_ref(),
-                        payload,
-                    )?;
-                }
-            }
-        }
-    }
-    Ok(keys)
-}
-
-pub(crate) fn collect_statement_unique_keys(
-    catalog: &Catalog,
-    midge: &Midge,
-    session: &crate::app::CassieSession,
-    changed_rows: &BTreeMap<String, BTreeSet<String>>,
-    include_preimages: bool,
-) -> Result<
-    (
-        BTreeSet<UniqueTransactionKey>,
-        BTreeSet<UniqueTransactionKey>,
-    ),
-    CassieError,
-> {
-    let writes = session.transaction_write_snapshot();
-    let mut preimages = BTreeSet::new();
-    let mut candidates = BTreeSet::new();
-    for (collection, ids) in changed_rows {
-        let constraints = catalog.get_constraints(collection);
-        if constraints.is_empty() {
-            continue;
-        }
-        let schema = catalog.get_schema(collection);
-        let relation = midge.canonical_collection_name(collection);
-        let has_published_relation =
-            include_preimages && midge.current_row_schema_identity(collection)?.is_some();
-        let changes = writes.get(collection);
-        for id in ids {
-            let previous = if has_published_relation {
-                midge.get_document(collection, id)?
-            } else {
-                None
-            };
-            for constraint in &constraints {
-                if !crate::catalog::enforces_single_column_uniqueness(constraint, &constraints) {
-                    continue;
-                }
-                if let Some(TransactionRowChange::Upsert(payload)) =
-                    changes.and_then(|rows| rows.get(id))
-                {
-                    collect_constraint_value(
-                        &mut candidates,
-                        &relation,
-                        collection,
-                        constraint,
-                        schema.as_ref(),
-                        payload,
-                    )?;
-                }
-                if let Some(previous) = &previous {
-                    collect_constraint_value(
-                        &mut preimages,
-                        &relation,
-                        collection,
-                        constraint,
-                        schema.as_ref(),
-                        &previous.payload,
-                    )?;
-                }
-            }
-        }
-    }
-    preimages.extend(candidates.iter().cloned());
-    Ok((preimages, candidates))
-}
-
-pub(crate) fn has_unique_wait_owner(
-    catalog: &Catalog,
-    midge: &Midge,
-    session: &crate::app::CassieSession,
-    collection: &str,
-    field: &str,
-    value: &serde_json::Value,
-) -> Result<bool, CassieError> {
-    if !session.defers_unique_wait_duplicate() {
-        return Ok(false);
-    }
-    let Some(waits) = session.transaction_unique_waits() else {
-        return Ok(false);
-    };
-    let constraints = catalog.get_constraints(collection);
-    let schema = catalog.get_schema(collection);
-    let relation = midge.canonical_collection_name(collection);
-    let owner = session.transaction_unique_owner_id();
-    for constraint in constraints.iter().filter(|constraint| {
-        constraint.field == field
-            && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-    }) {
-        let key = UniqueTransactionKey {
-            relation: relation.clone(),
-            constraint: constraint.unique_constraint_name(collection),
-            field: constraint.field.clone(),
-            value: unique_key_value(is_jsonb_constraint_field(schema.as_ref(), field), value)?,
-        };
-        if waits.has_other_owner(owner, &key) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-pub(crate) fn collect_upsert_unique_keys(
-    catalog: &Catalog,
-    midge: &Midge,
-    collection: &str,
-    field: &str,
-    payloads: &[serde_json::Value],
-) -> Result<BTreeSet<UniqueTransactionKey>, CassieError> {
-    let constraints = catalog.get_constraints(collection);
-    let schema = catalog.get_schema(collection);
-    let relation = midge.canonical_collection_name(collection);
-    let mut keys = BTreeSet::new();
-    for constraint in constraints.iter().filter(|constraint| {
-        constraint.field == field
-            && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-    }) {
-        for payload in payloads {
-            collect_constraint_value(
-                &mut keys,
-                &relation,
-                collection,
-                constraint,
-                schema.as_ref(),
-                payload,
-            )?;
-        }
-    }
-    Ok(keys)
-}
-
-pub(crate) fn validate_unique_key_candidate(
-    cassie: &Cassie,
-    catalog: &Catalog,
-    midge: &Midge,
-    session: &CassieSession,
-    key: &UniqueTransactionKey,
-) -> Result<(), CassieError> {
-    for (collection, changes) in session.transaction_write_snapshot().iter() {
-        if midge.canonical_collection_name(collection) != key.relation {
-            continue;
-        }
-        let constraints = catalog.get_constraints(collection);
-        let Some(constraint) = constraints.iter().find(|constraint| {
-            constraint.field == key.field
-                && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-                && constraint.unique_constraint_name(collection) == key.constraint
-        }) else {
-            continue;
-        };
-        let schema = catalog.get_schema(collection);
-        let is_jsonb = is_jsonb_constraint_field(schema.as_ref(), &constraint.field);
-        let expected_value = if is_jsonb {
-            None
-        } else {
-            Some(
-                crate::types::array::parse_json_document(&key.value).map_err(|error| {
-                    CassieError::Execution(format!("invalid staged unique-key value: {error}"))
-                })?,
-            )
-        };
-        for (id, change) in changes.iter() {
-            let TransactionRowChange::Upsert(payload) = change else {
-                continue;
-            };
-            let Some(value) = payload.get(&constraint.field) else {
-                continue;
-            };
-            let matches = match &expected_value {
-                Some(expected) => value == expected,
-                None => exact_jsonb_index_key(value)? == key.value,
-            };
-            if !matches {
-                continue;
-            }
-            let Some(fields) = payload.as_object() else {
-                continue;
-            };
-            let validation = cassie
-                .validate_uniques(Some(session), collection, fields, &constraints, Some(id))
-                .and_then(|()| {
-                    // A stage-only relation has no committed owners to recheck.
-                    if is_jsonb && midge.current_row_schema_identity(collection)?.is_some() {
-                        cassie.validate_unique_indexes_for_session(
-                            Some(session),
-                            collection,
-                            payload,
-                            Some(id),
-                            Some(&constraint.field),
-                        )?;
-                    }
-                    Ok(())
-                });
-            match validation {
-                Ok(()) => {}
-                Err(CassieError::UniqueViolation {
-                    column, constraint, ..
-                }) => {
-                    let value = fields.get(&column).ok_or_else(|| {
-                        CassieError::Execution(
-                            "unique-key wait lost its duplicate candidate value".to_owned(),
-                        )
-                    })?;
-                    return Err(cassie_runtime::DiagnosticError::new(
-                        "23505",
-                        format!("duplicate key value violates unique constraint \"{constraint}\""),
-                    )
-                    .with_detail(unique_key_duplicate_detail(&column, value))
-                    .into());
-                }
-                Err(error) => return Err(error),
-            }
-            return Ok(());
-        }
-    }
-    Err(CassieError::Execution(
-        "unique-key wait lost its staged INSERT candidate".to_owned(),
-    ))
-}
-
-fn unique_key_duplicate_detail(field: &str, value: &serde_json::Value) -> String {
-    let value = value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_owned);
-    format!("Key ({field})=({value}) already exists.")
-}
-
-fn collect_constraint_value(
-    keys: &mut BTreeSet<UniqueTransactionKey>,
-    relation: &str,
-    collection: &str,
-    constraint: &FieldConstraint,
-    schema: Option<&CollectionSchema>,
-    payload: &serde_json::Value,
-) -> Result<(), CassieError> {
-    let Some(value) = payload.get(&constraint.field) else {
-        return Ok(());
-    };
-    let is_jsonb = is_jsonb_constraint_field(schema, &constraint.field);
-    if !is_jsonb && crate::app::field_value_is_sql_null(Some(value), schema, &constraint.field) {
-        return Ok(());
-    }
-    keys.insert(UniqueTransactionKey {
-        relation: relation.to_owned(),
-        constraint: constraint.unique_constraint_name(collection),
-        field: constraint.field.clone(),
-        value: unique_key_value(is_jsonb, value)?,
-    });
-    Ok(())
-}
-
-pub(super) fn is_jsonb_constraint_field(schema: Option<&CollectionSchema>, field: &str) -> bool {
-    schema.is_some_and(|schema| {
-        schema.fields.iter().any(|candidate| {
-            candidate.name == field
-                && candidate.data_type.flattened() == &crate::types::DataType::Jsonb
-        })
-    })
-}
-
-fn unique_key_value(is_jsonb: bool, value: &serde_json::Value) -> Result<String, CassieError> {
-    if is_jsonb {
-        Ok(exact_jsonb_index_key(value)?)
-    } else {
-        Ok(value.to_string())
-    }
 }
 
 fn closes_wait_cycle(state: &RegistryState, waiter: Uuid, blocker: Uuid) -> bool {

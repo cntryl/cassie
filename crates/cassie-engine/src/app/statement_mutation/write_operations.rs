@@ -1,8 +1,9 @@
 //! Admitted directory views of staged writes retained through publication.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use crate::app::{SharedCollectionChanges, TransactionRowChange};
+use crate::app::{CollectionChanges, TransactionRowChange};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -15,7 +16,7 @@ pub(super) struct WriteOperations<'a> {
 
 impl<'a> WriteOperations<'a> {
     pub(super) fn from_snapshot(
-        writes: impl Iterator<Item = (&'a String, &'a SharedCollectionChanges)>,
+        writes: impl Iterator<Item = (&'a String, &'a Arc<CollectionChanges>)>,
         controls: &QueryExecutionControls,
         transactional_ddl: Option<(&str, &StorageOverlay)>,
     ) -> Result<Self, CassieError> {
@@ -45,7 +46,7 @@ impl<'a> WriteOperations<'a> {
 }
 
 pub(in crate::app) fn borrow_operations<'a>(
-    changes: &'a BTreeMap<String, TransactionRowChange>,
+    changes: &'a CollectionChanges,
     controls: &QueryExecutionControls,
     memory: &mut QueryMemoryReservation,
 ) -> Result<Vec<DocumentWriteRef<'a>>, CassieError> {
@@ -53,7 +54,7 @@ pub(in crate::app) fn borrow_operations<'a>(
         cassie_runtime::memory::owned::try_reserve_vec(changes.len(), memory)?;
     // Keep deletes ahead of replacements without allocating a sort buffer.
     for deletes in [true, false] {
-        for (id, change) in changes {
+        for (id, change) in changes.iter() {
             if matches!(change, TransactionRowChange::Delete) != deletes {
                 continue;
             }

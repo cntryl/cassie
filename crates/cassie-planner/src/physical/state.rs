@@ -184,6 +184,8 @@ pub struct PhysicalPlan<A = (), Schema = ()> {
     #[serde(default = "no_collection_schema")]
     pub collection_schema: Option<Schema>,
     pub estimates: PlanEstimates,
+    /// The statistics behind the estimates and choices; none for a command.
+    pub statistics: Vec<super::PlannedStatistics>,
     #[serde(default)]
     pub operator_feedback: OperatorFeedbackPlanDiagnostics,
     #[serde(default)]
@@ -198,6 +200,9 @@ pub struct PhysicalPlan<A = (), Schema = ()> {
     /// The pgwire row description, kept apart from the executor's result shape.
     #[serde(skip)]
     pub wire_output_memo: PlanOutputMemo,
+    /// Whether results of this plan may be replayed, under one catalog binding.
+    #[serde(skip)]
+    pub result_cache_memo: PlanOutputMemo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

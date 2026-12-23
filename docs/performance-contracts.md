@@ -92,7 +92,11 @@ budget returns `54000`.
 Unfiltered reads with one order key keep their existing access path.
 The executor preserves the selected index and covering paths. [#1674](https://github.com/cntryl/cassie/issues/1674)
 
-Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Active transactions, virtual catalogs, provider-backed work, session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, schema epoch, and data epoch.
+Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Explicit transactions, virtual catalogs, provider-backed work, random and clock-dependent builtins, `TABLESAMPLE` without `REPEATABLE`, functions that read the connection or its authority (`pg_backend_pid`, `current_setting`, `has_*_privilege`), session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. A pgwire statement outside `BEGIN` runs in an implicit transaction. It uses the cache unless an earlier statement in the same message or extended-query batch staged a change. A text parameter that names the current time, such as `now` or `today 12:00`, also bypasses it. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, output profile (pgwire or embedded), schema epoch, and the version of the rows the statement reads. Access is checked before the lookup.
+
+That version belongs to the tables a statement reads, followed through views, joins, subqueries and CTEs, so a write to any other table leaves the result in the cache. Two reads that find the same last change among those tables read the same rows. A statement whose result may depend on more than those rows uses the database's data epoch instead, and any write in the database outdates it. That applies to user functions, system functions, table functions other than `unnest` and `generate_series`, column-store tables, materialized outputs, tables with a rollup, tables with a full-text, vector or hybrid index, and views whose body has a CTE. A newer result replaces the older one for the same statement, so a busy table holds one entry for each statement.
+
+Cached query plans outlive writes. Rows change which plan is cheapest, not whether a plan is right, so a plan records the row count and sample generation that its estimates used for each table in its `FROM` clause. Both the in-process and the stored plan cache reuse it until one of those tables gains or loses more than 50 rows plus a tenth of its planned row count, or its statistics are built again. Startup builds statistics again for a table written since they were last built, so its stored plans are made again from the new samples. Schema, role, feedback and settings changes invalidate plans as before.
 
 When SQL execution-result caching is disabled, a cacheable statement still
 prepares its normal plan-cache identity and checks the request controls.
@@ -101,7 +105,7 @@ The existing result stage reports the disabled bypass at the same point.
 A skipped admission has no result-key memory-budget bypass. Enabled result
 cache keys retain their normal input identity, admission and lifetime.
 
-Typed heap scans keep a decoded-lane cache, configured by `CASSIE_LANE_CACHE_MAX_BYTES` (default `67108864`, `0` disables). Unlike the result cache it caches no query output: every statement still plans, filters, joins and aggregates, but a complete typed-lane scan of a table that has not changed since a previous scan reads its decoded column lanes from memory instead of decoding heap rows. A table is admitted on its second unchanged scan. Each database family's publication owner records the publication epoch of every heap change per relation, a read-only snapshot records the epoch it holds, and an entry serves a snapshot only while the relation is unchanged after the older of the two epochs. Range deletes, native writable handles, database retirement, writer handoff and cloud storage retire or disable the cache conservatively.
+Typed heap scans keep a decoded-lane cache, configured by `CASSIE_LANE_CACHE_MAX_BYTES` (default `67108864`, `0` disables). Unlike the result cache it caches no query output: every statement still plans, filters, joins and aggregates, but a complete typed-lane scan of a table that has not changed since a previous scan reads its decoded column lanes from memory instead of decoding heap rows. A table is admitted on its second unchanged scan. Each database family's publication owner records the publication epoch of every heap change per relation, a read-only snapshot records the latest publication that had finished when it opened, and an entry serves a snapshot only while the relation is unchanged after the older of the two epochs. A commit in flight therefore holds back only the tables it writes. Range deletes, native writable handles, database retirement, writer handoff and cloud storage retire or disable the cache conservatively.
 
 Point reads of heap rows, through primary-key and secondary-index lookups, keep a row cache configured by `CASSIE_ROW_CACHE_MAX_BYTES` (default `33554432`, `0` disables). It applies the same validity rule per row: an entry records the publication epoch of the snapshot that read it and serves another read-only snapshot only while the row's table is unchanged after the older of the two epochs. Snapshots with staged or uncommitted changes neither read nor fill it. Entries live in two generations bounded by the byte budget; a full current generation retires the previous one.
 
@@ -119,12 +123,23 @@ planning, storage caches and total process RSS are separate observations.
 
 The typed document reader can fill its requested RowStore batch directly
 from the pinned cursor when the session has no staged changes and neither
-cursor holds a pending row. Zero demand leaves the cursor untouched. Each
-Midge scan requests at most 256 entries and never exceeds the remaining
-document demand. A full page does not probe the next key to establish
-exhaustion. Staged changes, either pending row and column sources retain
-the ordinary session merge. Other cursor callers retain their existing
-read behavior.
+cursor holds a pending row. Zero demand leaves the cursor untouched. A
+full page does not probe the next key to establish exhaustion. Staged
+changes, either pending row and column sources retain the ordinary session
+merge.
+
+Row cursors share storage scans between rows. Opening a Midge scan searches
+every memtable and every overlapping file, so its cost grows with recent
+writes to any table; a scan per row made every read slower after a write
+burst. Each scan requests the caller's demand or the cursor's next page,
+whichever is larger, and never more than 256 entries. Pages grow from 2
+entries to 8, 32, 128 and 256, so a cursor that stops early has read little
+it did not use, and an ordered cursor never reads past its row limit.
+Entries beyond the demand wait undecoded in the cursor, so a damaged row is
+reported only when it is reached. They hold at most 64 KiB of query memory
+or a sixteenth of the budget, whichever is smaller, and none once the
+request has used half its budget. Each entry gives its bytes back when it is
+taken. `query_scans_opened_for_diagnostics` counts the scans.
 
 The direct batch keeps per-entry interruption checks, scan hooks, historical
 field projection and admission before decoding. Once the iterator owns
@@ -135,10 +150,10 @@ document covers its page slot through conversion. Midge applies its
 ordinary bounded scan cache policy. Report scan starts, visited keys and
 completed typed batches separately for first and repeated reads.
 
-Each heap page computes the projection's expansion factor and field
-overhead when its first row needs a provisional reservation. The page
-can reuse those two values while the schema, projection and alias mode
-stay fixed. Each row still checks its own key and payload sizes, reserves
+A heap cursor computes the projection's expansion factor and field
+overhead when its first row needs a provisional reservation. It reuses
+those two values because its schema, projection and alias mode stay
+fixed. Each row still checks its own key and payload sizes, reserves
 memory before decoding and adjusts the charge to the decoded size.
 
 After admission and a valid document ID, a typed heap page can resolve
@@ -264,6 +279,17 @@ relation scan whole. `read_paths` records the index seek, prefix or range read i
 place of the fact relation's scan rows. Committed SQL writes move the in-memory
 row-count hint by their row delta. Field and index statistics keep their sampled
 count, so a consumer that compares the two treats them as stale.
+
+A read of one row-store table with a filter gets only the rows that its indexes
+name when that costs less than reading the table. The reader decides how many
+rows are worth naming: a third of the table, or 128, when it decodes whole rows,
+and one in 64 when it reads typed columns, which it scans whole below 1,024 rows.
+Every index that covers a condition is read a little before one is preferred, and
+no index is read further than those bounds. An index is resolved once per
+statement, however many values an `IN` list has. The ids are charged to the query
+memory budget, the rows are read by key in the statement snapshot, and the full
+filter is applied to them. The rows that a transaction has staged take the place
+of the stored ones. Scores of a full-text search still use every row.
 
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches
@@ -433,7 +459,17 @@ owning issues and assembly/PR records.
 
 ## Retrieval Access Paths
 
-Single-table `UPDATE` and `DELETE` fetch only keyed candidate rows, charging just those rows to the query memory budget, when the `WHERE` clause has a top-level `AND` conjunct `_id = value` (a point read) or `column = value` conjuncts over eligible unpredicated scalar-indexed `INT`, `TEXT`, `BOOLEAN` or `FLOAT` columns whose bound value has the column's exact shape (indexes are intersected). The full filter is still applied to every fetched row. They scan the whole table when no conjunct qualifies (including `OR`, `NULL` or coerced keys, partial indexes and joined statements), when the target is column-store, or when an index names a row that no longer exists. With staged changes on a RowStore table, an eligible composite scalar-index equality prefix uses a pinned native statement snapshot and the captured transaction overlay. The operator admits probe key scratch to the query budget, merges committed hits and staged changes in storage identity order, and applies the complete original mutation filter before changing rows. Other staged shapes retain the ordinary scan. `read_paths.dml_keyed_row_lookups_total` and `read_paths.dml_full_scan_total` count each outcome.
+Single-table `UPDATE` and `DELETE` fetch only the rows that an index names, charging just those rows to the query memory budget, and apply the complete filter to every fetched row. An index is usable as soon as it covers one top-level `AND` condition of the `WHERE` clause:
+
+- `_id = value` is a point read.
+- A comparison (`=`, `<`, `<=`, `>`, `>=`, `BETWEEN`) uses an index when it covers the index's leading keys. Later keys count while every key before them is compared by equality. Expression indexes and partial indexes whose predicate the filter implies qualify too.
+- An `IN` list or an `OR` uses an index when every alternative does.
+
+When several indexes qualify, each is read a little further in turn until one is finished, so the smallest answer decides the cost. The others are intersected with it while that takes less work than fetching the rows. The statement scans the table when no condition qualifies, when the indexes name more than a third of the table's rows (128 rows are always allowed), when the statement is joined, when the target is column-store, or when an index names a row that no longer exists. A bound has to be a constant of the column's own type; a comparison with a cast or a computed value does not use an index. `read_paths.dml_keyed_row_lookups_total` and `read_paths.dml_full_scan_total` count each outcome.
+
+### Index reads inside a transaction
+
+A transaction that has changed a table still reads it through its scalar indexes. The scan merges the stored entries with the entries that the staged rows would have, in key order, and leaves out the stored entries of rows that the transaction changed or deleted. This serves `SELECT`, `UPDATE` and `DELETE` alike, so the cost of a read by key does not grow with the table. The merged entries are charged to query memory. Column-store tables, joins and aggregates over a changed table still read the table's rows.
 
 For plain READ COMMITTED DELETE that only reads its target rows, admission and the fresh write-gated recheck retain staged changes from the target collection. The admitted IDs and row claims survive the wait, and the admission snapshot drops before recheck. Joined DELETE, data-reading expressions, and modifying CTEs keep their existing statement-start read ownership.
 
@@ -504,6 +540,17 @@ validation rejects configuration drift or recall below 0.90.
 Hybrid retrieval combines persisted text, vector, and structured candidates before exact final scoring under the shared query memory and cancellation controls. It reports component candidate counts, final row fetches, and fallback reasons. A tenant equality filter over an eligible scalar index restricts the persisted postings to the scalar-index subset and ranks exactly that candidate set, without the exact row scan ([filtered vector contract](vector-filtered-search-contract.md)).
 
 Remote embedding providers expose controlled document and query methods. Each request, retry, and backoff observes cancellation and clamps its transport timeout to the remaining query deadline. Provider success and error bodies are bounded by `CASSIE_EMBEDDINGS_MAX_RESPONSE_BYTES` (default 8 MiB), declared oversized bodies are rejected before reading, chunked bodies stop at the limit plus one byte, and propagated provider-error excerpts are control-free and capped at 1 KiB. These controls establish Cassie's protocol behavior and deterministic local contract evidence, not the availability or latency of third-party services.
+
+### Unique checks and staged rows
+
+`INSERT`, `UPDATE` and `ON CONFLICT` find the owner of a unique key with one lookup of its storage reservation and one lookup among the transaction's staged rows. This covers primary keys, `UNIQUE` constraints and unique scalar indexes, including composite, partial and expression indexes. The size of the table and the number of rows staged before do not add to the cost. Stored, staged and new rows are compared by the key that storage reserves, so `1.5` and `1.50` are one `NUMERIC` value in all three.
+
+A check reads the table's stored rows in two cases:
+
+- Storage holds no reservations for the rule yet, for example because the same transaction created it on a table that already had rows.
+- A `NULLS NOT DISTINCT` constraint checks a NULL that nothing has reserved. Earlier builds did not reserve every such NULL.
+
+The versions of a transaction's staged rows share every row that they have in common. A statement, savepoint or read does not copy what was staged before it, so publishing a statement costs as much as the rows it changed. Each version still charges query memory for all of its rows, because any version can be the last one to keep a row alive.
 
 ## Time-Series, Graph, and Column Batches
 

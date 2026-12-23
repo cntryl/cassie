@@ -588,12 +588,12 @@ fn should_rebuild_more_old_indexes_than_storage_takes_flushes_at_once() {
             "CREATE TABLE {table} (id INT PRIMARY KEY, email TEXT)"
         ));
         old.rows(&format!(
-            "INSERT INTO {table} VALUES (1, 'Ann@x'), (2, 'bob@x')"
+            "INSERT INTO {table} SELECT g, 'User' || g || '@x' FROM generate_series(1, 100) AS s(g)"
         ));
         old.rows(&format!(
             "CREATE UNIQUE INDEX {table}_u ON {table} (lower(email))"
         ));
-        old.make_old(table, &format!("{table}_u"), |_| ());
+        old.make_definition_old(&format!("{table}_u"), |_| ());
     }
     drop(old);
 
@@ -603,8 +603,8 @@ fn should_rebuild_more_old_indexes_than_storage_takes_flushes_at_once() {
         .iter()
         .map(|table| {
             [
-                "INSERT INTO $ VALUES (3, 'new@x')",
-                "INSERT INTO $ VALUES (4, 'ANN@x')",
+                "INSERT INTO $ VALUES (101, 'new@x')",
+                "INSERT INTO $ VALUES (102, 'USER7@x')",
             ]
             .map(|sql| server.outcome(&sql.replace('$', table)))
         })

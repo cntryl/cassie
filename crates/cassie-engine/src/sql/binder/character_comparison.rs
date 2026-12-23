@@ -32,6 +32,14 @@ pub(super) fn qualify(op: &BinaryOp, left: &mut Expr, right: &mut Expr, types: &
     canonicalize(right, right_type.as_ref(), text);
 }
 
+/// Whether `left = ANY (SELECT right)` compares as `CHAR`, by the same rule.
+pub(super) fn ignores_blanks(left: &Expr, left_type: Option<&DataType>, right: &DataType) -> bool {
+    let character = |kind: &DataType| matches!(kind, DataType::Char { .. });
+    let text = matches!(left_type, Some(DataType::Text)) && !matches!(left, Expr::StringLiteral(_))
+        || matches!(right, DataType::Text);
+    !text && (left_type.is_some_and(character) || character(right))
+}
+
 fn canonicalize(expr: &mut Expr, data_type: Option<&DataType>, text: bool) {
     let character = matches!(data_type, Some(DataType::Char { .. }));
     let coerced = !text

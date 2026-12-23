@@ -23,3 +23,6 @@ mod correlated_exists;
 
 #[path = "sql_exists_subqueries/subqueries/alias_shadowing.rs"]
 mod alias_shadowing;
+
+#[path = "sql_exists_subqueries/subqueries/run_once.rs"]
+mod run_once;

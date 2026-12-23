@@ -1,11 +1,14 @@
 //! Resolve deferred SELECT nodes with an admitted actual outer-row view.
 use std::mem::size_of;
 
+use crate::executor::filter::evaluation::ProjectionValueContext;
+use crate::executor::projection::CompiledProjection;
 use crate::sql::QuerySource;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 use super::super::source::SourceExecutionEnv;
+use super::super::subquery_runs::Subqueries;
 use super::super::{
     Batch, BatchRow, CteContext, ExistsResolutionContext, Expr, QueryError, SelectItem,
 };
@@ -19,6 +22,8 @@ pub(in crate::executor::execution) fn project(
     projection: &[SelectItem],
     search: Option<&crate::executor::filter::SearchContext>,
 ) -> Result<Vec<Batch>, QueryError> {
+    let projection = CompiledProjection::of(projection);
+    let subqueries = Subqueries::of(source, projection.expressions());
     let mut output = Vec::new();
     output
         .try_reserve_exact(batches.len())
@@ -41,6 +46,7 @@ pub(in crate::executor::execution) fn project(
                 parameter_type_oids: env.parameter_type_oids,
                 controls: env.controls,
                 outer_row: Some(&outer),
+                subqueries: Some(&subqueries),
             };
             let resolve = |expr: &Expr,
                            local_args: Option<
@@ -48,16 +54,16 @@ pub(in crate::executor::execution) fn project(
             >| {
                 super::super::resolve_exists_expr_with_local_args(&context, expr, local_args)
             };
-            let result = crate::executor::projection::project_batches_resolving_exists(
-                vec![vec![row]],
-                projection,
-                env.params,
-                search,
-                env.user_functions,
-                env.session,
-                &resolve,
-            )?;
-            projected.extend(result.into_iter().flatten());
+            projected.push(projection.project(
+                &row,
+                &ProjectionValueContext {
+                    params: env.params,
+                    search,
+                    functions: env.user_functions,
+                    session: env.session,
+                    resolver: Some(&resolve),
+                },
+            )?);
         }
         output.push(projected);
     }

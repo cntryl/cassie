@@ -5,6 +5,7 @@
 //! exists. Each such subquery is evaluated once per row into a hidden
 //! column, and the grouped plan reads that column instead.
 use super::source::SourceExecutionEnv;
+use super::subquery_runs::Subqueries;
 use super::{check_timeout, filter, Batch, CteContext, Expr, LogicalPlan, QueryError, SelectItem};
 
 const COLUMN_PREFIX: &str = "__cassie_subquery_";
@@ -49,6 +50,20 @@ pub(super) fn materialize(
     if targets.is_empty() && filtered_aggregates.is_empty() {
         return Ok(None);
     }
+    let subqueries = Subqueries::of(
+        &plan.source,
+        filtered_aggregates
+            .iter()
+            .flat_map(|aggregate| {
+                std::iter::once(&aggregate.filter).chain(
+                    aggregate
+                        .expressions
+                        .iter()
+                        .map(|argument| &argument.expression),
+                )
+            })
+            .chain(&targets),
+    );
     for batch in batches.iter_mut() {
         for row in batch.iter_mut() {
             check_timeout(env.controls)?;
@@ -56,7 +71,7 @@ pub(super) fn materialize(
                 let filter_value = super::exists_phase::evaluate(
                     env,
                     ctes,
-                    &plan.source,
+                    &subqueries,
                     row,
                     &aggregate.filter,
                     search,
@@ -76,7 +91,7 @@ pub(super) fn materialize(
                         super::exists_phase::evaluate(
                             env,
                             ctes,
-                            &plan.source,
+                            &subqueries,
                             row,
                             &expression.expression,
                             search,
@@ -89,7 +104,7 @@ pub(super) fn materialize(
             }
             for (index, target) in targets.iter().enumerate() {
                 let value =
-                    super::exists_phase::evaluate(env, ctes, &plan.source, row, target, search)?;
+                    super::exists_phase::evaluate(env, ctes, &subqueries, row, target, search)?;
                 row.append_value(format!("{COLUMN_PREFIX}{index}"), value);
             }
         }

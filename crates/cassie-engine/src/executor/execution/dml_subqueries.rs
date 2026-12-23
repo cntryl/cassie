@@ -7,6 +7,7 @@ use super::{
     filter, BatchRow, Cassie, CassieSession, CteContext, Expr, FunctionMeta, HashMap, QueryError,
     QuerySource, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashSet;
 
@@ -49,7 +50,12 @@ impl RowSubqueries<'_> {
 
     /// Evaluates `expr` for `row`, running a correlated subquery with the row
     /// as its outer scope.
-    pub(super) fn evaluate(&self, row: &BatchRow, expr: &Expr) -> Result<Value, QueryError> {
+    fn evaluate(
+        &self,
+        subqueries: &Subqueries<'_>,
+        row: &BatchRow,
+        expr: &Expr,
+    ) -> Result<Value, QueryError> {
         if !expr.contains_subquery() {
             return filter::evaluate_expr_value(
                 row,
@@ -75,7 +81,7 @@ impl RowSubqueries<'_> {
         crate::executor::execution::exists_phase::evaluate(
             &env,
             &CteContext::new(),
-            &self.source(),
+            subqueries,
             row,
             expr,
             None,
@@ -105,9 +111,11 @@ impl RowSubqueries<'_> {
             );
         }
         let mut kept = Vec::new();
+        let source = self.source();
+        let subqueries = Subqueries::of(&source, [&filter_expr]);
         for row in rows {
             super::check_timeout(self.controls)?;
-            match self.evaluate(&row, &filter_expr)? {
+            match self.evaluate(&subqueries, &row, &filter_expr)? {
                 Value::Bool(true) => kept.push(row),
                 Value::Bool(false) | Value::Null => {}
                 _ => {
@@ -187,9 +195,31 @@ fn resolve_expression_subqueries(
     controls: &QueryExecutionControls,
     outer_qualifiers: &HashSet<String>,
 ) -> Result<Expr, QueryError> {
-    if matches!(expr, Expr::Subquery(_) | Expr::Exists(_)) {
+    if let Some(statement) = expr.subquery_statement() {
         let (_read, _overlay) =
             crate::executor::execution::entrypoints::enter_statement_read(controls);
+        let ctes = CteContext::new();
+        let context = crate::executor::execution::ExistsResolutionContext {
+            cassie,
+            session,
+            binding_context: None,
+            cte_context: &ctes,
+            user_functions,
+            params,
+            parameter_type_oids: &[],
+            controls,
+            outer_row: None,
+            subqueries: None,
+        };
+        let outer = crate::executor::execution::subquery_runs::outer_names(&context, statement);
+        if outer.is_some_and(|names| {
+            !names.is_empty()
+                && names
+                    .iter()
+                    .all(|name| undefined_outer_qualifier(name, outer_qualifiers))
+        }) {
+            return Ok(expr.clone());
+        }
         return match crate::executor::execution::resolve_statement_exists(
             cassie,
             session,
@@ -244,6 +274,7 @@ fn undefined_outer_qualifier(name: &str, outer_qualifiers: &HashSet<String>) -> 
 /// carries the target and source under their bound qualified names.
 pub(super) fn evaluate_joined(
     scope: &super::dml_joined::ExecutionScope<'_>,
+    subqueries: &Subqueries<'_>,
     row: &BatchRow,
     expr: &Expr,
 ) -> Result<Value, QueryError> {
@@ -271,6 +302,7 @@ pub(super) fn evaluate_joined(
         parameter_type_oids: &[],
         controls: scope.controls,
         outer_row: Some(row),
+        subqueries: Some(subqueries),
     };
     let resolve = |expr: &Expr, _: Option<&HashMap<String, Value>>| {
         super::resolve_exists_expr(&context, expr)

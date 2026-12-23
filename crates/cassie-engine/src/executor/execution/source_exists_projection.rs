@@ -6,11 +6,15 @@ use super::{
 
 pub(super) fn apply(
     env: &SourceExecutionEnv<'_>,
-    batches: Vec<Batch>,
+    mut batches: Vec<Batch>,
     plan: &LogicalPlan,
     context: &CteContext,
     search: Option<&super::filter::SearchContext>,
 ) -> Result<Vec<Batch>, QueryError> {
+    // The subqueries of rows after the page cannot change the result.
+    if !plan.distinct && plan.distinct_on.is_empty() && plan.set.is_none() {
+        keep_page(&mut batches, plan);
+    }
     let grouped = plan_uses_aggregate(plan)
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped.as_deref().unwrap_or(&plan.projection);
@@ -36,4 +40,19 @@ pub(super) fn apply(
         ensure_query_memory_budget(env.controls, &batches)?;
     }
     Ok(batches)
+}
+
+fn keep_page(batches: &mut [Batch], plan: &LogicalPlan) {
+    let bound = |value: Option<i64>| value.and_then(|value| usize::try_from(value).ok());
+    let Some(limit) = bound(plan.limit_value()) else {
+        return;
+    };
+    let mut left = limit.saturating_add(bound(plan.offset_value()).unwrap_or(0));
+    if plan.offset.is_some() && plan.offset_value().is_none() {
+        return;
+    }
+    for batch in batches {
+        batch.truncate(left);
+        left -= batch.len();
+    }
 }

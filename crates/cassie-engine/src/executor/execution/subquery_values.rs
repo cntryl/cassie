@@ -22,6 +22,7 @@ pub(super) fn resolve(
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
         outer_row,
+        subqueries: None,
     };
     let mut resolved = Vec::new();
     resolved

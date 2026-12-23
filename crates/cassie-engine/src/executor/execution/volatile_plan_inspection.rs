@@ -185,6 +185,29 @@ pub(crate) fn plan_dependence_including_views(
     .map(|(_, reason)| reason)
 }
 
+/// Whether `plan` evaluates something that can differ on every call.
+pub(super) fn evaluates_volatile(plan: &LogicalPlan, catalog: &crate::catalog::Catalog) -> bool {
+    probe_plan(plan, catalog, &mut VolatileCalls { catalog })
+}
+
+struct VolatileCalls<'a> {
+    catalog: &'a crate::catalog::Catalog,
+}
+
+impl PlanProbe for VolatileCalls<'_> {
+    fn function(&mut self, function: &FunctionCall) -> bool {
+        ResultCacheBypassDependency::Volatile.matches_function(function)
+            || matches!(
+                self.catalog.function_volatility(&function.name),
+                Some(crate::catalog::Volatility::Volatile)
+            )
+    }
+
+    fn unseeded_sample(&mut self) -> bool {
+        true
+    }
+}
+
 /// Whether `probe` stops a walk over `plan` and the views it reads.
 pub(super) fn probe_plan(
     plan: &LogicalPlan,

@@ -13,14 +13,15 @@ use std::collections::HashSet;
 use super::dml_joined::{
     combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
     payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
-    SourceRows,
+    PairCondition, SourceRows,
 };
-use super::dml_joined_update::{delete_target_row, update_target_row};
+use super::dml_joined_update::{delete_target_row, update_target_row, RowChange};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::{
     build_dml_result, check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{
     InsertSource, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
     MERGE_ACTION_COLUMN,
@@ -34,7 +35,10 @@ struct MergeRun<'a> {
     target: JoinedTarget<'a>,
     source: &'a SourceRows,
     targets: Vec<BatchRow>,
-    prepared_row_subqueries: Vec<Vec<super::dml_row_subquery::PreparedRowSubquery>>,
+    prepared_row_subqueries: &'a [Vec<super::dml_row_subquery::PreparedRowSubquery>],
+    on: PairCondition<'a>,
+    /// The subqueries of the clauses.
+    subqueries: Subqueries<'a>,
     modified: HashSet<usize>,
     affected: usize,
     returning: Vec<BatchRow>,
@@ -87,7 +91,7 @@ pub(in crate::executor::execution) fn execute_merge(
         .map(|qualifier| qualifier.to_ascii_lowercase())
         .chain(std::iter::once(String::new()))
         .collect::<HashSet<_>>();
-    let folded_statement = prepare_merge_statement(&scope, statement, &outer_qualifiers)?;
+    let folded_statement = prepare_merge_statement(&scope, statement, &schema, &outer_qualifiers)?;
     let statement = &folded_statement;
     let targets = if let Some(admitted) = admitted {
         current_target_rows(
@@ -100,17 +104,21 @@ pub(in crate::executor::execution) fn execute_merge(
     };
     let prepared_row_subqueries =
         prepare_merge_row_subqueries(&scope, statement, &outer_qualifiers)?;
+    let on = PairCondition::of(&scope, Some(&statement.on));
     let mut run = MergeRun {
-        target: JoinedTarget {
-            table: &statement.table,
-            qualifier: &qualifier,
-            schema: &schema,
-        },
+        target: JoinedTarget::new(
+            &statement.table,
+            &qualifier,
+            &schema,
+            Some(&statement.source),
+        ),
         scope,
         statement,
         source,
         targets,
-        prepared_row_subqueries,
+        prepared_row_subqueries: &prepared_row_subqueries,
+        on,
+        subqueries: merge_subqueries(statement, &prepared_row_subqueries),
         modified: HashSet::new(),
         affected: 0,
         returning: Vec::new(),
@@ -148,6 +156,7 @@ pub(in crate::executor::execution) fn execute_merge(
 fn prepare_merge_statement(
     scope: &ExecutionScope<'_>,
     statement: &MergeStatement,
+    schema: &CollectionSchema,
     outer_qualifiers: &HashSet<String>,
 ) -> Result<MergeStatement, QueryError> {
     let mut folded = statement.clone();
@@ -168,13 +177,14 @@ fn prepare_merge_statement(
         }
         match &mut clause.action {
             MergeAction::Update { assignments, .. } => {
-                for (_, expression) in assignments {
+                for (_, expression) in assignments.iter_mut() {
                     *expression = super::dml_subqueries::resolve_statement_subqueries_with_outer(
                         scope,
                         expression,
                         outer_qualifiers,
                     )?;
                 }
+                *assignments = super::dml_update::stored_assignments(schema, assignments);
             }
             MergeAction::Insert {
                 values: Some(values),
@@ -194,6 +204,28 @@ fn prepare_merge_statement(
         }
     }
     Ok(folded)
+}
+
+/// The subqueries that the clauses of a prepared `MERGE` run for its rows.
+fn merge_subqueries<'a>(
+    statement: &'a MergeStatement,
+    row_subqueries: &'a [Vec<super::dml_row_subquery::PreparedRowSubquery>],
+) -> Subqueries<'a> {
+    let mut expressions = Vec::new();
+    for clause in &statement.clauses {
+        expressions.extend(&clause.condition);
+        match &clause.action {
+            MergeAction::Update { assignments, .. } => {
+                expressions.extend(assignments.iter().map(|(_, value)| value));
+            }
+            MergeAction::Insert { values, .. } => expressions.extend(values.iter().flatten()),
+            MergeAction::Delete | MergeAction::DoNothing => {}
+        }
+    }
+    let statements = row_subqueries
+        .iter()
+        .flat_map(|prepared| super::dml_row_subquery::statements(prepared));
+    Subqueries::of_write(expressions).and_statements(statements)
 }
 
 fn prepare_merge_row_subqueries(
@@ -282,7 +314,7 @@ impl<'a> MergeRun<'a> {
                 &self.target,
                 self.source,
                 (&self.targets[index], &self.source.rows[source_index]),
-                Some(&self.statement.on),
+                &self.on,
             )? {
                 return self.matched(index, Some(source_index), MergeMatch::Matched);
             }
@@ -322,7 +354,12 @@ impl<'a> MergeRun<'a> {
             let Some(condition) = clause.condition.as_ref() else {
                 return Ok(Some((index, clause)));
             };
-            match super::dml_subqueries::evaluate_joined(&self.scope, row, condition)? {
+            match super::dml_subqueries::evaluate_joined(
+                &self.scope,
+                &self.subqueries,
+                row,
+                condition,
+            )? {
                 Value::Bool(true) => return Ok(Some((index, clause))),
                 Value::Bool(false) | Value::Null => {}
                 _ => {
@@ -373,9 +410,12 @@ impl<'a> MergeRun<'a> {
                     &self.target,
                     &row_id,
                     &row,
-                    assignments,
-                    &[],
-                    &self.prepared_row_subqueries[clause_index],
+                    &RowChange {
+                        assignments,
+                        array_targets: &[],
+                        row_subqueries: &self.prepared_row_subqueries[clause_index],
+                        subqueries: &self.subqueries,
+                    },
                 )?
                 else {
                     return Ok(());
@@ -498,6 +538,7 @@ impl<'a> MergeRun<'a> {
             }
             kept_values.push(super::dml_subqueries::evaluate_joined(
                 &self.scope,
+                &self.subqueries,
                 row,
                 value,
             )?);

@@ -9,7 +9,7 @@ purpose and scope. GitHub milestone membership and native issue dependencies
 are the live delivery record. All currently open issues are assigned below;
 future target dates remain TBD.
 
-## v0.1.0 Projection Store
+## [000.001] - Projection Store
 
 This is Cassie's actual unreleased starting point. It establishes durable
 single-node projection writes, replay recovery, schema/object lifecycle,
@@ -30,7 +30,7 @@ latency qualification in [#1630](https://github.com/cntryl/cassie/issues/1630). 
 embedding dependency graph in [#1743](https://github.com/cntryl/cassie/issues/1743) before collecting new latency
 samples. The release record must cite the exact qualified revision and image.
 
-## v0.2.0 Query and Retrieval
+## [000.002] - Query and Retrieval
 
 This release adds the finite read-side SQL and retrieval feature on top of the
 0.1.0 projection store. Scope is grouped by observable behavior:
@@ -88,7 +88,7 @@ client workflow that requires it. Full PostgreSQL parity is out of scope.
 In particular, #826 and #842 cover row-authoritative tables; column authority
 and its derived indexes belong to v0.5.0.
 
-## v0.2.0 narrowing (2026-11-12)
+## [000.002] narrowing (2026-11-12)
 
 v0.2.0 is now "stabilize the delivered feature set and make it defect-free";
 new features moved to later milestones. On 2026-11-12 #817, #818, #828 and #829
@@ -98,14 +98,14 @@ moved to v0.3.0 and #826 moved to v0.5.0. Forms not delivered under #810
 function-name surface are deferred and are not v0.2.0 acceptance criteria. The tracked closeout items qualify delivered behavior: [#1742](https://github.com/cntryl/cassie/issues/1742) owns qualification of the selected relational profile; [#1687](https://github.com/cntryl/cassie/issues/1687) bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365) adds representative vector recall and latency evidence. The `DATE + TIMETZ` infinity and range defect #1737 was completed by [PR #1740](https://github.com/cntryl/cassie/pull/1740). These are finite query
 and retrieval acceptance criteria, not a general SQL-parity program.
 
-## v0.3.0 Composite Types and JSON Recordsets
+## [000.003] - Composite Types and JSON Recordsets
 
 Milestone 12 held #817 (catalog introspection), #818 (object identifiers), #828
 (composite and domain types) and #829 (JSON recordsets). The GitHub milestone
 is closed with no open issues. This does not establish composite-array support
 for graph paths, release publication, or exact-head qualification.
 
-## v0.4.0 Named Enum Types
+## [000.004] - Named Enum Types
 
 This milestone contained #827 and is closed with no open issues. Its acceptance scope is named ENUM
 creation, lookup, alteration and drop, plus literal, parameter, cast,
@@ -113,7 +113,7 @@ comparison, array and result identities. The milestone
 does not imply general PostgreSQL type or catalog parity; its target date is
 TBD.
 
-## v0.5.0 Authoritative Columnar Tables
+## [000.005] - Authoritative Columnar Tables
 
 This is a substantial storage feature, not a relabeling of existing derived
 column-batch indexes. #1105 defines the contract; #1106 adds table-mode DDL and
@@ -129,7 +129,7 @@ follows #1105/#1106; #1108 follows #1105–#1107; #1109 follows #1105–#1108;
 #1105–#1108. The row-authoritative DDL issue #826 also waits on #833; schema
 evolution #839 already waits on #833.
 
-## v0.6.0 Fast, Idiomatic Graphs
+## [000.006] - Fast, Idiomatic Graphs
 
 The [graph milestone](https://github.com/cntryl/cassie/milestone/13) delivers
 property graph queries over projector-maintained tables through PostgreSQL
@@ -151,7 +151,7 @@ legacy graph feature without conversion (#1258), fast reads (#1253, the
 read-bound part of #1254, and #1259), then qualification (#1260). Query
 execution now uses the delivered indexed read paths and controlled exact fallback.
 
-## v0.7.0 Time-Series Read Models
+## [000.007] - Time-Series Read Models
 
 This product outcome follows v0.6 and builds on its delivered graph and read
 paths, while consuming the v0.1 projection and v0.2 query/retrieval contracts.
@@ -162,7 +162,7 @@ requires exact range pages, rollups and retained rows during the mixed workload
 and after reopen. Retain the observed Tier 5 retention memory refusal when
 qualifying the declared budget and workload.
 
-## v0.8.0 Bounded Analytical Read Models
+## [000.008] - Bounded Analytical Read Models
 
 This outcome builds on v0.7, using v0.5 authoritative columnar tables and the
 new time-series workload as earlier foundations. It closes the end-to-end
@@ -174,7 +174,7 @@ for the selected paginated count and cumulative windows once [#1742](https://git
 establishes the semantic matrix. Sort spill [#1674](https://github.com/cntryl/cassie/issues/1674) depends on a published
 Midge API with query-scoped admission and bounded iteration.
 
-## v0.9.0 Predictable Graph Read Models
+## [000.009] - Predictable Graph Read Models
 
 This outcome follows v0.8 and combines its bounded execution foundation with
 the graph semantics delivered in v0.6. It closes the supported graph-cost
@@ -183,7 +183,7 @@ behavior, and observable plans.
 [#1355](https://github.com/cntryl/cassie/issues/1355) requires the registered memory profile for topology measurements
 and separate native disk artifacts for applicable production cases.
 
-## v1.0.0 Production-Ready Read-Model Service
+## [001.000] - Production-Ready Read-Model Service
 
 This final product outcome builds on v0.1.0 through v0.9.0 and makes the
 supported read-model workloads operable under named deployment profiles. It
@@ -243,5 +243,5 @@ acceptance contract justify it.
 
 Production readiness is the v1.0.0 product outcome, not a codebase-maintenance
 phase. The former GitHub milestone #9 is retired; the active product milestone
-is [#23 Production-Ready Read-Model Service](https://github.com/cntryl/cassie/milestone/23). Its acceptance issues and evidence are listed above and in
+is [#23 [001.000] - Production-Ready Read-Model Service](https://github.com/cntryl/cassie/milestone/23). Its acceptance issues and evidence are listed above and in
 [Production Readiness](production-readiness.md).

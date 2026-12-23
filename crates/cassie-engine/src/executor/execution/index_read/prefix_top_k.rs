@@ -124,7 +124,7 @@ fn supported_window(
     projected_scan_limit(plan.limit_value(), plan.offset_value()).and_then(NonZeroUsize::new)
 }
 
-pub(super) fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> bool {
+fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> bool {
     plan.projection
         .iter()
         .all(|item| matches!(item, SelectItem::Column { name, .. } if unqualified_column(name)))

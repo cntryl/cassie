@@ -115,11 +115,7 @@ impl<J, A, R> SemanticValue<J, A, R> {
             Value::Bool(value) => Self::Bool(*value),
             Value::Int64(value) => Self::Number(SemanticNumber::from_integer(*value)),
             Value::Float64(value) => Self::Number(SemanticNumber::from_float(*value)),
-            // Legacy canonical timestamps are widened so they compare equal
-            // by instant with fixed-width timestamps.
-            Value::String(value) => {
-                Self::String(crate::types::temporal::timestamp_order_text(value).into_owned())
-            }
+            Value::String(value) => Self::String(value.clone()),
             Value::Vector(value) => {
                 Self::Vector(value.values.iter().map(|part| part.to_bits()).collect())
             }
@@ -316,9 +312,7 @@ pub fn compare_sql_arrays<J: Ord, A: Ord, R: Ord>(
 #[must_use]
 pub fn compare_values(left: &Value, right: &Value) -> Ordering {
     if let (Value::String(left), Value::String(right)) = (left, right) {
-        let left = crate::types::temporal::timestamp_order_text(left);
-        let right = crate::types::temporal::timestamp_order_text(right);
-        return left.as_ref().cmp(right.as_ref());
+        return left.cmp(right);
     }
     SemanticValue::<Infallible, Infallible, Infallible>::from_value(left)
         .cmp(&SemanticValue::from_value(right))
@@ -462,20 +456,20 @@ mod tests {
     }
 
     #[test]
-    fn should_order_equivalent_timestamp_formats_by_instant() {
+    fn should_compare_timestamp_shaped_text_as_text() {
         // Arrange
-        let legacy = Value::String("2024-01-02T03:04:05Z".into());
-        let fixed = Value::String("2024-01-02T03:04:05.000000Z".into());
+        let whole = Value::String("2024-01-02T03:04:05Z".into());
+        let fraction = Value::String("2024-01-02T03:04:05.000000Z".into());
 
         // Act
-        let ordering = compare_values(&legacy, &fixed);
+        let ordering = compare_values(&whole, &fraction);
 
         // Assert
-        assert_eq!(ordering, Ordering::Equal);
+        assert_eq!(ordering, Ordering::Greater);
     }
 
     #[test]
-    fn should_match_owned_semantic_keys_for_normalized_text_ordering() {
+    fn should_match_owned_semantic_keys_for_text_ordering() {
         // Arrange
         let pairs = [
             ("café", "caffè"),

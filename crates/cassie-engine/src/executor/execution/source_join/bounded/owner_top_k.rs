@@ -1,4 +1,4 @@
-//! Bounded SQL top-k over the exact indexed owner of a `RowStore` join.
+//! The first rows of one owner in a `RowStore` join, in the order of its index.
 
 use crate::app::StatementReadControls;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -103,11 +103,7 @@ pub(in crate::executor::execution) fn try_execute_indexed_owner_top_k(
     drop(parent_probe.row);
     drop(parent_read);
     drop(child_read);
-    let Some((ranked, slots)) = top.into_unambiguous_rows(stats.cutoff_has_tie)? else {
-        // A complete tie would depend on the ordinary input order. All
-        // specialized row owners have been released before the fallback.
-        return Ok(None);
-    };
+    let (ranked, slots) = top.into_rows()?;
     let rows = finish(env, plan, slots, ranked)?;
     env.controls.check_interruption()?;
 
@@ -180,7 +176,6 @@ struct ParentProbe {
 struct ChildVisits {
     visited: usize,
     matched: usize,
-    cutoff_has_tie: bool,
     #[cfg(test)]
     fetched: usize,
     #[cfg(test)]
@@ -239,8 +234,8 @@ impl OwnerJoin<'_> {
             .env
             .controls
             .reserve_query_memory(size_of::<serde_json::Value>())?;
-        // TEXT follows the SQL semantic comparator and whole joined-row tie,
-        // so the native prefix intentionally has no LIMIT or early stop.
+        // The index lists the rows of one owner by the child's primary key,
+        // which is the requested order, so the first rows are the page.
         let request = self.request(None);
         let mut stats = ChildVisits::default();
         self.env.cassie.midge.visit_scalar_index_documents(
@@ -261,14 +256,14 @@ impl OwnerJoin<'_> {
                     &rows,
                     self.shape.child_key,
                 )? {
-                    self.keep_candidate(parent, &child, top, &mut stats.cutoff_has_tie)?;
+                    self.keep_candidate(parent, &child, top)?;
                     stats.matched += 1;
                     #[cfg(test)]
                     {
                         stats.retained_peak = stats.retained_peak.max(top.len());
                     }
                 }
-                Ok::<_, QueryError>(true)
+                Ok::<_, QueryError>(stats.matched < self.shape.limit.get())
             },
         )?;
         Ok(stats)
@@ -332,14 +327,13 @@ impl OwnerJoin<'_> {
         parent: &BatchRow,
         child: &BatchRow,
         top: &mut StreamingTopK<'_>,
-        cutoff_has_tie: &mut bool,
     ) -> Result<(), QueryError> {
         let memory = self.env.controls.reserve_query_memory(add(
             combined_row_bytes(parent, child)?,
             RESERVATION_OWNER_BYTES,
         )?)?;
         let row = combine_rows(parent, child)?.with_query_memory(Some(Arc::new(memory)));
-        top.push_reordered(row, cutoff_has_tie)
+        top.push(row)
     }
 }
 

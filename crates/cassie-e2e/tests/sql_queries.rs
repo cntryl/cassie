@@ -174,6 +174,8 @@ mod window_frames;
 mod sql_typed_literal_predicates;
 
 // Formerly tests/typed_literal_canonicalization.rs.
+#[path = "sql_queries/casts/typed_constants.rs"]
+mod typed_constants;
 #[path = "sql_queries/casts/typed_literal_canonicalization.rs"]
 mod typed_literal_canonicalization;
 

@@ -30,15 +30,11 @@ pub(super) mod named_rows;
 pub(super) mod ordered_join;
 pub(super) mod ordered_rows;
 mod prefix_top_k;
-mod range_top_k;
 mod suffix_range;
 
 #[cfg(test)]
 #[path = "index_read/numeric_tests.rs"]
 mod numeric_tests;
-
-#[cfg(test)]
-mod range_top_k_tests;
 
 pub(super) fn execute_scalar_index_read(
     cassie: &Cassie,
@@ -89,9 +85,6 @@ fn execute_scalar_spec(
         return Ok(Some(Vec::new()));
     }
     if let Some(rows) = prefix_top_k::try_execute(finalization, spec)? {
-        return Ok(Some(rows));
-    }
-    if let Some(rows) = range_top_k::try_execute(finalization, spec)? {
         return Ok(Some(rows));
     }
     let projected_read::ProjectedReadFinalization {
@@ -862,11 +855,11 @@ fn scalar_index_order_needs_sql_sort(
             .collect(),
     };
     plan.order.iter().any(|order| {
-        // Lowercase output cannot have the uppercase T/Z timestamp shape.
-        if matches!(&order.expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("lower")) {
-            return false;
-        }
-        matches!(crate::sql::binder::infer_expr_type(&order.expr, &schema, &HashMap::new(), &[]),
-            None | Some(DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } | DataType::Json | DataType::Jsonb | DataType::Array(_)))
+        matches!(
+            crate::sql::binder::infer_expr_type(&order.expr, &schema, &HashMap::new(), &[]),
+            None | Some(
+                DataType::Char { .. } | DataType::Json | DataType::Jsonb | DataType::Array(_)
+            )
+        )
     })
 }

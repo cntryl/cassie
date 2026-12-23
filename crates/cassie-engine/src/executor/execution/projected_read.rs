@@ -635,14 +635,6 @@ pub(super) fn projected_scan_pushdown_filter(expr: &Expr) -> Option<scan::Projec
 
 fn projected_pushdown_literal(expr: &Expr) -> Option<Value> {
     match expr {
-        // Pushed-down equality compares raw JSON, which would miss rows whose
-        // timestamp names the same instant in the legacy `...SSZ` form; the
-        // filter operator compares those by instant instead.
-        Expr::StringLiteral(value)
-            if crate::types::temporal::is_canonical_timestamp_text(value) =>
-        {
-            None
-        }
         Expr::StringLiteral(value) if is_json_shaped_string(value) => None,
         Expr::StringLiteral(value) => Some(Value::String(value.clone())),
         Expr::BoolLiteral(value) => Some(Value::Bool(*value)),

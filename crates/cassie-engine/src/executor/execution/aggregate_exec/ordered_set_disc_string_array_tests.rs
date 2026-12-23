@@ -88,16 +88,16 @@ fn should_preserve_discrete_string_array_order_filter_with_original_values() {
         run("percentile_disc", "ASC", &rows[2..], &params),
         Value::Null
     );
-    let equal = [
+    let timestamps_as_text = [
         row(Value::String("2020-01-01T00:00:00Z".into()), true),
         row(Value::String("2020-01-01T00:00:00.000000Z".into()), true),
     ];
     assert_eq!(
-        run("percentile_disc", "ASC", &equal, &params),
+        run("percentile_disc", "ASC", &timestamps_as_text, &params),
         Value::Json(serde_json::json!([
-            "2020-01-01T00:00:00Z",
+            "2020-01-01T00:00:00.000000Z",
             null,
-            "2020-01-01T00:00:00.000000Z"
+            "2020-01-01T00:00:00Z"
         ]))
     );
 }

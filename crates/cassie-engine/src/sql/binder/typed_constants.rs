@@ -1,0 +1,291 @@
+//! A string constant that is compared with a typed value has the type of that
+//! value, as in PostgreSQL. A number becomes a number. A UUID, a date or a byte
+//! string is rewritten the way its type stores it, so that a UUID in capitals
+//! or a date without dashes equals the stored value.
+
+use super::coalesce_results::ResultTypes;
+use super::{Catalog, DataType, Expr};
+use crate::sql::ast::{BinaryOp, CastIdentity, FunctionCall};
+use crate::types::extended::ExtendedType;
+use cassie_runtime::CassieError;
+
+/// Types the constants that `expr` itself compares. The caller visits every
+/// expression of a statement, so its operands get their own turn.
+pub(super) fn rewrite(
+    expr: &mut Expr,
+    types: &ResultTypes,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    match expr {
+        Expr::Binary {
+            left,
+            op: BinaryOp::Quantified { .. },
+            right,
+        } => type_elements(left, right, types),
+        Expr::Binary { left, op, right } if is_comparison(op) => pair(left, right, types, catalog)?,
+        Expr::InList { expr, values, .. } => {
+            for value in values.iter_mut() {
+                pair(expr, value, types, catalog)?;
+            }
+            type_real_list(expr, values, types);
+        }
+        Expr::Between {
+            expr, low, high, ..
+        } => {
+            pair(expr, low, types, catalog)?;
+            pair(expr, high, types, catalog)?;
+        }
+        Expr::RowCompare(comparison) => {
+            for (left, right) in comparison.left.iter_mut().zip(&mut comparison.right) {
+                pair(left, right, types, catalog)?;
+            }
+        }
+        Expr::Case {
+            operand: Some(operand),
+            branches,
+            ..
+        } => {
+            for (when, _) in branches {
+                pair(operand, when, types, catalog)?;
+            }
+        }
+        Expr::Function(function) => rewrite_arguments(function, types, catalog)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// `NULLIF` compares its two arguments.
+pub(super) fn rewrite_arguments(
+    function: &mut FunctionCall,
+    types: &ResultTypes,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    if function.name.eq_ignore_ascii_case("nullif") {
+        if let [left, right] = function.args.as_mut_slice() {
+            pair(left, right, types, catalog)?;
+        }
+    }
+    Ok(())
+}
+
+const fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+    )
+}
+
+fn pair(
+    left: &mut Expr,
+    right: &mut Expr,
+    types: &ResultTypes,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    let (literal, other) = match (&*left, &*right) {
+        (Expr::StringLiteral(_), Expr::StringLiteral(_)) => return Ok(()),
+        (Expr::StringLiteral(_), _) => (left, right),
+        (_, Expr::StringLiteral(_)) => (right, left),
+        _ => return Ok(()),
+    };
+    let Some(data_type) = types.expression_type(other) else {
+        return Ok(());
+    };
+    if let DataType::Array(_) = data_type {
+        super::source_bindings::cast_input(literal, &data_type, types);
+        return Ok(());
+    }
+    // An expression can be reported as a float when it is only carried as one.
+    if data_type == DataType::Float
+        && !matches!(other, Expr::Column(_))
+        && !types.proven_float8(other, catalog)
+    {
+        return Ok(());
+    }
+    if let Expr::StringLiteral(text) = literal {
+        if let Some(typed) = typed_literal(text, data_type.flattened())? {
+            *literal = typed;
+        }
+    }
+    Ok(())
+}
+
+/// The array in `uuid_column = ANY('{...}')` holds values of the column's type.
+fn type_elements(value: &Expr, elements: &mut Expr, types: &ResultTypes) {
+    if !matches!(elements, Expr::StringLiteral(_)) {
+        return;
+    }
+    if let Some(data_type) = types.expression_type(value) {
+        let element = data_type.flattened();
+        if canonical_text("", element).is_some() {
+            let array = DataType::Array(Box::new(element.clone()));
+            super::source_bindings::cast_input(elements, &array, types);
+        }
+    }
+}
+
+/// PostgreSQL compares a `real` column with a list of two or more constants as
+/// `real`, but with a single one as `double precision`.
+fn type_real_list(value: &Expr, constants: &mut [Expr], types: &ResultTypes) {
+    let is_real = types.expression_type(value).is_some_and(|data_type| {
+        matches!(
+            data_type.flattened(),
+            DataType::Extended(ExtendedType::Real)
+        )
+    });
+    let is_number =
+        |value: &Expr| matches!(value, Expr::NumericLiteral(_) | Expr::IntegerLiteral(_));
+    if is_real && constants.len() > 1 && constants.iter().all(is_number) {
+        for constant in constants {
+            let number = std::mem::replace(constant, Expr::Null);
+            *constant = cast(number, DataType::Extended(ExtendedType::Real));
+        }
+    }
+}
+
+fn cast(expr: Expr, data_type: DataType) -> Expr {
+    Expr::Cast {
+        expr: Box::new(expr),
+        data_type,
+        source_type: None,
+        identity: CastIdentity::Scalar,
+    }
+}
+
+/// `text` as a constant of `data_type`, or `None` if it stays a string.
+///
+/// An integer stays a plain literal so that index bounds still apply; a
+/// malformed one keeps its cast and reports `22P02` when it is evaluated. The
+/// precision of a column is not part of its type, so no digits are rounded off.
+fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, CassieError> {
+    let typed = |data_type| cast(Expr::StringLiteral(text.to_owned()), data_type);
+    Ok(match data_type {
+        DataType::SmallInt | DataType::Int | DataType::BigInt => Some(
+            text.trim()
+                .parse::<i64>()
+                .map_or_else(|_| typed(data_type.clone()), Expr::IntegerLiteral),
+        ),
+        DataType::Extended(ExtendedType::Numeric(_)) => {
+            Some(typed(DataType::Extended(ExtendedType::Numeric(None))))
+        }
+        DataType::Float | DataType::Extended(ExtendedType::Real) => Some(typed(data_type.clone())),
+        _ => match canonical_text(text, data_type) {
+            Some((_, Some(canonical))) => Some(Expr::StringLiteral(canonical)),
+            Some((name, None)) => {
+                return Err(CassieError::Planner(format!(
+                    "invalid {name} literal '{text}'"
+                )));
+            }
+            None => None,
+        },
+    })
+}
+
+/// For a type that is stored as text in one spelling: its name, and `text` in
+/// that spelling if it is a value of the type.
+fn canonical_text(text: &str, data_type: &DataType) -> Option<(&'static str, Option<String>)> {
+    use crate::types::temporal;
+
+    Some(match data_type {
+        DataType::Uuid => (
+            "UUID",
+            uuid::Uuid::parse_str(text)
+                .ok()
+                .map(|uuid| uuid.to_string()),
+        ),
+        DataType::Bytea => ("BYTEA", canonical_bytes(text)),
+        DataType::Date => ("DATE", temporal::canonical_date(text).ok()),
+        DataType::Time => ("TIME", temporal::canonical_time(text).ok()),
+        DataType::Timestamp => ("TIMESTAMP", temporal::canonical_timestamp(text).ok()),
+        _ => return None,
+    })
+}
+
+fn canonical_bytes(text: &str) -> Option<String> {
+    let digits = text.strip_prefix("\\x")?;
+    (digits.len() % 2 == 0 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| format!("\\x{}", digits.to_ascii_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{typed_literal, DataType, Expr, ExtendedType};
+
+    #[test]
+    fn should_spell_temporal_constants_the_way_they_are_stored() {
+        // Arrange
+        let cases = [
+            ("2024-1-1", DataType::Date, "2024-01-01"),
+            ("12:00:00.000", DataType::Time, "12:00:00"),
+            (
+                "2024-01-01 12:00:00",
+                DataType::Timestamp,
+                "2024-01-01T12:00:00.000000Z",
+            ),
+        ];
+
+        for (text, data_type, stored) in cases {
+            // Act
+            let typed = typed_literal(text, &data_type).expect("a value of the type");
+
+            // Assert
+            assert!(
+                matches!(&typed, Some(Expr::StringLiteral(literal)) if literal == stored),
+                "{text} as {data_type:?} became {typed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_make_an_integer_of_a_quoted_integer() {
+        // Arrange
+        let text = " 7";
+
+        // Act
+        let typed = typed_literal(text, &DataType::Int).expect("an integer");
+
+        // Assert
+        assert!(matches!(typed, Some(Expr::IntegerLiteral(7))));
+    }
+
+    #[test]
+    fn should_keep_a_quoted_number_for_a_text_column() {
+        // Arrange
+        let text = "7";
+
+        // Act
+        let typed = typed_literal(text, &DataType::Text).expect("text");
+
+        // Assert
+        assert!(typed.is_none());
+    }
+
+    #[test]
+    fn should_not_round_a_constant_to_the_scale_of_a_column() {
+        // Arrange
+        let typmod = crate::types::extended::numeric::NumericTypmod {
+            precision: 10,
+            scale: 2,
+        };
+        let column = DataType::Extended(ExtendedType::Numeric(Some(typmod)));
+
+        // Act
+        let typed = typed_literal("12.505", &column).expect("a number");
+
+        // Assert
+        assert!(matches!(
+            typed,
+            Some(Expr::Cast {
+                data_type: DataType::Extended(ExtendedType::Numeric(None)),
+                ..
+            })
+        ));
+    }
+}

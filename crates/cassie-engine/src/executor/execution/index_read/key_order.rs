@@ -6,7 +6,7 @@ use cassie_planner::physical::ScalarIndexPlanShape;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::ScalarIndexScanHit;
 
-/// Integer and boolean keys have exact order encodings. Unconstrained timestamp order keys
+/// Integer, boolean and text keys have exact order encodings. Unconstrained timestamp order keys
 /// require an additional read proof because BC and expanded years also have legal stored text.
 pub(super) fn timestamp_fields(
     cassie: &Cassie,
@@ -29,7 +29,12 @@ pub(super) fn timestamp_fields(
             &index.collection,
             &crate::sql::ColumnIdentifierPath::stored_field_key(&field),
         )? {
-            DataType::Int | DataType::BigInt | DataType::SmallInt | DataType::Boolean => {}
+            DataType::Int
+            | DataType::BigInt
+            | DataType::SmallInt
+            | DataType::Boolean
+            | DataType::Text
+            | DataType::Varchar { .. } => {}
             DataType::Timestamp
                 if position >= shape.equality_prefix_len
                     && shape.range_field_index != Some(position) =>

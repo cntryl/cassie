@@ -99,7 +99,7 @@ pub(super) fn date_probe_key(
 }
 
 /// Whether converting a SQL comparison probe to its stored key shape is exact.
-/// TEXT timestamp shapes use instant comparison; FLOAT probes must not round an integer.
+/// FLOAT probes must not round an integer.
 pub(super) fn probe_comparison_is_exact(
     cassie: &Cassie,
     collection: &str,
@@ -107,13 +107,6 @@ pub(super) fn probe_comparison_is_exact(
     value: &serde_json::Value,
 ) -> bool {
     match probe_field_type(cassie, collection, field) {
-        Some(
-            crate::types::DataType::Text
-            | crate::types::DataType::Char { .. }
-            | crate::types::DataType::Varchar { .. },
-        ) => !value
-            .as_str()
-            .is_some_and(crate::types::temporal::is_canonical_timestamp_text),
         Some(crate::types::DataType::Float) => value.as_i64().is_none_or(|integer| {
             value.as_f64().is_some_and(|float| {
                 crate::types::semantic::compare_numeric_values(
@@ -136,11 +129,12 @@ pub(super) fn probe_comparison_is_exact(
         Some(data_type) if index_key::is_keyed_by_date(&data_type) => {
             value.is_null() || date_probe_key(&data_type, value).is_some()
         }
+        // A CHAR key has no trailing blanks, like its probe. A name `field_type`
+        // cannot resolve (a dotted quoted column) keeps its legacy exact probe;
+        // `probe_field_type` resolves the types that need keys.
+        Some(crate::types::DataType::Char { .. }) | None => true,
         Some(data_type) => {
             cassie_ddl::lifecycle::index_key_order::key_order_matches_value_order(&data_type)
         }
-        // A name `field_type` cannot resolve (a dotted quoted column) keeps its
-        // legacy exact probe; `probe_field_type` resolves the types that need keys.
-        None => true,
     }
 }

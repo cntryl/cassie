@@ -110,9 +110,11 @@ pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_
 
 #[path = "binder/case_unify.rs"]
 mod case_unify;
+mod clauses;
 mod enum_literals;
 mod network_literals;
 mod rollup_statements;
+mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
     bind_drop_retention_policy_statement, bind_drop_rollup_statement, bind_refresh_rollup_statement,
@@ -178,8 +180,6 @@ mod set_width;
 mod source_schema;
 #[path = "binder/subquery_types.rs"]
 mod subquery_types;
-#[path = "binder/unknown_literals.rs"]
-mod unknown_literals;
 #[path = "binder/validation.rs"]
 mod validation;
 #[path = "binder/wildcard.rs"]

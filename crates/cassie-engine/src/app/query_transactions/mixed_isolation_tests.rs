@@ -405,6 +405,26 @@ fn should_skip_a_row_that_the_same_repeatable_merge_already_deleted() {
 }
 
 #[test]
+fn should_skip_a_row_that_a_cte_of_the_same_repeatable_update_deleted() {
+    // Arrange
+    let fixture = fixture();
+    let rr = &fixture.rr;
+
+    // Act
+    let updated = fixture.write(
+        rr,
+        "WITH d AS (DELETE FROM t WHERE id = 1 RETURNING id) \
+         UPDATE t SET b = 20 FROM d WHERE t.id = d.id",
+    );
+    let committed = fixture.write(rr, "COMMIT");
+
+    // Assert
+    assert_eq!((updated, committed), (Ok(()), Ok(())));
+    assert_eq!(fixture.row(1), Vec::<Vec<Value>>::new());
+    assert_eq!(fixture.row(2), image(2, 0, 0));
+}
+
+#[test]
 fn should_insert_the_proposed_row_when_a_repeatable_upsert_waited_for_a_delete() {
     // Arrange
     let writes = [RR_UPSERT, RR_UPSERT_BY_ID];

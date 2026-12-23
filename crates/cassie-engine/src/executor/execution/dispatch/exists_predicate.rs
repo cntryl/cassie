@@ -9,6 +9,9 @@ pub(super) fn execute<'a>(
     context: &'a ExistsResolutionContext<'a>,
     statement: &'a crate::sql::ast::ParsedStatement,
 ) -> Result<Expr, QueryError> {
+    if let Some(answer) = super::super::exists_keys::answer(context, statement)? {
+        return Ok(Expr::BoolLiteral(answer));
+    }
     let logical = build_exists_logical_plan(context, statement)?;
     let (logical, _bound_memory) =
         if crate::sql::pagination::plan_needs_resolution(&logical, context.controls)? {
@@ -44,6 +47,8 @@ pub(super) fn execute<'a>(
         .outer_row
         .map(|row| super::super::exists_correlated::scoped_outer_row(context, &logical, row))
         .transpose()?;
+    #[cfg(test)]
+    super::super::exists_keys::observe_run();
     let rows =
         execute_plan_with_outer_row(&env, &logical, &mut subquery_context, outer_row.as_ref())?;
     Ok(Expr::BoolLiteral(!rows.is_empty()))

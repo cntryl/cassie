@@ -83,6 +83,7 @@ pub(in crate::executor::execution) fn execute_update(
         controls: statement_read_controls,
         table: &statement.table,
         alias: statement.alias.as_deref(),
+        ctes: super::CteContext::new(),
     };
     let matched_rows = matched_dml_rows(
         cassie,
@@ -298,6 +299,7 @@ fn initial_update_targets(
             controls,
             table: &statement.table,
             alias: statement.alias.as_deref(),
+            ctes: super::CteContext::new(),
         };
         let rows = matched_dml_rows(
             cassie,

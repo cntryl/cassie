@@ -137,12 +137,14 @@ fn apply_row_subqueries(
     if row_subqueries.is_empty() {
         return Ok(());
     }
+    let ctes = super::super::CteContext::new();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        ctes: &ctes,
     };
     for assignment in row_subqueries {
         let mut values =
@@ -183,12 +185,14 @@ fn resolved_conflict_payload(
     assignments: &[(String, Expr)],
     assignment_context: &ConflictAssignmentContext<'_>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
+    let ctes = super::super::CteContext::new();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        ctes: &ctes,
     };
     let assignments = assignments
         .iter()

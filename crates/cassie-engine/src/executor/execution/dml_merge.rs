@@ -64,12 +64,14 @@ pub(in crate::executor::execution) fn execute_merge(
         controls,
         admitted.and_then(|rows| rows.expression_read.as_deref()),
     )?;
+    let ctes = super::CteContext::new();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls: &statement_controls,
+        ctes: &ctes,
     };
     let captured_source;
     let join = admitted.map(|rows| rows.join.as_ref().expect("MERGE admission"));

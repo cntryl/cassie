@@ -19,6 +19,8 @@ pub(super) struct RowSubqueries<'a> {
     pub(super) controls: &'a QueryExecutionControls,
     pub(super) table: &'a crate::sql::ast::IdentifierPath,
     pub(super) alias: Option<&'a str>,
+    /// Shared by the rows, so what a subquery found for one serves the next.
+    pub(super) ctes: CteContext,
 }
 
 impl RowSubqueries<'_> {
@@ -75,7 +77,7 @@ impl RowSubqueries<'_> {
         };
         crate::executor::execution::exists_phase::evaluate(
             &env,
-            &CteContext::new(),
+            &self.ctes,
             &self.source(),
             row,
             expr,
@@ -261,12 +263,11 @@ pub(super) fn evaluate_joined(
     }
     let (_read, _overlay) =
         crate::executor::execution::entrypoints::enter_statement_read(scope.controls);
-    let ctes = CteContext::new();
     let context = super::ExistsResolutionContext {
         cassie: scope.cassie,
         session: scope.session,
         binding_context: None,
-        cte_context: &ctes,
+        cte_context: scope.ctes,
         user_functions: scope.user_functions,
         params: scope.params,
         parameter_type_oids: &[],

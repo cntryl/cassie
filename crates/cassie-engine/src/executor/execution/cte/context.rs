@@ -1,6 +1,7 @@
 //! The existing independent CTE namespace with its own retained map reservation.
 use std::ops::Deref;
 
+use super::super::exists_keys::ExistsKeys;
 #[cfg(test)]
 use super::retention_tests;
 use super::{check_timeout, retention, CteRelation, HashMap, QueryError};
@@ -11,6 +12,8 @@ use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 pub(in crate::executor::execution) struct CteContext {
     relations: HashMap<String, CteRelation>,
     memory: Option<QueryMemoryReservation>,
+    /// What the statement's subqueries over these relations have found.
+    exists_keys: ExistsKeys,
 }
 
 impl Deref for CteContext {
@@ -25,7 +28,12 @@ impl CteContext {
         Self {
             relations: HashMap::new(),
             memory: None,
+            exists_keys: ExistsKeys::default(),
         }
+    }
+
+    pub(in crate::executor::execution) fn exists_keys(&self) -> &ExistsKeys {
+        &self.exists_keys
     }
 
     fn retained_bytes(&self) -> Result<usize, QueryError> {
@@ -36,6 +44,7 @@ impl CteContext {
     }
 
     pub(in crate::executor::execution) fn remove(&mut self, name: &str) -> Option<CteRelation> {
+        self.exists_keys = ExistsKeys::default();
         // Capacity persists after removal, so its owner stays in the context.
         self.relations.remove(name)
     }
@@ -47,6 +56,7 @@ impl CteContext {
         controls: &QueryExecutionControls,
     ) -> Result<Option<CteRelation>, QueryError> {
         check_timeout(controls)?;
+        self.exists_keys = ExistsKeys::default();
         let growing =
             !self.relations.contains_key(name) && self.relations.len() == self.relations.capacity();
         let slots = if growing {
@@ -93,6 +103,7 @@ impl CteContext {
         Ok(Self {
             relations,
             memory: Some(memory),
+            exists_keys: ExistsKeys::default(),
         })
     }
 
@@ -103,6 +114,7 @@ impl CteContext {
         Self {
             relations,
             memory: None,
+            exists_keys: ExistsKeys::default(),
         }
     }
 }

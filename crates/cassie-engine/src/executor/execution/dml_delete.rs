@@ -53,6 +53,7 @@ pub(in crate::executor::execution) fn execute_delete(
         controls: statement_read_controls,
         table: &statement.table,
         alias: statement.alias.as_deref(),
+        ctes: super::CteContext::new(),
     };
     let matched_rows =
         if let Some(admitted) = admitted.filter(|rows| rows.expression_read.is_none()) {

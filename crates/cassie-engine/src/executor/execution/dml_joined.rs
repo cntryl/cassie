@@ -76,6 +76,8 @@ pub(super) struct ExecutionScope<'a> {
     pub(super) params: &'a [Value],
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) controls: &'a QueryExecutionControls,
+    /// Shared by the rows, so what a subquery found for one serves the next.
+    pub(super) ctes: &'a CteContext,
 }
 
 /// Reads every target row visible to the statement.

@@ -201,12 +201,14 @@ pub(super) fn initial_update_join(
         Some(session),
         controls,
     )?;
+    let ctes = super::CteContext::new();
     let scope = ExecutionScope {
         cassie,
         session: Some(session),
         params,
         user_functions,
         controls: &controls,
+        ctes: &ctes,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -247,12 +249,14 @@ pub(super) fn execute_joined_update(
         qualifier: &qualifier,
         schema: &schema,
     };
+    let ctes = super::CteContext::new();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls: &statement_controls,
+        ctes: &ctes,
     };
     let targets = if let Some(admitted) = admitted {
         current_target_rows(&scope, &statement.table, &admitted.ids)?
@@ -451,12 +455,14 @@ pub(super) fn execute_joined_delete(
         qualifier: &qualifier,
         schema: &schema,
     };
+    let ctes = super::CteContext::new();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls: &statement_controls,
+        ctes: &ctes,
     };
     let captured_source;
     let (targets, source, matches) = if let Some(admitted) = admitted {

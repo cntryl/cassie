@@ -12,9 +12,6 @@ use cassie_runtime::CassieError;
 
 type Field = SemanticValue<(), (), ()>;
 
-/// Fewer rows than this are compared one by one.
-const INDEXED_ROWS: usize = 9;
-
 /// A kind of value for which SQL `=` holds exactly when the semantic values
 /// are equal. Values of two kinds can be equal as well, by a rule of their
 /// own, so an index answers only for the kind it holds.
@@ -66,8 +63,8 @@ pub struct MembershipIndex {
 }
 
 impl MembershipIndex {
-    /// Indexes `rows` of `width` fields, or returns `None` when comparing
-    /// them one by one is as cheap, or is the only way to decide `=`.
+    /// Indexes `rows` of `width` fields, or returns `None` when only
+    /// comparing them one by one can decide `=`.
     ///
     /// # Errors
     /// Returns an error when the query is interrupted.
@@ -76,9 +73,6 @@ impl MembershipIndex {
         width: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Option<Self>, CassieError> {
-        if rows.len() < INDEXED_ROWS {
-            return Ok(None);
-        }
         let mut kinds: Vec<Option<Kind>> = vec![None; width];
         let mut index = Self {
             kinds: Vec::new(),
@@ -119,9 +113,6 @@ impl MembershipIndex {
     /// # Errors
     /// Returns an error when the size cannot be represented.
     pub fn bytes(rows: &[Vec<Value>], width: usize) -> Result<usize, CassieError> {
-        if rows.len() < INDEXED_ROWS {
-            return Ok(0);
-        }
         let fields = mul(width, size_of::<Field>())?;
         let mut bytes = add(
             hash_table_bytes::<Vec<Field>>(rows.len())?,

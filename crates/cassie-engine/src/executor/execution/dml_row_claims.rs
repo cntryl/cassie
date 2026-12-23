@@ -313,6 +313,7 @@ pub(in crate::executor::execution) fn admit_delete_rows(
                 controls,
                 table: &statement.table,
                 alias: statement.alias.as_deref(),
+                ctes: super::CteContext::new(),
             };
             let rows = if target_only {
                 super::dml_delete::matched_target_only_rows(
@@ -348,12 +349,14 @@ fn initial_delete_join(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<AdmittedJoin, QueryError> {
+    let ctes = super::CteContext::new();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls,
+        ctes: &ctes,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -391,12 +394,14 @@ pub(in crate::executor::execution) fn admit_merge_rows(
         user_functions,
         controls,
         |controls, _| {
+            let ctes = super::CteContext::new();
             let scope = ExecutionScope {
                 cassie,
                 session,
                 params,
                 user_functions,
                 controls,
+                ctes: &ctes,
             };
             let (schema, qualifier) =
                 joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;

@@ -63,10 +63,26 @@ fn execute(
         .map(|row| super::exists_correlated::scoped_outer_row(context, &logical, row))
         .transpose()?;
     match run(context, &logical, outer_row.as_ref(), subquery, &controls) {
-        Ok(rows) => Ok(SubqueryOutcome::Rows(Arc::new(rows))),
+        Ok(mut rows) => {
+            index_rows(&mut rows, subquery, context.controls)?;
+            Ok(SubqueryOutcome::Rows(Arc::new(rows)))
+        }
         Err(error) if is_interruption(&error) => Err(error),
         Err(error) => Ok(SubqueryOutcome::failed(error.into())),
     }
+}
+
+/// Runs `subquery` without an outer row and keeps its rows.
+///
+/// # Errors
+/// Returns an error when the subquery fails to bind or execute.
+pub(super) fn rows(
+    context: &ExistsResolutionContext<'_>,
+    subquery: &SubqueryExpr,
+) -> Result<SubqueryRows, QueryError> {
+    let controls = context.controls.for_uncapped_input();
+    let logical = build_exists_logical_plan(context, &subquery.query)?;
+    run(context, &logical, None, subquery, &controls)
 }
 
 fn run(
@@ -132,7 +148,7 @@ fn retain_rows_observing(
     }
     // Declare the lease first so every partially retained directory drops first
     // on any error, including width and cancellation failures.
-    let mut memory = controls.reserve_query_memory(bytes)?;
+    let memory = controls.reserve_query_memory(bytes)?;
     let mut values = Vec::new();
     reserve_exact(&mut values, rows.len())?;
     for (row_index, row) in rows.into_iter().enumerate() {
@@ -152,35 +168,40 @@ fn retain_rows_observing(
         }
         values.push(fields);
     }
-    let index = membership(&values, subquery, controls, &mut memory)?;
     Ok(SubqueryRows {
         rows: values,
-        index,
+        index: None,
         memory: Some(memory),
     })
 }
 
+/// Fewer rows than this are compared one by one.
+const INDEXED_ROWS: usize = 9;
+
 /// Indexes the rows that every outer row is looked up in. Without memory for
 /// an index the rows are compared one by one.
-fn membership(
-    rows: &[Vec<crate::types::Value>],
+fn index_rows(
+    rows: &mut SubqueryRows,
     subquery: &SubqueryExpr,
     controls: &cassie_runtime::controls::QueryExecutionControls,
-    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
-) -> Result<Option<MembershipIndex>, QueryError> {
+) -> Result<(), QueryError> {
     let SubqueryKind::Quantified { op, all, .. } = &subquery.kind else {
-        return Ok(None);
+        return Ok(());
     };
     let looks_up = matches!((op, all), (BinaryOp::Eq, false) | (BinaryOp::NotEq, true));
     let width = subquery.required_width();
-    if !looks_up
-        || memory
-            .try_grow(MembershipIndex::bytes(rows, width)?)
-            .is_err()
-    {
-        return Ok(None);
+    if !looks_up || rows.rows.len() < INDEXED_ROWS {
+        return Ok(());
     }
-    Ok(MembershipIndex::build(rows, width, controls)?)
+    let bytes = MembershipIndex::bytes(&rows.rows, width)?;
+    let admitted = rows
+        .memory
+        .as_mut()
+        .is_some_and(|memory| memory.try_grow(bytes).is_ok());
+    if admitted {
+        rows.index = MembershipIndex::build(&rows.rows, width, controls)?;
+    }
+    Ok(())
 }
 
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {

@@ -169,11 +169,19 @@ fn should_keep_numeric_domain_extremes_given_a_column_index() {
 fn should_keep_other_extremes_given_a_column_index() {
     // Arrange
     let cases: [(&str, &[&str]); 7] = [
-        ("DATE", &["'2026-01-05'", "NULL", "'1969-07-20'"]),
+        (
+            "DATE",
+            &["'2026-01-05'", "NULL", "'1969-07-20'", "'10000-01-01'"],
+        ),
         ("TIME", &["'10:00:00'", "NULL", "'09:59:59.5'"]),
         (
             "TIMESTAMP",
-            &["'2026-01-05 10:00:00'", "NULL", "'1969-07-20 20:17:00'"],
+            &[
+                "'2026-01-05 10:00:00'",
+                "NULL",
+                "'1969-07-20 20:17:00'",
+                "'10000-01-01 00:00:00'",
+            ],
         ),
         ("REAL", &["9.5", "100", "NULL", "-5"]),
         ("BOOLEAN", &["true", "NULL", "false"]),

@@ -1,7 +1,8 @@
 //! Stable query/cache identity records and parameter shaping.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
 use std::io::{self, Write};
+use std::sync::LazyLock;
 
 use cassie_core::types::{typed::TypedValue, Value};
 use serde::{Deserialize, Serialize};
@@ -117,11 +118,19 @@ impl ExecutionResultCacheKey {
 /// hashing sink.
 #[must_use]
 pub fn hash_params(params: &[Value]) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = parameter_hasher();
     for param in params {
         hash_value(&mut hasher, param);
     }
     hasher.finish()
+}
+
+/// A hasher keyed anew for each process. A cache hit does not compare the
+/// values, so a client must not be able to compute two parameter lists with one
+/// hash. The hash is never stored.
+fn parameter_hasher() -> DefaultHasher {
+    static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    SEED.build_hasher()
 }
 
 fn hash_value(hasher: &mut DefaultHasher, value: &Value) {
@@ -186,7 +195,7 @@ fn hash_typed(hasher: &mut DefaultHasher, value: &TypedValue) {
         TypedValue::Bit(value) | TypedValue::VarBit(value) => value.hash(hasher),
         TypedValue::Date(value) => value.hash(hasher),
         TypedValue::Time(value) | TypedValue::Timestamp(value) | TypedValue::TimestampTz(value) => {
-            value.hash(hasher)
+            value.hash(hasher);
         }
         TypedValue::TimeTz(value) => value.hash(hasher),
         TypedValue::Interval(value) => value.hash(hasher),

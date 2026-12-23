@@ -2,7 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cassie_core::types::Value;
 
-use super::{hash_params, parameter_shape, ParameterShape};
+use super::{hash_params, parameter_hasher, parameter_shape, ParameterShape};
 
 #[test]
 fn should_keep_float_parameter_hashes_sensitive_to_exact_bits() {
@@ -64,7 +64,7 @@ fn should_preserve_default_hasher_json_parameter_identity() {
     let identities = values
         .into_iter()
         .map(|value| {
-            let mut legacy = DefaultHasher::new();
+            let mut legacy = parameter_hasher();
             6_u8.hash(&mut legacy);
             value.to_string().hash(&mut legacy);
             let actual = hash_params(&[Value::Json(value)]);
@@ -83,7 +83,7 @@ fn should_preserve_json_parameter_boundaries_with_mixed_scalars() {
     // Arrange
     let first = serde_json::json!({"key": ["a", "bc"]});
     let second = serde_json::json!({"key": ["ab", "c"]});
-    let mut legacy = DefaultHasher::new();
+    let mut legacy = parameter_hasher();
     6_u8.hash(&mut legacy);
     first.to_string().hash(&mut legacy);
     4_u8.hash(&mut legacy);
@@ -104,4 +104,18 @@ fn should_preserve_json_parameter_boundaries_with_mixed_scalars() {
 
     // Assert
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_key_parameter_hashes_with_a_process_seed() {
+    // Arrange
+    let mut unkeyed = DefaultHasher::new();
+    2_u8.hash(&mut unkeyed);
+    42_i64.hash(&mut unkeyed);
+
+    // Act
+    let actual = hash_params(&[Value::Int64(42)]);
+
+    // Assert
+    assert_ne!(actual, unkeyed.finish());
 }

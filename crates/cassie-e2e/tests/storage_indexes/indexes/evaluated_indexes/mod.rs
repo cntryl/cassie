@@ -24,7 +24,7 @@ use cassie::app::Cassie;
 use cassie::types::Value;
 use cassie_storage::adapter::Midge;
 use cassie_storage::key_codec::encode_u64_component;
-use cassie_test_support::support_sql::canonical_test_collection;
+use cassie_test_support::support_sql::{canonical_test_collection, canonical_test_index};
 
 /// What the keys of the entries of `index` of `table` start with.
 fn entry_prefix(cassie: &Cassie, table: &str, index: &str) -> Vec<u8> {
@@ -35,12 +35,14 @@ fn entry_prefix(cassie: &Cassie, table: &str, index: &str) -> Vec<u8> {
         .expect("read the table")
         .expect("a stored table")
         .storage_id;
-    let indexes = cassie.catalog.list_indexes(&table);
-    let id = indexes
-        .iter()
-        .find(|stored| stored.name.rsplit('.').next() == Some(index))
-        .and_then(cassie::catalog::IndexMeta::storage_id)
-        .expect("a stored index");
+    // The catalog has no id for an index that was just created.
+    let id = cassie
+        .midge
+        .get_index(&table, &canonical_test_index(cassie, &table, index))
+        .expect("read the index")
+        .expect("a stored index")
+        .storage_id()
+        .expect("an index with an id");
     let mut prefix = Midge::scalar_index_collection_prefix_for_diagnostics(relation);
     prefix.extend(encode_u64_component(id));
     prefix

@@ -229,6 +229,8 @@ fn should_plan_a_read_of_the_index_over_an_expression() {
         "v JSONB: v #- '{a}'",
         "v JSONB: v = '{\"a\":1}'",
         "v VECTOR(2): v <-> '[1,2]'",
+        "v VECTOR(2): v <=> '[1,0]'",
+        "v VECTOR(2): v <#> '[1,2]'",
     ];
 
     // Act

@@ -122,8 +122,9 @@ existing row before it reads that row, as `UPDATE` does, and every unique key of
 the rows it wrote before they are published. When another transaction owns one
 of them, the statement gives up its own key claims, waits outside the write
 gates and starts again from its evaluated rows. Upserts in opposite order
-therefore report `40P01` for one of them. A REPEATABLE READ transaction does not
-claim rows: it finds a changed row when it commits. A new row is not claimed for
+therefore report `40P01` for one of them. An open transaction keeps the row even
+when the action's `WHERE` is false, as PostgreSQL does. A REPEATABLE READ
+transaction does not claim rows: it finds a changed row when it commits. A new row is not claimed for
 a plain `CREATE UNIQUE INDEX`, and an `UPDATE` to a key that another transaction
 owns reports `40001` instead of waiting. Evidence is in
 [`upsert_row_claims.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_row_claims.rs).

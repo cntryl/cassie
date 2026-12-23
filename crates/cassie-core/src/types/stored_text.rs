@@ -10,7 +10,8 @@ use super::extended::temporal::session::{DateOrder, IntervalStyle};
 use super::extended::temporal::zone::fixed_zone;
 use super::extended::temporal::{default_session, TemporalSession};
 use super::extended::ExtendedType;
-use super::{temporal, DataType};
+use super::typed::TypedValue;
+use super::{temporal, DataType, Value};
 
 /// `text` as a column of `data_type` stores it. `None` when `text` is not a
 /// value of the type, or the type keeps text as it was given.
@@ -50,6 +51,21 @@ pub fn stored_text_in(
         }),
         _ => None,
     }
+}
+
+/// `value` as an array holds it. Dates and times without a zone are the text a
+/// column stores, so arrays compare alike however they were built.
+#[must_use]
+pub fn stored_element(value: Value) -> Value {
+    let text = match &value {
+        Value::Typed(date @ TypedValue::Date(_)) => temporal::canonical_date(&date.text()),
+        Value::Typed(time @ TypedValue::Time(_)) => temporal::canonical_time(&time.text()),
+        Value::Typed(timestamp @ TypedValue::Timestamp(_)) => {
+            temporal::canonical_timestamp(&timestamp.text())
+        }
+        _ => return value,
+    };
+    text.map_or(value, Value::String)
 }
 
 /// [`stored_text`] when every session gives `text` the same meaning. `None`

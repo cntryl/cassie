@@ -133,7 +133,7 @@ pub(crate) use document_scans::SessionRowCursor;
 mod documents;
 mod embeddings;
 mod existing_constraint_checks;
-mod foreign_key_checks;
+pub(crate) mod foreign_key_checks;
 mod foreign_key_lookup;
 mod graph_schema;
 mod hydration;

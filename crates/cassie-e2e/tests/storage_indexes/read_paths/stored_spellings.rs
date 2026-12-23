@@ -400,3 +400,149 @@ fn should_find_an_array_element_however_it_was_spelled() {
         assert_eq!(found, [[Value::Int64(1)]], "{filter}");
     }
 }
+
+#[test]
+fn should_compare_arrays_of_dates_however_they_were_built() {
+    // Arrange
+    for (data_type, first, second) in [
+        ("DATE", "2026-01-05", "2026-01-06"),
+        ("TIME", "10:00", "11:30:00.5"),
+        ("TIMESTAMP", "2026-01-05 10:00", "2026-01-06T11:00"),
+        ("TIMESTAMP(3)", "2026-01-05 10:00", "2026-01-06T11:00"),
+    ] {
+        let fixture = sql_fixture(
+            "stored-spellings-date-arrays",
+            &[
+                &format!("CREATE TABLE stored (id BIGINT PRIMARY KEY, v {data_type}[])"),
+                &format!(
+                    "INSERT INTO stored VALUES (1, '{{{first},{second}}}'), (2, '{{{first}}}')"
+                ),
+            ],
+        );
+        let both = format!("{{{first},{second}}}");
+
+        for (sql, expected) in [
+            (format!("SELECT id FROM stored WHERE v = '{both}'"), 1),
+            (
+                format!("SELECT id FROM stored WHERE v = '{both}'::{data_type}[]"),
+                1,
+            ),
+            (format!("SELECT id FROM stored WHERE v <> '{both}'"), 2),
+            (
+                format!("SELECT id FROM stored WHERE v = ARRAY['{first}'::{data_type}]"),
+                2,
+            ),
+            (
+                format!("SELECT id FROM stored WHERE v @> '{{{second}}}'::{data_type}[]"),
+                1,
+            ),
+            (
+                format!("SELECT id FROM stored WHERE v && '{{{second}}}'::{data_type}[]"),
+                1,
+            ),
+            (
+                format!("SELECT id FROM stored WHERE v @> ARRAY['{second}'::{data_type}]"),
+                1,
+            ),
+            (
+                format!(
+                    "SELECT id FROM stored JOIN (SELECT '{both}'::{data_type}[] AS w) o ON v = w"
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "SELECT count(*) FROM (SELECT v FROM stored WHERE id = 1 \
+                     UNION SELECT '{both}'::{data_type}[]) u"
+                ),
+                1,
+            ),
+        ] {
+            // Act
+            let found = fixture.rows(&sql);
+
+            // Assert
+            assert_eq!(found, [[Value::Int64(expected)]], "{sql}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_a_parent_that_a_child_names_with_an_equal_interval() {
+    // Arrange
+    let fixture = sql_fixture(
+        "stored-spellings-parents",
+        &[
+            "CREATE TABLE parent (k INTERVAL PRIMARY KEY, n BIGINT)",
+            "CREATE TABLE child (id BIGINT PRIMARY KEY, k INTERVAL REFERENCES parent(k))",
+            "INSERT INTO parent VALUES ('1 day', 1), ('1 mon', 2)",
+            "INSERT INTO child VALUES (1, '24 hours'), (2, '30 days')",
+        ],
+    );
+
+    for sql in [
+        "DELETE FROM parent WHERE n = 1",
+        "UPDATE parent SET k = '9 days' WHERE n = 2",
+    ] {
+        // Act
+        let refused = fixture.error(sql);
+
+        // Assert
+        assert!(
+            refused.to_string().contains("foreign key"),
+            "{sql}: {refused}"
+        );
+    }
+}
+
+#[test]
+fn should_accept_a_new_spelling_of_a_referenced_interval() {
+    // Arrange
+    let fixture = sql_fixture(
+        "stored-spellings-respelled-parent",
+        &[
+            "CREATE TABLE parent (k INTERVAL PRIMARY KEY)",
+            "CREATE TABLE child (id BIGINT PRIMARY KEY, k INTERVAL REFERENCES parent(k))",
+            "INSERT INTO parent VALUES ('1 mon')",
+            "INSERT INTO child VALUES (1, '1 mon')",
+        ],
+    );
+
+    // Act
+    let updated = fixture.execute("UPDATE parent SET k = '30 days'");
+
+    // Assert
+    assert!(updated.is_ok(), "{updated:?}");
+}
+
+#[test]
+fn should_cascade_to_children_that_name_an_equal_key() {
+    // Arrange
+    for (data_type, key, spelled) in [
+        ("INTERVAL", "1 day", "24 hours"),
+        ("NUMERIC", "1.0", "1.00"),
+    ] {
+        let fixture = sql_fixture(
+            "stored-spellings-cascade",
+            &[
+                &format!("CREATE TABLE parent (k {data_type} PRIMARY KEY)"),
+                &format!(
+                    "CREATE TABLE child (id BIGINT PRIMARY KEY, k {data_type}, \
+                     FOREIGN KEY (k) REFERENCES parent(k) ON DELETE CASCADE)"
+                ),
+                &format!("INSERT INTO parent VALUES ('{key}')"),
+                &format!("INSERT INTO child VALUES (1, '{spelled}')"),
+            ],
+        );
+
+        // Act
+        fixture.execute("DELETE FROM parent").expect("delete");
+
+        // Assert
+        assert_eq!(
+            fixture.rows("SELECT count(*) FROM child"),
+            [[Value::Int64(0)]],
+            "{data_type}"
+        );
+    }
+}

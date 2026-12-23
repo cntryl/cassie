@@ -15,9 +15,15 @@ impl Cassie {
         &self,
         staged: &StagedDatabaseFamily,
         source: &str,
+        image_layout: &str,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), CassieError> {
-        let feedback = match self.prepare_and_publish_database_restore(staged, source, entries) {
+        let feedback = match self.prepare_and_publish_database_restore(
+            staged,
+            source,
+            image_layout,
+            entries,
+        ) {
             Ok(feedback) => feedback,
             Err(error) => {
                 // Outcome-unknown publication latches recovery, which prevents
@@ -42,6 +48,7 @@ impl Cassie {
         &self,
         staged: &StagedDatabaseFamily,
         source: &str,
+        image_layout: &str,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<parking_lot::MutexGuard<'_, ()>, CassieError> {
         #[cfg(test)]
@@ -49,6 +56,8 @@ impl Cassie {
         let mut catalog = self
             .midge
             .prepare_staged_database_restore(staged, source, entries)?;
+        // The image may predate the key forms that this store already uses.
+        self.midge.upgrade_staged_index_keys(staged, image_layout)?;
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::AfterLoading);
 

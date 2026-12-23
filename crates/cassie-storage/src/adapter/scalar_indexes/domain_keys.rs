@@ -58,7 +58,16 @@ impl Midge {
         self.require_domain_index_key_layout()
     }
 
-    pub(super) fn rekey_number_domains(&self, databases: &[String]) -> Result<(), CassieError> {
+    /// Finds the tables with a number domain, and refuses equal numbers in a
+    /// unique column. Nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the constraint that equal numbers violate, or a storage error.
+    pub(super) fn check_number_domain_keys(
+        &self,
+        databases: &[String],
+    ) -> Result<Vec<(String, RowSchema)>, CassieError> {
         let mut collections = Vec::new();
         for database in databases {
             let tx = self.begin_database_readonly_tx(database)?;
@@ -71,17 +80,23 @@ impl Midge {
                 affected.push((collection, row_schema));
             }
         }
-        // Report every conflict before any table changes.
         for (collection, row_schema) in &affected {
             self.rebuilt_index_entries(collection, row_schema, is_number_domain, |_| true)
                 .map_err(upgrade_conflict)?;
         }
+        Ok(affected)
+    }
+
+    /// Returns whether any table has a number domain.
+    pub(super) fn rekey_number_domains(&self, databases: &[String]) -> Result<bool, CassieError> {
+        // Report every conflict before any table changes.
+        let affected = self.check_number_domain_keys(databases)?;
         for (collection, row_schema) in &affected {
             self.with_collection_write_gates(std::slice::from_ref(collection), || {
                 self.rewrite_domain_index_keys(collection, row_schema)
             })?;
         }
-        Ok(())
+        Ok(!affected.is_empty())
     }
 
     fn rewrite_domain_index_keys(

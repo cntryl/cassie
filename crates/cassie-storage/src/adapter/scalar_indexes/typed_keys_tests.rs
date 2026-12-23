@@ -169,6 +169,21 @@ fn should_name_the_constraint_that_equal_values_keep_from_upgrading() {
 }
 
 #[test]
+fn should_refuse_equal_values_before_another_upgrade_starts() {
+    // Arrange
+    let store = legacy_store(LENGTH, &["24 hours", "1 day"]);
+    let layout = store.storage_layout_version().expect("layout");
+
+    // Act
+    let checked = store.check_typed_index_keys();
+
+    // Assert
+    let error = checked.expect_err("two rows with one length");
+    assert!(error.to_string().contains("events_at_key"), "{error}");
+    assert_eq!(store.storage_layout_version().expect("layout"), layout);
+}
+
+#[test]
 fn should_leave_the_keys_of_a_current_store_alone() {
     // Arrange
     let store = legacy_store(INSTANT, &["2026-01-05Z"]);

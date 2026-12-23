@@ -42,17 +42,33 @@ fn holds_typed_text(index: &IndexMeta, row_schema: &RowSchema) -> bool {
 }
 
 impl Midge {
-    /// Notes whether the opened store has keys that a layout before v8 wrote.
-    /// Call this before anything can raise the layout, such as finishing an
-    /// interrupted schema change.
+    /// Notes whether the opened store has keys that a layout before v8 wrote,
+    /// and refuses values that keep them from being upgraded. Call this before
+    /// anything can raise the layout, such as finishing an interrupted schema
+    /// change, so that the previous version still opens a refused store.
     ///
     /// # Errors
     ///
-    /// Returns an error when the layout cannot be read.
+    /// Returns an error when a unique column holds two spellings of one value,
+    /// or the layout cannot be read.
     pub fn check_typed_index_keys(&self) -> Result<(), CassieError> {
         let current = Self::keys_typed_text_as_stored(self.storage_layout_version()?);
         self.typed_keys_outdated.store(!current, Ordering::Release);
-        Ok(())
+        if current {
+            return Ok(());
+        }
+        let databases = self.database_names();
+        let numbers = if self.has_domain_index_key_layout()? {
+            Ok(Vec::new())
+        } else {
+            self.check_number_domain_keys(&databases)
+        };
+        match numbers.and_then(|_| self.check_typed_text_keys(&databases)) {
+            Err(conflict @ CassieError::StorageBootstrap(_)) => Err(conflict),
+            // An interrupted schema change can keep a table from being read
+            // until recovery finishes it. The upgrade itself checks again.
+            Ok(_) | Err(_) => Ok(()),
+        }
     }
 
     /// Rebuilds the keys that layouts before v8 made from typed text as it was
@@ -76,8 +92,16 @@ impl Midge {
         Ok(())
     }
 
-    /// Returns whether any index or unique constraint holds typed text.
-    pub(super) fn rekey_typed_text(&self, databases: &[String]) -> Result<bool, CassieError> {
+    /// Finds the tables with an index or unique constraint that holds typed
+    /// text, and refuses equal values in a unique column. Nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the constraint that equal values violate, or a storage error.
+    pub(super) fn check_typed_text_keys(
+        &self,
+        databases: &[String],
+    ) -> Result<Vec<(String, RowSchema)>, CassieError> {
         let indexes = self.list_indexes()?;
         let mut affected = Vec::new();
         for database in databases {
@@ -94,10 +118,16 @@ impl Midge {
                 }
             }
         }
-        // Report every conflict before any table changes.
         for (collection, row_schema) in &affected {
             self.typed_index_entries(collection, row_schema)?;
         }
+        Ok(affected)
+    }
+
+    /// Returns whether any index or unique constraint holds typed text.
+    pub(super) fn rekey_typed_text(&self, databases: &[String]) -> Result<bool, CassieError> {
+        // Report every conflict before any table changes.
+        let affected = self.check_typed_text_keys(databases)?;
         if !affected.is_empty() {
             self.require_typed_index_key_rebuild()?;
         }

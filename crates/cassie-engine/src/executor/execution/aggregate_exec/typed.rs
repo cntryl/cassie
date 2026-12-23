@@ -942,6 +942,9 @@ mod star_decline_tests;
 mod encoded_tests;
 
 #[cfg(test)]
+mod fallback_tests;
+
+#[cfg(test)]
 mod null_safe_tests;
 
 #[cfg(test)]

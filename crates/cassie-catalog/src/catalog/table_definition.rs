@@ -58,19 +58,17 @@ impl Catalog {
                 metadata.row_type_revision,
             )
         };
-        let composites = stored(&self.state.schemas().read(), &name)
-            .map(|schema| {
+        let composites =
+            stored(&self.state.schemas().read(), &name).map_or_else(Default::default, |schema| {
                 schema
                     .fields
                     .iter()
                     .filter(|field| holds_composite(&field.data_type))
                     .map(|field| field.data_type.clone())
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let row_rules = stored(&self.state.objects().constraints.read(), &name)
-            .map(|constraints| row_rules(constraints))
-            .unwrap_or_default();
+            .map_or_else(Default::default, |constraints| row_rules(constraints));
         Some((
             name,
             TableDefinition {

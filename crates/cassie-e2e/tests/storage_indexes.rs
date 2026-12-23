@@ -105,6 +105,9 @@ mod scalar_index_redundant_bounds;
 #[path = "storage_indexes/indexes/column_index_declared_id.rs"]
 mod column_index_declared_id;
 
+#[path = "storage_indexes/indexes/column_index_minmax.rs"]
+mod column_index_minmax;
+
 #[path = "storage_indexes/indexes/uuid_bytea_scalar_indexes.rs"]
 mod uuid_bytea_scalar_indexes;
 

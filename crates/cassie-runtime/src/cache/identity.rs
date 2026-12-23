@@ -209,3 +209,7 @@ impl Write for JsonHashWriter<'_> {
 #[cfg(test)]
 #[path = "identity_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "identity_typed_tests.rs"]
+mod typed_tests;

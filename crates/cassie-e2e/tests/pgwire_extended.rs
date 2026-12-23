@@ -30,6 +30,9 @@ mod pgwire_upsert_destination;
 #[path = "pgwire_extended/parameters/cache_identity.rs"]
 mod parameter_cache_identity;
 
+#[path = "pgwire_extended/parameters/cache_value_identity.rs"]
+mod parameter_cache_value_identity;
+
 #[path = "pgwire_extended/transactions/table_result_versions.rs"]
 mod table_result_versions;
 

@@ -16,14 +16,15 @@ use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, Sca
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
 use exact_bounds::{
-    is_zero_number, scalar_index_reads_float_zero, scalar_index_reads_unsafe_expression_bounds,
-    scalar_index_requires_semantic_scan,
+    is_zero_number, scalar_index_reads_float_zero, scalar_index_requires_semantic_scan,
 };
+use expression_keys::scalar_index_reads_unsafe_expression_bounds;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod candidates;
 mod constant_bounds;
 mod exact_bounds;
+mod expression_keys;
 pub(super) mod key_order;
 pub(super) mod materialized_view;
 pub(super) mod named_rows;
@@ -360,7 +361,7 @@ fn selected_scalar_spec(
     let Some(mut shape) = scalar_index_plan_shape(plan, &index, not_null_fields) else {
         return Ok(None);
     };
-    let new_partial_conjunct = index.predicate.as_deref().is_some_and(|predicate| {
+    let new_partial_conjunct = index.predicate_in_sql().is_some_and(|predicate| {
         plan.filter
             .as_ref()
             .is_some_and(|filter| serde_json::to_string(filter).is_ok_and(|s| s != predicate))
@@ -409,9 +410,8 @@ fn selected_scalar_spec(
         )
     {
         // LexKey keeps -0.0 and +0.0 as distinct ordered keys, while SQL
-        // comparisons treat them as equal. Expression-index metadata also
-        // omits result types, so use SQL filtering for numeric or timestamp-shaped
-        // expression bounds whose probe encoding may differ from SQL semantics.
+        // comparisons treat them as equal. The constant that an expression is
+        // compared with is also not always the key of its value.
         return Ok(None);
     }
 
@@ -546,7 +546,7 @@ fn range_constraint_for_shape<'a>(
     }
 
     let expression_index = range_index.checked_sub(fields.len())?;
-    let expressions = index.normalized_expressions();
+    let expressions = index.expressions_in_sql();
     let expression = expressions.get(expression_index)?;
     expression_constraints.get(expression)
 }
@@ -558,7 +558,7 @@ fn scalar_index_bounds_are_exact(
     expression_constraints: &BTreeMap<String, ConcreteConstraint>,
 ) -> bool {
     let fields = index.normalized_fields();
-    let expressions = index.normalized_expressions();
+    let expressions = index.expressions_in_sql();
     let fields_are_represented = field_constraints.keys().all(|constraint| {
         fields
             .iter()
@@ -651,7 +651,7 @@ fn scalar_index_equality_prefix(
     expression_constraints: &BTreeMap<String, ConcreteConstraint>,
 ) -> Result<Vec<serde_json::Value>, QueryError> {
     let fields = index.normalized_fields();
-    let expressions = index.normalized_expressions();
+    let expressions = index.expressions_in_sql();
     let key_count = fields.len() + expressions.len();
     if shape.equality_prefix_len > key_count {
         return Err(QueryError::General(format!(
@@ -840,26 +840,7 @@ fn scalar_index_order_needs_sql_sort(
     if index.expressions.is_empty() {
         return false;
     }
-    let Some(source) = cassie.catalog.get_schema(collection) else {
-        return true;
-    };
-    let schema = crate::types::Schema {
-        fields: source
-            .fields
-            .into_iter()
-            .map(|field| crate::types::FieldSchema {
-                name: field.name,
-                data_type: field.data_type,
-                nullable: true,
-            })
-            .collect(),
-    };
-    plan.order.iter().any(|order| {
-        matches!(
-            crate::sql::binder::infer_expr_type(&order.expr, &schema, &HashMap::new(), &[]),
-            None | Some(
-                DataType::Char { .. } | DataType::Json | DataType::Jsonb | DataType::Array(_)
-            )
-        )
-    })
+    plan.order
+        .iter()
+        .any(|order| !expression_keys::key_order_is_sort_order(cassie, collection, &order.expr))
 }

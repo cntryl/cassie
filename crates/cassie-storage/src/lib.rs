@@ -24,6 +24,7 @@ mod benchmark_tests;
 mod scalar_index;
 pub use scalar_index::{
     evaluate_expression_index_values, ScalarExpressionEvaluationError, ScalarExpressionEvaluator,
+    StoredRow,
 };
 
 #[cfg(test)]

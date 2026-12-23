@@ -339,10 +339,15 @@ impl Cassie {
             return Ok(UniqueRules::default());
         }
         let stored = self.midge.load_constraints(collection)?;
+        let row_schema = Arc::new(self.midge.row_schema(collection)?);
+        // No row has a key in an index over a column that is gone.
+        indexes.retain(|index| {
+            !index.is_outdated() || scalar_expression::missing_column(index, &row_schema).is_none()
+        });
         let table = RuledTable {
             cassie: self,
             collection,
-            row_schema: Arc::new(self.midge.row_schema(collection)?),
+            row_schema,
             reserved_columns: stored
                 .iter()
                 .filter(|constraint| {
@@ -533,9 +538,16 @@ impl RuledTable<'_> {
         let midge = &self.cassie.midge;
         let stored = midge.get_index(self.collection, &index.name)?;
         let has_jsonb_keys = self.cassie.catalog.index_has_jsonb_keys(index);
-        // Stored JSONB keys say which format they are in.
-        let index = match &stored {
-            Some(stored) if has_jsonb_keys => stored,
+        // Stored JSONB keys say which format they are in. An outdated index has
+        // none, so that its rows compare in the current one.
+        let exact = (has_jsonb_keys && index.is_outdated()).then(|| {
+            let mut exact = index.clone();
+            exact.use_exact_jsonb_keys();
+            exact
+        });
+        let index = match (&exact, &stored) {
+            (Some(exact), _) => exact,
+            (None, Some(stored)) if has_jsonb_keys => stored,
             _ => index,
         };
         if has_jsonb_keys && midge.legacy_jsonb_unique_index(index, &self.row_schema)? {
@@ -596,8 +608,10 @@ fn plain_column(index: &IndexMeta) -> Option<String> {
 }
 
 /// Whether the keys storage reserves for `stored` are the ones `index` defines.
+/// It reserves none for an outdated index, so only the rows can answer.
 fn reserves_keys_of(stored: &IndexMeta, index: &IndexMeta) -> bool {
     stored.unique
+        && !stored.is_outdated()
         && stored.kind == IndexKind::Scalar
         && stored.nulls_not_distinct() == index.nulls_not_distinct()
         && stored.normalized_fields() == index.normalized_fields()

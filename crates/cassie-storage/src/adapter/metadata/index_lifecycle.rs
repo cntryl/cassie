@@ -213,7 +213,7 @@ impl Midge {
         let mut metadata = metadata.clone();
         metadata.collection = self.canonical_collection_name(&metadata.collection);
         self.ensure_no_pending_index_cleanup(&metadata.collection, &metadata.name)?;
-        self.require_definition_version(metadata.definition_semantics_version)?;
+        self.require_index_definition_version(metadata.definition_semantics_version)?;
         let relation_id = self.index_publication_relation_id(&metadata.collection)?;
         let existing = self.get_index(&metadata.collection, &metadata.name)?;
         if metadata.kind == crate::catalog::IndexKind::Scalar {

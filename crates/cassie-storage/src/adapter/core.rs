@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use cassie_core::types::{ColumnName, DataType, Schema, Value};
+use cassie_core::types::{DataType, Schema, Value};
 
 use super::StorageError;
+use crate::StoredRow;
 
 const STORAGE_WRITER_HANDOFF_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -39,11 +40,9 @@ pub(super) fn open_midge_engine(
 }
 
 #[doc(hidden)]
-pub type ScalarExpressionEvaluator =
-    fn(&str, &str, &[(ColumnName, Value)]) -> Result<Value, StorageError>;
+pub type ScalarExpressionEvaluator = fn(&str, &str, StoredRow<'_>) -> Result<Value, StorageError>;
 #[doc(hidden)]
-pub type ScalarPredicateEvaluator =
-    fn(&str, &str, Vec<(ColumnName, Value)>) -> Result<bool, StorageError>;
+pub type ScalarPredicateEvaluator = fn(&str, &str, StoredRow<'_>) -> Result<bool, StorageError>;
 
 /// Engine policy callbacks required by concrete Midge operations.
 #[derive(Clone, Copy)]

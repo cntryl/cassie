@@ -171,7 +171,7 @@ fn should_keep_null_safe_partial_indexes_current_after_writes() {
         .find(|index| index.name.ends_with("admitted_partial"))
         .expect("selected index");
     // Assert
-    assert_eq!(index.definition_semantics_version, 1);
+    assert_eq!(index.definition_semantics_version, 2);
     assert_eq!(rows, vec![vec![Value::Int64(3)]]);
 }
 
@@ -554,7 +554,7 @@ fn should_maintain_versioned_null_safe_expression_indexes_after_writes() {
         indexes
             .iter()
             .any(|index| index.name.ends_with("same_seven")
-                && index.definition_semantics_version == 1)
+                && index.definition_semantics_version == 2)
     );
 }
 

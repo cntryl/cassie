@@ -387,7 +387,7 @@ fn expression_index_plan_shape<A: Clone + std::fmt::Debug>(
     index: &IndexMeta,
 ) -> Option<ScalarIndexPlanShape> {
     let fields = index.normalized_fields();
-    let expressions = index.normalized_expressions();
+    let expressions = index.expressions_in_sql();
     let key_count = fields.len() + expressions.len();
     if key_count == 0 {
         return None;
@@ -513,7 +513,7 @@ pub(super) fn compares_an_expression_of<A: Clone + std::fmt::Debug>(
     index: &IndexMeta,
 ) -> bool {
     index
-        .normalized_expressions()
+        .expressions_in_sql()
         .iter()
         .any(|expression| single_expression_constraint_shape(Some(condition), expression).is_some())
 }

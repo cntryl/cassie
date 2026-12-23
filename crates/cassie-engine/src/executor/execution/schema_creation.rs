@@ -894,6 +894,7 @@ pub(super) fn create_index(
         unique: statement.unique,
         options: statement.options.clone(),
     };
+    metadata.definition_semantics_version = metadata.current_definition_version();
     // The index's `pg_class.oid` comes from the common identity allocator, so
     // it never collides with another object and survives rename and restart.
     if let Some(oid) = catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?) {

@@ -3,9 +3,9 @@ use super::{
     check_document_write_failure_point, key_encoding, CassieError, DataType,
     DocumentWriteFailurePoint, Midge, RowDecode, RowSchema,
 };
-use crate::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator};
+use crate::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator, StoredRow};
 use cassie_core::catalog::declarations::IndexKind;
-use cassie_core::types::{self, ColumnName, Value};
+use cassie_core::types::{self, Value};
 use cassie_sql::catalog_declarations::IndexMeta;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 mod codec;
 mod date_keys;
 mod domain_keys;
+mod outdated;
 mod typed_keys;
 pub(super) use domain_keys::base_keys_by_number;
 mod jsonb_keys;
@@ -48,8 +49,7 @@ pub struct ScalarIndexScanHit {
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
-type EvaluateScalarExpression =
-    fn(&str, &str, &[(ColumnName, Value)]) -> Result<Value, CassieError>;
+type EvaluateScalarExpression = fn(&str, &str, StoredRow<'_>) -> Result<Value, CassieError>;
 
 struct ScalarExpressionHook<'a> {
     index_name: &'a str,
@@ -64,11 +64,7 @@ impl ScalarExpressionEvaluator for ScalarExpressionHook<'_> {
         (self.is_jsonb)(raw, schema)
     }
 
-    fn evaluate(
-        &self,
-        stored_expression: &str,
-        row: &[(ColumnName, Value)],
-    ) -> Result<Value, CassieError> {
+    fn evaluate(&self, stored_expression: &str, row: StoredRow<'_>) -> Result<Value, CassieError> {
         (self.evaluate)(self.index_name, stored_expression, row)
     }
 }
@@ -285,7 +281,16 @@ impl Midge {
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
         let prefix = Self::scalar_index_data_prefix(relation_id, index_id);
         self.delete_prepared_scalar_index_data_in_batches(&index.collection, &prefix)?;
+        self.write_prepared_scalar_index_rows(index, &rows, &row_schema)
+    }
 
+    /// Writes the entries and unique keys of `rows`, a batch per transaction.
+    fn write_prepared_scalar_index_rows(
+        &self,
+        index: &IndexMeta,
+        rows: &[super::DocumentRef],
+        row_schema: &RowSchema,
+    ) -> Result<(), CassieError> {
         let batch_count = rows.len().div_ceil(SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE);
         for (batch_index, range) in scalar_index_build_ranges(rows.len()).enumerate() {
             let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
@@ -294,7 +299,7 @@ impl Midge {
                     &mut tx,
                     index,
                     row,
-                    &row_schema,
+                    row_schema,
                     &self.value_hooks(),
                 )?;
             }
@@ -444,8 +449,11 @@ impl Midge {
         Ok(())
     }
 
+    /// Whether storage keeps entries and unique keys for `index`. It keeps none
+    /// for an outdated one, whose keys cannot be trusted.
     fn scalar_index_supports_storage(index: &IndexMeta) -> bool {
         index.kind == IndexKind::Scalar
+            && !index.is_outdated()
             && (!index.normalized_fields().is_empty() || !index.normalized_expressions().is_empty())
     }
 
@@ -538,10 +546,13 @@ impl Midge {
             return Ok(Some(values));
         }
 
-        let row = payload_to_row(payload, row_schema);
+        let row = StoredRow {
+            payload,
+            schema: row_schema,
+        };
         let expression_values = crate::scalar_index::evaluate_expression_index_values_with(
             &expressions,
-            &row,
+            row,
             index.nulls_not_distinct(),
             evaluator,
             |expression, value| {
@@ -555,7 +566,7 @@ impl Midge {
                         ScalarExpressionEvaluationError::Evaluation(E::from(error))
                     })
                 } else {
-                    crate::scalar_index::value_to_json(value)
+                    crate::scalar_index::expression_key(value)
                         .map_err(ScalarExpressionEvaluationError::UnsupportedValue)
                 }
             },
@@ -592,7 +603,7 @@ impl Midge {
         index: &IndexMeta,
         payload: &serde_json::Value,
         row_schema: &RowSchema,
-        evaluate: impl FnOnce(&str, &str, Vec<(ColumnName, Value)>) -> Result<bool, E>,
+        evaluate: impl FnOnce(&str, &str, StoredRow<'_>) -> Result<bool, E>,
     ) -> Result<bool, E>
     where
         E: From<crate::StorageError>,
@@ -606,11 +617,11 @@ impl Midge {
         let Some(raw_predicate) = index.predicate.as_ref() else {
             return Ok(true);
         };
-        evaluate(
-            &index.name,
-            raw_predicate,
-            payload_to_row(payload, row_schema),
-        )
+        let row = StoredRow {
+            payload,
+            schema: row_schema,
+        };
+        evaluate(&index.name, raw_predicate, row)
     }
 }
 
@@ -727,243 +738,5 @@ pub fn canonical_field_value(
         .map(serde_json::Value::String)
 }
 
-fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(ColumnName, Value)> {
-    let Some(object) = payload.as_object() else {
-        return Vec::new();
-    };
-    object
-        .iter()
-        .map(|(field, value)| {
-            let data_type = row_schema
-                .active_field(field)
-                .map(|field_meta| field_meta.data_type.flattened());
-            (field.into(), json_to_query_value(value, data_type))
-        })
-        .collect()
-}
-
-fn json_to_query_value(value: &serde_json::Value, data_type: Option<&DataType>) -> Value {
-    if data_type == Some(&DataType::Jsonb)
-        || (matches!(data_type, Some(DataType::Json)) && (value.is_null() || value.is_string()))
-    {
-        return Value::Json(value.clone());
-    }
-    if value.is_null() {
-        return Value::Null;
-    }
-    if let Some(value) = value.as_str() {
-        return Value::String(value.to_string());
-    }
-    if let Some(value) = value.as_bool() {
-        return Value::Bool(value);
-    }
-    if let Some(value) = value.as_i64() {
-        return Value::Int64(value);
-    }
-    if let Some(value) = value.as_u64().and_then(|value| i64::try_from(value).ok()) {
-        return Value::Int64(value);
-    }
-    if let Some(value) = value.as_f64() {
-        return Value::Float64(value);
-    }
-    Value::Json(value.clone())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{mpsc, Arc};
-    use std::thread;
-    use std::time::Duration;
-
-    #[test]
-    fn should_bound_prepared_scalar_index_publication_batches() {
-        // Arrange
-        let entry_count = 10_001;
-
-        // Act
-        let batches = scalar_index_build_ranges(entry_count)
-            .map(|range| range.len())
-            .collect::<Vec<_>>();
-
-        // Assert
-        assert_eq!(batches, vec![5_000, 5_000, 1]);
-    }
-
-    #[test]
-    fn should_flush_scalar_index_batches_at_bounded_intervals() {
-        // Arrange
-        let exact_interval_batch_count = 20;
-        let partial_interval_batch_count = 10;
-
-        // Act
-        let exact_interval_flushes = (1..=exact_interval_batch_count)
-            .filter(|batch_number| {
-                should_flush_scalar_index_batch(*batch_number, exact_interval_batch_count)
-            })
-            .collect::<Vec<_>>();
-        let partial_interval_flushes = (1..=partial_interval_batch_count)
-            .filter(|batch_number| {
-                should_flush_scalar_index_batch(*batch_number, partial_interval_batch_count)
-            })
-            .collect::<Vec<_>>();
-
-        // Assert
-        assert_eq!(exact_interval_flushes, vec![8, 16, 20]);
-        assert_eq!(partial_interval_flushes, vec![8, 10]);
-    }
-
-    #[test]
-    fn should_serialize_scalar_index_rebuild_with_collection_writes() {
-        // Arrange
-        let midge = Arc::new(Midge::new_in_memory("postgres").expect("create Midge"));
-        midge
-            .create_collection(
-                "scalar_reindex_gate",
-                super::super::Schema {
-                    fields: vec![super::super::FieldSchema {
-                        name: "value".to_string(),
-                        data_type: DataType::Text,
-                        nullable: true,
-                    }],
-                },
-            )
-            .expect("create collection");
-        midge
-            .put_document(
-                "scalar_reindex_gate",
-                Some("row-1".to_string()),
-                serde_json::json!({"value": "alpha"}),
-            )
-            .expect("seed collection row");
-        let index = IndexMeta {
-            definition_semantics_version: 0,
-            collection: "scalar_reindex_gate".to_string(),
-            name: "scalar_reindex_gate_value".to_string(),
-            field: "value".to_string(),
-            fields: vec!["value".to_string()],
-            expressions: Vec::new(),
-            include_fields: Vec::new(),
-            predicate: None,
-            kind: IndexKind::Scalar,
-            unique: false,
-            options: std::collections::BTreeMap::new(),
-        };
-        midge.put_index(&index).expect("publish scalar index");
-        let index = midge
-            .get_index("scalar_reindex_gate", "scalar_reindex_gate_value")
-            .expect("read scalar index")
-            .expect("published scalar index");
-        let collection = midge.canonical_collection_name(&index.collection);
-        let gate = midge.collection_write_gate(&collection);
-        let write_guard = gate.lock();
-        let (started_tx, started_rx) = mpsc::channel();
-        let (completed_tx, completed_rx) = mpsc::channel();
-        let worker_midge = Arc::clone(&midge);
-        let worker_gate = Arc::clone(&gate);
-
-        let worker = thread::spawn(move || {
-            started_tx
-                .send(worker_gate.try_lock().is_none())
-                .expect("signal that the collection gate is held");
-            let result = worker_midge.rebuild_scalar_index_for_index(&index);
-            completed_tx
-                .send(result)
-                .expect("signal scalar index rebuild finish");
-        });
-        let gate_was_held = started_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("rebuild worker should reach the gate check");
-
-        // Act
-        let early_result = completed_rx.recv_timeout(Duration::from_millis(100)).ok();
-        let blocked_while_write_guard_held = early_result.is_none();
-        drop(write_guard);
-        let result = early_result.unwrap_or_else(|| {
-            completed_rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("rebuild should finish after the collection gate is released")
-        });
-        worker.join().expect("join scalar index rebuild worker");
-
-        // Assert
-        assert!(gate_was_held);
-        assert!(blocked_while_write_guard_held);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn should_not_rebuild_scalar_index_from_metadata_removed_before_gate_acquisition() {
-        // Arrange
-        let midge = Midge::new_in_memory("postgres").expect("create Midge");
-        midge
-            .create_collection(
-                "scalar_reindex_removed_index",
-                super::super::Schema {
-                    fields: vec![super::super::FieldSchema {
-                        name: "value".to_string(),
-                        data_type: DataType::Text,
-                        nullable: true,
-                    }],
-                },
-            )
-            .expect("create collection");
-        midge
-            .put_document(
-                "scalar_reindex_removed_index",
-                Some("row-1".to_string()),
-                serde_json::json!({"value": "alpha"}),
-            )
-            .expect("seed collection row");
-        let declared_index = IndexMeta {
-            definition_semantics_version: 0,
-            collection: "scalar_reindex_removed_index".to_string(),
-            name: "scalar_reindex_removed_index_value".to_string(),
-            field: "value".to_string(),
-            fields: vec!["value".to_string()],
-            expressions: Vec::new(),
-            include_fields: Vec::new(),
-            predicate: None,
-            kind: IndexKind::Scalar,
-            unique: false,
-            options: std::collections::BTreeMap::new(),
-        };
-        midge
-            .put_index(&declared_index)
-            .expect("publish scalar index");
-        let stale_index = midge
-            .get_index(
-                "scalar_reindex_removed_index",
-                "scalar_reindex_removed_index_value",
-            )
-            .expect("read scalar index")
-            .expect("published scalar index");
-        let (relation_id, index_id) = Midge::scalar_index_storage_ids(&stale_index)
-            .expect("read scalar index storage identity");
-        let index_prefix = Midge::scalar_index_data_prefix(relation_id, index_id);
-        midge
-            .delete_index(
-                "scalar_reindex_removed_index",
-                "scalar_reindex_removed_index_value",
-            )
-            .expect("drop the index after the caller has read its metadata");
-
-        // Act
-        midge
-            .rebuild_scalar_index_for_index(&stale_index)
-            .expect("rebuild after the index has been dropped");
-        let remaining_entries = midge
-            .raw_scan_prefix_for_collection("scalar_reindex_removed_index", &index_prefix)
-            .expect("inspect the dropped index's storage prefix");
-        let remaining_metadata = midge
-            .get_index(
-                "scalar_reindex_removed_index",
-                "scalar_reindex_removed_index_value",
-            )
-            .expect("check index catalog after the drop");
-
-        // Assert
-        assert!(remaining_metadata.is_none());
-        assert_eq!(remaining_entries, Vec::new());
-    }
-}
+mod tests;

@@ -55,7 +55,6 @@ impl Midge {
         if let Some(raw) = raw {
             let record: IndexMeta = serde_json::from_slice(&raw)
                 .map_err(|error| CassieError::Parse(format!("invalid index metadata: {error}")))?;
-            cassie_sql::definition_guard::version(record.definition_semantics_version)?;
             cassie_sql::definition_guard::index(
                 record.definition_semantics_version,
                 &record.expressions,
@@ -73,7 +72,6 @@ impl Midge {
                 continue;
             };
             if name_matches(&record.collection, collection) && name_matches(&record.name, name) {
-                cassie_sql::definition_guard::version(record.definition_semantics_version)?;
                 cassie_sql::definition_guard::index(
                     record.definition_semantics_version,
                     &record.expressions,
@@ -112,7 +110,6 @@ impl Midge {
         let Ok(record) = serde_json::from_slice::<IndexMeta>(raw) else {
             return Ok(None);
         };
-        cassie_sql::definition_guard::version(record.definition_semantics_version)?;
         cassie_sql::definition_guard::index(
             record.definition_semantics_version,
             &record.expressions,

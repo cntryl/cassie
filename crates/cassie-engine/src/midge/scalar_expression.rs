@@ -1,15 +1,25 @@
 //! Engine evaluation of the expressions stored by scalar indexes.
+//!
+//! An index key and an index condition are computed from the values that a scan
+//! gives a query, in no session. That is why both agree with the query.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use cassie_catalog::FieldMeta;
 use cassie_storage::row_blob::RowSchema;
-use cassie_storage::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator, StorageError};
+use cassie_storage::{
+    ScalarExpressionEvaluationError, ScalarExpressionEvaluator, StorageError, StoredRow,
+};
 
 use crate::catalog::IndexMeta;
+use crate::executor::batch::BatchRow;
 use crate::executor::filter;
+use crate::executor::scan::try_json_to_typed_value;
 use crate::sql::ast::Expr;
 use crate::types::{ColumnName, DataType, FieldSchema, Schema, Value};
 use cassie_runtime::CassieError;
+use cassie_sql::index_sql_spelling::expression_in_sql;
 use cassie_storage::adapter::Midge;
 
 struct EngineScalarExpressionEvaluator<'a> {
@@ -23,11 +33,7 @@ impl ScalarExpressionEvaluator for EngineScalarExpressionEvaluator<'_> {
         expression_is_jsonb(expression, schema)
     }
 
-    fn evaluate(
-        &self,
-        stored_expression: &str,
-        row: &[(ColumnName, Value)],
-    ) -> Result<Value, CassieError> {
+    fn evaluate(&self, stored_expression: &str, row: StoredRow<'_>) -> Result<Value, CassieError> {
         evaluate_expression(self.index_name, stored_expression, row)
     }
 }
@@ -82,7 +88,7 @@ fn expression_is_jsonb(raw: &str, schema: &RowSchema) -> Result<bool, CassieErro
 }
 
 pub(crate) fn catalog_expression_is_jsonb(raw: &str, schema: &Schema) -> Result<bool, CassieError> {
-    let expression: Expr = serde_json::from_str(raw)
+    let expression: Expr = serde_json::from_str(&expression_in_sql(raw))
         .map_err(|error| CassieError::Parse(format!("invalid scalar index expression: {error}")))?;
     Ok(
         crate::sql::binder::infer_expr_type(&expression, schema, &HashMap::new(), &[])
@@ -93,7 +99,7 @@ pub(crate) fn catalog_expression_is_jsonb(raw: &str, schema: &Schema) -> Result<
 pub(crate) fn evaluate_stored_expression(
     index_name: &str,
     stored_expression: &str,
-    row: &[(ColumnName, Value)],
+    row: StoredRow<'_>,
 ) -> Result<Value, StorageError> {
     evaluate_expression(index_name, stored_expression, row)
         .map_err(|error| StorageError::EngineCallback(Box::new(error)))
@@ -102,7 +108,7 @@ pub(crate) fn evaluate_stored_expression(
 pub(crate) fn evaluate_stored_predicate(
     index_name: &str,
     stored_predicate: &str,
-    row: Vec<(ColumnName, Value)>,
+    row: StoredRow<'_>,
 ) -> Result<bool, StorageError> {
     evaluate_predicate(index_name, stored_predicate, row)
         .map_err(|error| StorageError::EngineCallback(Box::new(error)))
@@ -111,29 +117,111 @@ pub(crate) fn evaluate_stored_predicate(
 fn evaluate_expression(
     index_name: &str,
     raw: &str,
-    row: &[(ColumnName, Value)],
+    row: StoredRow<'_>,
 ) -> Result<Value, CassieError> {
     let expression: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(
             "invalid scalar index expression for '{index_name}': {error}"
         ))
     })?;
-    filter::evaluate_expr_value(row, &expression, &[], None, &HashMap::new(), None, None)
+    let row = typed_row(&expression, row)?;
+    filter::evaluate_expr_value(&row, &expression, &[], None, &HashMap::new(), None, None)
         .map_err(CassieError::from)
 }
 
 fn evaluate_predicate(
     index_name: &str,
     raw: &str,
-    row: Vec<(ColumnName, Value)>,
+    row: StoredRow<'_>,
 ) -> Result<bool, CassieError> {
     let predicate: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(
             "invalid scalar index predicate for '{index_name}': {error}"
         ))
     })?;
+    let row = typed_row(&predicate, row)?;
     let matched = !filter::filter_rows(vec![row], &predicate, &[], None, &HashMap::new(), None)
         .map_err(CassieError::from)?
         .is_empty();
     Ok(matched)
 }
+
+/// A column that `index` computes its keys from and that the table no longer
+/// has. A definition stored before renames followed expressions can name one.
+pub(crate) fn missing_column(index: &IndexMeta, row_schema: &RowSchema) -> Option<String> {
+    fn missing_in(expression: &Expr, row_schema: &RowSchema) -> Option<String> {
+        if let Expr::Column(name) = expression {
+            return row_schema
+                .active_field(name)
+                .is_none()
+                .then(|| name.clone());
+        }
+        expression
+            .try_visit_children(|child| missing_in(child, row_schema).map_or(Ok(()), Err))
+            .err()
+    }
+    index
+        .expressions
+        .iter()
+        .chain(&index.predicate)
+        .filter_map(|raw| serde_json::from_str::<Expr>(raw).ok())
+        .find_map(|expression| missing_in(&expression, row_schema))
+}
+
+/// The columns that `expression` reads, with the values and the types that a
+/// scan gives a query. A stored expression holds exact column names.
+fn typed_row(expression: &Expr, stored: StoredRow<'_>) -> Result<BatchRow, CassieError> {
+    let mut values = Vec::new();
+    let mut types = Vec::new();
+    read_columns(expression, stored, &mut values, &mut types)?;
+    Ok(BatchRow::from_projected_values(values).with_optional_data_types(Some(Arc::new(types))))
+}
+
+fn read_columns(
+    expression: &Expr,
+    stored: StoredRow<'_>,
+    values: &mut Vec<(ColumnName, Value)>,
+    types: &mut Vec<DataType>,
+) -> Result<(), CassieError> {
+    let Expr::Column(name) = expression else {
+        return expression.try_visit_children(|child| read_columns(child, stored, values, types));
+    };
+    if values.iter().any(|(column, _)| column == name) {
+        return Ok(());
+    }
+    let field = stored
+        .schema
+        .active_field(name)
+        .ok_or_else(|| CassieError::UndefinedColumn(name.clone()))?;
+    let data_type =
+        FieldMeta::declared(String::new(), field.data_type.clone(), false, None).data_type;
+    let value = match stored.payload.get(name) {
+        Some(value) => stored_value(name, value, &data_type)?,
+        None => Value::Null,
+    };
+    values.push((name.as_str().into(), value));
+    types.push(data_type);
+    Ok(())
+}
+
+/// A stored value that does not belong to its type is an error. As NULL it
+/// would leave its row out of the index.
+fn stored_value(
+    column: &str,
+    stored: &serde_json::Value,
+    data_type: &DataType,
+) -> Result<Value, CassieError> {
+    let value = try_json_to_typed_value(stored, data_type)?;
+    if matches!(value, Value::Null) && !stored.is_null() {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "XX001",
+            format!("the stored value of column \"{column}\" does not match its type"),
+        )
+        .into());
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+#[path = "scalar_expression_tests.rs"]
+mod tests;

@@ -112,10 +112,10 @@ fn implies_predicate<A: Clone + std::fmt::Debug>(
     given: &[Condition<'_, A>],
     index: &IndexMeta,
 ) -> bool {
-    let Some(predicate) = index.predicate.as_deref() else {
+    let Some(predicate) = index.predicate_in_sql() else {
         return true;
     };
-    let Ok(predicate) = serde_json::from_str::<Expr<A>>(predicate) else {
+    let Ok(predicate) = serde_json::from_str::<Expr<A>>(&predicate) else {
         return false;
     };
     let spelled = |expr: &Expr<A>| serde_json::to_string(expr).ok();

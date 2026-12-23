@@ -45,13 +45,13 @@ fn should_check_an_index_before_a_column_gets_another_type() {
         );
 
         // Act
-        let changed = outcome(
+        let altered = outcome(
             &fixture,
             &format!("ALTER TABLE a ALTER COLUMN v TYPE {change}"),
         );
 
         // Assert
-        assert_eq!(changed, refusal, "{index}");
+        assert_eq!(altered, refusal, "{index}");
         let unchanged = ids(
             &fixture,
             "SELECT id FROM a WHERE v = '5' OR v = '6' ORDER BY id",
@@ -93,14 +93,14 @@ fn should_give_an_index_the_operators_of_the_new_type_of_a_column() {
         let before = insert(3, 3, "5");
 
         // Act
-        let changed = outcome(
+        let altered = outcome(
             &fixture,
             &format!("ALTER TABLE a ALTER COLUMN v TYPE {to} USING v::{to}"),
         );
 
         // Assert
         let context = format!("{from} to {to}");
-        assert_eq!([before.as_str(), &changed], [DUPLICATE, "ok"], "{context}");
+        assert_eq!([before.as_str(), &altered], [DUPLICATE, "ok"], "{context}");
         let kept = insert(3, 3, "6");
         let new = insert(3, 3, value);
         let repeated = insert(4, 4, value);
@@ -182,4 +182,76 @@ fn should_compute_the_keys_of_the_new_values_of_a_column() {
     // Assert
     assert_eq!(found, Ok(vec![1]));
     assert_eq!([duplicate.as_str(), &accepted], [DUPLICATE, "ok"]);
+}
+
+#[test]
+fn should_derive_the_type_of_an_absolute_value_from_the_new_type() {
+    // Arrange
+    let wide = ["-5000000000", "5000000000", "5000000001"];
+    let precise = ["-2.4", "2.4", "2.3"];
+    let cases = [
+        ("abs(v)", "BIGINT", wide, "ok"),
+        ("@ v", "BIGINT", wide, "ok"),
+        ("abs(v)::bigint", "BIGINT", wide, "ok"),
+        ("abs(v)", "NUMERIC", precise, "ok"),
+        ("@ v", "NUMERIC", precise, "ok"),
+        ("abs(v) + 1", "NUMERIC", precise, "ok"),
+        // This cast was written, so that both are 2.
+        ("abs(v)::bigint", "NUMERIC", precise, DUPLICATE),
+    ];
+
+    for (expression, data_type, [first, equal, other], expected) in cases {
+        let fixture = sql_fixture(
+            "evaluated-index-absolute",
+            &[
+                "CREATE TABLE a (id INT PRIMARY KEY, v INT)",
+                &format!("CREATE UNIQUE INDEX a_v ON a (({expression}))"),
+                "INSERT INTO a VALUES (1, -7)",
+            ],
+        );
+
+        // Act
+        let outcomes = [
+            format!("ALTER TABLE a ALTER COLUMN v TYPE {data_type} USING v::{data_type}"),
+            format!("INSERT INTO a VALUES (2, {first})"),
+            format!("INSERT INTO a VALUES (3, {equal})"),
+            format!("INSERT INTO a VALUES (3, {equal}) ON CONFLICT (({expression})) DO NOTHING"),
+            format!("INSERT INTO a VALUES (4, {other})"),
+        ]
+        .map(|sql| outcome(&fixture, &sql));
+
+        // Assert
+        assert_eq!(
+            outcomes,
+            ["ok", "ok", DUPLICATE, "ok", expected],
+            "{expression} as {data_type}"
+        );
+    }
+}
+
+#[test]
+fn should_change_a_type_after_another_column_of_an_index_is_dropped() {
+    // Arrange
+    let fixture = sql_fixture(
+        "evaluated-index-dropped-column",
+        &[
+            "CREATE TABLE a (id INT PRIMARY KEY, x INT, v INT)",
+            "CREATE UNIQUE INDEX a_sum ON a ((x + v))",
+            "CREATE UNIQUE INDEX a_v ON a ((v + 1))",
+            "INSERT INTO a VALUES (1, 1, 5)",
+        ],
+    );
+
+    // Act
+    let outcomes = [
+        "ALTER TABLE a DROP COLUMN x, ALTER COLUMN v TYPE BIGINT USING v::BIGINT",
+        "INSERT INTO a VALUES (2, 5000000000)",
+        "INSERT INTO a VALUES (3, 5000000000)",
+        "DROP INDEX a_sum",
+    ]
+    .map(|sql| outcome(&fixture, sql));
+
+    // Assert
+    assert_eq!(outcomes[..3], ["ok", "ok", DUPLICATE]);
+    assert_ne!(outcomes[3], "ok");
 }

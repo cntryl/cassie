@@ -1,5 +1,6 @@
 //! Indexes that an earlier release built from untyped values.
 
+use super::entry_prefix;
 use cassie::app::{Cassie, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::config::CassieRuntimeConfig;
 use cassie::sql::ast::{BinaryOp, CastIdentity, CopyFormat, CopyStatement, Expr, FunctionCall};
@@ -111,11 +112,13 @@ impl Server {
     /// Leaves `index` of `table` as an earlier release stored it: a definition
     /// of that release, and no entry for any row, as its keys were NULL.
     fn make_old(&self, table: &str, index: &str, change: impl FnOnce(&mut Json)) {
+        let prefix = entry_prefix(&self.cassie, table, index);
         self.make_definition_old(index, change);
-        for key in self.entries(table) {
+        let entries = self.entries(table);
+        for key in entries.iter().filter(|key| key.starts_with(&prefix)) {
             self.cassie
                 .midge
-                .raw_delete(StorageFamily::Data, &key)
+                .raw_delete(StorageFamily::Data, key)
                 .expect("remove an entry");
         }
     }
@@ -382,7 +385,7 @@ fn should_remove_the_rows_or_the_column_of_an_old_index_that_cannot_be_rebuilt()
         let server = database.start();
 
         // Act
-        let changed = server.outcome(change);
+        let altered = server.outcome(change);
         let outcomes = statements
             .iter()
             .map(|(sql, _)| (*sql, server.outcome(sql)))
@@ -391,7 +394,7 @@ fn should_remove_the_rows_or_the_column_of_an_old_index_that_cannot_be_rebuilt()
         let left = database.start().ids("SELECT id FROM ae ORDER BY id");
 
         // Assert
-        assert_eq!(changed, "ok", "{change}");
+        assert_eq!(altered, "ok", "{change}");
         assert_eq!(outcomes, statements, "{change}");
         assert_eq!(left, ids, "{change}");
     }

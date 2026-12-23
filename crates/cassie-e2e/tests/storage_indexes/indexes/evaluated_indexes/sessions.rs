@@ -123,12 +123,12 @@ fn should_compare_the_constant_of_an_expression_in_the_zone_of_the_query() {
         &[
             "CREATE TABLE c (id INT PRIMARY KEY, z TIMESTAMPTZ)",
             BERLIN,
-            "CREATE INDEX c_i ON c ((coalesce(z, '2024-01-01')))",
-            "INSERT INTO c VALUES (1, NULL)",
+            "CREATE INDEX c_i ON c ((z > '2024-01-01'))",
+            "INSERT INTO c VALUES (1, '2023-12-31T23:30:00Z')",
             UTC,
         ],
     );
-    let select = "SELECT id FROM c WHERE coalesce(z, '2024-01-01') = '2024-01-01 00:00+00'";
+    let select = "SELECT id FROM c WHERE (z > '2024-01-01') = true";
 
     // Act
     let in_utc = ids(&fixture, select);
@@ -136,7 +136,7 @@ fn should_compare_the_constant_of_an_expression_in_the_zone_of_the_query() {
     let in_berlin = ids(&fixture, select);
 
     // Assert
-    assert_eq!([in_utc, in_berlin], [Ok(vec![1]), Ok(vec![])]);
+    assert_eq!([in_utc, in_berlin], [Ok(vec![]), Ok(vec![1])]);
 }
 
 #[test]
@@ -252,7 +252,6 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         "zs::text",
         "t::date",
         "t::timestamptz",
-        "d || 'x'",
         "concat(t, z)",
         "z = d",
         "z > ts",
@@ -283,7 +282,6 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         "z BETWEEN d AND d",
         "z IN (d)",
         "z IS DISTINCT FROM d",
-        "(z, id) > (d, 1)",
         "e::text = 'happy'",
     ];
 

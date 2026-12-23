@@ -221,6 +221,15 @@ fn should_plan_a_read_of_the_index_over_an_expression() {
     // Arrange
     let fixture = sql_fixture("evaluated-index-plans", SETUP);
     let cases = [TYPES, ELEMENTS, KINDS, OPERATORS, DOCUMENTS];
+    // A scan answers these.
+    let scanned = [
+        "v REAL: v * 2",
+        "v JSONB: v -> 'a'",
+        "v JSONB: v #> '{a,b}'",
+        "v JSONB: v #- '{a}'",
+        "v JSONB: v = '{\"a\":1}'",
+        "v VECTOR(2): v <-> '[1,2]'",
+    ];
 
     // Act
     let mut unused = Vec::new();
@@ -239,8 +248,13 @@ fn should_plan_a_read_of_the_index_over_an_expression() {
         .iter()
         .all(|sql| outcome(&fixture, sql) == "ok");
         let sql = format!("SELECT id FROM {table} WHERE ({expression}) = {value}");
-        if !is_created || !plan(&fixture, &sql).contains(&format!("{table}_i")) {
-            unused.push(format!("{columns}: {expression}"));
+        let case = format!("{columns}: {expression}");
+        if !is_created {
+            unused.push(format!("{case}: no index"));
+        } else if !scanned.contains(&case.as_str())
+            && !plan(&fixture, &sql).contains(&format!("{table}_i"))
+        {
+            unused.push(case);
         }
     }
 

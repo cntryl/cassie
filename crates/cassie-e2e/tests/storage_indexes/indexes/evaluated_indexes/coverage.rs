@@ -6,17 +6,6 @@ use cassie::sql::ast::{BinaryOp, Expr};
 use cassie::types::extended::ExtendedType;
 use cassie::types::DataType;
 
-/// The case of each variant. A new variant does not compile until it is listed
-/// with a case, or as one that an index cannot have.
-macro_rules! case_of_each {
-    ($kind:ty, not in an index: [$($never:pat),*], $($variant:pat => $case:literal,)+) => {{
-        let _ = |value: &$kind| match value {
-            $($never)|* | $($variant)|+ => (),
-        };
-        [$($case),+]
-    }};
-}
-
 /// The columns or expressions that no case in `tables` has.
 fn without_a_case<'a>(
     listed: &[&'a str],
@@ -36,7 +25,8 @@ fn has_case(cases: &[Case], listed: &str, text: impl Fn(&Case) -> &'static str) 
 fn should_have_a_case_for_every_type_of_a_column() {
     // Arrange
     let types = case_of_each!(DataType,
-        not in an index: [DataType::Null],
+        // A column cannot have these types.
+        none: [DataType::Null, DataType::JsonPath],
         DataType::SmallInt => "v SMALLINT",
         DataType::Int => "v INT",
         DataType::BigInt => "v BIGINT",
@@ -54,7 +44,6 @@ fn should_have_a_case_for_every_type_of_a_column() {
         DataType::Vector(_) => "v VECTOR(2)",
         DataType::Json => "v JSON",
         DataType::Jsonb => "v JSONB",
-        DataType::JsonPath => "v JSONPATH",
         DataType::Array(_) => "v TEXT[]",
         DataType::Composite(_) => "v pair",
         DataType::Domain(_) => "v amount",
@@ -64,7 +53,7 @@ fn should_have_a_case_for_every_type_of_a_column() {
     );
     let extended = case_of_each!(ExtendedType,
         // A column of this type is a `DataType::Date`.
-        not in an index: [ExtendedType::Date],
+        none: [ExtendedType::Date],
         ExtendedType::Real => "v REAL",
         ExtendedType::Numeric(_) => "v NUMERIC",
         ExtendedType::Inet => "v INET",
@@ -93,10 +82,10 @@ fn should_have_a_case_for_every_type_of_a_column() {
 fn should_have_a_case_for_every_kind_of_expression() {
     // Arrange
     let expressions = case_of_each!(Expr,
-        not in an index: [Expr::Param(_), Expr::Exists(_), Expr::Subquery(_)],
+        none: [Expr::Param(_), Expr::Exists(_), Expr::Subquery(_)],
         Expr::Column(_) => "lower(v)",
         Expr::StringLiteral(_) => "v || '!'",
-        Expr::NumberLiteral(_) => "v * 1.5",
+        Expr::NumberLiteral(_) => "v > 1.5",
         Expr::IntegerLiteral(_) => "v * 2",
         Expr::NumericLiteral(_) => "v > 9223372036854775808",
         Expr::BoolLiteral(_) => "coalesce(v, false)",
@@ -118,7 +107,7 @@ fn should_have_a_case_for_every_kind_of_expression() {
         Expr::Function(_) => "abs(v)",
     );
     let operators = case_of_each!(BinaryOp,
-        not in an index: [],
+        none: [],
         BinaryOp::Eq => "v = '2024-1-31'",
         BinaryOp::NotEq => "v <> 1.0",
         BinaryOp::IsDistinctFrom => "v IS DISTINCT FROM 1.0",
@@ -139,8 +128,8 @@ fn should_have_a_case_for_every_kind_of_expression() {
         BinaryOp::Modulo => "v % 2",
         BinaryOp::Power => "v ^ 2",
         BinaryOp::JsonbKeyExists => "v ? 'a'",
-        BinaryOp::JsonbKeyExistsAny => "v ?| ARRAY['a', 'b']",
-        BinaryOp::JsonbKeyExistsAll => "v ?& ARRAY['a', 'b']",
+        BinaryOp::JsonbKeyExistsAny => "v ?| '{a,b}'::text[]",
+        BinaryOp::JsonbKeyExistsAll => "v ?& '{a,b}'::text[]",
         BinaryOp::JsonPathExists => "v @? '$.a'",
         BinaryOp::JsonPathMatch => "v @@ '$.a == 1'",
         BinaryOp::JsonbDeletePath => "v #- '{a}'",
@@ -152,7 +141,7 @@ fn should_have_a_case_for_every_kind_of_expression() {
         BinaryOp::PgvectorL2 => "v <-> '[1,2]'",
         BinaryOp::PgvectorDot => "v <#> '[1,2]'",
         BinaryOp::Typed { .. } => "v <<= '10.0.0.0/8'",
-        BinaryOp::Quantified { .. } => "v = ANY (ARRAY[1.0, 2.0])",
+        BinaryOp::Quantified { .. } => "v = ANY ('{1.0,2.0}'::numeric[])",
     );
     let tables = [TYPES, ELEMENTS, KINDS, OPERATORS, DOCUMENTS];
 

@@ -8,9 +8,13 @@ use std::sync::Arc;
 
 use cassie_storage::adapter::{NamedRows, RowTraversal};
 
-use super::candidates::{candidate_indexes, candidates_for, FetchCost};
+use super::candidates::{candidates_for, search, FetchCost};
+use super::ordered_rows::FirstRows;
 use super::{Cassie, CassieSession, Expr, LogicalPlan, QueryError, QueryExecutionControls, Value};
 use crate::catalog::collections::CollectionStorageMode;
+use crate::executor::execution::scalar_equality_probe::ControlledScalarCandidates;
+use crate::executor::execution::source::indexes_that_can_name_joined_rows;
+use crate::sql::ast::QuerySource;
 
 /// How a reader gets the values of its rows, which decides how much of a table
 /// it reads in the time that fetching one named row takes.
@@ -45,6 +49,10 @@ impl Reader {
 /// Reading `COLUMNS` of fewer rows than this takes less time than an index does.
 const LEAST_COLUMN_ROWS: u64 = 1024;
 
+/// So few rows are fetched and sorted without looking for the first ones in the
+/// order of an index.
+const FEW: usize = 64;
+
 /// The rows a reader should get.
 pub(in crate::executor::execution) struct RowSelection {
     named: Option<Arc<NamedRows>>,
@@ -55,6 +63,16 @@ impl RowSelection {
     pub(in crate::executor::execution) fn every(otherwise: RowTraversal<'static>) -> Self {
         Self {
             named: None,
+            otherwise,
+        }
+    }
+
+    pub(in crate::executor::execution) fn named(
+        rows: Arc<NamedRows>,
+        otherwise: RowTraversal<'static>,
+    ) -> Self {
+        Self {
+            named: Some(rows),
             otherwise,
         }
     }
@@ -92,17 +110,63 @@ pub(in crate::executor::execution) fn rows_to_read(
     {
         return Ok(every_row);
     }
-    let Some(candidates) = candidates_for(
+    let candidates = search(
         cassie,
         session,
         table,
         (filter, params),
         reader.fetch_cost(),
         controls,
-    )?
-    else {
+        |search, conditions| {
+            if reader == Reader::Rows {
+                if let Some(query) = FirstRows::of(search, plan, filter, params) {
+                    let few = query.needed.saturating_mul(2).max(FEW).min(search.most);
+                    let rows = search.rows_of_all(conditions, &[], few)?.rows();
+                    if rows.is_some() {
+                        return Ok(rows);
+                    }
+                    let rows = search.first_rows(&query, conditions)?;
+                    if rows.is_some() {
+                        return Ok(rows);
+                    }
+                }
+            }
+            Ok(search.rows_of_all(conditions, &[], search.most)?.rows())
+        },
+    )?;
+    let Some(candidates) = candidates else {
         return Ok(every_row);
     };
+    Ok(RowSelection::named(
+        named_rows(cassie, table, candidates),
+        otherwise,
+    ))
+}
+
+/// The rows of `table` that its indexes name for `filter`, when they are few
+/// enough to read them instead of the whole table.
+pub(in crate::executor::execution) fn named_by_indexes(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    filter: (&Expr, &[Value]),
+    controls: &QueryExecutionControls,
+) -> Result<Option<Arc<NamedRows>>, QueryError> {
+    if !is_readable_by_id(cassie, table)
+        || !cassie.reads_one_statement_view(session, table, controls)
+    {
+        return Ok(None);
+    }
+    let cost = Reader::Rows.fetch_cost();
+    let candidates = candidates_for(cassie, session, table, filter, cost, controls)?;
+    Ok(candidates.map(|candidates| named_rows(cassie, table, candidates)))
+}
+
+fn named_rows(
+    cassie: &Cassie,
+    table: &str,
+    candidates: ControlledScalarCandidates,
+) -> Arc<NamedRows> {
     cassie
         .runtime
         .record_read_path_index_candidates(table, candidates.ids.len());
@@ -111,13 +175,7 @@ pub(in crate::executor::execution) fn rows_to_read(
         .into_iter()
         .map(cassie_runtime::controls::QueryMemoryReservation::into_core)
         .collect();
-    Ok(RowSelection {
-        named: Some(Arc::new(NamedRows::new(
-            candidates.ids.into_iter().collect(),
-            memory,
-        ))),
-        otherwise,
-    })
+    Arc::new(NamedRows::new(candidates.ids.into_iter().collect(), memory))
 }
 
 /// The indexes that can name the rows to read for the filter of `plan`. How
@@ -129,12 +187,49 @@ pub(crate) fn indexes_that_can_name_rows(
     params: &[Value],
     controls: &QueryExecutionControls,
 ) -> Result<BTreeSet<String>, QueryError> {
+    if matches!(plan.source, QuerySource::Join { .. }) {
+        return indexes_that_can_name_joined_rows(cassie, session, plan, params, controls);
+    }
     let Some((table, filter)) = filtered_table(cassie, plan) else {
         return Ok(BTreeSet::new());
     };
-    let cost = Reader::Rows.fetch_cost();
-    candidate_indexes(cassie, session, table, (filter, params), cost, controls)
-        .map(Option::unwrap_or_default)
+    indexes_for(
+        cassie,
+        session,
+        table,
+        (filter, params),
+        Some(plan),
+        controls,
+    )
+}
+
+/// The indexes that can name rows of `table` for `filter`, or the first rows
+/// of `ordered`.
+pub(in crate::executor::execution) fn indexes_for(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    (filter, params): (&Expr, &[Value]),
+    ordered: Option<&LogicalPlan>,
+    controls: &QueryExecutionControls,
+) -> Result<BTreeSet<String>, QueryError> {
+    search(
+        cassie,
+        session,
+        table,
+        (filter, params),
+        Reader::Rows.fetch_cost(),
+        controls,
+        |search, conditions| {
+            let mut indexes = search.indexes_for(conditions, &[])?;
+            let first_rows = ordered.and_then(|plan| FirstRows::of(search, plan, filter, params));
+            if let Some(query) = first_rows {
+                indexes.extend(search.ordered_index(&query, conditions)?);
+            }
+            Ok(Some(indexes))
+        },
+    )
+    .map(Option::unwrap_or_default)
 }
 
 /// The only table that `plan` reads, when its rows can be read by their ids,
@@ -142,11 +237,14 @@ pub(crate) fn indexes_that_can_name_rows(
 fn filtered_table<'a>(cassie: &Cassie, plan: &'a LogicalPlan) -> Option<(&'a str, &'a Expr)> {
     let filter = plan.filter.as_ref()?;
     let table = crate::sql::physical_collection(&plan.source)?;
+    is_readable_by_id(cassie, table).then_some((table, filter))
+}
+
+/// Whether `table` stores rows that can be read by their ids.
+pub(in crate::executor::execution) fn is_readable_by_id(cassie: &Cassie, table: &str) -> bool {
     let catalog = &cassie.catalog;
-    let is_readable = catalog.collection_storage_mode(table)
-        == Some(CollectionStorageMode::RowStore)
+    catalog.collection_storage_mode(table) == Some(CollectionStorageMode::RowStore)
         && crate::catalog::virtual_views::schema(table).is_none()
         && catalog.get_view(table).is_none()
-        && catalog.get_materialized_projection(table).is_none();
-    is_readable.then_some((table, filter))
+        && catalog.get_materialized_projection(table).is_none()
 }

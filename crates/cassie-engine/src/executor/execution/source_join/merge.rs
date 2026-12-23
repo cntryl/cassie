@@ -1,7 +1,8 @@
 use super::{
-    accounting, check_timeout, evaluate_scoped_join_on, row_join_key_with_nulls, BatchRow,
-    EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
-    JoinRowsSpec, NumericComparisonDomain, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
+    accounting, check_timeout, evaluate_scoped_join_on,
+    keys::{left_key, right_key},
+    BatchRow, EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
+    JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
 };
 use crate::executor::semantic::SemanticKey;
 use cassie_executor::join::merge_plan::{next_step, MergeStep};
@@ -11,39 +12,24 @@ struct KeyedRow<'a> {
     row: &'a BatchRow,
 }
 
+/// Joins rows whose values in all of `keys` are equal and that pass the whole
+/// `ON` condition.
 pub(super) fn execute_merge_join_with_context(
     env: &SourceExecutionEnv<'_>,
-    keys: &EquiJoinKeys,
+    keys: &[EquiJoinKeys],
     spec: JoinRowsSpec<'_>,
     keyed_probe: impl FnOnce(),
     retention: &JoinRetentionContext<'_>,
 ) -> Result<JoinResult, QueryError> {
-    let _keyed_memory =
-        env.controls
-            .reserve_query_memory(accounting::keyed_rows_bytes_with_nulls::<KeyedRow<'_>>(
-                spec.left_rows,
-                &keys.left,
-                spec.right_rows,
-                &keys.right,
-                keys.domain,
-                keys.nulls_equal,
-            )?)?;
-    let mut left_keyed = keyed_rows(
-        env,
-        spec.left_rows,
-        &keys.left,
-        keys.domain,
-        keys.nulls_equal,
-        retention,
-    )?;
-    let mut right_keyed = keyed_rows(
-        env,
-        spec.right_rows,
-        &keys.right,
-        keys.domain,
-        keys.nulls_equal,
-        retention,
-    )?;
+    let _keyed_memory = env
+        .controls
+        .reserve_query_memory(accounting::keyed_rows_bytes::<KeyedRow>(
+            spec.left_rows,
+            spec.right_rows,
+            keys,
+        )?)?;
+    let mut left_keyed = keyed_rows(env, spec.left_rows, |row| left_key(row, keys), retention)?;
+    let mut right_keyed = keyed_rows(env, spec.right_rows, |row| right_key(row, keys), retention)?;
     keyed_probe();
     check_timeout(env.controls)?;
     // Preserve stable equal-key order; admission includes the native sort scratch.
@@ -180,9 +166,7 @@ impl MergeJoinState {
 fn keyed_rows<'a>(
     env: &SourceExecutionEnv<'_>,
     rows: &'a [BatchRow],
-    key_column: &str,
-    domain: NumericComparisonDomain,
-    nulls_equal: bool,
+    key: impl Fn(&BatchRow) -> Result<Option<SemanticKey>, QueryError>,
     retention: &JoinRetentionContext<'_>,
 ) -> Result<Vec<KeyedRow<'a>>, QueryError> {
     let mut keyed = Vec::new();
@@ -192,8 +176,10 @@ fn keyed_rows<'a>(
     for row in rows {
         check_timeout(env.controls)?;
         retention.before(JoinRetentionPhase::MergeKeyed)?;
-        let key = row_join_key_with_nulls(row, key_column, domain, nulls_equal)?;
-        keyed.push(KeyedRow { key, row });
+        keyed.push(KeyedRow {
+            key: key(row)?,
+            row,
+        });
     }
     Ok(keyed)
 }

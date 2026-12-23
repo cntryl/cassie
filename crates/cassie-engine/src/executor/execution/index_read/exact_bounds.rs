@@ -107,12 +107,7 @@ fn constraint_contains_unsafe_expression_bound(constraint: &ConcreteConstraint) 
         .iter()
         .chain(constraint.lower.iter().map(|bound| &bound.value))
         .chain(constraint.upper.iter().map(|bound| &bound.value))
-        .any(|value| {
-            value.is_number()
-                || value
-                    .as_str()
-                    .is_some_and(crate::types::temporal::is_canonical_timestamp_text)
-        })
+        .any(serde_json::Value::is_number)
 }
 
 pub(super) fn is_zero_number(value: &serde_json::Value) -> bool {

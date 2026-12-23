@@ -113,13 +113,13 @@ fn should_preserve_discrete_string_rank_filter_with_null_semantics() {
         select(&four, "ASC", fractions),
         Value::Json(serde_json::json!(["a", "d"]))
     );
-    let original = [
+    let timestamps_as_text = [
         row(Value::String("2020-01-01T00:00:00Z".into()), true),
         row(Value::String("2020-01-01T00:00:00.000000Z".into()), true),
     ];
     assert_eq!(
-        select(&original, "ASC", Value::Float64(1.0)),
-        original[1].get("value").unwrap().clone()
+        select(&timestamps_as_text, "ASC", Value::Float64(1.0)),
+        Value::String("2020-01-01T00:00:00Z".into())
     );
 }
 

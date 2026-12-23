@@ -54,8 +54,8 @@ fn rewrite_arguments(args: &mut [Expr], field_types: &FieldTypeMap) -> Result<()
         .try_for_each(|argument| cast_literal(argument, &target))
 }
 
-fn rewrite_expression(expr: &mut Expr, field_types: &FieldTypeMap) -> Result<(), CassieError> {
-    expr.try_visit_children_mut(|child| rewrite_expression(child, field_types))?;
+fn rewrite(expr: &mut Expr, field_types: &FieldTypeMap) -> Result<(), CassieError> {
+    expr.try_visit_children_mut(|child| rewrite(child, field_types))?;
     match expr {
         Expr::Case {
             operand,
@@ -97,32 +97,14 @@ pub(super) fn rewrite_select(
     select: &mut SelectStatement,
     field_types: &FieldTypeMap,
 ) -> Result<(), CassieError> {
+    super::clauses::try_visit(select, &mut |expr| rewrite(expr, field_types))?;
     for item in &mut select.projection {
         match item {
-            SelectItem::Expr { expr, .. } => rewrite_expression(expr, field_types)?,
-            SelectItem::Function { function, .. } => {
-                for expression in function.expressions_mut() {
-                    rewrite_expression(expression, field_types)?;
-                }
-                if is_conditional(&function.name) {
-                    rewrite_arguments(&mut function.args, field_types)?;
-                }
+            SelectItem::Function { function, .. } if is_conditional(&function.name) => {
+                rewrite_arguments(&mut function.args, field_types)?;
             }
-            SelectItem::Column { .. }
-            | SelectItem::Wildcard
-            | SelectItem::WindowFunction { .. } => {}
+            _ => {}
         }
-    }
-    for expression in select
-        .filter
-        .iter_mut()
-        .chain(&mut select.having)
-        .chain(&mut select.group_by)
-    {
-        rewrite_expression(expression, field_types)?;
-    }
-    for order in &mut select.order {
-        rewrite_expression(&mut order.expr, field_types)?;
     }
     Ok(())
 }

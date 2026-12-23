@@ -462,7 +462,6 @@ impl Rewriter<'_> {
 
     /// Whether `value` is written as a constant that keys of `data_type` hold.
     fn is_of(&self, data_type: &DataType, value: &Expr) -> bool {
-        let is_plain_text = |text: &str| !crate::types::temporal::is_canonical_timestamp_text(text);
         match data_type {
             DataType::SmallInt | DataType::Int | DataType::BigInt => match value {
                 Expr::IntegerLiteral(_) => true,
@@ -470,10 +469,8 @@ impl Rewriter<'_> {
                 _ => false,
             },
             DataType::Text | DataType::Varchar { .. } => match value {
-                Expr::StringLiteral(text) => is_plain_text(text),
-                Expr::Param(index) => {
-                    matches!(self.params.get(*index), Some(Value::String(text)) if is_plain_text(text))
-                }
+                Expr::StringLiteral(_) => true,
+                Expr::Param(index) => matches!(self.params.get(*index), Some(Value::String(_))),
                 _ => false,
             },
             _ => false,

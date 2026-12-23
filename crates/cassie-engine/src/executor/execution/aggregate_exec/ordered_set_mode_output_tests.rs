@@ -69,21 +69,27 @@ fn run(values: &[Value], direction: &str) -> (Value, Vec<ModeProgress>) {
 }
 
 #[test]
-fn should_preserve_string_ties_strict_winners_with_first_equal_representative() {
+fn should_preserve_string_ties_with_strict_winners() {
     // Arrange
     let strings = ["b", "a", "b", "a"].map(|value| Value::String(value.into()));
     let winner = ["a", "a", "b", "b", "b"].map(|value| Value::String(value.into()));
-    let legacy = "2020-01-01T00:00:00Z";
-    let fixed = "2020-01-01T00:00:00.000000Z";
-    let equivalent = [Value::String(legacy.into()), Value::String(fixed.into())];
+    let whole = "2020-01-01T00:00:00Z";
+    let fraction = "2020-01-01T00:00:00.000000Z";
+    let timestamps_as_text = [whole, fraction].map(|value| Value::String(value.into()));
 
     // Act / Assert
     // Assert
     assert_eq!(run(&strings, "ASC").0, Value::String("a".into()));
     assert_eq!(run(&strings, "DESC").0, Value::String("b".into()));
     assert_eq!(run(&winner, "ASC").0, Value::String("b".into()));
-    assert_eq!(run(&equivalent, "ASC").0, Value::String(legacy.into()));
-    assert_eq!(run(&equivalent, "DESC").0, Value::String(legacy.into()));
+    assert_eq!(
+        run(&timestamps_as_text, "ASC").0,
+        Value::String(fraction.into())
+    );
+    assert_eq!(
+        run(&timestamps_as_text, "DESC").0,
+        Value::String(whole.into())
+    );
 }
 
 #[test]

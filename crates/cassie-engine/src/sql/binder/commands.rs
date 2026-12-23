@@ -275,13 +275,6 @@ fn bind_update_filter(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    if let Some(filter) = statement.filter.as_mut() {
-        let field_types = crate::sql::source_field_type_map(
-            &crate::sql::ast::QuerySource::Collection(statement.table.clone()),
-            catalog,
-        );
-        super::select::canonicalize_typed_predicate_literals(filter, &field_types)?;
-    }
     super::json_predicates::rewrite_filter(statement.filter.as_mut(), schema);
     bind_boolean_filter(
         statement.filter.as_mut(),
@@ -343,13 +336,6 @@ pub(super) fn bind_delete(
 
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
     super::own_qualifier::strip_delete_own_qualifiers(&mut statement);
-    if let Some(filter) = statement.filter.as_mut() {
-        let field_types = crate::sql::source_field_type_map(
-            &crate::sql::ast::QuerySource::Collection(statement.table.clone()),
-            catalog,
-        );
-        super::select::canonicalize_typed_predicate_literals(filter, &field_types)?;
-    }
     super::json_predicates::rewrite_filter(statement.filter.as_mut(), &schema);
     bind_boolean_filter(
         statement.filter.as_mut(),

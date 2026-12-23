@@ -15,6 +15,7 @@ pub(super) struct TransactionCatalogViews {
     sql: Option<(u64, Arc<ControlledCatalogSnapshot>)>,
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
     untracked_ddl_dependencies: bool,
+    row_dependent_ddl: bool,
 }
 
 #[derive(Debug)]
@@ -243,6 +244,15 @@ impl CassieSession {
             .lock()
             .catalog_views
             .untracked_ddl_dependencies = true;
+    }
+
+    /// The pending change also holds data that it computed from rows.
+    pub(crate) fn mark_row_dependent_ddl(&self) {
+        self.transaction.lock().catalog_views.row_dependent_ddl = true;
+    }
+
+    pub(crate) fn catalog_changes_are_row_independent(&self) -> bool {
+        !self.transaction.lock().catalog_views.row_dependent_ddl
     }
 
     pub(crate) fn catalog_supports_table_rebase(&self) -> bool {

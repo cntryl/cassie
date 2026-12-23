@@ -12,9 +12,11 @@ mod database_scope;
 mod delta;
 mod guards;
 mod rebase;
+mod row_writes;
 
 pub use delta::capture_delta_snapshot;
 pub use rebase::can_rebase_table_publication;
+pub use row_writes::can_rebase_over_row_writes;
 
 use guards::CatalogReadGuards;
 

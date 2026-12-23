@@ -54,6 +54,7 @@ pub(super) fn allocate(
             qualifier: carrier.clone(),
             fields: Vec::new(),
             reserved_identity: false,
+            identities: Vec::new(),
             hidden: Vec::new(),
             nullable: false,
             qualifier_only: true,

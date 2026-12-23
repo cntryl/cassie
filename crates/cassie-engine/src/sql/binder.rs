@@ -94,6 +94,8 @@ use cassie_runtime::CassieError;
 struct CteBinding {
     visible: Vec<String>,
     row_fields: Vec<FieldSchema>,
+    /// Positions of the row identities that a `*` passed on as `id`.
+    identities: Vec<usize>,
 }
 
 #[path = "binder/inner_qualifiers.rs"]
@@ -103,6 +105,8 @@ mod references;
 #[path = "binder/scope.rs"]
 mod scope;
 use scope::CteScope;
+#[path = "binder/identity_origin.rs"]
+mod identity_origin;
 #[path = "binder/initial.rs"]
 mod initial;
 pub use initial::{bind, bind_with_context};
@@ -392,6 +396,7 @@ pub(crate) fn bind_with_outer_ctes(
                             nullable: true,
                         })
                         .collect(),
+                    identities: Vec::new(),
                 },
             )
         })

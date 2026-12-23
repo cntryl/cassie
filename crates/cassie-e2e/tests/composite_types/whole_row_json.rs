@@ -296,3 +296,74 @@ fn should_keep_the_declared_id_of_a_starred_join_with_a_table_without_one() {
         assert_eq!(starred, (5, Some(Value::Int64(7))), "{from}");
     }
 }
+
+/// Every way to write a relation with the columns of `n1`, which has no `id`.
+const WITHOUT_ID: [&str; 21] = [
+    "n1",
+    "n1 d",
+    "(SELECT * FROM n1) d",
+    "(SELECT * FROM n1 ORDER BY k LIMIT 5) d",
+    "(SELECT DISTINCT * FROM n1) d",
+    "(SELECT * FROM n1 UNION SELECT * FROM n1) d",
+    "(SELECT * FROM n1 WHERE k = 1 UNION ALL SELECT * FROM n1 WHERE k = 2) d",
+    "(SELECT n1.* FROM n1) d",
+    "(SELECT * FROM n1 a) d",
+    "(SELECT a.* FROM n1 a) d",
+    "(SELECT e.* FROM (SELECT * FROM n1) e) d",
+    "(SELECT e.* FROM (SELECT a.* FROM n1 a) e) d",
+    "(SELECT * FROM n1 a JOIN n2 b ON b.z = a.k) d",
+    "(WITH c AS (SELECT a.* FROM n1 a) SELECT * FROM c) d",
+    "(SELECT k, u, note FROM n1) d",
+    "(SELECT * FROM (SELECT * FROM n1) e) d",
+    "(SELECT * FROM n1 JOIN n2 ON n2.z = n1.k) d",
+    "(WITH c AS (SELECT * FROM n1) SELECT * FROM c) d",
+    "(SELECT *, 1 AS one FROM n1) d",
+    "n1_view",
+    "c1",
+];
+
+#[test]
+fn should_keep_the_declared_id_beside_every_form_of_a_relation_without_one() {
+    // Arrange
+    let fixture = fixture("whole-row-json-id-forms");
+    for sql in [
+        "CREATE TABLE n1 (k INT PRIMARY KEY, u BIGINT, note TEXT)",
+        "CREATE TABLE n2 (z INT PRIMARY KEY, extra TEXT)",
+        "CREATE TABLE i1 (id INT PRIMARY KEY, email TEXT)",
+        "INSERT INTO n1 VALUES (1, 7, 'x')",
+        "INSERT INTO n2 VALUES (1, 'e')",
+        "INSERT INTO i1 VALUES (7, 'ann')",
+        "CREATE VIEW n1_view AS SELECT k, u, note FROM n1",
+    ] {
+        fixture.execute(sql).expect(sql);
+    }
+    let mut wrong = Vec::new();
+
+    // Act
+    for side in WITHOUT_ID {
+        let name = side.rsplit(' ').next().expect("a name");
+        for from in [
+            format!("{side} JOIN i1 ON i1.id = {name}.u"),
+            format!("i1 JOIN {side} ON i1.id = {name}.u"),
+            format!("{side} JOIN i1 i ON i.id = {name}.u"),
+            format!("i1 i JOIN {side} ON i.id = {name}.u"),
+        ] {
+            let with = "WITH c1 AS (SELECT * FROM n1)";
+            for sql in [
+                format!("{with} SELECT to_jsonb(q) ->> 'id' FROM (SELECT * FROM {from}) q"),
+                format!("{with} SELECT to_jsonb(q) ->> 'email' FROM (SELECT * FROM {from}) q"),
+                format!("{with}, q AS (SELECT * FROM {from}) SELECT to_jsonb(q) ->> 'id' FROM q"),
+                format!("{with} SELECT to_jsonb(r) ->> 'id' FROM (SELECT q.* FROM (SELECT * FROM {from}) q) r"),
+            ] {
+                let expected = if sql.contains("'email'") { "ann" } else { "7" };
+                let found = answer(&fixture, &sql);
+                if found != expected {
+                    wrong.push(format!("{found}: {sql}"));
+                }
+            }
+        }
+    }
+
+    // Assert
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}

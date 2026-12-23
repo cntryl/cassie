@@ -138,11 +138,24 @@ fn relation_row_fields<A>(
         let same = |(_, other): &&(String, String)| other == physical;
         fields[..until].iter().filter(same).count()
     };
+    let is_identity = |index: usize| namespace.identities.contains(&index);
+    let has_declared_id = fields
+        .iter()
+        .enumerate()
+        .any(|(index, (visible, physical))| {
+            visible == "id" && physical != "_id" && !is_identity(index)
+        });
     fields
         .iter()
         .enumerate()
-        // The identity of a table without an `id` is no column of its row.
-        .filter(|(_, (_, physical))| !(namespace.reserved_identity && physical == "_id"))
+        // The identity of a table without an `id` is no column of its row, also
+        // after the `*` of a derived table has passed it on as `id`.
+        .filter(|(index, (visible, physical))| {
+            let held_as_identity =
+                physical == "_id" && (namespace.reserved_identity || visible == "id");
+            let passed_on = has_declared_id && visible == "id" && is_identity(*index);
+            !(held_as_identity || passed_on)
+        })
         .map(|(index, (visible, physical))| {
             // A name that repeats in a derived table finds only one of its
             // columns, so each of them goes by its position.

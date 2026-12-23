@@ -14,6 +14,7 @@ pub fn namespace(
             .map(|&(visible, physical)| (visible.to_owned(), physical.to_owned()))
             .collect(),
         reserved_identity,
+        identities: Vec::new(),
         hidden: Vec::new(),
         qualifier_only: false,
         nullable: false,

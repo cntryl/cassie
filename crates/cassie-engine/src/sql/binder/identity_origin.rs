@@ -1,0 +1,232 @@
+//! Which columns of a derived row are the hidden row identity of a table.
+//!
+//! `SELECT n.* FROM n` and `SELECT * FROM n AS a` pass the identity of a table
+//! without an `id` on as a column called `id`. Beside a declared `id` that
+//! column must not stand for it in the whole row.
+
+use super::{Catalog, CommonTableExpression, CteQuery, CteScope, HashMap, QuerySource};
+use super::{SelectItem, SelectStatement};
+use crate::sql::projection_slot::ProjectionSlot;
+use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
+
+/// A column as a row holds it.
+#[derive(Clone)]
+struct Held {
+    qualifier: Option<String>,
+    name: String,
+    identity: bool,
+}
+
+/// The columns of each CTE in scope.
+type Scope = HashMap<String, Vec<Held>>;
+
+/// The positions of the row identities among the columns `fields` of `source`,
+/// given as visible and physical names.
+pub(super) fn positions(
+    source: &QuerySource,
+    fields: &[(String, String)],
+    scope: &CteScope<'_>,
+    catalog: &Catalog,
+) -> Vec<usize> {
+    let ids = fields.iter().filter(|(name, _)| is_legacy_id_column(name));
+    if ids.count() < 2 {
+        return Vec::new();
+    }
+    let held = source_columns(source, &outer_scope(scope), catalog);
+    identities(held.as_deref(), fields.len())
+}
+
+/// The positions of the row identities among the `width` columns of `cte`.
+pub(super) fn cte_positions(
+    cte: &CommonTableExpression,
+    width: usize,
+    scope: &CteScope<'_>,
+    catalog: &Catalog,
+) -> Vec<usize> {
+    let held = cte_columns(cte, &outer_scope(scope), catalog);
+    identities(held.as_deref(), width)
+}
+
+fn identities(held: Option<&[Held]>, width: usize) -> Vec<usize> {
+    held.filter(|held| held.len() == width)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, column)| column.identity.then_some(index))
+        .collect()
+}
+
+fn outer_scope(scope: &CteScope<'_>) -> Scope {
+    scope
+        .iter()
+        .map(|(name, binding)| {
+            let fields = binding.row_fields.iter().enumerate();
+            let held = fields.map(|(index, field)| Held {
+                qualifier: None,
+                identity: is_row_identity_column(&field.name)
+                    || binding.identities.contains(&index),
+                name: field.name.clone(),
+            });
+            (name.clone(), held.collect())
+        })
+        .collect()
+}
+
+fn cte_columns(cte: &CommonTableExpression, scope: &Scope, catalog: &Catalog) -> Option<Vec<Held>> {
+    let statement = match &cte.query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    let body = super::cte_bodies::select_view(statement)?;
+    let mut held = output_columns(&body, scope, catalog)?;
+    if !cte.aliases.iter().any(|alias| alias == "*") {
+        for (column, alias) in held.iter_mut().zip(&cte.aliases) {
+            column.name.clone_from(alias);
+        }
+    }
+    let search = cte.search.iter().map(|search| &search.sequence_column);
+    let cycle = cte.cycle.iter();
+    let cycle = cycle.flat_map(|cycle| [&cycle.mark_column, &cycle.path_column]);
+    held.extend(search.chain(cycle).map(|name| real(name.clone())));
+    Some(held)
+}
+
+/// The columns that `select` returns, or `None` for a source not known here.
+fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) -> Option<Vec<Held>> {
+    let mut scope = outer.clone();
+    for cte in &select.ctes {
+        let held = cte_columns(cte, &scope, catalog)?;
+        scope.insert(cte.name.clone(), held);
+    }
+    let source = source_columns(&select.source, &scope, catalog)?;
+    let mut held = Vec::new();
+    for item in &select.projection {
+        match item {
+            SelectItem::Wildcard => held.extend(starred(&source)),
+            SelectItem::Column { name, .. }
+                if ColumnIdentifierPath::is_qualified_wildcard(name) =>
+            {
+                return None;
+            }
+            SelectItem::Column { name, alias } => held.push(Held {
+                qualifier: None,
+                identity: is_identity(name, &source),
+                name: alias.clone().unwrap_or_else(|| final_name(name)),
+            }),
+            SelectItem::Expr { alias, .. }
+            | SelectItem::Function { alias, .. }
+            | SelectItem::WindowFunction { alias, .. } => {
+                held.push(real(alias.clone().unwrap_or_default()));
+            }
+        }
+    }
+    if let Some(set) = &select.set {
+        let right = output_columns(&set.right, &scope, catalog)?;
+        for (column, right) in held.iter_mut().zip(right) {
+            column.identity &= right.identity;
+        }
+    }
+    Some(held)
+}
+
+/// What `*` returns of a row: with an `id`, no column held as `_id`.
+fn starred(source: &[Held]) -> Vec<Held> {
+    let has_id = source
+        .iter()
+        .any(|column| is_legacy_id_column(&column.name));
+    let shown = source.iter();
+    shown
+        .filter(|column| !(has_id && is_row_identity_column(&column.name)))
+        .cloned()
+        .collect()
+}
+
+fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Option<Vec<Held>> {
+    let (held, qualifier) = match source {
+        QuerySource::Collection(name) => {
+            let local = crate::sql::cte_identity::reference_name(name);
+            if let Some(held) = local.and_then(|local| scope.get(local)) {
+                (held.clone(), name.to_string())
+            } else {
+                let fields = super::wildcard::relation_fields(catalog, name).ok()?;
+                let held = fields.into_iter().map(|field| Held {
+                    identity: is_row_identity_column(&field.name),
+                    ..real(field.name)
+                });
+                (held.collect(), name.to_string())
+            }
+        }
+        QuerySource::Cte(name) => {
+            let qualifier = crate::sql::cte_identity::qualifier(name);
+            (scope.get(name)?.clone(), qualifier)
+        }
+        QuerySource::Subquery { select, alias, .. } => {
+            (output_columns(select, scope, catalog)?, alias.clone())
+        }
+        QuerySource::Aliased { source, alias, .. } => (
+            source_columns(source, scope, catalog)?,
+            cassie_binder::aliases::qualifier(alias),
+        ),
+        QuerySource::TableSample { source, .. } => return source_columns(source, scope, catalog),
+        QuerySource::Join { left, right, .. } => {
+            let mut held = source_columns(left, scope, catalog)?;
+            held.extend(source_columns(right, scope, catalog)?);
+            return Some(held);
+        }
+        QuerySource::SingleRow => return Some(Vec::new()),
+        QuerySource::Values { rows } => (
+            super::values::names(rows).map(real).collect(),
+            String::new(),
+        ),
+        QuerySource::TableFunction { name, .. } => {
+            let columns = super::select::table_function_columns(source).into_iter();
+            (columns.map(|(name, _)| real(name)).collect(), name.clone())
+        }
+    };
+    let qualifier = qualifier_of(&format!("{qualifier}.id"));
+    let with_qualifier = |column: Held| Held {
+        qualifier: qualifier.clone(),
+        ..column
+    };
+    Some(held.into_iter().map(with_qualifier).collect())
+}
+
+/// Whether the bound column reference `name` reads a row identity of `source`.
+fn is_identity(name: &str, source: &[Held]) -> bool {
+    let slot = ProjectionSlot::parse(name);
+    let (column, occurrence) = slot.map_or((name, 0), |slot| (slot.column, slot.occurrence));
+    let read = final_name(column);
+    if is_row_identity_column(&read) {
+        return true;
+    }
+    if !is_legacy_id_column(&read) {
+        return false;
+    }
+    let qualifier = qualifier_of(column);
+    let own = |held: &&Held| qualifier.is_none() || held.qualifier == qualifier;
+    let mut ids = source.iter().filter(own).filter(|held| {
+        // Without a declared `id` that name reads the identity.
+        is_legacy_id_column(&held.name) || held.identity
+    });
+    ids.nth(occurrence).is_some_and(|held| held.identity)
+}
+
+fn real(name: String) -> Held {
+    Held {
+        qualifier: None,
+        name,
+        identity: false,
+    }
+}
+
+fn final_name(name: &str) -> String {
+    ColumnIdentifierPath::parse(name)
+        .map_or_else(|_| name.to_owned(), |path| path.final_name().to_owned())
+}
+
+fn qualifier_of(name: &str) -> Option<String> {
+    ColumnIdentifierPath::parse(name)
+        .ok()?
+        .namespace_qualifier()
+}

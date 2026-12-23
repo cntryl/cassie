@@ -65,7 +65,20 @@ pub(super) fn columns(
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             return columns(source, aliases, catalog, scope);
         }
-        QuerySource::Subquery { select, .. } => (subquery_names(select, catalog, scope)?, false),
+        QuerySource::Subquery { select, .. } => {
+            let names = subquery_names(select, catalog, scope)?;
+            let identities = super::wildcard::identities(source, &names, scope, catalog);
+            let fields = names.iter().enumerate().map(|(index, name)| {
+                let physical = if identities.contains(&index) {
+                    "_id"
+                } else {
+                    name.as_str()
+                };
+                (name.as_str(), physical)
+            });
+            return alias_semantics::ordered_fields(fields, aliases)
+                .map_err(alias_resolution_error);
+        }
         QuerySource::TableFunction { .. } => (
             super::select::table_function_columns(source)
                 .into_iter()
@@ -111,6 +124,7 @@ fn namespaces(
                     "duplicate relation alias '{name}'"
                 )));
             }
+            let fields = columns(source, column_aliases, catalog, scope)?;
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
@@ -120,7 +134,8 @@ fn namespaces(
                 },
                 name,
                 qualifier: alias_semantics::qualifier(alias),
-                fields: columns(source, column_aliases, catalog, scope)?,
+                identities: super::identity_origin::positions(source, &fields, scope, catalog),
+                fields,
                 reserved_identity: base_identity(source, catalog, scope),
             });
         }
@@ -150,17 +165,20 @@ fn namespaces(
             name: name.to_string(),
             qualifier: name.to_string(),
             hidden: Vec::new(),
+            identities: Vec::new(),
             fields: columns(source, &[], catalog, scope)?,
             reserved_identity: base_identity(source, catalog, scope),
         }),
         QuerySource::Cte(name) => {
+            let fields = columns(source, &[], catalog, scope)?;
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
                 name: name.clone(),
                 qualifier: crate::sql::cte_identity::qualifier(name),
                 hidden: Vec::new(),
-                fields: columns(source, &[], catalog, scope)?,
+                identities: super::identity_origin::positions(source, &fields, scope, catalog),
+                fields,
                 reserved_identity: base_identity(source, catalog, scope),
             });
         }
@@ -171,19 +189,24 @@ fn namespaces(
                 name: name.clone(),
                 qualifier: name.clone(),
                 hidden: Vec::new(),
+                identities: Vec::new(),
                 fields: columns(source, &[], catalog, scope)?,
                 reserved_identity: base_identity(source, catalog, scope),
             });
         }
-        QuerySource::Subquery { alias, .. } => result.push(Namespace {
-            nullable: false,
-            qualifier_only: false,
-            name: alias.clone(),
-            qualifier: alias.clone(),
-            hidden: Vec::new(),
-            fields: columns(source, &[], catalog, scope)?,
-            reserved_identity: false,
-        }),
+        QuerySource::Subquery { alias, .. } => {
+            let fields = columns(source, &[], catalog, scope)?;
+            result.push(Namespace {
+                nullable: false,
+                qualifier_only: false,
+                name: alias.clone(),
+                qualifier: alias.clone(),
+                hidden: Vec::new(),
+                identities: super::identity_origin::positions(source, &fields, scope, catalog),
+                fields,
+                reserved_identity: false,
+            });
+        }
         QuerySource::Values { .. } | QuerySource::SingleRow => {}
     }
     Ok(())
@@ -620,35 +643,6 @@ fn declares_id(spaces: &[Namespace]) -> bool {
             ColumnIdentifierPath::parse(physical)
                 .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
         })
-}
-
-/// The positions in `fields`, the columns of `source`, that `*` leaves out:
-/// the row identities that the declared `id` of a joined relation hides.
-pub(super) fn hidden_identities(
-    fields: &[crate::types::FieldSchema],
-    source: &QuerySource,
-    catalog: &Catalog,
-    scope: &CteScope<'_>,
-) -> Vec<usize> {
-    let is_id = |field: &&crate::types::FieldSchema| {
-        crate::types::row_identity::is_legacy_id_column(&field.name)
-    };
-    let mut spaces = Vec::new();
-    if !matches!(source, QuerySource::Join { .. })
-        || fields.iter().filter(is_id).count() < 2
-        || namespaces(source, catalog, scope, &mut spaces).is_err()
-        || !declares_id(&spaces)
-    {
-        return Vec::new();
-    }
-    let columns = spaces.iter().flat_map(|space| &space.fields);
-    if columns.clone().count() != fields.len() {
-        return Vec::new();
-    }
-    columns
-        .enumerate()
-        .filter_map(|(index, (_, physical))| (physical == "_id").then_some(index))
-        .collect()
 }
 
 fn expand_wildcard(

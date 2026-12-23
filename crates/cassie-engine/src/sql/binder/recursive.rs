@@ -75,6 +75,7 @@ pub(super) fn bind_recursive_cte_query(
         super::CteBinding {
             visible,
             row_fields,
+            identities: Vec::new(),
         },
     );
 

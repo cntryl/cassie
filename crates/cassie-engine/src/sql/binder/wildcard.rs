@@ -33,6 +33,62 @@ pub(crate) fn source_row_fields(
     source_fields(source, scope, catalog, user_functions, &[], None)
 }
 
+/// The positions of the row identities among the output columns `names` of the
+/// derived table `source`. Its rows hold them as `_id`, whatever they are called.
+pub(super) fn identities(
+    source: &QuerySource,
+    names: &[String],
+    scope: &HashMap<String, super::CteBinding>,
+    catalog: &Catalog,
+) -> Vec<usize> {
+    if !names.iter().any(|name| is_legacy_id_column(name)) {
+        return Vec::new();
+    }
+    let scope = scope
+        .iter()
+        .map(|(name, binding)| (name.clone(), binding.row_fields.clone()))
+        .collect();
+    let held = source_row_fields(source, &scope, catalog, &HashMap::new()).unwrap_or_default();
+    if held.len() != names.len() {
+        return Vec::new();
+    }
+    positions(&held, |field| is_row_identity_column(&field.name))
+}
+
+/// The positions of the inferred columns `fields` of `source` that `*` leaves
+/// out: the row identities, if a joined relation has a real `id`.
+pub(super) fn hidden_identities(
+    fields: &[FieldSchema],
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    outer: &HashMap<String, Schema>,
+    catalog: &Catalog,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+) -> Vec<usize> {
+    let ids = positions(fields, |field| is_legacy_id_column(&field.name));
+    if ids.len() < 2 {
+        return Vec::new();
+    }
+    let outer = outer
+        .iter()
+        .map(|(name, schema)| (name.clone(), schema.fields.clone()))
+        .collect();
+    let held = cte_scope(ctes, &outer, catalog, user_functions, &[])
+        .and_then(|scope| source_row_fields(source, &scope, catalog, user_functions))
+        .unwrap_or_default();
+    if held.len() != fields.len() || !held.iter().any(|field| is_legacy_id_column(&field.name)) {
+        return Vec::new();
+    }
+    positions(&held, |field| is_row_identity_column(&field.name))
+}
+
+fn positions(fields: &[FieldSchema], wanted: impl Fn(&FieldSchema) -> bool) -> Vec<usize> {
+    let fields = fields.iter().enumerate();
+    fields
+        .filter_map(|(index, field)| wanted(field).then_some(index))
+        .collect()
+}
+
 pub(crate) fn cte_row_fields(
     cte: &CommonTableExpression,
     scope: &HashMap<String, Vec<FieldSchema>>,
@@ -547,7 +603,10 @@ fn lookup_cte_schemas(scope: &WildcardScope) -> HashMap<String, Schema> {
         .collect()
 }
 
-fn relation_fields(catalog: &Catalog, name: &str) -> Result<Vec<FieldSchema>, CassieError> {
+pub(super) fn relation_fields(
+    catalog: &Catalog,
+    name: &str,
+) -> Result<Vec<FieldSchema>, CassieError> {
     let mut fields = relation_output_schema(catalog, name)?.fields;
     // Only a base table without a declared `id` field carries the internal
     // row identity; views, materialized projections and catalog views emit

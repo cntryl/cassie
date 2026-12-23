@@ -42,6 +42,7 @@ fn main() {
                 .map(|i| (format!("item_{i}"), format!("field_{i}")))
                 .collect(),
             reserved_identity: false,
+            identities: Vec::new(),
             hidden: Vec::new(),
             qualifier_only: false,
             nullable: false,

@@ -209,7 +209,12 @@ fn update_matched_rows(
     };
     if rows_are_independent(context)? {
         for row in matched_rows {
-            apply_update_row(context, &scope, prepare_update_row(context, row)?, returning)?;
+            apply_update_row(
+                context,
+                &scope,
+                prepare_update_row(context, row)?,
+                returning,
+            )?;
         }
         return Ok(());
     }

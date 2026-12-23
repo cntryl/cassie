@@ -370,12 +370,14 @@ impl PendingUpsert<'_> {
                 "another transaction owns the conflicting row".into(),
             ))
         };
+        let children = super::dml_referential_actions::ChildRows::default();
         let scope = ExecutionScope {
             cassie: working_cassie,
             session: Some(batch.session()),
             params,
             user_functions: functions,
             controls,
+            children: &children,
         };
         let result = super::dml::execute_prepared_insert(&scope, statement, prepared, &claim_row);
         if let Some(blocked) = blocked.take() {

@@ -523,3 +523,7 @@ fn rename_column(source: &mut ConflictSource, current_key: &str, next: &str) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "conflict_intents_tests.rs"]
+mod tests;

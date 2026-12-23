@@ -408,6 +408,9 @@ impl Cassie {
             if untracked {
                 session.mark_untracked_ddl_dependencies();
             }
+            if untracked && !changes_only_definitions(&parsed.statement) {
+                session.mark_row_dependent_ddl();
+            }
         }
         let mut scoped_cassie = self.clone();
         scoped_cassie.metadata_write_catalog = session
@@ -901,6 +904,20 @@ impl Cassie {
 /// catalog maps it compares. An identity restart moves only a sequence
 /// cursor, which the comparison ignores, and a type change's USING
 /// expression is not classified.
+/// Whether an untracked statement stages definitions, and rows only of the
+/// tables it defines. `TRUNCATE` and the refresh commands instead replace data
+/// that a concurrent write also maintains.
+fn changes_only_definitions(statement: &QueryStatement) -> bool {
+    matches!(
+        statement,
+        QueryStatement::CreateTable(_)
+            | QueryStatement::AlterTable(_)
+            | QueryStatement::AlterIndex(_)
+            | QueryStatement::AlterSchema(_)
+            | QueryStatement::Type(_)
+    )
+}
+
 fn alter_table_effects_are_tracked(operation: &crate::sql::AlterTableOperation) -> bool {
     use crate::sql::AlterTableOperation;
     match operation {

@@ -39,17 +39,7 @@ where
     A: Clone,
     C: SnapshotControls<ExpressionAttachment = A>,
 {
-    let (live, base, staged) = loop {
-        controls.check_interruption()?;
-        if let (Some(live), Some(base), Some(staged)) = (
-            CatalogReadGuards::try_from(live_state),
-            CatalogReadGuards::try_from(base_state),
-            CatalogReadGuards::try_from(staged_state),
-        ) {
-            break (live, base, staged);
-        }
-        std::thread::yield_now();
-    };
+    let (live, base, staged) = publication_guards(live_state, base_state, staged_state, controls)?;
     let mut pending = PublicationScope::<C>::new(controls)?;
     let mut published = PublicationScope::<C>::new(controls)?;
     if !base.collect_table_changes(&staged, owner, controls, &mut pending, Side::Staged)?
@@ -88,6 +78,36 @@ where
         }
     }
     staged.new_index_identities_are_free(&base, &live, &owner.name, controls)
+}
+
+type PublicationGuards<'a, A> = (
+    CatalogReadGuards<'a, A>,
+    CatalogReadGuards<'a, A>,
+    CatalogReadGuards<'a, A>,
+);
+
+/// Read guards of the live, base and staged catalogs, held together.
+pub(super) fn publication_guards<'a, A, C>(
+    live_state: &'a CatalogState<A>,
+    base_state: &'a CatalogState<A>,
+    staged_state: &'a CatalogState<A>,
+    controls: &C,
+) -> Result<PublicationGuards<'a, A>, C::Error>
+where
+    A: Clone,
+    C: SnapshotControls<ExpressionAttachment = A>,
+{
+    loop {
+        controls.check_interruption()?;
+        if let (Some(live), Some(base), Some(staged)) = (
+            CatalogReadGuards::try_from(live_state),
+            CatalogReadGuards::try_from(base_state),
+            CatalogReadGuards::try_from(staged_state),
+        ) {
+            return Ok((live, base, staged));
+        }
+        std::thread::yield_now();
+    }
 }
 
 impl<A: Clone> CatalogReadGuards<'_, A> {
@@ -140,7 +160,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
     /// Whether every index this transaction added keeps its OID over `live`.
     /// Each block chose its index OIDs against its own base; a rebase must
     /// not publish two indexes under one OID, so such a block retries.
-    fn new_index_identities_are_free<C>(
+    pub(super) fn new_index_identities_are_free<C>(
         &self,
         base: &Self,
         live: &Self,
@@ -357,7 +377,7 @@ fn independent_row_type<C: SnapshotControls>(
     Ok(true)
 }
 
-fn visit_changed<V, C: SnapshotControls>(
+pub(super) fn visit_changed<V, C: SnapshotControls>(
     before: &HashMap<String, V>,
     after: &HashMap<String, V>,
     include: impl Fn(&str, &V) -> bool,
@@ -524,7 +544,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
 
     /// Match the `refresh_collection_projection_metadata` maintenance boundary.
     /// Both records pass the ordinary collection checks in `visit_changed`.
-    fn projection_maintenance<C>(
+    pub(super) fn projection_maintenance<C>(
         &self,
         live: &Self,
         key: &str,
@@ -569,7 +589,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             })
     }
 
-    fn matches_untracked_dependencies<C>(
+    pub(super) fn matches_untracked_dependencies<C>(
         &self,
         after: &Self,
         owner: &DatabaseMeta,

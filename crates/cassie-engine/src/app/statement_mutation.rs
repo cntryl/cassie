@@ -58,21 +58,21 @@ impl Cassie {
             if overlay.has_changes() {
                 let database = staging.current_database().unwrap_or(&self.default_database);
                 self.midge.commit_storage_overlay(database, &overlay)?;
-                self.publish_range_deletion_epoch(database, &overlay);
+                self.publish_overlay_epoch(database, &overlay);
             }
         }
         Ok(())
     }
 
-    /// Publishes the data epoch that a committed overlay's range deletions
-    /// advanced: no row report carries it. The commit is acknowledged, so a
-    /// failed read must not fail it.
-    fn publish_range_deletion_epoch(
+    /// Publishes the data epoch that a committed overlay advanced: no row
+    /// report carries it. The commit is acknowledged, so a failed read must
+    /// not fail it.
+    fn publish_overlay_epoch(
         &self,
         database: &str,
         overlay: &cassie_storage::adapter::StorageOverlay,
     ) {
-        if overlay.deletes_ranges() {
+        if overlay.advances_data_epoch() {
             match self.midge.data_epoch_for_database(database) {
                 Ok(epoch) => self.runtime.set_data_epoch(epoch),
                 Err(_) => self.runtime.bump_data_epoch(),
@@ -175,7 +175,7 @@ impl Cassie {
             None,
         )?;
         if let Some((database, overlay)) = transactional_ddl {
-            self.publish_range_deletion_epoch(database, overlay);
+            self.publish_overlay_epoch(database, overlay);
         }
         Ok(committed)
     }

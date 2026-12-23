@@ -21,7 +21,7 @@ use cassie_runtime::CassieError;
 use super::dispatch::build_exists_logical_plan;
 use super::exists_target::ExistsClauses;
 use super::volatile_plan_inspection::{probe_plan, PlanProbe};
-use super::{subquery_eval, BatchRow, ExistsResolutionContext, Expr, QueryError};
+use super::{subquery_eval, BatchRow, Cassie, ExistsResolutionContext, Expr, QueryError};
 use crate::planner::lateral_filter::conjuncts;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{
@@ -120,8 +120,8 @@ impl ExistsKeys {
     }
 }
 
-/// Whether the syntax tree `subquery` has the text `written`.
-fn is_written_as(subquery: &ParsedStatement, written: &str) -> bool {
+/// Whether the syntax tree or plan `tree` has the text `written`.
+pub(super) fn is_written_as(tree: &impl fmt::Debug, written: &str) -> bool {
     struct Rest<'a>(&'a str);
     impl Write for Rest<'_> {
         fn write_str(&mut self, part: &str) -> fmt::Result {
@@ -130,7 +130,7 @@ fn is_written_as(subquery: &ParsedStatement, written: &str) -> bool {
         }
     }
     let mut rest = Rest(written);
-    write!(rest, "{subquery:?}").is_ok() && rest.0.is_empty()
+    write!(rest, "{tree:?}").is_ok() && rest.0.is_empty()
 }
 
 /// Whether `subquery` has a row for the outer row of `context`, or `None` when
@@ -149,7 +149,7 @@ pub(super) fn answer(
     if RUN_FOR_EACH_ROW.get() {
         return Ok(None);
     }
-    let keys = context.cte_context.exists_keys();
+    let keys = &context.cte_context.subqueries().exists_keys;
     let answer = if let Some(answer) = keys.next_row(subquery, context.controls)? {
         answer
     } else {
@@ -228,7 +228,7 @@ fn find_answer(
     };
     // Whatever still names the outer row fails to bind without it.
     let plan = build_exists_logical_plan(&alone, &keyed)?;
-    if !is_repeatable(&alone, &plan) {
+    if !is_repeatable(alone.cassie, &plan) {
         return Ok(None);
     }
 
@@ -334,7 +334,7 @@ fn key(
     })
 }
 
-fn equal_columns(term: &Expr) -> Option<(&str, &str)> {
+pub(super) fn equal_columns(term: &Expr) -> Option<(&str, &str)> {
     let Expr::Binary {
         left,
         op: BinaryOp::Eq,
@@ -388,7 +388,7 @@ fn scope(
 }
 
 /// Whether running `plan` once gives what running it for each row would.
-fn is_repeatable(context: &ExistsResolutionContext<'_>, plan: &LogicalPlan) -> bool {
+pub(super) fn is_repeatable(cassie: &Cassie, plan: &LogicalPlan) -> bool {
     struct Unrepeatable;
     impl PlanProbe for Unrepeatable {
         fn function(&mut self, function: &FunctionCall) -> bool {
@@ -406,7 +406,7 @@ fn is_repeatable(context: &ExistsResolutionContext<'_>, plan: &LogicalPlan) -> b
             true
         }
     }
-    !probe_plan(plan, &context.cassie.catalog, &mut Unrepeatable)
+    !probe_plan(plan, &cassie.catalog, &mut Unrepeatable)
 }
 
 #[cfg(test)]

@@ -25,6 +25,19 @@ pub(super) struct LoadedSource {
     pub(super) terminal_key: Option<TerminalDistinctKey>,
 }
 
+impl LoadedSource {
+    /// Source rows that the plan's filter still applies to.
+    pub(super) fn unfiltered((batches, text_fields): (Vec<Batch>, Vec<String>)) -> Self {
+        Self {
+            batches,
+            text_fields,
+            scanned_rows: None,
+            filter_applied: false,
+            terminal_key: None,
+        }
+    }
+}
+
 /// Loads the plan's source rows: the exact vector candidates when the plan orders a plain table
 /// by vector distance, otherwise the ordinary source scan.
 pub(super) fn load(

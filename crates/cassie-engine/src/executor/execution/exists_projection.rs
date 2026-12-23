@@ -7,6 +7,7 @@ mod admission;
 mod ancestor;
 mod rows;
 mod scope;
+pub(super) use ancestor::source_claims;
 pub(super) use scope::Scope;
 
 pub(super) use rows::{outer_row, project};

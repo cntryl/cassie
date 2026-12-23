@@ -12,7 +12,7 @@ impl Namespaces<'_> {
             || self.parent.is_some_and(|parent| parent.claims(qualifier))
     }
 }
-fn source_claims(source: &QuerySource, qualifier: &str) -> bool {
+pub(in crate::executor::execution) fn source_claims(source: &QuerySource, qualifier: &str) -> bool {
     match source {
         QuerySource::Collection(name) => crate::catalog::qualifier_variants(name)
             .iter()

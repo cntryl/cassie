@@ -91,7 +91,7 @@ pub(super) fn clone_outer_row(
         .map_err(Into::into)
 }
 
-pub(super) fn attach_outer_scope(
+pub(in crate::executor::execution) fn attach_outer_scope(
     batches: Vec<Batch>,
     outer_row: &BatchRow,
     controls: &QueryExecutionControls,

@@ -1,6 +1,6 @@
-//! Hash lookup of a value among the rows of a subquery.
+//! Hash lookup of values among the rows of a subquery.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::mem::{discriminant, size_of, Discriminant};
 
 use cassie_core::types::semantic::SemanticValue;
@@ -53,18 +53,19 @@ pub enum Membership {
     Undecided,
 }
 
-/// The distinct rows of a subquery, by the values that `=` compares.
+/// Rows by the values that `=` compares, with a `V` for all that are equal.
 #[derive(Debug)]
-pub struct MembershipIndex {
+pub struct KeyIndex<V> {
     kinds: Vec<Kind>,
-    rows: HashSet<Vec<Field>>,
+    rows: HashMap<Vec<Field>, V>,
     /// The positions of the rows with a NULL field.
     with_null: Vec<usize>,
 }
 
-impl MembershipIndex {
-    /// Indexes `rows` of `width` fields, or returns `None` when only
-    /// comparing them one by one can decide `=`.
+impl<V: Default> KeyIndex<V> {
+    /// Indexes `rows` of `width` fields and gives `add` the position of each
+    /// one without a NULL. `None` when only comparing the rows one by one can
+    /// decide `=`.
     ///
     /// # Errors
     /// Returns an error when the query is interrupted.
@@ -72,11 +73,12 @@ impl MembershipIndex {
         rows: &[Vec<Value>],
         width: usize,
         controls: &QueryExecutionControls,
+        mut add: impl FnMut(&mut V, usize),
     ) -> Result<Option<Self>, CassieError> {
         let mut kinds: Vec<Option<Kind>> = vec![None; width];
         let mut index = Self {
             kinds: Vec::new(),
-            rows: HashSet::with_capacity(rows.len()),
+            rows: HashMap::with_capacity(rows.len()),
             with_null: Vec::new(),
         };
         for (position, fields) in rows.iter().enumerate() {
@@ -95,9 +97,8 @@ impl MembershipIndex {
             if fields.iter().any(|field| matches!(field, Value::Null)) {
                 index.with_null.push(position);
             } else {
-                index
-                    .rows
-                    .insert(fields.iter().map(Field::from_value).collect());
+                let key = fields.iter().map(Field::from_value).collect();
+                add(index.rows.entry(key).or_default(), position);
             }
         }
         // A column of NULLs decides nothing about the values it is asked for.
@@ -108,14 +109,14 @@ impl MembershipIndex {
         Ok(Some(index))
     }
 
-    /// The memory an index over `rows` can hold.
+    /// The memory an index over `rows` can hold, without what is in each `V`.
     ///
     /// # Errors
     /// Returns an error when the size cannot be represented.
     pub fn bytes(rows: &[Vec<Value>], width: usize) -> Result<usize, CassieError> {
         let fields = mul(width, size_of::<Field>())?;
         let mut bytes = add(
-            hash_table_bytes::<Vec<Field>>(rows.len())?,
+            hash_table_bytes::<(Vec<Field>, V)>(rows.len())?,
             mul(rows.len(), add(fields, size_of::<usize>())?)?,
         )?;
         for value in rows.iter().flatten() {
@@ -132,31 +133,62 @@ impl MembershipIndex {
         Ok(bytes)
     }
 
-    /// Looks up `values`, or returns `None` when they are not of the kinds
-    /// this index can decide.
+    /// What the rows that equal `values` have, if there are any. `None` when
+    /// `values` are not of the kinds that this index can decide.
     #[must_use]
-    pub fn find(&self, values: &[Value]) -> Option<Membership> {
+    pub fn find(&self, values: &[Value]) -> Option<Option<&V>> {
         let decidable = values.len() == self.kinds.len()
             && values
                 .iter()
                 .zip(&self.kinds)
                 .all(|(value, kind)| Kind::of(value) == Some(*kind));
-        if !decidable {
-            return None;
-        }
-        let key = values.iter().map(Field::from_value).collect::<Vec<_>>();
-        Some(if self.rows.contains(&key) {
-            Membership::Found
-        } else if self.with_null.is_empty() {
-            Membership::Absent
-        } else {
-            Membership::Undecided
+        decidable.then(|| {
+            let key = values.iter().map(Field::from_value).collect::<Vec<_>>();
+            self.rows.get(&key)
+        })
+    }
+}
+
+/// The distinct rows of a subquery.
+#[derive(Debug)]
+pub struct MembershipIndex(KeyIndex<()>);
+
+impl MembershipIndex {
+    /// Indexes `rows` of `width` fields, or returns `None` when only
+    /// comparing them one by one can decide `=`.
+    ///
+    /// # Errors
+    /// Returns an error when the query is interrupted.
+    pub fn build(
+        rows: &[Vec<Value>],
+        width: usize,
+        controls: &QueryExecutionControls,
+    ) -> Result<Option<Self>, CassieError> {
+        Ok(KeyIndex::build(rows, width, controls, |(), _| {})?.map(Self))
+    }
+
+    /// The memory an index over `rows` can hold.
+    ///
+    /// # Errors
+    /// Returns an error when the size cannot be represented.
+    pub fn bytes(rows: &[Vec<Value>], width: usize) -> Result<usize, CassieError> {
+        KeyIndex::<()>::bytes(rows, width)
+    }
+
+    /// Looks up `values`, or returns `None` when they are not of the kinds
+    /// this index can decide.
+    #[must_use]
+    pub fn find(&self, values: &[Value]) -> Option<Membership> {
+        self.0.find(values).map(|found| match found {
+            Some(()) => Membership::Found,
+            None if self.0.with_null.is_empty() => Membership::Absent,
+            None => Membership::Undecided,
         })
     }
 
     /// The positions of the rows an [`Membership::Undecided`] answer is about.
     #[must_use]
     pub fn rows_with_null(&self) -> &[usize] {
-        &self.with_null
+        &self.0.with_null
     }
 }

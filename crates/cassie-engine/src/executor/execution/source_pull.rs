@@ -537,7 +537,7 @@ fn combine(
     Ok(super::combine_rows(left, right)?.with_query_memory(Some(memory)))
 }
 
-pub(super) fn contains(source: &QuerySource) -> bool {
+pub(in crate::executor::execution) fn contains(source: &QuerySource) -> bool {
     match source {
         QuerySource::TableFunction { function, .. } => {
             crate::sql::table_sources::is_generated(&function.name)

@@ -78,6 +78,7 @@ pub(crate) use constant_planning::check_plan as check_plan_constants;
 pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
 pub(crate) use table_reads::plan_table_reads;
 pub(crate) use volatile_plan_inspection::plan_dependence_including_views;
+mod correlated_source;
 mod cte;
 mod dispatch;
 mod entrypoints;

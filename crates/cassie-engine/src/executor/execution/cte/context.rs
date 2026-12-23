@@ -1,6 +1,8 @@
 //! The existing independent CTE namespace with its own retained map reservation.
 use std::ops::Deref;
+use std::rc::Rc;
 
+use super::super::correlated_source::CorrelatedSources;
 use super::super::exists_keys::ExistsKeys;
 #[cfg(test)]
 use super::retention_tests;
@@ -9,11 +11,18 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 
+/// What the statement's subqueries over the relations of a context have found.
+#[derive(Default)]
+pub(in crate::executor::execution) struct Subqueries {
+    pub(in crate::executor::execution) exists_keys: ExistsKeys,
+    pub(in crate::executor::execution) sources: CorrelatedSources,
+}
+
 pub(in crate::executor::execution) struct CteContext {
     relations: HashMap<String, CteRelation>,
     memory: Option<QueryMemoryReservation>,
-    /// What the statement's subqueries over these relations have found.
-    exists_keys: ExistsKeys,
+    /// Shared with the copies that still have the same relations.
+    subqueries: Rc<Subqueries>,
 }
 
 impl Deref for CteContext {
@@ -28,12 +37,12 @@ impl CteContext {
         Self {
             relations: HashMap::new(),
             memory: None,
-            exists_keys: ExistsKeys::default(),
+            subqueries: Rc::default(),
         }
     }
 
-    pub(in crate::executor::execution) fn exists_keys(&self) -> &ExistsKeys {
-        &self.exists_keys
+    pub(in crate::executor::execution) fn subqueries(&self) -> &Rc<Subqueries> {
+        &self.subqueries
     }
 
     fn retained_bytes(&self) -> Result<usize, QueryError> {
@@ -44,7 +53,7 @@ impl CteContext {
     }
 
     pub(in crate::executor::execution) fn remove(&mut self, name: &str) -> Option<CteRelation> {
-        self.exists_keys = ExistsKeys::default();
+        self.subqueries = Rc::default();
         // Capacity persists after removal, so its owner stays in the context.
         self.relations.remove(name)
     }
@@ -56,7 +65,7 @@ impl CteContext {
         controls: &QueryExecutionControls,
     ) -> Result<Option<CteRelation>, QueryError> {
         check_timeout(controls)?;
-        self.exists_keys = ExistsKeys::default();
+        self.subqueries = Rc::default();
         let growing =
             !self.relations.contains_key(name) && self.relations.len() == self.relations.capacity();
         let slots = if growing {
@@ -103,7 +112,7 @@ impl CteContext {
         Ok(Self {
             relations,
             memory: Some(memory),
-            exists_keys: ExistsKeys::default(),
+            subqueries: Rc::clone(&self.subqueries),
         })
     }
 
@@ -114,7 +123,7 @@ impl CteContext {
         Self {
             relations,
             memory: None,
-            exists_keys: ExistsKeys::default(),
+            subqueries: Rc::default(),
         }
     }
 }

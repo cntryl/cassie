@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::plan_inspection::SearchFields;
-use super::{Expr, LogicalPlan, QuerySource, Value};
+use super::{BatchRow, Expr, LogicalPlan, QuerySource, Value};
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, FunctionCall, OrderExpr, ParsedStatement, QueryStatement,
     SelectItem, SelectStatement, WindowFunctionCall,
@@ -107,9 +107,73 @@ fn contains(names: &HashSet<String>, stored_name: &str) -> bool {
         || names.contains(&ColumnIdentifierPath::stored_field_key(stored_name))
 }
 
+/// The columns that the expressions within a source mention.
+pub(in crate::executor::execution) struct MentionedColumns {
+    columns: HashSet<Mention>,
+    /// The qualifiers of the relations within the source.
+    relations: HashSet<String>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct Mention {
+    qualifier: Option<String>,
+    /// What a row can call the column, with its qualifier.
+    qualified: Vec<String>,
+    /// What a row can call it otherwise, or the column that it is a field of.
+    others: Vec<String>,
+}
+
+impl Mention {
+    fn of(path: &ColumnIdentifierPath) -> Self {
+        let mut qualified = path.row_lookup_candidates();
+        let mut others = path.namespace_prefix_keys();
+        others.extend(qualified.pop());
+        Self {
+            qualifier: path.namespace_qualifier(),
+            qualified,
+            others,
+        }
+    }
+}
+
+impl MentionedColumns {
+    /// `None` when `source` might read other columns as well.
+    pub(in crate::executor::execution) fn of(source: &QuerySource) -> Option<Self> {
+        let mut references = References::default();
+        let read = references.source(source);
+        read.is_continue().then_some(Self {
+            columns: references.mentions,
+            relations: references.qualifiers,
+        })
+    }
+
+    /// Whether one of the columns can be a column of `outer`.
+    pub(in crate::executor::execution) fn belong_to(&self, outer: &BatchRow) -> bool {
+        self.columns.iter().any(|column| {
+            let is_within = column
+                .qualifier
+                .as_ref()
+                .is_some_and(|qualifier| self.relations.contains(qualifier));
+            has_column(outer, &column.qualified) || !is_within && has_column(outer, &column.others)
+        })
+    }
+}
+
+/// Whether `row` or a scope around it has a column with one of `names`.
+fn has_column(row: &BatchRow, names: &[String]) -> bool {
+    names.iter().any(|name| {
+        row.entries().iter().any(|(entry, _)| entry == name)
+            || row.aliases().iter().any(|(alias, _)| alias == name)
+    }) || row
+        .outer_scope()
+        .is_some_and(|scope| has_column(scope, names))
+}
+
 #[derive(Default)]
 struct References {
     names: HashSet<String>,
+    mentions: HashSet<Mention>,
+    qualifiers: HashSet<String>,
     unqualified: HashSet<String>,
     relations: HashSet<String>,
     ordered: bool,
@@ -265,6 +329,10 @@ impl References {
     }
 
     fn relation(&mut self, name: &str) {
+        self.qualifiers
+            .extend(crate::catalog::qualifier_variants(name));
+        self.qualifiers
+            .insert(cassie_binder::aliases::qualifier(name));
         self.relations
             .insert(ColumnIdentifierPath::reference_field_key(name));
     }
@@ -348,6 +416,7 @@ impl References {
         if path.final_name() == "*" {
             return Read::Break(());
         }
+        self.mentions.insert(Mention::of(&path));
         if !path.is_qualified() {
             self.unqualified.insert(path.field_lookup_key());
         }

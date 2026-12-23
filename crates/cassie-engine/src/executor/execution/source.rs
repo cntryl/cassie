@@ -29,7 +29,7 @@ mod source_json_table_columns;
 #[path = "source_options.rs"]
 mod source_options;
 #[path = "source_pull.rs"]
-mod source_pull;
+pub(super) mod source_pull;
 #[path = "source_search_context.rs"]
 mod source_search_context;
 #[path = "source_series.rs"]
@@ -92,7 +92,7 @@ mod source_projection;
 use source_projection::apply_projection_phase;
 #[path = "source_columns.rs"]
 mod source_columns;
-pub(super) use source_columns::SourceColumns;
+pub(super) use source_columns::{MentionedColumns, SourceColumns};
 #[path = "source_star_groups.rs"]
 mod star_groups;
 
@@ -485,13 +485,12 @@ fn finalize_source_batches(
 mod source_rows;
 pub(crate) use source_rows::{aggregate_signature, expr_key, group_expr_name};
 use source_rows::{
-    apply_set_operation, attach_outer_scope, distinct_batches, distinct_on_batches,
-    materialize_virtual_rows, plan_uses_aggregate, qualify_batches, schema_text_fields,
-    source_row_budget,
+    apply_set_operation, distinct_batches, distinct_on_batches, materialize_virtual_rows,
+    plan_uses_aggregate, qualify_batches, schema_text_fields, source_row_budget,
 };
 pub(super) use source_rows::{
-    combine_rows, qualify_row, row_lookup_columns, slice_rows, source_contains_lateral,
-    source_traversal, RowQualifier,
+    attach_outer_scope, combine_rows, qualify_row, row_lookup_columns, slice_rows,
+    source_contains_lateral, source_traversal, RowQualifier,
 };
 pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 
@@ -503,6 +502,44 @@ fn try_typed_aggregate(
         return Ok(Some(rows));
     }
     aggregate_exec::typed::try_execute(env.cassie, env.session, plan, env.params, env.controls)
+}
+
+/// Runs a plan of a kind that does not need the rows of its source at once.
+fn try_without_loading(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    cte_context: &mut CteContext,
+    outer_row: Option<&BatchRow>,
+) -> Result<Option<super::owned_rows::OwnedRows>, QueryError> {
+    let untracked = |rows| Ok(Some(super::owned_rows::OwnedRows::untracked(rows)));
+    if outer_row.is_none() {
+        if let Some(rows) = super::index_read::materialized_view::execute(env, plan)? {
+            return untracked(rows);
+        }
+    }
+    if let Some(rows) = source_graph_table::try_execute_count(env, plan, outer_row)? {
+        return untracked(rows);
+    }
+    if let Some(rows) = source_pull::try_execute(env, plan, cte_context, outer_row)? {
+        return untracked(rows);
+    }
+    if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
+        env.cassie,
+        env.session,
+        plan,
+        env.controls,
+        env.params,
+        env.user_functions,
+    )? {
+        return untracked(rows);
+    }
+    if outer_row.is_some() {
+        return Ok(None);
+    }
+    if let Some(rows) = try_typed_aggregate(env, plan)? {
+        return untracked(rows);
+    }
+    star_groups::try_execute(env, plan, cte_context)
 }
 
 pub(super) fn execute_source_query_with_outer_row(
@@ -517,39 +554,20 @@ pub(super) fn execute_source_query_with_outer_row(
         columns: columns.as_ref(),
         ..*env
     };
-    if outer_row.is_none() {
-        if let Some(rows) = super::index_read::materialized_view::execute(env, plan)? {
-            return Ok(super::owned_rows::OwnedRows::untracked(rows));
-        }
-    }
-    if let Some(rows) = source_graph_table::try_execute_count(env, plan, outer_row)? {
-        return Ok(super::owned_rows::OwnedRows::untracked(rows));
-    }
-    if let Some(rows) = source_pull::try_execute(env, plan, cte_context, outer_row)? {
-        return Ok(super::owned_rows::OwnedRows::untracked(rows));
-    }
     let started_at = Instant::now();
-    if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
-        env.cassie,
-        env.session,
-        plan,
-        env.controls,
-        env.params,
-        env.user_functions,
-    )? {
-        return Ok(super::owned_rows::OwnedRows::untracked(rows));
-    }
-    if outer_row.is_none() {
-        if let Some(rows) = try_typed_aggregate(env, plan)? {
-            return Ok(super::owned_rows::OwnedRows::untracked(rows));
-        }
-    }
-    if outer_row.is_none() {
-        if let Some(rows) = star_groups::try_execute(env, plan, cte_context)? {
+    let loaded = if let Some(outer) = outer_row {
+        super::correlated_source::load(env, plan, cte_context, outer)?
+    } else {
+        None
+    };
+    let loaded = if let Some(rows) = loaded {
+        source_vector_exact::LoadedSource::unfiltered(rows)
+    } else {
+        if let Some(rows) = try_without_loading(env, plan, cte_context, outer_row)? {
             return Ok(rows);
         }
-    }
-    let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;
+        source_vector_exact::load(env, plan, cte_context, outer_row)?
+    };
     let (mut batches, text_fields) = (loaded.batches, loaded.text_fields);
     let candidate_rows = loaded
         .scanned_rows

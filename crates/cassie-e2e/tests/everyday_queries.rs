@@ -20,6 +20,8 @@ mod default_limits;
 mod documents;
 #[path = "everyday_queries/reads.rs"]
 mod reads;
+#[path = "everyday_queries/stored_writes.rs"]
+mod stored_writes;
 #[path = "everyday_queries/unread_columns.rs"]
 mod unread_columns;
 #[path = "everyday_queries/writes.rs"]

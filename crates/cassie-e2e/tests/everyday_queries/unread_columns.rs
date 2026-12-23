@@ -140,8 +140,8 @@ fn should_read_columns_that_a_joined_write_names() {
     let fixture = people_and_teams("unread-columns-joined-write");
 
     // Act
-    fixture.rows("UPDATE people SET age = age + t.budget FROM teams t WHERE t.id = people.team_id AND t.city = 'oslo'");
-    fixture
+    let _ = fixture.rows("UPDATE people SET age = age + t.budget FROM teams t WHERE t.id = people.team_id AND t.city = 'oslo'");
+    let _ = fixture
         .rows("DELETE FROM people USING teams t WHERE t.id = people.team_id AND t.name = 'blue'");
 
     // Assert

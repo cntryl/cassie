@@ -145,3 +145,45 @@ fn should_stop_reporting_epochs_after_a_native_writer() {
     assert_eq!(observe(&epochs), None);
     assert!(!epochs.unchanged_since(7, before));
 }
+
+#[test]
+fn should_order_commits_but_vouch_for_no_rows_with_shared_writers() {
+    // Arrange
+    let epochs = ChangeEpochs::default();
+    epochs.admit_shared_writers();
+
+    // Act
+    let read = snapshot(&epochs);
+    let write = epochs
+        .observe_write(|| Ok::<_, ()>(()))
+        .expect("open transaction")
+        .1
+        .and_then(SnapshotEpoch::exact);
+    let first = epochs.begin([HeapChange::Relation(7)]);
+    let was_first = epochs.is_first_since(0);
+    drop(first);
+    let _second = epochs.begin([HeapChange::Relation(7)]);
+
+    // Assert
+    assert_eq!((read, write), (None, Some(0)));
+    assert!(was_first && !epochs.is_first_since(0));
+    assert!(!epochs.unchanged_since(8, 2));
+}
+
+#[test]
+fn should_order_no_commits_after_a_native_writer() {
+    // Arrange
+    let epochs = ChangeEpochs::default();
+    epochs.disable();
+
+    // Act
+    let write = epochs
+        .observe_write(|| Ok::<_, ()>(()))
+        .expect("open transaction")
+        .1;
+    let _publication = epochs.begin([HeapChange::Relation(7)]);
+
+    // Assert
+    assert_eq!(write, None);
+    assert!(!epochs.is_first_since(0));
+}

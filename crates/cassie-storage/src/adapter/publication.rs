@@ -130,25 +130,25 @@ impl PublicationCoordinator {
         let tracker = epochs.entry(family).or_insert_with(|| {
             let tracker = ChangeEpochs::default();
             if self.shared_writers.load(Ordering::Acquire) {
-                tracker.disable();
+                tracker.admit_shared_writers();
             }
             Arc::new(tracker)
         });
         Arc::clone(tracker)
     }
 
-    /// Declares that other processes may write this storage, so no family
-    /// can vouch for an unchanged relation.
     /// Whether another writer may publish to this storage outside this process.
     pub(super) fn admits_shared_writers(&self) -> bool {
         self.shared_writers.load(Ordering::Acquire)
     }
 
+    /// Declares that other processes may write this storage, so no family
+    /// can vouch for an unchanged relation.
     pub(super) fn admit_shared_writers(&self) {
         let epochs = self.epochs.lock();
         self.shared_writers.store(true, Ordering::Release);
         for tracker in epochs.values() {
-            tracker.disable();
+            tracker.admit_shared_writers();
         }
     }
 
@@ -393,6 +393,18 @@ impl DatabasePublication {
         let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
         self.lock(
             &self.data_epoch_write,
+            controls.as_ref(),
+            &mut observe_publication_boundary,
+        )
+        .map_err(CassieError::from)
+    }
+
+    /// Keeps every other commit of this database out until the guard drops.
+    /// Called after collection gates and [`Self::lock_data_epoch_write`].
+    pub(super) fn lock_publications(&self) -> Result<ReentrantMutexGuard<'_, ()>, CassieError> {
+        let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
+        self.lock(
+            &self.mutex,
             controls.as_ref(),
             &mut observe_publication_boundary,
         )

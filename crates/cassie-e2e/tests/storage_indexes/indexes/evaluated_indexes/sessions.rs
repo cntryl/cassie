@@ -232,8 +232,11 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         &[
             "CREATE DOMAIN moment AS TIMESTAMPTZ",
             "CREATE TYPE stay AS (room INT, since DATE)",
+            "CREATE TYPE pair AS (a INT, b TEXT)",
+            "CREATE TYPE mood AS ENUM ('sad', 'happy')",
             "CREATE TABLE s (id INT PRIMARY KEY, z TIMESTAMPTZ, ts TIMESTAMP, d DATE, \
-             i INTERVAL, t TEXT, r REGCLASS, zs TIMESTAMPTZ[], ds DATE[], m moment, c stay)",
+             i INTERVAL, t TEXT, r REGCLASS, zs TIMESTAMPTZ[], ds DATE[], m moment, c stay, \
+             p pair, e mood, es mood[])",
         ],
     );
     let expressions = [
@@ -266,6 +269,12 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         "ds::text",
         "m::text",
         "c::text",
+        // `ALTER TYPE` can change what these are written as.
+        "p::text",
+        "e::text",
+        "es::text",
+        "lower(e::text)",
+        "t::mood",
     ];
     let conditions = [
         "z::date = '2024-01-01'",
@@ -275,6 +284,7 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         "z IN (d)",
         "z IS DISTINCT FROM d",
         "(z, id) > (d, 1)",
+        "e::text = 'happy'",
     ];
 
     // Act
@@ -299,8 +309,10 @@ fn should_accept_an_index_that_means_the_same_in_every_session() {
     let fixture = sql_fixture(
         "evaluated-index-accepted",
         &[
+            "CREATE TYPE pair AS (a INT, b TEXT)",
+            "CREATE TYPE mood AS ENUM ('sad', 'happy')",
             "CREATE TABLE s (id INT PRIMARY KEY, n NUMERIC, z TIMESTAMPTZ, ts TIMESTAMP, \
-             d DATE, i INTERVAL, t TEXT, b BYTEA, f DOUBLE PRECISION)",
+             d DATE, i INTERVAL, t TEXT, b BYTEA, f DOUBLE PRECISION, p pair, e mood)",
         ],
     );
     let expressions = [
@@ -318,6 +330,10 @@ fn should_accept_an_index_that_means_the_same_in_every_session() {
         "z IS NULL",
         "coalesce(z, '2024-01-01T00:00:00Z')",
         "coalesce(z, '2024-01-01')",
+        "p IS NULL",
+        "e = 'happy'",
+        "e = 'happy'::mood",
+        "coalesce(e, 'happy')",
     ];
 
     // Act

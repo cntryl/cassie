@@ -340,6 +340,64 @@ fn should_accept_new_rows_again_without_an_old_index_that_cannot_be_rebuilt() {
 }
 
 #[test]
+fn should_remove_the_rows_or_the_column_of_an_old_index_that_cannot_be_rebuilt() {
+    // Arrange
+    let first = "INSERT INTO ae VALUES (3, ARRAY['x','c'])";
+    let second = "INSERT INTO ae VALUES (4, ARRAY['x','d'])";
+    let changes = [
+        (
+            "TRUNCATE ae",
+            vec![
+                (first, NOT_REBUILT),
+                ("REINDEX INDEX ae_u", "ok"),
+                (first, "ok"),
+                (second, DUPLICATE),
+            ],
+            vec![3],
+        ),
+        (
+            "DROP TABLE ae",
+            vec![(TAGS[0], "ok"), (first, "ok"), (second, "ok")],
+            vec![3, 4],
+        ),
+        (
+            "ALTER TABLE ae DROP COLUMN tags",
+            vec![
+                ("INSERT INTO ae VALUES (3)", "ok"),
+                ("INSERT INTO ae VALUES (4)", "ok"),
+            ],
+            vec![1, 2, 3, 4],
+        ),
+    ];
+
+    for (change, statements, ids) in changes {
+        let database = Database::new("evaluated-index-removed");
+        let old = database.start();
+        for sql in TAGS {
+            old.rows(sql);
+        }
+        old.rows("INSERT INTO ae VALUES (1, ARRAY['x','a']), (2, ARRAY['x','b'])");
+        old.make_old("ae", "ae_u", |index| index["unique"] = json!(true));
+        drop(old);
+        let server = database.start();
+
+        // Act
+        let changed = server.outcome(change);
+        let outcomes = statements
+            .iter()
+            .map(|(sql, _)| (*sql, server.outcome(sql)))
+            .collect::<Vec<_>>();
+        drop(server);
+        let left = database.start().ids("SELECT id FROM ae ORDER BY id");
+
+        // Assert
+        assert_eq!(changed, "ok", "{change}");
+        assert_eq!(outcomes, statements, "{change}");
+        assert_eq!(left, ids, "{change}");
+    }
+}
+
+#[test]
 fn should_refuse_a_replay_of_new_rows_until_an_old_index_is_rebuilt() {
     // Arrange
     let database = Database::new("evaluated-index-replay");

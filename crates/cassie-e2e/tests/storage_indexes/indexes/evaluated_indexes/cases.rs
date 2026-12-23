@@ -183,9 +183,9 @@ pub const TYPES: &[Case] = &[
     ),
     case(
         "v mood",
-        "v::text",
+        "coalesce(v, v)",
         ["'happy'", "'happy'", "'sad'"],
-        "'happy'",
+        "'happy'::mood",
     ),
     case("v amount", "abs(v)", ["-1.50", "1.5", "2"], "1.5"),
     case(
@@ -439,6 +439,31 @@ pub const KINDS: &[Case] = &[
     case("v NUMERIC", "-v", ["1.50", "1.5", "2"], "-1.5"),
     case("v BOOLEAN", "v IS TRUE", ["true", "true", "false"], "true"),
     case(
+        "v BOOLEAN",
+        "coalesce(v, false)",
+        ["NULL", "false", "true"],
+        "false",
+    ),
+    case(
+        "v INT",
+        "CASE WHEN v > 9 THEN NULL ELSE v END",
+        ["5", "5", "10"],
+        "5",
+    ),
+    case("v DOUBLE PRECISION", "v * 1.5", ["1", "1.0", "2"], "1.5"),
+    case(
+        "v NUMERIC",
+        "v > 9223372036854775808",
+        ["9223372036854775809", "9223372036854775808.5", "5"],
+        "true",
+    ),
+    case(
+        "v mood",
+        "v > 'sad'",
+        ["'happy'", "'happy'", "'sad'"],
+        "true",
+    ),
+    case(
         "v DATE",
         "v = '2024-1-31'",
         ["'2024-01-31'", "'2024-01-31'", "'2024-02-01'"],
@@ -630,5 +655,17 @@ pub const DOCUMENTS: &[Case] = &[
         "v <-> '[1,2]'",
         ["'[1,2]'", "'[1.0,2.0]'", "'[3,4]'"],
         "0",
+    ),
+    case(
+        "v VECTOR(2)",
+        "v <=> '[1,0]'",
+        ["'[1,0]'", "'[1.0,0]'", "'[0,1]'"],
+        "0",
+    ),
+    case(
+        "v VECTOR(2)",
+        "v <#> '[1,2]'",
+        ["'[1,2]'", "'[3,1]'", "'[0,1]'"],
+        "-5",
     ),
 ];

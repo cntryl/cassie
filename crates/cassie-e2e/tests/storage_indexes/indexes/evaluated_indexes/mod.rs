@@ -2,6 +2,7 @@
 
 mod altered;
 mod cases;
+mod coverage;
 mod sessions;
 mod upgrade;
 mod values;

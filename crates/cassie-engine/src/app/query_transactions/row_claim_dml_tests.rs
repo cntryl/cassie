@@ -5,6 +5,9 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 
+#[path = "mixed_isolation_tests.rs"]
+mod mixed_isolation_tests;
+
 const KEYLESS: &str = "CREATE TABLE t (id INT, n INT)";
 const KEYED: &str = "CREATE TABLE t (id INT PRIMARY KEY, n INT)";
 const MERGE_INCREMENT: &str = "MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id \

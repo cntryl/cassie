@@ -125,7 +125,7 @@ impl Cassie {
 
     /// Attempts one open with the server's finalized runtime configuration.
     /// # Errors
-    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    /// Separates an ordinary writer-lease conflict from other startup failures.
     #[doc(hidden)]
     pub fn try_open_for_server(
         data_dir: impl AsRef<Path>,
@@ -136,7 +136,7 @@ impl Cassie {
 
     /// Attempts a server open with a nonblocking native cloud lease-loss notification.
     /// # Errors
-    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    /// Separates an ordinary writer-lease conflict from other startup failures.
     #[doc(hidden)]
     pub fn try_open_for_server_with_lease_loss(
         data_dir: impl AsRef<Path>,
@@ -153,7 +153,7 @@ impl Cassie {
 
     /// Attempts a server open with a container-derived runtime cloud flush cap and lease-loss notification.
     /// # Errors
-    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    /// Separates an ordinary writer-lease conflict from other startup failures.
     #[doc(hidden)]
     pub fn try_open_for_server_with_cloud_flush_cap(
         data_dir: impl AsRef<Path>,
@@ -191,7 +191,7 @@ impl Cassie {
             on_lease_loss,
         )
         .map_err(|failure| match failure {
-            EnvironmentOpenFailure::CloudLeaseHeld(error) => {
+            EnvironmentOpenFailure::LeaseHeld(error) => {
                 ServerOpenFailure::LeaseHeld(Box::new(error.into()))
             }
             EnvironmentOpenFailure::Terminal(error) => {

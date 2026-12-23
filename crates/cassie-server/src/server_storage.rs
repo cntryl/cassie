@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(super) const CLOUD_WRITER_LEASE_GRACE: Duration = Duration::from_secs(60);
+pub(super) const WRITER_LEASE_GRACE: Duration = Duration::from_secs(60);
 const LEASE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) async fn open_with_retry<T: Send + 'static>(
@@ -43,7 +43,7 @@ pub(super) async fn open_with_retry<T: Send + 'static>(
         tracing::info!(
             remaining_ms = deadline.duration_since(now).as_millis(),
             error = %last_error,
-            "Waiting for the cloud writer lease"
+            "Waiting for the writer lease"
         );
         tokio::select! {
             biased;

@@ -6,7 +6,7 @@ use cassie::types::Value;
 use cassie_runtime::CassieError;
 
 #[test]
-fn should_say_that_memory_storage_is_full_and_stay_usable() {
+fn should_stay_readable_after_reporting_that_memory_storage_is_full() {
     // Arrange
     let config = CassieRuntimeConfig {
         storage_memory_budget_bytes: Some(32 * 1024 * 1024),

@@ -63,8 +63,9 @@ unknown commit and cannot cancel an admitted one, so Cassie does not either.
    the commit applied; if not, replay from the retained source. Do not infer the outcome
    from the error, from a timeout, or from replica or cache state.
    After a hard kill of a local-storage process, Midge keeps the dead writer's lease
-   until it expires (30 seconds by default), so an immediate restart can be refused with
-   `Writer lease held`. Retry after the lease expires. If the kill landed during a lease
+   until it expires (30 seconds plus 15 for clock differences), so an immediate restart
+   waits for it, logging `Waiting for the writer lease`, before it opens the listeners.
+   Embedded constructors do not wait and return `Writer lease held`. If the kill landed during a lease
    renewal, a `.midge_leader.lock` file can remain in the data directory and Midge
    refuses to remove it itself. Confirm that no Cassie process is using that directory,
    remove the file by hand, then restart. Observed once in 15 kill-and-reopen runs with a

@@ -174,9 +174,11 @@ before starting Cassie with a generation. Later replacements use Midge's
 prepare/promote flow against the same shared local or cloud storage. Always
 increase the generation for a rollback as well as a forward deployment.
 
-When an ordinary cloud writer fails to open because Midge reports an existing
-writer lease, the server retries once per second for up to 60 seconds before
-returning the last open error. The listeners start after Midge grants the
+When ordinary local or cloud storage fails to open because Midge reports an
+existing writer lease, the server retries once per second for up to 60 seconds
+before returning the last open error. A server that shuts down releases its
+lease, but one that was killed leaves it to expire, so the next start waits
+about 45 seconds. The listeners start after Midge grants the
 lease and startup hydration succeeds. Midge remains responsible for lease
 expiry and fencing. Explicit writer-generation handoff, embedded storage
 construction, and other startup errors retain their existing behavior.

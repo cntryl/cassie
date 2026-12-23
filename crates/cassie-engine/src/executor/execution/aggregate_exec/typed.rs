@@ -534,11 +534,12 @@ fn calls_routine_subquery(
     plan.filter
         .iter()
         .chain(&plan.having)
+        .chain(&plan.group_by)
         .any(|expr| crate::executor::filter::expression_contains_routine_subquery(expr, functions))
-        || plan.projection.iter().any(|item| {
-            matches!(item, SelectItem::Function { function, .. }
-            if crate::executor::filter::function_contains_routine_subquery(function, functions))
-        })
+        || crate::executor::execution::exists_projection::contains_routine_subquery(
+            &plan.projection,
+            functions,
+        )
 }
 
 /// The one result row of an aggregate without groups.

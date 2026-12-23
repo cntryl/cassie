@@ -11,12 +11,14 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{
-    check_controls, consume_spec, eligible, input_supported, predicate, QueryError, Spec, State,
+    calls_routine_subquery, check_controls, consume_spec, eligible, input_supported, predicate,
+    QueryError, Spec, State,
 };
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::source::SelectedRows;
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::executor::execution::{aggregate_signature, statement_snapshot};
+use crate::executor::projection::expands_json_object_keys;
 use crate::executor::scan::{self, TypedScanStream};
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
@@ -110,6 +112,8 @@ pub(in crate::executor::execution) fn try_execute(
         // One row for the whole input is an aggregate's answer only: a select
         // list of constants answers once per joined row.
         || !projection_or_order_has_aggregate(&plan.projection, &plan.order)
+        // Only the projection phase turns object keys into rows.
+        || expands_json_object_keys(&plan.projection)
         || !matches!(plan.source, QuerySource::Join { .. })
     {
         return Ok(None);
@@ -129,6 +133,9 @@ impl<'p> StarJoin<'p> {
     /// Plans `plan.source` as a star join with its WHERE conjuncts pushed down,
     /// or `None` when the source or a conjunct is outside the shape.
     pub(super) fn plan(env: &SourceExecutionEnv<'_>, plan: &'p LogicalPlan) -> Option<Self> {
+        if calls_routine_subquery(plan, env.user_functions) {
+            return None;
+        }
         let (relations, ons) = relations(env, &plan.source)?;
         let mut join = Self {
             relations,

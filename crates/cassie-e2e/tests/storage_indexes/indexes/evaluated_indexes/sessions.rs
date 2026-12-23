@@ -91,6 +91,55 @@ fn should_fix_the_constant_of_an_index_condition_when_it_is_created() {
 }
 
 #[test]
+fn should_keep_the_day_of_a_relative_date_in_an_index_condition() {
+    // Arrange
+    let fixture = sql_fixture(
+        "evaluated-index-relative-date",
+        &[
+            EVENTS,
+            "CREATE UNIQUE INDEX one_upcoming ON events (tenant_id) WHERE occurred_at >= 'today'",
+            "INSERT INTO events VALUES (1, 5, '2020-01-01Z'), (2, 5, '2020-01-02Z')",
+        ],
+    );
+
+    // Act
+    let first = outcome(&fixture, "INSERT INTO events VALUES (3, 5, '2999-01-01Z')");
+    let second = outcome(&fixture, "INSERT INTO events VALUES (4, 5, '2999-01-02Z')");
+    let upcoming = ids(
+        &fixture,
+        "SELECT id FROM events WHERE tenant_id = 5 AND occurred_at >= 'today'",
+    );
+
+    // Assert
+    assert_eq!([first, second], ["ok", "23505"].map(str::to_owned));
+    assert_eq!(upcoming, Ok(vec![3]));
+}
+
+#[test]
+fn should_compare_the_constant_of_an_expression_in_the_zone_of_the_query() {
+    // Arrange
+    let fixture = sql_fixture(
+        "evaluated-index-expression-constant",
+        &[
+            "CREATE TABLE c (id INT PRIMARY KEY, z TIMESTAMPTZ)",
+            BERLIN,
+            "CREATE INDEX c_i ON c ((coalesce(z, '2024-01-01')))",
+            "INSERT INTO c VALUES (1, NULL)",
+            UTC,
+        ],
+    );
+    let select = "SELECT id FROM c WHERE coalesce(z, '2024-01-01') = '2024-01-01 00:00+00'";
+
+    // Act
+    let in_utc = ids(&fixture, select);
+    run(&fixture, &[BERLIN]);
+    let in_berlin = ids(&fixture, select);
+
+    // Assert
+    assert_eq!([in_utc, in_berlin], [Ok(vec![1]), Ok(vec![])]);
+}
+
+#[test]
 fn should_use_a_partial_index_for_the_same_instant_only() {
     // Arrange
     let fixture = sql_fixture(
@@ -181,8 +230,10 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
     let fixture = sql_fixture(
         "evaluated-index-refused",
         &[
+            "CREATE DOMAIN moment AS TIMESTAMPTZ",
+            "CREATE TYPE stay AS (room INT, since DATE)",
             "CREATE TABLE s (id INT PRIMARY KEY, z TIMESTAMPTZ, ts TIMESTAMP, d DATE, \
-             i INTERVAL, t TEXT, zs TIMESTAMPTZ[])",
+             i INTERVAL, t TEXT, r REGCLASS, zs TIMESTAMPTZ[], ds DATE[], m moment, c stay)",
         ],
     );
     let expressions = [
@@ -205,8 +256,26 @@ fn should_refuse_an_index_that_depends_on_a_session_setting() {
         "z + INTERVAL '1 day'",
         "coalesce(t, d::text)",
         "CASE WHEN z > d THEN 1 ELSE 2 END",
+        "CASE z WHEN d THEN 1 END",
+        "t::time",
+        "t::interval",
+        "z::timetz",
+        "t::regclass",
+        "r::text",
+        "zs[1]::date",
+        "ds::text",
+        "m::text",
+        "c::text",
     ];
-    let conditions = ["z::date = '2024-01-01'", "z > ts", "d::text = '2024-01-01'"];
+    let conditions = [
+        "z::date = '2024-01-01'",
+        "z > ts",
+        "d::text = '2024-01-01'",
+        "z BETWEEN d AND d",
+        "z IN (d)",
+        "z IS DISTINCT FROM d",
+        "(z, id) > (d, 1)",
+    ];
 
     // Act
     let mut accepted = Vec::new();
@@ -231,7 +300,7 @@ fn should_accept_an_index_that_means_the_same_in_every_session() {
         "evaluated-index-accepted",
         &[
             "CREATE TABLE s (id INT PRIMARY KEY, n NUMERIC, z TIMESTAMPTZ, ts TIMESTAMP, \
-             d DATE, i INTERVAL, t TEXT)",
+             d DATE, i INTERVAL, t TEXT, b BYTEA, f DOUBLE PRECISION)",
         ],
     );
     let expressions = [
@@ -241,6 +310,8 @@ fn should_accept_an_index_that_means_the_same_in_every_session() {
         "n::text",
         "id::text",
         "t::int",
+        "b::text",
+        "f::text",
         "d + 1",
         "ts + INTERVAL '1 day'",
         "i * 2",

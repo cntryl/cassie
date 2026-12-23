@@ -1,6 +1,7 @@
 //! Indexes whose keys or condition are computed by an expression.
 
 mod altered;
+mod cases;
 mod sessions;
 mod upgrade;
 mod values;

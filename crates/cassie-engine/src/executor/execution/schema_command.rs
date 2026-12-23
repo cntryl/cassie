@@ -718,10 +718,7 @@ fn alter_table_drop_column(
     let dropped_field_id = row_schema
         .fields
         .iter()
-        .find(|stored| {
-            !stored.retired
-                && crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-        })
+        .find(|stored| !stored.retired && stored.name == field)
         .map(|stored| stored.field_id);
     if dropped_field_id.is_some() {
         cassie

@@ -168,9 +168,11 @@ fn prepare_column_view_renames(
         let unqualified_safe = references.iter().all(|written| {
             let Some(collection) = cassie.catalog.get_collection(written) else {
                 if let Some(candidate) = cassie.catalog.get_view(written) {
-                    return !candidate.schema.fields.iter().any(|field| {
-                        crate::sql::ColumnIdentifierPath::matches_stored_field(from, &field.name)
-                    });
+                    return !candidate
+                        .schema
+                        .fields
+                        .iter()
+                        .any(|field| field.name == from);
                 }
                 return true;
             };
@@ -196,9 +198,7 @@ fn prepare_column_view_renames(
                         .map(|schema| schema.fields.into_iter().map(|field| field.name).collect())
                 })
                 .unwrap_or_default();
-            !fields
-                .iter()
-                .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(from, field))
+            !fields.iter().any(|field| field == from)
         });
         let query = if select.projection.len() == 1
             && matches!(
@@ -290,7 +290,7 @@ fn expand_renamed_column_wildcard(
         .fields
         .iter()
         .map(|field| {
-            if crate::sql::ColumnIdentifierPath::matches_stored_field(from, &field.name) {
+            if field.name == from {
                 quote_identifier(to)
             } else {
                 quote_identifier(&field.name)
@@ -346,11 +346,8 @@ fn rewrite_column_tokens(
         if !belongs_to_target {
             continue;
         }
-        let replacement = if token.text(sql).starts_with('"') {
-            quote_identifier(to)
-        } else {
-            to.to_owned()
-        };
+        // `to` is the exact new name; quoting keeps its spelling.
+        let replacement = quote_identifier(to);
         replacements.push((token.start, token.end, replacement));
     }
     if replacements.is_empty() {

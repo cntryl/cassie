@@ -556,14 +556,10 @@ fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterT
             }
         }
         AlterTableOperation::DropColumn { field, .. } => {
-            schema.fields.retain(|stored| {
-                !crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-            });
+            schema.fields.retain(|stored| stored.name != *field);
         }
         AlterTableOperation::RenameColumn { from, to } => {
-            if let Some(stored) = schema.fields.iter_mut().find(|stored| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(from, &stored.name)
-            }) {
+            if let Some(stored) = schema.fields.iter_mut().find(|stored| stored.name == *from) {
                 stored.name.clone_from(to);
             }
         }

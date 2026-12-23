@@ -415,20 +415,19 @@ impl<A> Expr<A> {
         predicate(self) || self.any_child(|child| child.any_descendant_or_self(predicate))
     }
 
-    /// Renames every column reference whose lookup key is `current_key` (a
-    /// `ColumnIdentifierPath::stored_field_key`) to `next`. Literals and other
-    /// column names are untouched because the walk is structural.
-    pub fn rename_column_references(&mut self, current_key: &str, next: &str) {
+    /// Renames every reference to the column stored as `current` to `next`.
+    ///
+    /// For stored definitions only, whose references hold the exact column
+    /// name. SQL text holds reference keys, which this does not fold or unquote.
+    pub fn rename_column_references(&mut self, current: &str, next: &str) {
         if let Self::Column(column) = self {
-            if crate::column_identifier::ColumnIdentifierPath::reference_field_key(column)
-                == current_key
-            {
+            if column == current {
                 next.clone_into(column);
             }
             return;
         }
         let _ = self.try_visit_children_mut(|child| {
-            child.rename_column_references(current_key, next);
+            child.rename_column_references(current, next);
             Ok::<(), std::convert::Infallible>(())
         });
     }

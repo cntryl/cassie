@@ -357,7 +357,19 @@ fn index_matches_inference(
 
 /// An index expression as the catalog stores it: serialized, or SQL text.
 fn stored_expression(raw: &str) -> Option<Expr> {
-    serde_json::from_str(raw)
+    serde_json::from_str::<Expr>(raw)
         .ok()
+        .map(|expression| sql_column_keys(&expression))
         .or_else(|| crate::sql::parser::parse_expression(raw).ok())
+}
+
+/// A serialized expression holds exact column names, while a statement holds
+/// the SQL reference key of each column.
+fn sql_column_keys(expression: &Expr) -> Expr {
+    match expression {
+        Expr::Column(name) => {
+            Expr::Column(crate::sql::ColumnIdentifierPath::from_field_name(name).lookup_key())
+        }
+        _ => expression.map_children(sql_column_keys),
+    }
 }

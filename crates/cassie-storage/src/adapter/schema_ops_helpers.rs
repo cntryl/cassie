@@ -305,13 +305,7 @@ pub(super) fn rename_constraints_in_tx(
         })?;
     let mut changed = false;
     for constraint in &mut constraints {
-        if constraint.field == current_name {
-            constraint.field = next_name.to_string();
-            changed = true;
-        }
-        if let Some(check) = constraint.check.as_mut() {
-            changed |= check.rename_field(current_name, next_name);
-        }
+        changed |= constraint.rename_column(current_name, next_name);
     }
     if changed {
         let value = serde_json::to_vec(&constraints)

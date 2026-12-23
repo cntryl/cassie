@@ -20,7 +20,7 @@ use cassie_runtime::memory::owned as owned_memory;
 use cassie_runtime::memory::retained::{add, mul};
 
 use super::{
-    rename_column_reference, rename_expression_column, rename_payload_field, replace_owned_name,
+    rename_expression_column, rename_payload_field, rename_stored_column, replace_owned_name,
 };
 use cassie_runtime::CassieError;
 
@@ -469,8 +469,9 @@ fn rename_column(source: &mut ConflictSource, current_key: &str, next: &str) {
         }
     }
     if let Some(conflict) = &mut source.statement.on_conflict {
+        // Binding stored the targets as exact column names.
         for field in &mut conflict.target_fields {
-            rename_column_reference(field, current_key, next);
+            rename_stored_column(field, current_key, next);
         }
         for expression in &mut conflict.target_expressions {
             rename_expression_column(expression, current_key, next);
@@ -484,7 +485,7 @@ fn rename_column(source: &mut ConflictSource, current_key: &str, next: &str) {
         } = &mut conflict.action
         {
             for (field, expression) in assignments {
-                rename_column_reference(field, current_key, next);
+                rename_stored_column(field, current_key, next);
                 rename_expression_column(expression, current_key, next);
             }
             if let Some(filter) = filter {

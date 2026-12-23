@@ -832,6 +832,14 @@ fn replace_owned_name(name: &mut String, next: &str) {
     drop(std::mem::replace(name, next.to_owned()));
 }
 
+/// Renames a stored column name, which `current_key` identifies exactly.
+fn rename_stored_column(column: &mut String, current_key: &str, next: &str) {
+    if crate::sql::ColumnIdentifierPath::stored_field_key(column) == current_key {
+        replace_owned_name(column, next);
+    }
+}
+
+/// Renames an SQL column reference, folding it as SQL does.
 fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
     if crate::sql::ColumnIdentifierPath::reference_field_key(column) == current_key {
         replace_owned_name(column, next);

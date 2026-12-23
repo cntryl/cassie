@@ -195,7 +195,7 @@ pub(super) fn column_rename_bytes(
         for field in &clause.target_fields {
             count = add(
                 count,
-                usize::from(ColumnIdentifierPath::reference_field_key(field) == current),
+                usize::from(ColumnIdentifierPath::stored_field_key(field) == current),
             )?;
         }
         for expr in clause
@@ -213,7 +213,7 @@ pub(super) fn column_rename_bytes(
             for (field, expr) in assignments {
                 count = add(
                     count,
-                    usize::from(ColumnIdentifierPath::reference_field_key(field) == current),
+                    usize::from(ColumnIdentifierPath::stored_field_key(field) == current),
                 )?;
                 count = add(count, renamed_expression_columns(expr, current)?)?;
             }

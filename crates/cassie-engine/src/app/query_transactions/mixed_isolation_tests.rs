@@ -401,7 +401,7 @@ fn should_skip_a_row_that_the_same_repeatable_merge_already_deleted() {
 
     // Assert
     assert_eq!((merged, committed), (Ok(()), Ok(())));
-    assert_eq!(left.rows(), []);
+    assert_eq!(left.rows(), Vec::<Vec<Value>>::new());
 }
 
 #[test]

@@ -97,11 +97,11 @@ fn contents(cassie: &Cassie) -> Vec<Option<Vec<Vec<Value>>>> {
 /// Returns the commit's SQLSTATE and whether every table kept its rows.
 fn commit_after(columns: &str, writes: &[&str], changes: &[&str]) -> (&'static str, bool) {
     let cassie = cassie(columns);
-    let writer = session(&cassie);
-    run_all(&cassie, &writer, writes);
+    let open_session = session(&cassie);
+    run_all(&cassie, &open_session, writes);
     run_all(&cassie, &session(&cassie), changes);
     let before = contents(&cassie);
-    let state = commit(&cassie, &writer);
+    let state = commit(&cassie, &open_session);
     (state, contents(&cassie) == before)
 }
 
@@ -272,20 +272,24 @@ fn should_refuse_a_repeatable_read_write_of_rows_truncated_after_its_snapshot() 
     // Act
     let outcomes = writes.map(|write| {
         let cassie = cassie(KEYED);
-        let writer = session(&cassie);
-        run_all(&cassie, &writer, &[REPEATABLE_READ, "SELECT * FROM live"]);
+        let open_session = session(&cassie);
+        run_all(
+            &cassie,
+            &open_session,
+            &[REPEATABLE_READ, "SELECT * FROM live"],
+        );
         run(&cassie, &session(&cassie), "TRUNCATE TABLE live");
-        let written = cassie.execute_sql(&writer, write, vec![]);
+        let written = cassie.execute_sql(&open_session, write, vec![]);
         // Refusing the statement is as good as refusing COMMIT, which then
         // ends the failed transaction.
         let state = written.map_or_else(
             |error| {
-                run(&cassie, &writer, "ROLLBACK");
+                run(&cassie, &open_session, "ROLLBACK");
                 error.sql_state()
             },
-            |_| commit(&cassie, &writer),
+            |_| commit(&cassie, &open_session),
         );
-        (state, run(&cassie, &writer, "SELECT * FROM live"))
+        (state, run(&cassie, &open_session, "SELECT * FROM live"))
     });
 
     // Assert
@@ -605,12 +609,15 @@ fn should_commit_rows_first_staged_after_the_foreign_change() {
     );
 }
 
+/// Statements of one transaction, a query after COMMIT and its integer rows.
+type SchemaCase<'a> = (&'a [&'a str], &'a str, &'a [&'a [i64]]);
+
 #[test]
 fn should_commit_beside_the_schema_changes_of_the_same_transaction() {
     // Arrange
     let next = "INSERT INTO live (id, qty) VALUES (10, 6)";
     let recreate = format!("CREATE TABLE live ({KEYED})");
-    let cases: [(&[&str], &str, &[&[i64]]); 7] = [
+    let cases: [SchemaCase; 7] = [
         (
             &[
                 INSERT,

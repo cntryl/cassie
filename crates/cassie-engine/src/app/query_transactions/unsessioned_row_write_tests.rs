@@ -237,3 +237,34 @@ fn should_keep_a_replay_batch_retryable_when_its_row_wait_is_canceled() {
     assert!(retried.is_ok());
     assert_eq!(stored_rows(&fixture), vec![values(0, 20)]);
 }
+
+#[test]
+fn should_replay_rows_that_an_open_transaction_updates_in_the_opposite_order() {
+    // Arrange
+    let (fixture, projection) = updated_projection();
+    let Fixture { cassie, rc, .. } = &fixture;
+    cassie
+        .replay_projection_batch(replay_batch(&projection, 2, "doc-2", 2))
+        .expect("second row");
+    let mut batch = replay_batch(&projection, 3, "doc-2", 20);
+    batch
+        .events
+        .extend(replay_batch(&projection, 4, "doc-1", 30).events);
+    let mut owner = (Ok(()), Ok(()));
+
+    // Act
+    let (waited, replayed) = fixture.beside(
+        || cassie.replay_projection_batch(batch).map(|_| ()),
+        |_| {
+            let updated = fixture.write(rc, "UPDATE p SET a = 11 WHERE b = 2");
+            owner = (updated, fixture.write(rc, "COMMIT"));
+        },
+    );
+
+    // Assert
+    assert!(waited);
+    assert_eq!(owner, (Ok(()), Ok(())));
+    assert!(replayed.is_ok());
+    assert!(!cassie.transaction_unique_waits.has_row_owners());
+    assert_eq!(stored_rows(&fixture), vec![values(0, 20), values(0, 30)]);
+}

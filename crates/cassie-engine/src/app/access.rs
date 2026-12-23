@@ -122,7 +122,7 @@ impl super::Cassie {
         }
     }
 
-    fn authorize_insert(
+    pub(crate) fn authorize_insert(
         &self,
         session: &CassieSession,
         context: &cassie_binder::BindingContext,

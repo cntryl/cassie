@@ -74,6 +74,7 @@ pub(in crate::executor::execution) fn execute_insert(
         user_functions,
         controls,
         InsertPayloads {
+            claim_row: None,
             schema,
             has_exists_returning,
             returning_read_controls,
@@ -112,7 +113,11 @@ fn conflict_update_snapshot_controls(
         .map(Some)
 }
 
-struct InsertPayloads<I> {
+/// Makes the statement the owner of an existing row before it reads that row.
+pub(in crate::executor::execution) type ClaimRow<'a> = &'a dyn Fn(&str) -> Result<(), QueryError>;
+
+struct InsertPayloads<'a, I> {
+    claim_row: Option<ClaimRow<'a>>,
     schema: CollectionSchema,
     has_exists_returning: bool,
     returning_read_controls: Option<QueryExecutionControls>,
@@ -126,9 +131,10 @@ fn execute_insert_payloads(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-    inputs: InsertPayloads<impl Iterator<Item = Result<serde_json::Value, QueryError>>>,
+    inputs: InsertPayloads<'_, impl Iterator<Item = Result<serde_json::Value, QueryError>>>,
 ) -> Result<QueryResult, QueryError> {
     let InsertPayloads {
+        claim_row,
         schema,
         has_exists_returning,
         returning_read_controls,
@@ -155,6 +161,7 @@ fn execute_insert_payloads(
             .is_some()
             .then_some(&conflict_images),
         conflict_source: std::cell::OnceCell::new(),
+        claim_row,
     };
     let returning_schema = row_image_schema(statement, &schema);
     let result_context = DmlResultContext {
@@ -348,6 +355,7 @@ pub(super) fn insert_evaluated_row(
         apply_defaults: true,
         conflict_images: None,
         conflict_source: std::cell::OnceCell::new(),
+        claim_row: None,
     };
     let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
@@ -474,6 +482,7 @@ struct InsertExecutionContext<'a> {
     conflict_images: Option<&'a std::cell::RefCell<HashMap<String, serde_json::Value>>>,
     /// What the conflict intents of this statement's rows share, once one is staged.
     conflict_source: std::cell::OnceCell<std::sync::Arc<crate::app::SharedConflictSource>>,
+    claim_row: Option<ClaimRow<'a>>,
 }
 
 impl InsertExecutionContext<'_> {

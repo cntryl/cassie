@@ -25,7 +25,7 @@ fn should_keep_a_graph_property_on_its_column_when_renaming_the_case_twin() {
     let fixture = graph_over_upper_column("graph-rename-twin");
 
     // Act
-    fixture.rows("ALTER TABLE v RENAME COLUMN k TO m");
+    let _ = fixture.rows("ALTER TABLE v RENAME COLUMN k TO m");
 
     // Assert
     assert_eq!(fixture.rows(TAGS), vec![vec![Value::String("up".into())]]);

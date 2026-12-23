@@ -45,7 +45,7 @@ fn should_reject_duplicates_after_renaming_a_column_used_by_an_index_expression(
         let lookup = format!("SELECT id FROM mc WHERE lower({column}) = 'a@x' ORDER BY id");
 
         // Act
-        fixture.rows(&format!(
+        let _ = fixture.rows(&format!(
             "ALTER TABLE mc RENAME COLUMN {} TO {column}",
             quoted(current)
         ));
@@ -89,13 +89,13 @@ fn should_find_the_conflicting_row_through_a_renamed_expression_index() {
         // Arrange
         let fixture = expression_table("rename-exact-upsert", current);
         let column = quoted(next);
-        fixture.rows(&format!(
+        let _ = fixture.rows(&format!(
             "ALTER TABLE mc RENAME COLUMN {} TO {column}",
             quoted(current)
         ));
 
         // Act
-        fixture.rows(&format!(
+        let _ = fixture.rows(&format!(
             "INSERT INTO mc (id, {column}, note) VALUES (3, 'a@x', 'seen') \
              ON CONFLICT ((lower({column}))) DO UPDATE SET note = excluded.note"
         ));
@@ -143,7 +143,7 @@ fn should_keep_a_partial_unique_index_enforced_after_renaming_its_condition_colu
         );
 
         // Act
-        fixture.rows(&format!(
+        let _ = fixture.rows(&format!(
             "ALTER TABLE p RENAME COLUMN {current_sql} TO {column}"
         ));
         let duplicate = state(&fixture, "INSERT INTO p VALUES (2, 'a', 'open')");
@@ -176,7 +176,7 @@ fn should_keep_indexes_over_an_uppercase_column_when_renaming_its_lowercase_twin
     );
 
     // Act
-    fixture.rows("ALTER TABLE tw RENAME COLUMN k TO other");
+    let _ = fixture.rows("ALTER TABLE tw RENAME COLUMN k TO other");
     let expression = state(&fixture, "INSERT INTO tw VALUES (2, 'y', 'OPEN')");
     let predicate = state(&fixture, "INSERT INTO tw VALUES (1, 'z', 'open')");
 
@@ -200,13 +200,13 @@ fn should_drop_indexes_that_use_a_dropped_quoted_column() {
         );
 
         // Act
-        fixture.rows(&format!("ALTER TABLE dc DROP COLUMN {column}"));
+        let _ = fixture.rows(&format!("ALTER TABLE dc DROP COLUMN {column}"));
 
         // Assert
         assert!(fixture.execute("DROP INDEX dc_e").is_err(), "{current}");
         assert!(fixture.execute("DROP INDEX dc_p").is_err(), "{current}");
-        fixture.rows("INSERT INTO dc VALUES (1, 'a')");
-        fixture.rows("INSERT INTO dc VALUES (2, 'a')");
+        let _ = fixture.rows("INSERT INTO dc VALUES (1, 'a')");
+        let _ = fixture.rows("INSERT INTO dc VALUES (2, 'a')");
     }
 }
 
@@ -223,7 +223,7 @@ fn should_keep_indexes_over_an_uppercase_column_when_dropping_its_lowercase_twin
     );
 
     // Act
-    fixture.rows("ALTER TABLE tw DROP COLUMN k");
+    let _ = fixture.rows("ALTER TABLE tw DROP COLUMN k");
     let duplicate = state(&fixture, "INSERT INTO tw VALUES (2, 'OPEN')");
 
     // Assert
@@ -240,8 +240,8 @@ fn should_keep_checks_enforced_after_renaming_a_quoted_column() {
     );
 
     // Act
-    fixture.rows("ALTER TABLE ck RENAME COLUMN \"Qty\" TO \"Count\"");
-    fixture.rows("ALTER TABLE ck RENAME COLUMN \"Mail\" TO \"eMail\"");
+    let _ = fixture.rows("ALTER TABLE ck RENAME COLUMN \"Qty\" TO \"Count\"");
+    let _ = fixture.rows("ALTER TABLE ck RENAME COLUMN \"Mail\" TO \"eMail\"");
     let number = state(&fixture, "INSERT INTO ck VALUES (1, 0, 'a')");
     let text = state(&fixture, "INSERT INTO ck VALUES (2, 1, 'none')");
     let valid = fixture.execute("INSERT INTO ck VALUES (3, 1, 'a')");
@@ -307,10 +307,10 @@ fn should_keep_a_unique_expression_index_after_a_rename_inside_a_transaction() {
     let fixture = expression_table("rename-exact-transaction", "Mail");
 
     // Act
-    fixture.rows("BEGIN");
-    fixture.rows("INSERT INTO mc (id, \"Mail\") VALUES (3, 'c@x')");
-    fixture.rows("ALTER TABLE mc RENAME COLUMN \"Mail\" TO \"eMail\"");
-    fixture.rows("COMMIT");
+    let _ = fixture.rows("BEGIN");
+    let _ = fixture.rows("INSERT INTO mc (id, \"Mail\") VALUES (3, 'c@x')");
+    let _ = fixture.rows("ALTER TABLE mc RENAME COLUMN \"Mail\" TO \"eMail\"");
+    let _ = fixture.rows("COMMIT");
     let duplicate = state(&fixture, "INSERT INTO mc (id, \"eMail\") VALUES (4, 'C@x')");
 
     // Assert
@@ -326,12 +326,12 @@ fn should_commit_a_staged_upsert_after_renaming_its_quoted_conflict_column() {
     );
 
     // Act
-    fixture.rows("BEGIN");
-    fixture.rows(
+    let _ = fixture.rows("BEGIN");
+    let _ = fixture.rows(
         "INSERT INTO ci VALUES (1, 'a', 'first') \
          ON CONFLICT (\"Mail\") DO UPDATE SET note = excluded.note",
     );
-    fixture.rows("ALTER TABLE ci RENAME COLUMN \"Mail\" TO \"eMail\"");
+    let _ = fixture.rows("ALTER TABLE ci RENAME COLUMN \"Mail\" TO \"eMail\"");
     let committed = fixture.execute("COMMIT");
 
     // Assert
@@ -355,13 +355,13 @@ fn should_replay_staged_excluded_references_after_renaming_to_quoted_columns() {
             "INSERT INTO ex VALUES (1, 'a', 'original')",
         ],
     );
-    fixture.rows("BEGIN");
-    fixture.rows(
+    let _ = fixture.rows("BEGIN");
+    let _ = fixture.rows(
         "INSERT INTO ex VALUES (2, 'a', 'new') ON CONFLICT (\"Mail\") DO UPDATE SET \
          id = excluded.id, \"Mail\" = excluded.\"Mail\", \"Note\" = excluded.\"Note\"",
     );
-    fixture.rows("ALTER TABLE ex RENAME COLUMN \"Mail\" TO \"eMail\"");
-    fixture.rows("ALTER TABLE ex RENAME COLUMN \"Note\" TO \"Memo text\"");
+    let _ = fixture.rows("ALTER TABLE ex RENAME COLUMN \"Mail\" TO \"eMail\"");
+    let _ = fixture.rows("ALTER TABLE ex RENAME COLUMN \"Note\" TO \"Memo text\"");
 
     // Act
     let committed = fixture.execute("COMMIT");

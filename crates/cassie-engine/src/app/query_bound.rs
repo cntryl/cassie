@@ -408,6 +408,9 @@ impl Cassie {
             if untracked {
                 session.mark_untracked_ddl_dependencies();
             }
+            if untracked && !changes_only_definitions(&parsed.statement) {
+                session.mark_row_dependent_ddl();
+            }
         }
         let mut scoped_cassie = self.clone();
         scoped_cassie.metadata_write_catalog = session
@@ -895,6 +898,20 @@ impl Cassie {
         }
         self.bound_statement_output_columns(physical, session, declared_oids, controls, wire_output)
     }
+}
+
+/// Whether an untracked statement stages definitions, and rows only of the
+/// tables it defines. `TRUNCATE` and the refresh commands instead replace data
+/// that a concurrent write also maintains.
+fn changes_only_definitions(statement: &QueryStatement) -> bool {
+    matches!(
+        statement,
+        QueryStatement::CreateTable(_)
+            | QueryStatement::AlterTable(_)
+            | QueryStatement::AlterIndex(_)
+            | QueryStatement::AlterSchema(_)
+            | QueryStatement::Type(_)
+    )
 }
 
 /// Whether the publication rebase sees every effect of an ALTER TABLE in the

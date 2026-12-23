@@ -687,7 +687,7 @@ impl Midge {
         }
         let (_, publication) = self.data_epoch_publication(database)?;
         let _epoch_write = overlay
-            .deletes_ranges()
+            .advances_data_epoch()
             .then(|| publication.lock_data_epoch_write())
             .transpose()?;
         let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;

@@ -23,20 +23,23 @@ impl Cassie {
             return Ok(None);
         }
         let allow_rebase = session.catalog_supports_table_rebase();
+        let row_independent = session.catalog_changes_are_row_independent();
         session.with_catalog_publication_base(|base, owner, guarded_table| {
             if let (Some(base), Some(owner)) = (base, owner) {
                 if live.matches_database_transaction_metadata(base, database, true, controls)? {
                     return Ok(None);
                 }
-                if allow_rebase
-                    && !guarded_table
-                    && live.can_rebase_table_publication(
-                        base,
-                        staged,
-                        owner,
-                        collections,
-                        controls,
-                    )?
+                if !guarded_table
+                    && ((row_independent
+                        && live.can_rebase_over_row_writes(base, staged, owner, controls)?)
+                        || (allow_rebase
+                            && live.can_rebase_table_publication(
+                                base,
+                                staged,
+                                owner,
+                                collections,
+                                controls,
+                            )?))
                 {
                     return live.snapshot_with_delta(base, staged, controls).map(Some);
                 }

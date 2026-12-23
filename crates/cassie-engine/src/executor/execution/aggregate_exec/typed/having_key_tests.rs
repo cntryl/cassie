@@ -33,8 +33,10 @@ fn text(value: &str) -> Value {
     Value::String(value.to_owned())
 }
 
+type Answers = Vec<(&'static str, [Vec<Vec<Value>>; 2])>;
+
 /// Each case's answers, grouped and by rows, beside the one expected row.
-fn observe(cases: &[(&'static str, Vec<Value>)]) -> Vec<(&'static str, [Vec<Vec<Value>>; 2])> {
+fn observe(cases: &[(&'static str, Vec<Value>)]) -> Answers {
     let (cassie, session) = fixture();
     cases
         .iter()
@@ -42,7 +44,7 @@ fn observe(cases: &[(&'static str, Vec<Value>)]) -> Vec<(&'static str, [Vec<Vec<
         .collect()
 }
 
-fn expected(cases: &[(&'static str, Vec<Value>)]) -> Vec<(&'static str, [Vec<Vec<Value>>; 2])> {
+fn expected(cases: &[(&'static str, Vec<Value>)]) -> Answers {
     cases
         .iter()
         .map(|(sql, row)| (*sql, [vec![row.clone()], vec![row.clone()]]))

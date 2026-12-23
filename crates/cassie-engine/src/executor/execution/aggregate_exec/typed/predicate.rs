@@ -1,5 +1,7 @@
 //! Finite native predicates feed admitted typed aggregate selections.
 use super::{PreparedSpecs, QueryError};
+use crate::app::CassieSession;
+use crate::catalog::FunctionMeta;
 use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::operator::{Demand, Operator};
 use crate::executor::scan::field_data_type;
@@ -13,6 +15,15 @@ use cassie_runtime::memory::retained::{add, mul};
 use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::sync::Arc;
+
+/// What a statement's filters evaluate under, as a plain SELECT's do: its
+/// parameters, its session and the routines it can call.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub(super) params: &'a [Value],
+    pub(super) session: Option<&'a CassieSession>,
+    pub(super) functions: &'a std::collections::HashMap<String, FunctionMeta>,
+}
 
 struct Folded {
     expression: Expr,
@@ -111,9 +122,9 @@ fn contains_between(expression: &Expr) -> ControlFlow<()> {
     expression.try_for_each_child(contains_between)
 }
 
-// Only the aggregate WHERE path opts into BETWEEN. Its scalar adapter has no
-// function catalog or session, so every branch of a newly eligible tree must
-// stay within the simple predicate domain, including siblings of BETWEEN.
+// Only the aggregate WHERE path opts into BETWEEN. Every branch of a newly
+// eligible tree must stay within the simple predicate domain, including
+// siblings of BETWEEN.
 fn collect_between_where_fields(
     expression: &Expr,
     schema: &CollectionSchema,
@@ -188,8 +199,8 @@ enum SimpleOperand {
 
 impl SimpleOperand {
     fn comparable(self, other: Self) -> bool {
-        // The session-free evaluator must not promote DATE or parse an
-        // unknown string as a date using its default session settings.
+        // BETWEEN compares without the session, so it must not promote DATE
+        // or parse an unknown string as a date.
         self == other || self == Self::Null || other == Self::Null
     }
 }
@@ -271,7 +282,7 @@ fn simple_comparison_operand(
 }
 
 /// The members of an IN list that the typed kernels can probe: integer and
-/// text literals, which the session-free evaluator compares without a cast.
+/// text literals, which compare without a cast.
 fn list_members_are_literals(values: &[Expr]) -> bool {
     values
         .iter()
@@ -390,7 +401,7 @@ pub(super) fn collect_fields(
 pub(super) struct WhereFilter<'a, I> {
     input: I,
     expression: Option<&'a Expr>,
-    params: &'a [Value],
+    scope: Scope<'a>,
     controls: &'a QueryExecutionControls,
 }
 
@@ -398,13 +409,13 @@ impl<'a, I: Operator> WhereFilter<'a, I> {
     pub(super) fn new(
         input: I,
         expression: Option<&'a Expr>,
-        params: &'a [Value],
+        scope: Scope<'a>,
         controls: &'a QueryExecutionControls,
     ) -> Self {
         Self {
             input,
             expression,
-            params,
+            scope,
             controls,
         }
     }
@@ -414,7 +425,7 @@ impl<I: Operator> Operator for WhereFilter<'_, I> {
     fn next_batch(&mut self, demand: Demand) -> Result<Option<TypedBatch>, QueryError> {
         self.input
             .next_batch(demand)?
-            .map(|batch| apply(batch, self.expression, self.params, self.controls))
+            .map(|batch| apply(batch, self.expression, self.scope, self.controls))
             .transpose()
     }
 
@@ -430,11 +441,11 @@ impl<I: Operator> Operator for WhereFilter<'_, I> {
 pub(super) fn apply(
     batch: TypedBatch,
     expression: Option<&Expr>,
-    params: &[Value],
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
     match expression {
-        Some(expression) => filter_batch(&batch, expression, params, controls),
+        Some(expression) => filter_batch(&batch, expression, scope, controls),
         None => Ok(batch),
     }
 }
@@ -442,16 +453,16 @@ pub(super) fn apply(
 pub(super) fn filter_batch(
     batch: &TypedBatch,
     expression: &Expr,
-    params: &[Value],
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
-    let folded = folded(expression, params, controls)?;
+    let folded = folded(expression, scope.params, controls)?;
     batch.filter(
         controls,
         &folded.expression,
         &folded.parameters,
-        &std::collections::HashMap::new(),
-        None,
+        scope.functions,
+        scope.session,
     )
 }
 
@@ -552,6 +563,21 @@ fn hash_constant(
             | "uuid_extract_version"
             | "uuid_extract_timestamp"
     ) {
+        return Ok(None);
+    }
+    let constant_argument = |argument: &Expr| {
+        matches!(
+            argument,
+            Expr::Param(_)
+                | Expr::IntegerLiteral(_)
+                | Expr::NumberLiteral(_)
+                | Expr::NumericLiteral(_)
+                | Expr::StringLiteral(_)
+                | Expr::BoolLiteral(_)
+                | Expr::Null
+        )
+    };
+    if !function.args.iter().all(constant_argument) {
         return Ok(None);
     }
     let value = crate::executor::filter::evaluate_expr_value(

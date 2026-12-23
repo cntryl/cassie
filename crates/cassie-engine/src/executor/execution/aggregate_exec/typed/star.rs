@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::{check_controls, consume_spec, eligible, input_supported, QueryError, Spec, State};
+use super::{
+    check_controls, consume_spec, eligible, input_supported, predicate, QueryError, Spec, State,
+};
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::source::SelectedRows;
 use crate::executor::execution::source::SourceExecutionEnv;
@@ -20,7 +22,7 @@ use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource, SelectItem};
-use crate::sql::functions::is_aggregate_function;
+use crate::sql::functions::{is_aggregate_function, projection_or_order_has_aggregate};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::{ColumnName, DataType, Value};
@@ -105,6 +107,9 @@ pub(in crate::executor::execution) fn try_execute(
         || !plan.group_by.is_empty()
         || plan.having.is_some()
         || !plan.order.is_empty()
+        // One row for the whole input is an aggregate's answer only: a select
+        // list of constants answers once per joined row.
+        || !projection_or_order_has_aggregate(&plan.projection, &plan.order)
         || !matches!(plan.source, QuerySource::Join { .. })
     {
         return Ok(None);
@@ -525,9 +530,14 @@ impl<'p> Star<'p> {
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
+        let scope = predicate::Scope {
+            params: env.params,
+            session: env.session,
+            functions: env.user_functions,
+        };
         let served = self.join.run(env, selected, false, &mut |batch| {
             for spec in specs.iter_mut() {
-                consume_spec(spec, batch, env.params, env.controls)?;
+                consume_spec(spec, batch, scope, env.controls)?;
             }
             Ok(())
         })?;

@@ -5,8 +5,9 @@
 //! rows. Order-sensitive states fold serially. Independent, merge-safe
 //! batches may fold in a worker wave and merge in source order.
 use super::group_key::{group_bytes, lane_key, same_key, supported_count_input, supported_key};
-use super::{float_input, input_supported, predicate, PreparedSpecs, State};
-use crate::app::{Cassie, CassieSession};
+use super::predicate::{self, Scope};
+use super::{float_input, input_supported, PreparedSpecs, State};
+use crate::app::Cassie;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
@@ -60,8 +61,8 @@ impl Aggregate {
     }
 
     fn supports_ordered_output(&self, schema: &CollectionSchema) -> bool {
-        // The batch predicate evaluator has no session. A direct Boolean
-        // column needs only the batch's values and NULL selection semantics.
+        // A direct Boolean column needs only the batch's values and NULL
+        // selection semantics.
         self.inline_state
             && self.filter.as_ref().is_none_or(|filter| {
                 matches!(
@@ -84,6 +85,8 @@ pub(super) struct Shape {
     aggregates: Vec<Aggregate>,
     outputs: Vec<Output>,
     public_output_count: usize,
+    /// HAVING over the hidden outputs that follow the public ones.
+    having: Option<Expr>,
 }
 
 struct Group {
@@ -115,20 +118,25 @@ impl Groups {
 
 pub(super) fn execute(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
     plan: &LogicalPlan,
     schema: &CollectionSchema,
-    params: &[Value],
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let Some((shape, mut prepared)) = prepare(plan, schema, controls)? else {
         return Ok(None);
     };
-    if !predicate::prepare(plan.filter.as_ref(), schema, params, &mut prepared)? {
+    if !predicate::prepare(plan.filter.as_ref(), schema, scope.params, &mut prepared)? {
         return Ok(None);
     }
-    let Some(mut stream) =
-        super::open_filtered(cassie, session, plan, params, &prepared.fields, controls)?
+    let Some(mut stream) = super::open_filtered(
+        cassie,
+        scope.session,
+        plan,
+        scope.params,
+        &prepared.fields,
+        controls,
+    )?
     else {
         return Ok(None);
     };
@@ -143,7 +151,7 @@ pub(super) fn execute(
                 &shape,
                 &mut groups,
                 plan.filter.as_ref(),
-                params,
+                scope,
                 controls,
             )?);
             false
@@ -157,14 +165,14 @@ pub(super) fn execute(
         None => true,
     };
     let mut input =
-        predicate::WhereFilter::new(Scan::new(stream), plan.filter.as_ref(), params, controls);
+        predicate::WhereFilter::new(Scan::new(stream), plan.filter.as_ref(), scope, controls);
     if row_stream && !plan.order.is_empty() {
         let waves = super::workers::consume_grouped(
             cassie,
             &mut input,
             &shape,
             &mut groups,
-            params,
+            scope,
             controls,
         )?;
         fallback = waves.fallback;
@@ -172,22 +180,15 @@ pub(super) fn execute(
     }
     if parallel.is_none() {
         while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
-            shape.fold(&batch, &mut groups, params, controls)?;
+            shape.fold(&batch, &mut groups, scope, controls)?;
             drop(batch);
             #[cfg(test)]
             super::workers::cancel_after_completed_wave();
         }
     }
     check_controls(controls)?;
-    let rows = finish_groups(&shape, groups, plan, params, session, controls)?;
-    let rows = finish_outputs(
-        rows,
-        plan,
-        shape.public_output_count,
-        params,
-        session,
-        controls,
-    )?;
+    let rows = finish_groups(&shape, groups, plan, scope, controls)?;
+    let rows = finish_outputs(rows, plan, shape.public_output_count, scope, controls)?;
     check_controls(controls)?;
     if let Some(waves) = parallel.filter(|waves| waves.workers > 1) {
         cassie.runtime.record_parallel_aggregation(
@@ -214,23 +215,17 @@ fn finish_groups(
     shape: &Shape,
     groups: Groups,
     plan: &LogicalPlan,
-    params: &[Value],
-    session: Option<&CassieSession>,
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    let having = plan
-        .having
-        .as_ref()
-        .map(|having| super::super::rewrite_aggregate_expr(having, &plan.group_by));
-    let no_functions = std::collections::HashMap::new();
     let names = shape.output_names();
-    let having = having.as_ref().map(|having| {
+    let having = shape.having.as_ref().map(|having| {
         let filter = crate::executor::filter::ControlledFilter::new(
             having,
-            params,
+            scope.params,
             None,
-            &no_functions,
-            session,
+            scope.functions,
+            scope.session,
             controls,
         );
         super::having::Having::new(filter, having, &names)
@@ -242,8 +237,7 @@ fn finish_outputs(
     rows: Vec<BatchRow>,
     plan: &LogicalPlan,
     public_output_count: usize,
-    params: &[Value],
-    session: Option<&CassieSession>,
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
     // `Shape::finish` kept only the groups that pass HAVING; drop its hidden outputs.
@@ -261,10 +255,10 @@ fn finish_outputs(
         &sort::EvalInput {
             order: &plan.order,
             projection: &[],
-            params,
+            params: scope.params,
             search_context: None,
-            user_functions: &std::collections::HashMap::new(),
-            session,
+            user_functions: scope.functions,
+            session: scope.session,
         },
         controls,
     )
@@ -317,14 +311,14 @@ impl Shape {
         &self,
         batch: &TypedBatch,
         groups: &mut Groups,
-        params: &[Value],
+        scope: Scope<'_>,
         controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
         let mut selections = Vec::with_capacity(self.aggregates.len());
         let mut selection_memory = controls.reserve_query_memory(0)?;
         for aggregate in &self.aggregates {
             let positions = if let Some(filter) = aggregate.filter.as_ref() {
-                let filtered = predicate::filter_batch(batch, filter, params, controls)?;
+                let filtered = predicate::filter_batch(batch, filter, scope, controls)?;
                 selection_memory.try_grow(mul(filtered.len(), size_of::<usize>())?)?;
                 let positions = (0..filtered.len())
                     .map(|lane| filtered.position(lane))
@@ -675,17 +669,32 @@ fn prepare(
         return Ok(None);
     }
     let public_output_count = output.outputs.len();
-    if plan.having.is_some()
-        && !prepare_hidden_having_outputs(plan, schema, controls, &mut prepared, &mut output)?
-    {
-        return Ok(None);
-    }
+    let having = match plan.having.as_ref() {
+        Some(having) => {
+            let Some(having) = super::having::bind_outputs(having, &mut |leaf| {
+                bind_having_output(
+                    leaf,
+                    schema,
+                    controls,
+                    &key_fields,
+                    &mut prepared,
+                    &mut output,
+                )
+            })?
+            else {
+                return Ok(None);
+            };
+            Some(having)
+        }
+        None => None,
+    };
     Ok(Some((
         Shape {
             keys,
             aggregates: output.aggregates,
             outputs: output.outputs,
             public_output_count,
+            having,
         },
         prepared,
     )))
@@ -738,39 +747,41 @@ fn prepare_outputs(
     Ok(true)
 }
 
-fn prepare_hidden_having_outputs(
-    plan: &LogicalPlan,
+/// Adds the hidden output HAVING reads for `leaf`, a group key or an
+/// aggregate call. Its name is HAVING's own, so no select list alias shadows it.
+fn bind_having_output(
+    leaf: &Expr,
     schema: &CollectionSchema,
     controls: &QueryExecutionControls,
+    key_fields: &[&str],
     prepared: &mut PreparedSpecs,
     output: &mut OutputPreparation,
-) -> Result<bool, QueryError> {
-    for spec in super::super::aggregate_specs(plan) {
-        let signature = crate::executor::execution::aggregate_signature(&spec.function);
-        let Some(index) = aggregate_index(
-            &spec.function,
-            &signature,
-            schema,
-            controls,
-            prepared,
-            output,
-        )?
-        else {
-            return Ok(false);
-        };
-        if !output
-            .outputs
-            .iter()
-            .any(|output| matches!(output, Output::Aggregate { name, .. } if name == &signature))
-        {
-            prepared.memory.try_grow(signature.len())?;
-            output.outputs.push(Output::Aggregate {
+) -> Result<Option<String>, QueryError> {
+    let name = format!("__cassie_having_{}", output.outputs.len());
+    let hidden = match leaf {
+        Expr::Column(column) => resolve(schema, column)
+            .and_then(|field| key_fields.iter().position(|key| *key == field.name))
+            .map(|index| Output::Key {
                 index,
-                name: signature.into(),
-            });
+                name: name.as_str().into(),
+            }),
+        Expr::Function(function) => {
+            let signature = crate::executor::execution::aggregate_signature(function);
+            aggregate_index(function, &signature, schema, controls, prepared, output)?.map(
+                |index| Output::Aggregate {
+                    index,
+                    name: name.as_str().into(),
+                },
+            )
         }
-    }
-    Ok(true)
+        _ => None,
+    };
+    let Some(hidden) = hidden else {
+        return Ok(None);
+    };
+    prepared.memory.try_grow(name.len())?;
+    output.outputs.push(hidden);
+    Ok(Some(name))
 }
 
 fn aggregate_index(

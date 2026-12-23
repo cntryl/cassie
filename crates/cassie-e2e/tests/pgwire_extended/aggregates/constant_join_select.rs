@@ -80,7 +80,8 @@ fn should_return_one_row_per_match_for_a_constant_join_select_over_both_protocol
         .await;
         let extended_sql = format!("SELECT 1 {JOIN} WHERE m.person = $1 AND r.name = 'admin'");
         let extended_none = row_count(&mut reader, &mut writer, extended(&extended_sql, "7")).await;
-        let extended_one = row_count(&mut reader, &mut writer, extended(&extended_sql, "2")).await;
+        let extended_match =
+            row_count(&mut reader, &mut writer, extended(&extended_sql, "2")).await;
         let selected_parameter = row_count(
             &mut reader,
             &mut writer,
@@ -94,7 +95,7 @@ fn should_return_one_row_per_match_for_a_constant_join_select_over_both_protocol
                 simple_none,
                 simple_all,
                 extended_none,
-                extended_one,
+                extended_match,
                 selected_parameter
             ),
             (0, 3, 0, 1, 3)

@@ -146,9 +146,16 @@ fn should_release_numeric_aggregate_stream_owners() {
             .expect("plan");
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
     // Act
-    let output = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect("execution")
-        .expect("native aggregate path");
+    let output = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("execution")
+    .expect("native aggregate path");
     // Assert
     assert_eq!(output.len(), 1);
     assert_eq!(
@@ -466,9 +473,16 @@ fn should_publish_only_completed_bounded_typed_aggregation() {
             QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
         let before = cassie.metrics();
         // Act
-        let output = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-            .expect("typed execution")
-            .expect("native path");
+        let output = try_execute(
+            &cassie,
+            Some(&session),
+            &plan,
+            &[],
+            &std::collections::HashMap::new(),
+            &controls,
+        )
+        .expect("typed execution")
+        .expect("native path");
         let after = cassie.metrics();
         // Assert
         let rows = i64::try_from(rows).expect("small fixture");
@@ -544,9 +558,16 @@ fn should_release_typed_worker_owners_after_exact_prefixes_beyond_int64() {
             .expect("plan");
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
     // Act
-    let output = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect("an int8 prefix beyond i64 stays exact across the worker merge")
-        .expect("native aggregate path");
+    let output = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("an int8 prefix beyond i64 stays exact across the worker merge")
+    .expect("native aggregate path");
     let after = cassie.metrics();
     // Assert
     assert_eq!(
@@ -582,9 +603,16 @@ fn should_handoff_encoded_numeric_predicates_to_typed_aggregates_without_objects
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
     let before = cassie.runtime.snapshot();
     // Act
-    let output = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect("typed execution")
-        .expect("native predicate aggregate handoff");
+    let output = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("typed execution")
+    .expect("native predicate aggregate handoff");
     let after = cassie.runtime.snapshot();
     // Assert
     assert_eq!(
@@ -725,17 +753,31 @@ fn should_preserve_float_fold_semantics_through_encoded_numeric_owners() {
                 .expect("plan");
         let controls =
             QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
-        let row = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-            .expect("row execution")
-            .expect("typed row");
+        let row = try_execute(
+            &cassie,
+            Some(&session),
+            &plan,
+            &[],
+            &std::collections::HashMap::new(),
+            &controls,
+        )
+        .expect("row execution")
+        .expect("typed row");
         let expected = row[0].entries().to_vec();
         drop(row);
         cassie.execute_sql(&session,"CREATE INDEX float_owner_idx ON float_owner USING column (n) WITH (segment_size = 2)",vec![]).expect("index");
         let before = cassie.runtime.snapshot();
         // Act
-        let encoded = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-            .expect("encoded execution")
-            .expect("native owner");
+        let encoded = try_execute(
+            &cassie,
+            Some(&session),
+            &plan,
+            &[],
+            &std::collections::HashMap::new(),
+            &controls,
+        )
+        .expect("encoded execution")
+        .expect("native owner");
         let after = cassie.runtime.snapshot();
         // Assert
         assert_eq!(encoded[0].entries(), expected);
@@ -797,8 +839,15 @@ fn should_cancel_after_a_completed_typed_worker_wave_without_success_or_retained
     let _probe = workers::WaveCancellationProbe::arm(cancellation);
     let before = cassie.runtime.snapshot();
     // Act
-    let failure = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect_err("cancel after two joined and ordered merged workers");
+    let failure = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect_err("cancel after two joined and ordered merged workers");
     let after = cassie.runtime.snapshot();
     // Assert
     assert!(failure.to_string().contains("cancel"));
@@ -854,8 +903,15 @@ fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
         let plan =
             super::super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
                 .expect("plan");
-        let declined = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-            .expect("controlled decline");
+        let declined = try_execute(
+            &cassie,
+            Some(&session),
+            &plan,
+            &[],
+            &std::collections::HashMap::new(),
+            &controls,
+        )
+        .expect("controlled decline");
         let result = cassie
             .execute_sql(&session, sql, params)
             .expect("existing fallback");
@@ -869,9 +925,16 @@ fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
     let plan =
         super::super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
             .expect("plan");
-    assert!(try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect("grouped typed aggregate")
-        .is_some());
+    assert!(try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls
+    )
+    .expect("grouped typed aggregate")
+    .is_some());
     let grouped = cassie
         .execute_sql(&session, grouped_sql, vec![])
         .expect("grouped fallback");

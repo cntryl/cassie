@@ -100,14 +100,14 @@ fn should_return_one_row_for_each_match_of_a_constant_join_select() {
 fn should_keep_aggregates_mixed_with_constants_on_the_typed_join_path() {
     // Arrange
     let (cassie, session) = fixture();
-    let matching = format!("SELECT COUNT(*), 1, lower('A') {FOUR}");
-    let empty = format!("SELECT COUNT(*), 1, lower('A') {FOUR} WHERE a1.k = 7");
-    let wrapped = format!("SELECT COALESCE(SUM(a1.k), 0) {TWO}");
+    let all_sql = format!("SELECT COUNT(*), 1, lower('A') {FOUR}");
+    let none_sql = format!("SELECT COUNT(*), 1, lower('A') {FOUR} WHERE a1.k = 7");
+    let sum_sql = format!("SELECT COALESCE(SUM(a1.k), 0) {TWO}");
 
     // Act
-    let (matched, matched_joins) = answer(&cassie, &session, &matching);
-    let (unmatched, unmatched_joins) = answer(&cassie, &session, &empty);
-    let (summed, summed_joins) = answer(&cassie, &session, &wrapped);
+    let (matched, matched_joins) = answer(&cassie, &session, &all_sql);
+    let (unmatched, unmatched_joins) = answer(&cassie, &session, &none_sql);
+    let (summed, summed_joins) = answer(&cassie, &session, &sum_sql);
 
     // Assert
     let a = Value::String("a".to_owned());

@@ -507,7 +507,14 @@ fn try_typed_aggregate(
     if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
         return Ok(Some(rows));
     }
-    aggregate_exec::typed::try_execute(env.cassie, env.session, plan, env.params, env.controls)
+    aggregate_exec::typed::try_execute(
+        env.cassie,
+        env.session,
+        plan,
+        env.params,
+        env.user_functions,
+        env.controls,
+    )
 }
 
 pub(super) fn execute_source_query_with_outer_row(

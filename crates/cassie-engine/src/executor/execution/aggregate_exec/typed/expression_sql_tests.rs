@@ -27,18 +27,25 @@ fn typed(
     let plan =
         super::super::super::build_logical_plan_in_session(cassie, Some(session), &statement)
             .expect("plan");
-    try_execute(cassie, Some(session), &plan, &[], controls)
-        .expect("controlled execution")
-        .map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    row.entries()
-                        .iter()
-                        .map(|(_, value)| value.clone())
-                        .collect()
-                })
-                .collect()
-        })
+    try_execute(
+        cassie,
+        Some(session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        controls,
+    )
+    .expect("controlled execution")
+    .map(|rows| {
+        rows.iter()
+            .map(|row| {
+                row.entries()
+                    .iter()
+                    .map(|(_, value)| value.clone())
+                    .collect()
+            })
+            .collect()
+    })
 }
 
 #[test]

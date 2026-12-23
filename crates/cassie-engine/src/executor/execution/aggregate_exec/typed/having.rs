@@ -8,6 +8,7 @@ use crate::executor::batch::BatchRow;
 use crate::executor::filter::ControlledFilter;
 use crate::executor::QueryError;
 use crate::sql::ast::{BinaryOp, Expr};
+use crate::sql::functions::is_aggregate_function;
 use crate::types::Value;
 use std::cmp::Ordering;
 
@@ -49,6 +50,40 @@ impl Comparison {
             Self::Gt => order.is_gt(),
             Self::Gte => order.is_ge(),
         }
+    }
+}
+
+/// `having` rewritten to read hidden outputs: `bind` names the output that
+/// holds a column or an aggregate call. `None` when one has no such output,
+/// so the predicate never reads a column its row does not have.
+pub(super) fn bind_outputs(
+    having: &Expr,
+    bind: &mut dyn FnMut(&Expr) -> Result<Option<String>, QueryError>,
+) -> Result<Option<Expr>, QueryError> {
+    let leaf = match having {
+        Expr::Column(_) => true,
+        Expr::Function(function) => is_aggregate_function(&function.name),
+        _ => false,
+    };
+    if leaf {
+        return Ok(bind(having)?.map(Expr::Column));
+    }
+    let mut declined = false;
+    let mut failure = None;
+    let bound = having.map_children(|child| match bind_outputs(child, bind) {
+        Ok(Some(child)) => child,
+        Ok(None) => {
+            declined = true;
+            child.clone()
+        }
+        Err(error) => {
+            failure = Some(error);
+            child.clone()
+        }
+    });
+    match failure {
+        Some(error) => Err(error),
+        None => Ok((!declined).then_some(bound)),
     }
 }
 

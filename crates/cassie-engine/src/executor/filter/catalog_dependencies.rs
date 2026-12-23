@@ -50,6 +50,7 @@ pub(crate) fn call_uses_live_catalog(
                     | FunctionId::PgGetViewDef
                     | FunctionId::PgGetUserById
                     | FunctionId::PgRelationIsPublishable
+                    | FunctionId::PgTableIsVisible
                     | FunctionId::ObjDescription
                     | FunctionId::ColDescription
                     | FunctionId::ToRegClass
@@ -90,7 +91,7 @@ mod tests {
             ("pg_get_serial_sequence", true),
             ("pg_get_userbyid", true),
             ("pg_relation_is_publishable", true),
-            ("pg_table_is_visible", false),
+            ("pg_table_is_visible", true),
             ("abs", false),
         ];
 

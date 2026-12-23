@@ -58,6 +58,17 @@ impl SourceColumns {
         })
     }
 
+    /// The columns for the inputs of a source that is pulled row by row. What
+    /// reads them runs outside of them, so they keep every mentioned column.
+    pub(super) fn for_pulled(&self) -> Self {
+        Self {
+            names: Arc::clone(&self.names),
+            later: Arc::clone(&self.names),
+            joined: Arc::clone(&self.names),
+            ordered: self.ordered,
+        }
+    }
+
     /// The columns for one join of the current source, and for its inputs. A
     /// lateral right side also reads the rows of the left one.
     pub(super) fn for_join(&self, on: &Expr, lateral: Option<&QuerySource>) -> Self {
@@ -69,12 +80,7 @@ impl SourceColumns {
         let joined = Arc::new(references.names.clone());
         let read = read && lateral.is_none_or(|source| references.source(source).is_continue());
         if !read {
-            return Self {
-                names: Arc::clone(&self.names),
-                later: Arc::clone(&self.names),
-                joined: Arc::clone(&self.names),
-                ordered: self.ordered,
-            };
+            return self.for_pulled();
         }
         Self {
             names: Arc::clone(&self.names),

@@ -153,3 +153,35 @@ fn should_read_columns_that_a_joined_write_names() {
         ["ann|140|7|a", "bob|130|9|b", "dan|20|6|d"]
     );
 }
+
+#[test]
+fn should_read_columns_that_a_query_with_a_generated_source_names() {
+    // Arrange
+    let fixture = people_and_teams("unread-columns-generated");
+    let cases: &[Case] = &[
+            ("SELECT g.i, s.n, s.a FROM generate_series(1, 1) AS g(i), (SELECT t.name AS n, p.age AS a FROM teams t RIGHT JOIN people p ON p.team_id = t.id) s ORDER BY s.a", &["1|-|20", "1|red|30", "1|red|40", "1|blue|50"]),
+            ("SELECT s.n, s.a FROM unnest(ARRAY[1]) AS g(i), (SELECT t.name AS n, p.age AS a FROM teams t FULL JOIN people p ON p.team_id = t.id) s ORDER BY s.n, s.a", &["blue|50", "green|-", "red|30", "red|40", "-|20"]),
+            ("SELECT p.name, g.i FROM teams t RIGHT JOIN people p ON p.team_id = t.id JOIN generate_series(1, 300) AS g(i) ON g.i = t.budget ORDER BY p.id", &["ann|100", "bob|100", "cat|200"]),
+            ("SELECT p.name, g.i FROM teams t FULL JOIN people p ON p.team_id = t.id CROSS JOIN LATERAL generate_series(1, t.budget / 100) AS g(i) ORDER BY p.id, g.i", &["ann|1", "bob|1", "cat|1", "cat|2", "-|1", "-|2", "-|3"]),
+            ("SELECT p.name, x.i FROM teams t RIGHT JOIN people p ON p.team_id = t.id LEFT JOIN LATERAL (SELECT g.i FROM generate_series(1, 300) AS g(i) WHERE g.i = t.budget) x ON true ORDER BY p.id", &["ann|100", "bob|100", "cat|200", "dan|-"]),
+    ];
+    // Without ORDER BY the rows are pulled one source at a time.
+    let pulled = cases
+        .iter()
+        .map(|(sql, _)| sql.split(" ORDER BY ").next().expect("a query"))
+        .map(|sql| {
+            let mut rows = lines(&fixture, sql);
+            rows.sort();
+            rows
+        });
+
+    // Act
+    let answers = pulled.collect::<Vec<_>>();
+
+    // Assert
+    for ((sql, expected), answer) in cases.iter().zip(&answers) {
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        assert_eq!(answer, &expected, "{sql}");
+    }
+}

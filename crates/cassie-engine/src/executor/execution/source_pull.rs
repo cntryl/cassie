@@ -583,6 +583,13 @@ pub(super) fn try_execute(
     if plan.limit_value() == Some(0) {
         return Ok(Some(Vec::new()));
     }
+    let columns = env
+        .columns
+        .map(super::source_columns::SourceColumns::for_pulled);
+    let env = &SourceExecutionEnv {
+        columns: columns.as_ref(),
+        ..*env
+    };
     let snippet = super::source_search_context::snippet_context(env.cassie, plan, &search)?;
     let mut cursor = Cursor::open(
         env,

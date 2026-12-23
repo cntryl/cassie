@@ -79,7 +79,16 @@ pub(crate) fn evaluate_lookup(
             // No extended-statistics objects are stored. Check oid input before lookup.
             return Some(oid_argument(name, args).map(|_| Value::Null));
         }
-        "pg_relation_is_publishable" => return Some(relation_is_publishable(name, args, session)),
+        "pg_relation_is_publishable" => {
+            return Some(relation_property(name, args, session, |scope, oid| {
+                scope.relation_is_publishable(oid)
+            }));
+        }
+        "pg_table_is_visible" => {
+            return Some(relation_property(name, args, session, |scope, oid| {
+                scope.relation_is_visible(oid)
+            }));
+        }
         _ => {}
     }
     let kind = crate::sql::functions::object_lookup_kind(name)?;
@@ -126,10 +135,13 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     Ok(Some(oid))
 }
 
-fn relation_is_publishable(
+/// A property of the relation an OID or a name identifies; NULL for an OID
+/// that identifies none.
+fn relation_property(
     name: &str,
     args: &[Value],
     session: Option<&CassieSession>,
+    property: impl FnOnce(&ObjectScope<'_>, u32) -> Option<bool>,
 ) -> Result<Value, QueryError> {
     let oid = if let [Value::String(text)] = args {
         with_scope(session, |scope| {
@@ -142,9 +154,7 @@ fn relation_is_publishable(
         oid
     };
     with_scope(session, |scope| {
-        Ok(scope
-            .relation_is_publishable(oid)
-            .map_or(Value::Null, Value::Bool))
+        Ok(property(scope, oid).map_or(Value::Null, Value::Bool))
     })
 }
 

@@ -7,6 +7,9 @@
 use super::*;
 use cassie_runtime::controls::QueryCancellationHandle;
 
+#[path = "unsessioned_row_write_tests.rs"]
+mod unsessioned_row_write_tests;
+
 const RC_UPDATE: &str = "UPDATE t SET a = 10 WHERE id = 1";
 const RC_DELETE: &str = "DELETE FROM t WHERE id = 1";
 const RC_UPSERT: &str = "INSERT INTO t VALUES (1, 0, 0, 1.5) ON CONFLICT (d) DO UPDATE SET a = 10";
@@ -21,6 +24,11 @@ const RR_JOINED_UPDATE: &str = "UPDATE t SET b = 20 FROM (VALUES (1)) s(k) WHERE
 const RR_JOINED_DELETE: &str = "DELETE FROM t USING (VALUES (1)) s(k) WHERE t.id = s.k";
 const RR_MERGE: &str = "MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id \
      WHEN MATCHED THEN UPDATE SET b = 20";
+const RR_MERGE_DELETE: &str = "MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id \
+     WHEN MATCHED THEN DELETE";
+/// A subquery sends a plain write through the joined path.
+const RR_SUBQUERY_UPDATE: &str = "UPDATE t SET b = 20 WHERE id = (SELECT 1)";
+const RR_SUBQUERY_DELETE: &str = "DELETE FROM t WHERE id = (SELECT 1)";
 const SECOND_ROW: &str = "UPDATE t SET b = 20 WHERE id = 2";
 
 struct Fixture {
@@ -157,11 +165,11 @@ fn read_committed_behind_repeatable(first: &str, write: &str) -> Outcome {
     }
 }
 
-/// READ COMMITTED commits its update before REPEATABLE READ runs `write`.
-fn repeatable_after_a_committed_update(write: &str) -> Outcome {
+/// READ COMMITTED commits `committed` before REPEATABLE READ runs `write`.
+fn repeatable_after(committed: &str, write: &str) -> Outcome {
     let fixture = fixture();
     let Fixture { rc, rr, .. } = &fixture;
-    fixture.run(rc, RC_UPDATE);
+    fixture.run(rc, committed);
     fixture.run(rc, "COMMIT");
     let written = fixture.write(rr, write);
     let second = written.and_then(|()| fixture.write(rr, "COMMIT"));
@@ -272,7 +280,7 @@ fn should_keep_failing_a_repeatable_write_after_the_other_writer_committed() {
     let writes = [RR_UPDATE, RR_DELETE, RR_UPSERT, RR_UPSERT_BY_ID];
 
     // Act
-    let outcomes = writes.map(repeatable_after_a_committed_update);
+    let outcomes = writes.map(|write| repeatable_after(RC_UPDATE, write));
 
     // Assert
     let expected = writes.map(|_| Outcome {
@@ -319,6 +327,94 @@ fn should_keep_a_joined_repeatable_commit_when_read_committed_writes_behind_it()
         waited(Ok(()), Vec::new()),
         waited(Ok(()), image(1, 10, 20)),
     ];
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_fail_a_joined_repeatable_write_on_a_row_deleted_after_the_snapshot() {
+    // Arrange
+    let writes = [
+        RR_JOINED_UPDATE,
+        RR_JOINED_DELETE,
+        RR_MERGE,
+        RR_MERGE_DELETE,
+        RR_SUBQUERY_UPDATE,
+        RR_SUBQUERY_DELETE,
+    ];
+
+    // Act
+    let outcomes = writes.map(|write| repeatable_after(RC_DELETE, write));
+
+    // Assert
+    let expected = writes.map(|_| Outcome {
+        waited: false,
+        second: Err("40001"),
+        row: Vec::new(),
+    });
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_skip_a_deleted_row_in_joined_read_committed_writes() {
+    // Arrange
+    let writes = [
+        RR_JOINED_UPDATE,
+        RR_JOINED_DELETE,
+        RR_MERGE,
+        RR_MERGE_DELETE,
+        RR_SUBQUERY_UPDATE,
+        RR_SUBQUERY_DELETE,
+    ];
+
+    // Act
+    let outcomes = writes.map(|write| read_committed_behind_repeatable(RR_DELETE, write));
+
+    // Assert
+    let expected = writes.map(|_| waited(Ok(()), Vec::new()));
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_skip_a_row_that_the_same_repeatable_merge_already_deleted() {
+    // Arrange
+    let fixture = fixture();
+    let rr = &fixture.rr;
+    for sql in [
+        "ROLLBACK",
+        "CREATE TABLE nodes (id INT PRIMARY KEY, parent INT, \
+         FOREIGN KEY (parent) REFERENCES nodes(id) ON DELETE CASCADE)",
+        "INSERT INTO nodes VALUES (1, NULL)",
+        "INSERT INTO nodes VALUES (2, 1)",
+        "BEGIN ISOLATION LEVEL REPEATABLE READ",
+    ] {
+        fixture.run(rr, sql);
+    }
+
+    // Act
+    let merged = fixture.write(
+        rr,
+        "MERGE INTO nodes USING (VALUES (1), (2)) s(k) ON nodes.id = s.k \
+         WHEN MATCHED THEN DELETE",
+    );
+    let committed = fixture.write(rr, "COMMIT");
+    let left = fixture.run(rr, "SELECT id FROM nodes");
+
+    // Assert
+    assert_eq!((merged, committed), (Ok(()), Ok(())));
+    assert!(left.rows().is_empty());
+}
+
+#[test]
+fn should_insert_the_proposed_row_when_a_repeatable_upsert_waited_for_a_delete() {
+    // Arrange
+    let writes = [RR_UPSERT, RR_UPSERT_BY_ID];
+
+    // Act
+    let outcomes =
+        writes.map(|write| repeatable_behind_read_committed(&[RC_DELETE], "COMMIT", write));
+
+    // Assert
+    let expected = writes.map(|_| waited(Ok(()), image(1, 0, 0)));
     assert_eq!(outcomes, expected);
 }
 

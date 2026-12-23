@@ -19,9 +19,9 @@ mod tests;
 
 /// Reorders eligible inner joins using collection and column statistics.
 ///
-/// Only a tree of three or more unaliased collection sources connected by
-/// ordinary inner joins is considered. Other source shapes are returned
-/// unchanged. The source's `ON` expressions remain intact and WHERE clauses
+/// Only a tree of three or more unaliased collection sources, each named once,
+/// connected by ordinary inner joins is considered. Other source shapes are
+/// returned unchanged. The source's `ON` expressions remain intact and WHERE clauses
 /// are outside this operation.
 #[must_use]
 pub fn optimize_inner_joins<A: Clone, S: BuildHasher>(
@@ -36,6 +36,48 @@ pub fn optimize_inner_joins<A: Clone, S: BuildHasher>(
         }
     }
     source
+}
+
+/// Whether [`optimize_inner_joins`] may change the order of the relations of
+/// `source`, also once its cross joins have been bound to their equalities.
+/// The order of the columns of `*` must not depend on it.
+#[must_use]
+pub fn join_order_may_change<A>(source: &QuerySource<A>) -> bool {
+    let mut relations = Vec::new();
+    collect_reorderable_relations(source, &mut relations)
+        && relations.len() >= 3
+        && !repeats_a_relation(&relations)
+}
+
+fn collect_reorderable_relations<'a, A>(
+    source: &'a QuerySource<A>,
+    relations: &mut Vec<&'a QuerySource<A>>,
+) -> bool {
+    match source {
+        QuerySource::Join {
+            left,
+            right,
+            kind: JoinKind::Inner | JoinKind::Cross,
+            using,
+            ..
+        } if using.is_empty() => {
+            collect_reorderable_relations(left, relations)
+                && collect_reorderable_relations(right, relations)
+        }
+        QuerySource::Collection(_) => {
+            relations.push(source);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Two uses of one name cannot be told apart, so their order is kept.
+fn repeats_a_relation<A>(relations: &[impl std::borrow::Borrow<QuerySource<A>>]) -> bool {
+    let mut names = BTreeSet::new();
+    relations.iter().any(|relation| {
+        matches!(relation.borrow(), QuerySource::Collection(name) if !names.insert(name.to_string()))
+    })
 }
 
 /// Bind qualified equality filters to the cross join that first owns both sides.
@@ -97,6 +139,7 @@ impl<A: Clone> InnerJoinTerms<A> {
         let mut predicates = Vec::new();
         if !flatten_inner_joins(source, &mut relations, &mut predicates)
             || relations.iter().any(relation_name_from_source_is_none)
+            || repeats_a_relation(&relations)
         {
             return None;
         }

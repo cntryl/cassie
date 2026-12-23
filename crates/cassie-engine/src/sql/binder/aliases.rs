@@ -274,13 +274,13 @@ pub(super) fn lower_select(
 ) -> Result<(), CassieError> {
     let needs_lowering = needs_namespace_lowering(select);
     if !needs_lowering && !relation_row::may_be_in(select) {
-        return Ok(());
+        return star::expand(select, catalog, scope);
     }
     let mut spaces = Vec::new();
     namespaces(&select.source, catalog, scope, &mut spaces)?;
     let has_rows = relation_row::select_from(select, &spaces, lateral_fields);
     if !needs_lowering && !has_rows {
-        return Ok(());
+        return star::expand(select, catalog, scope);
     }
     if spaces.is_empty() {
         if let Some(name) = select.projection.iter().find_map(qualified_wildcard_name) {
@@ -295,13 +295,7 @@ pub(super) fn lower_select(
         && !qualified_order_collision(select, &spaces, &output_aliases)
         && matches!(&select.source, QuerySource::Aliased { source, .. }
         if matches!(source.as_ref(), QuerySource::Collection(_)));
-    let has_declared_id = spaces
-        .iter()
-        .flat_map(|space| &space.fields)
-        .any(|(_, physical)| {
-            ColumnIdentifierPath::parse(physical)
-                .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
-        });
+    let has_declared_id = declares_id(&spaces);
     let mut projection = Vec::new();
     for mut item in std::mem::take(&mut select.projection) {
         if expand_wildcard_item(&item, &mut projection, &spaces, single, has_declared_id)? {
@@ -514,6 +508,8 @@ mod nested;
 mod relation_row;
 #[path = "alias_scope.rs"]
 mod scope;
+#[path = "join_star.rs"]
+mod star;
 
 #[path = "join_using.rs"]
 pub(super) mod join_using;
@@ -614,6 +610,18 @@ fn qualified_order_collision(
     })
 }
 
+/// Whether a relation of `spaces` has its own `id` column, which hides the
+/// row identities of the others from `*`.
+fn declares_id(spaces: &[Namespace]) -> bool {
+    spaces
+        .iter()
+        .flat_map(|space| &space.fields)
+        .any(|(_, physical)| {
+            ColumnIdentifierPath::parse(physical)
+                .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
+        })
+}
+
 fn expand_wildcard(
     projection: &mut Vec<SelectItem>,
     spaces: &[Namespace],
@@ -698,12 +706,7 @@ pub(super) fn qualified_wildcard_projection_items(
     let mut spaces = Vec::new();
     namespaces(source, catalog, scope, &mut spaces)?;
     let namespace = qualified_wildcard_namespace(name, &spaces)?;
-    let has_declared_id = spaces.iter().any(|space| {
-        space.fields.iter().any(|(_, physical)| {
-            ColumnIdentifierPath::parse(physical)
-                .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
-        })
-    });
+    let has_declared_id = declares_id(&spaces);
     let mut projection = Vec::new();
     expand_wildcard(
         &mut projection,

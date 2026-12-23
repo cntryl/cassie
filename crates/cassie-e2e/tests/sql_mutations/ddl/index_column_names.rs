@@ -344,3 +344,36 @@ fn should_commit_a_staged_upsert_after_renaming_its_quoted_conflict_column() {
         ]]
     );
 }
+
+#[test]
+fn should_replay_staged_excluded_references_after_renaming_to_quoted_columns() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rename-exact-excluded",
+        &[
+            "CREATE TABLE ex (id INT PRIMARY KEY, \"Mail\" TEXT UNIQUE, \"Note\" TEXT)",
+            "INSERT INTO ex VALUES (1, 'a', 'original')",
+        ],
+    );
+    fixture.rows("BEGIN");
+    fixture.rows(
+        "INSERT INTO ex VALUES (2, 'a', 'new') ON CONFLICT (\"Mail\") DO UPDATE SET \
+         id = excluded.id, \"Mail\" = excluded.\"Mail\", \"Note\" = excluded.\"Note\"",
+    );
+    fixture.rows("ALTER TABLE ex RENAME COLUMN \"Mail\" TO \"eMail\"");
+    fixture.rows("ALTER TABLE ex RENAME COLUMN \"Note\" TO \"Memo text\"");
+
+    // Act
+    let committed = fixture.execute("COMMIT");
+
+    // Assert
+    assert!(committed.is_ok(), "{committed:?}");
+    assert_eq!(
+        fixture.rows("SELECT id, \"eMail\", \"Memo text\" FROM ex"),
+        vec![vec![
+            Value::Int64(2),
+            Value::String("a".into()),
+            Value::String("new".into())
+        ]]
+    );
+}

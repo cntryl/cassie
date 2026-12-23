@@ -862,5 +862,9 @@ fn rename_expression_column(expression: &mut crate::sql::ast::Expr, current_key:
 mod savepoint_fork_epoch_tests;
 
 #[cfg(test)]
+#[path = "session/rename_reference_tests.rs"]
+mod rename_reference_tests;
+
+#[cfg(test)]
 #[path = "session/tests.rs"]
 mod tests;

@@ -37,6 +37,14 @@ impl CassieSession {
         Ok(rules)
     }
 
+    /// This session with rules of its own to remember. The caller holds the
+    /// write gates of the tables until it drops the session.
+    pub(crate) fn remembering_unique_rules(&self) -> Self {
+        let mut session = self.clone();
+        session.statement_rules = Some(Arc::default());
+        session
+    }
+
     /// Forgets the resolved rules after a wait let other writers in.
     pub(crate) fn forget_unique_rules(&self) {
         if let Some(known) = &self.statement_rules {

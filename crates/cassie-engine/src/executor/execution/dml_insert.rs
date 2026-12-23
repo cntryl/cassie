@@ -32,10 +32,7 @@ pub(crate) use conflict_intents::{
 mod scalar_values;
 
 use conflict::find_insert_conflict_row_id;
-use conflict_update::{
-    execute_insert_conflict_update, reject_second_conflict_update,
-    resolve_autocommit_insert_conflict,
-};
+use conflict_update::{reject_second_conflict_update, resolve_autocommit_insert_conflict};
 
 pub(in crate::executor::execution) fn execute_insert(
     cassie: &Cassie,
@@ -525,7 +522,7 @@ fn execute_insert_payload(
                     None,
                 )?;
                 reject_second_conflict_update(&conflict_id, affected_row_ids)?;
-                execute_insert_conflict_update(
+                conflict_intents::update_conflicting_row(
                     context,
                     payload,
                     &conflict_id,
@@ -543,7 +540,7 @@ fn execute_insert_payload(
             None,
             payload.clone(),
             context.apply_defaults,
-            None,
+            context.statement.on_conflict.is_some(),
         ) {
             Ok(row_id) => {
                 if context.statement.on_conflict.is_some() {
@@ -555,6 +552,7 @@ fn execute_insert_payload(
                             context.conflict_source()?,
                             &row_id,
                             payload,
+                            0..1,
                             context.controls,
                         )?;
                     }

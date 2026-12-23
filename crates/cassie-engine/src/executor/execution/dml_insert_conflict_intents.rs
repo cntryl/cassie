@@ -1,79 +1,379 @@
-//! READ COMMITTED may retarget a failed proposal; RR never retries it.
+//! What becomes of the rows that `INSERT ... ON CONFLICT` proposes when another
+//! transaction commits the same key first. COMMIT under READ COMMITTED repeats
+//! the upserts of such a row; REPEATABLE READ never does.
 
-use super::{execute_insert_conflict_update, find_insert_conflict_row_id};
-use super::{Cassie, CassieSession, InsertExecutionContext, QueryError};
-use cassie_runtime::controls::QueryExecutionControls;
+use std::collections::BTreeMap;
+use std::mem::size_of;
+use std::sync::Arc;
+
+use super::conflict::{find_insert_conflict_row_id, is_arbiter, reserve_key_workspace};
+use super::conflict_update::execute_insert_conflict_update;
+use super::{Cassie, CassieSession, Expr, InsertExecutionContext, QueryError};
+use crate::app::{OwnedConflictIntent, TransactionRowChange, UniqueRule};
+use crate::sql::ast::InsertConflictAction;
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
 
+/// Runs `DO UPDATE` on an existing row. If this transaction proposed that row,
+/// COMMIT may have to repeat the action on another one.
+pub(super) fn update_conflicting_row(
+    context: &InsertExecutionContext<'_>,
+    payload: &serde_json::Value,
+    conflict_id: &str,
+    assignments: &[(String, Expr)],
+    conflict_filter: Option<&Expr>,
+) -> Result<Option<String>, QueryError> {
+    let table = &context.statement.table;
+    let version = |session: &CassieSession| session.proposal_version(table, conflict_id);
+    let before = context.session.map_or(0, version);
+    let updated =
+        execute_insert_conflict_update(context, payload, conflict_id, assignments, conflict_filter);
+    let Some(session) = context.session else {
+        return updated;
+    };
+    if before > 0 {
+        let updated = updated?;
+        session.stage_conflict_intent(
+            context.conflict_source()?,
+            conflict_id,
+            payload,
+            before..version(session),
+            context.controls,
+        )?;
+        return Ok(updated);
+    }
+    let left_row_alone = matches!(
+        updated,
+        Ok(None) | Err(QueryError::Cassie(CassieError::UniqueViolation { .. }))
+    );
+    if left_row_alone && lost_proposed_key(context, session, payload, conflict_id)? {
+        return Err(concurrent_insert(table).into());
+    }
+    updated
+}
+
+/// Whether this transaction had proposed a row with the key of `payload` before
+/// another one committed `conflict_id` with it.
+fn lost_proposed_key(
+    context: &InsertExecutionContext<'_>,
+    session: &CassieSession,
+    payload: &serde_json::Value,
+    conflict_id: &str,
+) -> Result<bool, QueryError> {
+    let table = &context.statement.table;
+    let Some(on_conflict) = context.statement.on_conflict.as_ref() else {
+        return Ok(false);
+    };
+    if session.transaction_conflict_intents().is_empty() {
+        return Ok(false);
+    }
+    let staged = session.staged_write_snapshot(table);
+    let rules = context.cassie.unique_rules(Some(session), table)?;
+    for rule in rules.iter().filter(|rule| is_arbiter(on_conflict, rule)) {
+        let Some(key) = rule.key_of(payload)? else {
+            continue;
+        };
+        let own =
+            staged
+                .ordered_changes()
+                .row_with_key(rule.definition(), &key, Some(conflict_id))?;
+        if own.is_some_and(|id| session.proposal_version(table, &id) > 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Called after storage refused to commit the staged rows with `original`, and
+/// under the same write gates. Rows whose key another transaction committed
+/// first are resolved against its rows; all others stay as they were staged.
+/// Fails when no proposed row is a duplicate, or when no serial order of both
+/// transactions gives the result.
 pub(crate) fn resolve_transaction_conflict_intents(
     cassie: &Cassie,
     session: &CassieSession,
+    original: CassieError,
     controls: Option<&QueryExecutionControls>,
-) -> Result<(), QueryError> {
+) -> Result<(), CassieError> {
     let fallback_controls = controls
         .is_none()
         .then(|| cassie.runtime.query_controls(std::time::Instant::now()));
     let controls = controls
         .or(fallback_controls.as_ref())
         .expect("fallback controls are present when caller controls are absent");
-    for intent in session.transaction_conflict_intents().iter() {
-        session.remove_document_change(&intent.source.statement.table, &intent.provisional_id)?;
-        let payload = intent.payload(controls)?;
-        let context = InsertExecutionContext {
-            cassie,
-            session: Some(session),
-            statement: &intent.source.statement,
-            params: &intent.source.params,
-            user_functions: &intent.source.user_functions,
-            schema: &intent.source.schema,
-            controls,
-            apply_defaults: false,
-            conflict_images: None,
-            conflict_source: std::cell::OnceCell::new(),
-            claim_row: None,
+    // Current data decides, whatever the last statement could read.
+    let _read = crate::app::StatementReadScope::enter(None);
+    let _overlay = crate::app::SessionReadScope::enter(None);
+    let session = &session.remembering_unique_rules();
+    let resolution = ConflictResolution {
+        cassie,
+        session,
+        controls,
+    };
+    let intents = session.transaction_conflict_intents();
+    let (rows, _memory) = resolution.proposed_rows(&intents)?;
+    if !rows.values().any(|row| row.is_duplicate) {
+        return Err(original);
+    }
+    resolution.refuse_unrepeatable_rows(&intents, &rows)?;
+    for ((table, id), _) in rows.iter().filter(|(_, row)| row.is_duplicate) {
+        session.remove_document_change(table, id)?;
+    }
+    for intent in intents.iter() {
+        if rows
+            .get(&row_of(intent))
+            .is_some_and(|row| row.is_duplicate)
+        {
+            resolution.repeat(intent)?;
+        }
+    }
+    resolution.validate_references()?;
+    session.clear_conflict_intents();
+    Ok(())
+}
+
+/// The table and the id of a proposed row.
+type RowKey<'a> = (&'a str, &'a str);
+
+type ProposedRows<'a> = BTreeMap<RowKey<'a>, ProposedRow>;
+
+fn row_of(intent: &OwnedConflictIntent) -> RowKey<'_> {
+    (
+        intent.source.statement.table.as_str(),
+        intent.provisional_id.as_str(),
+    )
+}
+
+/// A proposed row at COMMIT.
+struct ProposedRow {
+    /// Whether another row holds one of its keys.
+    is_duplicate: bool,
+    /// How often the transaction staged it.
+    version: u64,
+    /// The version that its upserts led to, unless another statement changed
+    /// the row between two of them.
+    upserted: Option<u64>,
+}
+
+impl ProposedRow {
+    /// Whether repeating the upserts repeats everything that happened to the row.
+    fn is_repeatable(&self) -> bool {
+        self.upserted == Some(self.version)
+    }
+}
+
+struct ConflictResolution<'a> {
+    cassie: &'a Cassie,
+    session: &'a CassieSession,
+    controls: &'a QueryExecutionControls,
+}
+
+impl ConflictResolution<'_> {
+    /// The proposed rows that another row duplicates or that the transaction
+    /// changed later. COMMIT writes every other one as it was proposed.
+    fn proposed_rows<'a>(
+        &self,
+        intents: &'a [Arc<OwnedConflictIntent>],
+    ) -> Result<(ProposedRows<'a>, QueryMemoryReservation), QueryError> {
+        let mut memory = self.controls.reserve_query_memory(0)?;
+        let mut rows = ProposedRows::new();
+        for intent in intents {
+            let key = row_of(intent);
+            if intent.versions.start == 0 {
+                let row = ProposedRow {
+                    is_duplicate: self.duplicate_key(intent)?.is_some(),
+                    version: self.session.proposal_version(key.0, key.1),
+                    upserted: Some(intent.versions.end),
+                };
+                if row.is_duplicate || !row.is_repeatable() {
+                    memory.try_grow(2 * size_of::<(RowKey<'_>, ProposedRow)>())?;
+                    rows.insert(key, row);
+                }
+            } else if let Some(row) = rows.get_mut(&key) {
+                row.upserted = row
+                    .upserted
+                    .filter(|version| *version == intent.versions.start)
+                    .map(|_| intent.versions.end);
+            }
+        }
+        Ok((rows, memory))
+    }
+
+    /// The violation that committing the row as it is staged now would cause.
+    fn duplicate_key(
+        &self,
+        intent: &OwnedConflictIntent,
+    ) -> Result<Option<CassieError>, QueryError> {
+        let (table, id) = row_of(intent);
+        let staged = self.session.staged_write_snapshot(table);
+        match staged.ordered_changes().get(id) {
+            Some(TransactionRowChange::Upsert(payload)) => {
+                self.taken_key(intent, payload, |_, _| Ok(true))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The violation of the first unique rule under which another row holds the
+    /// key of `payload`, if `counts` accepts that rule and row.
+    fn taken_key(
+        &self,
+        intent: &OwnedConflictIntent,
+        payload: &serde_json::Value,
+        counts: impl Fn(&UniqueRule, &str) -> Result<bool, QueryError>,
+    ) -> Result<Option<CassieError>, QueryError> {
+        let (table, id) = row_of(intent);
+        let session = Some(self.session);
+        let _workspace = reserve_key_workspace(payload, &intent.source.schema, self.controls)?;
+        let rules = self.cassie.unique_rules(session, table)?;
+        for rule in rules.iter() {
+            let Some(key) = rule.key_of(payload)? else {
+                continue;
+            };
+            let owner = self
+                .cassie
+                .unique_key_owner(session, table, rule, &key, Some(id))?;
+            if let Some(owner) = owner {
+                if counts(rule, &owner)? {
+                    return Ok(Some(rule.violation()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Repeating an upsert puts the whole transaction after the one that
+    /// committed the row. No row may then need the opposite order: neither a
+    /// duplicate that another statement changed, nor a row that the transaction
+    /// deleted or gave another key while its first key was taken.
+    fn refuse_unrepeatable_rows(
+        &self,
+        intents: &[Arc<OwnedConflictIntent>],
+        rows: &ProposedRows<'_>,
+    ) -> Result<(), QueryError> {
+        let mut moved = None;
+        for intent in intents {
+            let Some(row) = rows.get(&row_of(intent)) else {
+                continue;
+            };
+            if row.is_duplicate && row.is_repeatable() {
+                continue;
+            }
+            if self.meets_committed_row(intent)? {
+                return Err(concurrent_insert(row_of(intent).0).into());
+            }
+            if row.is_duplicate && moved.is_none() {
+                moved = Some(intent);
+            }
+        }
+        // No upsert proposed the key that is taken: a later statement gave it
+        // to the row, or the ON CONFLICT clause does not watch it.
+        let violation = match moved {
+            Some(intent) => self.duplicate_key(intent)?,
+            None => None,
         };
-        let Some(conflict_id) = find_insert_conflict_row_id(
-            cassie,
-            Some(session),
-            &intent.source.statement,
+        violation.map_or(Ok(()), |violation| Err(violation.into()))
+    }
+
+    /// Whether the upsert would find a committed row if it ran now.
+    fn meets_committed_row(&self, intent: &OwnedConflictIntent) -> Result<bool, QueryError> {
+        let Some(on_conflict) = intent.source.statement.on_conflict.as_ref() else {
+            return Ok(false);
+        };
+        let table = row_of(intent).0;
+        let payload = intent.payload(self.controls)?;
+        let taken = self.taken_key(intent, payload.get(), |rule, owner| {
+            Ok(is_arbiter(on_conflict, rule)
+                && self.cassie.midge.get_document(table, owner)?.is_some())
+        })?;
+        Ok(taken.is_some())
+    }
+
+    /// Runs one upsert of a row that is no longer staged.
+    fn repeat(&self, intent: &OwnedConflictIntent) -> Result<(), QueryError> {
+        let source = &intent.source;
+        let table = row_of(intent).0;
+        let payload = intent.payload(self.controls)?;
+        let conflict_id = find_insert_conflict_row_id(
+            self.cassie,
+            Some(self.session),
+            &source.statement,
             payload.get(),
-            &intent.source.schema,
-            controls,
-        )?
-        else {
-            session
-                .stage_retry_document_write(
-                    &intent.source.statement.table,
-                    &intent.provisional_id,
-                    payload.get(),
-                    controls,
-                )
-                .map_err(QueryError::from)?;
-            continue;
+            &source.schema,
+            self.controls,
+        )?;
+        let Some(conflict_id) = conflict_id else {
+            let (row, _memory) = payload.into_parts();
+            let row = self.cassie.prepare_document_write_for_session(
+                Some(self.session),
+                table,
+                row,
+                false,
+                None,
+            )?;
+            let id = uuid::Uuid::now_v7().to_string();
+            self.session.stage_document_write(table, id, row)?;
+            return Ok(());
         };
-        let on_conflict = intent
-            .source
-            .statement
-            .on_conflict
-            .as_ref()
-            .expect("transaction conflict intent has a conflict clause");
-        if let crate::sql::ast::InsertConflictAction::DoUpdate {
+        let action = source.statement.on_conflict.as_ref().map(|on| &on.action);
+        let Some(InsertConflictAction::DoUpdate {
             assignments,
             filter,
             ..
-        } = &on_conflict.action
-        {
-            execute_insert_conflict_update(
-                &context,
-                payload.get(),
-                &conflict_id,
-                assignments,
-                filter.as_ref(),
-            )?;
-        }
+        }) = action
+        else {
+            return Ok(());
+        };
+        // The write gates are held, so this cannot wait for another owner.
+        let owner = self.session.transaction_unique_owner_id();
+        let claim_row = |id: &str| -> Result<(), QueryError> {
+            let waits = &self.cassie.transaction_unique_waits;
+            Ok(waits.claim_row_without_wait(owner, table, id)?)
+        };
+        let context = InsertExecutionContext {
+            cassie: self.cassie,
+            session: Some(self.session),
+            statement: &source.statement,
+            params: &source.params,
+            user_functions: &source.user_functions,
+            schema: &source.schema,
+            controls: self.controls,
+            apply_defaults: false,
+            conflict_images: None,
+            conflict_source: std::cell::OnceCell::new(),
+            claim_row: Some(&claim_row),
+        };
+        execute_insert_conflict_update(
+            &context,
+            payload.get(),
+            &conflict_id,
+            assignments,
+            filter.as_ref(),
+        )?;
+        Ok(())
     }
-    session.clear_conflict_intents();
-    Ok(())
+
+    /// COMMIT checked the references of the rows as they were before. A child of
+    /// a proposed row can have lost its parent to the committed row since.
+    fn validate_references(&self) -> Result<(), CassieError> {
+        self.cassie
+            .validate_staged_foreign_keys(self.session)
+            .and_then(|()| self.cassie.validate_staged_parent_references(self.session))
+            .map_err(|error| match error {
+                CassieError::ForeignKeyViolation {
+                    referenced_table, ..
+                } => concurrent_insert(&referenced_table),
+                error => error,
+            })
+    }
+}
+
+fn concurrent_insert(table: &str) -> CassieError {
+    CassieError::Transaction {
+        kind: TransactionErrorKind::SerializationFailure,
+        message: format!("could not serialize access due to concurrent insert into '{table}'"),
+    }
 }
 
 /// Called only after a known failed native publication. The enclosing RR

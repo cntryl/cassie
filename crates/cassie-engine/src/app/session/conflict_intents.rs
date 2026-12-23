@@ -115,13 +115,16 @@ impl SharedConflictSource {
     }
 }
 
-/// One proposed row, which a later conflict can still retarget.
+/// One upsert of a proposed row, which a later conflict can still retarget.
 #[derive(Debug)]
 pub(crate) struct OwnedConflictIntent {
     pub(crate) provisional_id: String,
     /// The proposed row as JSON text. Few intents are ever retried, and the
     /// staged write already holds the row as a tree.
     payload: String,
+    /// How often the row had been staged before this upsert, and after it. A
+    /// gap between two intents of a row is a change that no intent repeats.
+    pub(crate) versions: std::ops::Range<u64>,
     pub(crate) source: Arc<SharedConflictSource>,
     memory: QueryMemoryReservation,
 }
@@ -131,6 +134,7 @@ impl OwnedConflictIntent {
         source: &Arc<SharedConflictSource>,
         provisional_id: &str,
         payload: &serde_json::Value,
+        versions: std::ops::Range<u64>,
         controls: &QueryExecutionControls,
     ) -> Result<Arc<Self>, CassieError> {
         let memory =
@@ -138,6 +142,7 @@ impl OwnedConflictIntent {
         Ok(Arc::new(Self {
             provisional_id: provisional_id.to_owned(),
             payload: payload_text(payload)?,
+            versions,
             source: Arc::clone(source),
             memory,
         }))
@@ -185,6 +190,7 @@ impl OwnedConflictIntent {
         Ok(Arc::new(Self {
             provisional_id: self.provisional_id.clone(),
             payload,
+            versions: self.versions.clone(),
             source,
             memory,
         }))
@@ -255,9 +261,10 @@ impl ConflictIntents {
         source: &Arc<SharedConflictSource>,
         provisional_id: &str,
         payload: &serde_json::Value,
+        versions: std::ops::Range<u64>,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
-        let intent = OwnedConflictIntent::new(source, provisional_id, payload, controls)?;
+        let intent = OwnedConflictIntent::new(source, provisional_id, payload, versions, controls)?;
         self.extend(std::slice::from_ref(&intent), Some(controls))
     }
 

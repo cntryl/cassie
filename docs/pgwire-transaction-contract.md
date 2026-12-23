@@ -540,6 +540,32 @@ of a transaction with staged DDL, Cassie still commits that DDL in its owning
 database before reporting success. Published tables and indexes must survive
 restart even when the transaction ultimately inserts no rows.
 
+A key that no transaction claims before the insert, such as a composite key
+with a `DATE` column or a plain `CREATE UNIQUE INDEX`, can be taken by another
+transaction between an upsert and its COMMIT. For
+[#2012](https://github.com/cntryl/cassie/issues/2012), a READ COMMITTED COMMIT
+then resolves only the proposed rows whose key a committed row holds, and
+writes every other row as the transaction last left it:
+
+- The upserts of such a row run again, in their order, on the committed row.
+  `DO NOTHING` discards the proposed row. A `DO UPDATE ... WHERE` condition is
+  evaluated against the committed row, also when it was false for the proposed
+  one. What the transaction read from the proposed row before, including
+  `RETURNING` values, stays provisional and is not computed again.
+- COMMIT returns `40001` and publishes nothing when repeating the upserts cannot
+  give the result of any serial order: another statement or a referential action
+  changed the proposed row, the transaction deleted a proposed row or gave it
+  another key while its first key was taken and another row has to be repeated,
+  a child row refers to the proposed row's key that the committed row does not
+  have, or another open transaction owns the committed row.
+- A conflict on a key that no upsert of the row proposed, or that its
+  `ON CONFLICT` clause does not name, returns `23505`.
+- An upsert that finds the committed row while the transaction still holds its
+  own proposal of that key returns `40001` at once.
+
+Evidence is in
+[`upsert_commit_retry.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_commit_retry.rs).
+
 A staged `TRUNCATE` deletes a range that could include a concurrent insert.
 While that deletion is pending, transactional DDL cannot rebase over a change
 to the owning database's catalog. Commit returns `40001` whether the truncate

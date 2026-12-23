@@ -30,7 +30,11 @@ pub(super) fn find_insert_conflict_row_id(
     Ok(None)
 }
 
-fn is_arbiter(on_conflict: &crate::sql::ast::InsertConflictClause, rule: &UniqueRule) -> bool {
+/// Whether the `ON CONFLICT` clause watches the keys of `rule`.
+pub(super) fn is_arbiter(
+    on_conflict: &crate::sql::ast::InsertConflictClause,
+    rule: &UniqueRule,
+) -> bool {
     match on_conflict.constraint.as_deref() {
         Some(index) => rule.is_index(index),
         None => {
@@ -42,7 +46,7 @@ fn is_arbiter(on_conflict: &crate::sql::ast::InsertConflictClause, rule: &Unique
 
 /// Admits the memory that deriving the proposal's keys can take: a copy of the
 /// row, and for some types much more than the value's own text.
-fn reserve_key_workspace(
+pub(super) fn reserve_key_workspace(
     payload: &serde_json::Value,
     schema: &CollectionSchema,
     controls: &QueryExecutionControls,

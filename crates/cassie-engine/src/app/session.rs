@@ -15,7 +15,7 @@ mod command_catalog;
 mod conflict_intents;
 pub(crate) use command_catalog::CommandCatalogScope;
 use conflict_intents::ConflictIntents;
-pub(crate) use conflict_intents::SharedConflictSource;
+pub(crate) use conflict_intents::{OwnedConflictIntent, SharedConflictSource};
 mod failure_authority;
 #[cfg(test)]
 mod local_search_path_tests;
@@ -771,13 +771,28 @@ impl CassieSession {
         source: &Arc<SharedConflictSource>,
         provisional_id: &str,
         payload: &serde_json::Value,
+        versions: std::ops::Range<u64>,
         controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         transaction
             .conflict_intents
-            .stage(source, provisional_id, payload, controls)
+            .stage(source, provisional_id, payload, versions, controls)
+    }
+
+    /// How often row `id` has been staged since this transaction proposed it,
+    /// when COMMIT can still resolve that proposal; 0 otherwise.
+    pub(crate) fn proposal_version(&self, collection: &str, id: &str) -> u64 {
+        let transaction = self.transaction.lock();
+        if transaction.conflict_intents.is_empty()
+            || transaction.isolation == Some(TransactionIsolation::RepeatableRead)
+        {
+            return 0;
+        }
+        StagedWriteSnapshot::matching(&transaction.writes, collection)
+            .ordered_changes()
+            .proposal_version(id)
     }
 
     pub(crate) fn transaction_conflict_intents(&self) -> ConflictIntents {

@@ -94,9 +94,10 @@ pub(crate) use session::PrivateOutputs;
 #[doc(hidden)]
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
-    CollectionChanges, CommandCatalogScope, CopyBindingContext, SessionRandom, SessionReadScope,
-    SharedConflictSource, StagedIndexScan, StagedRowCursor, StagedWriteSnapshot, StatementDataRead,
-    StatementMutationBatch, StatementReadControls, StatementReadScope, TransactionRowChange,
+    CollectionChanges, CommandCatalogScope, CopyBindingContext, OwnedConflictIntent, SessionRandom,
+    SessionReadScope, SharedConflictSource, StagedIndexScan, StagedRowCursor, StagedWriteSnapshot,
+    StatementDataRead, StatementMutationBatch, StatementReadControls, StatementReadScope,
+    TransactionRowChange,
 };
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};

@@ -357,6 +357,34 @@ impl TransactionUniqueWaits {
         Ok(RowKeyClaim::Claimed)
     }
 
+    /// Claims row `id` of `collection`, or fails if another transaction owns it.
+    pub(crate) fn claim_row_without_wait(
+        &self,
+        owner: Uuid,
+        collection: &str,
+        id: &str,
+    ) -> Result<(), CassieError> {
+        let key = RowTransactionKey {
+            collection: collection.to_ascii_lowercase(),
+            id: id.to_owned(),
+        };
+        let mut state = self.state.lock();
+        if state
+            .row_owners
+            .get(&key)
+            .is_some_and(|current| *current != owner)
+        {
+            return Err(CassieError::Transaction {
+                kind: TransactionErrorKind::SerializationFailure,
+                message: "row is owned by another active transaction; retry the transaction"
+                    .to_owned(),
+            });
+        }
+        state.row_owners.insert(key.clone(), owner);
+        state.rows_by_owner.entry(owner).or_default().insert(key);
+        Ok(())
+    }
+
     pub(crate) fn wait_for_row(
         &self,
         waiter: Uuid,

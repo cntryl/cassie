@@ -217,6 +217,43 @@ fn should_create_an_expression_index_over_an_other_case_column() {
 }
 
 #[test]
+fn should_index_a_column_beside_a_composite_one_of_another_case() {
+    // Arrange
+    let path = data_dir("index_case_distinct_composite");
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("start Cassie");
+    let session = cassie.create_session("tester", None);
+    for statement in [
+        "CREATE TYPE pair AS (a INT, b TEXT)",
+        "CREATE TABLE composite_case (k pair, \"K\" INT)",
+    ] {
+        cassie
+            .execute_sql(&session, statement, vec![])
+            .expect(statement);
+    }
+
+    // Act
+    let number = cassie.execute_sql(
+        &session,
+        "CREATE INDEX composite_case_number ON composite_case (\"K\")",
+        vec![],
+    );
+    let composite = cassie.execute_sql(
+        &session,
+        "CREATE INDEX composite_case_pair ON composite_case (k)",
+        vec![],
+    );
+
+    // Assert
+    assert!(number.is_ok(), "{:?}", number.err());
+    assert_eq!(
+        composite.map_err(|error| error.sql_state()).err(),
+        Some("0A000")
+    );
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn should_not_use_an_expression_index_on_a_case_distinct_sibling_column() {
     // Arrange
     let path = data_dir("index_case_distinct_expression");

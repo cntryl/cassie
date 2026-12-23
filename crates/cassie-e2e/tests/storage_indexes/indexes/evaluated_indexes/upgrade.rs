@@ -2,7 +2,7 @@
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
-use cassie::sql::ast::{BinaryOp, CastIdentity, Expr, FunctionCall};
+use cassie::sql::ast::{BinaryOp, CastIdentity, CopyFormat, CopyStatement, Expr, FunctionCall};
 use cassie::types::extended::ExtendedType;
 use cassie::types::{DataType, Value};
 use cassie_storage::adapter::{Midge, StorageFamily};
@@ -11,6 +11,8 @@ use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use serde_json::{json, Value as Json};
 
 const DUPLICATE: &str = "23505";
+/// The refusal of a write to a table whose unique index has no usable keys.
+const NOT_REBUILT: &str = "55000";
 
 /// A database directory that outlives the servers that open it.
 struct Database(IsolatedDataDir);
@@ -80,6 +82,18 @@ impl Server {
     /// Leaves `index` of `table` as an earlier release stored it: a definition
     /// of that release, and no entry for any row, as its keys were NULL.
     fn make_old(&self, table: &str, index: &str, change: impl FnOnce(&mut Json)) {
+        self.make_definition_old(index, change);
+        for key in self.entries(table) {
+            self.cassie
+                .midge
+                .raw_delete(StorageFamily::Data, &key)
+                .expect("remove an entry");
+        }
+    }
+
+    /// Changes the stored definition of `index` to one of an earlier release,
+    /// which keeps the entries that it has.
+    fn make_definition_old(&self, index: &str, change: impl FnOnce(&mut Json)) {
         let midge = &self.cassie.midge;
         let (key, mut definition) = midge
             .raw_scan_prefix(StorageFamily::Data, b"")
@@ -98,26 +112,38 @@ impl Server {
         midge
             .raw_put(StorageFamily::Data, &key, &definition)
             .expect("store the definition");
+    }
+
+    /// The keys of all index entries of `table`.
+    fn entries(&self, table: &str) -> Vec<Vec<u8>> {
+        let midge = &self.cassie.midge;
         let relation = midge
             .collection_metadata(table)
             .expect("read the table")
             .expect("a stored table")
             .storage_id;
-        let entries = Midge::scalar_index_collection_prefix_for_diagnostics(relation);
-        for (key, _) in midge
-            .raw_scan_prefix(StorageFamily::Data, &entries)
+        let prefix = Midge::scalar_index_collection_prefix_for_diagnostics(relation);
+        midge
+            .raw_scan_prefix(StorageFamily::Data, &prefix)
             .expect("scan the entries")
-        {
-            midge
-                .raw_delete(StorageFamily::Data, &key)
-                .expect("remove an entry");
-        }
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         self.cassie.shutdown();
+    }
+}
+
+fn copy_into(table: &str) -> CopyStatement {
+    CopyStatement {
+        table: table.to_owned(),
+        columns: Vec::new(),
+        format: CopyFormat::Csv,
+        header: false,
     }
 }
 
@@ -172,7 +198,38 @@ fn should_rebuild_an_index_of_an_earlier_release_at_startup() {
 }
 
 #[test]
-fn should_report_stored_duplicates_of_an_old_index_until_they_are_removed() {
+fn should_replace_the_wrong_keys_of_an_old_index() {
+    // Arrange
+    let database = Database::new("evaluated-index-wrong-keys");
+    let old = database.start();
+    old.rows("CREATE TABLE n (id INT, v INT)");
+    old.rows("CREATE UNIQUE INDEX n_u ON n ((v + 1))");
+    old.rows("INSERT INTO n VALUES (1, 5), (2, 7)");
+    let entries = old.entries("n");
+    old.make_definition_old("n_u", |index| {
+        let expression = index["expressions"][0].as_str().expect("an expression");
+        let next = expression.replace("\"IntegerLiteral\":1", "\"IntegerLiteral\":2");
+        assert_ne!(next, expression);
+        index["expressions"] = json!([next]);
+    });
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let rebuilt = server.entries("n");
+    let found = server.ids("SELECT id FROM n WHERE v + 2 = 7");
+    let free = server.outcome("INSERT INTO n VALUES (3, 4)");
+    let duplicate = server.outcome("INSERT INTO n VALUES (4, 5)");
+
+    // Assert
+    assert_eq!(rebuilt.len(), entries.len());
+    assert!(entries.iter().all(|key| !rebuilt.contains(key)));
+    assert_eq!(found, [1]);
+    assert_eq!([free, duplicate], ["ok", DUPLICATE]);
+}
+
+#[test]
+fn should_refuse_new_rows_until_the_stored_duplicates_of_an_old_index_are_removed() {
     // Arrange
     let database = Database::new("evaluated-index-duplicates");
     let old = database.start();
@@ -188,25 +245,69 @@ fn should_report_stored_duplicates_of_an_old_index_until_they_are_removed() {
     let server = database.start();
     let valid_with_duplicates = server.is_valid("ae_u");
     let found = server.ids(select);
-    let third = server.outcome("INSERT INTO ae VALUES (3, ARRAY['x','c'])");
-    let distinct = server.outcome("INSERT INTO ae VALUES (4, ARRAY['y'])");
+    let refused = [
+        "INSERT INTO ae VALUES (3, ARRAY['x','c'])",
+        "INSERT INTO ae VALUES (4, ARRAY['y'])",
+        "UPDATE ae SET tags = ARRAY['z'] WHERE id = 2",
+        "INSERT INTO ae VALUES (2, ARRAY['z']) ON CONFLICT (id) DO UPDATE SET tags = ARRAY['z']",
+        "INSERT INTO ae VALUES (5, ARRAY['x']) ON CONFLICT ((tags[1])) DO NOTHING",
+    ]
+    .map(|sql| (sql, server.outcome(sql)));
+    let copied = server
+        .cassie
+        .copy_from_csv_stdin(&server.session, &copy_into("ae"), b"6,\"{w}\"\n")
+        .map_err(|error| error.sql_state());
     let too_early = server.outcome("REINDEX INDEX ae_u");
     let removed = server.outcome("DELETE FROM ae WHERE id = 1");
-    let fourth = server.outcome("INSERT INTO ae VALUES (5, ARRAY['x','d'])");
     let rebuilt = server.outcome("REINDEX INDEX ae_u");
     let valid_afterwards = server.is_valid("ae_u");
     let left = server.ids(select);
+    let distinct = server.outcome("INSERT INTO ae VALUES (4, ARRAY['y'])");
     let duplicate = server.outcome("INSERT INTO ae VALUES (6, ARRAY['y','e'])");
 
     // Assert
     assert!(!valid_with_duplicates);
     assert_eq!(found, [1, 2]);
-    assert_eq!([third, distinct], [DUPLICATE, "ok"]);
-    assert_eq!([too_early, removed, fourth], [DUPLICATE, "ok", DUPLICATE]);
-    assert_eq!(rebuilt, "ok");
+    for (sql, outcome) in refused {
+        assert_eq!(outcome, NOT_REBUILT, "{sql}");
+    }
+    assert_eq!(copied, Err(NOT_REBUILT));
+    assert_eq!([too_early, removed, rebuilt], [DUPLICATE, "ok", "ok"]);
     assert!(valid_afterwards);
     assert_eq!(left, [2]);
-    assert_eq!(duplicate, DUPLICATE);
+    assert_eq!([distinct, duplicate], ["ok", DUPLICATE]);
+}
+
+#[test]
+fn should_accept_new_rows_again_without_an_old_index_that_cannot_be_rebuilt() {
+    // Arrange
+    let database = Database::new("evaluated-index-dropped");
+    let old = database.start();
+    for sql in TAGS {
+        old.rows(sql);
+    }
+    old.rows("INSERT INTO ae VALUES (1, ARRAY['x','a']), (2, ARRAY['x','b'])");
+    old.make_old("ae", "ae_u", |index| index["unique"] = json!(true));
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let refused = server.outcome("INSERT INTO ae VALUES (3, ARRAY['x','c'])");
+    let copied = server.outcome("CREATE TABLE ae_copy (LIKE ae INCLUDING INDEXES)");
+    let dropped = server.outcome("DROP INDEX ae_u");
+    let accepted = server.outcome("INSERT INTO ae VALUES (3, ARRAY['x','c'])");
+
+    // Assert
+    assert_eq!([refused, copied], [NOT_REBUILT, "ok"]);
+    assert_eq!([dropped, accepted], ["ok", "ok"]);
+    assert_eq!(
+        server.outcome("INSERT INTO ae_copy VALUES (1, ARRAY['x'])"),
+        "ok"
+    );
+    assert_eq!(
+        server.outcome("INSERT INTO ae_copy VALUES (2, ARRAY['x'])"),
+        DUPLICATE
+    );
 }
 
 #[test]
@@ -304,7 +405,6 @@ fn should_follow_a_rename_that_an_earlier_release_missed() {
     });
     old.make_old("mc", "mc_note", |index| {
         index["expressions"] = json!([lower("Gone")]);
-        index["unique"] = json!(true);
     });
     drop(old);
 

@@ -118,6 +118,40 @@ fn should_use_a_partial_index_for_the_same_instant_only() {
 }
 
 #[test]
+fn should_infer_a_partial_index_for_the_same_instant_only() {
+    // Arrange
+    let fixture = sql_fixture(
+        "evaluated-index-inferred-instant",
+        &[
+            EVENTS,
+            BERLIN,
+            "CREATE UNIQUE INDEX one_recent ON events (tenant_id) \
+             WHERE occurred_at >= '2024-01-01'",
+            "INSERT INTO events VALUES (1, 5, '2024-01-01T00:30:00Z')",
+        ],
+    );
+    let upsert = |since: &str| {
+        format!(
+            "INSERT INTO events VALUES (2, 5, '2024-01-01T01:30:00Z') \
+             ON CONFLICT (tenant_id) WHERE occurred_at >= '{since}' DO NOTHING"
+        )
+    };
+
+    // Act
+    let in_berlin = outcome(&fixture, &upsert("2024-01-01"));
+    run(&fixture, &[UTC]);
+    let in_utc = outcome(&fixture, &upsert("2024-01-01"));
+    let same = outcome(&fixture, &upsert("2023-12-31T23:00:00Z"));
+
+    // Assert
+    assert_eq!(
+        [in_berlin, in_utc, same],
+        ["ok", "42P10", "ok"].map(str::to_owned)
+    );
+    assert_eq!(ids(&fixture, "SELECT id FROM events"), Ok(vec![1]));
+}
+
+#[test]
 fn should_read_a_date_in_an_index_condition_in_the_order_of_the_session() {
     // Arrange
     let fixture = sql_fixture(

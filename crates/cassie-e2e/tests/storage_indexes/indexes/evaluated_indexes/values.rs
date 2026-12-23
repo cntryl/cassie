@@ -448,6 +448,39 @@ fn should_find_the_existing_row_when_a_conflict_names_an_array_element() {
 }
 
 #[test]
+fn should_infer_an_index_whose_expression_or_condition_has_typed_operands() {
+    // Arrange
+    let fixture = sql_fixture(
+        "evaluated-index-inference",
+        &[
+            "CREATE TABLE bills (id INT PRIMARY KEY, k INT, d DATE, paid NUMERIC, total NUMERIC)",
+            "CREATE UNIQUE INDEX by_open ON bills (k) WHERE paid < total",
+            "CREATE UNIQUE INDEX by_day ON bills (k) WHERE d >= '2024-1-31'",
+            "CREATE UNIQUE INDEX by_sum ON bills ((paid + 1))",
+            "INSERT INTO bills VALUES (1, 1, '2024-02-01', 9, 10)",
+        ],
+    );
+    let targets = [
+        "(k) WHERE paid < total",
+        "(k) WHERE d >= '2024-01-31'",
+        "((paid + 1))",
+        "(k) WHERE paid > total",
+    ];
+
+    // Act
+    let outcomes = targets.map(|target| {
+        let sql = format!(
+            "INSERT INTO bills VALUES (2, 1, '2024-02-02', 9.0, 10) ON CONFLICT {target} DO NOTHING"
+        );
+        outcome(&fixture, &sql)
+    });
+
+    // Assert
+    assert_eq!(outcomes, ["ok", "ok", "ok", "42P10"].map(str::to_owned));
+    assert_eq!(ids(&fixture, "SELECT id FROM bills"), Ok(vec![1]));
+}
+
+#[test]
 fn should_find_every_row_with_an_array_element_through_its_index() {
     // Arrange
     let rows = (0..100)

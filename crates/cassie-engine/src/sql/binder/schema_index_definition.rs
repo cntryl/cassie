@@ -230,13 +230,31 @@ fn unresolved(expression: &Expr) -> Expr {
 /// `expression` without one part that binding can have added: the one that
 /// comes after `position` others. Clears `position` when there is one.
 fn without_addition(expression: &Expr, position: &mut Option<usize>) -> Expr {
-    if let (Some(before), Some(original)) = (*position, without_outer_addition(expression)) {
-        *position = before.checked_sub(1);
-        if before == 0 {
-            return original;
+    for without in [without_outer_addition, without_operand_additions] {
+        if let (Some(before), Some(original)) = (*position, without(expression)) {
+            *position = before.checked_sub(1);
+            if before == 0 {
+                return original;
+            }
         }
     }
     expression.map_children(|child| without_addition(child, position))
+}
+
+/// `expression` without the additions to several of its operands. A comparison
+/// gives all of them one type, so that none of the additions can go alone.
+fn without_operand_additions(expression: &Expr) -> Option<Expr> {
+    let mut additions = 0;
+    let original = expression.map_children(|operand| {
+        without_outer_addition(operand).map_or_else(
+            || operand.clone(),
+            |operand| {
+                additions += 1;
+                operand
+            },
+        )
+    });
+    (additions > 1).then_some(original)
 }
 
 /// What `expression` was before binding, if binding added its outer part to

@@ -104,12 +104,8 @@ impl Midge {
         let mut schema: Schema = serde_json::from_slice(&raw).map_err(|error| {
             CassieError::Parse(format!("invalid schema for '{collection}': {error}"))
         })?;
-        let Some(schema_field) = schema.fields.iter_mut().find(|entry| {
-            cassie_sql::column_identifier::ColumnIdentifierPath::matches_stored_field(
-                field,
-                &entry.name,
-            )
-        }) else {
+        // `field` is the exact column name, so case twins stay apart.
+        let Some(schema_field) = schema.fields.iter_mut().find(|entry| entry.name == field) else {
             return Err(CassieError::Unsupported(format!(
                 "field '{field}' not found in collection '{collection}'"
             )));
@@ -118,13 +114,11 @@ impl Midge {
 
         let mut row_schema = Self::load_row_schema_from_tx(tx, &collection)?
             .unwrap_or_else(|| RowSchema::from_schema(&schema));
-        let Some(row_field) = row_schema.fields.iter_mut().find(|entry| {
-            !entry.retired
-                && cassie_sql::column_identifier::ColumnIdentifierPath::matches_stored_field(
-                    field,
-                    &entry.name,
-                )
-        }) else {
+        let Some(row_field) = row_schema
+            .fields
+            .iter_mut()
+            .find(|entry| !entry.retired && entry.name == field)
+        else {
             return Err(CassieError::Unsupported(format!(
                 "field '{field}' not found in row schema for '{collection}'"
             )));

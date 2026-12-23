@@ -566,9 +566,11 @@ fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterT
         AlterTableOperation::AlterColumnType {
             field, data_type, ..
         } => {
-            if let Some(stored) = schema.fields.iter_mut().find(|stored| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-            }) {
+            if let Some(stored) = schema
+                .fields
+                .iter_mut()
+                .find(|stored| stored.name == *field)
+            {
                 stored.data_type.clone_from(data_type);
             }
         }

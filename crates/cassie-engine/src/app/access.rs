@@ -311,7 +311,7 @@ impl super::Cassie {
             }
             let Some(index) = target_columns
                 .iter()
-                .position(|column| column.eq_ignore_ascii_case(&constraint.field))
+                .position(|column| names_column(&schema.fields, column, &constraint.field))
             else {
                 return Err(CassieError::InsufficientPrivilege);
             };
@@ -333,12 +333,17 @@ impl super::Cassie {
             return Ok(());
         }
         let resolved = crate::sql::binder::resolve_relation_name(relation, &self.catalog, context)?;
+        let fields = self
+            .catalog
+            .get_schema(&resolved)
+            .map(|schema| schema.fields)
+            .unwrap_or_default();
         if self
             .catalog
             .get_constraints(&resolved)
             .iter()
             .any(|constraint| {
-                constraint.field.eq_ignore_ascii_case(field)
+                names_column(&fields, field, &constraint.field)
                     && constraint.default_sequence.is_some()
             })
         {
@@ -934,6 +939,16 @@ impl TargetRowReadContext {
                 .iter()
                 .any(|qualifier| relation.eq_ignore_ascii_case(qualifier))
         })
+    }
+}
+
+/// Whether `written`, an exact column name or the SQL reference key of one, names
+/// `stored`, a column among `fields`.
+fn names_column(fields: &[cassie_catalog::FieldMeta], written: &str, stored: &str) -> bool {
+    if fields.iter().any(|field| field.name == written) {
+        written == stored
+    } else {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(written, stored)
     }
 }
 

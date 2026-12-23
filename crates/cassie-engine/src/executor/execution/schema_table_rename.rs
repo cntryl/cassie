@@ -318,7 +318,8 @@ fn rewrite_column_tokens(
     let mut replacements = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
         if !matches!(token.kind, Kind::Word | Kind::Quoted)
-            || !crate::sql::ColumnIdentifierPath::matches_stored_field(token.text(sql), from)
+            // The token is SQL text and `from` an exact name.
+            || !crate::sql::ColumnIdentifierPath::reference_matches_stored(token.text(sql), from)
         {
             continue;
         }

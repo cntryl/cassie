@@ -200,6 +200,16 @@ pub(super) fn column_rename_bytes(
                 usize::from(ColumnIdentifierPath::stored_field_key(field) == current),
             )?;
         }
+        for column in clause
+            .update_row_subqueries
+            .iter()
+            .flat_map(|assignment| &assignment.columns)
+        {
+            count = add(
+                count,
+                usize::from(ColumnIdentifierPath::stored_field_key(column) == current),
+            )?;
+        }
         for expr in clause
             .target_expressions
             .iter()

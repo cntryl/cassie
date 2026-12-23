@@ -473,6 +473,11 @@ fn rename_column(source: &mut ConflictSource, current_key: &str, next: &str) {
         for field in &mut conflict.target_fields {
             rename_stored_column(field, current_key, next);
         }
+        for assignment in &mut conflict.update_row_subqueries {
+            for column in &mut assignment.columns {
+                rename_stored_column(column, current_key, next);
+            }
+        }
         for expression in &mut conflict.target_expressions {
             rename_expression_column(expression, current_key, next);
         }

@@ -26,7 +26,7 @@ pub(super) fn alter_column_identity(
         .catalog
         .get_constraints(table)
         .into_iter()
-        .find(|constraint| constraint.field.eq_ignore_ascii_case(field));
+        .find(|constraint| constraint.field == field);
     match action {
         IdentityAlteration::Add {
             generation,
@@ -74,12 +74,7 @@ fn add_identity(
     let data_type = cassie
         .catalog
         .get_schema(table)
-        .and_then(|schema| {
-            schema
-                .fields
-                .into_iter()
-                .find(|meta| meta.name.eq_ignore_ascii_case(field))
-        })
+        .and_then(|schema| schema.fields.into_iter().find(|meta| meta.name == field))
         .map_or(crate::types::DataType::BigInt, |meta| meta.data_type);
     let sequence = create_identity_sequence(cassie, table, field, &data_type, options)?;
     super::sequence_command::mutate_field_constraint(cassie, table, field, |constraint| {

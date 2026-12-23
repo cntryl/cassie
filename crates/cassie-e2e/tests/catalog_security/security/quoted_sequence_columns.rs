@@ -88,7 +88,7 @@ fn should_read_the_serial_sequence_column_argument_literally() {
         .expect("read the owned sequences");
 
     // Assert
-    let row = &result.rows[0];
+    let row = &result.rows()[0];
     assert!(format!("{:?}", row[0]).contains("_Id_seq"), "{row:?}");
     assert!(format!("{:?}", row[1]).contains("_id_seq"), "{row:?}");
     assert_eq!(row[2], cassie::types::Value::Null);

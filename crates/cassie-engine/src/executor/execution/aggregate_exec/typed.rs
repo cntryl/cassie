@@ -894,6 +894,15 @@ mod grouped_tests;
 mod having_tests;
 
 #[cfg(test)]
+mod having_key_tests;
+
+#[cfg(test)]
+mod session_filter_tests;
+
+#[cfg(test)]
+mod star_constant_tests;
+
+#[cfg(test)]
 mod encoded_tests;
 
 #[cfg(test)]

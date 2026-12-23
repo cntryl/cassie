@@ -66,10 +66,9 @@ pub(super) fn bind_select_with_lateral_fields(
     select.ctes = bound_ctes;
     super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
-    let known_fields = super::references::fields_with_outer_scope(
-        source_fields(catalog, &select.source, &scope)?,
-        lateral_fields,
-    );
+    let own_fields = source_fields(catalog, &select.source, &scope)?;
+    let grouped_fields = (!lateral_fields.is_empty()).then(|| own_fields.clone());
+    let known_fields = super::references::fields_with_outer_scope(own_fields, lateral_fields);
     if lateral_fields.is_empty() {
         super::own_qualifier::strip_select_own_qualifiers(&mut select, catalog, context);
     }
@@ -85,7 +84,7 @@ pub(super) fn bind_select_with_lateral_fields(
         super::grouped_projection::prepare(&mut select, &known_fields, catalog, &scope)?;
     validate_bound_select_references(
         &select,
-        &known_fields,
+        (&known_fields, grouped_fields.as_ref()),
         &projection_aliases,
         super::references::ReferenceScope::new(&scope, catalog, context),
     )?;
@@ -122,14 +121,16 @@ fn bind_set_operand(
     super::set_width::validate_set_operand_types(select, catalog, context, scope)
 }
 
+/// Checks the names of `select` against all known fields and, when some of
+/// them belong to an outer query, the fields of its own source.
 fn validate_bound_select_references(
     select: &SelectStatement,
-    known_fields: &HashSet<String>,
+    (known_fields, own_fields): (&HashSet<String>, Option<&HashSet<String>>),
     projection_aliases: &HashSet<String>,
     scope: super::references::ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     validate_projection_references(&select.projection, known_fields, scope)?;
-    super::grouped_projection::validate(select, projection_aliases)?;
+    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
     validate_expression_references(
         select.filter.as_ref(),
         known_fields,

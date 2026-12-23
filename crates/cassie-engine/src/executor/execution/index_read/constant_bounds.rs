@@ -13,7 +13,7 @@ use cassie_runtime::controls::QueryMemoryReservation;
 
 use super::exact_bounds::index_answers_exactly;
 use super::{Cassie, DataType, Expr, QueryError, QueryExecutionControls, Value};
-use crate::sql::ast::{BinaryOp, TruthValue};
+use crate::sql::ast::{BinaryOp, RowComparison, RowComparisonOp, TruthValue};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::extended::ExtendedType;
 use crate::types::TypedValue;
@@ -133,6 +133,7 @@ impl Rewriter<'_> {
                 values,
                 negated: false,
             } => self.in_list(condition, expr, values)?,
+            Expr::RowCompare(comparison) => self.row_comparison(condition, comparison)?,
             Expr::Column(column) => self.boolean(condition, column, true),
             Expr::Not { expr } => match expr.as_ref() {
                 Expr::Column(column) => self.boolean(condition, column, false),
@@ -176,6 +177,28 @@ impl Rewriter<'_> {
             Some((column, bounds)) => self.replacement(condition, column, bounds),
             None => without_misread_comparison(condition),
         })
+    }
+
+    /// Rows are equal when all of their fields are, and otherwise compare as
+    /// their first fields that differ do.
+    fn row_comparison<'a>(
+        &mut self,
+        condition: &'a Expr,
+        comparison: &RowComparison,
+    ) -> Result<Cow<'a, Expr>, QueryError> {
+        let (op, fields) = match comparison.op {
+            RowComparisonOp::Eq => (BinaryOp::Eq, comparison.left.len()),
+            RowComparisonOp::Lt | RowComparisonOp::Lte => (BinaryOp::Lte, 1),
+            RowComparisonOp::Gt | RowComparisonOp::Gte => (BinaryOp::Gte, 1),
+            _ => return Ok(Cow::Borrowed(condition)),
+        };
+        let mut implied = condition.clone();
+        for (left, right) in comparison.left.iter().zip(&comparison.right).take(fields) {
+            let field = joined(left.clone(), &op, right.clone());
+            let field = self.comparison(&field, left, &op, right)?.into_owned();
+            implied = joined(implied, &BinaryOp::And, field);
+        }
+        Ok(Cow::Owned(implied))
     }
 
     /// Folds the constant that an indexed expression is compared with.

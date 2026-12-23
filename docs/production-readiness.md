@@ -18,7 +18,7 @@ latency, recovery time or sustained concurrency at an unmeasured scale.
 ## Product release boundary
 
 The [Product Roadmap](product-roadmap.md) defines the product sequence from
-[000.001] - Projection Store through [001.000] - Production-Ready Read-Model Service.
+[100.000] - Foundational work: projection store through [300.000] - Production readiness and evidence.
 The v1.0.0 milestone is the product outcome for named deployment profiles,
 security and identity operations, observability, bounded resources, recovery,
 and workload-specific deployment evidence. This document records the supporting
@@ -28,7 +28,7 @@ PostgreSQL 18.6 comparisons qualify selected behaviors named by current
 roadmap milestones and issue criteria. The former complete-core-SQL/full-PLpgSQL
 program (#791–#793) was closed as superseded. Neither that program nor the size
 of its retained test corpus is a production-readiness gate. Qualification is
-owned by the active [[001.000] - Production-Ready Read-Model Service milestone](https://github.com/cntryl/cassie/milestone/23), the [release checklist](release-checklist.md), and the production evidence below. GitHub milestones remain tied to finite product outcomes in the roadmap.
+owned by the active [[300.000] - Production readiness and evidence milestone](https://github.com/cntryl/cassie/milestone/23), the [release checklist](release-checklist.md), and the production evidence below. GitHub milestones remain tied to finite product outcomes in the roadmap.
 
 The [v0.5.0 release qualification record](v0.5-release-qualification.md) tracks the authoritative-columnar feature gate separately from deployment measurements and operational evidence. Its pending checks are not production evidence.
 

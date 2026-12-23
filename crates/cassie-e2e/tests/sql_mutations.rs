@@ -318,3 +318,5 @@ mod graph_column_names;
 mod index_column_names;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
+#[path = "sql_mutations/ddl/staged_drop_columns.rs"]
+mod staged_drop_columns;

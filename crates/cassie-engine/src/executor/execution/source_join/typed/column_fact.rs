@@ -95,7 +95,7 @@ pub(in crate::executor::execution::source::source_join) fn try_execute_authorita
         false,
         |_| retention.before(JoinRetentionPhase::HashBuild),
     )?;
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let probe_metrics = probe_fact_batches(
         env,
         &mut fact_stream,
@@ -171,10 +171,10 @@ fn probe_fact_batches(
                 let _fact_row_memory =
                     reserve_fact_output_row(env, &fact_batch, fact_lane, &plan.fact_qualifier)?;
                 let fact_row = typed_source_row(env, &fact_batch, fact_lane, &plan.fact_qualifier)?;
-                joined.try_push_combined(&fact_row, dimension_row, || {
+                joined.try_push_combined(&fact_row, dimension_row, |rows| {
                     retention.before(JoinRetentionPhase::HashOutput)?;
                     check_timeout(env.controls)?;
-                    super::row_from_output(&output.batch, lane, &fact_row, dimension_row).map(Some)
+                    Ok(Some(rows.combine(&[&fact_row, dimension_row])))
                 })?;
                 metrics.matched_rows = metrics.matched_rows.saturating_add(1);
             }

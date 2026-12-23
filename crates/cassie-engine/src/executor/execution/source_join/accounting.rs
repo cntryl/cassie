@@ -1,5 +1,6 @@
 use std::mem::size_of;
 
+use crate::executor::batch::RowCombiner;
 use crate::executor::semantic::{SemanticKey, SemanticValue};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{ColumnName, DataType, Value};
@@ -18,16 +19,37 @@ use super::{check_timeout, BatchRow, QueryError};
 #[derive(Debug)]
 pub(super) struct JoinRows {
     rows: Vec<BatchRow>,
+    combiner: RowCombiner,
+    /// Whether any input row came from an operator, so the output does too.
+    from_operator: bool,
     slots: QueryMemoryReservation,
     memory: QueryMemoryReservation,
     controls: QueryExecutionControls,
 }
 
 impl JoinRows {
+    #[cfg(test)]
     pub(super) fn try_new(controls: &QueryExecutionControls) -> Result<Self, QueryError> {
+        Self::with_combiner(controls, RowCombiner::new())
+    }
+
+    /// The output of a join, whose rows keep only what the plan still reads.
+    pub(super) fn for_join(env: &super::SourceExecutionEnv<'_>) -> Result<Self, QueryError> {
+        let combiner = env.columns.map_or_else(RowCombiner::new, |columns| {
+            RowCombiner::keeping_names(columns.joined_rows())
+        });
+        Self::with_combiner(env.controls, combiner)
+    }
+
+    pub(super) fn with_combiner(
+        controls: &QueryExecutionControls,
+        combiner: RowCombiner,
+    ) -> Result<Self, QueryError> {
         check_timeout(controls)?;
         Ok(Self {
             rows: Vec::new(),
+            combiner,
+            from_operator: false,
             slots: controls.reserve_query_memory(0)?,
             memory: controls.reserve_query_memory(0)?,
             controls: controls.clone(),
@@ -47,7 +69,7 @@ impl JoinRows {
         &mut self,
         left: &BatchRow,
         right: &BatchRow,
-        build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
+        build: impl FnOnce(&mut RowCombiner) -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
         self.try_push_joined(&[left, right], build)
     }
@@ -56,10 +78,14 @@ impl JoinRows {
     pub(super) fn try_push_joined(
         &mut self,
         rows: &[&BatchRow],
-        build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
+        build: impl FnOnce(&mut RowCombiner) -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
         check_timeout(&self.controls)?;
-        self.push_payload(combined_payload_bytes(rows)?, build)
+        // Rows keep sharing a layout once it exists, whether or not this one stays.
+        self.memory.try_grow(self.combiner.layout_bytes(rows)?)?;
+        self.from_operator |= rows.iter().any(|row| row.is_operator_row());
+        let bytes = self.combiner.row_bytes(rows)?;
+        self.push_payload(bytes, build)
     }
 
     /// Admits a compact row directly, without requiring a second input row to copy.
@@ -69,17 +95,17 @@ impl JoinRows {
         build: impl FnOnce() -> BatchRow,
     ) -> Result<(), QueryError> {
         check_timeout(&self.controls)?;
-        self.push_payload(bytes, || Ok(Some(build())))?;
+        self.push_payload(bytes, |_| Ok(Some(build())))?;
         Ok(())
     }
 
     fn push_payload(
         &mut self,
         bytes: usize,
-        build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
+        build: impl FnOnce(&mut RowCombiner) -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
         let candidate_memory = self.memory.try_sibling(bytes)?;
-        let candidate = build()?;
+        let candidate = build(&mut self.combiner)?;
         check_timeout(&self.controls)?;
         let Some(candidate) = candidate else {
             return Ok(false);
@@ -88,6 +114,10 @@ impl JoinRows {
         self.rows.push(candidate);
         self.memory.absorb(candidate_memory);
         Ok(true)
+    }
+
+    pub(super) const fn is_from_operator(&self) -> bool {
+        self.from_operator
     }
 
     pub(super) fn into_parts(
@@ -137,36 +167,6 @@ fn combined_payload_bytes(rows: &[&BatchRow]) -> Result<usize, CassieError> {
         }
     }
     Ok(bytes)
-}
-
-/// A copied row's owned buffers, including shared type metadata as a conservative lifetime bound.
-pub(super) fn cloned_row_bytes(row: &BatchRow) -> Result<usize, CassieError> {
-    let entries = row.entries().len();
-    let aliases = row.aliases().len();
-    let mut bytes = add(
-        size_of::<BatchRow>(),
-        add(
-            mul(entries, size_of::<(ColumnName, Value)>())?,
-            mul(aliases, size_of::<(String, usize)>())?,
-        )?,
-    )?;
-    bytes = add(bytes, entries_heap(row)?)?;
-    bytes = add(
-        bytes,
-        lookup_bytes(add(entries, aliases)?, row_names_bytes(row)?)?,
-    )?;
-    if let Some(types) = row.shared_data_types() {
-        bytes = add(bytes, type_arc_bytes(types.capacity())?)?;
-        for data_type in types.iter() {
-            bytes = add(bytes, data_type_clone_bytes(data_type)?)?;
-        }
-    }
-    Ok(bytes)
-}
-
-/// Moving a retained row preserves spare buffers that a fresh clone can discard.
-pub(super) fn moved_row_bytes(row: &BatchRow) -> Result<usize, CassieError> {
-    add(cloned_row_bytes(row)?, row.retained_buffer_spare_bytes()?)
 }
 
 fn entries_heap(row: &BatchRow) -> Result<usize, CassieError> {
@@ -261,14 +261,8 @@ pub(super) fn key_lookup_scratch_bytes(
         .max()
         .unwrap_or(0);
     let mut bytes = add(512, add(mul(column.len(), 32)?, mul(longest_name, 8)?)?)?;
-    for row in rows.iter().filter(|row| !row.lookup_initialized()) {
-        bytes = add(
-            bytes,
-            lookup_bytes(
-                add(row.entries().len(), row.aliases().len())?,
-                row_names_bytes(row)?,
-            )?,
-        )?;
+    for row in rows {
+        bytes = add(bytes, row.pending_lookup_bytes()?)?;
     }
     Ok(bytes)
 }
@@ -321,7 +315,7 @@ pub(super) fn hash_build_bytes_with_nulls<T>(
     add(bytes, mul(mul(count, 4)?, size_of::<T>())?)
 }
 
-/// Includes copied rows/keys, both fallible-collect capacities and stable-sort temporary slots.
+/// Includes copied keys, both fallible-collect capacities and stable-sort temporary slots.
 pub(super) fn keyed_rows_bytes_with_nulls<T>(
     left: &[BatchRow],
     left_column: &str,
@@ -342,7 +336,6 @@ pub(super) fn keyed_rows_bytes_with_nulls<T>(
     )?;
     for (rows, column) in [(left, left_column), (right, right_column)] {
         for row in rows {
-            bytes = add(bytes, cloned_row_bytes(row)? - size_of::<BatchRow>())?;
             bytes = add(
                 bytes,
                 join_key_bytes_with_nulls(row, column, domain, nulls_equal)?,

@@ -492,8 +492,8 @@ use source_rows::{
     source_row_budget,
 };
 pub(super) use source_rows::{
-    combine_all, combine_rows, qualify_row, row_lookup_columns, slice_rows,
-    source_contains_lateral, source_traversal, RowQualifier,
+    combine_rows, qualify_row, row_lookup_columns, slice_rows, source_contains_lateral,
+    source_traversal, RowQualifier,
 };
 pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 

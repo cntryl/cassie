@@ -26,9 +26,9 @@ use super::super::super::source_rows::RowQualifier;
 use super::super::super::source_rows::TerminalDistinctKey;
 use super::super::{finish_retained_join, Batch};
 use super::{
-    combine_all, filter, has_session_changes, reserve_probe_key, scan, usable_scalar_join_index,
-    BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows, PendingJoinDiagnostic, QueryError,
-    QuerySource, SourceExecutionEnv, Value,
+    filter, has_session_changes, reserve_probe_key, scan, usable_scalar_join_index, BatchRow,
+    DataType, Expr, JoinKind, JoinResult, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
+    SourceExecutionEnv, Value,
 };
 
 #[path = "chain/anchor.rs"]
@@ -54,7 +54,7 @@ mod distinct;
 
 #[path = "chain/output.rs"]
 mod output;
-use output::{combine_output, ChainOutput};
+use output::{combiner, ChainOutput};
 
 #[cfg(test)]
 #[path = "chain_tests.rs"]
@@ -595,7 +595,7 @@ fn visit_anchor(
 
 fn join_probes(
     env: &SourceExecutionEnv<'_>,
-    (probes, kept): (&[Probe<'_>], Option<&ChainOutput>),
+    probes: &[Probe<'_>],
     directories: &mut [probe::Directory],
     rows: &[&BatchRow],
     output: &mut JoinRows,
@@ -627,9 +627,9 @@ fn join_probes(
         joined.extend_from_slice(rows);
         joined.push(right);
         if remaining.is_empty() {
-            output.try_push_joined(&joined, || combine_output(&joined, kept).map(Some))?;
+            output.try_push_joined(&joined, |rows| Ok(Some(rows.combine(&joined))))?;
         } else {
-            join_probes(env, (remaining, kept), tail, &joined, output, counts)?;
+            join_probes(env, remaining, tail, &joined, output, counts)?;
         }
         Ok(())
     })?;
@@ -649,10 +649,10 @@ fn execute_driver(
     candidates: Option<AccountedVec<String>>,
 ) -> Result<JoinResult, QueryError> {
     let anchor = chain.anchor.as_ref();
-    let mut output = JoinRows::try_new(env.controls)?;
+    let mut output = JoinRows::with_combiner(env.controls, combiner(chain.output.as_ref()))?;
     let mut counts = ReadCounts::default();
     let mut consume = |row: BatchRow| {
-        let probes = (chain.probes.as_slice(), chain.output.as_ref());
+        let probes = chain.probes.as_slice();
         match &mut traversal {
             Traversal::Paths(directories) => {
                 join_probes(env, probes, directories, &[&row], &mut output, &mut counts)

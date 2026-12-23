@@ -15,9 +15,9 @@ use cassie_runtime::CassieError;
 use super::compact::{Action, Shape};
 use super::projection::simple_qualified_field;
 use super::{
-    combine_output, integer_predicate, reserve_probe_key, scan, visit_index_hits, BatchRow,
-    ChainOutput, ColumnIdentifierPath, Expr, JoinRows, LogicalPlan, Probe, QueryError, ReadCounts,
-    Seek, SourceExecutionEnv, TerminalDistinctKey, Value,
+    integer_predicate, reserve_probe_key, scan, visit_index_hits, BatchRow, ChainOutput,
+    ColumnIdentifierPath, Expr, JoinRows, LogicalPlan, Probe, QueryError, ReadCounts, Seek,
+    SourceExecutionEnv, TerminalDistinctKey, Value,
 };
 
 /// The caller also verifies that all output fields belong to the final relation.
@@ -128,7 +128,7 @@ pub(super) fn steps(
 /// another key or output field, so they never enter the combined row.
 pub(super) fn visit(
     env: &SourceExecutionEnv<'_>,
-    (probes, kept): (&[Probe<'_>], Option<&ChainOutput>),
+    probes: &[Probe<'_>],
     steps: &mut [Step],
     source: &BatchRow,
     output: &mut JoinRows,
@@ -139,12 +139,12 @@ pub(super) fn visit(
     let Some(&Value::Int64(key)) = source.get(probe.left) else {
         return Ok(());
     };
-    expand(env, (probes, kept), steps, key, output, counts)
+    expand(env, probes, steps, key, output, counts)
 }
 
 fn expand(
     env: &SourceExecutionEnv<'_>,
-    (probes, kept): (&[Probe<'_>], Option<&ChainOutput>),
+    probes: &[Probe<'_>],
     steps: &mut [Step],
     key: i64,
     output: &mut JoinRows,
@@ -180,7 +180,7 @@ fn expand(
             };
             match step.shape.apply(&probe.relation, &mut hit, key, output)? {
                 Action::Done => Ok(()),
-                Action::Follow(next) => expand(env, (remaining, kept), tail, next, output, counts),
+                Action::Follow(next) => expand(env, remaining, tail, next, output, counts),
                 Action::Qualify => probe
                     .relation
                     .visit_qualified(env, id, hit, |row, accepted| {
@@ -199,11 +199,11 @@ fn expand(
                             return Ok(());
                         };
                         if remaining.is_empty() {
-                            output.try_push_joined(&[&right], || {
-                                combine_output(&[&right], kept).map(Some)
+                            output.try_push_joined(&[&right], |rows| {
+                                Ok(Some(rows.combine(&[&right])))
                             })?;
                         } else {
-                            visit(env, (remaining, kept), tail, &right, output, counts)?;
+                            visit(env, remaining, tail, &right, output, counts)?;
                         }
                         Ok(())
                     }),

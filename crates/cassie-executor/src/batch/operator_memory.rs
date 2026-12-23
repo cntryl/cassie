@@ -97,6 +97,11 @@ impl BatchRow {
     }
 
     /// Admission for an existing body that arrived without any retained source/operator owner.
+    /// Whether an operator, rather than a scan, produced this row.
+    pub fn is_operator_row(&self) -> bool {
+        self.operator_memory.is_some()
+    }
+
     /// Counts row body allocations with no existing inherited lease.
     ///
     /// # Errors

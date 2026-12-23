@@ -1,15 +1,14 @@
 use super::{
-    accounting, check_timeout, combine_rows, evaluate_scoped_join_on, row_join_key_with_nulls,
-    BatchRow, EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
-    JoinRows, JoinRowsSpec, NumericComparisonDomain, PendingJoinDiagnostic, QueryError,
-    SourceExecutionEnv,
+    accounting, check_timeout, evaluate_scoped_join_on, row_join_key_with_nulls, BatchRow,
+    EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
+    JoinRowsSpec, NumericComparisonDomain, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
 };
 use crate::executor::semantic::SemanticKey;
 use cassie_executor::join::merge_plan::{next_step, MergeStep};
 
-struct KeyedRow {
+struct KeyedRow<'a> {
     key: Option<SemanticKey>,
-    row: BatchRow,
+    row: &'a BatchRow,
 }
 
 pub(super) fn execute_merge_join_with_context(
@@ -21,7 +20,7 @@ pub(super) fn execute_merge_join_with_context(
 ) -> Result<JoinResult, QueryError> {
     let _keyed_memory =
         env.controls
-            .reserve_query_memory(accounting::keyed_rows_bytes_with_nulls::<KeyedRow>(
+            .reserve_query_memory(accounting::keyed_rows_bytes_with_nulls::<KeyedRow<'_>>(
                 spec.left_rows,
                 &keys.left,
                 spec.right_rows,
@@ -52,7 +51,7 @@ pub(super) fn execute_merge_join_with_context(
     right_keyed.sort_by(|left, right| left.key.cmp(&right.key));
     check_timeout(env.controls)?;
     let mut state = MergeJoinState {
-        joined: JoinRows::try_new(env.controls)?,
+        joined: JoinRows::for_join(env)?,
         matched_rows: 0,
         left_index: 0,
         right_index: 0,
@@ -99,8 +98,8 @@ impl MergeJoinState {
         &mut self,
         env: &SourceExecutionEnv<'_>,
         spec: JoinRowsSpec<'_>,
-        left: &[KeyedRow],
-        right: &[KeyedRow],
+        left: &[KeyedRow<'_>],
+        right: &[KeyedRow<'_>],
         retention: &JoinRetentionContext<'_>,
     ) -> Result<(), QueryError> {
         while self.joined.len() < self.output_budget
@@ -178,14 +177,14 @@ impl MergeJoinState {
     }
 }
 
-fn keyed_rows(
+fn keyed_rows<'a>(
     env: &SourceExecutionEnv<'_>,
-    rows: &[BatchRow],
+    rows: &'a [BatchRow],
     key_column: &str,
     domain: NumericComparisonDomain,
     nulls_equal: bool,
     retention: &JoinRetentionContext<'_>,
-) -> Result<Vec<KeyedRow>, QueryError> {
+) -> Result<Vec<KeyedRow<'a>>, QueryError> {
     let mut keyed = Vec::new();
     keyed
         .try_reserve_exact(rows.len())
@@ -193,8 +192,7 @@ fn keyed_rows(
     for row in rows {
         check_timeout(env.controls)?;
         retention.before(JoinRetentionPhase::MergeKeyed)?;
-        let row = row.clone();
-        let key = row_join_key_with_nulls(&row, key_column, domain, nulls_equal)?;
+        let key = row_join_key_with_nulls(row, key_column, domain, nulls_equal)?;
         keyed.push(KeyedRow { key, row });
     }
     Ok(keyed)
@@ -202,8 +200,8 @@ fn keyed_rows(
 
 struct MergeGroupsSpec<'a> {
     rows: JoinRowsSpec<'a>,
-    left: &'a [KeyedRow],
-    right: &'a [KeyedRow],
+    left: &'a [KeyedRow<'a>],
+    right: &'a [KeyedRow<'a>],
     output_budget: usize,
 }
 
@@ -221,10 +219,10 @@ fn merge_equal_key_groups(
     'left: for (left_index, left_row) in spec.left.iter().enumerate() {
         for (right_index, right_row) in spec.right.iter().enumerate() {
             check_timeout(env.controls)?;
-            let accepted = joined.try_push_combined(&left_row.row, &right_row.row, || {
+            let accepted = joined.try_push_combined(left_row.row, right_row.row, |rows| {
                 retention.before(JoinRetentionPhase::MergeOutput)?;
                 check_timeout(env.controls)?;
-                let mut combined = combine_rows(&left_row.row, &right_row.row)?;
+                let mut combined = rows.combine(&[left_row.row, right_row.row]);
                 let passes = evaluate_scoped_join_on(
                     env,
                     spec.rows.predicate_context,
@@ -275,8 +273,8 @@ fn merge_equal_key_groups(
 }
 
 enum UnmatchedRows<'a> {
-    Left(&'a [KeyedRow]),
-    Right(&'a [KeyedRow]),
+    Left(&'a [KeyedRow<'a>]),
+    Right(&'a [KeyedRow<'a>]),
 }
 
 fn append_unmatched(
@@ -301,14 +299,14 @@ fn append_unmatched(
             break;
         }
         let (left, right) = if is_left {
-            (&row.row, spec.right_template)
+            (row.row, spec.right_template)
         } else {
-            (spec.left_template, &row.row)
+            (spec.left_template, row.row)
         };
-        joined.try_push_combined(left, right, || {
+        joined.try_push_combined(left, right, |rows| {
             retention.before(JoinRetentionPhase::MergeOutput)?;
             check_timeout(env.controls)?;
-            Ok(Some(combine_rows(left, right)?))
+            Ok(Some(rows.combine(&[left, right])))
         })?;
     }
     Ok(())

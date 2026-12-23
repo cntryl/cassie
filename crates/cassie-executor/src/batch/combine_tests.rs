@@ -95,6 +95,48 @@ fn should_not_share_a_layout_between_rows_with_other_names_or_types() {
 }
 
 #[test]
+fn should_keep_only_the_named_entries_and_their_aliases() {
+    // Arrange
+    let left = row("a", &["id", "name"], DataType::Text);
+    let right = row("b", &["id", "name"], DataType::BigInt);
+    let kept = vec![
+        (1, "name".to_owned()),
+        (0, "id".to_owned()),
+        (1, "gone".to_owned()),
+    ];
+
+    // Act
+    let joined = RowCombiner::keeping(kept).combine(&[&left, &right]);
+
+    // Assert
+    assert_eq!(joined.entries().len(), 2);
+    assert_eq!(
+        joined.get("b.name"),
+        Some(&Value::String("b.name".to_owned()))
+    );
+    assert_eq!(joined.get("a.id"), Some(&Value::String("a.id".to_owned())));
+    assert_eq!(joined.aliases().len(), 2);
+    assert_eq!(joined.data_types(), [DataType::BigInt, DataType::Text]);
+}
+
+#[test]
+fn should_keep_the_entries_whose_names_are_read() {
+    // Arrange
+    let left = row("a", &["id", "body"], DataType::Text);
+    let right = row("b", &["body", "id"], DataType::BigInt);
+
+    // Act
+    let joined = RowCombiner::keeping_names(|name| name == "id").combine(&[&left, &right]);
+
+    // Assert
+    assert_eq!(joined.entries().len(), 2);
+    assert_eq!(joined.get("a.id"), Some(&Value::String("a.id".to_owned())));
+    assert_eq!(joined.get("b.id"), Some(&Value::String("b.id".to_owned())));
+    assert_eq!(joined.get("a.body"), None);
+    assert_eq!(joined.data_types(), [DataType::Text, DataType::BigInt]);
+}
+
+#[test]
 fn should_bound_what_combined_rows_hold() {
     // Arrange
     let left = row("a", &["id", "name", "note"], DataType::Text);
@@ -105,22 +147,15 @@ fn should_bound_what_combined_rows_hold() {
 
     // Act
     for _ in 0..3 {
-        admitted +=
-            std::mem::size_of::<BatchRow>() + combiner.bytes(&[&left, &right]).expect("bound");
+        admitted += combiner
+            .layout_bytes(&[&left, &right])
+            .expect("layout bound");
+        admitted += std::mem::size_of::<BatchRow>()
+            + combiner.row_bytes(&[&left, &right]).expect("row bound");
         joined.push(combiner.combine(&[&left, &right]));
     }
 
     // Assert
-    let names = joined[0]
-        .entries()
-        .iter()
-        .map(|(name, _)| ColumnName::text_bytes(name.len()))
-        .chain(
-            joined[0]
-                .aliases()
-                .iter()
-                .map(|(name, _)| ColumnName::text_bytes(name.len())),
-        )
-        .sum::<usize>();
-    assert!(admitted + names >= rows_bytes(&joined).expect("held"));
+    assert_eq!(combiner.layout_bytes(&[&left, &right]).expect("shared"), 0);
+    assert!(admitted >= rows_bytes(&joined).expect("held"));
 }

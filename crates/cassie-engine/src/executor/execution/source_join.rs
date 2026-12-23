@@ -1,8 +1,8 @@
 use super::{
-    batch, catalog, check_timeout, combine_all, combine_rows, execute_query_source_in_scope,
-    filter, qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow,
-    CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution,
-    SourceExecutionEnv, SourceRowScope, Value,
+    batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter,
+    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
+    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
+    SourceRowScope, Value,
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
@@ -146,6 +146,13 @@ pub(super) fn execute_join_source<'a>(
     // an ordinary input even when it is a set-returning source.
     let lateral = source_contains_lateral(spec.right)
         && !matches!(spec.kind, JoinKind::Right | JoinKind::Full);
+    let columns = env
+        .columns
+        .map(|columns| columns.for_join(spec.on, lateral.then_some(spec.right)));
+    let env = &SourceExecutionEnv {
+        columns: columns.as_ref(),
+        ..*env
+    };
     let prefer_left_window = !lateral && bounded::has_large_left_join_build(env, &spec);
     if !lateral {
         if let Some(joined) = bounded::try_execute_indexed_bounded_inner_join(env, &spec)? {
@@ -369,7 +376,7 @@ fn execute_lateral_join<'a>(
 ) -> SourceExecution {
     let (left_rows, _left_memory) =
         prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let retention = JoinRetentionContext::default();
     let mut matched_rows = 0usize;
     let output_budget = spec.row_budget.unwrap_or(usize::MAX);
@@ -431,10 +438,10 @@ fn execute_lateral_join<'a>(
         let mut matched = false;
         for right_row in &right_rows {
             check_timeout(env.controls)?;
-            let accepted = joined.try_push_combined(left_row, right_row, || {
+            let accepted = joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
                 check_timeout(env.controls)?;
-                let mut combined = combine_rows(left_row, right_row)?;
+                let mut combined = rows.combine(&[left_row, right_row]);
                 let context = Some(JoinPredicateContext {
                     source: spec.source,
                     ctes: cte_context,
@@ -481,9 +488,9 @@ fn push_null_extended_row(
     left_row: &BatchRow,
     right_template: &BatchRow,
 ) -> Result<(), QueryError> {
-    joined.try_push_combined(left_row, right_template, || {
+    joined.try_push_combined(left_row, right_template, |rows| {
         check_timeout(env.controls)?;
-        Ok(Some(combine_rows(left_row, right_template)?))
+        Ok(Some(rows.combine(&[left_row, right_template])))
     })?;
     Ok(())
 }
@@ -767,18 +774,19 @@ fn flatten_join_rows(
     use std::mem::size_of;
 
     check_timeout(env.controls)?;
+    let mut batches = batches;
     let mut row_count = 0;
     let mut old_buffers = mul(batches.capacity(), size_of::<Batch>())?;
     for batch in &batches {
         row_count = add(row_count, batch.len())?;
         old_buffers = add(old_buffers, mul(batch.capacity(), size_of::<BatchRow>())?)?;
     }
-    // Keep complete-body admission even when a row carries an origin Arc: a derived
-    // clone can share that lease while owning additional deep-cloned row buffers.
-    let mut memory = reserve_join_rows(env, batches.iter().flatten(), std::iter::empty())?;
-    let retained_bytes = memory.bytes();
-    memory.try_grow(old_buffers)?;
-    check_timeout(env.controls)?;
+    // The rows carry their own lease from here on, for exactly what they hold.
+    super::super::settle_batches(env.controls, &mut batches)?;
+    let slots = mul(row_count, size_of::<BatchRow>())?;
+    let mut memory = env
+        .controls
+        .reserve_query_memory(add(old_buffers, slots)?)?;
     let mut rows = Vec::new();
     rows.try_reserve_exact(row_count).map_err(|error| {
         cassie_runtime::CassieError::ResourceLimit(format!(
@@ -791,31 +799,10 @@ fn flatten_join_rows(
             rows.push(row);
         }
     }
-    // The old outer/batch Vecs have been freed; the body estimate already includes
-    // one slot for every row in the exact-capacity flattened buffer that survives.
-    memory.shrink_to(retained_bytes);
+    // The old batches are freed. The new directory survives them.
+    memory.shrink_to(slots);
     check_timeout(env.controls)?;
     Ok((rows, memory))
-}
-
-fn reserve_join_rows<'a>(
-    env: &SourceExecutionEnv<'_>,
-    left: impl IntoIterator<Item = &'a BatchRow>,
-    right: impl IntoIterator<Item = &'a BatchRow>,
-) -> Result<QueryMemoryReservation, QueryError> {
-    let bytes =
-        left.into_iter()
-            .chain(right)
-            .try_fold(0, |bytes, row| -> Result<usize, QueryError> {
-                check_timeout(env.controls)?;
-                Ok(cassie_runtime::memory::retained::add(
-                    bytes,
-                    accounting::moved_row_bytes(row)?,
-                )?)
-            })?;
-    env.controls
-        .reserve_query_memory(bytes)
-        .map_err(QueryError::from)
 }
 
 fn merge_join_keys(

@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use super::plan_inspection::SearchFields;
 use super::{Expr, LogicalPlan, QuerySource, Value};
@@ -16,10 +17,15 @@ use crate::sql::ColumnIdentifierPath;
 #[path = "source_columns_tests.rs"]
 mod tests;
 
-/// Every name the query mentions, whichever relation it belongs to. A scan
-/// that keeps the columns with these names keeps all that the query can read.
+/// The names the query mentions, whichever relation they belong to. A scan or
+/// join that keeps the columns with these names keeps all that the query reads.
 pub(in crate::executor::execution) struct SourceColumns {
-    names: HashSet<String>,
+    /// Mentioned anywhere.
+    names: Arc<HashSet<String>>,
+    /// Mentioned by what reads the rows of the current source.
+    later: Arc<HashSet<String>>,
+    /// Mentioned by the current join's condition or by what reads its rows.
+    joined: Arc<HashSet<String>>,
 }
 
 impl SourceColumns {
@@ -31,20 +37,61 @@ impl SourceColumns {
         }
         let mut references = References::default();
         let read = references.plan(plan);
+        let later = Arc::new(references.names.clone());
+        let read = read.is_continue() && references.source(&plan.source).is_continue();
         // A relation's own name reads its whole row.
-        if read.is_break() || !references.relations.is_disjoint(&references.unqualified) {
+        if !read || !references.relations.is_disjoint(&references.unqualified) {
             return None;
         }
         Some(Self {
-            names: references.names,
+            names: Arc::new(references.names),
+            joined: Arc::clone(&later),
+            later,
         })
     }
 
-    pub(super) fn reads(&self, stored_name: &str) -> bool {
-        self.names
-            .contains(&ColumnIdentifierPath::stored_field_key(stored_name))
-            || self.names.contains(stored_name)
+    /// The columns for one join of the current source, and for its inputs. A
+    /// lateral right side also reads the rows of the left one.
+    pub(super) fn for_join(&self, on: &Expr, lateral: Option<&QuerySource>) -> Self {
+        let mut references = References {
+            names: self.later.as_ref().clone(),
+            ..References::default()
+        };
+        let read = references.expression(on).is_continue();
+        let joined = Arc::new(references.names.clone());
+        let read = read && lateral.is_none_or(|source| references.source(source).is_continue());
+        if !read {
+            return Self {
+                names: Arc::clone(&self.names),
+                later: Arc::clone(&self.names),
+                joined: Arc::clone(&self.names),
+            };
+        }
+        Self {
+            names: Arc::clone(&self.names),
+            later: if lateral.is_some() {
+                Arc::new(references.names)
+            } else {
+                Arc::clone(&joined)
+            },
+            joined,
+        }
     }
+
+    pub(super) fn reads(&self, stored_name: &str) -> bool {
+        contains(&self.names, stored_name)
+    }
+
+    /// Whether a row of the current join keeps a column.
+    pub(super) fn joined_rows(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
+        let joined = Arc::clone(&self.joined);
+        move |stored_name| contains(&joined, stored_name)
+    }
+}
+
+fn contains(names: &HashSet<String>, stored_name: &str) -> bool {
+    names.contains(stored_name)
+        || names.contains(&ColumnIdentifierPath::stored_field_key(stored_name))
 }
 
 #[derive(Default)]
@@ -58,8 +105,8 @@ struct References {
 type Read = ControlFlow<()>;
 
 impl References {
+    /// Everything that reads the rows of the plan's source.
     fn plan(&mut self, plan: &LogicalPlan) -> Read {
-        self.source(&plan.source)?;
         self.items(&plan.projection)?;
         self.expressions(&plan.distinct_on)?;
         self.expressions(&plan.group_by)?;
@@ -139,8 +186,15 @@ impl References {
                 alias,
                 column_aliases,
             } => {
-                // Column aliases rename a relation's columns by position.
-                if !column_aliases.is_empty() {
+                // Column aliases rename a stored relation's columns by position.
+                // The other sources build their own rows, which no scan narrows.
+                let builds_rows = matches!(
+                    source.as_ref(),
+                    QuerySource::TableFunction { .. }
+                        | QuerySource::Subquery { .. }
+                        | QuerySource::Values { .. }
+                );
+                if !column_aliases.is_empty() && !builds_rows {
                     return Read::Break(());
                 }
                 self.relation(alias);

@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use super::super::{JoinResult, JoinRows, PendingJoinDiagnostic};
 use super::{
-    check_timeout, combine_rows, join_field_for_collection, project_source_row, BatchRow,
-    JoinRetentionContext, JoinRetentionPhase, JoinSide, QueryError, SourceExecutionEnv,
-    SourceRowShape, StreamingJoinSpec,
+    check_timeout, join_field_for_collection, project_source_row, BatchRow, JoinRetentionContext,
+    JoinRetentionPhase, JoinSide, QueryError, SourceExecutionEnv, SourceRowShape,
+    StreamingJoinSpec,
 };
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::{Entry, KeyedMap};
@@ -174,7 +174,7 @@ pub(super) fn execute_inner(
         return Ok(None);
     };
 
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let probe_rows = if groups.is_empty() {
         0
     } else {
@@ -274,7 +274,7 @@ pub(super) fn execute_left(
         return Ok(None);
     };
 
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let mut matched_rows = 0;
     for candidate in build.candidates.rows {
         matched_rows += usize::from(candidate.right.is_some());
@@ -498,9 +498,9 @@ fn append_output(
     retention: &JoinRetentionContext<'_>,
 ) -> Result<(), QueryError> {
     retention.enter(JoinRetentionPhase::BoundedOutput);
-    joined.try_push_combined(left, right, || {
+    joined.try_push_combined(left, right, |rows| {
         retention.before(JoinRetentionPhase::BoundedOutput)?;
-        combine_rows(left, right).map(Some)
+        Ok(Some(rows.combine(&[left, right])))
     })?;
     Ok(())
 }

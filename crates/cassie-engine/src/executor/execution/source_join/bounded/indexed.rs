@@ -8,7 +8,7 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::mul;
 
 use super::{
-    catalog, check_timeout, combine_rows, filter, project_source_row, reserve_probe_key, BatchRow,
+    catalog, check_timeout, filter, project_source_row, reserve_probe_key, BatchRow,
     IndexedJoinSpec, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows, JoinSide,
     PendingJoinDiagnostic, QueryError, SourceExecutionEnv, SourceRowShape, Value,
 };
@@ -42,7 +42,7 @@ pub(super) fn execute_indexed_bounded_inner_join(
         .vectorized_join_batch_size
         .max(1);
     let mut progress = IndexedProgress {
-        joined: JoinRows::try_new(env.controls)?,
+        joined: JoinRows::for_join(env)?,
         left_rows: 0,
         right_rows: 0,
         matched_rows: 0,
@@ -149,9 +149,9 @@ impl IndexedProgress {
                 }
             };
             retention.enter(JoinRetentionPhase::BoundedOutput);
-            let accepted = self.joined.try_push_combined(left, right, || {
+            let accepted = self.joined.try_push_combined(left, right, |rows| {
                 retention.before(JoinRetentionPhase::BoundedOutput)?;
-                let combined = combine_rows(left, right)?;
+                let combined = rows.combine(&[left, right]);
                 Ok(indexed_join_row_matches(env, &combined, spec.on)?.then_some(combined))
             })?;
             if accepted {

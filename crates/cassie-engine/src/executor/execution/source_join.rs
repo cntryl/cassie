@@ -5,10 +5,10 @@ use super::{
     SourceRowScope, Value,
 };
 use crate::app::CassieSession;
-use crate::executor::semantic::SemanticKey;
 #[cfg(test)]
 use crate::sql::ast::BinaryOp;
-use crate::sql::numeric_comparison::{join_equality_columns, NumericComparisonDomain};
+#[cfg(test)]
+use crate::sql::numeric_comparison::NumericComparisonDomain;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::request::ExplainPhase;
 use std::sync::Arc;
@@ -34,6 +34,22 @@ mod accounting;
 
 #[path = "source_join/kernels.rs"]
 mod kernels;
+
+#[path = "source_join/inputs.rs"]
+mod inputs;
+pub(in crate::executor::execution) use inputs::indexes_that_can_name_joined_rows;
+pub(super) use inputs::{JoinInputs, MatchingKeys};
+
+#[path = "source_join/sides.rs"]
+mod sides;
+use sides::{load_join_sides, rows_of_side};
+
+#[path = "source_join/keys.rs"]
+mod keys;
+use keys::{
+    column_belongs_to, equal_columns, merge_join_keys, row_join_key, row_join_key_with_nulls,
+    EquiJoinKeys,
+};
 
 #[path = "source_join/typed.rs"]
 mod typed;
@@ -74,14 +90,6 @@ mod retained_output_tests;
 #[cfg(test)]
 #[path = "source_join/spill_fallback_tests.rs"]
 mod spill_fallback_tests;
-
-#[derive(Debug, Clone)]
-struct EquiJoinKeys {
-    left: String,
-    right: String,
-    domain: NumericComparisonDomain,
-    nulls_equal: bool,
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct JoinExecutionSpec<'a> {
@@ -158,7 +166,11 @@ pub(super) fn execute_join_source<'a>(
         ..*env
     };
     let prefer_left_window = !lateral && bounded::has_large_left_join_build(env, &spec);
-    if !lateral {
+    let reads_named_rows = match spec.scope.inputs {
+        Some(inputs) => inputs.name_rows_of(env, spec.source, spec.scope.keys)?,
+        None => false,
+    };
+    if !lateral && !reads_named_rows {
         if let Some(joined) = bounded::try_execute_indexed_bounded_inner_join(env, &spec)? {
             return finish_retained_join(env, joined);
         }
@@ -209,46 +221,34 @@ fn execute_materialized_join_source(
     cte_context: &mut CteContext,
     lateral: bool,
 ) -> SourceExecution {
-    let left_row_budget = if matches!(spec.kind, JoinKind::Left | JoinKind::Cross) {
-        spec.row_budget
-    } else {
-        None
-    };
-    let (left_batches, _left_text) = execute_query_source_in_scope(
-        env,
-        spec.left,
-        cte_context,
-        true,
-        spec.scope,
-        left_row_budget,
-        spec.traversal,
-    )?;
     if lateral {
+        let left_row_budget = if matches!(spec.kind, JoinKind::Left | JoinKind::Cross) {
+            spec.row_budget
+        } else {
+            None
+        };
+        let rows = rows_of_side(env, &spec, spec.left, spec.scope.keys)?;
+        let (left_batches, _left_text) = execute_query_source_in_scope(
+            env,
+            spec.left,
+            cte_context,
+            true,
+            spec.scope,
+            left_row_budget,
+            rows.traversal(),
+        )?;
         return execute_lateral_join(env, &spec, cte_context, left_batches);
     }
-    let (left_rows, _left_memory) =
-        prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
-    #[cfg(test)]
-    super::super::statement_visibility::after_left_source_read();
-
-    let right_row_budget = matches!(spec.kind, JoinKind::Cross)
-        .then_some(spec.row_budget)
-        .flatten();
-    let (right_batches, _right_text) = execute_query_source_in_scope(
-        env,
-        spec.right,
-        cte_context,
-        true,
-        spec.scope,
-        right_row_budget,
-        spec.traversal,
-    )?;
-    let (right_rows, _right_memory) =
-        prepare_join_rows(env, right_batches, ExplainPhase::JoinPrepareRight)?;
     let left_template = super::source_shape::null_row(env, spec.left, cte_context)?;
     let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
     let left_lookup_columns = row_lookup_columns(std::slice::from_ref(&left_template));
     let right_lookup_columns = row_lookup_columns(std::slice::from_ref(&right_template));
+    let ((left_rows, _left_memory), (right_rows, _right_memory)) = load_join_sides(
+        env,
+        &spec,
+        cte_context,
+        (&left_lookup_columns, &right_lookup_columns),
+    )?;
 
     let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
     let joined = execute_loaded_join(
@@ -320,16 +320,18 @@ fn execute_loaded_join_with_context(
     replacement_probe: impl FnOnce(),
     retention: &JoinRetentionContext<'_>,
 ) -> Result<JoinResult, QueryError> {
-    let joined = match merge_join_keys(spec.on, left_lookup_columns, right_lookup_columns)
-        .filter(|_| !matches!(spec.kind, JoinKind::Cross))
-    {
-        Some(keys) => {
+    let equal = equal_columns(spec.on, left_lookup_columns, right_lookup_columns);
+    if matches!(spec.kind, JoinKind::Cross) || equal.keys.is_empty() {
+        return execute_nested_loop_join(env, spec, retention);
+    }
+    let joined = match equal.keys.as_slice() {
+        [keys] if !equal.has_other_conditions => {
             let VectorizedJoinOutcome { action, joined } = execute_vectorized_join(
                 env,
                 VectorizedJoinSpec {
                     kind: spec.kind,
                     sources: spec.sources,
-                    keys: &keys,
+                    keys,
                     left_rows: spec.left_rows,
                     right_rows: spec.right_rows,
                     right_template: spec.right_template,
@@ -343,13 +345,19 @@ fn execute_loaded_join_with_context(
                 }
                 VectorizedJoinAction::Fallback => {
                     debug_assert!(joined.is_none());
-                    merge::execute_merge_join_with_context(env, &keys, spec, || {}, retention)?
+                    merge::execute_merge_join_with_context(
+                        env,
+                        &equal.keys,
+                        spec,
+                        || {},
+                        retention,
+                    )?
                 }
                 VectorizedJoinAction::SwitchToMerge(state) => {
                     debug_assert!(joined.is_none());
                     match merge::execute_merge_join_with_context(
                         env,
-                        &keys,
+                        &equal.keys,
                         spec,
                         replacement_probe,
                         retention,
@@ -367,7 +375,7 @@ fn execute_loaded_join_with_context(
                 }
             }
         }
-        None => execute_nested_loop_join(env, spec, retention)?,
+        keys => merge::execute_merge_join_with_context(env, keys, spec, || {}, retention)?,
     };
     Ok(joined)
 }
@@ -730,29 +738,6 @@ enum VectorizedJoinSelection {
     SwitchToMerge(String),
 }
 
-fn row_join_key(
-    row: &BatchRow,
-    key_column: &str,
-    domain: NumericComparisonDomain,
-) -> Result<Option<SemanticKey>, QueryError> {
-    row_join_key_with_nulls(row, key_column, domain, false)
-}
-
-fn row_join_key_with_nulls(
-    row: &BatchRow,
-    key_column: &str,
-    domain: NumericComparisonDomain,
-    nulls_equal: bool,
-) -> Result<Option<SemanticKey>, QueryError> {
-    row.get(key_column)
-        .filter(|value| nulls_equal || !matches!(value, Value::Null))
-        .map(|value| {
-            let value = filter::comparison_key_value(value, domain)?;
-            Ok(SemanticKey::single(value.as_ref()))
-        })
-        .transpose()
-}
-
 fn estimate_vectorized_join_bytes(left_rows: usize, right_rows: usize) -> usize {
     left_rows
         .saturating_add(right_rows)
@@ -808,61 +793,6 @@ fn flatten_join_rows(
     memory.shrink_to(0);
     check_timeout(env.controls)?;
     Ok((rows, memory))
-}
-
-fn merge_join_keys(
-    on: &Expr,
-    left_columns: &[String],
-    right_columns: &[String],
-) -> Option<EquiJoinKeys> {
-    let (left_name, right_name, domain, nulls_equal) = join_equality_columns(on)?;
-
-    if column_belongs_to(left_name, left_columns, right_columns)
-        && column_belongs_to(right_name, right_columns, left_columns)
-    {
-        return Some(EquiJoinKeys {
-            left: left_name.to_owned(),
-            right: right_name.to_owned(),
-            domain,
-            nulls_equal,
-        });
-    }
-
-    if column_belongs_to(right_name, left_columns, right_columns)
-        && column_belongs_to(left_name, right_columns, left_columns)
-    {
-        return Some(EquiJoinKeys {
-            left: right_name.to_owned(),
-            right: left_name.to_owned(),
-            domain,
-            nulls_equal,
-        });
-    }
-
-    None
-}
-
-fn column_belongs_to(name: &str, own_columns: &[String], other_columns: &[String]) -> bool {
-    let Ok(reference) = crate::sql::ColumnIdentifierPath::parse(name) else {
-        return false;
-    };
-    let candidates = reference.row_lookup_candidates();
-    let count = candidates
-        .len()
-        .saturating_sub(usize::from(reference.is_qualified()));
-    let candidates = if reference.is_qualified() {
-        &candidates[..count]
-    } else {
-        &candidates[..]
-    };
-    for candidate in candidates {
-        let own = own_columns.iter().any(|column| column == candidate);
-        let other = other_columns.iter().any(|column| column == candidate);
-        if own || other {
-            return own && (!other || reference.is_qualified());
-        }
-    }
-    false
 }
 
 fn vectorized_join_selection(

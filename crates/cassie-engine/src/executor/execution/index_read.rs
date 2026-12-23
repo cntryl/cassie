@@ -28,7 +28,7 @@ pub(super) mod key_order;
 pub(super) mod materialized_view;
 pub(super) mod named_rows;
 pub(super) mod ordered_join;
-mod ordered_rows;
+pub(super) mod ordered_rows;
 mod prefix_top_k;
 mod range_top_k;
 mod suffix_range;

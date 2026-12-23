@@ -13,7 +13,7 @@ use cassie_runtime::memory::retained::{
 };
 use cassie_runtime::CassieError;
 
-use super::{check_timeout, BatchRow, QueryError};
+use super::{check_timeout, BatchRow, EquiJoinKeys, QueryError};
 
 /// Joined output owns its row directory and copied payload through finalization.
 #[derive(Debug)]
@@ -304,30 +304,29 @@ pub(super) fn hash_build_bytes_with_nulls<T>(
 }
 
 /// Includes copied keys, both fallible-collect capacities and stable-sort temporary slots.
-pub(super) fn keyed_rows_bytes_with_nulls<T>(
+pub(super) fn keyed_rows_bytes<T>(
     left: &[BatchRow],
-    left_column: &str,
     right: &[BatchRow],
-    right_column: &str,
-    domain: NumericComparisonDomain,
-    nulls_equal: bool,
+    keys: &[EquiJoinKeys],
 ) -> Result<usize, CassieError> {
     let capacity = add(
         grown_capacity(left.len(), 4)?,
         grown_capacity(right.len(), 4)?,
     )?;
     let mut bytes = mul(add(capacity, left.len().max(right.len()))?, size_of::<T>())?;
-    bytes = add(
-        bytes,
-        key_lookup_scratch_bytes(left, left_column)?
-            .max(key_lookup_scratch_bytes(right, right_column)?),
-    )?;
-    for (rows, column) in [(left, left_column), (right, right_column)] {
-        for row in rows {
-            bytes = add(
-                bytes,
-                join_key_bytes_with_nulls(row, column, domain, nulls_equal)?,
-            )?;
+    let mut scratch = 0;
+    for key in keys {
+        scratch = scratch
+            .max(key_lookup_scratch_bytes(left, &key.left)?)
+            .max(key_lookup_scratch_bytes(right, &key.right)?);
+    }
+    bytes = add(bytes, scratch)?;
+    let left = left.iter().map(|row| (row, true));
+    for (row, is_left) in left.chain(right.iter().map(|row| (row, false))) {
+        for key in keys {
+            let column = if is_left { &key.left } else { &key.right };
+            let key_bytes = join_key_bytes_with_nulls(row, column, key.domain, key.nulls_equal)?;
+            bytes = add(bytes, key_bytes)?;
         }
     }
     Ok(bytes)

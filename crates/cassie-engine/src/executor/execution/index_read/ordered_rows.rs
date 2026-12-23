@@ -409,7 +409,7 @@ fn gives_one_value(item: &SelectItem) -> bool {
 
 /// Whether `expr` calls only functions that give one value, the same one each
 /// time that the statement asks for it.
-fn is_repeatable(expr: &Expr) -> bool {
+pub(in crate::executor::execution) fn is_repeatable(expr: &Expr) -> bool {
     use crate::planner::cte_inlining::{volatile_builtin, volatile_builtin_name};
     let is_repeatable_node = match expr {
         Expr::Function(call) => {

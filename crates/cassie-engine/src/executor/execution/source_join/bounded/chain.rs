@@ -875,6 +875,29 @@ pub(in super::super::super) fn indexed_join_chain_anchors(
     anchor.visits_fewer_than(env, SCAN_WEIGH_FLOOR.max(rows / POINT_READ_SCAN_RATIO))
 }
 
+/// A chain without an anchor reads its first table whole. That takes little
+/// time for so many rows.
+const FEW_ROWS: u64 = 128;
+
+/// Whether the chain would read a large table whole although indexes name the
+/// rows of one of its tables.
+fn reads_too_many_rows(
+    env: &SourceExecutionEnv<'_>,
+    chain: &Chain<'_>,
+    plan: &LogicalPlan,
+) -> Result<bool, QueryError> {
+    let rows = env
+        .cassie
+        .approximate_row_count(env.session, chain.first.collection);
+    if rows.is_some_and(|rows| rows <= FEW_ROWS) {
+        return Ok(false);
+    }
+    match super::super::JoinInputs::of(env, plan) {
+        Some(inputs) => inputs.name_rows_of(env, &plan.source, None),
+        None => Ok(false),
+    }
+}
+
 pub(in super::super::super) fn try_execute_indexed_join_chain(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
@@ -892,6 +915,9 @@ pub(in super::super::super) fn try_execute_indexed_join_chain(
         return Ok(None);
     };
     if !chain.uses_statement_snapshot(env)? {
+        return Ok(None);
+    }
+    if chain.anchor.is_none() && reads_too_many_rows(env, &chain, plan)? {
         return Ok(None);
     }
     let Some((joined, terminal_key)) = chain.execute(env, plan)? else {

@@ -252,8 +252,9 @@ impl Midge {
         for (publication, snapshot) in pending {
             let collection = publication.index.collection.clone();
             let name = publication.index.name.clone();
+            let kind = publication.index.kind;
             match self.replay_current_index_publication(publication, &snapshot) {
-                Err(error) if is_deterministic_publication_failure(&error) => {
+                Err(error) if is_deterministic_publication_failure(kind, &error) => {
                     // The failed publication already discarded its own record.
                     tracing::warn!(
                         %collection,
@@ -314,19 +315,22 @@ impl Midge {
 
     /// Publishes a prepared index; the caller owns the collection's write gate.
     ///
-    /// A deterministic failure (the rows violate the new unique index, or the
-    /// table no longer exists) cannot succeed on a later attempt, so the journal
-    /// record is removed in one transaction before the error is returned.
+    /// A deterministic failure (the rows violate the new unique index, a row has
+    /// no key, or the table no longer exists) cannot succeed on a later attempt,
+    /// so the entries that the attempt stored and then the journal record are
+    /// removed before the error is returned.
     /// Crashes and storage errors keep the record for restart recovery.
     pub(super) fn publish_prepared_index_locked(
         &self,
         publication: PendingIndexPublication,
     ) -> Result<(), CassieError> {
-        let collection = publication.index.collection.clone();
-        let name = publication.index.name.clone();
+        let index = publication.index.clone();
         match self.publish_prepared_index_attempt(publication) {
-            Err(error) if is_deterministic_publication_failure(&error) => {
-                self.discard_prepared_index_publication(&collection, &name)?;
+            Err(error) if is_deterministic_publication_failure(index.kind, &error) => {
+                if !matches!(error, CassieError::CollectionNotFound(_)) {
+                    self.delete_unpublished_scalar_index_data(&index)?;
+                }
+                self.discard_prepared_index_publication(&index.collection, &index.name)?;
                 Err(error)
             }
             other => other,
@@ -429,11 +433,16 @@ impl Midge {
 }
 
 /// Failures that rerunning the same publication can never fix.
-fn is_deterministic_publication_failure(error: &CassieError) -> bool {
-    matches!(
-        error,
-        CassieError::UniqueViolation { .. } | CassieError::CollectionNotFound(_)
-    )
+fn is_deterministic_publication_failure(kind: IndexKind, error: &CassieError) -> bool {
+    match error {
+        CassieError::UniqueViolation { .. } | CassieError::CollectionNotFound(_) => true,
+        // The engine computes a key or a condition from a stored row alone, and a
+        // value without a key is unsupported. The same row fails again.
+        CassieError::EngineCallback(_) | CassieError::Unsupported(_) => {
+            matches!(kind, IndexKind::Scalar)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

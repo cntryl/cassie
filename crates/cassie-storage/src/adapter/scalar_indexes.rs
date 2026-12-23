@@ -432,6 +432,22 @@ impl Midge {
         self.delete_data_keys_with_prefix_in_batches(collection, prefix)
     }
 
+    /// Removes what a failed build of `index` stored. An index that was already
+    /// published keeps its entries: a failed rebuild of it stores nothing.
+    pub(super) fn delete_unpublished_scalar_index_data(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<(), CassieError> {
+        if !Self::scalar_index_supports_storage(index)
+            || self.get_index(&index.collection, &index.name)?.is_some()
+        {
+            return Ok(());
+        }
+        let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
+        let prefix = Self::scalar_index_data_prefix(relation_id, index_id);
+        self.delete_prepared_scalar_index_data_in_batches(&index.collection, &prefix)
+    }
+
     /// # Errors
     ///
     /// Returns an error if the index cannot be inspected or its data removed.

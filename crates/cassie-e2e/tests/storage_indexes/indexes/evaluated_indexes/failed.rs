@@ -12,6 +12,7 @@ fn should_build_other_indexes_after_one_failed_on_a_row() {
     let server = database.start();
     server.rows("CREATE TABLE f (id INT PRIMARY KEY, z INT, d DOUBLE PRECISION)");
     server.rows("INSERT INTO f VALUES (1, 0, 1e308), (2, 4, 1)");
+    let before = server.entries("f").len();
 
     // Act
     let failed = [
@@ -30,7 +31,7 @@ fn should_build_other_indexes_after_one_failed_on_a_row() {
     assert_eq!(failed[..3], ["22012"; 3]);
     assert_ne!(failed[3], "ok");
     assert_eq!([next, repeated], ["ok"; 2]);
-    assert_eq!(entries, 2, "only the index on z has entries");
+    assert_eq!(entries, before + 2, "only the index on z adds entries");
     assert_eq!(server.ids("SELECT id FROM f WHERE 8 / z = 4"), [1]);
 }
 

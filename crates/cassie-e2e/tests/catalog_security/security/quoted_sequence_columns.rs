@@ -73,13 +73,16 @@ fn should_require_sequence_privilege_to_reset_a_quoted_column_to_default() {
 #[test]
 fn should_read_the_serial_sequence_column_argument_literally() {
     // Arrange
-    let (cassie, writer) =
-        writer_on("CREATE TABLE public.quoted_defaults (\"Id\" SERIAL, id SERIAL)");
+    let (cassie, _) = writer_on("CREATE TABLE public.quoted_defaults (\"Id\" SERIAL, id SERIAL)");
+    // Sequence helpers are refused to other roles.
+    let root = cassie
+        .authenticate_role("root", Some(crate::support_sql::test_root_password()), None)
+        .expect("root login");
 
     // Act
     let result = cassie
         .execute_sql(
-            &writer,
+            &root,
             "SELECT pg_get_serial_sequence('public.quoted_defaults', 'Id'), \
              pg_get_serial_sequence('public.quoted_defaults', 'id'), \
              pg_get_serial_sequence('public.quoted_defaults', '\"Id\"')",

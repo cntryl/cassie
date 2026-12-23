@@ -384,6 +384,61 @@ fn should_refuse_a_commit_that_also_publishes_its_own_schema_change() {
 }
 
 #[test]
+fn should_refuse_a_commit_after_a_schema_transaction_met_a_swapped_table() {
+    // Arrange
+    let cassie = cassie(KEYED);
+    let altering = session(&cassie);
+    let swapping = session(&cassie);
+    let writer = session(&cassie);
+    for column in ["a", "b", "c"] {
+        let sql = format!("ALTER TABLE stage ADD COLUMN {column} INT");
+        run(&cassie, &swapping, &sql);
+    }
+    // This transaction keeps its own catalog while storage already has the
+    // other table, with its higher schema version, under the name `live`.
+    let alter = |sql: &str| {
+        cassie
+            .execute_sql(&altering, sql, vec![])
+            .map_or_else(|error| error.sql_state(), |_| "ok")
+    };
+    let mut altered = vec![
+        alter("BEGIN"),
+        alter("ALTER TABLE live ALTER COLUMN note SET DEFAULT 'a'"),
+    ];
+    run_all(&cassie, &swapping, &SWAP_IN_ONE_TRANSACTION);
+    altered.push(alter("ALTER TABLE live ALTER COLUMN note SET DEFAULT 'b'"));
+    run_all(
+        &cassie,
+        &swapping,
+        &[
+            "BEGIN",
+            "ALTER TABLE live RENAME TO stage",
+            "ALTER TABLE retired RENAME TO live",
+            "COMMIT",
+        ],
+    );
+    altered.push(alter("COMMIT"));
+    run_all(
+        &cassie,
+        &writer,
+        &["BEGIN", "UPDATE live SET note = 'x' WHERE id = 1"],
+    );
+    run(
+        &cassie,
+        &swapping,
+        "ALTER TABLE live RENAME COLUMN note TO remark",
+    );
+    let before = contents(&cassie);
+
+    // Act
+    let state = commit(&cassie, &writer);
+
+    // Assert
+    assert_eq!(state, "40001", "the schema transaction ended {altered:?}");
+    assert_eq!(contents(&cassie), before);
+}
+
+#[test]
 fn should_keep_the_first_target_when_a_savepoint_is_rolled_back() {
     // Arrange
     let cassie = cassie(KEYED);

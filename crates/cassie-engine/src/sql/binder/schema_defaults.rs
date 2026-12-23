@@ -46,7 +46,7 @@ pub(super) fn bind_column_default(
         *default_value = Some(fold_null_safe_default(expression)?);
     }
     if let Some(mut value) = default_value.take() {
-        read_in_session(&mut value, data_type, context);
+        read_in_session(&mut value, data_type, context)?;
         let coerced =
             crate::catalog::coerce_default_literal(data_type, value).map_err(|message| {
                 CassieError::Planner(format!("invalid DEFAULT for column '{field}': {message}"))
@@ -67,16 +67,18 @@ pub(super) fn bind_column_default(
 
 /// A date or time default has the meaning its text has in the session that
 /// declares it, not in the sessions that insert rows later.
-fn read_in_session(value: &mut serde_json::Value, data_type: &DataType, context: &BindingContext) {
-    use crate::types::stored_text::{follows_session, stored_text_in};
-    let (Some(text), Some(session)) = (value.as_str(), context.temporal.as_deref()) else {
-        return;
-    };
-    if follows_session(data_type) {
-        if let Some(stored) = stored_text_in(text, data_type, session) {
+fn read_in_session(
+    value: &mut serde_json::Value,
+    data_type: &DataType,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    if let (Some(text), Some(session)) = (value.as_str(), context.temporal.as_deref()) {
+        use crate::types::session_text::text_in_session;
+        if let Some(stored) = text_in_session(text, data_type, session)? {
             *value = stored.into();
         }
     }
+    Ok(())
 }
 
 /// Binds the default carried by `ALTER TABLE ... ADD COLUMN` or

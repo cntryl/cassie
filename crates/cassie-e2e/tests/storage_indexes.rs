@@ -119,6 +119,8 @@ mod support_read_equivalence;
 
 #[path = "storage_indexes/read_paths/scalar_read_equivalence.rs"]
 mod scalar_read_equivalence;
+#[path = "storage_indexes/read_paths/session_input.rs"]
+mod session_input;
 #[path = "storage_indexes/read_paths/stored_spellings.rs"]
 mod stored_spellings;
 #[path = "support/sql_fixture.rs"]

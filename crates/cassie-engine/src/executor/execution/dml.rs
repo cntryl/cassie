@@ -93,7 +93,7 @@ pub(super) fn value_to_json_for_field(
     session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
     if let Value::String(text) = value {
-        if let Some(stored) = assigned_text(text, data_type, session) {
+        if let Some(stored) = assigned_text(text, data_type, session)? {
             return Ok(serde_json::Value::String(stored));
         }
     }
@@ -131,7 +131,9 @@ pub(super) fn value_to_json_for_field(
     {
         let assigned = match (data_type, value) {
             (DataType::Composite(descriptor), _) => {
-                crate::executor::filter::assign_record(value, descriptor)?
+                let controls =
+                    crate::midge::adapter::PublicationControlScope::current_query_controls();
+                crate::executor::filter::assign_record(value, descriptor, controls.as_ref())?
             }
             // A value read back from a row (`EXCLUDED.col`, `SET a = b`) is the
             // stored array document; it is retyped, not parsed as array text.
@@ -170,15 +172,16 @@ fn assigned_text(
     text: &str,
     data_type: &DataType,
     session: Option<&CassieSession>,
-) -> Option<String> {
-    use crate::types::stored_text::{follows_session, stored_text, stored_text_in};
+) -> Result<Option<String>, QueryError> {
+    use crate::types::stored_text::{follows_session, stored_text};
     let stored = stored_text(text, data_type);
     if stored.as_deref() == Some(text) || !follows_session(data_type) {
-        return stored;
+        return Ok(stored);
     }
     match session.and_then(CassieSession::binding_temporal_session) {
-        Some(session) => stored_text_in(text, data_type, &session),
-        None => stored,
+        Some(session) => crate::types::session_text::text_in_session(text, data_type, &session)
+            .map_err(QueryError::from),
+        None => Ok(stored),
     }
 }
 

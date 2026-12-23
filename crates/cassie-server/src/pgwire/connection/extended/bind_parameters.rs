@@ -73,6 +73,14 @@ pub(super) struct DecodedParameters {
     pub(super) memory: QueryMemoryReservation,
 }
 
+/// Whether the session's settings decide what the text of a parameter means.
+pub(super) fn need_session(parameter_types: &[i32]) -> bool {
+    parameter_types.iter().any(|oid| {
+        crate::sql::binder::parameter_data_type_for_oid(*oid)
+            .is_some_and(|data_type| crate::types::session_text::is_read_by_session(&data_type))
+    })
+}
+
 /// Decodes every bound parameter. `wire` is the `(values, formats, declared
 /// OIDs)` triple of the `Bind` message; `special` is the session's vector OID
 /// and the enum description of each slot.

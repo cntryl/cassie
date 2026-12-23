@@ -57,11 +57,15 @@ pub(super) fn cast(
 ///
 /// Returns the cast error of the value or of one of its fields.
 #[doc(hidden)]
-pub fn assign_record(value: &Value, descriptor: &CompositeRef) -> Result<Value, QueryError> {
+pub fn assign_record(
+    value: &Value,
+    descriptor: &CompositeRef,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     cast_with(
         &scalar_from_value(value),
         descriptor,
-        None,
+        controls,
         Coercion::Assignment,
     )
     .map(ScalarValue::into_value)

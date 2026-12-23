@@ -9,7 +9,7 @@ use super::extended::temporal::calendar::USECS_PER_DAY;
 use super::extended::temporal::session::{DateOrder, IntervalStyle};
 use super::extended::temporal::zone::fixed_zone;
 use super::extended::temporal::{default_session, TemporalSession};
-use super::extended::ExtendedType;
+use super::extended::{ExtendedType, TypeInputError};
 use super::typed::TypedValue;
 use super::{temporal, DataType, Value};
 
@@ -30,25 +30,45 @@ pub fn stored_text_in(
     data_type: &DataType,
     session: &TemporalSession,
 ) -> Option<String> {
-    let in_session = |kind: ExtendedType| {
-        kind.parse_text_in(text, session)
-            .ok()
-            .map(|value| value.text())
+    try_stored_text_in(text, data_type, session)?.ok()
+}
+
+/// [`stored_text_in`] with the reason why `session` cannot read `text`. `None`
+/// when the type keeps text as it was given.
+#[must_use]
+pub fn try_stored_text_in(
+    text: &str,
+    data_type: &DataType,
+    session: &TemporalSession,
+) -> Option<Result<String, TypeInputError>> {
+    let read = |kind: ExtendedType| {
+        let value = kind.parse_text_in(text, session);
+        value.map(|value| value.text())
+    };
+    let canonical = |iso: Option<String>, kind, canonical: fn(&str) -> Result<String, String>| {
+        iso.map_or_else(
+            || read(kind).map(|text| canonical(&text).unwrap_or(text)),
+            Ok,
+        )
     };
     match data_type.flattened() {
         DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real) => None,
-        DataType::Extended(kind) => in_session(*kind),
-        DataType::Date => temporal::iso_date(text).or_else(|| {
-            in_session(ExtendedType::Date).and_then(|text| temporal::canonical_date(&text).ok())
-        }),
-        DataType::Time => temporal::iso_time(text).or_else(|| {
-            in_session(ExtendedType::Time { precision: None })
-                .and_then(|text| temporal::canonical_time(&text).ok())
-        }),
-        DataType::Timestamp => temporal::iso_timestamp(text).or_else(|| {
-            in_session(ExtendedType::Timestamp { precision: None })
-                .and_then(|text| temporal::canonical_timestamp(&text).ok())
-        }),
+        DataType::Extended(kind) => Some(read(*kind)),
+        DataType::Date => Some(canonical(
+            temporal::iso_date(text),
+            ExtendedType::Date,
+            temporal::canonical_date,
+        )),
+        DataType::Time => Some(canonical(
+            temporal::iso_time(text),
+            ExtendedType::Time { precision: None },
+            temporal::canonical_time,
+        )),
+        DataType::Timestamp => Some(canonical(
+            temporal::iso_timestamp(text),
+            ExtendedType::Timestamp { precision: None },
+            temporal::canonical_timestamp,
+        )),
         _ => None,
     }
 }

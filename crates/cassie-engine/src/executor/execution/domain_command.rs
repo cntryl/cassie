@@ -11,6 +11,7 @@ use crate::sql::ast::{
     DomainAction, DomainAlteration, DomainCheckDefinition, DomainDefaultDefinition,
 };
 use crate::types::domain::{DOMAIN_VALUE_COLUMN, MAX_DOMAIN_CHECKS};
+use crate::types::extended::temporal::TemporalSession;
 use crate::types::{DataType, DomainCheck, DomainDefault};
 use cassie_ddl::lifecycle::domain_constraints;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -154,6 +155,7 @@ fn validate_base(base: &DataType) -> Result<(), QueryError> {
 fn bind_default(
     base: &DataType,
     definition: Option<&DomainDefaultDefinition>,
+    session: Option<&TemporalSession>,
 ) -> Result<Option<DomainDefault>, QueryError> {
     let Some(definition) = definition else {
         return Ok(None);
@@ -182,6 +184,13 @@ fn bind_default(
             let literal =
                 super::domain_check_definition::exact_numeric_default(base, &definition.sql)
                     .map_or_else(|| value.clone(), serde_json::Value::String);
+            let literal = match (literal.as_str(), session) {
+                (Some(text), Some(session)) => {
+                    crate::types::session_text::text_in_session(text, base, session)?
+                        .map_or(literal, serde_json::Value::String)
+                }
+                _ => literal,
+            };
             let coerced = crate::catalog::coerce_default_literal(base, literal)
                 .map_err(|message| diagnostic("42804", message))?;
             Ok(Some(DomainDefault {
@@ -323,7 +332,11 @@ fn create(
         ));
     }
     validate_base(base)?;
-    let default = bind_default(base, default.as_ref())?;
+    let default = bind_default(
+        base,
+        default.as_ref(),
+        controls.temporal_session().as_deref(),
+    )?;
     let mut checks = Vec::with_capacity(definitions.len());
     add_checks(&name, base, &mut checks, definitions, true)?;
     let output = empty_command("CREATE DOMAIN", controls)?;
@@ -563,7 +576,8 @@ fn apply_alteration(
     let mut updated = meta.clone();
     match alteration {
         DomainAlteration::SetDefault(definition) => {
-            updated.default = bind_default(&meta.base, Some(definition))?;
+            let temporal = session.and_then(CassieSession::binding_temporal_session);
+            updated.default = bind_default(&meta.base, Some(definition), temporal.as_deref())?;
         }
         DomainAlteration::DropDefault => updated.default = None,
         DomainAlteration::SetNotNull => {

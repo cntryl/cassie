@@ -1,11 +1,13 @@
 //! The parts of a filter that storage can apply to stored values without the
 //! SQL evaluator.
 //!
-//! Storage compares a constant with a stored value as they are. The text of a
-//! `timestamptz`, `interval` or `inet` constant can spell the same value in
-//! another way, so a filter on such a column stays with the evaluator.
+//! Storage compares a constant with a stored value as they are. The text of an
+//! `interval` or `inet` can spell an equal value in another way, so a filter on
+//! such a column stays with the evaluator. A `timestamptz` has one stored text,
+//! and a constant that already has that form can be compared.
 
 use super::{is_row_id_column, scan, BinaryOp, Expr, Value};
+use crate::types::extended::index_key::is_canonical_timestamptz;
 use crate::types::DataType;
 
 /// The type of a column of the scanned table.
@@ -14,9 +16,20 @@ pub(in crate::executor::execution) type ColumnType<'a> = &'a dyn Fn(&str) -> Opt
 /// Whether comparing the stored value of `field` with a constant as it is
 /// written gives the answer SQL gives. The binder already rewrote a constant of
 /// the listed types to the one text its type stores.
-fn compares_as_stored(field: &str, constant_is_text: bool, column_type: ColumnType<'_>) -> bool {
-    !constant_is_text
+fn compares_as_stored(
+    field: &str,
+    constant: &serde_json::Value,
+    column_type: ColumnType<'_>,
+) -> bool {
+    !constant.is_string()
         || column_type(field).is_some_and(|data_type| {
+            let is_timestamptz = matches!(
+                data_type.flattened(),
+                DataType::Extended(crate::types::extended::ExtendedType::TimestampTz { .. })
+            );
+            if is_timestamptz {
+                return is_canonical_timestamptz(constant);
+            }
             matches!(
                 data_type.flattened(),
                 DataType::Text
@@ -56,11 +69,13 @@ pub(in crate::executor::execution) fn projected_scan_pushdown_filter(
         return None;
     }
     let value = projected_pushdown_literal(literal)?;
-    compares_as_stored(field, matches!(value, Value::String(_)), column_type).then(|| {
-        scan::ProjectedDocumentFilter {
-            field: field.clone(),
-            value,
-        }
+    let constant = match &value {
+        Value::String(text) => serde_json::Value::String(text.clone()),
+        _ => serde_json::Value::Null,
+    };
+    compares_as_stored(field, &constant, column_type).then(|| scan::ProjectedDocumentFilter {
+        field: field.clone(),
+        value,
     })
 }
 
@@ -99,7 +114,7 @@ fn collect_column_batch_predicates(
         }
         Expr::Binary { left, op, right } => {
             let (field, op, value) = column_batch_binary_predicate(left, op, right)?;
-            if !compares_as_stored(&field, value.is_string(), column_type) {
+            if !compares_as_stored(&field, &value, column_type) {
                 return None;
             }
             predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
@@ -126,7 +141,9 @@ fn collect_column_batch_predicates(
                 return None;
             }
             let (low, high) = (column_batch_literal(low)?, column_batch_literal(high)?);
-            if !compares_as_stored(field, low.is_string() || high.is_string(), column_type) {
+            if !compares_as_stored(field, &low, column_type)
+                || !compares_as_stored(field, &high, column_type)
+            {
                 return None;
             }
             predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {

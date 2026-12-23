@@ -76,7 +76,12 @@ impl CassieSession {
     }
 
     /// Installs this session's temporal view into a statement's controls.
-    pub(crate) fn install_temporal_session(
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session's transaction clock cannot be read.
+    #[doc(hidden)]
+    pub fn install_temporal_session(
         &self,
         controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {

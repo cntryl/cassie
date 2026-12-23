@@ -14,6 +14,8 @@ pub use cassie_core::types::{
 
 #[doc(hidden)]
 pub mod array;
+#[doc(hidden)]
+pub mod session_text;
 pub use cassie_catalog::catalog::graph;
 pub(crate) use cassie_core::types::lanes;
 #[doc(hidden)]

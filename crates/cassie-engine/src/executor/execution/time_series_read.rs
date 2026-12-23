@@ -256,6 +256,7 @@ fn filter_time_series_batches(
         None,
         context.user_functions,
         context.session,
+        context.controls,
     )?;
     drop(directory);
     super::settle_batches(context.controls, &mut batches)?;

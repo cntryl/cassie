@@ -744,3 +744,35 @@ fn should_enforce_measured_pull_expansion_peak_with_release_on_failure() {
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }
+
+#[test]
+fn should_stop_filtering_joined_rows_when_the_statement_is_canceled() {
+    // Arrange
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeConfig::default().limits,
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let row = crate::executor::batch::BatchRow::new(vec![("n".into(), Value::Int64(1))]);
+    let statement = crate::sql::parse_statement("SELECT n FROM t WHERE n / 0 = 1").expect("query");
+    let crate::sql::ast::QueryStatement::Select(select) = statement.statement else {
+        panic!("expected a SELECT");
+    };
+    cancellation.cancel();
+
+    // Act
+    let result = super::apply_filter_phase(
+        vec![vec![row]],
+        select.filter.as_ref(),
+        &[],
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        &controls,
+    );
+
+    // Assert
+    let error = result.expect_err("a canceled statement evaluates no row");
+    assert!(error.to_string().contains("query canceled"), "{error}");
+}

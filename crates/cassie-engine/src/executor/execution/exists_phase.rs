@@ -148,6 +148,7 @@ pub(super) fn having(
             search,
             env.user_functions,
             env.session,
+            env.controls,
         )?;
     }
     settle_batches(env.controls, &mut batches)?;

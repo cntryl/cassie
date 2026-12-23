@@ -276,7 +276,7 @@ fn filter_projected_batches(
         add(bytes, mul(batch.len(), size_of::<BatchRow>())?)
     })?;
     let memory = finalization.controls.reserve_query_memory(slots)?;
-    let mut filtered = filter::filter_batches_with_controls(
+    let mut filtered = filter::filter_batches(
         batches,
         filter_expr,
         finalization.params,

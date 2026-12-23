@@ -155,29 +155,6 @@ pub(crate) fn filter_batches(
     search_context: Option<&SearchContext>,
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
-) -> Result<Vec<Batch>, QueryError> {
-    batches
-        .into_iter()
-        .map(|batch| {
-            filter_rows(
-                batch,
-                expression,
-                params,
-                search_context,
-                user_functions,
-                session,
-            )
-        })
-        .collect()
-}
-
-pub(crate) fn filter_batches_with_controls(
-    batches: Vec<Batch>,
-    expression: &Expr,
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<Vec<Batch>, QueryError> {
     let filter = ControlledFilter::new(

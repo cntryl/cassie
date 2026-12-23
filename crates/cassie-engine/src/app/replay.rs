@@ -164,6 +164,10 @@ impl Cassie {
     /// loss of local storage; callers must reconcile the recovered checkpoint
     /// with retained source events.
     ///
+    /// Waits for open transactions that changed a row of the batch, at most for
+    /// the query timeout. That timeout does not mark the projection failed, so
+    /// the same batch can be retried.
+    ///
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
@@ -171,7 +175,11 @@ impl Cassie {
         &self,
         batch: ProjectionReplayBatch,
     ) -> Result<ProjectionReplayReport, CassieError> {
-        self.replay_projection_batch_with_options(batch, self.midge.write_options_replayable())
+        self.replay_projection_batch_with_options(
+            batch,
+            self.midge.write_options_replayable(),
+            false,
+        )
     }
 
     /// Rejects the retired synchronous-durability replay request.
@@ -210,7 +218,11 @@ impl Cassie {
         cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     ) -> Result<ProjectionReplayReport, CassieError> {
         let _scope = PublicationControlScope::enter_for_replay(cancellation);
-        self.replay_projection_batch_controlled(batch, self.midge.write_options_replayable())
+        self.replay_projection_batch_with_options(
+            batch,
+            self.midge.write_options_replayable(),
+            true,
+        )
     }
 
     /// Rejects the retired synchronous-durability replay request.
@@ -230,43 +242,54 @@ impl Cassie {
         ))
     }
 
-    fn replay_projection_batch_controlled(
-        &self,
-        batch: ProjectionReplayBatch,
-        commit: cassie_storage::native::WriteOptions,
-    ) -> Result<ProjectionReplayReport, CassieError> {
-        Self::validate_replay_batch(&batch)?;
-        let gated_projection = batch.projection.clone();
-        self.with_projection_publication(
-            &gated_projection,
-            PublicationControlScope::check_current,
-            || {
-                self.midge.with_collection_write_gates_interruptible(
-                    std::slice::from_ref(&gated_projection),
-                    PublicationControlScope::check_current,
-                    || self.replay_projection_batch_gated(batch, commit),
-                )
-            },
-        )
-    }
-
+    /// With `interruptible`, the ambient request can also end the waits for the
+    /// projection publication and the write gates.
     fn replay_projection_batch_with_options(
         &self,
         batch: ProjectionReplayBatch,
         commit: cassie_storage::native::WriteOptions,
+        interruptible: bool,
     ) -> Result<ProjectionReplayReport, CassieError> {
         Self::validate_replay_batch(&batch)?;
         let gated_projection = batch.projection.clone();
-        self.with_projection_publication(
-            &gated_projection,
-            || Ok(()),
-            || {
-                self.midge
-                    .with_collection_write_gates(std::slice::from_ref(&gated_projection), || {
-                        self.replay_projection_batch_gated(batch, commit)
-                    })
-            },
-        )
+        let collections = std::slice::from_ref(&gated_projection);
+        let check = || {
+            if interruptible {
+                PublicationControlScope::check_current()
+            } else {
+                Ok(())
+            }
+        };
+        let mut pending = Some(batch);
+        loop {
+            // A row owner needs the write gate to commit, so the wait comes
+            // before the gates and before the checkpoint is read.
+            let claim = self.claim_unsessioned_rows(&gated_projection, || {
+                pending
+                    .iter()
+                    .flat_map(|batch| &batch.events)
+                    .map(|event| event.document_id.clone())
+                    .collect()
+            })?;
+            let replay = || {
+                if self.needs_row_claim(claim.as_ref()) {
+                    return Ok(None);
+                }
+                let batch = pending.take().expect("a batch is replayed once");
+                self.replay_projection_batch_gated(batch, commit).map(Some)
+            };
+            let report = self.with_projection_publication(&gated_projection, check, || {
+                if interruptible {
+                    self.midge
+                        .with_collection_write_gates_interruptible(collections, check, replay)
+                } else {
+                    self.midge.with_collection_write_gates(collections, replay)
+                }
+            })?;
+            if let Some(report) = report {
+                return Ok(report);
+            }
+        }
     }
 
     fn replay_projection_batch_gated(

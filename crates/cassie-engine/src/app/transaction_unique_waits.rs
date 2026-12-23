@@ -394,13 +394,28 @@ impl TransactionUniqueWaits {
         wait_id: Uuid,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
+        self.wait_for_row_while(waiter, owner, collection, id, wait_id, || {
+            controls.check_interruption()
+        })
+    }
+
+    /// Like [`Self::wait_for_row`], but ends with the first error of `check`.
+    pub(crate) fn wait_for_row_while(
+        &self,
+        waiter: Uuid,
+        owner: Uuid,
+        collection: &str,
+        id: &str,
+        wait_id: Uuid,
+        check: impl Fn() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
         let key = RowTransactionKey {
             collection: collection.to_ascii_lowercase(),
             id: id.to_owned(),
         };
         let mut state = self.state.lock();
         loop {
-            controls.check_interruption().inspect_err(|_| {
+            check().inspect_err(|_| {
                 clear_wait_edge(&mut state, waiter, owner, wait_id);
             })?;
             if state.waits_for.get(&waiter)

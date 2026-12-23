@@ -6,6 +6,7 @@ use super::dml_joined::{
     pair_matches, payload_row, row_image_entries, source_rows, target_rows, ExecutionScope,
     JoinedTarget, PairCondition, SourceRows,
 };
+use super::dml_missing_row::check_skipped_row;
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_update::{
     stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
@@ -90,6 +91,7 @@ pub(super) fn update_target_row(
         .get_document_for_session(scope.session, target.table, row_id)
         .map_err(QueryError::from)?
     else {
+        check_skipped_row(scope.session, row_id, target.table)?;
         return Ok(None);
     };
     let mut payload = {
@@ -632,6 +634,7 @@ pub(super) fn delete_target_row(
         .get_document_for_session(scope.session, target.table, row_id)
         .map_err(QueryError::from)?
     else {
+        check_skipped_row(scope.session, row_id, target.table)?;
         return Ok(None);
     };
     match dml_referential_actions::delete_existing_row(

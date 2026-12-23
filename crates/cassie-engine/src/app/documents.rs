@@ -249,6 +249,13 @@ impl Cassie {
         })
     }
 
+    /// Deletes one document with its referential actions, after the transactions
+    /// that own the row have ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the wait times out or is canceled, or when a
+    /// referential action or storage fails.
     #[doc(hidden)]
     pub fn delete_document_with_referential_actions(
         &self,
@@ -261,20 +268,33 @@ impl Cassie {
             &self.runtime.limits(),
             Some(cancellation),
         );
-        let collections = self.referential_write_collections(collection);
-        self.midge.with_collection_write_gates(&collections, || {
-            controlled::check_document_cancellation(Some(cancellation))?;
-            let Some(document) = self.get_document_for_session(None, collection, id)? else {
-                return Ok(false);
-            };
-            crate::executor::delete_document_with_referential_actions(
-                self,
-                collection,
-                id,
-                &document.payload,
-                cancellation.clone(),
-            )
-        })
+        loop {
+            // A row owner needs the gates to commit, so the wait comes first.
+            let claim = self.claim_unsessioned_rows(collection, || {
+                std::collections::BTreeSet::from([id.to_owned()])
+            })?;
+            let collections = self.referential_write_collections(collection);
+            let deleted = self.midge.with_collection_write_gates(&collections, || {
+                controlled::check_document_cancellation(Some(cancellation))?;
+                if self.needs_row_claim(claim.as_ref()) {
+                    return Ok(None);
+                }
+                let Some(document) = self.get_document_for_session(None, collection, id)? else {
+                    return Ok(Some(false));
+                };
+                crate::executor::delete_document_with_referential_actions(
+                    self,
+                    collection,
+                    id,
+                    &document.payload,
+                    cancellation.clone(),
+                )
+                .map(Some)
+            })?;
+            if let Some(deleted) = deleted {
+                return Ok(deleted);
+            }
+        }
     }
 
     fn delete_document_for_session_with_held_collection_gates(

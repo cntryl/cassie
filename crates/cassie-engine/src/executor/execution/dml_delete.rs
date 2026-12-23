@@ -135,12 +135,7 @@ fn apply_delete_rows(
             .get_document_for_session(session, &statement.table, &row_id)
             .map_err(QueryError::from)?;
         let Some(current) = current else {
-            if session.is_some_and(|session| {
-                matches!(
-                    session.document_change(&statement.table, &row_id),
-                    Some(crate::app::TransactionRowChange::Delete)
-                )
-            }) {
+            if super::dml_missing_row::is_own_delete(session, &row_id, &statement.table) {
                 continue;
             }
             return Err(super::dml_missing_row::missing_row_error(

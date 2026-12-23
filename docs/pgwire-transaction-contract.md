@@ -230,17 +230,24 @@ first and whichever commits first.
 | First writer, still open | Second writer | First writer commits a change of the row | First writer rolls back |
 | --- | --- | --- | --- |
 | READ COMMITTED or REPEATABLE READ | READ COMMITTED or autocommit | Reads the committed row again and applies its change to it | Applies its change |
-| READ COMMITTED or REPEATABLE READ | REPEATABLE READ | The waiting statement fails with `40001` | Applies its change to its retained view |
+| READ COMMITTED or REPEATABLE READ | REPEATABLE READ | The waiting statement fails with `40001`, except an upsert whose row was deleted | Applies its change to its retained view |
 
 "Reads the committed row again" includes that the row may be gone or may no longer
 match: the second writer then leaves it alone, and an upsert inserts its proposed row.
+A REPEATABLE READ upsert that waited for a deleted row does the same: it looks for the
+conflict again, finds none and inserts its proposed row, as PostgreSQL does.
 
 The statement of a REPEATABLE READ transaction reads its retained view before and after
 the wait, so it never sees the other transaction's change. Its filter is evaluated once
 for a plain `UPDATE` or `DELETE`. After a wait only the awaited row is compared with the
-retained view. A row that another transaction changed and committed before the statement
-ran is not waited for: `INSERT ... ON CONFLICT` reports it with `40001` at once, and the
-other statements report it at `COMMIT`.
+retained view.
+
+A change that was committed after the snapshot but before the statement ran needs no
+wait. `INSERT ... ON CONFLICT` reports an updated row with `40001` at once, and inserts
+its proposed row when the row was deleted. `UPDATE`, `DELETE` and `MERGE` report a deleted
+row that they would change with `40001` at once, also when they join another table or use a
+subquery, and an updated row at `COMMIT`. They skip a row that the same transaction
+deleted, for example through `ON DELETE CASCADE`.
 
 Claims have the same life at both levels. They end with `COMMIT`, `ROLLBACK`,
 `ROLLBACK TO SAVEPOINT` for rows claimed after the savepoint, and a lost connection. A
@@ -250,8 +257,17 @@ transactions use different isolation levels.
 
 A REPEATABLE READ `UPDATE`, `DELETE` or `MERGE` does not claim unique keys, and referential
 actions do not claim the child rows they change at either level.
-Focused regressions are in
-`crates/cassie-engine/src/app/query_transactions/mixed_isolation_tests.rs`.
+
+Two writes outside SQL follow the rules of an autocommit statement: a REST document
+delete and an event replay batch. The delete waits for the owner of its row. The batch
+waits for the owners of all its rows and claims them together, so it owns nothing while it
+waits. Both wait before they take write gates, and read the current row, and for replay the
+checkpoint, after the wait. The wait ends at `CASSIE_QUERY_TIMEOUT_MS`, at the REST
+deadline or by cancellation; the write then changes nothing and leaves no claim. REST
+ingest only inserts new rows, so it waits for no row.
+
+Focused regressions are in `mixed_isolation_tests.rs` and `unsessioned_row_write_tests.rs`
+in `crates/cassie-engine/src/app/query_transactions/`.
 
 ## Projector concurrency boundary for v0.1.0
 

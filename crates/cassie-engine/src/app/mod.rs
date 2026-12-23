@@ -187,6 +187,7 @@ mod referential;
 mod registry;
 mod replay;
 mod roles;
+mod row_owner_waits;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;

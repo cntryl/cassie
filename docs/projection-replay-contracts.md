@@ -274,18 +274,22 @@ reject the synchronous durability request before submitting replay work.
 
 - **Authority.** The explicit handle is added to any ambient request
   cancellation or deadline on the calling stack; neither replaces the other.
-- **Check points.** Cancellation is checked before and while waiting for the
-  referential and collection write gates, for each event during preparation,
-  after preparation, and while waiting for and immediately after acquiring the
-  database publication gate. That last check, taken under the publication gate
-  directly before the native Midge commit is invoked, is the commit-submission
-  boundary.
+- **Row owners.** Both entrypoints first wait for open transactions that changed
+  a row of the batch, at most for `CASSIE_QUERY_TIMEOUT_MS`. The wait holds no
+  gate and no claim, and the checkpoint is read after it. See
+  [mixed isolation levels](pgwire-transaction-contract.md#mixed-isolation-levels-on-one-row-2013).
+- **Check points.** Cancellation is checked during the wait for row owners,
+  before and while waiting for the referential and collection write gates, for
+  each event during preparation, after preparation, and while waiting for and
+  immediately after acquiring the database publication gate. That last check,
+  taken under the publication gate directly before the native Midge commit is
+  invoked, is the commit-submission boundary.
 - **Before submission.** A cancellation observed at or before that boundary
-  returns `QueryCanceled` (or `DeadlineExceeded` for an ambient deadline). Rows,
-  derived indexes, the event ledger and the checkpoint are unchanged, no gate is
-  retained, and the projection is not marked failed: no failure diagnostic is
-  written with the interrupted authority. The same batch can be retried and
-  applies every event.
+  returns `QueryCanceled` (or `DeadlineExceeded` for an ambient deadline or the
+  timeout of the wait for row owners). Rows, derived indexes, the event ledger
+  and the checkpoint are unchanged, no gate is retained, and the projection is
+  not marked failed: no failure diagnostic is written with the interrupted
+  authority. The same batch can be retried and applies every event.
 - **After submission.** Metadata reread and catalog registration run with the
   request authority retired. The returned result reflects the confirmed commit
   and any metadata reread error. Post-commit derived maintenance still observes

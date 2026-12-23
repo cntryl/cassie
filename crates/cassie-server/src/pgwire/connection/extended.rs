@@ -10,6 +10,7 @@ pub(super) use sorted_portal::test_hooks::{
 };
 
 use execute::handle_execute;
+use tracing::Instrument as _;
 
 #[path = "extended/prepared_state.rs"]
 mod prepared_state;
@@ -214,13 +215,17 @@ async fn handle_sync(
     state.portal_owners.discard_unstarted_traces();
     #[cfg(test)]
     super::transactions::observe_portal_cleanup(session);
+    let trace = state.commit_trace.take_for_commit();
     if session.is_implicit_transaction() {
-        let committed = super::transactions::commit_implicit_sync(
+        let commit = super::transactions::commit_implicit_sync(
             cassie,
             state.backend_registration.as_ref(),
             session,
-        )
-        .await;
+        );
+        let committed = commit
+            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .await;
+        super::transactions::finish_commit_trace(trace, committed.as_ref().err());
         if let Err(error) = committed {
             super::transactions::fail_owned_transaction(session).await;
             write_error_response(write_half, &super::errors::cassie_pg_error(&error))
@@ -228,6 +233,8 @@ async fn handle_sync(
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
         }
         super::transactions::clear_owned_idle_portals(runtime, state, session);
+    } else {
+        super::transactions::finish_commit_trace(trace, None);
     }
     super::transactions::clear_owned_idle_portals(runtime, state, session);
     state.extended_cycle = super::transactions::ExtendedCycle::default();

@@ -116,10 +116,15 @@ for Collector and transport setup.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | HTTP(S) gRPC origin | `http://localhost:4317` | Shared Collector address. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | HTTP(S) gRPC origin | Unset | Trace-specific Collector address. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | HTTP(S) gRPC origin | Unset | Metrics-specific Collector address. |
-| `CASSIE_OTEL_SAMPLE_RATIO` | Number from 0 through 1 | `1` | Fraction of server traces sampled. |
+| `CASSIE_OTEL_SAMPLE_RATIO` | Number from 0 through 1 | `1` | Fraction sampled of server traces that have no parent. A caller's sampling decision wins. |
+| `CASSIE_OTEL_STORAGE_SPANS` | `true` or `false` | `true` | Exports the storage engine's spans. |
+| `OTEL_RESOURCE_ATTRIBUTES` | `key=value` pairs separated by commas | Unset | Sets `service.version`, `service.instance.id` and `deployment.environment.name`. Other keys are ignored. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | OTLP metadata header settings | Unset | Shared gRPC export headers. Supply credentials from deployment secrets. |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | OTLP metadata header settings | Unset | Trace-specific gRPC export headers. |
 | `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | OTLP metadata header settings | Unset | Metrics-specific gRPC export headers. |
+
+The build reads `CASSIE_BUILD_REVISION`, a Dockerfile build argument, and appends
+it to `service.version`. It has no effect at run time.
 
 ## UI sign-in with OpenID Connect
 

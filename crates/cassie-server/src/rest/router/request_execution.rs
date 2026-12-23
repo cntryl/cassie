@@ -492,7 +492,7 @@ impl RestRequestExecution {
         #[cfg(test)]
         let absolute_deadline = test_deadline.unwrap_or(absolute_deadline);
         let connection_work = connections::current_work();
-        let mut worker = task::spawn_blocking(move || {
+        let operation = crate::trace_context::in_current_span(move || {
             let _connection_work = connection_work;
             let _worker_permit = worker_permit;
             let _auth_permit = auth_permit;
@@ -514,6 +514,7 @@ impl RestRequestExecution {
             }
             operation(cassie, &worker_cancellation)
         });
+        let mut worker = task::spawn_blocking(operation);
         queued();
         let deadline = tokio::time::Instant::from_std(self.deadline);
         // Cancels the worker if hyper drops this future when the client disconnects.

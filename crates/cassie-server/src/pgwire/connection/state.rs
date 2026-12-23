@@ -146,6 +146,7 @@ pub(super) struct SessionState {
     pub(super) portal_invalidation_owner: Option<crate::app::FailureAuthority>,
     pub(super) extended_cycle: super::transactions::ExtendedCycle,
     pub(super) pending_trace_parent: Option<RemoteParent>,
+    pub(super) commit_trace: super::statement_trace::CommitTrace,
 }
 
 pub(super) struct PortalBinding {
@@ -204,6 +205,7 @@ impl SessionState {
             portal_invalidation_owner: None,
             extended_cycle: super::transactions::ExtendedCycle::default(),
             pending_trace_parent: None,
+            commit_trace: super::statement_trace::CommitTrace::default(),
         }
     }
 

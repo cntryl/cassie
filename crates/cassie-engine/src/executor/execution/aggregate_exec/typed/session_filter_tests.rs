@@ -36,7 +36,8 @@ fn rows(cassie: &Cassie, session: &CassieSession, sql: &str) -> Vec<Vec<Value>> 
         .to_vec()
 }
 
-const ZONED: [&str; 4] = [
+const ZONED: [&str; 5] = [
+    "at < TIMESTAMPTZ '2026-01-02 00:00:00'",
     "CAST(at AS date) = DATE '2026-01-01'",
     "date_trunc('day', at) = TIMESTAMPTZ '2026-01-01 00:00:00-05'",
     "extract(day FROM at) = 1",

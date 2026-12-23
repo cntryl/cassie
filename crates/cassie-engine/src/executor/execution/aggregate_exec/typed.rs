@@ -926,6 +926,9 @@ mod session_filter_tests;
 mod star_constant_tests;
 
 #[cfg(test)]
+mod star_decline_tests;
+
+#[cfg(test)]
 mod encoded_tests;
 
 #[cfg(test)]

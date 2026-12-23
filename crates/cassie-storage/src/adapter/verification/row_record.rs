@@ -58,8 +58,12 @@ pub(super) fn row_id<'a>(collection: &str, key: &'a [u8]) -> Option<&'a str> {
 }
 
 /// The record stored for row `row_id` of `collection`, or `None` when `value`
-/// is not one.
+/// is not one. Rows written before this layout hold the whole record as JSON
+/// until their next write.
 pub(super) fn decode(collection: &str, row_id: &str, value: &[u8]) -> Option<RowHashRecord> {
+    if value.starts_with(b"{") {
+        return serde_json::from_slice(value).ok();
+    }
     let value: &[u8; STORED_BYTES] = value.try_into().ok()?;
     let [FORMAT, state, rest @ ..] = value else {
         return None;
@@ -110,6 +114,27 @@ mod tests {
 
         // Assert
         assert_eq!(read, records.map(Some));
+    }
+
+    #[test]
+    fn should_read_a_row_hash_stored_as_json() {
+        // Arrange
+        let expected = record();
+        let stored = format!(
+            concat!(
+                r#"{{"projection_id":"postgres.public.items","version_id":null,"#,
+                r#""collection":"postgres.public.items","schema_epoch":{},"row_id":"one","#,
+                r#""algorithm":"cassie-fnv128","digest_length":16,"canonical_encoder_version":1,"#,
+                r#""row_hash_version":1,"digest":"{}","state":"current","computed_ms":{}}}"#
+            ),
+            expected.schema_epoch, expected.digest, expected.computed_ms
+        );
+
+        // Act
+        let read = decode("postgres.public.items", "one", stored.as_bytes());
+
+        // Assert
+        assert_eq!(read, Some(expected));
     }
 
     #[test]

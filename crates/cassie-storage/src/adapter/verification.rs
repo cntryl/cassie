@@ -60,7 +60,7 @@ impl StoredHashState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct RowHashRecord {
     pub projection_id: String,
     pub version_id: Option<String>,

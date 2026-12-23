@@ -67,8 +67,12 @@ pub fn canonical_timestamp(value: &str) -> Result<String, String> {
 
 /// Formats an offset-free timestamp in the canonical fixed-width
 /// `YYYY-MM-DDTHH:MM:SS.ffffffZ` form that [`canonical_timestamp`] produces.
+/// A year before the year 1 has no such form and takes PostgreSQL's text.
 #[must_use]
 pub fn format_timestamp(datetime: PrimitiveDateTime) -> String {
+    if datetime.year() < 1 {
+        return timestamp_display(datetime);
+    }
     let time = datetime.time();
     format!(
         "{}T{:02}:{:02}:{:02}.{:06}Z",
@@ -83,12 +87,12 @@ pub fn format_timestamp(datetime: PrimitiveDateTime) -> String {
 /// ISO output for the existing TIMESTAMP carrier; storage stays fixed width.
 #[doc(hidden)]
 pub fn timestamp_text(value: &str) -> Result<String, String> {
-    let datetime = parse_timestamp(value)?;
-    Ok(format!(
-        "{} {}",
-        format_date(datetime.date()),
-        compact_time(datetime.time())
-    ))
+    parse_timestamp(value).map(timestamp_display)
+}
+
+fn timestamp_display(datetime: PrimitiveDateTime) -> String {
+    let (date, era) = date_and_era(datetime.date());
+    format!("{date} {}{era}", compact_time(datetime.time()))
 }
 
 /// ISO output for the existing TIME carrier.
@@ -334,14 +338,20 @@ pub fn parse_timestamp_utc(value: &str) -> Result<OffsetDateTime, String> {
     parse_timestamp(value).map(PrimitiveDateTime::assume_utc)
 }
 
+/// PostgreSQL's text of a date, with ` BC` after a year before the year 1.
 #[must_use]
 pub fn format_date(date: Date) -> String {
-    format!(
-        "{:04}-{:02}-{:02}",
-        date.year(),
-        u8::from(date.month()),
-        date.day()
-    )
+    let (date, era) = date_and_era(date);
+    date + era
+}
+
+fn date_and_era(date: Date) -> (String, &'static str) {
+    let (year, era) = match date.year() {
+        year if year < 1 => (1 - year, " BC"),
+        year => (year, ""),
+    };
+    let month = u8::from(date.month());
+    (format!("{year:04}-{month:02}-{:02}", date.day()), era)
 }
 
 #[must_use]
@@ -374,8 +384,26 @@ mod tests {
 
     use super::{
         canonical_date, canonical_time, canonical_timestamp, parse_timestamp_utc,
-        timestamp_order_text,
+        timestamp_order_text, timestamp_text,
     };
+
+    #[test]
+    fn should_read_back_the_canonical_text_of_dates_before_the_year_one() {
+        // Arrange
+        let dates = ["0044-03-15 BC", "0001-12-31 BC", "4713-11-24 BC"];
+        let timestamps = ["0044-03-15 12:00:00 BC", "0001-12-31 23:59:59.5 BC"];
+
+        // Act
+        let dates_read = dates.map(|text| canonical_date(&canonical_date(text)?));
+        let timestamps_read =
+            timestamps.map(|text| canonical_timestamp(&canonical_timestamp(text)?));
+        let displayed = timestamps.map(timestamp_text);
+
+        // Assert
+        assert_eq!(dates_read, dates.map(|text| Ok(text.to_owned())));
+        assert_eq!(timestamps_read, timestamps.map(|text| Ok(text.to_owned())));
+        assert_eq!(displayed, timestamps.map(|text| Ok(text.to_owned())));
+    }
 
     #[test]
     fn should_reject_an_invalid_timestamp_string() {

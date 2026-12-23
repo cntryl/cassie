@@ -52,7 +52,11 @@ pub fn index_key_order_is_sort_order(data_type: Option<&DataType>) -> bool {
                 | DataType::Date
                 | DataType::Time
                 | DataType::Timestamp
-                | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+                | DataType::Extended(
+                    ExtendedType::Numeric(_)
+                        | ExtendedType::Real
+                        | ExtendedType::TimestampTz { .. }
+                )
         )
     )
 }

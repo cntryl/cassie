@@ -168,6 +168,9 @@ impl MidgeRowCursor {
             resolved => resolved,
         };
         let result = match &resolved {
+            lane_proof::LaneSelection::Proven(proof) if self.named.is_some() => {
+                self.next_named_lanes(midge, limit, controls, proof)
+            }
             lane_proof::LaneSelection::Proven(proof) => {
                 self.read_lanes_cached(midge, limit, controls, proof, filter)
             }

@@ -54,9 +54,14 @@ impl Midge {
         {
             return Ok(());
         }
+        self.rekey_number_domains(&self.database_names())?;
+        self.require_domain_index_key_layout()
+    }
+
+    pub(super) fn rekey_number_domains(&self, databases: &[String]) -> Result<(), CassieError> {
         let mut collections = Vec::new();
-        for database in self.database_names() {
-            let tx = self.begin_database_readonly_tx(&database)?;
+        for database in databases {
+            let tx = self.begin_database_readonly_tx(database)?;
             collections.append(&mut Self::load_collections(&tx)?);
         }
         let mut affected = Vec::new();
@@ -76,7 +81,7 @@ impl Midge {
                 self.rewrite_domain_index_keys(collection, row_schema)
             })?;
         }
-        self.require_domain_index_key_layout()
+        Ok(())
     }
 
     fn rewrite_domain_index_keys(

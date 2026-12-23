@@ -3,6 +3,7 @@ use super::{
     ExecutionBreakdownDurations, Expr, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
     SelectItem, Value,
 };
+use super::{rows_to_read, Reader};
 use crate::executor::operator::{Demand, Evaluation, Filter, Limit, Operator, Project, Scan};
 use crate::executor::typed_batch::TypedBatch;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -117,7 +118,8 @@ pub(super) fn try_execute(
     }
     let mut breakdown = ExecutionBreakdownDurations::default();
     let started = Instant::now();
-    let Some(mut stream) = open_stream(cassie, session, collection, &fields, plan, controls)?
+    let Some((mut stream, reads_named_rows)) =
+        open_stream(cassie, session, collection, &fields, plan, params, controls)?
     else {
         return Ok(None);
     };
@@ -166,9 +168,13 @@ pub(super) fn try_execute(
         breakdown.result_build += started.elapsed();
     }
     root.add_breakdown(&mut breakdown);
-    cassie
-        .runtime
-        .record_read_path_collection_scan(collection, fields.len(), root.source_rows());
+    if !reads_named_rows {
+        cassie.runtime.record_read_path_collection_scan(
+            collection,
+            fields.len(),
+            root.source_rows(),
+        );
+    }
     Ok(Some((output, breakdown)))
 }
 
@@ -198,16 +204,31 @@ fn open_stream<'a>(
     collection: &str,
     fields: &[String],
     plan: &LogicalPlan,
+    params: &[Value],
     controls: &'a QueryExecutionControls,
-) -> Result<Option<scan::TypedScanStream<'a>>, QueryError> {
+) -> Result<Option<(scan::TypedScanStream<'a>, bool)>, QueryError> {
     let traversal = if plan.limit_value().is_some() {
         cassie_storage::adapter::RowTraversal::VisitedRows
     } else {
         cassie_storage::adapter::RowTraversal::CompleteSource
     };
-    scan::TypedScanStream::open_with_traversal(
-        cassie, session, collection, fields, traversal, controls,
-    )
+    let rows = rows_to_read(
+        cassie,
+        session,
+        plan,
+        params,
+        (Reader::Columns, traversal),
+        controls,
+    )?;
+    let stream = scan::TypedScanStream::open_with_traversal(
+        cassie,
+        session,
+        collection,
+        fields,
+        rows.traversal(),
+        controls,
+    )?;
+    Ok(stream.map(|stream| (stream, rows.is_named())))
 }
 
 /// Reads a plain projection in parallel column-vector waves when the scan

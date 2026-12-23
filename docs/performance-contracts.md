@@ -280,6 +280,17 @@ place of the fact relation's scan rows. Committed SQL writes move the in-memory
 row-count hint by their row delta. Field and index statistics keep their sampled
 count, so a consumer that compares the two treats them as stale.
 
+A read of one row-store table with a filter gets only the rows that its indexes
+name when that costs less than reading the table. The reader decides how many
+rows are worth naming: a third of the table, or 128, when it decodes whole rows,
+and one in 64 when it reads typed columns, which it scans whole below 1,024 rows.
+Every index that covers a condition is read a little before one is preferred, and
+no index is read further than those bounds. An index is resolved once per
+statement, however many values an `IN` list has. The ids are charged to the query
+memory budget, the rows are read by key in the statement snapshot, and the full
+filter is applied to them. The rows that a transaction has staged take the place
+of the stored ones. Scores of a full-text search still use every row.
+
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches
 `[a-z_][a-z_0-9]*`. Other spellings use the charged identifier parser.

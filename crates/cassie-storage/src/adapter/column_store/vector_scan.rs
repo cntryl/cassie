@@ -78,7 +78,7 @@ pub(crate) struct ColumnVectorRequest<'a> {
     pub row_schema: &'a RowSchema,
     pub selection: &'a ColumnFieldSelection,
     pub ranges: Vec<ColumnIdRange>,
-    pub traversal: RowTraversal,
+    pub traversal: RowTraversal<'a>,
     pub limit: Option<usize>,
 }
 
@@ -90,7 +90,8 @@ pub(crate) struct ColumnVectorScan {
     fields: Vec<RowFieldMeta>,
     kinds: Vec<LaneKind>,
     ranges: Vec<ColumnIdRange>,
-    traversal: RowTraversal,
+    /// Whether the scan answers for the complete source.
+    complete: bool,
     remaining: Option<usize>,
     range_pos: usize,
     resume: Option<String>,
@@ -118,7 +119,7 @@ impl Midge {
             fields,
             kinds,
             ranges: request.ranges,
-            traversal: request.traversal,
+            complete: request.traversal != RowTraversal::VisitedRows,
             remaining: request.limit,
             range_pos: 0,
             resume: None,
@@ -232,7 +233,7 @@ impl ColumnVectorScan {
             relation: &self.collection,
             fields: &self.fields,
             markers: &markers,
-            traversal: self.traversal,
+            complete: self.complete,
             controls,
             streams: &mut streams,
             builders: &mut builders,
@@ -420,7 +421,7 @@ impl Midge {
         &self,
         collection: &str,
         requested: &[Option<&str>],
-        traversal: RowTraversal,
+        traversal: RowTraversal<'_>,
     ) -> Result<Option<ColumnVectorReader>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         if !self.collection_uses_column_store(&collection)? {

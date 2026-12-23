@@ -1,3 +1,4 @@
+use super::index_probe_constants::{expression_constant, field_constant};
 use super::{BinaryOp, Cassie, Expr, Value};
 use crate::catalog::IndexMeta;
 use crate::types::extended::{index_key, ExtendedType};
@@ -367,19 +368,47 @@ fn concrete_bound_value(value: &serde_json::Value) -> Value {
 
 /// Field operands can be inspected in their original form or folded as index keys.
 #[derive(Clone, Copy)]
-pub(super) enum FieldBoundEncoding<'a> {
+pub(super) enum BoundForm {
     Original,
-    ScalarIndex {
-        cassie: &'a Cassie,
-        collection: &'a str,
-    },
+    IndexKey,
+}
+
+/// How the constants that `collection` is compared with become index bounds.
+#[derive(Clone, Copy)]
+pub(super) struct FieldBoundEncoding<'a> {
+    pub(super) cassie: &'a Cassie,
+    pub(super) collection: &'a str,
+    pub(super) form: BoundForm,
+}
+
+/// What a filter compares a column with.
+enum Constant<'a> {
+    Float(f64),
+    Expr(&'a Expr),
 }
 
 impl FieldBoundEncoding<'_> {
-    fn encode(self, field: &str, value: serde_json::Value) -> Option<serde_json::Value> {
-        let Self::ScalarIndex { cassie, collection } = self else {
-            return Some(value);
+    fn bound(
+        self,
+        field: &str,
+        constant: &Constant<'_>,
+        params: &[Value],
+    ) -> Option<serde_json::Value> {
+        let value = match constant {
+            Constant::Float(value) => {
+                serde_json::Value::Number(serde_json::Number::from_f64(*value)?)
+            }
+            Constant::Expr(constant) => {
+                field_constant(self.cassie, self.collection, field, constant, params)?
+            }
         };
+        match self.form {
+            BoundForm::Original => Some(value),
+            BoundForm::IndexKey => self.key(field, value),
+        }
+    }
+
+    fn key(self, field: &str, value: serde_json::Value) -> Option<serde_json::Value> {
         if value.is_null() {
             return Some(value);
         }
@@ -387,7 +416,12 @@ impl FieldBoundEncoding<'_> {
         // Compare each operand in key order before intersection can discard it.
         // Storage uses exact decimal keys and canonical temporal text, while
         // incoming native parameters still carry their PostgreSQL display text.
-        match super::index_probe_canonicalization::probe_field_type(cassie, collection, field) {
+        let data_type = super::index_probe_canonicalization::probe_field_type(
+            self.cassie,
+            self.collection,
+            field,
+        );
+        match data_type.as_ref().map(DataType::flattened) {
             Some(DataType::Extended(ExtendedType::Numeric(_))) => {
                 if !index_key::numeric_probe_is_lossless(&value) {
                     return None;
@@ -397,10 +431,8 @@ impl FieldBoundEncoding<'_> {
             Some(DataType::Time) => crate::types::temporal::canonical_time(value.as_str()?)
                 .ok()
                 .map(serde_json::Value::String),
-            Some(DataType::Timestamp) => {
-                crate::types::temporal::canonical_timestamp(value.as_str()?)
-                    .ok()
-                    .map(serde_json::Value::String)
+            Some(data_type) if index_key::is_keyed_by_date(data_type) => {
+                super::index_probe_canonicalization::date_probe_key(data_type, &value)
             }
             _ => Some(value),
         }
@@ -455,8 +487,8 @@ fn collect_expression_index_constraints(
             collect_expression_index_constraints(right, params, encoding, constraints)
         }
         Expr::Binary { left, op, right } => {
-            if let Some((field, op, value)) = concrete_constraint(left, op, right, params) {
-                let value = encoding.encode(&field, value)?;
+            if let Some((field, op, constant)) = concrete_constraint(left, op, right) {
+                let value = encoding.bound(&field, &constant, params)?;
                 return intersect_constraint(
                     constraints.fields.entry(field).or_default(),
                     &op,
@@ -481,8 +513,16 @@ fn collect_expression_index_constraints(
                 .expressions
                 .entry(serde_json::to_string(expr.as_ref()).ok()?)
                 .or_default();
-            intersect_constraint(constraint, &BinaryOp::Gte, expr_to_json(low, params)?)?;
-            intersect_constraint(constraint, &BinaryOp::Lte, expr_to_json(high, params)?)
+            intersect_constraint(
+                constraint,
+                &BinaryOp::Gte,
+                expression_constant(low, params)?,
+            )?;
+            intersect_constraint(
+                constraint,
+                &BinaryOp::Lte,
+                expression_constant(high, params)?,
+            )
         }
         _ => None,
     }
@@ -498,12 +538,12 @@ fn concrete_expression_constraint(
         (expr, value) if expr_has_column(expr) && !matches!(expr, Expr::Column(_)) => Some((
             serde_json::to_string(expr).ok()?,
             op.clone(),
-            expr_to_json(value, params)?,
+            expression_constant(value, params)?,
         )),
         (value, expr) if expr_has_column(expr) && !matches!(expr, Expr::Column(_)) => Some((
             serde_json::to_string(expr).ok()?,
             reverse_binary_op(op)?,
-            expr_to_json(value, params)?,
+            expression_constant(value, params)?,
         )),
         _ => None,
     }
@@ -529,8 +569,8 @@ fn collect_concrete_constraints(
             collect_concrete_constraints(right, params, encoding, constraints)
         }
         Expr::Binary { left, op, right } => {
-            let (field, op, value) = concrete_constraint(left, op, right, params)?;
-            let value = encoding.encode(&field, value)?;
+            let (field, op, constant) = concrete_constraint(left, op, right)?;
+            let value = encoding.bound(&field, &constant, params)?;
             let entry = constraints.entry(field).or_default();
             intersect_constraint(entry, &op, value)
         }
@@ -545,8 +585,8 @@ fn collect_concrete_constraints(
                 return None;
             };
             let field = crate::sql::ColumnIdentifierPath::reference_field_key(field);
-            let lower = encoding.encode(&field, expr_to_json(low, params)?)?;
-            let upper = encoding.encode(&field, expr_to_json(high, params)?)?;
+            let lower = encoding.bound(&field, &Constant::Expr(low), params)?;
+            let upper = encoding.bound(&field, &Constant::Expr(high), params)?;
             let entry = constraints.entry(field).or_default();
             intersect_constraint(entry, &BinaryOp::Gte, lower)?;
             intersect_constraint(entry, &BinaryOp::Lte, upper)
@@ -555,31 +595,30 @@ fn collect_concrete_constraints(
     }
 }
 
-fn concrete_constraint(
-    left: &Expr,
+fn concrete_constraint<'a>(
+    left: &'a Expr,
     op: &BinaryOp,
-    right: &Expr,
-    params: &[Value],
-) -> Option<(String, BinaryOp, serde_json::Value)> {
+    right: &'a Expr,
+) -> Option<(String, BinaryOp, Constant<'a>)> {
     if let Some((field, op, bound)) =
         crate::sql::numeric_comparison::generated_float_literal_constraint(left, op, right)
     {
         return Some((
             crate::sql::ColumnIdentifierPath::reference_field_key(field),
             op,
-            serde_json::Value::Number(serde_json::Number::from_f64(bound)?),
+            Constant::Float(bound),
         ));
     }
     match (left, right) {
         (Expr::Column(field), other) => Some((
             crate::sql::ColumnIdentifierPath::reference_field_key(field),
             op.clone(),
-            expr_to_json(other, params)?,
+            Constant::Expr(other),
         )),
         (other, Expr::Column(field)) => Some((
             crate::sql::ColumnIdentifierPath::reference_field_key(field),
             reverse_binary_op(op)?,
-            expr_to_json(other, params)?,
+            Constant::Expr(other),
         )),
         _ => None,
     }

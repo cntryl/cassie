@@ -4,31 +4,42 @@
 //! useful as soon as it covers one condition, and reading another one pays
 //! when that leaves fewer rows to fetch.
 
+use super::constant_bounds::indexable_filter;
 use super::{
     check_timeout, is_zero_number, selected_scalar_spec, Cassie, CassieSession, DataType, Expr,
     IndexChoice, IndexMeta, IndexUse, LogicalPlan, QueryError, QueryExecutionControls,
     ScalarIndexPlanPath, ScalarIndexPredicateResolution, ScalarIndexScanRequest, SelectItem, Value,
 };
+use crate::app::StagedIndexScan;
 use crate::catalog::CatalogQueryIndexes;
 use crate::executor::execution::projected_read::ProjectedFilteredReadSpec;
 use crate::executor::execution::scalar_equality_probe::ControlledScalarCandidates;
 use crate::sql::ast::{BinaryOp, QuerySource};
 use crate::sql::{ColumnIdentifierPath, IdentifierPath};
 use cassie_planner::physical::{conditions, conditions_on_index};
+use cassie_storage::adapter::{PreparedScalarIndexScan, QueryStorageRequest, StagedIndexRows};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 type Condition<'a> = cassie_planner::physical::Condition<'a, crate::sql::ast::SubqueryOutcome>;
 
-/// Fetching a row by its id takes about as long as scanning this many rows.
-const SCANNED_ROWS_PER_FETCH: u64 = 3;
+/// What it takes the caller to fetch a row by its id, and how many it can use.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::executor::execution) struct FetchCost {
+    /// The rows that the caller scans in the time of about one fetch.
+    pub(in crate::executor::execution) scanned_rows: u64,
+    /// The index entries that can be read in less time than one fetch.
+    pub(in crate::executor::execution) entries: usize,
+    /// An index is read for this many rows, however small the table is.
+    pub(in crate::executor::execution) least: usize,
+    /// The most rows to look for in a table of unknown size.
+    pub(in crate::executor::execution) most: usize,
+}
 
-/// Fetching a row by its id takes longer than reading this many index entries.
-const ENTRIES_PER_FETCH: usize = 8;
-
-/// An index is read for at least this many rows, however small the table is.
-const LEAST_CANDIDATES: usize = 128;
+/// How much further each index is read when none was at its end.
+const FURTHER_LOOK: usize = 8;
 
 /// The entries that are read of each index before one of them is preferred.
 const FIRST_LOOK: usize = 64;
@@ -39,10 +50,55 @@ pub(in crate::executor::execution) fn candidates_for(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     table: &str,
-    filter: &Expr,
-    params: &[Value],
+    filter: (&Expr, &[Value]),
+    cost: FetchCost,
     controls: &QueryExecutionControls,
 ) -> Result<Option<ControlledScalarCandidates>, QueryError> {
+    search(
+        cassie,
+        session,
+        table,
+        filter,
+        cost,
+        controls,
+        |search, conditions| match search.rows_of_all(conditions, &[], search.most)? {
+            Answer::Rows(rows) => Ok(Some(rows)),
+            Answer::More | Answer::Unindexed => Ok(None),
+        },
+    )
+}
+
+/// The names of the indexes that [`candidates_for`] can read for `filter`.
+pub(in crate::executor::execution) fn candidate_indexes(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    filter: (&Expr, &[Value]),
+    cost: FetchCost,
+    controls: &QueryExecutionControls,
+) -> Result<Option<BTreeSet<String>>, QueryError> {
+    search(
+        cassie,
+        session,
+        table,
+        filter,
+        cost,
+        controls,
+        |search, conditions| search.indexes_for(conditions, &[]).map(Some),
+    )
+}
+
+/// Runs `look` with a search for the rows that satisfy all of the conditions
+/// of a filter, when the table has indexes.
+fn search<T>(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    (filter, params): (&Expr, &[Value]),
+    cost: FetchCost,
+    controls: &QueryExecutionControls,
+    look: impl FnOnce(&CandidateSearch<'_>, &[Condition<'_>]) -> Result<Option<T>, QueryError>,
+) -> Result<Option<T>, QueryError> {
     let Ok(source) = IdentifierPath::parse(table) else {
         return Ok(None);
     };
@@ -50,25 +106,32 @@ pub(in crate::executor::execution) fn candidates_for(
     let visible = |index: &&IndexMeta| {
         session.is_none_or(|session| session.transaction_index_visible(index, &cassie.catalog))
     };
+    let indexes = indexes
+        .iter()
+        .filter(visible)
+        .map(SearchedIndex::new)
+        .collect::<Vec<_>>();
+    if indexes.is_empty() {
+        return Ok(None);
+    }
     let most = cassie
         .approximate_row_count(session, table)
-        .and_then(|rows| usize::try_from(rows / SCANNED_ROWS_PER_FETCH).ok())
-        .map_or(usize::MAX, |rows| rows.max(LEAST_CANDIDATES));
+        .and_then(|rows| usize::try_from(rows / cost.scanned_rows).ok())
+        .map_or(cost.most, |rows| rows.max(cost.least));
+    let indexable = indexable_filter(cassie, table, filter, params, controls)?;
     let search = CandidateSearch {
         cassie,
         session,
         table,
         source,
-        params,
+        params: &indexable.params,
         controls,
-        indexes: indexes.iter().filter(visible).collect(),
+        indexes,
         not_null_fields: &cassie.catalog.not_null_fields(table),
         most,
+        entries_per_fetch: cost.entries,
     };
-    match search.rows_of_all(&conditions(filter), &[], most)? {
-        Answer::Rows(rows) => Ok(Some(rows)),
-        Answer::More | Answer::Unindexed => Ok(None),
-    }
+    look(&search, &conditions(&indexable.filter))
 }
 
 struct CandidateSearch<'a> {
@@ -78,10 +141,26 @@ struct CandidateSearch<'a> {
     source: IdentifierPath,
     params: &'a [Value],
     controls: &'a QueryExecutionControls,
-    indexes: Vec<&'a IndexMeta>,
+    indexes: Vec<SearchedIndex<'a>>,
     not_null_fields: &'a BTreeSet<String>,
     /// Scanning the table beats fetching more rows than this.
     most: usize,
+    entries_per_fetch: usize,
+}
+
+/// An index of the table, opened when it is first read.
+struct SearchedIndex<'a> {
+    index: &'a IndexMeta,
+    open: OnceCell<(PreparedScalarIndexScan, Option<StagedIndexScan>)>,
+}
+
+impl<'a> SearchedIndex<'a> {
+    fn new(index: &'a IndexMeta) -> Self {
+        Self {
+            index,
+            open: OnceCell::new(),
+        }
+    }
 }
 
 /// A way to name the rows that a filter can accept.
@@ -92,7 +171,7 @@ enum Source<'a> {
 }
 
 struct IndexScan<'a> {
-    index: &'a IndexMeta,
+    searched: &'a SearchedIndex<'a>,
     requests: Vec<ScalarIndexScanRequest>,
 }
 
@@ -135,12 +214,40 @@ impl<'a> CandidateSearch<'a> {
             if found.ids.len() <= 1 {
                 break;
             }
-            let most = found.ids.len().saturating_mul(ENTRIES_PER_FETCH);
+            let most = found.ids.len().saturating_mul(self.entries_per_fetch);
             if let Answer::Rows(rows) = self.read(source, &comparisons, most)? {
                 found.keep_common(&rows);
             }
         }
         Ok(Answer::Rows(found))
+    }
+
+    /// The names of the indexes that can cover some of `own`.
+    fn indexes_for(
+        &self,
+        own: &[Condition<'_>],
+        shared: &[Condition<'_>],
+    ) -> Result<BTreeSet<String>, QueryError> {
+        let all = [own, shared].concat();
+        let mut names = BTreeSet::new();
+        for source in self.index_scans(own, &all)? {
+            if let Source::Index(scan) = source {
+                names.insert(scan.searched.index.name.clone());
+            }
+        }
+        for condition in own {
+            let mut every = BTreeSet::new();
+            for alternative in alternatives(condition.expr, self.most).unwrap_or_default() {
+                let indexes = self.indexes_for(&conditions(&alternative), &all)?;
+                if indexes.is_empty() {
+                    every.clear();
+                    break;
+                }
+                every.extend(indexes);
+            }
+            names.append(&mut every);
+        }
+        Ok(names)
     }
 
     /// Takes the source that names about the fewest rows out of `sources`. All
@@ -173,7 +280,7 @@ impl<'a> CandidateSearch<'a> {
             if limit == most {
                 break;
             }
-            limit = limit.saturating_mul(ENTRIES_PER_FETCH).min(most);
+            limit = limit.saturating_mul(FURTHER_LOOK).min(most);
         }
         Ok(if sources.is_empty() {
             Answer::Unindexed
@@ -196,17 +303,9 @@ impl<'a> CandidateSearch<'a> {
                         limit: most.checked_add(1),
                         ..request.clone()
                     };
-                    let hits = self.cassie.scan_index(
-                        self.session,
-                        self.table,
-                        scan.index,
-                        &request,
-                        self.controls,
-                    )?;
-                    if hits.len() > most {
+                    if !self.scan(scan.searched, &request, most, &mut found)? {
                         return Ok(Answer::More);
                     }
-                    found.add(ControlledScalarCandidates::of_hits(hits, self.controls)?);
                 }
             }
             Source::Any(alternatives) => {
@@ -225,9 +324,52 @@ impl<'a> CandidateSearch<'a> {
         Ok(Answer::Rows(found))
     }
 
+    /// Adds the rows of `request` to `found`. False when there are more than
+    /// `most` of them.
+    fn scan(
+        &self,
+        searched: &SearchedIndex<'_>,
+        request: &ScalarIndexScanRequest,
+        most: usize,
+        found: &mut ControlledScalarCandidates,
+    ) -> Result<bool, QueryError> {
+        let (prepared, staged) = if let Some(open) = searched.open.get() {
+            open
+        } else {
+            let open = (
+                self.cassie
+                    .midge
+                    .prepare_scalar_index_scan(searched.index)?,
+                self.cassie
+                    .staged_index_scan(self.session, self.table, searched.index)?,
+            );
+            searched.open.get_or_init(|| open)
+        };
+        let mut memory = self.controls.reserve_query_memory(0)?;
+        let mut hits = 0_usize;
+        self.cassie
+            .midge
+            .visit_prepared_scalar_index_ids_with_staged(
+                prepared,
+                request,
+                staged.as_ref().map(|staged| staged as &dyn StagedIndexRows),
+                &self.controls.storage_request(),
+                |id| {
+                    hits += 1;
+                    if hits <= most {
+                        memory.try_grow(ControlledScalarCandidates::id_bytes(&id))?;
+                        found.ids.insert(id);
+                    }
+                    Ok::<_, QueryError>(hits <= most)
+                },
+            )?;
+        found.memory.push(memory);
+        Ok(hits <= most)
+    }
+
     /// Scans of the indexes that cover some of `own`, the likely smallest first.
     fn index_scans(
-        &self,
+        &'a self,
         own: &[Condition<'_>],
         all: &[Condition<'_>],
     ) -> Result<Vec<Source<'a>>, QueryError> {
@@ -238,7 +380,8 @@ impl<'a> CandidateSearch<'a> {
             }
         }
         let mut scans = Vec::new();
-        for index in &self.indexes {
+        for searched in &self.indexes {
+            let index = searched.index;
             let usable = conditions_on_index(all, index).unwrap_or_default();
             let covers_own = usable
                 .iter()
@@ -246,14 +389,14 @@ impl<'a> CandidateSearch<'a> {
             let Some(filter) = conjunction(&usable).filter(|_| covers_own) else {
                 continue;
             };
-            scans.extend(self.index_scan(index, filter, &not_null_fields)?);
+            scans.extend(self.index_scan(searched, filter, &not_null_fields)?);
         }
         scans.sort_by_key(|scan| {
             let request = scan.requests.first();
             let equal = request.map_or(0, |request| request.equality_prefix.len());
-            let keys =
-                scan.index.normalized_fields().len() + scan.index.normalized_expressions().len();
-            let names_one_row = scan.index.unique && equal == keys;
+            let index = scan.searched.index;
+            let keys = index.normalized_fields().len() + index.normalized_expressions().len();
+            let names_one_row = index.unique && equal == keys;
             (!names_one_row, Reverse(equal))
         });
         Ok(scans.into_iter().map(Source::Index).collect())
@@ -263,10 +406,11 @@ impl<'a> CandidateSearch<'a> {
     /// conditions on keys of the index.
     fn index_scan(
         &self,
-        index: &'a IndexMeta,
+        searched: &'a SearchedIndex<'a>,
         filter: Expr,
         not_null_fields: &BTreeSet<String>,
     ) -> Result<Option<IndexScan<'a>>, QueryError> {
+        let index = searched.index;
         let every_row = ProjectedFilteredReadSpec {
             collection: self.table.to_owned(),
             scan_fields: Vec::new(),
@@ -294,7 +438,7 @@ impl<'a> CandidateSearch<'a> {
                 self.with_either_zero(index, spec.request)
             }
         };
-        Ok(Some(IndexScan { index, requests }))
+        Ok(Some(IndexScan { searched, requests }))
     }
 
     /// The requests that find what `request` asks for when a zero has either

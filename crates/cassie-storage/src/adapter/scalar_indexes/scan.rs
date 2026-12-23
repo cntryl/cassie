@@ -180,17 +180,35 @@ impl Midge {
         prepared: &PreparedScalarIndexScan,
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
+        visit: impl FnMut(String) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        self.visit_prepared_scalar_index_ids_with_staged(prepared, request, None, controls, visit)
+    }
+
+    /// As [`Self::visit_prepared_scalar_index_ids`], with the rows a
+    /// transaction has staged in place of the stored versions of them.
+    ///
+    /// # Errors
+    /// Returns index read, request-control, decoding, or visitor errors.
+    #[doc(hidden)]
+    pub fn visit_prepared_scalar_index_ids_with_staged<E: From<CassieError>>(
+        &self,
+        prepared: &PreparedScalarIndexScan,
+        request: &ScalarIndexScanRequest,
+        staged: Option<&dyn StagedIndexRows>,
+        controls: &StorageRequestContext<'_>,
         mut visit: impl FnMut(String) -> Result<bool, E>,
     ) -> Result<(), E> {
         check_controls(controls)?;
         let tx = self.begin_database_readonly_tx(&prepared.database)?;
-        self.scan_resolved_entries(
-            &tx,
-            &prepared.index,
-            request,
-            controls,
-            |index, key, raw_value| id_hit(controls, index, key, raw_value, &mut visit),
-        )
+        let index = &prepared.index;
+        let visit = |index: &IndexMeta, key: &[u8], raw_value: &[u8]| {
+            id_hit(controls, index, key, raw_value, &mut visit)
+        };
+        match staged {
+            Some(staged) => self.scan_staged_entries(&tx, index, request, staged, controls, visit),
+            None => self.scan_resolved_entries(&tx, index, request, controls, visit),
+        }
     }
 
     fn visit_scalar_entries<E: From<CassieError>>(

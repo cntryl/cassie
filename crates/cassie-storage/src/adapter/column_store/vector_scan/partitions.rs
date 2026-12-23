@@ -22,7 +22,7 @@ impl ColumnVectorScan {
             fields: self.fields.clone(),
             kinds: self.kinds.clone(),
             ranges: vec![range],
-            traversal: self.traversal,
+            complete: self.complete,
             remaining: None,
             range_pos: 0,
             resume: None,

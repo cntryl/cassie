@@ -54,7 +54,7 @@ struct JoinCursor<'a> {
     kind: JoinKind,
     source: QuerySource,
     matched: bool,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'static>,
     _memory: QueryMemoryReservation,
 }
 
@@ -65,7 +65,7 @@ impl<'a> Cursor<'a> {
         ctes: &mut CteContext,
         outer: Option<&BatchRow>,
         qualify: bool,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Self, QueryError> {
         env.controls.check_interruption()?;
         match source {
@@ -133,7 +133,7 @@ impl<'a> Cursor<'a> {
                             size_of::<JoinCursor<'_>>(),
                             crate::sql::parse_analysis::source_clone_bytes(source, env.controls)?,
                         )?)?;
-                let left = Self::open(env, left, ctes, outer, true, traversal)?;
+                let left = Self::open(env, left, ctes, outer, true, traversal.unnamed())?;
                 let template = super::source_shape::null_row(env, right, ctes)?;
                 Ok(Self::Join(Box::new(JoinCursor {
                     left,
@@ -143,7 +143,7 @@ impl<'a> Cursor<'a> {
                     kind: *kind,
                     source: source.clone(),
                     matched: false,
-                    traversal,
+                    traversal: traversal.unnamed(),
                     _memory: memory,
                 })))
             }
@@ -167,7 +167,7 @@ impl<'a> Cursor<'a> {
         ctes: &mut CteContext,
         outer: Option<&BatchRow>,
         qualify: bool,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Self, QueryError> {
         let QuerySource::Subquery {
             alias,

@@ -13,7 +13,7 @@ pub(super) fn scan_collection(
     row_budget: Option<usize>,
     qualify: bool,
     qualifier: &str,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
     let (mut batches, mut memory) = scan::scan_limit_retained_with_traversal(
         env.cassie,

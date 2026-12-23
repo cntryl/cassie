@@ -69,3 +69,27 @@ fn should_require_sequence_privilege_to_reset_a_quoted_column_to_default() {
     assert!(supplied.is_ok(), "{supplied:?}");
     assert!(matches!(reset, Err(CassieError::InsufficientPrivilege)));
 }
+
+#[test]
+fn should_read_the_serial_sequence_column_argument_literally() {
+    // Arrange
+    let (cassie, writer) =
+        writer_on("CREATE TABLE public.quoted_defaults (\"Id\" SERIAL, id SERIAL)");
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &writer,
+            "SELECT pg_get_serial_sequence('public.quoted_defaults', 'Id'), \
+             pg_get_serial_sequence('public.quoted_defaults', 'id'), \
+             pg_get_serial_sequence('public.quoted_defaults', '\"Id\"')",
+            Vec::new(),
+        )
+        .expect("read the owned sequences");
+
+    // Assert
+    let row = &result.rows[0];
+    assert!(format!("{:?}", row[0]).contains("_Id_seq"), "{row:?}");
+    assert!(format!("{:?}", row[1]).contains("_id_seq"), "{row:?}");
+    assert_eq!(row[2], cassie::types::Value::Null);
+}

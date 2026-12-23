@@ -89,7 +89,7 @@ struct Partition {
     index: Option<KeyIndex<Vec<usize>>>,
     rows: Vec<BatchRow>,
     text_fields: Vec<String>,
-    _memory: QueryMemoryReservation,
+    memory: QueryMemoryReservation,
 }
 
 /// The rows of the source with the names of their text columns.
@@ -264,7 +264,7 @@ impl Partition {
             index: None,
             rows: Vec::new(),
             text_fields,
-            _memory: controls.reserve_query_memory(0)?,
+            memory: controls.reserve_query_memory(0)?,
         };
         let Some(first) = rows.first() else {
             return Ok(Some(partition));
@@ -305,7 +305,7 @@ impl Partition {
                 KeyIndex::<Vec<usize>>::bytes(&values, keys.len())?,
                 mul(values.len(), 4 * size_of::<usize>())?,
             )?;
-            partition._memory = controls.reserve_query_memory(bytes)?;
+            partition.memory = controls.reserve_query_memory(bytes)?;
             let index = KeyIndex::build(
                 &values,
                 keys.len(),
@@ -404,18 +404,14 @@ fn named_rows(
         let Ok(path) = ColumnIdentifierPath::parse(name) else {
             return false;
         };
-        let belongs_to_table = match path.namespace_qualifier() {
-            Some(qualifier) => super::exists_projection::source_claims(
-                &plan.source,
-                &qualifier.to_ascii_lowercase(),
-            ),
-            None => {
-                let column = path.field_lookup_key();
-                is_row_identity_column(&column)
-                    || schema.fields.iter().any(|field| {
-                        ColumnIdentifierPath::reference_matches_stored(&column, &field.name)
-                    })
-            }
+        let belongs_to_table = if let Some(qualifier) = path.namespace_qualifier() {
+            super::exists_projection::source_claims(&plan.source, &qualifier.to_ascii_lowercase())
+        } else {
+            let column = path.field_lookup_key();
+            is_row_identity_column(&column)
+                || schema.fields.iter().any(|field| {
+                    ColumnIdentifierPath::reference_matches_stored(&column, &field.name)
+                })
         };
         !belongs_to_table && outer.get(name).is_some()
     };

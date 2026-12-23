@@ -101,7 +101,7 @@ fn should_answer_from_a_part_of_the_source_as_from_all_of_it() {
         "SELECT sum(o.total) FROM orders o WHERE o.user_id = u.id",
         "SELECT max(o.day) FROM orders o WHERE u.id = o.user_id AND o.total < 20",
         "SELECT count(*) FROM orders o WHERE o.user_id = u.id HAVING count(*) > 12",
-        "SELECT count(DISTINCT o.day) FROM orders WHERE user_id = u.id",
+        "SELECT count(DISTINCT o.day) FROM orders o WHERE user_id = u.id",
         "SELECT string_agg(o.note, ',' ORDER BY o.id) FROM orders o WHERE o.user_id = u.boss AND o.note = u.name",
         // Rows in an order.
         "SELECT o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC, o.id LIMIT 1",
@@ -155,7 +155,7 @@ fn should_answer_from_a_part_of_the_source_as_from_all_of_it() {
                 format!("WITH c AS (SELECT user_id FROM orders WHERE total < 9) SELECT u.id, ARRAY({subquery}) FROM users u ORDER BY u.id"),
                 format!("WITH c AS (SELECT user_id FROM orders WHERE total < 9) SELECT u.id FROM users u WHERE 4 IN ({subquery}) ORDER BY u.id"),
                 format!("WITH c AS (SELECT user_id FROM orders WHERE total < 9) SELECT u.id, EXISTS ({subquery}) FROM users u ORDER BY u.id"),
-                format!("WITH c AS (SELECT user_id FROM orders WHERE total < 9) SELECT u.id, t.* FROM users u LEFT JOIN LATERAL ({subquery}) t ON true ORDER BY u.id, t"),
+                format!("WITH c AS (SELECT user_id FROM orders WHERE total < 9) SELECT u.id, t.v FROM users u LEFT JOIN LATERAL ({subquery}) t(v) ON true ORDER BY 1, 2"),
             ]
         })
         .collect::<Vec<_>>();
@@ -172,6 +172,11 @@ fn should_answer_from_a_part_of_the_source_as_from_all_of_it() {
 
     // Assert
     for (sql, whole, part, named) in answers {
+        // Two queries that fail for the same other reason would prove nothing.
+        if let Err(error) = &whole {
+            let is_meant = error.contains("more than one row") || error.contains("division by");
+            assert!(is_meant, "{error}: {sql}");
+        }
         assert_eq!(whole, part, "without an index: {sql}");
         assert_eq!(whole, named, "with an index: {sql}");
     }

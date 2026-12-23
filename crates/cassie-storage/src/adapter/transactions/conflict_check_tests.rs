@@ -96,6 +96,34 @@ fn should_keep_a_refusal_that_trying_again_cannot_help() {
 }
 
 #[test]
+fn should_not_blame_a_conflict_for_a_refusal_without_a_check() {
+    // Arrange
+    let midge = midge();
+    let family = midge.database_family("postgres").expect("family");
+    let publication = midge.publication.family(family.id());
+    let mut transaction = midge
+        .engine
+        .begin_tx(family.id(), cntryl_midge::TransactionMode::ReadWrite)
+        .expect("begin");
+    let epoch = publication
+        .epochs
+        .observe_write(|| Ok::<_, ()>(()))
+        .expect("place")
+        .1;
+    let mut check = ConflictCheck::starting_at(epoch);
+    check.follow(ConflictPolicy::AbortOnWriteConflict);
+    check.count(0, MAX_CHECKED_BYTES);
+    let _publication = publication.epochs.begin([]);
+
+    // Act
+    let check = check.skip_when_first(&mut transaction, Some(&publication.epochs));
+    let error = check.refusal(MidgeError::ResourceLimit("disk budget".to_owned()));
+
+    // Assert
+    assert!(matches!(error, MidgeError::ResourceLimit(_)), "{error}");
+}
+
+#[test]
 fn should_commit_more_than_midge_can_check_to_cloud_files() {
     // Arrange
     let cache = std::env::temp_dir().join(format!("cassie-conflicts-{}", uuid::Uuid::new_v4()));

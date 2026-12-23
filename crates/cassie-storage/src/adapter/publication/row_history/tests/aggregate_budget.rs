@@ -205,46 +205,45 @@ fn should_admit_either_history_family_alone_at_the_joint_refusal_limit() {
     peer.assert_shared_key_conflict(&peer_capture);
 }
 
+/// How many keys and tables the history holds.
+fn remembered(publication: &DatabasePublication) -> [usize; 2] {
+    let state = publication.row_history.state.lock();
+    [state.entries.len(), state.tables.len()]
+}
+
 #[test]
-fn should_refuse_a_joint_history_allocation_one_byte_below_native_publication() {
+fn should_remember_only_the_table_one_byte_below_a_joint_history_allocation() {
     // Arrange
     let exact = exact_joint_commit_allowance();
     let limited = BothCaptured::new(exact - 1);
     let fitting = BothCaptured::new(exact);
     let first_before = used(&limited.families.first);
     let peer_before = used(&limited.families.peer);
-    let limited_write = limited.families.peer_writer();
-    let fitting_write = fitting.families.peer_writer();
 
     // Act
-    let refused = limited.families.commit(limited_write);
-    let confirmed = fitting.families.commit(fitting_write);
+    for captured in [&limited, &fitting] {
+        captured
+            .families
+            .commit(captured.families.peer_writer())
+            .expect("history never refuses a commit");
+    }
 
     // Assert
-    assert!(matches!(
-        refused,
-        Err(AdapterCommitError::Cassie(CassieError::ResourceLimit(_)))
-    ));
-    assert_eq!(
-        limited.families.rows(FIRST),
-        [Some(FIRST_VALUE.to_vec()), None]
-    );
-    assert_eq!(limited.families.rows(PEER), [Some(SEED.to_vec()), None]);
+    assert_eq!(remembered(&limited.families.peer), [0, 1]);
+    assert_eq!(remembered(&fitting.families.peer), [2, 0]);
+    assert_eq!(remembered(&limited.families.first), [1, 0]);
     assert_eq!(used(&limited.families.first), first_before);
     assert_eq!(used(&limited.families.peer), peer_before);
-    limited.families.assert_shared_key_conflict(&limited.first);
-    assert!(limited
-        .peer
-        .check_keys(
-            [&limited.families.shared_key, &limited.families.new_key].map(Vec::as_slice),
-            &controls().context(),
-        )
-        .is_ok());
-    confirmed.expect("the exact joint allowance admits publication");
-    assert_eq!(
-        fitting.families.rows(PEER),
-        [Some(PEER_VALUE.to_vec()), Some(INSERTED_VALUE.to_vec())]
-    );
+    for captured in [&limited, &fitting] {
+        captured
+            .families
+            .assert_shared_key_conflict(&captured.first);
+        captured.families.assert_shared_key_conflict(&captured.peer);
+        assert_eq!(
+            captured.families.rows(PEER),
+            [Some(PEER_VALUE.to_vec()), Some(INSERTED_VALUE.to_vec())]
+        );
+    }
 }
 
 fn retirement_bytes(family: &DatabasePublication) -> usize {
@@ -279,11 +278,10 @@ fn should_restore_joint_history_capacity_after_snapshot_retirement() {
     let first_before = used(&families.first);
     let peer_before = used(&families.peer);
     let retires = retirement_bytes(&families.first);
-    let rejected = families.commit(families.peer_writer());
-    assert!(matches!(
-        rejected,
-        Err(AdapterCommitError::Cassie(CassieError::ResourceLimit(_)))
-    ));
+    families
+        .commit(families.peer_writer())
+        .expect("history never refuses a commit");
+    assert_eq!(remembered(&families.peer), [0, 1]);
     families.assert_shared_key_conflict(&first);
     let staged = families.first_writer();
     let first_with_staged = used(&families.first);
@@ -351,6 +349,7 @@ fn should_restore_joint_history_capacity_after_snapshot_retirement() {
             .1
     ));
     retried.expect("retired capacity fits the exact retried native mutation");
+    assert_eq!(remembered(&families.peer), [2, 1]);
     assert_eq!(used(&families.first), after_staged);
     assert_eq!(families.rows(FIRST), [Some(FIRST_VALUE.to_vec()), None]);
     assert_eq!(

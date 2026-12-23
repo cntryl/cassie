@@ -1,4 +1,5 @@
 #[cfg(test)]
+use super::row_history::heap_row_relation;
 use super::*;
 use serde_json::json;
 

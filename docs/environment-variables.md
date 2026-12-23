@@ -325,7 +325,7 @@ later durability frontier.
 | `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
 | `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `268435456` (256 MiB) | Accounted memory budget for one query. A finite cgroup caps it at the shared query allowance. |
 | `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
-| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted staging and retained mutation-history limit per physical database family. |
+| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted limit, per physical database family, for listing the rows that commits changed while a `REPEATABLE READ` transaction is open. It never refuses a write: a commit whose rows do not fit is remembered by its tables, and an older `REPEATABLE READ` transaction that writes any row of such a table fails with `40001`. |
 | `CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES` | Unsigned bytes | Effective per-family limit | Combined allowance for the same reservations across all database families. |
 | `CASSIE_MAX_QUERY_WORKERS` | Integer, minimum `1` | `64` | Global concurrent query-worker budget. |
 | `CASSIE_PARALLEL_SCAN_WORKERS` | Unsigned integer | `1` | Scan worker setting used by eligible plans. |

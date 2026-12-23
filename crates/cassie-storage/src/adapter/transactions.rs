@@ -293,18 +293,15 @@ impl AdapterTransaction {
         if !super::key_encoding::is_authoritative_row_key(key) {
             return Ok(None);
         }
-        if self.row_keys.is_none() {
-            let publication = self.publication.as_ref().ok_or_else(|| {
-                CassieError::Unsupported(
-                    "authoritative row mutation requires an observed publication owner".to_owned(),
-                )
-            })?;
-            self.row_keys = Some(publication.row_history.key_log()?);
-        }
-        self.row_keys
-            .as_mut()
-            .expect("prepared key log")
-            .prepare(key)
+        let publication = self.publication.as_ref().ok_or_else(|| {
+            CassieError::Unsupported(
+                "authoritative row mutation requires an observed publication owner".to_owned(),
+            )
+        })?;
+        let keys = self
+            .row_keys
+            .get_or_insert_with(|| publication.row_history.key_log());
+        Ok(Some(keys.prepare(key)))
     }
 
     /// Index entries are cached by probe (`scalar_indexes/probe_cache.rs`),
@@ -318,7 +315,7 @@ impl AdapterTransaction {
     }
 
     fn install_row_mutation(&mut self, key: Option<super::publication::PreparedKey>) {
-        if let Some(keys) = &mut self.row_keys {
+        if let Some((keys, key)) = self.row_keys.as_mut().zip(key) {
             keys.install(key);
         }
     }
@@ -427,7 +424,7 @@ impl AdapterTransaction {
             .map(|publication| Arc::clone(&publication.epochs));
         let submit = || {
             let mut inner = inner;
-            conflicts.skip_when_first(&mut inner, epochs.as_deref());
+            let conflicts = conflicts.skip_when_first(&mut inner, epochs.as_deref());
             commit_native_transaction(
                 inner,
                 options,

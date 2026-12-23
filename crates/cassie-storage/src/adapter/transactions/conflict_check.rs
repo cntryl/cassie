@@ -48,19 +48,22 @@ impl ConflictCheck {
     }
 
     /// Turns the check off when it has nothing to find. Called inside the
-    /// publication mutex, once this commit's publication has begun.
+    /// publication mutex, once this commit's publication has begun. Returns
+    /// the check Midge still makes.
     pub(super) fn skip_when_first(
-        self,
+        mut self,
         transaction: &mut Transaction,
         epochs: Option<&ChangeEpochs>,
-    ) {
+    ) -> Self {
         if self.enabled
             && epochs
                 .zip(self.base)
                 .is_some_and(|(epochs, base)| epochs.is_first_since(base))
         {
             transaction.set_conflict_policy(ConflictPolicy::LastWriteWins);
+            self.enabled = false;
         }
+        self
     }
 
     /// Reports Midge's refusal to check a commit this large as a conflict, so

@@ -1,11 +1,18 @@
 //! Confirmed point mutations retained only for active RR write snapshots.
+//!
+//! The changed keys of a commit are listed within a memory budget. A commit
+//! whose keys do not fit is remembered by the tables it changed instead, so
+//! an older RR writer of such a table fails even if its own row is unchanged,
+//! and no write is refused for what other transactions need to know.
 
+use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
 use super::{AdapterCommitError, CassieError, DatabasePublication};
+use crate::adapter::key_encoding::{row_table, RowTable};
 use crate::adapter::QueryMemoryReservation;
 use cassie_core::request::accounted::allocation::{grow_vec, try_reserve_vec};
 use cassie_core::request::{MemoryBudgetError, RequestMemory};
@@ -19,6 +26,8 @@ struct HistoryState {
     next_registration: u64,
     active: Vec<Capture>,
     entries: Vec<Entry>,
+    /// The latest commit to change each table without listing its keys.
+    tables: BTreeMap<RowTable, u64>,
     budget: usize,
     aggregate: RequestMemory,
     admission: Option<QueryMemoryReservation>,
@@ -41,14 +50,21 @@ struct OwnedKey {
     _memory: QueryMemoryReservation,
 }
 
+/// What one write transaction changed.
 pub(in crate::adapter) struct MutationKeys {
+    tables: Vec<RowTable>,
+    /// Every changed key, or `None` once they did not fit the budget.
+    listed: Option<ListedKeys>,
+}
+
+struct ListedKeys {
     values: Vec<OwnedKey>,
     memory: QueryMemoryReservation,
 }
 
 pub(in crate::adapter) struct PreparedKey {
-    key: OwnedKey,
-    index: usize,
+    table: RowTable,
+    key: Option<OwnedKey>,
 }
 
 pub struct RetainedRowHistory {
@@ -74,6 +90,7 @@ impl RowHistory {
                 next_registration: 0,
                 active: Vec::new(),
                 entries: Vec::new(),
+                tables: BTreeMap::new(),
                 budget,
                 aggregate: aggregate.clone(),
                 admission: None,
@@ -83,17 +100,19 @@ impl RowHistory {
         }
     }
 
-    pub(in crate::adapter) fn key_log(&self) -> Result<MutationKeys, CassieError> {
+    pub(in crate::adapter) fn key_log(&self) -> MutationKeys {
         let mut state = self.state.lock();
-        state.admit_header()?;
-        Ok(MutationKeys {
-            values: Vec::new(),
-            memory: state
-                .admission
-                .as_ref()
-                .expect("admitted history header")
-                .try_sibling(0)?,
-        })
+        let memory = state.admit_header().ok().and_then(|()| {
+            let admission = state.admission.as_ref()?;
+            admission.try_sibling(0).ok()
+        });
+        MutationKeys {
+            tables: Vec::new(),
+            listed: memory.map(|memory| ListedKeys {
+                values: Vec::new(),
+                memory,
+            }),
+        }
     }
 
     pub(in crate::adapter) fn register(
@@ -139,7 +158,7 @@ impl RowHistory {
         mut keys: MutationKeys,
         operation: impl FnOnce() -> Result<(), cntryl_midge::MidgeError>,
     ) -> Result<(), AdapterCommitError> {
-        if keys.values.is_empty() {
+        if !keys.has_keys() {
             return operation().map_err(AdapterCommitError::Native);
         }
         let mut state = self.state.lock();
@@ -147,39 +166,23 @@ impl RowHistory {
             .sequence
             .checked_add(1)
             .ok_or_else(|| AdapterCommitError::Cassie(sequence_exhausted()))?;
-        if !state.active.is_empty() {
-            let new_keys = keys
-                .values
-                .iter()
-                .filter(|key| {
-                    state
-                        .entries
-                        .binary_search_by(|entry| entry.key.value.cmp(&key.value))
-                        .is_err()
-                })
-                .count();
-            let HistoryState {
-                entries,
-                entries_memory,
-                ..
-            } = &mut *state;
-            grow_vec(
-                entries,
-                new_keys,
-                entries_memory.as_mut().expect("admitted history directory"),
-            )
-            .map_err(|error| AdapterCommitError::Cassie(error.into()))?;
+        let is_watched = !state.active.is_empty();
+        if is_watched {
+            if let Some(listed) = &mut keys.listed {
+                listed.sort();
+                if state.make_room(&listed.values).is_err() {
+                    keys.listed = None;
+                }
+            }
         }
         operation().map_err(AdapterCommitError::Native)?;
         state.sequence = sequence;
-        if !state.active.is_empty() {
-            for key in keys.values.drain(..) {
-                match state
-                    .entries
-                    .binary_search_by(|entry| entry.key.value.cmp(&key.value))
-                {
-                    Ok(index) => state.entries[index].sequence = sequence,
-                    Err(index) => state.entries.insert(index, Entry { key, sequence }),
+        if is_watched {
+            if let Some(listed) = keys.listed {
+                state.install(listed.values, sequence);
+            } else {
+                for table in keys.tables {
+                    state.tables.insert(table, sequence);
                 }
             }
         }
@@ -208,10 +211,55 @@ impl HistoryState {
         Ok(())
     }
 
+    /// Admits the entries that `keys`, sorted and distinct, would add.
+    fn make_room(&mut self, keys: &[OwnedKey]) -> Result<(), CassieError> {
+        let added = keys
+            .iter()
+            .filter(|key| self.position(&key.value).is_err())
+            .count();
+        let memory = self
+            .entries_memory
+            .as_mut()
+            .expect("admitted history directory");
+        grow_vec(&mut self.entries, added, memory)?;
+        Ok(())
+    }
+
+    /// Records `keys`, which [`Self::make_room`] admitted, at `sequence`.
+    fn install(&mut self, keys: Vec<OwnedKey>, sequence: u64) {
+        let known = self.entries.len();
+        for key in keys {
+            let position =
+                self.entries[..known].binary_search_by(|entry| entry.key.value.cmp(&key.value));
+            match position {
+                Ok(index) => self.entries[index].sequence = sequence,
+                Err(_) => self.entries.push(Entry { key, sequence }),
+            }
+        }
+        if self.entries.len() > known {
+            self.entries
+                .sort_unstable_by(|left, right| left.key.value.cmp(&right.key.value));
+        }
+    }
+
+    fn position(&self, key: &[u8]) -> Result<usize, usize> {
+        self.entries
+            .binary_search_by(|entry| entry.key.value.as_slice().cmp(key))
+    }
+
+    /// The latest commit that changed `key`, or may have.
+    fn last_change(&self, key: &[u8]) -> Option<u64> {
+        let listed = self.position(key).ok();
+        let listed = listed.map(|index| self.entries[index].sequence);
+        listed.max(self.tables.get(&row_table(key)).copied())
+    }
+
     fn prune(&mut self) {
         if let Some(oldest) = self.active.iter().map(|capture| capture.sequence).min() {
             self.entries.retain(|entry| entry.sequence > oldest);
+            self.tables.retain(|_, sequence| *sequence > oldest);
         } else {
+            self.tables = BTreeMap::new();
             self.entries = Vec::new();
             self.entries_memory
                 .as_mut()
@@ -226,6 +274,25 @@ impl HistoryState {
     }
 }
 
+impl ListedKeys {
+    fn admit(&mut self, key: &[u8]) -> Result<OwnedKey, CassieError> {
+        let (mut value, memory) = try_reserve_vec(key.len(), &self.memory)?;
+        value.extend_from_slice(key);
+        grow_vec(&mut self.values, 1, &mut self.memory)?;
+        Ok(OwnedKey {
+            value,
+            _memory: memory,
+        })
+    }
+
+    fn sort(&mut self) {
+        self.values
+            .sort_unstable_by(|left, right| left.value.cmp(&right.value));
+        self.values
+            .dedup_by(|later, earlier| later.value == earlier.value);
+    }
+}
+
 impl MutationKeys {
     /// The heap changes these keys publish, plus a family-wide change for
     /// `heap_ranges`. A heap key without a relation, or a legacy document,
@@ -235,49 +302,44 @@ impl MutationKeys {
         &self,
         heap_ranges: bool,
     ) -> impl Iterator<Item = super::HeapChange> + '_ {
-        use crate::adapter::key_encoding::{
-            heap_row_relation, is_heap_row_space_key, is_legacy_document_key,
-        };
-        self.values
+        self.tables
             .iter()
-            .filter(|key| is_heap_row_space_key(&key.value) || is_legacy_document_key(&key.value))
-            .map(|key| {
-                heap_row_relation(&key.value)
-                    .map_or(super::HeapChange::Family, super::HeapChange::Relation)
+            .filter_map(|table| match table {
+                RowTable::Heap(relation) => Some(super::HeapChange::Relation(*relation)),
+                RowTable::Unknown => Some(super::HeapChange::Family),
+                RowTable::ColumnStore(_) => None,
             })
             .chain(heap_ranges.then_some(super::HeapChange::Family))
     }
 
-    #[cfg(any(test, feature = "storage-test-hooks"))]
     pub(in crate::adapter) fn has_keys(&self) -> bool {
-        !self.values.is_empty()
+        !self.tables.is_empty()
     }
 
-    pub(in crate::adapter) fn prepare(
-        &mut self,
-        key: &[u8],
-    ) -> Result<Option<PreparedKey>, CassieError> {
-        let Err(index) = self
-            .values
-            .binary_search_by(|entry| entry.value.as_slice().cmp(key))
-        else {
-            return Ok(None);
+    /// Copies `key` for [`Self::install`], which records it once the native
+    /// transaction has accepted its write.
+    pub(in crate::adapter) fn prepare(&mut self, key: &[u8]) -> PreparedKey {
+        let table = row_table(key);
+        let Some(listed) = &mut self.listed else {
+            return PreparedKey { table, key: None };
         };
-        let (mut value, memory) = try_reserve_vec(key.len(), &self.memory)?;
-        value.extend_from_slice(key);
-        grow_vec(&mut self.values, 1, &mut self.memory)?;
-        Ok(Some(PreparedKey {
-            key: OwnedKey {
-                value,
-                _memory: memory,
-            },
-            index,
-        }))
+        let is_repeated = listed.values.last().is_some_and(|last| last.value == key);
+        let admitted = (!is_repeated).then(|| listed.admit(key)).transpose();
+        PreparedKey {
+            table,
+            key: admitted.unwrap_or_else(|_| {
+                self.listed = None;
+                None
+            }),
+        }
     }
 
-    pub(in crate::adapter) fn install(&mut self, key: Option<PreparedKey>) {
-        if let Some(key) = key {
-            self.values.insert(key.index, key.key);
+    pub(in crate::adapter) fn install(&mut self, prepared: PreparedKey) {
+        if !self.tables.contains(&prepared.table) {
+            self.tables.push(prepared.table);
+        }
+        if let Some((listed, key)) = self.listed.as_mut().zip(prepared.key) {
+            listed.values.push(key);
         }
     }
 }
@@ -324,9 +386,8 @@ impl RetainedRowHistory {
         let state = self.publication.row_history.state.lock();
         for key in keys {
             if state
-                .entries
-                .binary_search_by(|entry| entry.key.value.as_slice().cmp(key))
-                .is_ok_and(|index| state.entries[index].sequence > self.sequence)
+                .last_change(key)
+                .is_some_and(|changed| changed > self.sequence)
             {
                 return Err(CassieError::Transaction {
                     kind: crate::adapter::TransactionErrorKind::SerializationFailure,

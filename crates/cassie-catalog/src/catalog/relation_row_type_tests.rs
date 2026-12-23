@@ -137,6 +137,39 @@ fn should_follow_the_recorded_revision_of_the_row_type() {
     assert_eq!(descriptor.revision, 5);
 }
 
+fn revision(catalog: &Catalog, table: &str) -> u64 {
+    catalog
+        .get_collection(table)
+        .expect("registered table")
+        .row_type_revision
+}
+
+#[test]
+fn should_keep_the_highest_revision_when_an_older_alteration_ends_last() {
+    // Arrange
+    let catalog = catalog_with_table(7);
+    catalog.raise_row_type_revision("cassie.public.items", 7, 3);
+
+    // Act
+    catalog.raise_row_type_revision("cassie.public.items", 7, 2);
+
+    // Assert
+    assert_eq!(revision(&catalog, "cassie.public.items"), 3);
+}
+
+#[test]
+fn should_raise_the_revision_of_a_table_that_lost_its_name_to_another() {
+    // Arrange
+    let catalog = catalog_with_tables(&[("items", 10), ("orders", 20)]);
+
+    // Act
+    catalog.raise_row_type_revision("cassie.public.items", 20, 4);
+
+    // Assert
+    assert_eq!(revision(&catalog, "cassie.public.items"), 1);
+    assert_eq!(revision(&catalog, "cassie.public.orders"), 4);
+}
+
 #[test]
 fn should_resolve_a_table_name_through_the_search_order() {
     // Arrange

@@ -29,6 +29,32 @@ impl Catalog {
         }
         self.bump_version();
     }
+
+    /// Raises the layout revision of the table with `storage_id`, which the
+    /// caller found under the name `canonical`.
+    ///
+    /// Alterations outside a transaction can overlap, so an older one may come
+    /// last. The revision never falls, and another table that has taken over the
+    /// name meanwhile keeps its own (#2011).
+    pub fn raise_row_type_revision(&self, canonical: &str, storage_id: u64, revision: u64) {
+        {
+            let mut collections = self.state.collections().write();
+            let keeps_name = collections
+                .get(canonical)
+                .is_some_and(|collection| collection.storage_id == storage_id);
+            let collection = if keeps_name {
+                collections.get_mut(canonical)
+            } else {
+                collections
+                    .values_mut()
+                    .find(|collection| collection.storage_id == storage_id)
+            };
+            if let Some(collection) = collection {
+                collection.row_type_revision = collection.row_type_revision.max(revision);
+            }
+        }
+        self.bump_version();
+    }
 }
 
 #[cfg(test)]

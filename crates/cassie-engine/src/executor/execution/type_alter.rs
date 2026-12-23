@@ -550,9 +550,11 @@ pub(super) fn refresh_relation_row_type(
         .projection_metadata(&collection.name)
         .map_err(QueryError::from)?
     {
-        cassie
-            .catalog
-            .set_row_type_revision(&collection.name, u64::from(projection.schema_version));
+        cassie.catalog.raise_row_type_revision(
+            &collection.name,
+            storage_id,
+            u64::from(projection.schema_version),
+        );
     }
     let Some(row_type) = cassie_catalog::user_types::relation_row_type_unconstrained(
         &cassie.catalog,

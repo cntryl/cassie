@@ -9,9 +9,13 @@ use crate::sql::ColumnIdentifierPath;
 use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use cassie_runtime::CassieError;
 
+/// Checks that every column beside an aggregate is grouped. A column that is
+/// not among `own_fields` belongs to an outer query, whose row stays the same
+/// for all groups. Without `own_fields` there is no outer query.
 pub(super) fn validate(
     select: &SelectStatement,
     projection_aliases: &HashSet<String>,
+    own_fields: Option<&HashSet<String>>,
 ) -> Result<(), CassieError> {
     let group_by = select.group_by.as_slice();
     if group_by.is_empty()
@@ -38,21 +42,21 @@ pub(super) fn validate(
             SelectItem::Expr { expr, .. } => expr.clone(),
             SelectItem::WindowFunction { function, .. } => {
                 for input in window_inputs(function) {
-                    reject_ungrouped_column(input, group_by)?;
+                    reject_ungrouped_column(input, group_by, own_fields)?;
                 }
                 continue;
             }
         };
-        reject_ungrouped_column(&expression, group_by)?;
+        reject_ungrouped_column(&expression, group_by, own_fields)?;
     }
     if let Some(having) = &select.having {
-        reject_ungrouped_column(having, group_by)?;
+        reject_ungrouped_column(having, group_by, own_fields)?;
     }
     for order in &select.order {
         let names_output = matches!(&order.expr, Expr::Column(name)
             if names_projection_output(select, projection_aliases, name));
         if !names_output && !matches!(order.expr, Expr::IntegerLiteral(_)) {
-            reject_ungrouped_column(&order.expr, group_by)?;
+            reject_ungrouped_column(&order.expr, group_by, own_fields)?;
         }
     }
     Ok(())
@@ -184,8 +188,12 @@ fn projection_alias(item: &SelectItem) -> Option<&str> {
     }
 }
 
-fn reject_ungrouped_column(expr: &Expr, group_by: &[Expr]) -> Result<(), CassieError> {
-    match first_ungrouped_column(expr, group_by) {
+fn reject_ungrouped_column(
+    expr: &Expr,
+    group_by: &[Expr],
+    own_fields: Option<&HashSet<String>>,
+) -> Result<(), CassieError> {
+    match first_ungrouped_column(expr, group_by, own_fields) {
         Some(column) => Err(cassie_runtime::DiagnosticError::new(
             "42803",
             format!(
@@ -197,19 +205,31 @@ fn reject_ungrouped_column(expr: &Expr, group_by: &[Expr]) -> Result<(), CassieE
     }
 }
 
-fn first_ungrouped_column<'a>(expr: &'a Expr, group_by: &[Expr]) -> Option<&'a str> {
+fn first_ungrouped_column<'a>(
+    expr: &'a Expr,
+    group_by: &[Expr],
+    own_fields: Option<&HashSet<String>>,
+) -> Option<&'a str> {
     if group_by.iter().any(|grouped| grouped.structurally_eq(expr)) {
         return None;
     }
     match expr {
+        Expr::Column(column) if own_fields.is_some_and(|own| is_outer(column, own)) => None,
         Expr::Column(column) => Some(column),
         Expr::Function(function)
             if crate::sql::functions::is_aggregate_function(&function.name) =>
         {
             None
         }
-        _ => expr.find_map_child(|child| first_ungrouped_column(child, group_by)),
+        _ => expr.find_map_child(|child| first_ungrouped_column(child, group_by, own_fields)),
     }
+}
+
+fn is_outer(column: &str, own_fields: &HashSet<String>) -> bool {
+    matches!(
+        super::references::validate_column_reference(column, own_fields, &HashSet::new(), false),
+        Err(CassieError::UndefinedColumn(_))
+    )
 }
 
 pub(super) fn expand_primary_key_dependent_columns(

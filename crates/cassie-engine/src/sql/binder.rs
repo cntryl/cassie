@@ -178,6 +178,7 @@ mod set_width;
 mod source_schema;
 #[path = "binder/subquery_types.rs"]
 mod subquery_types;
+pub(super) use subquery_types::{has_computed_sublink, typed_source};
 #[path = "binder/unknown_literals.rs"]
 mod unknown_literals;
 #[path = "binder/validation.rs"]

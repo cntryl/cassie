@@ -1,11 +1,14 @@
 //! One-child-at-a-time transformation in SELECT analysis order.
 
 use crate::catalog::{Catalog, FunctionInputScope};
+use crate::sql::binder::{has_computed_sublink, typed_source};
+use crate::sql::parse_analysis::select_clone_bytes;
 use crate::sql::{ast, functions as sql_functions, FieldTypeMap, QueryStatement};
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_binder::BindingContext;
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use std::collections::HashMap;
 
-use super::admission::{check_controls, reserve_vector, ReservedVector};
+use super::admission::{check_controls, memory_error, reserve_vector, ReservedVector};
 use super::diagnostics::BooleanConstruct;
 use super::occurrences::{Occurrences, PrivateParameterTypeInput, Summary};
 use super::ParameterAdmissionError;
@@ -206,8 +209,9 @@ impl<'a, 'c> Fold<'a, 'c> {
                     &user_functions,
                 )
             } else {
+                let typed = self.typed_source(select)?;
                 crate::sql::source_field_type_map_with_parameters(
-                    &select.source,
+                    typed.as_ref().map_or(&select.source, |(source, _)| source),
                     &select.ctes,
                     self.catalog,
                     &self.occurrences.slots.values,
@@ -416,6 +420,33 @@ impl<'a, 'c> Fold<'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// The source of `select` with the types of the subqueries that compute
+    /// its columns, if there are any.
+    fn typed_source(
+        &self,
+        select: &ast::SelectStatement,
+    ) -> Result<Option<(ast::QuerySource, QueryMemoryReservation)>, ParameterAdmissionError> {
+        if !has_computed_sublink(&select.source) {
+            return Ok(None);
+        }
+        let memory = select_clone_bytes(select, self.controls)
+            .and_then(|bytes| self.controls.reserve_query_memory(bytes))
+            .map_err(|error| {
+                check_controls(self.controls)
+                    .err()
+                    .unwrap_or_else(|| memory_error(error))
+            })?;
+        let context = self.scope.map_or_else(BindingContext::default, |scope| {
+            let (database, path) = (scope.database, scope.search_path.to_vec());
+            if scope.enforce_database_scope {
+                BindingContext::scoped(database, path)
+            } else {
+                BindingContext::unscoped(database, path)
+            }
+        });
+        Ok(Some((typed_source(select, self.catalog, &context), memory)))
     }
 
     fn fields(&self, context: usize) -> &FieldTypeMap {

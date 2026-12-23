@@ -600,7 +600,7 @@ pub(super) fn execute_source_query_with_outer_row(
         None
     };
     let plan = grouped_subqueries.as_ref().unwrap_or(plan);
-    batches = apply_aggregate_phase(&phase_env, batches, plan, cte_context)?;
+    batches = phases::aggregate(&phase_env, batches, plan, cte_context, outer_row)?;
     batches = phases::window(env, cte_context, batches, plan, search_context.as_ref())?;
     batches = phases::sort(env, cte_context, batches, plan, search_context.as_ref())?;
     let batches = if super::exists_projection::contains_routine_subquery(
@@ -827,36 +827,6 @@ fn apply_filter_phase(
     )?;
     settle_batches(controls, &mut batches)?;
     Ok(batches)
-}
-
-fn apply_aggregate_phase(
-    env: &PhaseExecutionEnv<'_>,
-    batches: Vec<Batch>,
-    plan: &LogicalPlan,
-    cte_context: &CteContext,
-) -> Result<Vec<Batch>, QueryError> {
-    if !plan_uses_aggregate(plan) {
-        return Ok(batches);
-    }
-    let mut batches =
-        aggregate_exec::aggregate_query_batches(env.cassie, batches, &env.aggregate_context(plan))?;
-    settle_batches(env.controls, &mut batches)?;
-    super::exists_phase::having(
-        &SourceExecutionEnv {
-            cassie: env.cassie,
-            session: env.session,
-            binding_context: env.binding_context,
-            user_functions: env.user_functions,
-            params: env.params,
-            parameter_type_oids: env.parameter_type_oids,
-            controls: env.controls,
-            columns: None,
-        },
-        cte_context,
-        plan,
-        batches,
-        env.search_context,
-    )
 }
 
 fn finalize_plan_rows(

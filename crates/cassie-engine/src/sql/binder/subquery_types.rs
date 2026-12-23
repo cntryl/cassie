@@ -52,7 +52,11 @@ fn annotate_with(
     if !statement_has_sublink(&statement.statement) {
         return Ok(());
     }
-    let scope = Scope {
+    scope(catalog, context, bound).statement(&mut statement.statement, &HashMap::new(), None)
+}
+
+fn scope<'a>(catalog: &'a Catalog, context: &BindingContext, bound: bool) -> Scope<'a> {
+    Scope {
         bound,
         catalog,
         functions: crate::catalog::function_resolution::functions_for_scope(
@@ -61,8 +65,93 @@ fn annotate_with(
             &context.search_path,
             context.scopes_database_objects(),
         ),
+    }
+}
+
+/// The source of `select` with a type on every sublink that computes a column
+/// of a derived table, for a reader of the statement before it is bound.
+///
+/// A sublink that cannot be typed yet is unknown. Binding decides its type, so
+/// the reader must not take its column for text.
+pub(in crate::sql) fn typed_source(
+    select: &SelectStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> QuerySource {
+    let mut typed = SelectStatement {
+        source: select.source.clone(),
+        ctes: select.ctes.clone(),
+        recursive: select.recursive,
+        distinct: false,
+        distinct_on: Vec::new(),
+        projection: Vec::new(),
+        filter: None,
+        group_by: Vec::new(),
+        grouping_subtotal: false,
+        having: None,
+        order: Vec::new(),
+        limit: None,
+        offset: None,
+        set: None,
     };
-    scope.statement(&mut statement.statement, &HashMap::new(), None)
+    let _ = scope(catalog, context, false).select(&mut typed, &HashMap::new(), None);
+    mark_unknown_sublinks(&mut typed.source);
+    typed.source
+}
+
+/// Whether a sublink computes a column of a derived table in `source`.
+pub(in crate::sql) fn has_computed_sublink(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Aliased { source, .. } => has_computed_sublink(source),
+        QuerySource::Join { left, right, .. } => {
+            has_computed_sublink(left) || has_computed_sublink(right)
+        }
+        QuerySource::Subquery { select, .. } => {
+            select.projection.iter().any(|item| match item {
+                SelectItem::Expr { expr, .. } => expr.contains_subquery(),
+                SelectItem::Function { function, .. } => {
+                    function.expressions().any(Expr::contains_subquery)
+                }
+                _ => false,
+            }) || has_computed_sublink(&select.source)
+        }
+        _ => false,
+    }
+}
+
+fn mark_unknown_sublinks(source: &mut QuerySource) {
+    fn expression(expr: &mut Expr) -> Result<(), std::convert::Infallible> {
+        if let Expr::Subquery(subquery) = expr {
+            subquery
+                .data_type
+                .get_or_insert(crate::types::DataType::Null);
+        }
+        expr.try_visit_children_mut(expression)
+    }
+    match source {
+        QuerySource::Aliased { source, .. } => mark_unknown_sublinks(source),
+        QuerySource::Join { left, right, .. } => {
+            mark_unknown_sublinks(left);
+            mark_unknown_sublinks(right);
+        }
+        QuerySource::Subquery { select, .. } => {
+            for item in &mut select.projection {
+                match item {
+                    SelectItem::Expr { expr, .. } => {
+                        let Ok(()) = expression(expr);
+                    }
+                    SelectItem::Function { function, .. } => {
+                        for argument in function.expressions_mut() {
+                            let Ok(()) = expression(argument);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            mark_unknown_sublinks(&mut select.source);
+        }
+        _ => {}
+    }
 }
 
 /// Sublinks are rare; a serialized scan avoids walking every clause twice.

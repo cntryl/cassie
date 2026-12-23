@@ -183,3 +183,56 @@ fn should_prefer_a_column_to_a_relation_of_the_same_name() {
         ],
     );
 }
+
+#[test]
+fn should_keep_every_column_of_a_derived_row_whose_names_repeat() {
+    // Arrange
+    let fixture = fixture("whole-row-json-repeated");
+    for sql in [
+        "CREATE TABLE p1 (k INT PRIMARY KEY, c INT)",
+        "CREATE TABLE p2 (k INT PRIMARY KEY, c INT)",
+        "CREATE TABLE p3 (k INT PRIMARY KEY, c INT)",
+        "INSERT INTO p1 VALUES (1, 2)",
+        "INSERT INTO p2 VALUES (2, 3)",
+        "INSERT INTO p3 VALUES (3, 4)",
+    ] {
+        fixture.execute(sql).expect(sql);
+    }
+    let plain = "p1 JOIN p2 ON p2.k = p1.c JOIN p3 ON p3.k = p2.c";
+    let aliased = "p1 a JOIN p2 b ON b.k = a.c JOIN p3 d ON d.k = b.c";
+    let comma = "p1, p2, p3 WHERE p2.k = p1.c AND p3.k = p2.c";
+    let columns = "p1.k, p1.c, p2.k, p2.c, p3.k, p3.c";
+    let row = r#"{"k":1,"c":2,"k":2,"c":3,"k":3,"c":4}"#;
+
+    // Act
+    let listed = answer(
+        &fixture,
+        &format!("SELECT row_to_json(q)::text FROM (SELECT {columns} FROM {plain}) q"),
+    );
+    let starred = [plain, aliased, comma].map(|from| {
+        let derived = format!("FROM (SELECT * FROM {from}) q");
+        [
+            answer(
+                &fixture,
+                &format!(
+                    "SELECT to_jsonb(q) - 'id' - '_id' = '{{\"k\": 3, \"c\": 4}}'::jsonb {derived}"
+                ),
+            ),
+            answer(&fixture, &format!("SELECT count(q)::text {derived}")),
+            answer(
+                &fixture,
+                &format!("SELECT json_array_length(json_agg(q))::text {derived}"),
+            ),
+            answer(
+                &fixture,
+                &format!("WITH q AS (SELECT * FROM {from}) SELECT to_jsonb(q) ->> 'k' FROM q"),
+            ),
+        ]
+    });
+
+    // Assert
+    assert_eq!(listed, row);
+    for answers in starred {
+        assert_eq!(answers, ["Bool(true)", "1", "1", "3"]);
+    }
+}

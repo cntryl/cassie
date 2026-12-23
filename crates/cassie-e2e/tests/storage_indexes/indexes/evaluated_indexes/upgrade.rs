@@ -576,3 +576,45 @@ fn should_follow_a_rename_that_an_earlier_release_missed() {
     assert_eq!([duplicate, unknown], [DUPLICATE, "ok"]);
     assert_eq!(by_note, [1, 4]);
 }
+
+#[test]
+fn should_rebuild_more_old_indexes_than_storage_takes_flushes_at_once() {
+    // Arrange
+    let database = Database::new("evaluated-index-many");
+    let old = database.start();
+    let tables = (1..=40).map(|n| format!("s{n}")).collect::<Vec<_>>();
+    for table in &tables {
+        old.rows(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY, email TEXT)"
+        ));
+        old.rows(&format!(
+            "INSERT INTO {table} VALUES (1, 'Ann@x'), (2, 'bob@x')"
+        ));
+        old.rows(&format!(
+            "CREATE UNIQUE INDEX {table}_u ON {table} (lower(email))"
+        ));
+        old.make_old(table, &format!("{table}_u"), |_| ());
+    }
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let outcomes = tables
+        .iter()
+        .map(|table| {
+            [
+                "INSERT INTO $ VALUES (3, 'new@x')",
+                "INSERT INTO $ VALUES (4, 'ANN@x')",
+            ]
+            .map(|sql| server.outcome(&sql.replace('$', table)))
+        })
+        .collect::<Vec<_>>();
+    let rebuilt_again = tables
+        .iter()
+        .map(|table| server.outcome(&format!("REINDEX INDEX {table}_u")))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(outcomes, vec![["ok", DUPLICATE]; tables.len()]);
+    assert_eq!(rebuilt_again, vec!["ok"; tables.len()]);
+}

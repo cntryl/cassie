@@ -189,14 +189,13 @@ fn serial_sequence(args: &[Value], session: &CassieSession) -> Result<Value, Cas
     let Some(table) = scope.relation_canonical_name(oid) else {
         return Ok(Value::Null);
     };
-    let column = column.trim_matches('"');
     let owned = catalog
         .list_sequences()
         .into_iter()
         .find(|sequence| {
             sequence.owned_by.as_ref().is_some_and(|owner| {
                 qualified(&owner.table, &context.database).eq_ignore_ascii_case(&table)
-                    && owner.column.eq_ignore_ascii_case(column)
+                    && owner.column == *column
             })
         })
         .map(|sequence| sequence.name)
@@ -205,8 +204,7 @@ fn serial_sequence(args: &[Value], session: &CassieSession) -> Result<Value, Cas
                 .get_constraints(&table)
                 .into_iter()
                 .find(|constraint| {
-                    constraint.field.eq_ignore_ascii_case(column)
-                        && constraint.default_sequence_owned.is_owned()
+                    constraint.field == *column && constraint.default_sequence_owned.is_owned()
                 })
                 .and_then(|constraint| constraint.default_sequence)
         });

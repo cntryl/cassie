@@ -143,16 +143,10 @@ impl AggregateAccumulator {
             Self::AnyValue {
                 selected: Some(value),
             } => inline.saturating_add(value_retained_bytes(value)),
-            Self::StringAgg { value: Some(value) } => inline.saturating_add(value.len()),
-            Self::Collection { values, .. } => inline.saturating_add(
-                values
-                    .iter()
-                    .map(|(a, b)| {
-                        value_retained_bytes(a)
-                            .saturating_add(b.as_ref().map_or(0, value_retained_bytes))
-                    })
-                    .sum::<usize>(),
-            ),
+            Self::StringAgg { value: Some(value) } => inline.saturating_add(value.capacity()),
+            Self::Collection { values, .. } => {
+                inline.saturating_add(collected_values_bytes(values))
+            }
             Self::Regression(_) => {
                 inline.saturating_add(RegressionAccumulator::retained_heap_bytes())
             }
@@ -551,19 +545,8 @@ impl AggregateAccumulator {
                 cassie_runtime::memory::retained::value_clone_bytes(value)?,
                 key.as_ref().map_or(0, SemanticValue::estimated_bytes),
             )?,
-            Self::StringAgg { value: Some(value) } => value.len(),
-            Self::Collection { values, .. } => values
-                .iter()
-                .map(|(a, b)| {
-                    value_retained_bytes(a)
-                        .saturating_add(b.as_ref().map_or(0, value_retained_bytes))
-                })
-                .sum::<usize>()
-                .saturating_add(
-                    values
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<(Value, Option<Value>)>()),
-                ),
+            Self::StringAgg { value: Some(value) } => value.capacity(),
+            Self::Collection { values, .. } => collected_values_bytes(values),
             Self::AnyValue {
                 selected: Some(value),
             } => cassie_runtime::memory::retained::value_clone_bytes(value)?,
@@ -573,8 +556,29 @@ impl AggregateAccumulator {
         })
     }
 
-    pub(super) fn collection_growth_bytes(&self) -> usize {
+    /// What adding `value` allocates besides the value itself.
+    pub(super) fn growth_bytes(&self, value: &Value, delimiter: Option<&Value>) -> usize {
         match self {
+            Self::StringAgg { value: held } => {
+                let text = |value: &Value| match value {
+                    Value::String(text) => text.len(),
+                    _ => 0,
+                };
+                let (length, capacity) = held
+                    .as_ref()
+                    .map_or((0, 0), |held| (held.len(), held.capacity()));
+                let needed = length
+                    .saturating_add(text(value))
+                    .saturating_add(delimiter.map_or(0, text))
+                    .saturating_add(2);
+                // The text moves to an allocation of at least twice the size, and
+                // the smallest one holds eight bytes.
+                if needed > capacity {
+                    needed.max(capacity.saturating_mul(2)).max(8)
+                } else {
+                    0
+                }
+            }
             Self::Collection { values, .. } if values.len() == values.capacity() => values
                 .capacity()
                 .max(2)
@@ -762,6 +766,20 @@ fn duplicate_key_diagnostic_json(value: &Value) -> serde_json::Value {
     }
 }
 
+fn collected_values_bytes(values: &Vec<(Value, Option<Value>)>) -> usize {
+    values
+        .iter()
+        .map(|(a, b)| {
+            value_retained_bytes(a).saturating_add(b.as_ref().map_or(0, value_retained_bytes))
+        })
+        .sum::<usize>()
+        .saturating_add(
+            values
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(Value, Option<Value>)>()),
+        )
+}
+
 /// Appends one collected pair and reports what only that added.
 fn push_collected(
     values: &mut Vec<(Value, Option<Value>)>,
@@ -886,7 +904,7 @@ fn update_string_aggregate(
             value_hex
                 .len()
                 .saturating_add(if had_value { delimiter_hex.len() } else { 0 });
-        let before = output.as_ref().map_or(0, String::len);
+        let before = output.as_ref().map_or(0, String::capacity);
         let output = output.get_or_insert_with(|| String::from("\\x"));
         output.try_reserve(additional).map_err(|error| {
             CassieError::ResourceLimit(format!(
@@ -899,7 +917,7 @@ fn update_string_aggregate(
         output.push_str(value_hex);
         return Ok(RetainedChange {
             before,
-            after: output.len(),
+            after: output.capacity(),
         });
     }
     let had_value = output.is_some();
@@ -908,7 +926,7 @@ fn update_string_aggregate(
         .checked_add(value.len())
         .ok_or_else(string_aggregate_size_error)?;
     let output = output.get_or_insert_with(String::new);
-    let before = output.len();
+    let before = output.capacity();
     output
         .try_reserve(additional_bytes)
         .map_err(|_| string_aggregate_size_error())?;
@@ -918,7 +936,7 @@ fn update_string_aggregate(
     output.push_str(&value);
     Ok(RetainedChange {
         before,
-        after: output.len(),
+        after: output.capacity(),
     })
 }
 

@@ -64,40 +64,38 @@ pub(crate) fn project_rows<R>(
 where
     R: RowAccess,
 {
-    project_rows_resolving_exists(
+    project_rows_charging(
         rows,
         projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-        None,
+        &filter::evaluation::ProjectionValueContext {
+            params,
+            search: search_context,
+            functions: user_functions,
+            session,
+            resolver: None,
+        },
+        &mut |_| Ok(()),
     )
 }
 
-pub(crate) fn project_rows_resolving_exists<R>(
+/// Told of each value an expression computes before the next one is computed.
+pub(crate) type ValueCharge<'a> = dyn FnMut(&Value) -> Result<(), QueryError> + 'a;
+
+fn project_rows_charging<R>(
     rows: Vec<R>,
     projection: &[SelectItem],
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &std::collections::HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    resolver: Option<&filter::ExistsResolver<'_>>,
+    evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+    charge: &mut ValueCharge<'_>,
 ) -> Result<Vec<BatchRow>, QueryError>
 where
     R: RowAccess,
 {
+    let (params, user_functions, session) =
+        (evaluation.params, evaluation.functions, evaluation.session);
     let ops = compile_projection_ops(projection);
     let retain_evaluation_memory =
         character_casts::required(&ops) || scalar_resources::requires_owner(&ops);
     let retain_object_keys = json_object_keys::requires_owner(projection);
-    let evaluation = filter::evaluation::ProjectionValueContext {
-        params,
-        search: search_context,
-        functions: user_functions,
-        session,
-        resolver,
-    };
     let mut out = Vec::with_capacity(rows.len());
     let mut output = output_row::OutputRows::default();
     for row in rows {
@@ -156,8 +154,9 @@ where
                         expr,
                         precomputed_key.as_deref(),
                         &cast_memory,
-                        &evaluation,
+                        evaluation,
                     )?;
+                    charge(&value)?;
                     projected.push((key.clone(), value));
                 }
                 ProjectionOp::WindowFunction { key, source } => {
@@ -279,6 +278,7 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn project_batches(
     batches: Vec<Batch>,
     projection: &[SelectItem],
@@ -287,9 +287,30 @@ pub(crate) fn project_batches(
     user_functions: &std::collections::HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
 ) -> Result<Vec<Batch>, QueryError> {
+    project_batches_charging(
+        batches,
+        projection,
+        &filter::evaluation::ProjectionValueContext {
+            params,
+            search: search_context,
+            functions: user_functions,
+            session,
+            resolver: None,
+        },
+        &mut |_| Ok(()),
+    )
+}
+
+pub(crate) fn project_batches_charging(
+    batches: Vec<Batch>,
+    projection: &[SelectItem],
+    evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+    charge: &mut ValueCharge<'_>,
+) -> Result<Vec<Batch>, QueryError> {
     check_projection_build_failure_point()?;
     let ops = compile_projection_ops(projection);
-    if ops.iter().all(ProjectionOp::can_move_owned)
+    if evaluation.resolver.is_none()
+        && ops.iter().all(ProjectionOp::can_move_owned)
         && owned_sources_are_distinct(&ops)
         && batches.iter().all(|batch| {
             batch
@@ -305,16 +326,7 @@ pub(crate) fn project_batches(
 
     batches
         .into_iter()
-        .map(|batch| {
-            project_rows(
-                batch,
-                projection,
-                params,
-                search_context,
-                user_functions,
-                session,
-            )
-        })
+        .map(|batch| project_rows_charging(batch, projection, evaluation, charge))
         .collect()
 }
 
@@ -328,32 +340,6 @@ pub(crate) fn expand_json_object_keys(
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<OwnedExpanded, QueryError> {
     json_object_keys::expand(batches, projection, controls)
-}
-
-pub(crate) fn project_batches_resolving_exists(
-    batches: Vec<Batch>,
-    projection: &[SelectItem],
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &std::collections::HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    resolver: &filter::ExistsResolver<'_>,
-) -> Result<Vec<Batch>, QueryError> {
-    check_projection_build_failure_point()?;
-    batches
-        .into_iter()
-        .map(|batch| {
-            project_rows_resolving_exists(
-                batch,
-                projection,
-                params,
-                search_context,
-                user_functions,
-                session,
-                Some(resolver),
-            )
-        })
-        .collect()
 }
 
 /// Moving values out of a row is only sound when no entry is read twice. A

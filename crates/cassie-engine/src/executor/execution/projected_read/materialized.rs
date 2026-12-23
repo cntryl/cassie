@@ -61,14 +61,18 @@ fn finish_projected(
         &finalization.plan.projection,
     )?;
     let mut projected_batches =
-        output_memory.project(finalization.controls, batches, |batches| {
-            projection::project_batches(
+        output_memory.project(finalization.controls, batches, |batches, charge| {
+            projection::project_batches_charging(
                 batches,
                 &finalization.plan.projection,
-                finalization.params,
-                None,
-                finalization.user_functions,
-                finalization.session,
+                &crate::executor::filter::evaluation::ProjectionValueContext {
+                    params: finalization.params,
+                    search: None,
+                    functions: finalization.user_functions,
+                    session: finalization.session,
+                    resolver: None,
+                },
+                charge,
             )
         })?;
     output_memory.settle(finalization.controls, &mut projected_batches)?;

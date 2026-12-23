@@ -248,6 +248,21 @@ impl UniqueRule {
         matches!(&self.definition.source, KeySource::Column { field, .. } if field == column)
     }
 
+    /// Whether a new value in `column` can change a row's key under this rule.
+    pub(crate) fn may_read_column(&self, column: &str) -> bool {
+        match &self.definition.source {
+            KeySource::Column { field, .. } => field.eq_ignore_ascii_case(column),
+            KeySource::Index(index) => {
+                index.predicate.is_some()
+                    || !index.expressions.is_empty()
+                    || index
+                        .normalized_fields()
+                        .iter()
+                        .any(|field| field.eq_ignore_ascii_case(column))
+            }
+        }
+    }
+
     /// Whether this is the index that an `ON CONFLICT` clause resolved to.
     pub(crate) fn is_index(&self, name: &str) -> bool {
         matches!(&self.definition.source, KeySource::Index(index) if index.name.eq_ignore_ascii_case(name))

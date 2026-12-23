@@ -156,14 +156,18 @@ fn execute_time_series_rows(
         &batches,
         &context.plan.projection,
     )?;
-    batches = output_memory.project(context.controls, batches, |batches| {
-        projection::project_batches(
+    batches = output_memory.project(context.controls, batches, |batches, charge| {
+        projection::project_batches_charging(
             batches,
             &context.plan.projection,
-            context.params,
-            None,
-            context.user_functions,
-            context.session,
+            &crate::executor::filter::evaluation::ProjectionValueContext {
+                params: context.params,
+                search: None,
+                functions: context.user_functions,
+                session: context.session,
+                resolver: None,
+            },
+            charge,
         )
     })?;
     output_memory.settle(context.controls, &mut batches)?;

@@ -52,15 +52,20 @@ pub(in crate::executor::execution) fn project(
             >| {
                 super::super::resolve_exists_expr_with_local_args(&context, expr, local_args)
             };
-            let result = crate::executor::projection::project_batches_resolving_exists(
-                vec![vec![row]],
-                projection,
-                env.params,
-                search,
-                env.user_functions,
-                env.session,
-                &resolve,
-            )?;
+            let result = memory.charge_values(|charge| {
+                crate::executor::projection::project_batches_charging(
+                    vec![vec![row]],
+                    projection,
+                    &crate::executor::filter::evaluation::ProjectionValueContext {
+                        params: env.params,
+                        search,
+                        functions: env.user_functions,
+                        session: env.session,
+                        resolver: Some(&resolve),
+                    },
+                    charge,
+                )
+            })?;
             memory.charge(before, rows_bytes(result.iter().flatten())?)?;
             projected.extend(result.into_iter().flatten());
         }

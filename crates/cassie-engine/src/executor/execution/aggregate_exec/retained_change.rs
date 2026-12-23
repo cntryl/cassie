@@ -38,7 +38,7 @@ impl RetainedChange {
 pub(super) fn value_retained_bytes(value: &Value) -> usize {
     #[cfg(test)]
     MEASURED_VALUES.with(|count| count.set(count.get() + 1));
-    super::group_memory::json_bytes(value)
+    cassie_runtime::memory::retained::value_clone_bytes(value).unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]

@@ -59,14 +59,18 @@ fn apply(
     let mut output_memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
         controls, &batches, projection,
     )?;
-    let batches = output_memory.project(controls, batches, |batches| {
-        projection::project_batches(
+    let batches = output_memory.project(controls, batches, |batches, charge| {
+        projection::project_batches_charging(
             batches,
             projection,
-            params,
-            search_context,
-            user_functions,
-            session,
+            &crate::executor::filter::evaluation::ProjectionValueContext {
+                params,
+                search: search_context,
+                functions: user_functions,
+                session,
+                resolver: None,
+            },
+            charge,
         )
     })?;
     let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;

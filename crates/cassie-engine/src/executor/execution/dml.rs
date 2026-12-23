@@ -1,10 +1,10 @@
 use super::dml_referential_actions;
 use super::{
     aggregate, batch, check_timeout, execute_plan, filter, projection,
-    reserve_projection_output_before_building, resolve_exists_expr, scan, settle_batches, BatchRow,
-    Cassie, CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
-    FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
-    SelectItem, Value,
+    projection_handoff::ProjectionOutputMemory, resolve_exists_expr, scan, settle_batches,
+    BatchRow, Cassie, CassieSession, CollectionSchema, CteContext, DataType,
+    ExistsResolutionContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
+    QueryError, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -430,7 +430,7 @@ fn build_dml_result(
             .iter()
             .any(|field| matches!(field.data_type, DataType::Array(_)))
     });
-    let _returning_memory = if has_arrays {
+    if has_arrays {
         let capacity = returning_rows.capacity();
         dml_returning::prepare_inputs(
             &mut returning_rows,
@@ -438,22 +438,28 @@ fn build_dml_result(
             column_schema,
             context.controls,
         )?;
-        Some(reserve_projection_output_before_building(
-            context.controls,
-            std::slice::from_ref(&returning_rows),
-            context.returning,
-        )?)
-    } else {
-        None
-    };
-    let projected = projection::project_rows(
-        returning_rows,
-        context.returning,
-        context.params,
-        None,
-        context.user_functions,
-        context.session,
-    )?;
+    }
+    let batches = vec![returning_rows];
+    // Held until the result has copied the projected rows.
+    let mut memory = ProjectionOutputMemory::admit(context.controls, &batches, context.returning)?;
+    let projected = memory
+        .project(context.controls, batches, |batches, charge| {
+            projection::project_batches_charging(
+                batches,
+                context.returning,
+                &filter::evaluation::ProjectionValueContext {
+                    params: context.params,
+                    search: None,
+                    functions: context.user_functions,
+                    session: context.session,
+                    resolver: None,
+                },
+                charge,
+            )
+        })?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     #[cfg(test)]
     dml_returning_tests::observe(
         dml_returning_tests::Phase::Projected,

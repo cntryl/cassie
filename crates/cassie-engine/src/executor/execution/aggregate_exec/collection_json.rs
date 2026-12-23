@@ -414,11 +414,11 @@ pub(super) fn finish_with_observer(
         CollectionAggregate::Array => unreachable!("SQL arrays retain their own finalizer"),
     };
     let bound = output_bound(&values, &context, binary, object)?;
-    // The encoded elements and the document joined from them. A binary document
-    // is canonicalized first, and admits its decoded form when its text is known.
+    // The encoded elements and the document joined from them. Canonicalizing and
+    // decoding a binary document admit their own memory once its text is known.
     let mut memory = context
         .controls
-        .map(|controls| controls.reserve_query_memory(mul(bound, if binary { 8 } else { 2 })?))
+        .map(|controls| controls.reserve_query_memory(mul(bound, 2)?))
         .transpose()?;
     let mut entries = Vec::<EncodedEntry>::new();
     entries.try_reserve_exact(values.len()).map_err(|error| {
@@ -468,27 +468,8 @@ pub(super) fn finish_with_observer(
         });
     }
     let document = render(&entries, object, binary, bound, context.controls)?;
-    let entry_bytes = entries.iter().try_fold(
-        mul(entries.capacity(), std::mem::size_of::<EncodedEntry>())?,
-        |bytes, entry| {
-            add(
-                bytes,
-                add(
-                    entry.key.as_ref().map_or(0, String::capacity),
-                    entry.value.as_ref().map_or(0, String::capacity),
-                )?,
-            )
-        },
-    )?;
-    let value = finish_document_observing(
-        document,
-        binary,
-        entry_bytes,
-        &mut memory,
-        context.controls,
-        || {},
-    )?;
     drop(entries);
+    let value = finish_document_observing(document, binary, &mut memory, context.controls, || {})?;
     if let Some(memory) = memory.as_mut() {
         let retained = match &value {
             Value::String(text) => text.capacity(),
@@ -508,7 +489,6 @@ pub(super) fn finish_with_observer(
 pub(super) fn finish_document_observing(
     document: String,
     binary: bool,
-    entry_bytes: usize,
     memory: &mut Option<QueryMemoryReservation>,
     controls: Option<&QueryExecutionControls>,
     mut after_decode: impl FnMut(),
@@ -520,11 +500,11 @@ pub(super) fn finish_document_observing(
     let Value::String(document) = value else {
         return Ok(value);
     };
-    // Reuse the still-live construction workspace. Grow before parsing only if
-    // actual canonical/entry capacities require more than its original bound.
+    // Reuse the construction workspace, which only the canonical text still
+    // occupies. Grow before parsing if that and the decoded form need more.
     let required = add(
         cassie_runtime::accounted::json::decoded_text_bytes(document.as_bytes())?,
-        add(document.capacity(), entry_bytes)?,
+        document.capacity(),
     )?;
     if let Some(memory) = memory.as_mut() {
         if required > memory.bytes() {

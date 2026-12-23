@@ -578,7 +578,7 @@ fn transition(
             retained_bytes,
             key.as_ref().map_or(0, SemanticValue::estimated_bytes),
         )?,
-        accumulator.collection_growth_bytes(),
+        accumulator.growth_bytes(&value, delimiter.as_ref()),
     )?)?;
     let held = memory.bytes();
     let change = accumulator.update_values_with_bytea(

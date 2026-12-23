@@ -13,7 +13,7 @@ use crate::types::{DataType, FieldSchema, Schema, Value};
 
 use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
-    aggregate_exec, check_timeout, filter, projection, reserve_projection_output_before_building,
+    aggregate_exec, check_timeout, filter, projection, projection_handoff::ProjectionOutputMemory,
     scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError,
 };
 use cassie_runtime::controls::QueryExecutionControls;
@@ -414,10 +414,9 @@ pub(super) fn try_execute_rollup_query(
         batches = sort::sort_batches_with_controls(batches, &eval, controls)?;
     }
     let projection = output_order::rollup_output_projection(&rollup, plan);
-    let _projected_output_memory =
-        reserve_projection_output_before_building(controls, &batches, &projection)?;
-    batches =
-        projection::project_batches(batches, &projection, params, None, user_functions, None)?;
+    let (projected, _projected_output_memory) =
+        project_charged(batches, &projection, params, None, user_functions, controls)?;
+    batches = projected;
     let rows = batch::flatten_batches(batches);
     let rows = super::source::slice_rows(rows, plan.offset_value(), plan.limit_value());
     cassie.runtime.record_rollup_rewrite(rollup.name);
@@ -811,17 +810,41 @@ fn project_rollup_batches(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), QueryError> {
-    let output_memory =
-        reserve_projection_output_before_building(controls, &batches, &plan.projection)?;
-    let projected = projection::project_batches(
+    project_charged(
         batches,
         &plan.projection,
         &[],
         search_context,
         user_functions,
-        None,
-    )?;
-    Ok((projected, output_memory))
+        controls,
+    )
+}
+
+/// Projects rows together with the memory their results hold.
+fn project_charged(
+    batches: Vec<Batch>,
+    projection: &[SelectItem],
+    params: &[Value],
+    search: Option<&filter::SearchContext>,
+    functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<(Vec<Batch>, QueryMemoryReservation), QueryError> {
+    let mut memory = ProjectionOutputMemory::admit(controls, &batches, projection)?;
+    let projected = memory.project(controls, batches, |batches, charge| {
+        projection::project_batches_charging(
+            batches,
+            projection,
+            &filter::evaluation::ProjectionValueContext {
+                params,
+                search,
+                functions,
+                session: None,
+                resolver: None,
+            },
+            charge,
+        )
+    })?;
+    Ok((projected, memory.into_reservation()))
 }
 
 fn replace_rollup_rows(

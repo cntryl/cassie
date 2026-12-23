@@ -95,7 +95,3 @@ pub(super) fn partial_group_bytes(
                 .fold(0, usize::saturating_add),
         ))
 }
-
-pub(super) fn json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> usize {
-    serde_json::to_vec(value).map_or_default(|bytes| bytes.len())
-}

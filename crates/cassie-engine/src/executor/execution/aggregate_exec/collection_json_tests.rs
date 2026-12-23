@@ -296,7 +296,6 @@ fn should_release_parsed_jsonb_output_when_cancellation_follows_document_decode(
     let result = super::super::collection_json::finish_document_observing(
         document,
         true,
-        0,
         &mut memory,
         Some(&controls),
         || {

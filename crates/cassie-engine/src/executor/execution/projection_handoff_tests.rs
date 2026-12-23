@@ -174,7 +174,7 @@ fn should_stop_projecting_when_the_results_outgrow_the_budget() {
     let mut rows = 0;
 
     // Act
-    let result = memory.project(&controls, batches, |batches| {
+    let result = memory.project(&controls, batches, |batches, _| {
         rows += batches[0].len();
         project_batches(batches, &projection, &[], None, &HashMap::new(), None)
     });

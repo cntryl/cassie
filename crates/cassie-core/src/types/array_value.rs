@@ -128,7 +128,15 @@ impl SqlArray {
             length,
             lower_bound: 1,
         }];
-        let mut elements = Vec::new();
+        let mut elements = Vec::with_capacity(
+            values
+                .iter()
+                .map(|value| match value {
+                    Value::Array(array) => array.len(),
+                    _ => 0,
+                })
+                .sum(),
+        );
         let mut child_dimensions: Option<Vec<ArrayDimension>> = None;
         for value in values {
             let Value::Array(array) = value else {

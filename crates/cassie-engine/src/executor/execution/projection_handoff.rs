@@ -1,11 +1,13 @@
 //! Admits a projection's output and hands its rows on with exactly their own memory.
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
+use crate::executor::projection::ValueCharge;
 use crate::sql::SelectItem;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
-/// The most rows projected before their results are measured, and the results
-/// that make the next measurement come sooner.
+/// The most rows projected before the rows they replace are discounted, and the
+/// results that make the next discount come sooner.
 const CHECKED_ROWS: usize = 64;
 const CHECKED_BYTES: usize = 1024 * 1024;
 
@@ -45,17 +47,19 @@ impl ProjectionOutputMemory {
         })
     }
 
-    /// Projects `batches` a few rows at a time. An expression's result can be
-    /// far larger than the admitted estimate, so it is charged before the next
-    /// rows are built.
+    /// Projects `batches` a few rows at a time, and charges what each few hold
+    /// in place of the rows they were made from.
     pub(super) fn project(
         &mut self,
         controls: &QueryExecutionControls,
         batches: Vec<batch::Batch>,
-        mut project: impl FnMut(Vec<batch::Batch>) -> Result<Vec<batch::Batch>, QueryError>,
+        mut project: impl FnMut(
+            Vec<batch::Batch>,
+            &mut ValueCharge<'_>,
+        ) -> Result<Vec<batch::Batch>, QueryError>,
     ) -> Result<Vec<batch::Batch>, QueryError> {
         if self.copies {
-            return project(batches);
+            return project(batches, &mut |_| Ok(()));
         }
         let mut output = Vec::with_capacity(batches.len());
         let mut rows = 1;
@@ -65,7 +69,7 @@ impl ProjectionOutputMemory {
             while input.len() > 0 {
                 let chunk = input.by_ref().take(rows).collect::<Vec<_>>();
                 let before = batch::rows_bytes(&chunk)?;
-                let chunk = project(vec![chunk])?;
+                let chunk = self.charge_values(|charge| project(vec![chunk], charge))?;
                 let after = batch::rows_bytes(chunk.iter().flatten())?;
                 projected.extend(chunk.into_iter().flatten());
                 self.charge(before, after)?;
@@ -79,6 +83,25 @@ impl ProjectionOutputMemory {
             output.push(projected);
         }
         Ok(output)
+    }
+
+    /// Charges each value `build` computes before the next one. An expression's
+    /// result can be far larger than the admitted estimate.
+    pub(super) fn charge_values<T>(
+        &mut self,
+        build: impl FnOnce(&mut ValueCharge<'_>) -> Result<T, QueryError>,
+    ) -> Result<T, QueryError> {
+        let memory = &mut self.memory;
+        let mut held = self.grown;
+        build(&mut |value| {
+            held = add(held, value_clone_bytes(value)?)?;
+            memory.try_grow(held.saturating_sub(memory.bytes()))?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn into_reservation(self) -> QueryMemoryReservation {
+        self.memory
     }
 
     /// Charges rows that took the place of `before` bytes and hold `after`.

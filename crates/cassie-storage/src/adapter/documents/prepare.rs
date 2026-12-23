@@ -144,9 +144,7 @@ impl Midge {
                             .transpose()?;
                         let blob = super::super::encode_row(&context.row_schema, payload)?;
                         if let (Some(memory), Some(mut scratch)) = (memory.as_mut(), scratch) {
-                            if blob.capacity() > scratch.bytes() {
-                                return Err(overflow());
-                            }
+                            scratch.try_grow(blob.capacity().saturating_sub(scratch.bytes()))?;
                             scratch.shrink_to(blob.capacity());
                             memory.absorb(scratch);
                         }
@@ -315,6 +313,7 @@ fn write_scratch_bytes(
     payload: &serde_json::Value,
 ) -> Result<usize, CassieError> {
     use cassie_core::request::accounted::json::retained_bytes;
+    use cassie_core::request::accounted::retained::{add, serialized_json_bytes};
     use cassie_core::types::DataType;
 
     let max_field = schema
@@ -339,7 +338,7 @@ fn write_scratch_bytes(
         .fields
         .iter()
         .filter(|field| !field.retired)
-        .try_fold(overhead, |bytes, field| {
+        .try_fold(overhead, |mut bytes, field| {
             let Some(value) = payload.get(&field.name) else {
                 return Ok(bytes);
             };
@@ -365,10 +364,13 @@ fn write_scratch_bytes(
                     .and_then(|bytes| bytes.checked_add(4))
                     .ok_or_else(overflow)?,
                 // The stored text, which the encoder writes into a growing buffer.
-                DataType::Json | DataType::Jsonb => {
-                    cassie_core::request::accounted::retained::serialized_json_bytes(value)?
+                DataType::Json | DataType::Jsonb => serialized_json_bytes(value)?,
+                // The decoded elements or fields, beside the text they take the
+                // place of in the growing buffers.
+                _ => {
+                    bytes = add(bytes, retained_bytes(value)?)?;
+                    serialized_json_bytes(value)?
                 }
-                _ => retained_bytes(value)?.checked_mul(8).ok_or_else(overflow)?,
             };
             value_bytes
                 .checked_mul(7)

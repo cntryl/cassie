@@ -18,6 +18,7 @@ const UPSERT: &str = "INSERT INTO live (id, qty) VALUES (1, 50) \
      ON CONFLICT (id) DO UPDATE SET qty = EXCLUDED.qty";
 const WRITES: [&str; 3] = [INSERT, UPDATE, DELETE];
 
+const REPEATABLE_READ: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ";
 const RENAME_COLUMN: &str = "ALTER TABLE live RENAME COLUMN qty TO amount";
 const SWAP: [&str; 2] = [
     "ALTER TABLE live RENAME TO retired",
@@ -231,16 +232,42 @@ fn should_refuse_a_repeatable_read_commit_after_a_foreign_change() {
     ];
 
     // Act
-    let outcomes = changes.map(|change| {
-        commit_after(
-            KEYED,
-            &["BEGIN ISOLATION LEVEL REPEATABLE READ", INSERT],
-            change,
-        )
+    let outcomes = changes
+        .map(|change| WRITES.map(|write| commit_after(KEYED, &[REPEATABLE_READ, write], change)));
+
+    // Assert
+    assert_eq!(outcomes, [[("40001", true); 3]; 4]);
+}
+
+#[test]
+fn should_refuse_a_repeatable_read_write_of_rows_truncated_after_its_snapshot() {
+    // Arrange
+    let writes = [UPDATE, DELETE];
+
+    // Act
+    let outcomes = writes.map(|write| {
+        let cassie = cassie(KEYED);
+        let writer = session(&cassie);
+        run_all(&cassie, &writer, &[REPEATABLE_READ, "SELECT * FROM live"]);
+        run(&cassie, &session(&cassie), "TRUNCATE TABLE live");
+        let written = cassie.execute_sql(&writer, write, vec![]);
+        // Refusing the statement is as good as refusing COMMIT, which then
+        // ends the failed transaction.
+        let state = written.map_or_else(
+            |error| {
+                run(&cassie, &writer, "ROLLBACK");
+                error.sql_state()
+            },
+            |_| commit(&cassie, &writer),
+        );
+        (state, run(&cassie, &writer, "SELECT * FROM live"))
     });
 
     // Assert
-    assert_eq!(outcomes, [("40001", true); 4]);
+    assert_eq!(
+        outcomes,
+        [("40001", int_rows(&[])), ("40001", int_rows(&[]))]
+    );
 }
 
 #[test]

@@ -231,3 +231,68 @@ fn should_keep_every_column_of_a_derived_row_whose_names_repeat() {
         assert_eq!(answers, ["4", "1", "1", "3"]);
     }
 }
+
+#[test]
+fn should_keep_the_declared_id_of_a_starred_join_with_a_table_without_one() {
+    // Arrange
+    let fixture = fixture("whole-row-json-one-id");
+    for sql in [
+        "CREATE TABLE orders (order_no INT PRIMARY KEY, user_id INT, note TEXT)",
+        "CREATE TABLE users (id INT PRIMARY KEY, email TEXT)",
+        "CREATE TABLE places (place_no INT PRIMARY KEY, city TEXT)",
+        "INSERT INTO orders VALUES (1, 7, 'x')",
+        "INSERT INTO users VALUES (7, 'ann')",
+        "INSERT INTO places VALUES (1, 'Rome')",
+    ] {
+        fixture.execute(sql).expect(sql);
+    }
+    let whole = r#"{"id": 7, "note": "x", "email": "ann", "user_id": 7, "order_no": 1}"#;
+    let joins = [
+        "orders JOIN users ON users.id = orders.user_id",
+        "users JOIN orders ON users.id = orders.user_id",
+        "orders LEFT JOIN users ON users.id = orders.user_id",
+        "orders o JOIN users u ON u.id = o.user_id",
+        "orders, users WHERE users.id = orders.user_id",
+    ];
+    let three = "orders JOIN users ON users.id = orders.user_id \
+        JOIN places ON places.place_no = orders.order_no";
+
+    // Act
+    let rows = joins.map(|from| {
+        [
+            format!("SELECT to_jsonb(q)::text FROM (SELECT * FROM {from}) q"),
+            format!("WITH q AS (SELECT * FROM {from}) SELECT to_jsonb(q)::text FROM q"),
+            format!("SELECT to_jsonb(r)::text FROM (SELECT q.* FROM (SELECT * FROM {from}) q) r"),
+        ]
+        .map(|sql| answer(&fixture, &sql))
+    });
+    let of_three = answer(
+        &fixture,
+        &format!("SELECT to_jsonb(q)::text FROM (SELECT * FROM {three}) q"),
+    );
+    let starred = joins.map(|from| {
+        let result = fixture
+            .execute(&format!("SELECT q.* FROM (SELECT * FROM {from}) q"))
+            .expect("expand the derived table");
+        let id = result
+            .columns()
+            .iter()
+            .position(|column| column.name == "id");
+        (
+            result.columns().len(),
+            id.map(|id| result.rows()[0][id].clone()),
+        )
+    });
+
+    // Assert
+    for (from, rows) in joins.iter().zip(rows) {
+        assert_eq!(rows, [whole; 3], "{from}");
+    }
+    assert_eq!(
+        of_three,
+        r#"{"id": 7, "city": "Rome", "note": "x", "email": "ann", "user_id": 7, "order_no": 1, "place_no": 1}"#
+    );
+    for (from, starred) in joins.iter().zip(starred) {
+        assert_eq!(starred, (5, Some(Value::Int64(7))), "{from}");
+    }
+}

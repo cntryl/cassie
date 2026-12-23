@@ -81,3 +81,17 @@ fn should_return_one_row_for_each_object_key_of_a_join_aggregate() {
         ]
     );
 }
+
+#[test]
+fn should_order_a_grouped_join_by_an_aggregate_that_calls_a_subquery_routine() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let sql =
+        format!("SELECT a1.k {JOIN} GROUP BY a1.k ORDER BY COUNT(*) FILTER (WHERE a1.k < top())");
+
+    // Act
+    let found = rows(&cassie, &session, &sql);
+
+    // Assert
+    assert_eq!(found, [vec![Value::Int64(9)], vec![Value::Int64(1)]]);
+}

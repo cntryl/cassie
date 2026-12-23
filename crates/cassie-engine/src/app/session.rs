@@ -765,6 +765,58 @@ impl CassieSession {
         Ok(())
     }
 
+    /// `DROP COLUMN` discards the column's value from the staged rows, so that
+    /// a column added later under the same name starts without it. The rows are
+    /// staged again, which counts as a change of each of them.
+    pub(crate) fn drop_staged_column(
+        &self,
+        collection: &str,
+        field: &str,
+    ) -> Result<(), CassieError> {
+        use crate::sql::ColumnIdentifierPath;
+        if !self.is_transaction_active() {
+            return Ok(());
+        }
+
+        let key = ColumnIdentifierPath::stored_field_key(field);
+        let snapshot = self.transaction_write_snapshot();
+        let controls = write_memory::controls();
+        for (staged_collection, changes) in snapshot.iter() {
+            if !crate::catalog::name_matches(staged_collection, collection) {
+                continue;
+            }
+            for (id, change) in changes.iter() {
+                let TransactionRowChange::Upsert(payload) = change else {
+                    continue;
+                };
+                let Some(object) = payload.as_object() else {
+                    continue;
+                };
+                let Some(name) = object
+                    .keys()
+                    .find(|name| ColumnIdentifierPath::stored_field_key(name) == key)
+                else {
+                    continue;
+                };
+                let _scratch = controls
+                    .as_ref()
+                    .map(|controls| {
+                        let null = serde_json::Value::Null;
+                        write_memory::reserve_default_clone(controls, payload, name, &null)
+                    })
+                    .transpose()?;
+                let mut object = object.clone();
+                object.remove(name);
+                self.stage_document_write(
+                    staged_collection,
+                    id.clone(),
+                    serde_json::Value::Object(object),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn stage_conflict_intent(
         &self,
         source: &Arc<SharedConflictSource>,

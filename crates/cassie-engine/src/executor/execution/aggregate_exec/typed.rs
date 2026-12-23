@@ -531,17 +531,24 @@ fn calls_routine_subquery(
     plan: &LogicalPlan,
     functions: &std::collections::HashMap<String, FunctionMeta>,
 ) -> bool {
-    plan.filter
-        .iter()
-        .chain(&plan.having)
-        .chain(&plan.group_by)
-        .chain(plan.order.iter().map(|order| &order.expr))
-        .chain(&plan.distinct_on)
-        .any(|expr| crate::executor::filter::expression_contains_routine_subquery(expr, functions))
-        || crate::executor::execution::exists_projection::contains_routine_subquery(
-            &plan.projection,
-            functions,
-        )
+    input_calls_routine_subquery(plan, functions)
+        || plan.having.iter().any(|having| {
+            crate::executor::filter::expression_contains_routine_subquery(having, functions)
+        })
+}
+
+/// [`calls_routine_subquery`] for WHERE and the select list alone. A grouped
+/// join runs HAVING and ORDER BY on its group rows, with a resolver.
+fn input_calls_routine_subquery(
+    plan: &LogicalPlan,
+    functions: &std::collections::HashMap<String, FunctionMeta>,
+) -> bool {
+    plan.filter.iter().any(|filter| {
+        crate::executor::filter::expression_contains_routine_subquery(filter, functions)
+    }) || crate::executor::execution::exists_projection::contains_routine_subquery(
+        &plan.projection,
+        functions,
+    )
 }
 
 /// The one result row of an aggregate without groups.

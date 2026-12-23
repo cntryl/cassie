@@ -11,8 +11,8 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{
-    calls_routine_subquery, check_controls, consume_spec, eligible, input_supported, predicate,
-    QueryError, Spec, State,
+    check_controls, consume_spec, eligible, input_calls_routine_subquery, input_supported,
+    predicate, QueryError, Spec, State,
 };
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::source::SelectedRows;
@@ -133,7 +133,7 @@ impl<'p> StarJoin<'p> {
     /// Plans `plan.source` as a star join with its WHERE conjuncts pushed down,
     /// or `None` when the source or a conjunct is outside the shape.
     pub(super) fn plan(env: &SourceExecutionEnv<'_>, plan: &'p LogicalPlan) -> Option<Self> {
-        if calls_routine_subquery(plan, env.user_functions) {
+        if input_calls_routine_subquery(plan, env.user_functions) {
             return None;
         }
         let (relations, ons) = relations(env, &plan.source)?;

@@ -145,3 +145,6 @@ mod constraint_namespace_backing;
 mod support_catalog_directory;
 #[path = "support/constraint_namespace.rs"]
 mod support_constraint_namespace;
+
+#[path = "storage_indexes/indexes/index_column_rename_restart.rs"]
+mod index_column_rename_restart;

@@ -305,5 +305,7 @@ mod like_sequence_default_follow;
 #[path = "sql_mutations/ddl/failed_index_publication.rs"]
 mod failed_index_publication;
 
+#[path = "sql_mutations/ddl/index_column_names.rs"]
+mod index_column_names;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;

@@ -671,6 +671,10 @@ impl IndexMeta {
 }
 
 #[cfg(test)]
+#[path = "catalog_declarations_rename_tests.rs"]
+mod rename_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{IndexKind, IndexMeta, MaterializedProjectionSpec, ProjectionMeta};
     use cassie_core::types::Schema;

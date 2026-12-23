@@ -1,4 +1,5 @@
 //! A join the typed star paths cannot answer as the row path does goes to it.
+use super::star_tests::answer;
 use crate::app::{Cassie, CassieSession};
 use crate::types::Value;
 
@@ -94,4 +95,20 @@ fn should_order_a_grouped_join_by_an_aggregate_that_calls_a_subquery_routine() {
 
     // Assert
     assert_eq!(found, [vec![Value::Int64(9)], vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_keep_a_grouped_join_with_a_subquery_in_having_on_the_typed_path() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let sql = format!(
+        "SELECT a1.k, COUNT(*) {JOIN} GROUP BY a1.k HAVING MAX(a1.k) > (SELECT MAX(v) FROM pt)"
+    );
+
+    // Act
+    let (found, joins) = answer(&cassie, &session, &sql);
+
+    // Assert
+    assert_eq!(found, [vec![Value::Int64(9), Value::Int64(1)]]);
+    assert_eq!(joins, 0);
 }

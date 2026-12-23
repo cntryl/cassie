@@ -203,6 +203,8 @@ mod integration_sql_upsert_concurrency;
 // Formerly tests/integration_sql_upsert_row_claims.rs.
 #[path = "sql_mutations/conflicts/upsert_row_claims.rs"]
 mod integration_sql_upsert_row_claims;
+#[path = "sql_mutations/conflicts/upsert_commit_retry.rs"]
+mod upsert_commit_retry;
 
 // Formerly tests/migration_ddl_sequences.rs.
 #[path = "sql_mutations/ddl/migration_ddl_sequences.rs"]

@@ -105,7 +105,7 @@ fn compare(left: &Value, right: &Value, float: bool) -> Result<Ordering, QueryEr
             Ok(left.order_key().cmp(&right.order_key()))
         }
         (Value::Bool(left), Value::Bool(right)) => Ok(left.cmp(right)),
-        (Value::String(left), Value::String(right)) => Ok(super::compare_text(left, right)),
+        (Value::String(left), Value::String(right)) => Ok(left.cmp(right)),
         _ => Err(QueryError::General(
             "incompatible conditional argument types".into(),
         )),

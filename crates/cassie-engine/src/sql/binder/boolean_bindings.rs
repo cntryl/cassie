@@ -145,7 +145,7 @@ fn validate_assignments(
     Ok(())
 }
 
-fn validate_items(
+pub(super) fn validate_items(
     items: &mut [SelectItem],
     types: &ResultTypes,
     catalog: &Catalog,
@@ -157,6 +157,7 @@ fn validate_items(
                 boolean_contexts::validate_value(expr, types, None, catalog, context)?;
             }
             SelectItem::Function { function, .. } => {
+                super::typed_constants::rewrite_arguments(function, types, catalog)?;
                 for argument in function.expressions_mut() {
                     boolean_contexts::validate_value(argument, types, None, catalog, context)?;
                 }

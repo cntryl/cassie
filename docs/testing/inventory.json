@@ -262681,8 +262681,8 @@
       }
     },
     {
-      "id": "tests/search/retrieval/scored_read_equivalence.rs::should_preserve_canonical_timestamp_text_matches_in_fulltext_prefilters",
-      "name": "should_preserve_canonical_timestamp_text_matches_in_fulltext_prefilters",
+      "id": "tests/search/retrieval/scored_read_equivalence.rs::should_match_timestamp_shaped_text_exactly_in_fulltext_prefilters",
+      "name": "should_match_timestamp_shaped_text_exactly_in_fulltext_prefilters",
       "current_file": "tests/search/retrieval/scored_read_equivalence.rs",
       "line": 121,
       "end_line": 152,
@@ -262693,7 +262693,7 @@
       "instances": [
         {
           "suite": "search",
-          "name": "scored_read_equivalence::should_preserve_canonical_timestamp_text_matches_in_fulltext_prefilters"
+          "name": "scored_read_equivalence::should_match_timestamp_shaped_text_exactly_in_fulltext_prefilters"
         }
       ],
       "attributes": [

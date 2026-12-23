@@ -100,6 +100,7 @@ pub(super) fn bind_joined_update(
         statement.from.as_ref(),
         &scope,
         catalog,
+        context,
     )?;
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
     statement.alias = Some(qualifier);
@@ -136,6 +137,7 @@ pub(super) fn bind_joined_delete(
         statement.using.as_ref(),
         &scope,
         catalog,
+        context,
     )?;
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
     statement.alias = Some(qualifier);

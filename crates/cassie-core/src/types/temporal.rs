@@ -6,9 +6,9 @@
 //! an explicit offset are converted to UTC; offset-free timestamps are
 //! stored as given. The canonical TIMESTAMP form is fixed width
 //! (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), so plain byte/string comparison agrees
-//! with chronological order. Values written before the fixed-width form
-//! (`...SSZ` for whole seconds) are ordered through
-//! [`timestamp_order_text`], which every executor comparison applies.
+//! with chronological order. Every storage layout that can be opened stores
+//! that form. TEXT that looks like a timestamp is compared as text;
+//! [`timestamp_order_text`] gives a time-series read its instant.
 
 use std::borrow::Cow;
 

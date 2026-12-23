@@ -109,69 +109,105 @@ impl ExecutionResultCacheKey {
 
 /// Hashes parameter values without materializing JSON serialization buffers.
 ///
+/// Every value is hashed as it is written, not as it compares: `1 month` and
+/// `30 days`, or `1.0` and `1.00`, are equal but give different answers.
+///
 /// # Panics
-/// Panics if a JSON value cannot serialize into the infallible hashing sink.
+/// Panics if a JSON value or record type cannot serialize into the infallible
+/// hashing sink.
 #[must_use]
 pub fn hash_params(params: &[Value]) -> u64 {
-    fn hash_value(hasher: &mut DefaultHasher, value: &Value) {
-        match value {
-            Value::Null => 0u8.hash(hasher),
-            Value::Bool(value) => {
-                1u8.hash(hasher);
-                value.hash(hasher);
-            }
-            Value::Int64(value) => {
-                2u8.hash(hasher);
-                value.hash(hasher);
-            }
-            Value::Float64(value) => {
-                3u8.hash(hasher);
-                value.to_bits().hash(hasher);
-            }
-            Value::String(value) => {
-                4u8.hash(hasher);
-                value.hash(hasher);
-            }
-            Value::Vector(vector) => {
-                5u8.hash(hasher);
-                vector.values.len().hash(hasher);
-                for value in &vector.values {
-                    value.to_bits().hash(hasher);
-                }
-            }
-            Value::Array(array) => {
-                8u8.hash(hasher);
-                array.dimensions().len().hash(hasher);
-                for dimension in array.dimensions() {
-                    dimension.length.hash(hasher);
-                    dimension.lower_bound.hash(hasher);
-                }
-                for value in array.elements() {
-                    hash_value(hasher, value);
-                }
-            }
-            Value::Json(value) => {
-                6u8.hash(hasher);
-                serde_json::to_writer(JsonHashWriter(hasher), value)
-                    .expect("JSON values serialize into the parameter hasher");
-                hasher.write_u8(0xff);
-            }
-            Value::Typed(TypedValue::Real(value)) => {
-                9u8.hash(hasher);
-                value.to_bits().hash(hasher);
-            }
-            Value::Typed(value) => {
-                7u8.hash(hasher);
-                value.key().hash(hasher);
-            }
-        }
-    }
-
     let mut hasher = DefaultHasher::new();
     for param in params {
         hash_value(&mut hasher, param);
     }
     hasher.finish()
+}
+
+fn hash_value(hasher: &mut DefaultHasher, value: &Value) {
+    match value {
+        Value::Null => 0u8.hash(hasher),
+        Value::Bool(value) => {
+            1u8.hash(hasher);
+            value.hash(hasher);
+        }
+        Value::Int64(value) => {
+            2u8.hash(hasher);
+            value.hash(hasher);
+        }
+        Value::Float64(value) => {
+            3u8.hash(hasher);
+            value.to_bits().hash(hasher);
+        }
+        Value::String(value) => {
+            4u8.hash(hasher);
+            value.hash(hasher);
+        }
+        Value::Vector(vector) => {
+            5u8.hash(hasher);
+            vector.values.len().hash(hasher);
+            for value in &vector.values {
+                value.to_bits().hash(hasher);
+            }
+        }
+        Value::Array(array) => {
+            8u8.hash(hasher);
+            array.dimensions().len().hash(hasher);
+            for dimension in array.dimensions() {
+                dimension.length.hash(hasher);
+                dimension.lower_bound.hash(hasher);
+            }
+            for value in array.elements() {
+                hash_value(hasher, value);
+            }
+        }
+        Value::Json(value) => {
+            6u8.hash(hasher);
+            hash_serialized(hasher, value);
+        }
+        Value::Typed(value) => {
+            7u8.hash(hasher);
+            hash_typed(hasher, value);
+        }
+    }
+}
+
+/// Never hash [`TypedValue::key`] here: it is the comparison key, which is the
+/// same for values that are only equal.
+fn hash_typed(hasher: &mut DefaultHasher, value: &TypedValue) {
+    std::mem::discriminant(value).hash(hasher);
+    match value {
+        TypedValue::Real(value) => value.to_bits().hash(hasher),
+        TypedValue::Numeric(value) => value.hash(hasher),
+        TypedValue::Inet(value) | TypedValue::Cidr(value) => value.hash(hasher),
+        TypedValue::Macaddr(value) => value.hash(hasher),
+        TypedValue::Macaddr8(value) => value.hash(hasher),
+        TypedValue::PgLsn(value) => value.hash(hasher),
+        TypedValue::Bit(value) | TypedValue::VarBit(value) => value.hash(hasher),
+        TypedValue::Date(value) => value.hash(hasher),
+        TypedValue::Time(value) | TypedValue::Timestamp(value) | TypedValue::TimestampTz(value) => {
+            value.hash(hasher)
+        }
+        TypedValue::TimeTz(value) => value.hash(hasher),
+        TypedValue::Interval(value) => value.hash(hasher),
+        TypedValue::Record(value) => {
+            hash_serialized(hasher, &**value.descriptor());
+            for field in value.fields() {
+                hash_value(hasher, field);
+            }
+        }
+        TypedValue::Enum(value) => {
+            value.descriptor().oid.hash(hasher);
+            value.descriptor().revision.hash(hasher);
+            value.member_id().hash(hasher);
+        }
+    }
+}
+
+fn hash_serialized(hasher: &mut DefaultHasher, value: &impl Serialize) {
+    serde_json::to_writer(JsonHashWriter(hasher), value)
+        .expect("parameter values serialize into the parameter hasher");
+    hasher.write_u8(0xff);
 }
 
 /// Converts values to the parameter families used by the plan cache.

@@ -211,15 +211,7 @@ impl Midge {
             index: index.clone(),
             target_generation: self.collection_generation(&index.collection)?,
         };
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        tx.put(
-            Self::index_publication_key(&index.collection, &index.name),
-            serde_json::to_vec(&pending).map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
+        self.save_pending_index_publication(&pending)?;
         Ok(pending)
     }
 
@@ -342,11 +334,10 @@ impl Midge {
         collection: &str,
         name: &str,
     ) -> Result<(), CassieError> {
-        let mut tx = self.begin_data_rw_tx_for(collection)?;
-        tx.delete(Self::index_publication_key(collection, name))
-            .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
+        self.commit_index_build_batch(collection, |tx| {
+            tx.delete(Self::index_publication_key(collection, name))
+                .map_err(CassieError::from)
+        })
     }
 
     fn publish_prepared_index_attempt(
@@ -396,22 +387,19 @@ impl Midge {
             {
                 continue;
             }
-            let mut tx = self.begin_data_rw_tx_for(&publication.index.collection)?;
-            tx.put(
-                Self::index_key(&publication.index.collection, &publication.index.name),
-                serde_json::to_vec(&publication.index)
-                    .map_err(|error| CassieError::Parse(error.to_string()))?,
-                None,
-            )
-            .map_err(CassieError::from)?;
-            tx.delete(Self::index_publication_key(
-                &publication.index.collection,
-                &publication.index.name,
-            ))
-            .map_err(CassieError::from)?;
-            return tx
-                .commit(self.write_options_buffered())
-                .map_err(CassieError::from);
+            let index = &publication.index;
+            let definition =
+                serde_json::to_vec(index).map_err(|error| CassieError::Parse(error.to_string()))?;
+            return self.commit_index_build_batch(&index.collection, |tx| {
+                tx.put(
+                    Self::index_key(&index.collection, &index.name),
+                    definition.clone(),
+                    None,
+                )
+                .map_err(CassieError::from)?;
+                tx.delete(Self::index_publication_key(&index.collection, &index.name))
+                    .map_err(CassieError::from)
+            });
         }
     }
 
@@ -419,16 +407,17 @@ impl Midge {
         &self,
         publication: &PendingIndexPublication,
     ) -> Result<(), CassieError> {
-        let mut tx = self.begin_data_rw_tx_for(&publication.index.collection)?;
-        tx.put(
-            Self::index_publication_key(&publication.index.collection, &publication.index.name),
-            serde_json::to_vec(publication)
-                .map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
+        let index = &publication.index;
+        let record = serde_json::to_vec(publication)
+            .map_err(|error| CassieError::Parse(error.to_string()))?;
+        self.commit_index_build_batch(&index.collection, |tx| {
+            tx.put(
+                Self::index_publication_key(&index.collection, &index.name),
+                record.clone(),
+                None,
+            )
             .map_err(CassieError::from)
+        })
     }
 }
 

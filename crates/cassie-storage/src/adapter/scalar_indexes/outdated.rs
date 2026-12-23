@@ -78,16 +78,16 @@ impl Midge {
         row_schema: &RowSchema,
     ) -> Result<(), CassieError> {
         self.write_prepared_scalar_index_rows(index, rows, row_schema)?;
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        tx.put(
-            Self::index_key(&index.collection, &index.name),
-            serde_json::to_vec(index).map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
+        let definition =
+            serde_json::to_vec(index).map_err(|error| CassieError::Parse(error.to_string()))?;
+        self.commit_index_build_batch(&index.collection, |tx| {
+            tx.put(
+                Self::index_key(&index.collection, &index.name),
+                definition.clone(),
+                None,
+            )
+            .map_err(CassieError::from)
+        })
     }
 
     /// Deletes the entries and unique keys that belong to the ids of `index`.

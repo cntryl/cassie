@@ -10,6 +10,7 @@ use cassie_sql::catalog_declarations::IndexMeta;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+mod build_write;
 mod codec;
 mod date_keys;
 mod domain_keys;
@@ -230,27 +231,24 @@ impl Midge {
         let row_schema = self.row_schema(&index.collection)?;
         let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        Self::delete_keys_with_prefix(
-            &mut tx,
-            Self::scalar_index_data_prefix(relation_id, index_id),
-        )?;
-
-        for row in rows {
-            if let Some((key, value)) = Self::scalar_index_entry(
-                index,
-                &row.id,
-                &row.payload,
-                &row_schema,
-                &self.value_hooks(),
-            )? {
-                tx.put(key, value, None).map_err(CassieError::from)?;
+        self.commit_index_build_batch(&index.collection, |tx| {
+            Self::delete_keys_with_prefix(
+                tx,
+                Self::scalar_index_data_prefix(relation_id, index_id),
+            )?;
+            for row in &rows {
+                if let Some((key, value)) = Self::scalar_index_entry(
+                    index,
+                    &row.id,
+                    &row.payload,
+                    &row_schema,
+                    &self.value_hooks(),
+                )? {
+                    tx.put(key, value, None).map_err(CassieError::from)?;
+                }
             }
-        }
-
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn rebuild_prepared_scalar_index_for_index(
@@ -293,20 +291,19 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let batch_count = rows.len().div_ceil(SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE);
         for (batch_index, range) in scalar_index_build_ranges(rows.len()).enumerate() {
-            let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-            for row in &rows[range] {
-                Self::write_prepared_scalar_index_row(
-                    &mut tx,
-                    index,
-                    row,
-                    row_schema,
-                    &self.value_hooks(),
-                )?;
-            }
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
+            self.commit_index_build_batch(&index.collection, |tx| {
+                rows[range.clone()].iter().try_for_each(|row| {
+                    Self::write_prepared_scalar_index_row(
+                        tx,
+                        index,
+                        row,
+                        row_schema,
+                        &self.value_hooks(),
+                    )
+                })
+            })?;
             if should_flush_scalar_index_batch(batch_index + 1, batch_count) {
-                self.flush_data_family_for_collection(&index.collection)?;
+                self.flush_index_build(&index.collection)?;
             }
         }
         Ok(())
@@ -406,19 +403,17 @@ impl Midge {
                 .collect::<Vec<_>>();
             if keys.is_empty() {
                 if batches_since_flush > 0 {
-                    self.flush_data_family_for_collection(collection)?;
+                    self.flush_index_build(collection)?;
                 }
                 return Ok(());
             }
-            let mut tx = self.begin_data_rw_tx_for(collection)?;
-            for key in keys {
-                tx.delete(key).map_err(CassieError::from)?;
-            }
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
+            self.commit_index_build_batch(collection, |tx| {
+                keys.iter()
+                    .try_for_each(|key| tx.delete(key.clone()).map_err(CassieError::from))
+            })?;
             batches_since_flush += 1;
             if batches_since_flush == SCALAR_INDEX_FLUSH_INTERVAL_BATCHES {
-                self.flush_data_family_for_collection(collection)?;
+                self.flush_index_build(collection)?;
                 batches_since_flush = 0;
             }
         }

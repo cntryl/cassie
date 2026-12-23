@@ -1,6 +1,9 @@
 //! Ordered conflict retry proposals owned by statement and transaction snapshots.
 
 mod memory;
+#[cfg(test)]
+#[path = "conflict_intents/rename_tests.rs"]
+mod rename_tests;
 
 use std::mem::size_of;
 use std::ops::Deref;

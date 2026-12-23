@@ -85,10 +85,10 @@ impl ChildRows {
             if !crate::catalog::name_matches(child_table, table) {
                 return true;
             }
-            let Some(value) = payload.get(field).filter(|value| !value.is_null()) else {
+            let schema = cassie.catalog.get_schema(child_table);
+            let Some(value) = referenced_value(schema.as_ref(), field, payload) else {
                 return true;
             };
-            let schema = cassie.catalog.get_schema(child_table);
             let key = column_value_key(schema.as_ref(), field, value);
             // Without memory for the row, the table is read again.
             !rows.covers(&key) || rows.add(key, id).is_ok()
@@ -135,6 +135,17 @@ impl ChildRows {
     }
 }
 
+/// What the row `payload` holds in `field`, unless that is SQL NULL, which
+/// references nothing. A JSON column can hold `null` as a value.
+fn referenced_value<'a>(
+    schema: Option<&cassie_catalog::CollectionSchema>,
+    field: &str,
+    payload: &'a serde_json::Value,
+) -> Option<&'a serde_json::Value> {
+    let value = payload.get(field);
+    value.filter(|_| !crate::app::field_value_is_sql_null(value, schema, field))
+}
+
 /// Reads the rows of `child_table` that hold `only`, or all of them.
 fn scan(
     scope: &ReferentialScope<'_>,
@@ -155,7 +166,7 @@ fn scan(
     }
     let schema = cassie.catalog.get_schema(child_table);
     let mut visit = |document: &DocumentRef| -> Result<(), QueryError> {
-        let Some(value) = document.payload.get(field).filter(|value| !value.is_null()) else {
+        let Some(value) = referenced_value(schema.as_ref(), field, &document.payload) else {
             return Ok(());
         };
         let key = column_value_key(schema.as_ref(), field, value);
@@ -289,7 +300,10 @@ fn indexed_ids(
     (field, value): (&str, &serde_json::Value),
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<String>>, QueryError> {
-    if cassie.catalog.collection_storage_mode(child_table) != Some(CollectionStorageMode::RowStore)
+    // An index cannot tell a JSON null from a SQL NULL.
+    if value.is_null()
+        || cassie.catalog.collection_storage_mode(child_table)
+            != Some(CollectionStorageMode::RowStore)
     {
         return Ok(None);
     }

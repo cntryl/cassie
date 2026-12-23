@@ -120,16 +120,15 @@ pub(in crate::executor::execution) fn execute_update(
         check_timeout(controls)?;
         prepared_rows.push(prepare_update_row(&prepare_context, row)?);
     }
+    let children = dml_referential_actions::ChildRows::default();
+    let scope = dml_referential_actions::ReferentialScope {
+        cassie,
+        session,
+        controls,
+        children: &children,
+    };
     for prepared in prepared_rows {
-        apply_update_row(
-            cassie,
-            session,
-            statement,
-            &schema,
-            prepared,
-            &mut returning_rows,
-            controls,
-        )?;
+        apply_update_row(&scope, statement, &schema, prepared, &mut returning_rows)?;
     }
     let updated_count = if statement.returning.is_empty() {
         matched_rows.len()
@@ -613,24 +612,20 @@ fn evaluate_array_bound(
 }
 
 fn apply_update_row(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
+    scope: &dml_referential_actions::ReferentialScope<'_>,
     statement: &crate::sql::ast::UpdateStatement,
     schema: &CollectionSchema,
     prepared: PreparedUpdateRow,
     returning_rows: &mut Vec<BatchRow>,
-    controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
-    check_timeout(controls)?;
+    check_timeout(scope.controls)?;
     let row_id = prepared.row_id.clone();
     let document = dml_referential_actions::update_existing_row(
-        cassie,
-        session,
+        scope,
         &statement.table,
         &prepared.row_id,
         &prepared.before_payload,
         prepared.payload,
-        controls,
     )?;
     if !statement.returning.is_empty() {
         returning_rows.push(inserted_row_to_batch_row(

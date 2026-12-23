@@ -317,12 +317,15 @@ fn enforce_with_held_referential_gates(
             return Ok(());
         };
         match super::dml_referential_actions::delete_existing_row(
-            cassie,
-            None,
+            &super::dml_referential_actions::ReferentialScope {
+                cassie,
+                session: None,
+                controls,
+                children: &super::dml_referential_actions::ChildRows::default(),
+            },
             &metadata.collection,
             row_id,
             &current.payload,
-            controls,
         )? {
             super::dml_referential_actions::DeleteOutcome::Deleted(true) => deleted += 1,
             super::dml_referential_actions::DeleteOutcome::Restricted(_) => skipped += 1,

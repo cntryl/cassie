@@ -1,21 +1,19 @@
-use crate::types::semantic_index::KeyedSet;
+use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::foreign_key_checks::{column_value_key, ForeignKeyReferences};
+use super::foreign_key_lookup::ReferenceLookups;
 use super::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
 use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
+/// Values of one referenced column by their match key.
+type ParentKeys = KeyedMap<crate::types::semantic::SemanticKey, serde_json::Value>;
+
 /// Referenced key values a transaction removes from one parent collection,
 /// grouped by the child constraint that could still reference them.
-type RemovedParentKeys = BTreeMap<
-    (String, String),
-    (
-        FieldConstraint,
-        KeyedSet<crate::types::semantic::SemanticKey>,
-    ),
->;
+type RemovedParentKeys = BTreeMap<(String, String), (FieldConstraint, ParentKeys)>;
 
 impl Cassie {
     fn canonical_referential_name(&self, name: &str) -> String {
@@ -149,15 +147,12 @@ impl Cassie {
                 let Some(referenced_column) = constraint.references_field.as_deref() else {
                     continue;
                 };
-                let orphaned = KeyedSet::try_from_iter(
-                    values
-                        .iter()
-                        .filter(|value| {
-                            !remaining.contains(&(referenced_column.to_string(), (*value).clone()))
-                        })
-                        .cloned(),
-                    session.statement_execution_controls(),
-                )?;
+                let mut orphaned = ParentKeys::new(session.statement_execution_controls())?;
+                for (key, value) in values.iter() {
+                    if !remaining.contains(&(referenced_column.to_string(), key.clone())) {
+                        orphaned.insert(key.clone(), value.clone())?;
+                    }
+                }
                 if orphaned.is_empty() {
                     continue;
                 }
@@ -246,16 +241,15 @@ impl Cassie {
                             &mut entry
                                 .insert((
                                     constraint.clone(),
-                                    KeyedSet::new(session.statement_execution_controls())?,
+                                    ParentKeys::new(session.statement_execution_controls())?,
                                 ))
                                 .1
                         }
                     };
-                    values.insert(column_value_key(
-                        schema.as_ref(),
-                        referenced_column,
-                        old_value,
-                    ))?;
+                    values.insert(
+                        column_value_key(schema.as_ref(), referenced_column, old_value),
+                        old_value.clone(),
+                    )?;
                 }
             }
         }
@@ -270,12 +264,30 @@ impl Cassie {
         collection: &str,
         removed: &RemovedParentKeys,
     ) -> Result<KeyedSet<(String, crate::types::semantic::SemanticKey)>, CassieError> {
-        let columns = removed
-            .values()
-            .filter_map(|(constraint, _)| constraint.references_field.clone())
-            .collect::<BTreeSet<_>>();
         let mut remaining = KeyedSet::new(session.statement_execution_controls())?;
         let schema = self.catalog.get_schema(collection);
+        let mut lookups = ReferenceLookups::new(self, Some(session));
+        let mut columns = BTreeSet::new();
+        for (constraint, values) in removed.values() {
+            let Some(column) = constraint.references_field.as_ref() else {
+                continue;
+            };
+            for (key, value) in values.iter() {
+                match lookups.holds(collection, column, value)? {
+                    Some(true) => {
+                        remaining.insert((column.clone(), key.clone()))?;
+                    }
+                    Some(false) => {}
+                    None => {
+                        columns.insert(column.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        if columns.is_empty() {
+            return Ok(remaining);
+        }
         let batches = self.scan_documents_batched_for_session(
             Some(session),
             collection,
@@ -299,8 +311,16 @@ impl Cassie {
         session: &CassieSession,
         child_table: &str,
         child_field: &str,
-        values: &KeyedSet<crate::types::semantic::SemanticKey>,
+        values: &ParentKeys,
     ) -> Result<bool, CassieError> {
+        if let Some(referenced) = crate::executor::index_finds_reference(
+            self,
+            session,
+            (child_table, child_field),
+            values.iter(),
+        )? {
+            return Ok(referenced);
+        }
         let batches = self.scan_documents_batched_for_session(
             Some(session),
             child_table,
@@ -309,7 +329,9 @@ impl Cassie {
         let schema = self.catalog.get_schema(child_table);
         Ok(batches.into_iter().flatten().any(|document| {
             document.payload.get(child_field).is_some_and(|value| {
-                values.contains(&column_value_key(schema.as_ref(), child_field, value))
+                values
+                    .get(&column_value_key(schema.as_ref(), child_field, value))
+                    .is_some()
             })
         }))
     }

@@ -123,6 +123,13 @@ fn apply_delete_rows(
 ) -> Result<(usize, Vec<BatchRow>), QueryError> {
     let mut deleted_count = 0usize;
     let mut returning_rows = Vec::new();
+    let children = dml_referential_actions::ChildRows::default();
+    let scope = dml_referential_actions::ReferentialScope {
+        cassie,
+        session,
+        controls,
+        children: &children,
+    };
     for row in matched_rows {
         check_timeout(controls)?;
         let row_id = row_id_from_batch_row(row)?;
@@ -145,12 +152,10 @@ fn apply_delete_rows(
             ));
         };
         let deleted = match dml_referential_actions::delete_existing_row(
-            cassie,
-            session,
+            &scope,
             &statement.table,
             &row_id,
             &current.payload,
-            controls,
         )? {
             dml_referential_actions::DeleteOutcome::Deleted(deleted) => deleted,
             dml_referential_actions::DeleteOutcome::Restricted(error) => return Err(error),

@@ -350,6 +350,7 @@ fn initial_delete_join(
     controls: &QueryExecutionControls,
 ) -> Result<AdmittedJoin, QueryError> {
     let ctes = super::CteContext::new();
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
@@ -357,6 +358,7 @@ fn initial_delete_join(
         user_functions,
         controls,
         ctes: &ctes,
+        children: &children,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -395,6 +397,7 @@ pub(in crate::executor::execution) fn admit_merge_rows(
         controls,
         |controls, _| {
             let ctes = super::CteContext::new();
+            let children = super::dml_referential_actions::ChildRows::default();
             let scope = ExecutionScope {
                 cassie,
                 session,
@@ -402,6 +405,7 @@ pub(in crate::executor::execution) fn admit_merge_rows(
                 user_functions,
                 controls,
                 ctes: &ctes,
+                children: &children,
             };
             let (schema, qualifier) =
                 joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;

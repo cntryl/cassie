@@ -152,13 +152,11 @@ pub(super) fn update_target_row(
         )
         .map_err(QueryError::from)?;
     let document = dml_referential_actions::update_existing_row(
-        scope.cassie,
-        scope.session,
+        &scope.referential(),
         target.table,
         row_id,
         &current.payload,
         prepared,
-        scope.controls,
     )?;
     Ok(Some(UpdatedRow {
         before: current.payload,
@@ -202,6 +200,7 @@ pub(super) fn initial_update_join(
         controls,
     )?;
     let ctes = super::CteContext::new();
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session: Some(session),
@@ -209,6 +208,7 @@ pub(super) fn initial_update_join(
         user_functions,
         controls: &controls,
         ctes: &ctes,
+        children: &children,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -250,6 +250,7 @@ pub(super) fn execute_joined_update(
         schema: &schema,
     };
     let ctes = super::CteContext::new();
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
@@ -257,6 +258,7 @@ pub(super) fn execute_joined_update(
         user_functions,
         controls: &statement_controls,
         ctes: &ctes,
+        children: &children,
     };
     let targets = if let Some(admitted) = admitted {
         current_target_rows(&scope, &statement.table, &admitted.ids)?
@@ -456,6 +458,7 @@ pub(super) fn execute_joined_delete(
         schema: &schema,
     };
     let ctes = super::CteContext::new();
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
@@ -463,6 +466,7 @@ pub(super) fn execute_joined_delete(
         user_functions,
         controls: &statement_controls,
         ctes: &ctes,
+        children: &children,
     };
     let captured_source;
     let (targets, source, matches) = if let Some(admitted) = admitted {
@@ -605,12 +609,10 @@ pub(super) fn delete_target_row(
         return Ok(None);
     };
     match dml_referential_actions::delete_existing_row(
-        scope.cassie,
-        scope.session,
+        &scope.referential(),
         target.table,
         row_id,
         &current.payload,
-        scope.controls,
     )? {
         dml_referential_actions::DeleteOutcome::Deleted(true) => Ok(Some(current.payload)),
         dml_referential_actions::DeleteOutcome::Deleted(false) => Ok(None),

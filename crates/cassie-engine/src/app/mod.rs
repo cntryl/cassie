@@ -134,6 +134,7 @@ mod documents;
 mod embeddings;
 mod existing_constraint_checks;
 mod foreign_key_checks;
+pub(crate) use foreign_key_checks::column_value_key;
 mod foreign_key_lookup;
 mod graph_schema;
 mod hydration;

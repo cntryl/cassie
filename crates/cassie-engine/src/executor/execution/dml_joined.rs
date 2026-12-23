@@ -78,6 +78,19 @@ pub(super) struct ExecutionScope<'a> {
     pub(super) controls: &'a QueryExecutionControls,
     /// Shared by the rows, so what a subquery found for one serves the next.
     pub(super) ctes: &'a CteContext,
+    /// What the statement has found of the rows that reference its targets.
+    pub(super) children: &'a super::dml_referential_actions::ChildRows,
+}
+
+impl<'a> ExecutionScope<'a> {
+    pub(super) fn referential(&self) -> super::dml_referential_actions::ReferentialScope<'a> {
+        super::dml_referential_actions::ReferentialScope {
+            cassie: self.cassie,
+            session: self.session,
+            controls: self.controls,
+            children: self.children,
+        }
+    }
 }
 
 /// Reads every target row visible to the statement.

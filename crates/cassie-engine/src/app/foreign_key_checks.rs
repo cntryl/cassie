@@ -257,7 +257,7 @@ impl Cassie {
 
 /// The match key of a value stored in `column`: `numeric` and `real` carriers
 /// compare by value, so a child `1` matches a parent `1.00`.
-pub(super) fn column_value_key(
+pub(crate) fn column_value_key(
     schema: Option<&cassie_catalog::CollectionSchema>,
     column: &str,
     value: &serde_json::Value,

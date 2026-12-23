@@ -145,6 +145,7 @@ fn prepare_pending_window(metadata: &mut RetentionPolicyMeta) -> Result<PendingW
 
 struct StagedRetentionRows {
     batch: crate::app::StatementMutationBatch,
+    children: super::super::dml_referential_actions::ChildRows,
     scanned: u64,
     deleted: u64,
     skipped: u64,
@@ -268,6 +269,7 @@ fn stage_retention_rows(
         .map_err(QueryError::from)?;
     let mut staged = StagedRetentionRows {
         batch,
+        children: super::super::dml_referential_actions::ChildRows::default(),
         scanned: 0,
         deleted: 0,
         skipped: 0,
@@ -331,14 +333,18 @@ fn account_retention_row(
     {
         return Ok(());
     }
-    match super::super::dml_referential_actions::delete_existing_row(
-        cassie,
-        Some(staged.batch.session()),
+    let outcome = super::super::dml_referential_actions::delete_existing_row(
+        &super::super::dml_referential_actions::ReferentialScope {
+            cassie,
+            session: Some(staged.batch.session()),
+            controls,
+            children: &staged.children,
+        },
         &metadata.collection,
         &document.id,
         &document.payload,
-        controls,
-    )? {
+    )?;
+    match outcome {
         super::super::dml_referential_actions::DeleteOutcome::Deleted(true) => {
             staged.deleted = increment(staged.deleted)?;
         }

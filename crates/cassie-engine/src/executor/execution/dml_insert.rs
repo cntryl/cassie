@@ -477,6 +477,18 @@ struct InsertExecutionContext<'a> {
 }
 
 impl InsertExecutionContext<'_> {
+    fn referential<'a>(
+        &'a self,
+        children: &'a super::dml_referential_actions::ChildRows,
+    ) -> super::dml_referential_actions::ReferentialScope<'a> {
+        super::dml_referential_actions::ReferentialScope {
+            cassie: self.cassie,
+            session: self.session,
+            controls: self.controls,
+            children,
+        }
+    }
+
     fn conflict_source(
         &self,
     ) -> Result<&std::sync::Arc<crate::app::SharedConflictSource>, QueryError> {

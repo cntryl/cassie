@@ -270,8 +270,10 @@ A key expression and an index condition have the value that a query computes for
 the row, for every column type. `(tags[1])`, `(abs(price))` and
 `WHERE paid < total` compare elements, numbers and dates, not their stored text.
 A write whose key or condition cannot be computed fails with the error of the
-expression, for example `22012` for `((1 / v))` with `v = 0`. `CREATE INDEX`
-fails in the same way when it meets such a row, and leaves nothing behind.
+expression, for example `22012` for `((1 / v))` with `v = 0`. An expression with
+the floating-point value `NaN` or infinity has no key and fails with `0A000`.
+`CREATE INDEX` fails in the same way when it meets such a row, and leaves nothing
+behind.
 
 An index belongs to every session, so neither may depend on `TimeZone`,
 `DateStyle` or `IntervalStyle`:
@@ -323,8 +325,8 @@ before a client can connect. The rebuild
   behind are never read, but they take space.
 
 The server also starts if an index cannot be rebuilt: because the rows hold
-duplicates, because its expression is refused now, or because it names a column
-that no longer exists. The log names the index and the reason at each start.
+duplicates or a value without a key, because its expression is refused now, or
+because it names a column that no longer exists. The log names the index and the reason at each start.
 Then
 
 - a non-unique index stays unused,

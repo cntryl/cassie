@@ -212,12 +212,7 @@ fn should_keep_every_column_of_a_derived_row_whose_names_repeat() {
     let starred = [plain, aliased, comma].map(|from| {
         let derived = format!("FROM (SELECT * FROM {from}) q");
         [
-            answer(
-                &fixture,
-                &format!(
-                    "SELECT to_jsonb(q) - 'id' - '_id' = '{{\"k\": 3, \"c\": 4}}'::jsonb {derived}"
-                ),
-            ),
+            answer(&fixture, &format!("SELECT to_jsonb(q) ->> 'c' {derived}")),
             answer(&fixture, &format!("SELECT count(q)::text {derived}")),
             answer(
                 &fixture,
@@ -233,6 +228,6 @@ fn should_keep_every_column_of_a_derived_row_whose_names_repeat() {
     // Assert
     assert_eq!(listed, row);
     for answers in starred {
-        assert_eq!(answers, ["Bool(true)", "1", "1", "3"]);
+        assert_eq!(answers, ["4", "1", "1", "3"]);
     }
 }

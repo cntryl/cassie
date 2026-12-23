@@ -563,9 +563,8 @@ The code and its regressions are authored; they have not been compiled or execut
     `"MixedCase"`. REST collection names are unquoted SQL identifiers and fold the same way;
   - `to_json`, `to_jsonb` and `row_to_json(record [, pretty])` render a composite value,
     a table's whole row or `ROW(...)` as an object keyed by its field names (`f1`, `f2`, ...
-    for an anonymous record). The whole row of a derived table is an anonymous record, so
-    its JSON keys are `f1`, `f2`, ... rather than the derived column names (PostgreSQL uses
-    the column names);
+    for an anonymous record). The whole row of a derived table has the names of its
+    columns. `row_to_json` keeps names that repeat, and `to_jsonb` keeps the last of them;
   - `DROP TYPE <table>` is `2BP01` ("cannot drop type t because table t requires it"). A
     `CHECK` on a record field and an index on a record field are `0A000`;
   - non-finite `float8` field values are rejected, as they are for a `float8` column.

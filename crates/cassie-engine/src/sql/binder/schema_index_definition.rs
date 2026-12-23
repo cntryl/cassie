@@ -1,7 +1,9 @@
 //! What an index computes from a row, bound to the types of its table as a
 //! query is.
 
+use cassie_binder::conditional::has_float_domain;
 use cassie_runtime::{CassieError, DiagnosticError};
+use cassie_sql::definition_guard::original_operand;
 use cassie_sql::index_sql_spelling::{columns_in_sql, expression_in_sql};
 
 use super::{
@@ -78,71 +80,70 @@ impl IndexDefinition {
                 predicate: None,
             });
         }
-        let fields = schema.fields.iter().map(|field| FieldSchema {
-            name: field.name.clone(),
-            data_type: field.data_type.clone(),
-            nullable: true,
-        });
-        let table = BoundTable {
-            schema,
-            known_columns: schema
-                .fields
-                .iter()
-                .map(|field| field.name.clone())
-                .collect(),
-            types: ResultTypes::for_source(&QuerySource::SingleRow, &[], catalog, context)?
-                .with_extra_fields(fields.collect())
-                .with_resolved_coalesce_domains(true),
-            catalog,
-            context,
-        };
-        Ok(Self {
-            expressions: self
-                .expressions
-                .iter()
-                .map(|expression| table.bind(expression, false))
-                .collect::<Result<_, _>>()?,
-            predicate: self
-                .predicate
-                .as_ref()
-                .map(|predicate| table.bind(predicate, true))
-                .transpose()?,
-        })
+        let table = BoundTable::new(schema, catalog, context)?;
+        self.map(|expression, is_predicate| table.bind(expression, is_predicate))
     }
 
-    /// `index` as it computes its keys once `field` of `schema` is a `data_type`.
+    /// `index` as it computes its keys once the columns of its table, which
+    /// have the types of `schema`, have those of `altered`.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Self::bind`] for the new type.
-    pub(crate) fn with_new_type(
+    /// Returns the error of [`Self::bind`] for the new types.
+    pub(crate) fn with_types(
         index: &IndexMeta,
-        (field, data_type): (&str, &DataType),
         schema: &CollectionSchema,
+        altered: &CollectionSchema,
         catalog: &Catalog,
         context: &BindingContext,
     ) -> Result<IndexMeta, CassieError> {
         let mut index = index.clone();
         let definition = Self::stored(&index)?;
-        let column = crate::sql::ColumnIdentifierPath::stored_field_key(field);
-        let reads_field = |expression: &Expr| {
+        let retyped = altered
+            .fields
+            .iter()
+            .filter(|field| {
+                schema
+                    .fields
+                    .iter()
+                    .any(|old| old.name == field.name && old.data_type != field.data_type)
+            })
+            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
+            .collect::<Vec<_>>();
+        let reads_retyped = |expression: &Expr| {
             expression.any_descendant_or_self(
-                &mut |expression| matches!(expression, Expr::Column(name) if *name == column),
+                &mut |expression| matches!(expression, Expr::Column(name) if retyped.contains(name)),
             )
         };
         let mut expressions = definition.expressions.iter().chain(&definition.predicate);
-        if expressions.any(reads_field) {
-            let mut altered = schema.clone();
-            for stored in &mut altered.fields {
-                if stored.name == field {
-                    stored.data_type.clone_from(data_type);
-                }
-            }
+        if expressions.any(reads_retyped) {
+            let table = BoundTable::new(schema, catalog, context)?;
             definition
-                .bind(&altered, catalog, context)?
+                .map(|expression, is_predicate| table.unbind(expression, is_predicate))?
+                .bind(altered, catalog, context)?
                 .store_in(&mut index)?;
         }
         Ok(index)
+    }
+
+    /// This definition with each expression changed by `change`, which also gets
+    /// whether the expression is the condition.
+    fn map(
+        &self,
+        change: impl Fn(&Expr, bool) -> Result<Expr, CassieError>,
+    ) -> Result<Self, CassieError> {
+        Ok(Self {
+            expressions: self
+                .expressions
+                .iter()
+                .map(|expression| change(expression, false))
+                .collect::<Result<_, _>>()?,
+            predicate: self
+                .predicate
+                .as_ref()
+                .map(|predicate| change(predicate, true))
+                .transpose()?,
+        })
     }
 }
 
@@ -202,7 +203,70 @@ fn unresolved(expression: &Expr) -> Expr {
             expr,
             op: UnaryNumericOp::Minus,
         },
+        Expr::Cast {
+            expr,
+            data_type,
+            source_type,
+            identity,
+        } => match *expr {
+            // `@ v` over an integer, which no statement can write like this.
+            Expr::Function(mut call) if call.name == "pg_catalog.abs" && call.args.len() == 1 => {
+                Expr::UnaryNumeric {
+                    expr: Box::new(call.args.remove(0)),
+                    op: UnaryNumericOp::Absolute,
+                }
+            }
+            expression => Expr::Cast {
+                expr: Box::new(expression),
+                data_type,
+                source_type,
+                identity,
+            },
+        },
         expression => expression,
+    }
+}
+
+/// `expression` without one part that binding can have added: the one that
+/// comes after `position` others. Clears `position` when there is one.
+fn without_addition(expression: &Expr, position: &mut Option<usize>) -> Expr {
+    if let (Some(before), Some(original)) = (*position, without_outer_addition(expression)) {
+        *position = before.checked_sub(1);
+        if before == 0 {
+            return original;
+        }
+    }
+    expression.map_children(|child| without_addition(child, position))
+}
+
+/// What `expression` was before binding, if binding added its outer part to
+/// follow the types of the operands.
+fn without_outer_addition(expression: &Expr) -> Option<Expr> {
+    match expression {
+        Expr::Cast { expr, .. } => Some(original_operand(expression).unwrap_or(expr).clone()),
+        Expr::Function(function)
+            if function.name.eq_ignore_ascii_case("coalesce") && has_float_domain(function) =>
+        {
+            let mut function = function.clone();
+            function.args.pop();
+            Some(Expr::Function(function))
+        }
+        Expr::NumberLiteral(value) => Some(Expr::NumericLiteral(crate::types::float_text::format(
+            *value,
+        ))),
+        Expr::Binary { left, op, right } => {
+            let op = match op {
+                BinaryOp::JsonbCompare { comparison } => comparison.binary(),
+                BinaryOp::ByteaConcat => BinaryOp::Concat,
+                _ => return None,
+            };
+            Some(Expr::Binary {
+                left: left.clone(),
+                op,
+                right: right.clone(),
+            })
+        }
+        _ => None,
     }
 }
 
@@ -214,7 +278,58 @@ struct BoundTable<'a> {
     context: &'a BindingContext,
 }
 
-impl BoundTable<'_> {
+impl<'a> BoundTable<'a> {
+    fn new(
+        schema: &'a CollectionSchema,
+        catalog: &'a Catalog,
+        context: &'a BindingContext,
+    ) -> Result<Self, CassieError> {
+        let fields = schema.fields.iter().map(|field| FieldSchema {
+            name: field.name.clone(),
+            data_type: field.data_type.clone(),
+            nullable: true,
+        });
+        Ok(Self {
+            schema,
+            known_columns: schema
+                .fields
+                .iter()
+                .map(|field| field.name.clone())
+                .collect(),
+            types: ResultTypes::for_source(&QuerySource::SingleRow, &[], catalog, context)?
+                .with_extra_fields(fields.collect())
+                .with_resolved_coalesce_domains(true),
+            catalog,
+            context,
+        })
+    }
+
+    /// `expression`, which was bound to this table, without the casts and the
+    /// typed operators that binding adds again. What is left was written in the
+    /// statement, or has an effect that no type of a column gives.
+    fn unbind(&self, expression: &Expr, is_predicate: bool) -> Result<Expr, CassieError> {
+        // Both sides are bound twice, as `expression` has been bound before.
+        let bind_twice = |expression: &Expr| {
+            let bound = self.bind(expression, is_predicate)?;
+            self.bind(&unresolved(&columns_in_sql(&bound)), is_predicate)
+        };
+        let bound = self.bind(expression, is_predicate)?;
+        let mut expression = expression.clone();
+        let mut kept = 0;
+        loop {
+            let mut position = Some(kept);
+            let shorter = without_addition(&expression, &mut position);
+            if position.is_some() {
+                return Ok(expression);
+            }
+            if bind_twice(&shorter).is_ok_and(|again| again.structurally_eq(&bound)) {
+                expression = shorter;
+            } else {
+                kept += 1;
+            }
+        }
+    }
+
     fn bind(&self, expression: &Expr, is_predicate: bool) -> Result<Expr, CassieError> {
         let declared = declared_expression_columns(self.schema, expression);
         validate_index_expression(&declared, &self.known_columns)?;
@@ -274,7 +389,7 @@ fn give_type(
         }
         Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") => {
             // This one makes a float of an integer when it is evaluated.
-            if !cassie_binder::conditional::has_float_domain(function) {
+            if !has_float_domain(function) {
                 for argument in &mut function.args {
                     give_type(argument, data_type, type_of);
                 }

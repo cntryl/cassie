@@ -224,10 +224,15 @@ impl Context<'_> {
         let schema = catalog
             .get_schema(table)
             .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+        let mut altered = schema.clone();
+        for stored in &mut altered.fields {
+            if stored.name == field {
+                stored.data_type.clone_from(data_type);
+            }
+        }
         let context = self.cassie.binding_context_for_session(self.session);
         for index in &mut indexes {
-            let column = (field, data_type);
-            *index = IndexDefinition::with_new_type(index, column, &schema, catalog, &context)?;
+            *index = IndexDefinition::with_types(index, &schema, &altered, catalog, &context)?;
             let keys = self
                 .cassie
                 .index_key_definition_with_type(table, index, field, data_type)?;

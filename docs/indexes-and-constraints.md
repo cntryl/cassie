@@ -292,13 +292,15 @@ An index belongs to every session, so neither may depend on `TimeZone`,
   infer it. A unique index stays enforced. Create the index again.
 
 `ALTER TABLE ... ALTER COLUMN ... TYPE` gives each index that computes with the
-column the operators of the new type, in the same transaction as the type. `v + 1`
-becomes a `BIGINT` addition when `v` becomes a `BIGINT`. The statement checks the
-indexes and computes every new key before it changes a row. It fails with `42P17`
-if an index would depend on the session with the new type, with the error of the
-expression if the new type or a new value does not fit it, and with `0A000` if a
-unique index would get `JSONB` keys (drop the index, alter the column, and create
-the index again).
+column the definition that a new index would have, in the same transaction as the
+type. `v + 1` becomes a `BIGINT` addition when `v` becomes a `BIGINT`, and `abs(v)`
+is no longer limited to an `INT`. A cast in the statement stays, unless Cassie
+would have added the same one, as in `abs(v)::int` over an `INT`. The statement
+checks the indexes and computes every new key before it changes a row. It fails
+with `42P17` if an index would depend on the session with the new type, with the
+error of the expression if the new type or a new value does not fit it, and with
+`0A000` if a unique index would get `JSONB` keys (drop the index, alter the
+column, and create the index again).
 
 ### Indexes of earlier versions
 

@@ -142,10 +142,7 @@ impl Reader<'_> {
                 *text = stored_text_in(text, element, self.session)?;
             }
         }
-        match crate::executor::filter::cast_value(&Value::Array(array), &DataType::Text) {
-            Ok(Value::String(text)) => Some(text),
-            _ => None,
-        }
+        crate::types::array_value::format_text(&array, &DataType::Text)
     }
 }
 

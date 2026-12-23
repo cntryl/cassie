@@ -900,10 +900,6 @@ impl Cassie {
     }
 }
 
-/// Whether the publication rebase sees every effect of an ALTER TABLE in the
-/// catalog maps it compares. An identity restart moves only a sequence
-/// cursor, which the comparison ignores, and a type change's USING
-/// expression is not classified.
 /// Whether an untracked statement stages definitions, and rows only of the
 /// tables it defines. `TRUNCATE` and the refresh commands instead replace data
 /// that a concurrent write also maintains.
@@ -918,6 +914,10 @@ fn changes_only_definitions(statement: &QueryStatement) -> bool {
     )
 }
 
+/// Whether the publication rebase sees every effect of an ALTER TABLE in the
+/// catalog maps it compares. An identity restart moves only a sequence
+/// cursor, which the comparison ignores, and a type change's USING
+/// expression is not classified.
 fn alter_table_effects_are_tracked(operation: &crate::sql::AlterTableOperation) -> bool {
     use crate::sql::AlterTableOperation;
     match operation {

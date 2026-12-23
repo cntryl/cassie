@@ -167,6 +167,7 @@ pub struct Midge {
     pub(super) index_probe_cache: super::row_cache::RowCache,
     /// The native commit generation at which a cleanup check last left nothing pending.
     pub(super) schema_cleanup_clean_generation: AtomicU64,
+    pub(super) truncation_log: super::truncation_log::TruncationLog,
 }
 
 impl Drop for Midge {
@@ -377,6 +378,7 @@ impl Midge {
             ),
             // Below every generation: the first check after opening always scans.
             schema_cleanup_clean_generation: AtomicU64::new(0),
+            truncation_log: super::truncation_log::TruncationLog::default(),
         })
     }
 

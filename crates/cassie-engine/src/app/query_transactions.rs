@@ -8,6 +8,8 @@ use cassie_storage::adapter::QueryStorageRequest;
 mod catalog_publication;
 #[path = "query_transactions/repeatable_write.rs"]
 mod repeatable_write;
+#[path = "query_transactions/staged_targets.rs"]
+mod staged_targets;
 #[path = "query_transactions/truncate.rs"]
 mod truncate;
 
@@ -230,9 +232,10 @@ impl Cassie {
             .unwrap_or(&self.default_database)
             .to_owned();
         let repeatable_write = session.is_repeatable_read_write();
-        let catalog_publication = self.acquire_commit_catalog_guard(
+        let catalog_publication = self.guard_commit_catalog(
+            session,
             catalog_overlay.is_some(),
-            repeatable_write,
+            storage_overlay.has_changes(),
             held_publication,
             controls,
         )?;
@@ -332,6 +335,7 @@ impl Cassie {
                 referential,
                 &controls.storage_request(),
                 || {
+                    self.check_staged_targets(session)?;
                     if referential {
                         self.validate_staged_foreign_keys(session)?;
                         self.validate_staged_parent_references(session)?;
@@ -341,12 +345,16 @@ impl Cassie {
             )
         } else if referential {
             self.midge.with_collection_write_gates(collections, || {
+                self.check_staged_targets(session)?;
                 self.validate_staged_foreign_keys(session)?;
                 self.validate_staged_parent_references(session)?;
                 publish()
             })
         } else {
-            self.midge.with_collection_gates(collections, publish)
+            self.midge.with_collection_gates(collections, || {
+                self.check_staged_targets(session)?;
+                publish()
+            })
         }
     }
 

@@ -273,6 +273,7 @@ impl Cassie {
             catalog_owner: None,
             catalog,
             catalog_publication: Arc::new(parking_lot::RecursiveRwLock::new(())),
+            table_alteration: Arc::default(),
             publication_intent: Arc::default(),
             transaction_unique_waits: Arc::new(super::TransactionUniqueWaits::default()),
             embedding_provider,

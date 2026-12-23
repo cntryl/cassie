@@ -8,14 +8,22 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 pub(super) enum CatalogCommitGuard<'a> {
-    Read(parking_lot::RecursiveRwLockReadGuard<'a, ()>),
+    /// Readers share the catalog with an `ALTER TABLE` that publishes as it
+    /// runs, so they also exclude its half-published state.
+    Read(
+        parking_lot::RecursiveRwLockReadGuard<'a, ()>,
+        parking_lot::RwLockReadGuard<'a, ()>,
+    ),
     Write(parking_lot::RecursiveRwLockWriteGuard<'a, ()>),
 }
 
 impl CatalogCommitGuard<'_> {
     pub(super) fn retire(self) {
         match self {
-            Self::Read(guard) => drop(guard),
+            Self::Read(catalog, alteration) => {
+                drop(alteration);
+                drop(catalog);
+            }
             Self::Write(guard) => drop(guard),
         }
     }
@@ -25,14 +33,14 @@ impl Cassie {
     pub(super) fn acquire_commit_catalog_guard<'a>(
         &'a self,
         write: bool,
-        repeatable_write: bool,
+        read: bool,
         held: Option<parking_lot::RecursiveRwLockWriteGuard<'a, ()>>,
         controls: &QueryExecutionControls,
     ) -> Result<Option<CatalogCommitGuard<'a>>, CassieError> {
         if let Some(held) = held {
             return Ok(Some(CatalogCommitGuard::Write(held)));
         }
-        if !write && !repeatable_write {
+        if !write && !read {
             return Ok(None);
         }
         loop {
@@ -45,11 +53,32 @@ impl Cassie {
             } else {
                 self.catalog_publication
                     .try_read_for(Duration::from_millis(2))
-                    .map(CatalogCommitGuard::Read)
+                    .and_then(|catalog| {
+                        let alteration = self
+                            .table_alteration
+                            .try_read_for(Duration::from_millis(2))?;
+                        Some(CatalogCommitGuard::Read(catalog, alteration))
+                    })
             };
             if let Some(guard) = guard {
                 crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;
                 return Ok(Some(guard));
+            }
+        }
+    }
+
+    /// Keeps every COMMIT of staged rows waiting until the guard is dropped.
+    pub(crate) fn exclude_row_commits(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Result<parking_lot::RwLockWriteGuard<'_, ()>, CassieError> {
+        loop {
+            controls.check_interruption()?;
+            if let Some(guard) = self
+                .table_alteration
+                .try_write_for(Duration::from_millis(2))
+            {
+                return Ok(guard);
             }
         }
     }

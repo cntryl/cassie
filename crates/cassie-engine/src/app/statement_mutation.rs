@@ -72,6 +72,7 @@ impl Cassie {
         database: &str,
         overlay: &cassie_storage::adapter::StorageOverlay,
     ) {
+        self.midge.record_truncations(overlay);
         if overlay.advances_data_epoch() {
             match self.midge.data_epoch_for_database(database) {
                 Ok(epoch) => self.runtime.set_data_epoch(epoch),

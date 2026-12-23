@@ -40,6 +40,7 @@ mod shared_list;
 mod staged_discard;
 mod staged_index;
 mod staged_keys;
+mod staged_target;
 mod transaction_snapshot;
 use transaction_snapshot::TransactionReadSnapshot;
 

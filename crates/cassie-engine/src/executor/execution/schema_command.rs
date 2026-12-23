@@ -404,6 +404,13 @@ pub(super) fn alter_table(
         .get_collection(&statement.table)
         .map(|collection| collection.storage_id);
     super::type_alter::reject_drop_column_in_use(cassie, &statement.table, &statement.operation)?;
+    // Without a transaction the change reaches storage before the catalog.
+    // Keep a COMMIT that compares its rows with the catalog out of that gap.
+    let _alteration = if session.is_some_and(CassieSession::is_transaction_active) {
+        None
+    } else {
+        Some(cassie.exclude_row_commits(controls)?)
+    };
     execute_alter_table_operation(cassie, session, statement, controls)?;
     if let Some(storage_id) = row_type_identity {
         super::type_alter::refresh_relation_row_type(cassie, storage_id)?;

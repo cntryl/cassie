@@ -61,6 +61,11 @@ pub struct Cassie {
     /// Read recursion lets post-commit maintenance re-enter a statement's
     /// retained publication snapshot while a writer is waiting.
     pub(crate) catalog_publication: Arc<parking_lot::RecursiveRwLock<()>>,
+    /// Held for reading while COMMIT compares its staged rows with their tables
+    /// and publishes them. An `ALTER TABLE` that publishes as it runs holds it
+    /// for writing, because it changes storage before the catalog. Taken after
+    /// `catalog_publication` and before any storage write gate.
+    pub(crate) table_alteration: Arc<parking_lot::RwLock<()>>,
     /// Lets a writer waiting for `catalog_publication` hold back new statements.
     pub(crate) publication_intent: Arc<super::publication_intent::PublicationIntent>,
     pub(crate) transaction_unique_waits: Arc<super::TransactionUniqueWaits>,

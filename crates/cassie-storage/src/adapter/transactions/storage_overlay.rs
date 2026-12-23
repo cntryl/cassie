@@ -27,6 +27,8 @@ pub struct StorageOverlay {
     pub(super) restarted_sequences: std::collections::BTreeSet<u64>,
     /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
     pub(super) truncate_generations: BTreeMap<String, u64>,
+    /// Storage identity of each table a pending `TRUNCATE` cleared (#2011).
+    pub(super) truncated_relations: BTreeSet<u64>,
 }
 
 impl PartialEq for StorageOverlay {
@@ -35,6 +37,7 @@ impl PartialEq for StorageOverlay {
             && self.ranges == other.ranges
             && self.restarted_sequences == other.restarted_sequences
             && self.truncate_generations == other.truncate_generations
+            && self.truncated_relations == other.truncated_relations
             && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
                 == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
     }

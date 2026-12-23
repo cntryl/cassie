@@ -608,6 +608,32 @@ cold/warm, no-op, conflict, cancellation and nested CTAS probes belong to the
 coherent bundle's executable gate; executed results are recorded in its PR.
 This contract selection alone does not claim container publication.
 
+For [#2011](https://github.com/cntryl/cassie/issues/2011), COMMIT publishes
+staged rows only into the table they were staged for. A transaction holds no
+table lock. PostgreSQL makes another session's `ALTER TABLE` or `TRUNCATE` wait
+for an open writer; in Cassie it succeeds, and the open writer fails. The first
+row a transaction stages for a table records the table's identity, its row
+layout and the `NOT NULL` and `CHECK` rules the row was checked against. COMMIT
+returns `40001` and publishes nothing, in any table, if another session has
+since:
+
+- renamed, replaced, dropped or re-created the table;
+- added, dropped or renamed a column, or changed a column's type;
+- added a `NOT NULL`, `CHECK` or primary key rule;
+- truncated the table, in autocommit or in a transaction. A REPEATABLE READ
+  transaction counts from its snapshot instead of its first write.
+
+This holds in both isolation levels, for rows written by `INSERT`, `UPDATE`,
+`DELETE`, `MERGE` and `COPY`, and with or without a primary key. A retry sees the
+new table. Rolling back to a savepoint taken before the first write to a table
+removes its record with the rows. The transaction's own schema changes, and
+changes of other tables, do not fail the commit. Neither do another session's
+new or dropped indexes, defaults, comments and dropped rules on the same table:
+COMMIT maintains the indexes, unique keys and foreign keys that exist when it
+publishes, so a staged row that breaks a new unique index returns `23505`.
+Evidence:
+[`open_writer_schema_change.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/open_writer_schema_change.rs).
+
 ## Startup negotiation
 
 Cassie matches PostgreSQL 18.6 before authentication:

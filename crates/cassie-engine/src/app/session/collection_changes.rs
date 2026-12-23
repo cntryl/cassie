@@ -14,6 +14,7 @@ use cassie_runtime::CassieError;
 
 use super::shared_list::{Position, SharedList};
 use super::staged_keys::{KeyedRow, StagedKeys};
+use super::staged_target::{PublishedTarget, StagedTarget};
 use super::{CassieSession, Mutex, StagedWriteSnapshot, TransactionRowChange};
 use crate::app::unique_rules::{KeyDefinition, UniqueKey};
 
@@ -59,9 +60,33 @@ pub(crate) struct CollectionChanges {
     row_bytes: usize,
     keys: Mutex<StagedKeys>,
     memory: Option<QueryMemoryReservation>,
+    /// The table that the first of these rows was staged for.
+    target: StagedTarget,
 }
 
 impl CollectionChanges {
+    pub(super) const fn lacks_target(&self) -> bool {
+        matches!(self.target, StagedTarget::Unrecorded)
+    }
+
+    pub(super) fn record_target(&mut self, target: StagedTarget) {
+        self.target = target;
+    }
+
+    /// The table that COMMIT must still find published, if there is one.
+    pub(crate) fn published_target(&self) -> Option<&PublishedTarget> {
+        match &self.target {
+            StagedTarget::Published(target) => Some(target),
+            StagedTarget::Unrecorded | StagedTarget::Private => None,
+        }
+    }
+
+    fn adopt_target(&mut self, other: &Self) {
+        if self.lacks_target() {
+            self.target = other.target.clone();
+        }
+    }
+
     pub(crate) const fn len(&self) -> usize {
         self.rows.len()
     }
@@ -161,7 +186,10 @@ impl CollectionChanges {
 
     fn fork(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         if self.is_empty() {
-            return Ok(Self::default());
+            return Ok(Self {
+                target: self.target.clone(),
+                ..Self::default()
+            });
         }
         let memory = self.sibling_memory(self.retained_bytes()?, controls)?;
         let keys = self.keys.lock().fork(memory.as_ref())?;
@@ -170,6 +198,7 @@ impl CollectionChanges {
             row_bytes: self.row_bytes,
             keys: Mutex::new(keys),
             memory,
+            target: self.target.clone(),
         })
     }
 
@@ -222,6 +251,7 @@ impl CollectionChanges {
         id: &str,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
+        self.adopt_target(other);
         match other.row(id) {
             Some(row) => self.put(row.bytes, controls, || Arc::clone(row)),
             None => self.remove(id),
@@ -234,6 +264,7 @@ impl CollectionChanges {
         other: &Self,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
+        self.adopt_target(other);
         for row in other.rows.iter() {
             if !self.contains_key(&row.id) {
                 self.put(row.bytes, controls, || Arc::clone(row))?;
@@ -310,6 +341,7 @@ impl CollectionChanges {
             row_bytes,
             keys: Mutex::default(),
             memory,
+            target: self.target.clone(),
         };
         renamed.release()?;
         Ok(renamed)

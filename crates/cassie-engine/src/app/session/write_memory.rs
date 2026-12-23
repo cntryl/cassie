@@ -208,11 +208,8 @@ impl CassieSession {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         let controls = controls();
-        staged_rows(&mut transaction.writes, collection, controls.as_ref())?.insert(
-            id,
-            change,
-            controls.as_ref(),
-        )
+        self.rows_to_stage(&mut transaction, collection, controls.as_ref())?
+            .insert(id, change, controls.as_ref())
     }
 
     pub(crate) fn stage_retry_document_write(
@@ -226,11 +223,8 @@ impl CassieSession {
         self.preflight_transaction_collections(&[collection.to_owned()])?;
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        staged_rows(&mut transaction.writes, collection, Some(controls))?.insert_copy(
-            id,
-            payload,
-            Some(controls),
-        )
+        self.rows_to_stage(&mut transaction, collection, Some(controls))?
+            .insert_copy(id, payload, Some(controls))
     }
 
     pub(crate) fn remove_document_change(

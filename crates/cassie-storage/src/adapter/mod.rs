@@ -529,6 +529,7 @@ pub use streaming_scans::{
     RowTraversal,
 };
 pub mod time_series_indexes;
+mod truncation_log;
 mod vector_indexes;
 pub use vector_indexes::PersistedIvfFlatTrainingSnapshot;
 mod verification;

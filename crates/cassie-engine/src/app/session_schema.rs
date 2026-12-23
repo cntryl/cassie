@@ -71,6 +71,15 @@ impl CassieSession {
             .map(|scope| scope.publication_catalog.clone())
     }
 
+    /// The published catalog, with the storage behind it.
+    pub(crate) fn publication(
+        &self,
+    ) -> Option<(Catalog, std::sync::Arc<cassie_storage::adapter::Midge>)> {
+        let context = self.schema_context.lock();
+        let scope = context.as_ref()?;
+        Some((scope.publication_catalog.clone(), scope.midge.upgrade()?))
+    }
+
     pub(crate) fn publish_sequence_metadata(&self, metadata: &crate::catalog::SequenceMeta) {
         let publication_catalog = self
             .schema_context

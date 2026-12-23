@@ -622,6 +622,35 @@ fn declares_id(spaces: &[Namespace]) -> bool {
         })
 }
 
+/// The positions in `fields`, the columns of `source`, that `*` leaves out:
+/// the row identities that the declared `id` of a joined relation hides.
+pub(super) fn hidden_identities(
+    fields: &[crate::types::FieldSchema],
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Vec<usize> {
+    let is_id = |field: &&crate::types::FieldSchema| {
+        crate::types::row_identity::is_legacy_id_column(&field.name)
+    };
+    let mut spaces = Vec::new();
+    if !matches!(source, QuerySource::Join { .. })
+        || fields.iter().filter(is_id).count() < 2
+        || namespaces(source, catalog, scope, &mut spaces).is_err()
+        || !declares_id(&spaces)
+    {
+        return Vec::new();
+    }
+    let columns = spaces.iter().flat_map(|space| &space.fields);
+    if columns.clone().count() != fields.len() {
+        return Vec::new();
+    }
+    columns
+        .enumerate()
+        .filter_map(|(index, (_, physical))| (physical == "_id").then_some(index))
+        .collect()
+}
+
 fn expand_wildcard(
     projection: &mut Vec<SelectItem>,
     spaces: &[Namespace],

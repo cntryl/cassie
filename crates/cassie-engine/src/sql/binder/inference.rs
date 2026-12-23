@@ -456,7 +456,18 @@ fn infer_select_projection_schema(
     for item in projection {
         let expanded = match item {
             SelectItem::Wildcard => {
-                fields.extend(source_schema.fields.iter().cloned());
+                let hidden = super::aliases::hidden_identities(
+                    &source_schema.fields,
+                    wildcard_context.source,
+                    wildcard_context.catalog,
+                    wildcard_context.cte_scope,
+                );
+                let shown = source_schema.fields.iter().enumerate();
+                fields.extend(
+                    shown
+                        .filter(|(index, _)| !hidden.contains(index))
+                        .map(|(_, field)| field.clone()),
+                );
                 continue;
             }
             SelectItem::Column { name, .. }

@@ -3,9 +3,15 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::conflict_check::{CHECKED_WRITE_BYTES, MAX_CHECKED_BYTES};
 use super::{AdapterTransaction, CassieError, Midge, TransactionMode};
 use crate::adapter::TransactionErrorKind;
-use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
+use crate::adapter::{QueryMemoryReservation, RetainedRowHistory, StorageRequestContext};
+
+/// The part of Midge's limit that one validation's keys may take. Rows beyond
+/// it are compared with the committed ones, and looked up in the history of
+/// this process's commits, which also knows a row rewritten as it was.
+const NATIVE_CHECK_BYTES: usize = MAX_CHECKED_BYTES / 2;
 
 pub struct RetainedRowFence {
     // Native transaction inputs retire before their engine and admission owner.
@@ -13,6 +19,8 @@ pub struct RetainedRowFence {
     midge: Arc<Midge>,
     database: String,
     family_id: cntryl_midge::ColumnFamilyId,
+    /// What Midge charges for the keys asserted so far.
+    asserted_bytes: usize,
     _memory: QueryMemoryReservation,
 }
 
@@ -47,6 +55,7 @@ impl RetainedRowFence {
             midge: Arc::clone(midge),
             database: database.to_owned(),
             family_id,
+            asserted_bytes: 0,
             _memory: memory,
         }))
     }
@@ -57,14 +66,16 @@ impl RetainedRowFence {
     pub fn validate_rows<'a>(
         self: Box<Self>,
         rows: impl IntoIterator<Item = Result<(&'a str, u64, &'a str), CassieError>>,
+        history: &RetainedRowHistory,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
-        self.validate_rows_observed(rows, controls, || {})
+        self.validate_rows_observed(rows, history, controls, || {})
     }
 
     fn validate_rows_observed<'a>(
         mut self: Box<Self>,
         rows: impl IntoIterator<Item = Result<(&'a str, u64, &'a str), CassieError>>,
+        history: &RetainedRowHistory,
         controls: &StorageRequestContext<'_>,
         mut retained: impl FnMut(),
     ) -> Result<(), CassieError> {
@@ -84,7 +95,8 @@ impl RetainedRowFence {
         for row in rows {
             controls.check_interruption()?;
             let (collection, relation_id, id) = row?;
-            self.assert_row((collection, relation_id, id), &fresh, controls, &mut inputs)?;
+            let row = (collection, relation_id, id);
+            self.assert_row(row, (&fresh, history), controls, &mut inputs)?;
             retained();
         }
         controls.check_interruption()?;
@@ -93,11 +105,7 @@ impl RetainedRowFence {
             .commit(options)
             .map_err(|error| match error {
                 super::AdapterCommitError::Native(cntryl_midge::MidgeError::WriteConflict(_)) => {
-                    CassieError::Transaction {
-                        kind: TransactionErrorKind::SerializationFailure,
-                        message: "could not serialize access due to concurrent row update"
-                            .to_owned(),
-                    }
+                    updated_row()
                 }
                 error => CassieError::from(error),
             })
@@ -106,7 +114,7 @@ impl RetainedRowFence {
     fn assert_row(
         &mut self,
         row: (&str, u64, &str),
-        fresh: &AdapterTransaction,
+        (fresh, history): (&AdapterTransaction, &RetainedRowHistory),
         controls: &StorageRequestContext<'_>,
         inputs: &mut QueryMemoryReservation,
     ) -> Result<(), CassieError> {
@@ -139,6 +147,19 @@ impl RetainedRowFence {
             }
             return Ok(());
         }
+        let native_bytes = keys.iter().fold(self.asserted_bytes, |bytes, key| {
+            bytes + CHECKED_WRITE_BYTES + key.len()
+        });
+        if native_bytes > NATIVE_CHECK_BYTES {
+            for (key, expected) in keys.iter().zip(&expected) {
+                controls.check_interruption()?;
+                if fresh.get(key).map_err(CassieError::from)? != *expected {
+                    return Err(updated_row());
+                }
+            }
+            return history.check_keys(keys.iter().map(Vec::as_slice), controls);
+        }
+        self.asserted_bytes = native_bytes;
         // Transfer the already admitted keys without a second reservation.
         inputs.absorb(scratch);
         for (key, expected) in keys.into_iter().zip(expected) {
@@ -209,6 +230,13 @@ fn assertion_input_bytes(key_bytes: usize, value_bytes: usize) -> Result<usize, 
         .and_then(|bytes| bytes.checked_add(value_bytes))
         .and_then(|bytes| bytes.checked_add(directories))
         .ok_or_else(accounting_overflow)
+}
+
+fn updated_row() -> CassieError {
+    CassieError::Transaction {
+        kind: TransactionErrorKind::SerializationFailure,
+        message: "could not serialize access due to concurrent row update".to_owned(),
+    }
 }
 
 fn changed_family() -> CassieError {

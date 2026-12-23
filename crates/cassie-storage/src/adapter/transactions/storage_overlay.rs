@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 
 use super::sequence_owner;
 use super::{CassieError, ConflictPolicy, Midge, TransactionMode};
+use crate::adapter::error::StorageRetryKind;
 use crate::catalog::{canonical_relation_name, is_system_schema, parse_name, ParsedName};
 
 #[derive(Debug, Clone, Default)]
@@ -186,10 +187,22 @@ impl Midge {
             .deletes_ranges()
             .then(|| publication.lock_data_epoch_write())
             .transpose()?;
-        let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
-        tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
-        overlay.apply_to_transaction(&mut tx)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
+        let commit = || {
+            let mut tx =
+                self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
+            tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
+            overlay.apply_to_transaction(&mut tx)?;
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)
+        };
+        match commit() {
+            // Another commit finished meanwhile. The expected values decide
+            // whether it matters, and none can get between a second time.
+            Err(error) if error.storage_retry_kind() == Some(StorageRetryKind::WriteConflict) => {
+                let _publications = publication.lock_publications()?;
+                commit()
+            }
+            result => result,
+        }
     }
 }

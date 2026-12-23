@@ -4,17 +4,19 @@
 //! a larger commit, about 2,000 updated rows. Every commit of a database runs
 //! inside its publication mutex, so when none finished since a transaction
 //! began, no write can conflict with it and the check has nothing to find.
+//! Values a commit expects are compared with the transaction's snapshot as
+//! they are named, and need Midge's check only when another commit finished.
 
 use cntryl_midge::{ConflictPolicy, MidgeError, Transaction};
 
 use crate::adapter::publication::{ChangeEpochs, SnapshotEpoch};
 
 /// What Midge charges for each checked write beside its key and value.
-const CHECKED_WRITE_BYTES: usize = 512;
+pub(super) const CHECKED_WRITE_BYTES: usize = 512;
 /// The most Midge charges for one commit before refusing it.
-const MAX_CHECKED_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CHECKED_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default)]
 pub(super) struct ConflictCheck {
     /// The epoch whose exact family state the transaction started from.
     base: Option<u64>,
@@ -23,6 +25,8 @@ pub(super) struct ConflictCheck {
     ordered: bool,
     /// The commit fails when another one changed a key it writes.
     enabled: bool,
+    /// Keys whose values the snapshot holds as this commit expects them.
+    expected: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     bytes: usize,
 }
 
@@ -47,6 +51,23 @@ impl ConflictCheck {
             .saturating_add(value);
     }
 
+    /// Requires `key` to have the value `expected` when the commit is made.
+    /// Called before `transaction` writes that key.
+    pub(super) fn expect(
+        &mut self,
+        transaction: &mut Transaction,
+        key: Vec<u8>,
+        expected: Option<Vec<u8>>,
+    ) -> Result<(), MidgeError> {
+        if transaction.get(&key)?.as_deref() != expected.as_deref() {
+            // Midge fails the commit without checking its files.
+            return transaction.assert_value(key, expected);
+        }
+        self.count(key.len(), 0);
+        self.expected.push((key, expected));
+        Ok(())
+    }
+
     /// Turns the check off when it has nothing to find. Called inside the
     /// publication mutex, once this commit's publication has begun. Returns
     /// the check Midge still makes.
@@ -54,21 +75,27 @@ impl ConflictCheck {
         mut self,
         transaction: &mut Transaction,
         epochs: Option<&ChangeEpochs>,
-    ) -> Self {
-        if self.enabled
-            && epochs
-                .zip(self.base)
-                .is_some_and(|(epochs, base)| epochs.is_first_since(base))
+    ) -> Result<Self, MidgeError> {
+        if epochs
+            .zip(self.base)
+            .is_some_and(|(epochs, base)| epochs.is_first_since(base))
         {
-            transaction.set_conflict_policy(ConflictPolicy::LastWriteWins);
+            if self.enabled {
+                transaction.set_conflict_policy(ConflictPolicy::LastWriteWins);
+            }
             self.enabled = false;
+            return Ok(self);
         }
-        self
+        self.enabled |= !self.expected.is_empty();
+        for (key, expected) in self.expected.drain(..) {
+            transaction.assert_value(key, expected)?;
+        }
+        Ok(self)
     }
 
     /// Reports Midge's refusal to check a commit this large as a conflict, so
     /// the caller tries again. Nothing was published.
-    pub(super) fn refusal(self, error: MidgeError) -> MidgeError {
+    pub(super) fn refusal(&self, error: MidgeError) -> MidgeError {
         match error {
             MidgeError::ResourceLimit(_)
                 if self.enabled && self.ordered && self.bytes > MAX_CHECKED_BYTES =>

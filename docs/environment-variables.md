@@ -196,10 +196,12 @@ need SST read capacity. Cassie query and connection limits apply separately.
 
 Memory storage never flushes, so its memtables hold all of its data: twice the
 memtable size for all families together. The automatic size is a third of the
-native budget, so memory storage can fill two thirds of it. Set
-`CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold less or more. A write that finds no
-room fails with `54000` and `memory storage is full` after a few seconds, in
-which readers may let go of superseded rows; reads continue.
+native budget, so memory storage can fill two thirds of it. Raise
+`CASSIE_STORAGE_MEMORY_BUDGET_BYTES` to hold more; a larger
+`CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` alone does not fit the budget and stops the
+server from starting. A write that finds no room fails with `54000` and
+`memory storage is full` after a few seconds, in which readers may let go of
+superseded rows; reads continue.
 Midge frees superseded versions there only once writes reach that limit, and it keeps one
 entry for every distinct key a family has held until the family is dropped.
 `DROP DATABASE` drops the database's family, so its tables, rows and catalog
@@ -329,7 +331,7 @@ later durability frontier.
 | `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
 | `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `268435456` (256 MiB) | Accounted memory budget for one query. A finite cgroup caps it at the shared query allowance. |
 | `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
-| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted limit, per physical database family, for listing the rows that commits changed while a `REPEATABLE READ` transaction is open. It never refuses a write: a commit whose rows do not fit is remembered by its tables, and an older `REPEATABLE READ` transaction that writes any row of such a table fails with `40001`. |
+| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted limit, per physical database family, for listing the rows that commits changed while a `REPEATABLE READ` transaction is open. It never refuses a write: a commit whose rows do not fit is remembered by its tables, and an older `REPEATABLE READ` transaction that writes such a table may then fail with `40001` although its own rows are unchanged. |
 | `CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES` | Unsigned bytes | Effective per-family limit | Combined allowance for the same reservations across all database families. |
 | `CASSIE_MAX_QUERY_WORKERS` | Integer, minimum `1` | `64` | Global concurrent query-worker budget. |
 | `CASSIE_PARALLEL_SCAN_WORKERS` | Unsigned integer | `1` | Scan worker setting used by eligible plans. |

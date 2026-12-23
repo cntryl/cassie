@@ -407,6 +407,7 @@ impl Midge {
                     let kind = error.storage_retry_kind();
                     let delay = self.document_write_retry(error, attempts)?;
                     lost_a_race |= kind == Some(StorageRetryKind::WriteConflict);
+                    drop(publications);
                     if kind == Some(StorageRetryKind::WriteStall) {
                         let wait = std::time::Duration::from_millis(100).saturating_mul(attempts);
                         copy_retry.wait_for_write_stall(self, &database, wait)?;
@@ -414,7 +415,6 @@ impl Midge {
                     // Releases only this attempt's own guards. The gates are
                     // reentrant, so any gates an outer caller already holds
                     // stay held during the backoff.
-                    drop(publications);
                     drop(write_guards);
                     copy_retry.back_off(delay)?;
                 }

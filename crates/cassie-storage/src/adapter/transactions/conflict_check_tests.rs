@@ -3,6 +3,7 @@ use cntryl_midge::{ConflictPolicy, MidgeError};
 
 use super::{ConflictCheck, MAX_CHECKED_BYTES};
 use crate::adapter::error::StorageRetryKind;
+use crate::adapter::transactions::{ExpectedStorageValue, StorageMutation, StorageOverlay};
 use crate::adapter::{AdapterTransaction, CassieError, Midge};
 
 const KEY: &[u8] = b"conflict-check-test";
@@ -116,7 +117,9 @@ fn should_not_blame_a_conflict_for_a_refusal_without_a_check() {
     let _publication = publication.epochs.begin([]);
 
     // Act
-    let check = check.skip_when_first(&mut transaction, Some(&publication.epochs));
+    let check = check
+        .skip_when_first(&mut transaction, Some(&publication.epochs))
+        .expect("no expected values");
     let error = check.refusal(MidgeError::ResourceLimit("disk budget".to_owned()));
 
     // Assert
@@ -147,4 +150,78 @@ fn should_commit_more_than_midge_can_check_to_cloud_files() {
     assert!(committed.is_ok(), "{committed:?}");
     drop(midge);
     let _ = std::fs::remove_dir_all(cache);
+}
+
+/// `count` staged changes of 1 MiB each, and the value each key must have.
+fn overlay(count: u8, expected: &ExpectedStorageValue) -> StorageOverlay {
+    let mut overlay = StorageOverlay::default();
+    for part in 0..count {
+        overlay.changes.insert(
+            vec![b'z', part],
+            StorageMutation {
+                value: Some(vec![0; MAX_CHECKED_BYTES / 8]),
+                ttl_seconds: None,
+                expected: expected.clone(),
+            },
+        );
+    }
+    overlay
+}
+
+#[test]
+fn should_check_the_expected_values_of_more_than_midge_can_check() {
+    // Arrange
+    let cache = std::env::temp_dir().join(format!("cassie-expected-{}", uuid::Uuid::new_v4()));
+    let midge =
+        Midge::new_cloud_simulated_for_test(&cache, "postgres", false).expect("simulated cloud");
+    midge.ensure_families_ready().expect("families");
+    commit(&midge, write(&midge, b"stored")).expect("first commit");
+    let family = midge.database_family("postgres").expect("family");
+    midge.engine.flush_cf(&family).expect("move to files");
+    let absent = overlay(9, &ExpectedStorageValue::Missing);
+
+    // Act
+    let first = midge.commit_storage_overlay("postgres", &absent);
+    let second = midge.commit_storage_overlay("postgres", &absent);
+
+    // Assert
+    assert!(first.is_ok(), "{first:?}");
+    assert_eq!(
+        second.expect_err("the keys exist now").storage_retry_kind(),
+        Some(StorageRetryKind::WriteConflict)
+    );
+    drop(midge);
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+#[test]
+fn should_reject_an_expected_value_another_commit_replaced() {
+    // Arrange
+    let midge = midge();
+    commit(&midge, write(&midge, b"stored")).expect("first commit");
+    let expecting = |value: &[u8]| {
+        let family = midge.database_family("postgres").expect("family");
+        let mut transaction = midge.begin_data_rw_tx(family.id()).expect("begin");
+        transaction
+            .assert_expected_value(KEY.to_vec(), &ExpectedStorageValue::Present(value.to_vec()))
+            .map(|()| transaction)
+            .map_err(CassieError::from)
+    };
+    let current = expecting(b"stored").expect("the stored value");
+    let overtaken = expecting(b"stored").expect("the stored value");
+
+    // Act
+    let before = commit(&midge, current);
+    commit(&midge, write(&midge, b"stored")).expect("same value again");
+    let after = commit(&midge, overtaken);
+    let different = expecting(b"other").and_then(|transaction| commit(&midge, transaction));
+
+    // Assert
+    assert!(before.is_ok(), "{before:?}");
+    for refused in [after, different] {
+        assert_eq!(
+            refused.expect_err("another value").storage_retry_kind(),
+            Some(StorageRetryKind::WriteConflict)
+        );
+    }
 }

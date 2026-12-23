@@ -236,11 +236,18 @@ impl Midge {
             && attempts >= FULL_MEMORY_ATTEMPTS
             && error.storage_retry_kind() == Some(StorageRetryKind::WriteStall)
         {
-            let limit = self.native_memory_configuration().flush_threshold;
+            let memory = self.native_memory_configuration();
+            // The automatic memtable size is a third of the budget, about the
+            // most that starts. Only one set well below it can grow alone.
+            let (setting, now) = if memory.flush_threshold < memory.total / 4 {
+                ("CASSIE_STORAGE_MEMTABLE_SIZE_BYTES", memory.flush_threshold)
+            } else {
+                ("CASSIE_STORAGE_MEMORY_BUDGET_BYTES", memory.total)
+            };
             return Err(CassieError::ResourceLimit(format!(
-                "memory storage is full: its rows and indexes reached {} bytes; raise \
-                 CASSIE_STORAGE_MEMTABLE_SIZE_BYTES (now {limit}) or use local storage",
-                limit.saturating_mul(2)
+                "memory storage is full: its rows and indexes reached {} bytes; raise {setting} \
+                 (now {now}) or use local storage",
+                memory.flush_threshold.saturating_mul(2)
             )));
         }
         document_write_retry_delay(&error, attempts).ok_or(error)

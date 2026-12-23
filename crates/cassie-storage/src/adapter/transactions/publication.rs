@@ -25,9 +25,9 @@ impl StorageOverlay {
         !self.ranges.is_empty()
     }
 
-    /// Applies this overlay to the commit transaction: its range deletions,
-    /// the preimage assertions Midge validates against committed state at
-    /// commit, then its writes and deletions. Rows deleted by range advance
+    /// Applies this overlay to the commit transaction: the values its keys
+    /// must still have at commit, its range deletions, then its writes and
+    /// deletions. Rows deleted by range advance
     /// the data epoch as rows deleted by key do; the caller holds the
     /// family's epoch write lock.
     ///
@@ -38,12 +38,12 @@ impl StorageOverlay {
         &self,
         tx: &mut AdapterTransaction,
     ) -> Result<(), CassieError> {
-        for (start, end) in &self.ranges {
-            tx.delete_range(start.clone(), end.clone())
-                .map_err(CassieError::from)?;
-        }
         for (key, change) in &self.changes {
             tx.assert_expected_value(key.clone(), &change.expected)
+                .map_err(CassieError::from)?;
+        }
+        for (start, end) in &self.ranges {
+            tx.delete_range(start.clone(), end.clone())
                 .map_err(CassieError::from)?;
         }
         for (key, change) in &self.changes {

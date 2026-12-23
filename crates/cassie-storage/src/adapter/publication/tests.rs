@@ -414,6 +414,9 @@ fn should_keep_a_competing_document_publisher_out_of_the_validation_window() {
     let origin = TestRequest::default();
     let fence = crate::adapter::RetainedRowFence::capture(&midge, "postgres", &origin.context())
         .expect("old row fence");
+    let history = midge
+        .capture_repeatable_row_history("postgres", &origin.context())
+        .expect("row history");
     let request = TestRequest::default();
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (waiting_tx, waiting_rx) = mpsc::channel();
@@ -444,7 +447,8 @@ fn should_keep_a_competing_document_publisher_out_of_the_validation_window() {
             waiting_rx
                 .recv_timeout(Duration::from_secs(5))
                 .expect("actual competing commit reached held database gate");
-            fence.validate_rows([Ok(("fenced_rows", identity, "one"))], &request.context())?;
+            let row = Ok(("fenced_rows", identity, "one"));
+            fence.validate_rows([row], &history, &request.context())?;
             events.lock().expect("events").push("validated");
             midge.put_document(
                 "fenced_rows",

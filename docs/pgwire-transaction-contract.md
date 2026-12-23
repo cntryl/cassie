@@ -825,7 +825,7 @@ supported for v0.2.0. Executed evidence:
 | --- | --- |
 | Retained view from the first snapshot statement; own-write and own-DDL overlay; savepoint recovery | [`repeatable_read.rs`](../tests/sql_mutations/transactions/repeatable_read.rs), [`repeatable_catalog.rs`](../tests/sql_mutations/transactions/repeatable_catalog.rs), [`repeatable_own_views.rs`](../tests/pgwire_extended/transactions/repeatable_own_views.rs), [`repeatable_read.rs`](../tests/pgwire_extended/transactions/repeatable_read.rs) |
 | First-committer-wins: a write to a row changed or deleted after the view fails with `40001` before publication; disjoint rows commit | [`repeatable_bounds.rs`](../tests/sql_mutations/transactions/repeatable_bounds.rs) (`should_reject_repeatable_update_of_a_row_changed_after_the_retained_view`, `should_reject_repeatable_delete_of_a_row_changed_after_the_retained_view`, `should_reject_repeatable_update_of_a_row_deleted_after_the_retained_view`, `should_reject_repeatable_delete_of_a_row_deleted_after_the_retained_view`, `should_allow_repeatable_delete_of_an_unchanged_row`); INSERT conflict targets in [`repeatable_conflicts.rs`](../tests/sql_mutations/transactions/repeatable_conflicts.rs) |
-| Resource bound: retained history is limited by `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES`; a commit whose keys do not fit is remembered by the tables it changed, so it still publishes, and an older REPEATABLE READ transaction that writes any row of such a table fails with `40001` | `should_write_more_rows_than_the_history_budget_holds`, `should_fail_an_older_writer_of_a_table_whose_changes_did_not_fit_the_history`, and the `row_history` unit tests, which check one byte below and at the boundary |
+| Resource bound: retained history is limited by `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES`; a commit whose keys do not fit is remembered by the tables it changed, so it still publishes, and an older REPEATABLE READ transaction that writes such a table may fail with `40001` although its own rows are unchanged | `should_write_more_rows_than_the_history_budget_holds`, `should_fail_an_older_writer_of_a_table_whose_changes_did_not_fit_the_history`, and the `row_history` unit tests, which check one byte below and at the boundary |
 | Cancellation returns `57014`; a savepoint keeps the original retained view; full rollback releases it | [`repeatable_cancellation.rs`](../tests/pgwire_extended/transactions/repeatable_cancellation.rs) |
 | Wait-cycle detection: RR unique-key owner waits share the READ COMMITTED wait registry and report `40P01` | [`repeatable_waits.rs`](../tests/sql_mutations/transactions/repeatable_waits.rs) |
 | `SERIALIZABLE` and RR `DEFERRABLE` return `0A000`; `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` only before the first snapshot or savepoint | [`transaction_isolation.rs`](../tests/sql_mutations/transactions/transaction_isolation.rs) |
@@ -1204,9 +1204,10 @@ stage-key logs, history keys,
 container backing, active registrations and publication preparation overlap
 (Jev 0.86). It retains no request cancellation/deadline. Exhaustion never
 refuses a write (amended, Jev 1.00): the commit is remembered by the tables it
-changed instead of its keys. An older RR transaction that writes any row of
-such a table fails with `40001`, which may be a false conflict but never misses
-one. Registering an RR writer still returns `54000` when its own registration
+changed instead of its keys. An older RR transaction then fails with `40001`
+when it updates an existing row of such a table through `ON CONFLICT`, or writes
+more rows than the native check holds. That may be a false conflict but never
+misses one. Registering an RR writer still returns `54000` when its own registration
 does not fit. Sequence exhaustion fails before publication. Registration/drop and pruning use the
 same family owner and lock ordering; release history after the last relevant
 snapshot. New physical families/restores establish a new baseline, while renames

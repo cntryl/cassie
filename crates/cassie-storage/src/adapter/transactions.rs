@@ -365,13 +365,16 @@ impl AdapterTransaction {
         key: Vec<u8>,
         expected: &ExpectedStorageValue,
     ) -> Result<(), cntryl_midge::MidgeError> {
-        match expected {
-            ExpectedStorageValue::Untracked => Ok(()),
-            ExpectedStorageValue::Missing => self.inner_mut().assert_value(key, None),
-            ExpectedStorageValue::Present(value) => {
-                self.inner_mut().assert_value(key, Some(value.clone()))
-            }
-        }
+        let expected = match expected {
+            ExpectedStorageValue::Untracked => return Ok(()),
+            ExpectedStorageValue::Missing => None,
+            ExpectedStorageValue::Present(value) => Some(value.clone()),
+        };
+        let inner = self
+            .inner
+            .as_mut()
+            .expect("transaction is consumed only at commit");
+        self.conflicts.expect(inner, key, expected)
     }
 
     /// # Panics
@@ -424,7 +427,7 @@ impl AdapterTransaction {
             .map(|publication| Arc::clone(&publication.epochs));
         let submit = || {
             let mut inner = inner;
-            let conflicts = conflicts.skip_when_first(&mut inner, epochs.as_deref());
+            let conflicts = conflicts.skip_when_first(&mut inner, epochs.as_deref())?;
             commit_native_transaction(
                 inner,
                 options,

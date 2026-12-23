@@ -17,6 +17,11 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::QueryResult;
 
+#[path = "dml_returning/rows.rs"]
+mod rows;
+
+pub(super) use rows::ReturningRows;
+
 pub(super) struct ProjectionSchema {
     pub(super) schema: Option<CollectionSchema>,
     _memory: Option<QueryMemoryReservation>,
@@ -141,7 +146,7 @@ pub(super) fn finish_projected(
         projection_schema.schema.as_ref(),
         context.user_functions,
     );
-    finish(context, affected_count, &columns, rows)
+    finish(context, affected_count, &columns, vec![rows])
 }
 
 #[cfg(test)]
@@ -249,25 +254,43 @@ fn admit_inputs(
     Ok(())
 }
 
+/// Builds the result from rows that carry their own memory. Each batch gives
+/// its memory back once the result has copied it.
 pub(super) fn finish(
     context: &DmlResultContext<'_>,
     affected_count: usize,
     columns: &[cassie_runtime::ColumnMeta],
-    rows: Vec<BatchRow>,
+    batches: Vec<Batch>,
 ) -> Result<QueryResult, QueryError> {
     let controls = context.controls;
-    if rows.len() > controls.max_result_rows {
+    if batches.iter().map(Vec::len).sum::<usize>() > controls.max_result_rows {
         return Err(cassie_runtime::CassieError::ResourceLimit(
             "query result row limit exceeded".to_owned(),
         )
         .into());
     }
-    let _parents = OperatorMemory::hold_rows(controls, &rows)?;
     let mut output = QueryResult::try_builder(controls)?;
     for column in columns {
         output.try_push_column(column)?;
     }
     super::super::command_output::set_counted(&mut output, context.command_prefix, affected_count)?;
+    for rows in batches {
+        push_rows(context, affected_count, rows, &mut output)?;
+    }
+    check_timeout(controls)?;
+    Ok(output.finish()?)
+}
+
+fn push_rows(
+    context: &DmlResultContext<'_>,
+    affected_count: usize,
+    rows: Vec<BatchRow>,
+    output: &mut cassie_runtime::QueryResultBuilder<'_, QueryExecutionControls>,
+) -> Result<(), QueryError> {
+    #[cfg(not(test))]
+    let _ = affected_count;
+    let controls = context.controls;
+    let _parents = OperatorMemory::hold_rows(controls, &rows)?;
     let slots = rows
         .iter()
         .try_fold(mul(rows.len(), size_of::<Vec<Value>>())?, |bytes, row| {
@@ -298,8 +321,7 @@ pub(super) fn finish(
     for values in &materialized {
         output.try_push_row(values)?;
     }
-    check_timeout(controls)?;
-    Ok(output.finish()?)
+    Ok(())
 }
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {

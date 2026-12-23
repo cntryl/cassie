@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use super::{
-    build_dml_result, check_timeout, dml_referential_actions, inserted_row_to_batch_row,
-    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
-    FunctionMeta, HashMap, QueryError, Value,
+    check_timeout, dml_referential_actions, inserted_row_to_batch_row, row_id_from_batch_row,
+    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, FunctionMeta, HashMap,
+    QueryError, ReturningRows, Value,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
@@ -72,24 +72,20 @@ pub(in crate::executor::execution) fn execute_delete(
                 admitted.map(|rows| &rows.ids),
             )?
         };
-    let (deleted_count, returning_rows) =
-        apply_delete_rows(cassie, session, statement, &schema, &matched_rows, controls)?;
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "DELETE",
-            controls,
-            statement_read_controls,
-            returning_schema: None,
-        },
-        deleted_count,
-        returning_rows,
-    )
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "DELETE",
+        controls,
+        statement_read_controls,
+        returning_schema: None,
+    })?;
+    let deleted_count = apply_delete_rows(statement, &schema, &matched_rows, &mut returning)?;
+    returning.finish(deleted_count)
 }
 
 pub(super) fn matched_target_only_rows(
@@ -113,15 +109,18 @@ pub(super) fn matched_target_only_rows(
 }
 
 fn apply_delete_rows(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
     statement: &crate::sql::ast::DeleteStatement,
     schema: &CollectionSchema,
     matched_rows: &[BatchRow],
-    controls: &QueryExecutionControls,
-) -> Result<(usize, Vec<BatchRow>), QueryError> {
+    returning: &mut ReturningRows<'_>,
+) -> Result<usize, QueryError> {
+    let DmlResultContext {
+        cassie,
+        session,
+        controls,
+        ..
+    } = *returning.context();
     let mut deleted_count = 0usize;
-    let mut returning_rows = Vec::new();
     for row in matched_rows {
         check_timeout(controls)?;
         let row_id = row_id_from_batch_row(row)?;
@@ -157,11 +156,12 @@ fn apply_delete_rows(
         if !deleted {
             continue;
         }
-        if !statement.returning.is_empty() {
-            returning_rows.push(inserted_row_to_batch_row(&row_id, schema, &current.payload));
+        if returning.is_wanted() {
+            let row = inserted_row_to_batch_row(&row_id, schema, &current.payload);
+            returning.push(row)?;
         }
         deleted_count += 1;
     }
 
-    Ok((deleted_count, returning_rows))
+    Ok(deleted_count)
 }

@@ -175,3 +175,104 @@ fn should_build_a_jsonb_object_that_the_budget_can_hold() {
     // Assert
     assert_eq!(rows, vec![vec![cassie::types::Value::Int64(102_893)]]);
 }
+
+/// 2,000 rows of 3 kB. The budget holds them once, but not old and new rows
+/// of a whole statement together.
+const HEAVY: [&str; 2] = [
+    "CREATE TABLE heavy (id BIGINT PRIMARY KEY, code BIGINT, mail TEXT, gone TIMESTAMP, n BIGINT, t TEXT)",
+    "INSERT INTO heavy SELECT i, i, 'm' || i, NULL, 0, repeat('x', 3000) FROM generate_series(1, 2000) AS g(i)",
+];
+
+/// The outcome of adding one to `n` in every row of `heavy` beside `rule`.
+fn update_beside(label: &str, rule: &str) -> Result<(), String> {
+    let fixture = budgeted(label, &[HEAVY[0], HEAVY[1], rule]);
+    fixture
+        .execute("UPDATE heavy SET n = n + 1")
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn should_update_every_row_beside_a_unique_index_on_other_columns() {
+    // Arrange
+    let rules = [
+        "CREATE UNIQUE INDEX heavy_code ON heavy (code)",
+        "CREATE UNIQUE INDEX heavy_live ON heavy (code) WHERE gone IS NULL",
+        "CREATE UNIQUE INDEX heavy_mail ON heavy (lower(mail))",
+    ];
+
+    // Act
+    let updated = rules.map(|rule| update_beside("update_unrelated_rule", rule));
+
+    // Assert
+    assert_eq!(updated, [Ok(()), Ok(()), Ok(())]);
+}
+
+#[test]
+fn should_update_every_row_when_children_cascade_from_another_column() {
+    // Arrange
+    let rules = [
+        "CREATE TABLE child (id BIGINT PRIMARY KEY, heavy BIGINT, \
+         FOREIGN KEY (heavy) REFERENCES heavy (id) ON UPDATE CASCADE)",
+        "ALTER TABLE heavy ADD CONSTRAINT itself FOREIGN KEY (code) REFERENCES heavy (id)",
+    ];
+
+    // Act
+    let updated = rules.map(|rule| update_beside("update_unrelated_cascade", rule));
+
+    // Assert
+    assert_eq!(updated, [Ok(()), Ok(())]);
+}
+
+/// How many rows each statement returns, or why the budget refused it. Every
+/// statement runs on its own copy of `heavy`.
+fn returned_rows(statements: &[&str]) -> Vec<Result<usize, String>> {
+    statements
+        .iter()
+        .map(|statement| {
+            let fixture = budgeted("returning_wide_rows", &HEAVY);
+            fixture
+                .execute(statement)
+                .map(|result| result.rows().len())
+                .map_err(|error| format!("{statement}: {error}"))
+        })
+        .collect()
+}
+
+#[test]
+fn should_return_a_key_from_every_written_row() {
+    // Arrange
+    let statements = [
+        "INSERT INTO heavy SELECT i, i, 'm', NULL, 0, repeat('y', 3000) \
+         FROM generate_series(2001, 4000) AS g(i) RETURNING id",
+        "UPDATE heavy SET n = 1 RETURNING id",
+        "UPDATE heavy SET n = 1 RETURNING id + n, upper(mail)",
+        "DELETE FROM heavy RETURNING id",
+        "UPDATE heavy SET n = v.x FROM (VALUES (0, 7)) AS v(n, x) WHERE heavy.n = v.n \
+         RETURNING heavy.id, v.x",
+        "DELETE FROM heavy USING (VALUES (0)) AS v(n) WHERE heavy.n = v.n RETURNING heavy.id",
+        "MERGE INTO heavy USING (SELECT i FROM generate_series(1, 2000) AS g(i)) AS s \
+         ON heavy.id = s.i WHEN MATCHED THEN UPDATE SET n = 1 RETURNING heavy.id",
+    ];
+
+    // Act
+    let returned = returned_rows(&statements);
+
+    // Assert
+    assert_eq!(returned, statements.map(|_| Ok(2000)));
+}
+
+#[test]
+fn should_return_what_each_large_value_becomes() {
+    // Arrange
+    let statements = [
+        "UPDATE heavy SET n = 1 RETURNING length(t)",
+        "DELETE FROM heavy RETURNING length(t)",
+    ];
+
+    // Act
+    let returned = returned_rows(&statements);
+
+    // Assert
+    assert_eq!(returned, statements.map(|_| Ok(2000)));
+}

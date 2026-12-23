@@ -2,11 +2,11 @@
 mod wait_inputs;
 use super::dml_returning;
 use super::{
-    apply_update_value, build_dml_result, check_timeout, dml_referential_actions, execute_plan,
-    filter, inserted_row_to_batch_row, integral_json_number, json_to_value,
-    value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
-    DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QuerySource, Value,
+    apply_update_value, check_timeout, dml_referential_actions, execute_plan, filter,
+    inserted_row_to_batch_row, integral_json_number, json_to_value, value_to_json_for_field,
+    BatchRow, Cassie, CassieSession, CollectionSchema, CteContext, DataType, DmlResultContext,
+    Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
+    ReturningRows, Value,
 };
 use cassie_mutations::InsertValue;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -139,7 +139,6 @@ fn execute_insert_payloads(
     let controls = snapshot_controls.as_ref().unwrap_or(controls);
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let mut affected_count = 0usize;
-    let mut returning_rows = Vec::new();
     let conflict_images = std::cell::RefCell::new(HashMap::new());
     let insert_context = InsertExecutionContext {
         cassie,
@@ -176,6 +175,7 @@ fn execute_insert_payloads(
         .as_ref()
         .map(|_| cassie_runtime::accounted::AccountedVec::try_new(controls))
         .transpose()?;
+    let mut returning = ReturningRows::new(result_context)?;
     let mut affected_row_ids = std::collections::HashSet::new();
     for payload in payloads {
         check_timeout(controls)?;
@@ -185,35 +185,27 @@ fn execute_insert_payloads(
         };
         affected_row_ids.insert(row_id.clone());
         affected_count += 1;
-        append_insert_returning_row(
-            cassie,
-            session,
-            statement,
-            &schema,
-            &row_id,
-            &mut returning_rows,
-        )?;
-        attach_insert_returning_aliases(
-            statement,
-            &schema,
-            &row_id,
-            &conflict_images,
-            &mut returning_rows,
-        );
-        project_insert_returning_row(
-            &result_context,
-            projection_schema.as_ref(),
-            projected_returning_rows.as_mut(),
-            &mut returning_rows,
-        )?;
+        let Some(row) = insert_returning_row(&insert_context, &row_id)? else {
+            continue;
+        };
+        if let (Some(projection_schema), Some(projected_rows)) =
+            (&projection_schema, &mut projected_returning_rows)
+        {
+            for row in dml_returning::project(&result_context, projection_schema, vec![row])? {
+                projected_rows.try_push_with(0, || row)?;
+            }
+        } else {
+            returning.push(row)?;
+        }
     }
-    finish_insert_returning(
-        &result_context,
-        projection_schema.as_ref(),
-        projected_returning_rows,
-        affected_count,
-        returning_rows,
-    )
+    if let (Some(projection_schema), Some(projected_rows)) =
+        (&projection_schema, projected_returning_rows)
+    {
+        let (rows, _rows_memory) = projected_rows.into_parts();
+        dml_returning::finish_projected(&result_context, projection_schema, affected_count, rows)
+    } else {
+        returning.finish(affected_count)
+    }
 }
 
 fn prepare_insert_returning_read_controls(
@@ -265,53 +257,6 @@ fn prepare_insert_source_rows(
     )?;
     source_rows.replace_rows(rows);
     Ok((target_fields, source_rows))
-}
-
-fn attach_insert_returning_aliases(
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
-    row_id: &str,
-    conflict_images: &std::cell::RefCell<HashMap<String, serde_json::Value>>,
-    returning_rows: &mut Vec<BatchRow>,
-) {
-    if let Some(aliases) = &statement.returning_aliases {
-        if let Some(row) = returning_rows.pop() {
-            let before = conflict_images.borrow_mut().remove(row_id);
-            returning_rows.push(with_row_images(row, schema, aliases, before.as_ref()));
-        }
-    }
-}
-
-fn project_insert_returning_row(
-    context: &DmlResultContext<'_>,
-    projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<&mut cassie_runtime::accounted::AccountedVec<BatchRow>>,
-    returning_rows: &mut Vec<BatchRow>,
-) -> Result<(), QueryError> {
-    if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
-        if let Some(row) = returning_rows.pop() {
-            let projected = dml_returning::project(context, projection_schema, vec![row])?;
-            for row in projected {
-                projected_rows.try_push_with(0, || row)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn finish_insert_returning(
-    context: &DmlResultContext<'_>,
-    projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<cassie_runtime::accounted::AccountedVec<BatchRow>>,
-    affected_count: usize,
-    returning_rows: Vec<BatchRow>,
-) -> Result<QueryResult, QueryError> {
-    if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
-        let (rows, _rows_memory) = projected_rows.into_parts();
-        dml_returning::finish_projected(context, projection_schema, affected_count, rows)
-    } else {
-        build_dml_result(context, affected_count, returning_rows)
-    }
 }
 
 /// Inserts one already-evaluated row, as `MERGE ... THEN INSERT` does, and
@@ -603,19 +548,18 @@ fn execute_insert_payload(
     }
 }
 
-fn append_insert_returning_row(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
+/// The row that `RETURNING` reads for the inserted or updated `row_id`.
+fn insert_returning_row(
+    context: &InsertExecutionContext<'_>,
     row_id: &str,
-    returning_rows: &mut Vec<BatchRow>,
-) -> Result<(), QueryError> {
+) -> Result<Option<BatchRow>, QueryError> {
+    let statement = context.statement;
     if statement.returning.is_empty() || row_id.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let document = cassie
-        .get_document_for_session(session, &statement.table, row_id)
+    let document = context
+        .cassie
+        .get_document_for_session(context.session, &statement.table, row_id)
         .map_err(QueryError::from)?
         .ok_or_else(|| {
             QueryError::General(format!(
@@ -623,8 +567,16 @@ fn append_insert_returning_row(
                 statement.table
             ))
         })?;
-    returning_rows.push(inserted_row_to_batch_row(row_id, schema, &document.payload));
-    Ok(())
+    let row = inserted_row_to_batch_row(row_id, context.schema, &document.payload);
+    Ok(Some(match &statement.returning_aliases {
+        Some(aliases) => {
+            let before = context
+                .conflict_images
+                .and_then(|images| images.borrow_mut().remove(row_id));
+            with_row_images(row, context.schema, aliases, before.as_ref())
+        }
+        None => row,
+    }))
 }
 
 /// The `RETURNING` row shape when it names `OLD`/`NEW` row images.

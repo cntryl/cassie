@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 
 use super::dml_row_claims::{claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext};
 use super::{
-    apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
-    inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
-    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
+    apply_update_value, check_timeout, dml_referential_actions, filter, inserted_row_to_batch_row,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
+    Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
 };
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
 use cassie_mutations::write::referential_action::ForeignKeyAction;
@@ -69,17 +69,25 @@ fn rows_are_independent(context: &PrepareUpdateContext<'_>) -> Result<bool, Quer
     }) {
         return Ok(false);
     }
-    // A cascade can reach other rows of this table, and a row can refer to one.
+    // Only a new value of a referenced key can reach other rows of this table,
+    // through a cascade or a row that refers to it.
     let mut independent = true;
     context.cassie.catalog.visit_referencing_constraints(
         &statement.table,
         context.controls,
         |child, constraint| {
-            independent &= !child.name.eq_ignore_ascii_case(&statement.table)
+            let changes_key = constraint.references_field.as_ref().is_none_or(|key| {
+                statement
+                    .assignments
+                    .iter()
+                    .any(|(column, _)| column.eq_ignore_ascii_case(key))
+            });
+            let stays_outside = !child.name.eq_ignore_ascii_case(&statement.table)
                 && matches!(
                     ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
                     ForeignKeyAction::NoAction | ForeignKeyAction::Restrict
                 );
+            independent &= stays_outside || !changes_key;
             Ok(())
         },
     )?;
@@ -158,7 +166,18 @@ pub(in crate::executor::execution) fn execute_update(
     }
 
     let statement = &folded;
-    let mut returning_rows = Vec::new();
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "UPDATE",
+        controls,
+        statement_read_controls,
+        returning_schema: None,
+    })?;
     let prepare_context = PrepareUpdateContext {
         cassie,
         session,
@@ -169,39 +188,24 @@ pub(in crate::executor::execution) fn execute_update(
         controls,
         subqueries: &subqueries,
     };
-    update_matched_rows(&prepare_context, &matched_rows, &mut returning_rows)?;
-    let updated_count = if statement.returning.is_empty() {
-        matched_rows.len()
+    update_matched_rows(&prepare_context, &matched_rows, &mut returning)?;
+    let updated_count = if returning.is_wanted() {
+        returning.count()
     } else {
-        returning_rows.len()
+        matched_rows.len()
     };
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "UPDATE",
-            controls,
-            statement_read_controls,
-            returning_schema: None,
-        },
-        updated_count,
-        returning_rows,
-    )
+    returning.finish(updated_count)
 }
 
 fn update_matched_rows(
     context: &PrepareUpdateContext<'_>,
     matched_rows: &[BatchRow],
-    returning_rows: &mut Vec<BatchRow>,
+    returning: &mut ReturningRows<'_>,
 ) -> Result<(), QueryError> {
     let controls = context.controls;
     if rows_are_independent(context)? {
         for row in matched_rows {
-            apply_update_row(context, prepare_update_row(context, row)?, returning_rows)?;
+            apply_update_row(context, prepare_update_row(context, row)?, returning)?;
         }
         return Ok(());
     }
@@ -215,7 +219,7 @@ fn update_matched_rows(
     for prepared in prepared_rows {
         // The written row is charged where it is staged.
         let written = prepared.retained_bytes()?;
-        apply_update_row(context, prepared, returning_rows)?;
+        apply_update_row(context, prepared, returning)?;
         memory.shrink_to(memory.bytes().saturating_sub(written));
     }
     Ok(())
@@ -681,7 +685,7 @@ fn evaluate_array_bound(
 fn apply_update_row(
     context: &PrepareUpdateContext<'_>,
     prepared: PreparedUpdateRow,
-    returning_rows: &mut Vec<BatchRow>,
+    returning: &mut ReturningRows<'_>,
 ) -> Result<(), QueryError> {
     check_timeout(context.controls)?;
     let document = dml_referential_actions::update_existing_row(
@@ -693,12 +697,12 @@ fn apply_update_row(
         prepared.payload,
         context.controls,
     )?;
-    if !context.statement.returning.is_empty() {
-        returning_rows.push(inserted_row_to_batch_row(
+    if returning.is_wanted() {
+        returning.push(inserted_row_to_batch_row(
             &prepared.row_id,
             context.schema,
             &document.payload,
-        ));
+        ))?;
     }
     Ok(())
 }

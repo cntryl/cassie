@@ -253,8 +253,11 @@ impl UniqueRule {
         match &self.definition.source {
             KeySource::Column { field, .. } => field.eq_ignore_ascii_case(column),
             KeySource::Index(index) => {
-                index.predicate.is_some()
-                    || !index.expressions.is_empty()
+                index
+                    .predicate
+                    .iter()
+                    .chain(&index.expressions)
+                    .any(|expression| may_name_column(expression, column))
                     || index
                         .normalized_fields()
                         .iter()
@@ -272,6 +275,16 @@ impl UniqueRule {
     pub(crate) fn name(&self) -> &str {
         &self.violation.constraint
     }
+}
+
+/// Whether the text of an index expression can name `column`. A word that is a
+/// function, a keyword or part of a string counts too, which is only careful.
+fn may_name_column(expression: &str, column: &str) -> bool {
+    let is_word = |character: char| character.is_alphanumeric() || matches!(character, '_' | '$');
+    !column.chars().all(is_word)
+        || expression
+            .split(|character| !is_word(character))
+            .any(|word| word.eq_ignore_ascii_case(column))
 }
 
 /// Every unique rule of one table, resolved once for the rows of a statement.

@@ -9,9 +9,9 @@ use super::dml_joined::{
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_update::{updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget};
 use super::{
-    build_dml_result, check_timeout, dml_referential_actions, row_id_from_batch_row,
-    update_assignment_to_json, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
-    Expr, FunctionMeta, HashMap, QueryError, Value,
+    check_timeout, dml_referential_actions, row_id_from_batch_row, update_assignment_to_json,
+    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
+    HashMap, QueryError, ReturningRows, Value,
 };
 use crate::sql::ast::{DeleteStatement, UpdateStatement};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -285,8 +285,6 @@ pub(super) fn execute_joined_update(
         )?;
         (&fresh_source, matches)
     };
-    let (updated, returning_rows) =
-        apply_joined_update(&scope, &target, statement, &targets, source, &matches)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -294,36 +292,50 @@ pub(super) fn execute_joined_update(
         statement.returning_aliases.as_ref(),
         false,
     );
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "UPDATE",
-            controls: &statement_controls,
-            statement_read_controls: &expression_controls,
-            returning_schema: Some(&returning_schema),
-        },
-        updated,
-        returning_rows,
-    )
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "UPDATE",
+        controls: &statement_controls,
+        statement_read_controls: &expression_controls,
+        returning_schema: Some(&returning_schema),
+    })?;
+    let pairs = MatchedRows {
+        targets: &targets,
+        source,
+        matches: &matches,
+    };
+    let updated = apply_joined_update(&scope, &target, statement, &pairs, &mut returning)?;
+    returning.finish(updated)
+}
+
+/// The target rows of a joined mutation and the source rows each one matched.
+#[derive(Clone, Copy)]
+struct MatchedRows<'a> {
+    targets: &'a [BatchRow],
+    source: &'a SourceRows,
+    matches: &'a [Vec<usize>],
 }
 
 fn apply_joined_update(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     statement: &UpdateStatement,
-    targets: &[BatchRow],
-    source: &SourceRows,
-    matches: &[Vec<usize>],
-) -> Result<(usize, Vec<BatchRow>), QueryError> {
+    pairs: &MatchedRows<'_>,
+    returning: &mut ReturningRows<'_>,
+) -> Result<usize, QueryError> {
+    let MatchedRows {
+        targets,
+        source,
+        matches,
+    } = *pairs;
     let (assignments, row_subqueries) =
         prepare_joined_assignments(scope, statement, source, target.qualifier)?;
     let mut updated = 0usize;
-    let mut returning_rows = Vec::new();
     for (target_index, source_index) in first_matches(matches, targets.len())
         .into_iter()
         .enumerate()
@@ -353,23 +365,23 @@ fn apply_joined_update(
             continue;
         };
         updated += 1;
-        if !statement.returning.is_empty() {
+        if returning.is_wanted() {
             let images = row_image_entries(
                 target.schema,
                 statement.returning_aliases.as_ref(),
                 Some(&change.before),
                 Some(&change.after),
             );
-            returning_rows.push(combined_row(
+            returning.push(combined_row(
                 target,
                 Some(&payload_row(&row_id, target.schema, &change.after)),
                 source,
                 Some(source_row),
                 images,
-            ));
+            ))?;
         }
     }
-    Ok((updated, returning_rows))
+    Ok(updated)
 }
 
 fn joined_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, QueryError> {
@@ -481,8 +493,6 @@ pub(super) fn execute_joined_delete(
         )?;
         (targets, &captured_source, matches)
     };
-    let (deleted, returning_rows) =
-        apply_joined_delete(&scope, &target, statement, &targets, source, &matches)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -490,34 +500,40 @@ pub(super) fn execute_joined_delete(
         statement.returning_aliases.as_ref(),
         false,
     );
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "DELETE",
-            controls: &statement_controls,
-            statement_read_controls: &statement_controls,
-            returning_schema: Some(&returning_schema),
-        },
-        deleted,
-        returning_rows,
-    )
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "DELETE",
+        controls: &statement_controls,
+        statement_read_controls: &statement_controls,
+        returning_schema: Some(&returning_schema),
+    })?;
+    let pairs = MatchedRows {
+        targets: &targets,
+        source,
+        matches: &matches,
+    };
+    let deleted = apply_joined_delete(&scope, &target, statement, &pairs, &mut returning)?;
+    returning.finish(deleted)
 }
 
 fn apply_joined_delete(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     statement: &DeleteStatement,
-    targets: &[BatchRow],
-    source: &SourceRows,
-    matches: &[Vec<usize>],
-) -> Result<(usize, Vec<BatchRow>), QueryError> {
+    pairs: &MatchedRows<'_>,
+    returning: &mut ReturningRows<'_>,
+) -> Result<usize, QueryError> {
+    let MatchedRows {
+        targets,
+        source,
+        matches,
+    } = *pairs;
     let mut deleted = 0usize;
-    let mut returning_rows = Vec::new();
     for (target_index, source_index) in first_matches(matches, targets.len())
         .into_iter()
         .enumerate()
@@ -530,23 +546,23 @@ fn apply_joined_delete(
             continue;
         };
         deleted += 1;
-        if !statement.returning.is_empty() {
+        if returning.is_wanted() {
             let images = row_image_entries(
                 target.schema,
                 statement.returning_aliases.as_ref(),
                 Some(&before),
                 None,
             );
-            returning_rows.push(combined_row(
+            returning.push(combined_row(
                 target,
                 Some(&payload_row(&row_id, target.schema, &before)),
                 source,
                 Some(source.rows[source_index].as_slice()),
                 images,
-            ));
+            ))?;
         }
     }
-    Ok((deleted, returning_rows))
+    Ok(deleted)
 }
 
 fn recheck_join_pairs(

@@ -27,6 +27,21 @@ impl RuntimeState {
         metrics.read_paths.last_point_lookup_hit = hit;
     }
 
+    /// Records a read of only the rows that the indexes of `collection` name.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an internal invariant required by this operation is violated.
+    pub fn record_read_path_index_candidates(&self, collection: &str, rows: usize) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        metrics.read_paths.index_candidate_reads += 1;
+        metrics.read_paths.index_candidate_rows += rows as u64;
+        metrics.read_paths.last_index_scan_collection = collection.to_string();
+        metrics.read_paths.last_index_scan_index = String::new();
+        metrics.read_paths.last_index_scan_mode = "index_candidates".to_string();
+        metrics.read_paths.last_index_scan_rows = rows as u64;
+    }
+
     pub fn record_read_path_index_seek(&self, collection: &str, rows: usize, index: &str) {
         self.record_index_read_path(collection, rows, index, "index_seek", |metrics| {
             metrics.read_paths.index_seek_scans += 1;

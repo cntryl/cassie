@@ -378,6 +378,27 @@ impl StagedRowCursor {
         })
     }
 
+    /// Leaves out every staged row that is not one of `rows`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a resource-limit error when the rows exceed the query budget.
+    pub(crate) fn restrict_to(
+        &mut self,
+        rows: &cassie_storage::adapter::NamedRows,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        if self.changes().is_empty() {
+            return Ok(());
+        }
+        let mut named = CollectionChanges::default();
+        for id in rows.ids() {
+            named.copy_row_from(self.changes(), id, Some(controls))?;
+        }
+        self.changes = Accounted::try_new(controls, 0, || Arc::new(named))?;
+        Ok(())
+    }
+
     /// Every staged row, whether or not the cursor has passed it.
     pub(crate) fn changes(&self) -> &CollectionChanges {
         self.changes.get()

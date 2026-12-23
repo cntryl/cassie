@@ -30,6 +30,13 @@ impl<A> Condition<'_, A> {
     }
 }
 
+/// Whether `condition` compares one column with a constant that an index scan
+/// can start or end at.
+#[must_use]
+pub fn is_comparison<A: Clone + std::fmt::Debug>(condition: &Expr<A>) -> bool {
+    compared_column(condition).is_some()
+}
+
 /// Splits `filter` at its top-level `AND`s.
 #[must_use]
 pub fn conditions<A: Clone + std::fmt::Debug>(filter: &Expr<A>) -> Vec<Condition<'_, A>> {

@@ -16,7 +16,7 @@ pub(super) fn scan_collection(
     row_budget: Option<usize>,
     qualify: bool,
     qualifier: &str,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
     let reads = env
         .columns

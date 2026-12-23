@@ -56,7 +56,7 @@ impl<A> Default for InitialCollectionContents<'_, A> {
 
 #[derive(Clone, Copy)]
 pub struct ColumnStoreScanRequest<'a> {
-    pub traversal: super::RowTraversal,
+    pub traversal: super::RowTraversal<'a>,
     pub collection: &'a str,
     pub row_schema: &'a RowSchema,
     pub batch_size: usize,
@@ -233,6 +233,31 @@ impl Midge {
         Ok(())
     }
 
+    /// The initial indexes as they are stored, once the storage layout has
+    /// the keys that they and the constraints need.
+    fn prepare_initial_keys<A>(
+        &self,
+        row_schema: &RowSchema,
+        initial: InitialCollectionContents<'_, A>,
+    ) -> Result<Option<Vec<crate::catalog::IndexMeta>>, CassieError> {
+        if let Some(constraints) = initial.constraints {
+            self.require_date_keys_of_constraints(row_schema, constraints)?;
+        }
+        let Some(indexes) = initial.indexes else {
+            return Ok(None);
+        };
+        let mut prepared = indexes.to_vec();
+        for index in &mut prepared {
+            let columns = index.normalized_fields();
+            self.require_date_keys_of(row_schema, columns.iter().map(String::as_str))?;
+            self.configure_jsonb_unique_index(index, row_schema)?;
+            if index.jsonb_key_version() == Some("1") {
+                self.require_jsonb_index_key_layout()?;
+            }
+        }
+        Ok(Some(prepared))
+    }
+
     fn create_collection_with_meta_inner<A>(
         &self,
         name: &str,
@@ -262,17 +287,7 @@ impl Midge {
         let storage_id = new_ids.map(|[storage_id, _, _]| storage_id);
         let row_type_ids = new_ids.map(|[_, row_type, row_array]| (row_type, row_array));
         let mut row_schema = RowSchema::from_schema(schema);
-        let mut normalized_indexes = None;
-        if let Some(indexes) = initial.indexes {
-            let mut prepared = indexes.to_vec();
-            for index in &mut prepared {
-                self.configure_jsonb_unique_index(index, &row_schema)?;
-                if index.jsonb_key_version() == Some("1") {
-                    self.require_jsonb_index_key_layout()?;
-                }
-            }
-            normalized_indexes = Some(prepared);
-        }
+        let normalized_indexes = self.prepare_initial_keys(&row_schema, initial)?;
         let mut tx = self.begin_data_rw_tx_for(&name)?;
 
         let schema_key = Self::collection_schema_key(&name);

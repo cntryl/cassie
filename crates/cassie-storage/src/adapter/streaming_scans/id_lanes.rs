@@ -5,15 +5,8 @@
 //! cursor's own snapshot. It never moves the cursor's scan position, so a
 //! declined read leaves the whole relation to the ordinary scan.
 
-use std::mem::size_of;
-
-use cassie_core::types::lanes::RawLanes;
-
-use super::{check_controls, lane_proof, CursorStorage, MidgeRowCursor};
+use super::{check_controls, lane_proof, typed_lanes::LanePage, CursorStorage, MidgeRowCursor};
 use crate::adapter::{CassieError, Midge, StorageRequestContext};
-use cassie_core::request::accounted::retained::{add, mul};
-
-use super::typed_lanes::LanePage;
 
 impl MidgeRowCursor {
     /// Decodes the visible rows named by `ids`, in that order, into typed lanes.
@@ -55,58 +48,12 @@ impl MidgeRowCursor {
         };
         let result = match &resolved {
             lane_proof::LaneSelection::Proven(proof) => {
-                self.read_named_lanes(midge, ids, controls, proof)
+                let (page, consumed) = self.named_lanes(midge, ids, controls, proof)?;
+                Ok((consumed == ids.len()).then_some(page))
             }
             _ => Ok(None),
         };
         self.lane_selection = resolved;
         result
-    }
-
-    fn read_named_lanes(
-        &self,
-        midge: &Midge,
-        ids: &[String],
-        controls: &StorageRequestContext<'_>,
-        proof: &lane_proof::LaneProof,
-    ) -> Result<Option<LanePage>, CassieError> {
-        let names = std::sync::Arc::clone(proof.names());
-        let slot = add(size_of::<i64>(), size_of::<bool>())?;
-        let bytes = add(
-            mul(names.len(), size_of::<RawLanes>())?,
-            mul(mul(names.len(), add(ids.len(), 1)?)?, slot)?,
-        )?;
-        let mut memory = controls.reserve_query_memory(bytes)?;
-        let mut lanes = proof.builders(ids.len());
-        let mut rows = 0_usize;
-        for id in ids {
-            if controls.is_canceled() {
-                return Err(CassieError::QueryCanceled);
-            }
-            if rows.is_multiple_of(super::typed_lanes::DEADLINE_CHECK_ROWS)
-                && controls.is_timed_out()
-            {
-                return Err(CassieError::DeadlineExceeded);
-            }
-            let key = Midge::row_key(self.row_schema.relation_id, id);
-            let raw = midge.cached_row_get(&self.tx, self.row_schema.relation_id, &key)?;
-            midge.record_query_scan_entry();
-            if super::super::should_cancel_controlled_query_scan(controls) {
-                return Err(CassieError::QueryCanceled);
-            }
-            let Some(raw) = raw else {
-                continue;
-            };
-            if !proof.push_row(&raw, &mut lanes, rows) {
-                return Ok(None);
-            }
-            rows += 1;
-        }
-        let text = lanes
-            .iter()
-            .map(lane_proof::LaneBuilder::text_bytes)
-            .try_fold(0usize, add)?;
-        memory.try_grow(text)?;
-        Ok(Some(LanePage::new(names, lanes, rows, memory)))
     }
 }

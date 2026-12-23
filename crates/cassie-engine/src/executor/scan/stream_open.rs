@@ -31,7 +31,7 @@ pub(crate) fn projected_scan_stream_with_traversal<'a>(
     collection: &str,
     fields: &[String],
     limit: Option<usize>,
-    traversal: RowTraversal,
+    traversal: RowTraversal<'_>,
     controls: &'a QueryExecutionControls,
 ) -> Result<Option<ProjectedScanStream<'a>>, crate::executor::QueryError> {
     if !uses_controlled_row_scan(cassie, collection) {

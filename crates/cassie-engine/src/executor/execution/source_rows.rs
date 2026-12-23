@@ -111,7 +111,7 @@ pub(super) fn attach_outer_scope(
 /// Logical source intent is independent of result-admission and page caps.
 pub(in crate::executor::execution) fn source_traversal(
     plan: &LogicalPlan,
-) -> cassie_storage::adapter::RowTraversal {
+) -> cassie_storage::adapter::RowTraversal<'static> {
     if plan.limit_value().is_some()
         && plan.order.is_empty()
         && plan.group_by.is_empty()

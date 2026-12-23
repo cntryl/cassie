@@ -216,12 +216,16 @@ impl Midge {
         self.require_definition_version(metadata.definition_semantics_version)?;
         let relation_id = self.index_publication_relation_id(&metadata.collection)?;
         let existing = self.get_index(&metadata.collection, &metadata.name)?;
-        if metadata.kind == crate::catalog::IndexKind::Scalar && metadata.unique {
+        if metadata.kind == crate::catalog::IndexKind::Scalar {
             let schema = self.row_schema(&metadata.collection)?;
-            if let Some(existing) = existing.as_ref() {
-                self.require_current_jsonb_unique_index(existing, &schema)?;
+            if metadata.unique {
+                if let Some(existing) = existing.as_ref() {
+                    self.require_current_jsonb_unique_index(existing, &schema)?;
+                }
+                self.configure_jsonb_unique_index(&mut metadata, &schema)?;
             }
-            self.configure_jsonb_unique_index(&mut metadata, &schema)?;
+            let columns = metadata.normalized_fields();
+            self.require_date_keys_of(&schema, columns.iter().map(String::as_str))?;
         }
         let storage_id = if let Some(existing) = existing.as_ref() {
             existing.storage_id().ok_or_else(|| {

@@ -48,13 +48,14 @@ pub(super) fn try_execute(
     }
 
     let started = breakdown.as_ref().map(|_| Instant::now());
+    let source_rows = finalization.rows_to_read(RowTraversal::CompleteSource)?;
     let Some(stream) = scan::projected_scan_stream_with_traversal(
         cassie,
         finalization.session,
         &spec.collection,
         &spec.scan_fields,
         None,
-        RowTraversal::CompleteSource,
+        source_rows.traversal(),
         finalization.controls,
     )?
     else {
@@ -97,7 +98,7 @@ pub(super) fn try_execute(
     cassie
         .runtime
         .record_statement_storage_access(finalization.controls, "data", false, true);
-    record_projected_source_scan(cassie, spec, visited);
+    record_projected_source_scan(cassie, spec, &source_rows, visited);
     if let (Some(breakdown), Some(started)) = (breakdown.as_deref_mut(), started) {
         breakdown.scan += started
             .elapsed()

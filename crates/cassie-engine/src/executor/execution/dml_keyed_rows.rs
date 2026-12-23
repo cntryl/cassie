@@ -9,6 +9,7 @@ use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 
 use super::super::index_read::candidates::candidates_for;
+use super::super::index_read::named_rows::Reader;
 use super::super::scalar_equality_probe::expression_literal;
 use super::{
     batch, check_timeout, scan, settle_batches, BatchRow, Cassie, CassieSession, CollectionSchema,
@@ -177,8 +178,8 @@ fn keyed_rows(
         cassie,
         request.session,
         request.table,
-        &filter,
-        request.params,
+        (&filter, request.params),
+        Reader::Rows.fetch_cost(),
         controls,
     )?
     else {

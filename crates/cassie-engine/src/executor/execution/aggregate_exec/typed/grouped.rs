@@ -11,7 +11,7 @@ use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::operator::{Demand, Operator, Scan};
-use crate::executor::scan::{Partitioning, TypedScanStream};
+use crate::executor::scan::Partitioning;
 use crate::executor::sort;
 use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
@@ -117,7 +117,6 @@ pub(super) fn execute(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     plan: &LogicalPlan,
-    collection: &str,
     schema: &CollectionSchema,
     params: &[Value],
     controls: &QueryExecutionControls,
@@ -129,7 +128,7 @@ pub(super) fn execute(
         return Ok(None);
     }
     let Some(mut stream) =
-        TypedScanStream::open(cassie, session, collection, &prepared.fields, controls)?
+        super::open_filtered(cassie, session, plan, params, &prepared.fields, controls)?
     else {
         return Ok(None);
     };

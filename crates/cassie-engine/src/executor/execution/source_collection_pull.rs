@@ -15,7 +15,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         name: &str,
         qualify: bool,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Option<Self>, QueryError> {
         Self::open_projected(env, name, qualify, traversal, None)
     }
@@ -26,7 +26,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         name: &str,
         qualify: bool,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         only: Option<&[String]>,
     ) -> Result<Option<Self>, QueryError> {
         env.controls.check_interruption()?;

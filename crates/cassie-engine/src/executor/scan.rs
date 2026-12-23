@@ -213,7 +213,7 @@ pub(crate) fn scan_limit_retained_with_traversal(
     session: Option<&CassieSession>,
     collection: &str,
     limit: Option<usize>,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
     reads: Option<&dyn Fn(&str) -> bool>,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), crate::executor::QueryError> {
@@ -247,7 +247,9 @@ pub(crate) fn scan_limit_retained_with_traversal(
         cassie
             .runtime
             .record_statement_storage_access(controls, "data", false, true);
-        record_collection_scan(cassie, collection, schema.as_ref(), &converted.batches);
+        if !matches!(traversal, cassie_storage::adapter::RowTraversal::Named(_)) {
+            record_collection_scan(cassie, collection, schema.as_ref(), &converted.batches);
+        }
         return Ok((converted.batches, converted.memory));
     }
 
@@ -307,7 +309,7 @@ pub(crate) struct ProjectedFilteredScanRequest<'a> {
     pub(crate) collection: &'a str,
     pub(crate) fields: &'a [String],
     pub(crate) limit: Option<usize>,
-    pub(crate) traversal: cassie_storage::adapter::RowTraversal,
+    pub(crate) traversal: cassie_storage::adapter::RowTraversal<'a>,
     pub(crate) document_filter: Option<&'a ProjectedDocumentFilter>,
     pub(crate) column_filter: Option<&'a ColumnBatchScanFilter>,
     pub(crate) controls: &'a QueryExecutionControls,

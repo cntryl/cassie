@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 mod codec;
+mod date_keys;
 mod domain_keys;
 pub(super) use domain_keys::base_keys_by_number;
 mod jsonb_keys;
@@ -650,10 +651,10 @@ pub fn scalar_index_canonical_payload<'a>(
     Cow::Owned(serde_json::Value::Object(canonical))
 }
 
-/// The key form of a stored field value. `numeric` and `real` carriers become
-/// order-preserving, value-canonical key text (equal values key equally and the
-/// byte order is the numeric order); every other value is used as stored. A
-/// domain column keys as its base type.
+/// The key form of a stored field value. `numeric`, `real`, date and timestamp
+/// carriers become order-preserving, value-canonical key text (equal values key
+/// equally and the byte order is the value order); every other value is used as
+/// stored. A domain column keys as its base type.
 #[doc(hidden)]
 #[must_use]
 pub fn index_key_field_value(
@@ -668,6 +669,7 @@ pub fn index_key_field_value(
     match field_meta.data_type.flattened() {
         DataType::Extended(ExtendedType::Numeric(_)) => index_key::numeric_index_carrier(value),
         DataType::Extended(ExtendedType::Real) => index_key::real_stored_index_carrier(value),
+        data_type if index_key::is_keyed_by_date(data_type) => index_key::date_index_carrier(value),
         _ => None,
     }
     .unwrap_or_else(|| value.clone())

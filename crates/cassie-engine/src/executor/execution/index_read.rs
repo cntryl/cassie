@@ -1,5 +1,5 @@
 use super::scalar_index_constraints::{
-    canonicalize_field_constraints, concrete_constraints, expression_index_constraints,
+    canonicalize_field_constraints, concrete_constraints, expression_index_constraints, BoundForm,
     ConcreteConstraint, FieldBoundEncoding,
 };
 pub(super) use super::scalar_index_constraints::{
@@ -15,11 +15,18 @@ use crate::types::DataType;
 use cassie_planner::physical::{scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::{DocumentRef, ScalarIndexBound, ScalarIndexScanRequest};
+use exact_bounds::{
+    is_zero_number, scalar_index_reads_float_zero, scalar_index_reads_unsafe_expression_bounds,
+    scalar_index_requires_semantic_scan,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod candidates;
+mod constant_bounds;
+mod exact_bounds;
 pub(super) mod key_order;
 pub(super) mod materialized_view;
+pub(super) mod named_rows;
 pub(super) mod ordered_join;
 mod prefix_top_k;
 mod range_top_k;
@@ -399,7 +406,13 @@ fn selected_scalar_spec(
     }
     if use_for != IndexUse::Candidates
         && scalar_index_reads_float_zero(cassie, &projected.collection, &index, plan, params)
-        || scalar_index_reads_unsafe_expression_bounds(&index, plan, params)
+        || scalar_index_reads_unsafe_expression_bounds(
+            cassie,
+            &projected.collection,
+            &index,
+            plan,
+            params,
+        )
     {
         // LexKey keeps -0.0 and +0.0 as distinct ordered keys, while SQL
         // comparisons treat them as equal. Expression-index metadata also
@@ -428,72 +441,6 @@ fn selected_scalar_spec(
     }))
 }
 
-fn scalar_index_reads_float_zero(
-    cassie: &Cassie,
-    collection: &str,
-    index: &IndexMeta,
-    plan: &LogicalPlan,
-    params: &[Value],
-) -> bool {
-    concrete_constraints(plan.filter.as_ref(), params, FieldBoundEncoding::Original).is_some_and(
-        |constraints| {
-            index.normalized_fields().iter().any(|field| {
-                let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
-                cassie.catalog.field_type(collection, &field) == Some(DataType::Float)
-                    && constraints
-                        .get(&field)
-                        .is_some_and(constraint_contains_zero)
-            })
-        },
-    )
-}
-
-fn scalar_index_reads_unsafe_expression_bounds(
-    index: &IndexMeta,
-    plan: &LogicalPlan,
-    params: &[Value],
-) -> bool {
-    !index.expressions.is_empty()
-        && expression_index_constraints(plan.filter.as_ref(), params, FieldBoundEncoding::Original)
-            .is_some_and(|constraints| {
-                index.normalized_expressions().iter().any(|expression| {
-                    constraints
-                        .expressions
-                        .get(expression)
-                        .is_some_and(constraint_contains_unsafe_expression_bound)
-                })
-            })
-}
-
-fn constraint_contains_zero(constraint: &ConcreteConstraint) -> bool {
-    constraint
-        .equality
-        .iter()
-        .chain(constraint.lower.iter().map(|bound| &bound.value))
-        .chain(constraint.upper.iter().map(|bound| &bound.value))
-        .any(is_zero_number)
-}
-
-fn constraint_contains_unsafe_expression_bound(constraint: &ConcreteConstraint) -> bool {
-    constraint
-        .equality
-        .iter()
-        .chain(constraint.lower.iter().map(|bound| &bound.value))
-        .chain(constraint.upper.iter().map(|bound| &bound.value))
-        .any(|value| {
-            value.is_number()
-                || value
-                    .as_str()
-                    .is_some_and(crate::types::temporal::is_canonical_timestamp_text)
-        })
-}
-
-fn is_zero_number(value: &serde_json::Value) -> bool {
-    value
-        .as_f64()
-        .is_some_and(|number| number.is_finite() && number == 0.0)
-}
-
 fn scalar_index_scan_request(
     cassie: &Cassie,
     collection: &str,
@@ -502,7 +449,11 @@ fn scalar_index_scan_request(
     plan: &LogicalPlan,
     params: &[Value],
 ) -> Result<Option<(ScalarIndexScanRequest, ScalarIndexPredicateResolution)>, QueryError> {
-    let encoding = FieldBoundEncoding::ScalarIndex { cassie, collection };
+    let encoding = FieldBoundEncoding {
+        cassie,
+        collection,
+        form: BoundForm::IndexKey,
+    };
     let extracted_constraints = if index.expressions.is_empty() {
         concrete_constraints(plan.filter.as_ref(), params, encoding)
             .map(|constraints| (constraints, BTreeMap::new()))
@@ -866,64 +817,6 @@ fn record_scalar_index_read_path(cassie: &Cassie, spec: &ScalarIndexReadSpec, ro
             .runtime
             .record_read_path_ordered_bounded_scan(&spec.collection, rows, &spec.index.name),
     }
-}
-
-fn scalar_index_requires_semantic_scan(
-    cassie: &Cassie,
-    collection: &str,
-    index: &IndexMeta,
-    plan: &LogicalPlan,
-    params: &[Value],
-) -> bool {
-    if plan
-        .filter
-        .as_ref()
-        .is_some_and(|filter| generated_float_constraint_requires_scan(cassie, collection, filter))
-    {
-        return true;
-    }
-    let fields = index.normalized_fields();
-    concrete_constraints(plan.filter.as_ref(), params, FieldBoundEncoding::Original).is_some_and(
-        |constraints| {
-            fields.iter().any(|field| {
-                constraints
-                    .get(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
-                    .is_some_and(|constraint| {
-                        constraint
-                            .equality
-                            .iter()
-                            .chain(constraint.lower.iter().map(|bound| &bound.value))
-                            .chain(constraint.upper.iter().map(|bound| &bound.value))
-                            .any(|value| {
-                                !super::index_probe_canonicalization::probe_comparison_is_exact(
-                                    cassie, collection, field, value,
-                                )
-                            })
-                    })
-            })
-        },
-    )
-}
-
-fn generated_float_constraint_requires_scan(
-    cassie: &Cassie,
-    collection: &str,
-    expr: &Expr,
-) -> bool {
-    if let Expr::Binary { left, op, right } = expr {
-        if let Some((field, _, _)) =
-            crate::sql::numeric_comparison::generated_float_literal_constraint(left, op, right)
-        {
-            if cassie.catalog.field_type(
-                collection,
-                &crate::sql::ColumnIdentifierPath::reference_field_key(field),
-            ) != Some(DataType::Float)
-            {
-                return true;
-            }
-        }
-    }
-    expr.any_child(|child| generated_float_constraint_requires_scan(cassie, collection, child))
 }
 
 fn scalar_index_order_needs_sql_sort(

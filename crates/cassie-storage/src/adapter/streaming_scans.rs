@@ -11,6 +11,7 @@ mod cached_lanes;
 mod column_store;
 mod id_lanes;
 mod lane_proof;
+mod named_rows;
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub(crate) use accounted_page::{provisional_page_bytes, ProvisionalTerms};
 pub use accounted_page::{AccountedDocument, AccountedDocumentPage};
 pub(crate) use lane_proof::LaneProof;
 pub use lane_proof::ProvenValue;
+pub use named_rows::NamedRows;
 pub use typed_lanes::LanePage;
 
 const STORAGE_SCAN_PAGE_ENTRIES: usize = super::scan_read_ahead::PAGE_ENTRIES;
@@ -106,20 +108,34 @@ impl Midge {
     }
 }
 
-/// Whether the caller consumes the complete source or may stop at visited rows.
+/// Which rows of the source the caller consumes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowTraversal {
+pub enum RowTraversal<'a> {
     CompleteSource,
+    /// The caller may stop at visited rows.
     VisitedRows,
+    /// No other row can matter to the caller, which checks each one it gets. A
+    /// source that has no rows to read by their ids may return all of them.
+    Named(&'a std::sync::Arc<NamedRows>),
 }
 
-impl RowTraversal {
+impl RowTraversal<'_> {
     #[must_use]
     pub fn from_limit(limit: Option<usize>) -> Self {
         if limit.is_some() {
             Self::VisitedRows
         } else {
             Self::CompleteSource
+        }
+    }
+
+    /// The same traversal for a source of several tables, where the ids of one
+    /// table's rows mean nothing.
+    #[must_use]
+    pub const fn unnamed(self) -> RowTraversal<'static> {
+        match self {
+            Self::VisitedRows => RowTraversal::VisitedRows,
+            Self::CompleteSource | Self::Named(_) => RowTraversal::CompleteSource,
         }
     }
 }
@@ -141,11 +157,13 @@ enum PageRead {
 }
 
 impl CursorStorage {
-    fn new(column_store: bool, traversal: RowTraversal) -> Self {
+    fn new(column_store: bool, traversal: RowTraversal<'_>) -> Self {
         match (column_store, traversal) {
             (false, _) => Self::Row,
-            (true, RowTraversal::CompleteSource) => Self::ColumnCompletePending,
             (true, RowTraversal::VisitedRows) => Self::ColumnVisited,
+            (true, RowTraversal::CompleteSource | RowTraversal::Named(_)) => {
+                Self::ColumnCompletePending
+            }
         }
     }
 }
@@ -174,6 +192,8 @@ pub struct MidgeRowCursor {
     decode_plan: crate::row_blob::RowDecodePlan,
     decode_terms: Option<ProvisionalTerms>,
     lane_cache: cached_lanes::LaneCacheState,
+    /// The only rows to return, when the caller has named them.
+    named: Option<named_rows::NamedRead>,
 }
 
 impl std::fmt::Debug for MidgeRowCursor {
@@ -186,6 +206,7 @@ impl std::fmt::Debug for MidgeRowCursor {
             .field("exhausted", &self.exhausted)
             .field("storage", &self.storage)
             .field("has_pending", &self.pending.is_some())
+            .field("named", &self.named)
             .finish_non_exhaustive()
     }
 }
@@ -310,7 +331,11 @@ impl MidgeRowCursor {
             push_accounted_document(&mut documents, pending)?;
         }
         while !self.exhausted && documents.len() < limit {
-            self.read_storage_page(midge, limit, controls, &mut documents, read)?;
+            if self.named.is_some() {
+                self.read_named_documents(midge, limit, controls, &mut documents, read)?;
+            } else {
+                self.read_storage_page(midge, limit, controls, &mut documents, read)?;
+            }
         }
         Ok(documents)
     }
@@ -527,7 +552,7 @@ impl Midge {
         &self,
         collection: &str,
         decode: RowDecode,
-        traversal: RowTraversal,
+        traversal: RowTraversal<'_>,
     ) -> Result<Option<MidgeRowCursor>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let column_store = self.collection_uses_column_store(&collection)?;
@@ -542,7 +567,7 @@ impl Midge {
         row_schema: RowSchema,
         column_store: bool,
         decode: RowDecode,
-        traversal: RowTraversal,
+        traversal: RowTraversal<'_>,
     ) -> Result<MidgeRowCursor, CassieError> {
         let prefix = if column_store {
             Self::column_store_row_prefix(row_schema.relation_id)
@@ -581,6 +606,7 @@ impl Midge {
             decode_plan,
             decode_terms: None,
             lane_cache: cached_lanes::LaneCacheState::default(),
+            named: None,
         })
     }
 
@@ -671,7 +697,7 @@ impl Midge {
         &self,
         collection: &str,
         decode: RowDecode,
-        traversal: RowTraversal,
+        traversal: RowTraversal<'_>,
         controls: &StorageRequestContext<'_>,
         visit: F,
     ) -> Result<usize, E>

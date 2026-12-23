@@ -32,7 +32,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         collection: &str,
         decode: RowDecode,
-        traversal: cassie_storage::adapter::RowTraversal,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
         controls: &QueryExecutionControls,
     ) -> Result<Option<SessionRowCursor>, CassieError> {
         let Some(persisted) =
@@ -41,7 +41,11 @@ impl Cassie {
         else {
             return Ok(None);
         };
-        SessionRowCursor::new(session, collection, persisted, decode, controls).map(Some)
+        let mut cursor = SessionRowCursor::new(session, collection, persisted, decode, controls)?;
+        if let cassie_storage::adapter::RowTraversal::Named(rows) = traversal {
+            cursor.restrict_to(rows, controls)?;
+        }
+        Ok(Some(cursor))
     }
 
     pub(crate) fn scan_documents_batched_for_session(

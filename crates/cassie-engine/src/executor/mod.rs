@@ -7,6 +7,7 @@ mod search_lineage;
 pub(crate) use execution::column_vector_eligibility;
 pub(crate) use execution::column_vector_top_k_candidate;
 pub(crate) use execution::explain_graph_sources;
+pub(crate) use execution::indexes_that_can_name_rows;
 #[cfg(test)]
 pub(crate) use execution::install_checkpoint_ddl_stage_hook;
 pub(crate) use execution::plan_needs_statement_data;

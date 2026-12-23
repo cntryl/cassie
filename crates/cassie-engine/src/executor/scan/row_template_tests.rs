@@ -39,7 +39,7 @@ fn should_share_one_copy_of_each_name_between_rows() {
 }
 
 #[test]
-fn should_admit_a_row_for_its_values_and_slots_alone() {
+fn should_charge_a_row_only_for_its_values_in_their_slots() {
     // Arrange
     let template = RowTemplate::whole(Some(&schema(&[
         ("title", DataType::Text),

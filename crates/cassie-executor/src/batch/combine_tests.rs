@@ -26,7 +26,7 @@ fn row(relation: &str, names: &[&str], data_type: DataType) -> BatchRow {
 }
 
 #[test]
-fn should_place_entries_aliases_and_types_side_by_side() {
+fn should_place_both_sides_of_a_joined_row_in_order() {
     // Arrange
     let left = row("a", &["id", "name"], DataType::Text);
     let right = row("b", &["id"], DataType::BigInt);
@@ -45,7 +45,7 @@ fn should_place_entries_aliases_and_types_side_by_side() {
 }
 
 #[test]
-fn should_share_one_shape_and_type_list_between_rows_of_the_same_relations() {
+fn should_share_one_layout_between_rows_of_the_same_relations() {
     // Arrange
     let left = [
         row("a", &["id"], DataType::Text),
@@ -95,7 +95,7 @@ fn should_not_share_a_layout_between_rows_with_other_names_or_types() {
 }
 
 #[test]
-fn should_keep_only_the_named_entries_and_their_aliases() {
+fn should_keep_only_the_named_entries_with_their_aliases() {
     // Arrange
     let left = row("a", &["id", "name"], DataType::Text);
     let right = row("b", &["id", "name"], DataType::BigInt);

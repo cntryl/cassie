@@ -42,7 +42,7 @@ fn text(fixture: &SqlFixture, sql: &str) -> String {
 }
 
 #[test]
-fn should_store_and_read_a_document() {
+fn should_read_back_a_stored_document() {
     // Arrange
     let fixture = document_fixture("everyday-document-read");
 

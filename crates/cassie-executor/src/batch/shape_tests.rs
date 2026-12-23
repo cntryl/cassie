@@ -22,7 +22,7 @@ fn qualify(entries: &RowEntries, existing: &[(ColumnName, usize)]) -> RowAliases
 }
 
 #[test]
-fn should_share_names_and_aliases_between_rows_with_equal_names() {
+fn should_share_one_layout_between_rows_with_equal_names() {
     // Arrange
     let mut cache = ShapeCache::new();
     let names = (0..20).map(|index| format!("c{index}")).collect::<Vec<_>>();

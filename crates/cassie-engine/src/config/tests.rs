@@ -975,7 +975,7 @@ fn should_configure_history_memory_independently_of_query_memory() {
 }
 
 #[test]
-fn should_give_a_query_256_mib_and_no_row_limit_by_default() {
+fn should_default_to_256_mib_per_query_without_a_row_limit() {
     // Arrange
     let unset = |_: &str| None;
 

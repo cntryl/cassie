@@ -38,7 +38,7 @@ fn held(batches: &[Batch]) -> usize {
 }
 
 #[test]
-fn should_measure_shared_names_shapes_and_types_once() {
+fn should_measure_shared_layouts_once() {
     // Arrange
     let names: Vec<ColumnName> = vec!["n".into(), "text".into()];
     let types = Arc::new(vec![DataType::BigInt, DataType::Text]);
@@ -109,7 +109,7 @@ fn should_charge_the_rows_for_what_they_hold_beyond_their_lease() {
 }
 
 #[test]
-fn should_refuse_rows_the_budget_cannot_hold_and_release_everything() {
+fn should_release_everything_after_refusing_rows_the_budget_cannot_hold() {
     // Arrange
     let controls = controls(500);
     let mut batches = leased(&controls, 10, 1);

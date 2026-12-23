@@ -50,7 +50,7 @@ fn should_admit_hash_output_before_constructing_payload_copies() {
 }
 
 #[test]
-fn should_admit_merge_keyed_state_before_cloning_a_retained_row() {
+fn should_admit_merge_state_before_constructing_a_retained_text_key() {
     // Arrange
     let phase = JoinRetentionPhase::MergeKeyed;
 
@@ -96,7 +96,10 @@ fn probe_loaded_phase(phase: JoinRetentionPhase) -> Result<JoinResult, CassieErr
         parameter_type_oids: &[],
         controls: &controls,
     };
-    let text_key = phase == JoinRetentionPhase::HashBuild;
+    let text_key = matches!(
+        phase,
+        JoinRetentionPhase::HashBuild | JoinRetentionPhase::MergeKeyed
+    );
     let left = loaded_join_side(text_key, "left");
     let right = loaded_join_side(text_key, "right");
     let left_template = BatchRow::new(vec![("left.key".to_owned(), Value::Null)]);

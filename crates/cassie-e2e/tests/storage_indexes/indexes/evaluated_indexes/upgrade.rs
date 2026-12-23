@@ -16,19 +16,19 @@ const DUPLICATE: &str = "23505";
 const NOT_REBUILT: &str = "55000";
 
 /// A database directory that outlives the servers that open it.
-struct Database(IsolatedDataDir);
+pub(super) struct Database(IsolatedDataDir);
 
-struct Server {
+pub(super) struct Server {
     session: CassieSession,
     cassie: Cassie,
 }
 
 impl Database {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         Self(IsolatedDataDir::new(label))
     }
 
-    fn start(&self) -> Server {
+    pub(super) fn start(&self) -> Server {
         let mut config = CassieRuntimeConfig::default();
         test_root_password().clone_into(&mut config.password);
         let cassie =
@@ -42,7 +42,7 @@ impl Database {
 }
 
 impl Server {
-    fn rows(&self, sql: &str) -> Vec<Vec<Value>> {
+    pub(super) fn rows(&self, sql: &str) -> Vec<Vec<Value>> {
         self.cassie
             .execute_sql(&self.session, sql, vec![])
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
@@ -50,7 +50,7 @@ impl Server {
             .to_vec()
     }
 
-    fn ids(&self, sql: &str) -> Vec<i64> {
+    pub(super) fn ids(&self, sql: &str) -> Vec<i64> {
         self.rows(sql)
             .iter()
             .map(|row| match row[0] {
@@ -61,7 +61,7 @@ impl Server {
     }
 
     /// `"ok"`, or the SQLSTATE that `sql` fails with.
-    fn outcome(&self, sql: &str) -> &'static str {
+    pub(super) fn outcome(&self, sql: &str) -> &'static str {
         match self.cassie.execute_sql(&self.session, sql, vec![]) {
             Ok(_) => "ok",
             Err(error) => error.sql_state(),
@@ -147,7 +147,7 @@ impl Server {
     }
 
     /// The keys of all index entries of `table`.
-    fn entries(&self, table: &str) -> Vec<Vec<u8>> {
+    pub(super) fn entries(&self, table: &str) -> Vec<Vec<u8>> {
         let midge = &self.cassie.midge;
         let relation = midge
             .collection_metadata(table)

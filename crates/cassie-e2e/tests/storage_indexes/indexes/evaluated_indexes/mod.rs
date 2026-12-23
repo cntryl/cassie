@@ -14,6 +14,7 @@ macro_rules! case_of_each {
 mod altered;
 mod cases;
 mod coverage;
+mod failed;
 mod retyped;
 mod sessions;
 mod upgrade;

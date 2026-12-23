@@ -25,6 +25,32 @@ impl Midge {
             .map(|_| 0))
     }
 
+    /// The stored schema version of the table with `storage_id`, which the
+    /// caller knows as `collection`. `None` when nothing is stored under that
+    /// name, or when another table has taken it over (#2011).
+    ///
+    /// Both records are read in one storage transaction, with the changes that
+    /// an active schema transaction staged. A rename moves them together.
+    ///
+    /// # Errors
+    /// Returns an error when either record cannot be read or decoded.
+    pub fn relation_schema_version(
+        &self,
+        collection: &str,
+        storage_id: u64,
+    ) -> Result<Option<u32>, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let tx =
+            self.database_tx_for_collection(&collection, super::super::TransactionMode::ReadOnly)?;
+        let is_another_table = Self::load_row_schema_from_tx(&tx, &collection)?
+            .is_some_and(|schema| schema.relation_id != 0 && schema.relation_id != storage_id);
+        if is_another_table {
+            return Ok(None);
+        }
+        Ok(Self::load_projection_metadata_from_tx(&tx, &collection)?
+            .map(|metadata| metadata.schema_version))
+    }
+
     ///
     /// # Errors
     /// Returns an error when the collection has no schema or its descriptor cannot be read.
@@ -135,3 +161,7 @@ impl Midge {
         .map_err(CassieError::from)
     }
 }
+
+#[cfg(test)]
+#[path = "descriptor_tests.rs"]
+mod tests;

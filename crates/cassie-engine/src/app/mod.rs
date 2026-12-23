@@ -194,6 +194,7 @@ pub use iam_roles::AwsIamLoginAttempt;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
+mod table_alteration;
 mod transaction_unique_waits;
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;

@@ -4,6 +4,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
 use super::Cassie;
+use crate::app::table_alteration::CommitPermit;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -12,7 +13,7 @@ pub(super) enum CatalogCommitGuard<'a> {
     /// runs, so they also exclude its half-published state.
     Read(
         parking_lot::RecursiveRwLockReadGuard<'a, ()>,
-        parking_lot::RwLockReadGuard<'a, ()>,
+        CommitPermit<'a>,
     ),
     Write(parking_lot::RecursiveRwLockWriteGuard<'a, ()>),
 }
@@ -20,8 +21,8 @@ pub(super) enum CatalogCommitGuard<'a> {
 impl CatalogCommitGuard<'_> {
     pub(super) fn retire(self) {
         match self {
-            Self::Read(catalog, alteration) => {
-                drop(alteration);
+            Self::Read(catalog, commit) => {
+                drop(commit);
                 drop(catalog);
             }
             Self::Write(guard) => drop(guard),
@@ -54,31 +55,15 @@ impl Cassie {
                 self.catalog_publication
                     .try_read_for(Duration::from_millis(2))
                     .and_then(|catalog| {
-                        let alteration = self
+                        let commit = self
                             .table_alteration
-                            .try_read_for(Duration::from_millis(2))?;
-                        Some(CatalogCommitGuard::Read(catalog, alteration))
+                            .try_commit_for(Duration::from_millis(2))?;
+                        Some(CatalogCommitGuard::Read(catalog, commit))
                     })
             };
             if let Some(guard) = guard {
                 crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;
                 return Ok(Some(guard));
-            }
-        }
-    }
-
-    /// Keeps every COMMIT of staged rows waiting until the guard is dropped.
-    pub(crate) fn exclude_row_commits(
-        &self,
-        controls: &QueryExecutionControls,
-    ) -> Result<parking_lot::RwLockWriteGuard<'_, ()>, CassieError> {
-        loop {
-            controls.check_interruption()?;
-            if let Some(guard) = self
-                .table_alteration
-                .try_write_for(Duration::from_millis(2))
-            {
-                return Ok(guard);
             }
         }
     }

@@ -76,14 +76,17 @@ fn should_release_everything_when_a_commit_times_out_behind_a_schema_change() {
 fn should_wait_for_an_alter_table_that_publishes_as_it_runs() {
     // Arrange
     let (cassie, writer) = open_writer();
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let alteration = cassie.table_alteration.alter(&controls);
 
     // Act
-    let result = commit_behind(&cassie, &writer, cassie.table_alteration.write());
+    let result = commit_behind(&cassie, &writer, alteration.expect("no COMMIT is running"));
 
     // Assert
     let error = result.expect_err("the table is still being altered");
     assert_eq!(error.sql_state(), "57014");
     assert_eq!(writer.transaction_status(), "idle");
     assert!(cassie.catalog_publication.try_write().is_some());
-    assert!(cassie.table_alteration.try_write().is_some());
+    assert!(cassie.table_alteration.alter(&controls).is_ok());
 }

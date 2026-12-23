@@ -409,7 +409,7 @@ pub(super) fn alter_table(
     let _alteration = if session.is_some_and(CassieSession::is_transaction_active) {
         None
     } else {
-        Some(cassie.exclude_row_commits(controls)?)
+        Some(cassie.table_alteration.alter(controls)?)
     };
     execute_alter_table_operation(cassie, session, statement, controls)?;
     if let Some(storage_id) = row_type_identity {

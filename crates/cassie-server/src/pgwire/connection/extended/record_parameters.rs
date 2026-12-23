@@ -181,8 +181,12 @@ fn validate_reserved(
     let outcome = if record.is_array {
         crate::executor::scan::composite_arrays::from_text(text, &record.descriptor)
     } else {
-        crate::executor::filter::assign_record(&Value::String(text.to_owned()), &record.descriptor)
-            .map_err(cassie_runtime::CassieError::from)
+        crate::executor::filter::assign_record(
+            &Value::String(text.to_owned()),
+            &record.descriptor,
+            None,
+        )
+        .map_err(cassie_runtime::CassieError::from)
     };
     outcome
         .map(Some)

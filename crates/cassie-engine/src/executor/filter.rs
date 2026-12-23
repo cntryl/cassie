@@ -320,7 +320,16 @@ impl ScalarValue {
 
 /// Casts a value to `target` with the evaluator's `CAST` semantics.
 pub(crate) fn cast_value(value: &Value, target: &DataType) -> Result<Value, QueryError> {
-    cast_scalar(&scalar_from_value(value), target, None).map(|value| value.to_value())
+    cast_value_in(value, target, None)
+}
+
+/// [`cast_value`] under the temporal session of a statement's `controls`.
+pub(crate) fn cast_value_in(
+    value: &Value,
+    target: &DataType,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Value, QueryError> {
+    cast_scalar(&scalar_from_value(value), target, controls).map(|value| value.to_value())
 }
 
 #[path = "filter/filtering.rs"]
@@ -688,7 +697,7 @@ fn cast_scalar(
         }
         DataType::Array(element) => {
             character_arrays::cast(value, data_type, None, controls, None, false)
-                .unwrap_or_else(|| text_arrays::cast(value, element))
+                .unwrap_or_else(|| text_arrays::cast(value, element, controls))
         }
         DataType::Vector(expected_dimensions) => {
             cast_vector_scalar(value, *expected_dimensions, controls)

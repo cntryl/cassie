@@ -5,11 +5,13 @@
 
 use cassie_core::types::extended::index_key::{date_index_carrier_text, is_keyed_by_date};
 
+use super::typed_keys::keys_typed_text;
 use super::{
     scalar_expression_evaluator, scalar_index_canonical_payload, CassieError, IndexMeta, Midge,
     RowDecode, RowSchema,
 };
-use crate::adapter::{key_encoding, unique_keys::constraint_key_value};
+use crate::adapter::databases::staged_scope::with_staged_database;
+use crate::adapter::{key_encoding, unique_keys::constraint_key_value, StagedDatabaseFamily};
 use crate::catalog::FieldConstraint;
 
 /// The keys one transaction of the upgrade replaces.
@@ -47,19 +49,27 @@ fn earlier_key_values(
 }
 
 impl Midge {
-    /// Dates keyed by `columns` need a reader that knows their key form.
-    pub(in crate::adapter) fn require_date_keys_of<'a>(
+    /// Dates and typed text keyed by `columns` need a reader that knows their
+    /// key form.
+    pub(in crate::adapter) fn require_typed_keys_of<'a>(
         &self,
         row_schema: &RowSchema,
-        mut columns: impl Iterator<Item = &'a str>,
+        columns: impl Iterator<Item = &'a str>,
     ) -> Result<(), CassieError> {
-        if columns.any(|column| keys_a_date(row_schema, column)) {
+        let mut dated = false;
+        for column in columns {
+            if keys_typed_text(row_schema, column) {
+                return self.require_typed_index_key_layout();
+            }
+            dated |= keys_a_date(row_schema, column);
+        }
+        if dated {
             self.require_date_index_key_layout()?;
         }
         Ok(())
     }
 
-    pub(in crate::adapter) fn require_date_keys_of_constraints<A>(
+    pub(in crate::adapter) fn require_typed_keys_of_constraints<A>(
         &self,
         row_schema: &RowSchema,
         constraints: &[FieldConstraint<A>],
@@ -67,7 +77,7 @@ impl Midge {
         let unique = constraints
             .iter()
             .filter(|constraint| constraint.unique || constraint.primary_key);
-        self.require_date_keys_of(row_schema, unique.map(|constraint| &*constraint.field))
+        self.require_typed_keys_of(row_schema, unique.map(|constraint| &*constraint.field))
     }
 
     /// Rewrites the keys of dates that layouts before v7 kept out of order.
@@ -90,24 +100,37 @@ impl Midge {
     }
 
     /// Rewrites the index keys of a database restored from an image that was
-    /// taken at the layout `image_layout`.
+    /// taken at the layout `image_layout`, while nothing else can see it.
     ///
     /// # Errors
     ///
-    /// Returns the errors of the upgrades it runs.
-    pub fn upgrade_restored_index_keys(
+    /// Returns the errors of the upgrades it runs. The caller then discards the
+    /// staged database.
+    pub fn upgrade_staged_index_keys(
         &self,
-        database: &str,
+        staged: &StagedDatabaseFamily,
         image_layout: &str,
     ) -> Result<(), CassieError> {
-        let database = [database.to_owned()];
-        if !Self::keys_domains_by_number(image_layout) && self.has_domain_index_key_layout()? {
-            self.rekey_number_domains(&database)?;
-        }
-        if !Self::keys_dates_by_time(image_layout) && self.rekey_dates(&database)? {
-            self.require_date_index_key_layout()?;
-        }
-        Ok(())
+        with_staged_database(staged, || {
+            let database = [staged.metadata.name.clone()];
+            let typed_text = !Self::keys_typed_text_as_stored(image_layout);
+            // Refuse equal values before another upgrade raises the layout.
+            if typed_text {
+                self.check_typed_text_keys(&database)?;
+            }
+            if !Self::keys_domains_by_number(image_layout)
+                && self.rekey_number_domains(&database)?
+            {
+                self.require_domain_index_key_layout()?;
+            }
+            if !Self::keys_dates_by_time(image_layout) && self.rekey_dates(&database)? {
+                self.require_date_index_key_layout()?;
+            }
+            if typed_text && self.rekey_typed_text(&database)? {
+                self.require_typed_index_key_layout()?;
+            }
+            Ok(())
+        })
     }
 
     /// Returns whether any index or unique constraint is keyed by a date.

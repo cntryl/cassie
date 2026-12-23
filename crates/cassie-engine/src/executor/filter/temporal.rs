@@ -290,6 +290,25 @@ const fn temporal_target(data_type: &DataType) -> Option<ExtendedType> {
     }
 }
 
+/// A date or time assigned to a column of another date or time type, converted
+/// in the time zone of `session`. `None` when no conversion is needed.
+pub(crate) fn assign(
+    value: &crate::types::Value,
+    data_type: &DataType,
+    session: &TemporalSession,
+) -> Option<Result<crate::types::Value, QueryError>> {
+    let crate::types::Value::Typed(typed) = value else {
+        return None;
+    };
+    let kind = temporal_target(data_type.flattened()).filter(|_| ops::is_temporal(typed))?;
+    Some(
+        kind.cast_from_in(value, session)
+            .map(crate::types::Value::Typed)
+            .map_err(cassie_runtime::CassieError::TypeInput)
+            .map_err(QueryError::from),
+    )
+}
+
 /// Casts to or from a temporal type under the statement session.
 pub(super) fn cast(
     value: &ScalarValue,

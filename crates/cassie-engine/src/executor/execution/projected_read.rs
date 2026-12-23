@@ -22,6 +22,9 @@ mod specialized;
 #[path = "projected_read/typed.rs"]
 mod typed;
 pub(super) use typed::prune_stream;
+
+mod scan_filter;
+pub(super) use scan_filter::{column_batch_scan_filter, projected_scan_pushdown_filter};
 pub(super) use typed::{explain_shape, ProjectedShape};
 
 #[cfg(test)]
@@ -131,11 +134,11 @@ pub(super) fn execute_projected_filtered_read(
         return Ok(Some(rows));
     }
 
-    let pushdown_filter = plan
-        .filter
-        .as_ref()
-        .and_then(projected_scan_pushdown_filter);
-    let column_filter = plan.filter.as_ref().and_then(column_batch_scan_filter);
+    let column_type = |field: &str| cassie.catalog.field_type(&spec.collection, field);
+    let filter = plan.filter.as_ref();
+    let pushdown_filter =
+        filter.and_then(|filter| projected_scan_pushdown_filter(filter, &column_type));
+    let column_filter = filter.and_then(|filter| column_batch_scan_filter(filter, &column_type));
     let scan_limit = projected_result_scan_limit(plan, controls, spec.scan_limit);
     let source_rows = finalization.rows_to_read(super::source::source_traversal(plan))?;
     if pushdown_filter.is_none() && column_filter.is_none() {
@@ -612,195 +615,6 @@ fn heap_top_k_collection(plan: &LogicalPlan) -> Option<String> {
     crate::sql::physical_collection(&plan.source).map(str::to_string)
 }
 
-pub(super) fn projected_scan_pushdown_filter(expr: &Expr) -> Option<scan::ProjectedDocumentFilter> {
-    let Expr::Binary {
-        left,
-        op: BinaryOp::Eq,
-        right,
-    } = expr
-    else {
-        return None;
-    };
-
-    match (left.as_ref(), right.as_ref()) {
-        (Expr::Column(field), literal) => {
-            if is_row_id_column(field) {
-                return None;
-            }
-            projected_pushdown_literal(literal).map(|value| scan::ProjectedDocumentFilter {
-                field: field.clone(),
-                value,
-            })
-        }
-        (literal, Expr::Column(field)) => {
-            if is_row_id_column(field) {
-                return None;
-            }
-            projected_pushdown_literal(literal).map(|value| scan::ProjectedDocumentFilter {
-                field: field.clone(),
-                value,
-            })
-        }
-        _ => None,
-    }
-}
-
-fn projected_pushdown_literal(expr: &Expr) -> Option<Value> {
-    match expr {
-        Expr::StringLiteral(value) if is_json_shaped_string(value) => None,
-        Expr::StringLiteral(value) => Some(Value::String(value.clone())),
-        Expr::BoolLiteral(value) => Some(Value::Bool(*value)),
-        _ => None,
-    }
-}
-
-pub(super) fn column_batch_scan_filter(
-    expr: &Expr,
-) -> Option<cassie_storage::adapter::ColumnBatchScanFilter> {
-    let mut predicates = Vec::new();
-    collect_column_batch_predicates(expr, &mut predicates)?;
-    (!predicates.is_empty())
-        .then_some(cassie_storage::adapter::ColumnBatchScanFilter { predicates })
-}
-
-fn collect_column_batch_predicates(
-    expr: &Expr,
-    predicates: &mut Vec<cassie_storage::adapter::ColumnBatchScanPredicate>,
-) -> Option<()> {
-    match expr {
-        Expr::Binary {
-            left,
-            op: BinaryOp::And,
-            right,
-        } => {
-            collect_column_batch_predicates(left, predicates)?;
-            collect_column_batch_predicates(right, predicates)
-        }
-        Expr::Binary { left, op, right } => {
-            let (field, op, value) = column_batch_binary_predicate(left, op, right)?;
-            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
-                field,
-                op,
-                value: Some(value),
-            });
-            Some(())
-        }
-        Expr::Between {
-            expr,
-            low,
-            high,
-            negated: false,
-            symmetric: false,
-        } => {
-            let Expr::Column(field) = expr.as_ref() else {
-                return None;
-            };
-            if is_row_id_column(field) {
-                return None;
-            }
-            if matches!(low.as_ref(), Expr::Null) || matches!(high.as_ref(), Expr::Null) {
-                return None;
-            }
-            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
-                field: field.clone(),
-                op: cassie_storage::adapter::ColumnBatchScanOp::Gte,
-                value: Some(column_batch_literal(low)?),
-            });
-            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
-                field: field.clone(),
-                op: cassie_storage::adapter::ColumnBatchScanOp::Lte,
-                value: Some(column_batch_literal(high)?),
-            });
-            Some(())
-        }
-        Expr::IsNull { expr, negated } => {
-            let Expr::Column(field) = expr.as_ref() else {
-                return None;
-            };
-            if is_row_id_column(field) {
-                return None;
-            }
-            predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
-                field: field.clone(),
-                op: if *negated {
-                    cassie_storage::adapter::ColumnBatchScanOp::IsNotNull
-                } else {
-                    cassie_storage::adapter::ColumnBatchScanOp::IsNull
-                },
-                value: None,
-            });
-            Some(())
-        }
-        _ => None,
-    }
-}
-
-fn column_batch_binary_predicate(
-    left: &Expr,
-    op: &BinaryOp,
-    right: &Expr,
-) -> Option<(
-    String,
-    cassie_storage::adapter::ColumnBatchScanOp,
-    serde_json::Value,
-)> {
-    match (left, right) {
-        (Expr::Column(field), literal) if !is_row_id_column(field) => {
-            let value = column_batch_literal(literal)?;
-            let scan_op = column_batch_scan_op(op)?;
-            (!value.is_null()).then_some((field.clone(), scan_op, value))
-        }
-        (literal, Expr::Column(field)) if !is_row_id_column(field) => {
-            let value = column_batch_literal(literal)?;
-            let scan_op = reverse_column_batch_scan_op(op)?;
-            (!value.is_null()).then_some((field.clone(), scan_op, value))
-        }
-        _ => None,
-    }
-}
-
-fn column_batch_scan_op(op: &BinaryOp) -> Option<cassie_storage::adapter::ColumnBatchScanOp> {
-    match op {
-        BinaryOp::Eq => Some(cassie_storage::adapter::ColumnBatchScanOp::Eq),
-        BinaryOp::Lt => Some(cassie_storage::adapter::ColumnBatchScanOp::Lt),
-        BinaryOp::Lte => Some(cassie_storage::adapter::ColumnBatchScanOp::Lte),
-        BinaryOp::Gt => Some(cassie_storage::adapter::ColumnBatchScanOp::Gt),
-        BinaryOp::Gte => Some(cassie_storage::adapter::ColumnBatchScanOp::Gte),
-        _ => None,
-    }
-}
-
-fn reverse_column_batch_scan_op(
-    op: &BinaryOp,
-) -> Option<cassie_storage::adapter::ColumnBatchScanOp> {
-    match op {
-        BinaryOp::Eq => Some(cassie_storage::adapter::ColumnBatchScanOp::Eq),
-        BinaryOp::Lt => Some(cassie_storage::adapter::ColumnBatchScanOp::Gt),
-        BinaryOp::Lte => Some(cassie_storage::adapter::ColumnBatchScanOp::Gte),
-        BinaryOp::Gt => Some(cassie_storage::adapter::ColumnBatchScanOp::Lt),
-        BinaryOp::Gte => Some(cassie_storage::adapter::ColumnBatchScanOp::Lte),
-        _ => None,
-    }
-}
-
-fn column_batch_literal(expr: &Expr) -> Option<serde_json::Value> {
-    match expr {
-        Expr::StringLiteral(value) if is_json_shaped_string(value) => None,
-        Expr::StringLiteral(value) => Some(serde_json::Value::String(value.clone())),
-        Expr::BoolLiteral(value) => Some(serde_json::Value::Bool(*value)),
-        Expr::NumberLiteral(value) => {
-            serde_json::Number::from_f64(*value).map(serde_json::Value::Number)
-        }
-        Expr::IntegerLiteral(value) => Some(serde_json::Value::Number((*value).into())),
-        Expr::Null => Some(serde_json::Value::Null),
-        _ => None,
-    }
-}
-
-fn is_json_shaped_string(value: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(value).is_ok()
-}
-
 fn projected_scan_filter_columns(expr: &Expr) -> Option<Vec<String>> {
     let mut fields = Vec::new();
     collect_projected_scan_filter_columns(expr, &mut fields)?;
@@ -920,11 +734,11 @@ fn scan_projected_read_batches(
         (Reader::Rows, super::source::source_traversal(plan)),
         controls,
     )?;
-    let pushdown_filter = plan
-        .filter
-        .as_ref()
-        .and_then(projected_scan_pushdown_filter);
-    let column_filter = plan.filter.as_ref().and_then(column_batch_scan_filter);
+    let column_type = |field: &str| cassie.catalog.field_type(&spec.collection, field);
+    let filter = plan.filter.as_ref();
+    let pushdown_filter =
+        filter.and_then(|filter| projected_scan_pushdown_filter(filter, &column_type));
+    let column_filter = filter.and_then(|filter| column_batch_scan_filter(filter, &column_type));
     let scan_limit = projected_result_scan_limit(plan, controls, spec.scan_limit);
     let request = scan::ProjectedFilteredScanRequest {
         collection: &spec.collection,

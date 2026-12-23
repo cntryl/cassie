@@ -26,6 +26,7 @@ pub mod row_identity;
 pub mod schema;
 pub mod semantic;
 mod size_input;
+pub mod stored_text;
 pub mod temporal;
 pub mod typed;
 pub mod uuid_text;

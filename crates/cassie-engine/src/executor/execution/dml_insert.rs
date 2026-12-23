@@ -443,6 +443,7 @@ fn insert_source_rows(
 fn payload_from_insert_row(
     target_fields: &[FieldMeta],
     source_row: &[Value],
+    session: Option<&CassieSession>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
     let mut payload = serde_json::Map::with_capacity(target_fields.len());
     for (field, value) in target_fields.iter().zip(source_row.iter()) {
@@ -453,7 +454,7 @@ fn payload_from_insert_row(
         }
         payload.insert(
             field.name.clone(),
-            value_to_json_for_field(&field.name, value, &field.data_type)?,
+            value_to_json_for_field(&field.name, value, &field.data_type, session)?,
         );
     }
     Ok(payload)
@@ -478,7 +479,11 @@ fn execute_insert_source_row(
     source_row: &[Value],
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
-    let payload = serde_json::Value::Object(payload_from_insert_row(target_fields, source_row)?);
+    let payload = serde_json::Value::Object(payload_from_insert_row(
+        target_fields,
+        source_row,
+        context.session,
+    )?);
     execute_insert_payload(context, payload, affected_row_ids)
 }
 

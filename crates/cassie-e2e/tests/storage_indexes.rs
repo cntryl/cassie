@@ -47,6 +47,9 @@ mod index_field_case;
 #[path = "storage_indexes/indexes/composite_scalar_index_correctness.rs"]
 mod composite_scalar_index_correctness;
 
+#[path = "storage_indexes/indexes/evaluated_indexes/mod.rs"]
+mod evaluated_indexes;
+
 // Column-authoritative storage: no-row-blob invariant, corruption and cross-mode atomicity.
 #[path = "storage_indexes/column_store/mod.rs"]
 mod column_store_authority;

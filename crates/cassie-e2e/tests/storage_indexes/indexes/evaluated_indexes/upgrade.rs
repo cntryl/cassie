@@ -1,0 +1,324 @@
+//! Indexes that an earlier release built from untyped values.
+
+use cassie::app::{Cassie, CassieSession};
+use cassie::config::CassieRuntimeConfig;
+use cassie::sql::ast::{BinaryOp, CastIdentity, Expr, FunctionCall};
+use cassie::types::extended::ExtendedType;
+use cassie::types::{DataType, Value};
+use cassie_storage::adapter::{Midge, StorageFamily};
+use cassie_test_support::support_sql::test_root_password;
+use cassie_test_support::support_temp_dirs::IsolatedDataDir;
+use serde_json::{json, Value as Json};
+
+const DUPLICATE: &str = "23505";
+
+/// A database directory that outlives the servers that open it.
+struct Database(IsolatedDataDir);
+
+struct Server {
+    session: CassieSession,
+    cassie: Cassie,
+}
+
+impl Database {
+    fn new(label: &str) -> Self {
+        Self(IsolatedDataDir::new(label))
+    }
+
+    fn start(&self) -> Server {
+        let mut config = CassieRuntimeConfig::default();
+        test_root_password().clone_into(&mut config.password);
+        let cassie =
+            Cassie::new_local_with_data_dir_and_config(self.0.path(), config).expect("open");
+        cassie.startup().expect("start");
+        Server {
+            session: cassie.create_session("tester", None),
+            cassie,
+        }
+    }
+}
+
+impl Server {
+    fn rows(&self, sql: &str) -> Vec<Vec<Value>> {
+        self.cassie
+            .execute_sql(&self.session, sql, vec![])
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+            .rows()
+            .to_vec()
+    }
+
+    fn ids(&self, sql: &str) -> Vec<i64> {
+        self.rows(sql)
+            .iter()
+            .map(|row| match row[0] {
+                Value::Int64(id) => id,
+                ref other => panic!("{sql} returned {other:?} for an id"),
+            })
+            .collect()
+    }
+
+    /// `"ok"`, or the SQLSTATE that `sql` fails with.
+    fn outcome(&self, sql: &str) -> &'static str {
+        match self.cassie.execute_sql(&self.session, sql, vec![]) {
+            Ok(_) => "ok",
+            Err(error) => error.sql_state(),
+        }
+    }
+
+    /// Whether `pg_index` calls the index valid and ready.
+    fn is_valid(&self, index: &str) -> bool {
+        let state = self.rows(&format!(
+            "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi \
+             JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid \
+             WHERE pc.relname = '{index}'"
+        ));
+        assert_eq!(state.len(), 1, "{index}");
+        assert_eq!(state[0][0], state[0][1], "{index}");
+        state[0][0] == Value::Bool(true)
+    }
+
+    /// Leaves `index` of `table` as an earlier release stored it: a definition
+    /// of that release, and no entry for any row, as its keys were NULL.
+    fn make_old(&self, table: &str, index: &str, change: impl FnOnce(&mut Json)) {
+        let midge = &self.cassie.midge;
+        let (key, mut definition) = midge
+            .raw_scan_prefix(StorageFamily::Data, b"")
+            .expect("scan the database")
+            .into_iter()
+            .find_map(|(key, value)| {
+                let definition = serde_json::from_slice::<Json>(&value).ok()?;
+                let name = definition.get("name")?.as_str()?;
+                (name.rsplit('.').next() == Some(index) && definition.get("expressions").is_some())
+                    .then_some((key, definition))
+            })
+            .expect("a stored index definition");
+        definition["definition_semantics_version"] = json!(1);
+        change(&mut definition);
+        let definition = serde_json::to_vec(&definition).expect("encode the definition");
+        midge
+            .raw_put(StorageFamily::Data, &key, &definition)
+            .expect("store the definition");
+        let relation = midge
+            .collection_metadata(table)
+            .expect("read the table")
+            .expect("a stored table")
+            .storage_id;
+        let entries = Midge::scalar_index_collection_prefix_for_diagnostics(relation);
+        for (key, _) in midge
+            .raw_scan_prefix(StorageFamily::Data, &entries)
+            .expect("scan the entries")
+        {
+            midge
+                .raw_delete(StorageFamily::Data, &key)
+                .expect("remove an entry");
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.cassie.shutdown();
+    }
+}
+
+fn stored(expression: &Expr) -> Json {
+    json!(serde_json::to_string(expression).expect("encode an expression"))
+}
+
+fn cast(expr: Expr, data_type: DataType) -> Expr {
+    Expr::Cast {
+        expr: Box::new(expr),
+        data_type,
+        source_type: None,
+        identity: CastIdentity::Scalar,
+    }
+}
+
+const TAGS: [&str; 2] = [
+    "CREATE TABLE ae (id INTEGER PRIMARY KEY, tags TEXT[])",
+    "CREATE INDEX ae_u ON ae ((tags[1]))",
+];
+
+#[test]
+fn should_rebuild_an_index_of_an_earlier_release_at_startup() {
+    // Arrange
+    let database = Database::new("evaluated-index-rebuild");
+    let old = database.start();
+    for sql in TAGS {
+        old.rows(sql);
+    }
+    old.rows("INSERT INTO ae VALUES (1, ARRAY['x','a']), (2, ARRAY['y','b'])");
+    old.make_old("ae", "ae_u", |index| index["unique"] = json!(true));
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let found = server.ids("SELECT id FROM ae WHERE tags[1] = 'x'");
+    let duplicate = server.outcome("INSERT INTO ae VALUES (3, ARRAY['x','c'])");
+    let distinct = server.outcome("INSERT INTO ae VALUES (4, ARRAY['z'])");
+    let valid = server.is_valid("ae_u");
+    drop(server);
+    let again = database.start();
+
+    // Assert
+    assert_eq!(found, [1]);
+    assert_eq!([duplicate, distinct], [DUPLICATE, "ok"]);
+    assert!(valid);
+    assert_eq!(again.ids("SELECT id FROM ae WHERE tags[1] = 'z'"), [4]);
+    assert_eq!(
+        again.outcome("INSERT INTO ae VALUES (5, ARRAY['z','c'])"),
+        DUPLICATE
+    );
+}
+
+#[test]
+fn should_report_stored_duplicates_of_an_old_index_until_they_are_removed() {
+    // Arrange
+    let database = Database::new("evaluated-index-duplicates");
+    let old = database.start();
+    for sql in TAGS {
+        old.rows(sql);
+    }
+    old.rows("INSERT INTO ae VALUES (1, ARRAY['x','a']), (2, ARRAY['x','b'])");
+    old.make_old("ae", "ae_u", |index| index["unique"] = json!(true));
+    drop(old);
+    let select = "SELECT id FROM ae WHERE tags[1] = 'x' ORDER BY id";
+
+    // Act
+    let server = database.start();
+    let valid_with_duplicates = server.is_valid("ae_u");
+    let found = server.ids(select);
+    let third = server.outcome("INSERT INTO ae VALUES (3, ARRAY['x','c'])");
+    let distinct = server.outcome("INSERT INTO ae VALUES (4, ARRAY['y'])");
+    let too_early = server.outcome("REINDEX INDEX ae_u");
+    let removed = server.outcome("DELETE FROM ae WHERE id = 1");
+    let fourth = server.outcome("INSERT INTO ae VALUES (5, ARRAY['x','d'])");
+    let rebuilt = server.outcome("REINDEX INDEX ae_u");
+    let valid_afterwards = server.is_valid("ae_u");
+    let left = server.ids(select);
+    let duplicate = server.outcome("INSERT INTO ae VALUES (6, ARRAY['y','e'])");
+
+    // Assert
+    assert!(!valid_with_duplicates);
+    assert_eq!(found, [1, 2]);
+    assert_eq!([third, distinct], [DUPLICATE, "ok"]);
+    assert_eq!([too_early, removed, fourth], [DUPLICATE, "ok", DUPLICATE]);
+    assert_eq!(rebuilt, "ok");
+    assert!(valid_afterwards);
+    assert_eq!(left, [2]);
+    assert_eq!(duplicate, DUPLICATE);
+}
+
+#[test]
+fn should_not_read_an_old_index_that_depends_on_the_time_zone() {
+    // Arrange
+    let database = Database::new("evaluated-index-old-zone");
+    let old = database.start();
+    old.rows("CREATE TABLE events (id INT PRIMARY KEY, n INT, occurred_at TIMESTAMPTZ)");
+    old.rows("INSERT INTO events VALUES (1, 5, '2023-12-31T23:30:00Z')");
+    old.rows("CREATE INDEX events_day ON events ((n + 1))");
+    let day = cast(Expr::Column("occurred_at".to_owned()), DataType::Date);
+    old.make_old("events", "events_day", |index| {
+        index["expressions"] = json!([stored(&day)]);
+    });
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let valid = server.is_valid("events_day");
+    server.rows("SET TIME ZONE 'Europe/Berlin'");
+    let found = server.ids("SELECT id FROM events WHERE occurred_at::date = '2024-01-01'");
+    let written = server.outcome("INSERT INTO events VALUES (2, 5, '2024-01-01T23:30:00Z')");
+    let next_day = server.ids("SELECT id FROM events WHERE occurred_at::date = '2024-01-02'");
+    let rebuilt = server.outcome("REINDEX INDEX events_day");
+    let dropped = server.outcome("DROP INDEX events_day");
+
+    // Assert
+    assert!(!valid);
+    assert_eq!(found, [1]);
+    assert_eq!(written, "ok");
+    assert_eq!(next_day, [2]);
+    assert_eq!([rebuilt, dropped], ["42P17", "ok"]);
+}
+
+#[test]
+fn should_keep_the_instant_that_the_condition_of_an_old_index_was_built_with() {
+    // Arrange
+    let database = Database::new("evaluated-index-old-constant");
+    let old = database.start();
+    old.rows("CREATE TABLE events (id INT PRIMARY KEY, n INT, occurred_at TIMESTAMPTZ)");
+    old.rows("INSERT INTO events VALUES (1, 5, '2023-12-31T23:30:00Z')");
+    old.rows("INSERT INTO events VALUES (2, 5, '2024-01-01T00:30:00Z')");
+    old.rows("CREATE INDEX recent ON events (n) WHERE n > 0");
+    let since = Expr::Binary {
+        left: Box::new(Expr::Column("occurred_at".to_owned())),
+        op: BinaryOp::Gte,
+        right: Box::new(cast(
+            Expr::StringLiteral("2024-01-01".to_owned()),
+            DataType::Extended(ExtendedType::TimestampTz { precision: None }),
+        )),
+    };
+    old.make_old("events", "recent", |index| {
+        index["predicate"] = stored(&since);
+        index["unique"] = json!(true);
+    });
+    drop(old);
+    let recent = "SELECT id FROM events WHERE n = 5 AND occurred_at >= '2024-01-01' ORDER BY id";
+
+    // Act
+    let server = database.start();
+    let valid = server.is_valid("recent");
+    let in_utc = server.ids(recent);
+    server.rows("SET TIME ZONE 'Europe/Berlin'");
+    let in_berlin = server.ids(recent);
+    let outside = server.outcome("INSERT INTO events VALUES (3, 5, '2023-12-31T23:45:00Z')");
+    let duplicate = server.outcome("INSERT INTO events VALUES (4, 5, '2024-01-01T00:45:00Z')");
+
+    // Assert
+    assert!(valid);
+    assert_eq!(in_utc, [2]);
+    assert_eq!(in_berlin, [1, 2]);
+    assert_eq!([outside, duplicate], ["ok", DUPLICATE]);
+}
+
+#[test]
+fn should_follow_a_rename_that_an_earlier_release_missed() {
+    // Arrange
+    let database = Database::new("evaluated-index-old-rename");
+    let old = database.start();
+    old.rows("CREATE TABLE mc (id INT PRIMARY KEY, \"Mail\" TEXT, note TEXT)");
+    old.rows("INSERT INTO mc VALUES (1, 'A@x', 'a'), (2, 'b@x', 'b')");
+    old.rows("CREATE INDEX mc_mail ON mc ((lower(\"Mail\")))");
+    old.rows("CREATE INDEX mc_note ON mc ((lower(note)))");
+    old.rows("ALTER TABLE mc RENAME COLUMN \"Mail\" TO \"eMail\"");
+    let lower = |column: &str| {
+        stored(&Expr::Function(Box::new(FunctionCall {
+            name: "lower".to_owned(),
+            args: vec![Expr::Column(column.to_owned())],
+            ..FunctionCall::default()
+        })))
+    };
+    old.make_old("mc", "mc_mail", |index| {
+        index["expressions"] = json!([lower("Mail")]);
+        index["unique"] = json!(true);
+    });
+    old.make_old("mc", "mc_note", |index| {
+        index["expressions"] = json!([lower("Gone")]);
+        index["unique"] = json!(true);
+    });
+    drop(old);
+
+    // Act
+    let server = database.start();
+    let valid = [server.is_valid("mc_mail"), server.is_valid("mc_note")];
+    let found = server.ids("SELECT id FROM mc WHERE lower(\"eMail\") = 'a@x'");
+    let duplicate = server.outcome("INSERT INTO mc VALUES (3, 'a@X', 'c')");
+    let unknown = server.outcome("INSERT INTO mc VALUES (4, 'd@x', 'a')");
+    let by_note = server.ids("SELECT id FROM mc WHERE lower(note) = 'a' ORDER BY id");
+
+    // Assert
+    assert_eq!(valid, [true, false]);
+    assert_eq!(found, [1]);
+    assert_eq!([duplicate, unknown], [DUPLICATE, "ok"]);
+    assert_eq!(by_note, [1, 4]);
+}

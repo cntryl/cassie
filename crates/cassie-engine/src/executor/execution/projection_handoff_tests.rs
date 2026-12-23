@@ -152,3 +152,39 @@ fn should_drop_projected_rows_before_a_cancellation_returns() {
     assert!(outside.upgrade().is_none());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_stop_projecting_when_the_results_outgrow_the_budget() {
+    // Arrange
+    let (controls, _) = controls(8 * 1024 * 1024);
+    let batches = input(&controls, 1000);
+    let projection = [SelectItem::Function {
+        function: crate::sql::ast::FunctionCall {
+            name: "repeat".into(),
+            args: vec![
+                crate::sql::ast::Expr::Column("body".into()),
+                crate::sql::ast::Expr::IntegerLiteral(50),
+            ],
+            ..crate::sql::ast::FunctionCall::default()
+        },
+        alias: None,
+    }];
+    let mut memory =
+        ProjectionOutputMemory::admit(&controls, &batches, &projection).expect("admission");
+    let mut rows = 0;
+
+    // Act
+    let result = memory.project(&controls, batches, |batches| {
+        rows += batches[0].len();
+        project_batches(batches, &projection, &[], None, &HashMap::new(), None)
+    });
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert!(rows <= CHECKED_ROWS, "{rows} rows were projected");
+    drop(memory);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

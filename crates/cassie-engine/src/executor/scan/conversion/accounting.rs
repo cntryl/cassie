@@ -3,7 +3,7 @@ use std::mem::size_of;
 use super::{check_controls, InputBatch, Request};
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
-use crate::types::DataType;
+use crate::types::{ArrayDimension, DataType, SqlArray, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::accounted::json;
 use cassie_runtime::CassieError;
@@ -87,6 +87,13 @@ pub(in crate::executor::scan) fn value_heap(
     {
         return json::retained_bytes(value);
     }
+    if let Some(array) = data_type.filter(|data_type| matches!(data_type, DataType::Array(_))) {
+        if crate::executor::scan::composite_array_descriptor(array).is_none() {
+            if let Some((dimensions, elements)) = SqlArray::storage_parts(value) {
+                return stored_array_heap(dimensions, elements);
+            }
+        }
+    }
     match value {
         serde_json::Value::String(value) => Ok(value.len()),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => json::retained_bytes(value),
@@ -94,6 +101,33 @@ pub(in crate::executor::scan) fn value_heap(
             Ok(0)
         }
     }
+}
+
+/// What an array decoded from its storage envelope owns.
+fn stored_array_heap(
+    dimensions: usize,
+    elements: &[serde_json::Value],
+) -> Result<usize, CassieError> {
+    let slots = add(
+        mul(dimensions, size_of::<ArrayDimension>())?,
+        mul(grown_capacity(elements.len(), 4)?, size_of::<Value>())?,
+    )?;
+    elements.iter().try_fold(slots, |bytes, element| {
+        // A scalar element is stored under the name of its variant.
+        let scalar = element
+            .as_object()
+            .filter(|object| object.len() == 1)
+            .and_then(|object| object.values().next())
+            .unwrap_or(element);
+        let heap = match scalar {
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                0
+            }
+            serde_json::Value::String(text) => text.len(),
+            _ => json::retained_bytes(element)?,
+        };
+        add(bytes, heap)
+    })
 }
 
 pub(in crate::executor::scan) fn has_semantic_metadata(schema: Option<&CollectionSchema>) -> bool {

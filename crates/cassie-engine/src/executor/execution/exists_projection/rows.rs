@@ -5,11 +5,13 @@ use crate::sql::QuerySource;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
+use super::super::projection_handoff::ProjectionOutputMemory;
 use super::super::source::SourceExecutionEnv;
 use super::super::{
     Batch, BatchRow, CteContext, ExistsResolutionContext, Expr, QueryError, SelectItem,
 };
 use super::{admission, check_timeout};
+use crate::executor::batch::rows_bytes;
 
 pub(in crate::executor::execution) fn project(
     env: &SourceExecutionEnv<'_>,
@@ -18,6 +20,7 @@ pub(in crate::executor::execution) fn project(
     batches: Vec<Batch>,
     projection: &[SelectItem],
     search: Option<&crate::executor::filter::SearchContext>,
+    memory: &mut ProjectionOutputMemory,
 ) -> Result<Vec<Batch>, QueryError> {
     let mut output = Vec::new();
     output
@@ -31,6 +34,7 @@ pub(in crate::executor::execution) fn project(
         for row in batch {
             check_timeout(env.controls)?;
             let outer = outer_row(env, source, &row)?;
+            let before = rows_bytes([&row])?;
             let context = ExistsResolutionContext {
                 cassie: env.cassie,
                 session: env.session,
@@ -57,6 +61,7 @@ pub(in crate::executor::execution) fn project(
                 env.session,
                 &resolve,
             )?;
+            memory.charge(before, rows_bytes(result.iter().flatten())?)?;
             projected.extend(result.into_iter().flatten());
         }
         output.push(projected);

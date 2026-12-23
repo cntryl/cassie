@@ -55,6 +55,34 @@ fn should_charge_a_row_only_for_its_values_in_their_slots() {
 }
 
 #[test]
+fn should_charge_a_stored_array_for_its_elements() {
+    // Arrange
+    let template = RowTemplate::whole(Some(&schema(&[
+        ("tags", DataType::Array(Box::new(DataType::Text))),
+        ("sizes", DataType::Array(Box::new(DataType::BigInt))),
+    ])));
+    let stored = |values: Vec<Value>| {
+        crate::types::SqlArray::from_constructor_values(values, false)
+            .expect("one dimension")
+            .to_storage_json()
+    };
+    let payload = json!({
+        "tags": stored(vec![Value::String("x".repeat(100)), Value::Null, Value::String("y".into())]),
+        "sizes": stored((0..5).map(Value::Int64).collect()),
+    });
+
+    // Act
+    let admitted = template.row_bytes("a", &payload).expect("row bytes");
+
+    // Assert
+    let owned = owned_bytes(&template.row("a", &payload));
+    assert!(
+        (owned..owned + owned / 2).contains(&admitted),
+        "{admitted} for {owned}"
+    );
+}
+
+#[test]
 fn should_keep_undeclared_keys_after_the_declared_fields() {
     // Arrange
     let template = RowTemplate::whole(Some(&schema(&[("title", DataType::Text)])));

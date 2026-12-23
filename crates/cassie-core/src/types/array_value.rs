@@ -351,6 +351,15 @@ impl SqlArray {
         JsonValue::Object(object)
     }
 
+    /// The number of dimensions and the stored elements of a storage envelope,
+    /// without decoding them. `None` for any other document.
+    #[must_use]
+    pub fn storage_parts(value: &JsonValue) -> Option<(usize, &[JsonValue])> {
+        let envelope = value.as_object()?.get(STORAGE_KEY)?;
+        let dimensions = envelope.get("dimensions")?.as_array()?;
+        Some((dimensions.len(), envelope.get("elements")?.as_array()?))
+    }
+
     /// Decode the stable storage envelope, rejecting malformed shapes.
     ///
     /// # Errors

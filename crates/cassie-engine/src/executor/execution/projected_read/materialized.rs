@@ -55,19 +55,22 @@ fn finish_projected(
     }
 
     let started = breakdown.as_ref().map(|_| Instant::now());
-    let output_memory = ProjectionOutputMemory::admit(
+    let mut output_memory = ProjectionOutputMemory::admit(
         finalization.controls,
         &batches,
         &finalization.plan.projection,
     )?;
-    let mut projected_batches = projection::project_batches(
-        batches,
-        &finalization.plan.projection,
-        finalization.params,
-        None,
-        finalization.user_functions,
-        finalization.session,
-    )?;
+    let mut projected_batches =
+        output_memory.project(finalization.controls, batches, |batches| {
+            projection::project_batches(
+                batches,
+                &finalization.plan.projection,
+                finalization.params,
+                None,
+                finalization.user_functions,
+                finalization.session,
+            )
+        })?;
     output_memory.settle(finalization.controls, &mut projected_batches)?;
     if let (Some(breakdown), Some(started)) = (breakdown.as_deref_mut(), started) {
         breakdown.projection += started.elapsed();

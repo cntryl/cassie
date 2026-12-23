@@ -14,7 +14,7 @@ pub(super) fn apply(
     let grouped = plan_uses_aggregate(plan)
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped.as_deref().unwrap_or(&plan.projection);
-    let memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
+    let mut memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
         env.controls,
         &batches,
         projection,
@@ -26,6 +26,7 @@ pub(super) fn apply(
         batches,
         projection,
         search,
+        &mut memory,
     )?;
     memory.settle(env.controls, &mut batches)?;
     if plan.distinct {

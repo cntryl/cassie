@@ -56,17 +56,19 @@ fn apply(
     let grouped_projection = plan_uses_aggregate(plan)
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped_projection.as_deref().unwrap_or(&plan.projection);
-    let output_memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
+    let mut output_memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
         controls, &batches, projection,
     )?;
-    let batches = projection::project_batches(
-        batches,
-        projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-    )?;
+    let batches = output_memory.project(controls, batches, |batches| {
+        projection::project_batches(
+            batches,
+            projection,
+            params,
+            search_context,
+            user_functions,
+            session,
+        )
+    })?;
     let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;
     output_memory.settle(controls, expanded.batches_mut())?;
     if plan.distinct {

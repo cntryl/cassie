@@ -151,19 +151,21 @@ fn execute_time_series_rows(
         };
         batches = sort::sort_batches_with_controls(batches, &eval, context.controls)?;
     }
-    let output_memory = super::projection_handoff::ProjectionOutputMemory::admit(
+    let mut output_memory = super::projection_handoff::ProjectionOutputMemory::admit(
         context.controls,
         &batches,
         &context.plan.projection,
     )?;
-    batches = projection::project_batches(
-        batches,
-        &context.plan.projection,
-        context.params,
-        None,
-        context.user_functions,
-        context.session,
-    )?;
+    batches = output_memory.project(context.controls, batches, |batches| {
+        projection::project_batches(
+            batches,
+            &context.plan.projection,
+            context.params,
+            None,
+            context.user_functions,
+            context.session,
+        )
+    })?;
     output_memory.settle(context.controls, &mut batches)?;
     if let Some((offset, limit)) = batch_window(context.plan) {
         let directory = memory::directory(&batches, context.controls)?;

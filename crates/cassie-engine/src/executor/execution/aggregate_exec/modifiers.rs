@@ -580,9 +580,25 @@ fn transition(
         )?,
         accumulator.collection_growth_bytes(),
     )?)?;
-    accumulator.update_values_with_bytea(function, value, key, delimiter, bytea, array_input)?;
+    let held = memory.bytes();
+    let change = accumulator.update_values_with_bytea(
+        function,
+        value,
+        key,
+        delimiter,
+        bytea,
+        array_input,
+    )?;
     memory.absorb(candidate);
-    memory.shrink_to(accumulator.retained_heap_bytes()?);
+    // Measuring everything a collection holds for each of its values would
+    // make it quadratic.
+    memory.shrink_to(
+        if matches!(accumulator, AggregateAccumulator::Collection { .. }) {
+            change.applied_to(held)
+        } else {
+            accumulator.retained_heap_bytes()?
+        },
+    );
     controls.aggregate_input_retained()?;
     Ok(())
 }

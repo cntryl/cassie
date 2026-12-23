@@ -667,33 +667,16 @@ fn update_collection_values(
             );
         }
     }
-    let before = collection_values_retained_bytes(values);
     if skip_strict_null {
         if matches!(
             kind,
             crate::sql::functions::CollectionAggregate::JsonObject { unique: true, .. }
         ) {
-            values.try_reserve(1).map_err(|error| {
-                CassieError::ResourceLimit(format!(
-                    "unable to allocate collection aggregate keys: {error}"
-                ))
-            })?;
-            values.push((value, None));
-            return Ok(RetainedChange {
-                before,
-                after: collection_values_retained_bytes(values),
-            });
+            return push_collected(values, (value, None));
         }
         return Ok(RetainedChange::default());
     }
-    values.try_reserve(1).map_err(|error| {
-        CassieError::ResourceLimit(format!(
-            "unable to allocate collection aggregate values: {error}"
-        ))
-    })?;
-    values.push((value, second_argument));
-    let after = collection_values_retained_bytes(values);
-    Ok(RetainedChange { before, after })
+    push_collected(values, (value, second_argument))
 }
 
 fn validate_array_aggregate_input(
@@ -779,18 +762,24 @@ fn duplicate_key_diagnostic_json(value: &Value) -> serde_json::Value {
     }
 }
 
-fn collection_values_retained_bytes(values: &Vec<(Value, Option<Value>)>) -> usize {
-    values
-        .iter()
-        .map(|(key, value)| {
-            value_retained_bytes(key).saturating_add(value.as_ref().map_or(0, value_retained_bytes))
-        })
-        .sum::<usize>()
-        .saturating_add(
-            values
-                .capacity()
-                .saturating_mul(std::mem::size_of::<(Value, Option<Value>)>()),
-        )
+/// Appends one collected pair and reports what only that added.
+fn push_collected(
+    values: &mut Vec<(Value, Option<Value>)>,
+    pair: (Value, Option<Value>),
+) -> Result<RetainedChange, QueryError> {
+    let capacity = values.capacity();
+    values.try_reserve(1).map_err(|error| {
+        CassieError::ResourceLimit(format!(
+            "unable to allocate collection aggregate values: {error}"
+        ))
+    })?;
+    let slots = (values.capacity() - capacity)
+        .saturating_mul(std::mem::size_of::<(Value, Option<Value>)>());
+    let after = value_retained_bytes(&pair.0)
+        .saturating_add(pair.1.as_ref().map_or(0, value_retained_bytes))
+        .saturating_add(slots);
+    values.push(pair);
+    Ok(RetainedChange { before: 0, after })
 }
 
 fn finish_collection(

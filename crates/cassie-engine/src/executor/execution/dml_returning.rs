@@ -87,7 +87,7 @@ pub(super) fn project(
         context.controls,
     )?;
     let mut batches = vec![rows];
-    let memory = ProjectionOutputMemory::admit(context.controls, &batches, context.returning)?;
+    let mut memory = ProjectionOutputMemory::admit(context.controls, &batches, context.returning)?;
     let source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(context.table).map_err(QueryError::General)?,
     );
@@ -112,6 +112,7 @@ pub(super) fn project(
             batches,
             context.returning,
             None,
+            &mut memory,
         )?;
     }
     memory.settle(context.controls, &mut batches)?;

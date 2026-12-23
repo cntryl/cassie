@@ -42,7 +42,7 @@ pub(super) fn open(
     collection: &str,
     fields: &[String],
     schema: &[(String, DataType)],
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AuthoritativeSource>, QueryError> {
     if !cassie.midge.column_vector_enabled()

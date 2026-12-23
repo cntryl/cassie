@@ -101,9 +101,39 @@ Supported predicate shapes include:
 - Column- and table-level `UNIQUE NULLS [NOT] DISTINCT` constraints use the same NULL policy and create a scalar backing index, including for composite keys. `ALTER TABLE ... ADD CONSTRAINT name UNIQUE ... NOT DEFERRABLE [INITIALLY IMMEDIATE]` and its `UNIQUE NULLS NOT DISTINCT` form accept explicit immediate timing and report `condeferrable = false` and `condeferred = false`. Deferred timing requests remain unsupported. `pg_constraint.conindid` reports the backing index using Cassie's text display-label catalog representation. A constraint-owned index cannot be dropped directly (`2BP01`); dropping the constraint removes its index. Evidence includes [`should_enforce_composite_unique_nulls_not_distinct_constraint`](../crates/cassie-e2e/tests/compatibility/lifecycle/constraints/constraint_control.rs), [`should_accept_explicit_not_deferrable_on_added_named_unique_constraints`](../crates/cassie-e2e/tests/compatibility/lifecycle/constraints/constraint_control.rs), [`should_accept_initially_immediate_on_added_named_unique_constraints`](../crates/cassie-e2e/tests/compatibility/lifecycle/constraints/constraint_control.rs) and [`should_preserve_unique_null_policy_after_restart`](../crates/cassie-e2e/tests/storage_indexes/indexes/scalar_indexes/restart.rs).
 - Table-level UNIQUE constraints in `CREATE TABLE` and `ALTER TABLE` accept `INCLUDE` payload columns and the selected btree storage parameters `fillfactor` and `deduplicate_items`; INCLUDE fields do not participate in uniqueness, and duplicate, key-overlapping, or unknown INCLUDE fields are rejected. `ALTER TABLE ... ADD [CONSTRAINT name] UNIQUE USING INDEX name` adopts an eligible unique btree index with default key ordering and no expression keys or partial predicate. A named constraint renames the adopted index while preserving its catalog identity, NULL policy, and unique reservation namespace; dropping the constraint removes it and its reservations. Evidence: [`should_preserve_include_columns_on_a_unique_constraint_index`](../tests/compatibility/lifecycle/constraints/extended_constraint_forms.rs), [`should_normalize_include_field_spelling_for_altered_unique_constraints`](../tests/compatibility/lifecycle/constraints/extended_constraint_forms.rs), [`should_attach_an_existing_unique_index_as_a_table_constraint`](../tests/compatibility/lifecycle/constraints/extended_constraint_forms.rs), [`should_keep_composite_unique_enforcement_after_constraint_adoption`](../tests/compatibility/lifecycle/constraints/extended_constraint_forms.rs), [`should_preserve_nulls_not_distinct_when_adopting_unique_index`](../tests/compatibility/lifecycle/constraints/extended_constraint_forms.rs), and [`should_protect_constraint_owned_index_until_constraint_drop`](../tests/compatibility/lifecycle/constraints/constraint/semantics.rs).
 - Index and uniqueness keys of a column whose domain is over `NUMERIC`, `REAL` or `DOUBLE PRECISION` compare by value, so `1` and `1.0` are the same key. Creating such a domain, or first opening a database that has one, raises the storage layout to `cassie-midge-layout-v6-domain-index-keys`, which older versions refuse to open. That first open also rebuilds the keys of the affected tables. If a unique column already holds equal numbers written differently, startup fails, names the table and constraint, and changes nothing: remove the duplicate rows with the previous version, then upgrade.
+- Index and uniqueness keys of `DATE`, `TIMESTAMP` and `TIMESTAMPTZ` columns, and of domains over them, sort by time, also for years before 1 and after 9999, so ranges and `ORDER BY` can read them from an index. Creating an index or a unique constraint on such a column, or first opening a database that has one, raises the storage layout to `cassie-midge-layout-v7-date-index-keys`, which older versions refuse to open. That first open also rebuilds the keys of the rows with such years. Restoring an older image does the same for the restored database.
 - Scalar btree indexes accept `fillfactor` values from 10 through 100 and `deduplicate_items` values `on` or `off` in `CREATE INDEX ... WITH (...)` and `ALTER INDEX ... SET/RESET (...)`. These values are durable index metadata reported by `pg_class.reloptions` and `pg_get_indexdef`; they do not change Midge index layout or query behavior. Other btree parameters and SQL GIN, GiST, BRIN, and SP-GiST methods or options are unsupported; attempted CREATE statements reject without publishing an index. GIN pending-list cleanup, BRIN range maintenance, PostgreSQL `VACUUM`, and `ANALYZE` are unsupported. `ALTER INDEX ... ALTER COLUMN ... SET STATISTICS` is unsupported while truthful index-attribute rows and statistics targets remain pending under [#817](https://github.com/cntryl/cassie/issues/817), after its [#777](https://github.com/cntryl/cassie/issues/777) prerequisite.
 - A modifier-bearing key list that mixes field and expression keys is rejected with SQLSTATE `0A000`; the current scalar index metadata does not preserve that mixed key order.
 - For compatibility with the existing Cassie catalog surface, `pg_index.indexrelid` and `indrelid` are text display labels; `indexrelid_oid` and `indrelid_oid` provide their numeric OIDs. This does not claim PostgreSQL's native `pg_index` column types.
+
+### Filters that an index covers in part
+
+A `SELECT` on one row-store table can use an index that covers only some of its
+conditions. The index names the rows that can match, the reader fetches just
+those, and the whole filter is applied to each of them. This also works for
+aggregates, `GROUP BY`, `DISTINCT`, window functions and any projection, and
+includes rows that the transaction has changed. `UPDATE` and `DELETE` find their
+rows in the same way.
+
+- `WHERE owner = 5 AND note <> 'x'` reads the rows that an index on `owner` names.
+- The constant can be an expression that has one value for the statement, such as
+  `now() - INTERVAL '7 days'`, `70 + 7`, `'...'::uuid` or a parameter of another
+  type. Volatile functions such as `clock_timestamp()` do not qualify.
+- `IN` lists, `= ANY(array)`, `BETWEEN`, `OR` of indexed conditions, `LIKE 'abc%'`
+  and tests of a boolean column use the index as well. Two indexes are combined
+  when that leaves fewer rows to fetch.
+- Conditions on several keys of an index that mixes columns and expressions,
+  row comparisons and joins do not use this path.
+
+How many rows the index names is only known when the statement runs. When they
+are too many for the size of the table, the table is scanned. `EXPLAIN` lists the
+indexes as `index_candidates=`, and `EXPLAIN ANALYZE` adds how many rows they
+named as `index_candidate_rows=`. The counters `read_paths.index_candidate_reads`
+and `read_paths.index_candidate_rows` add these up. Such a read does not count as
+a collection scan. Evidence:
+[`indexed_row_reads.rs`](../crates/cassie-e2e/tests/sql_queries/predicates/indexed_row_reads.rs)
+and
+[`indexed_conditions.rs`](../crates/cassie-e2e/tests/sql_queries/predicates/indexed_conditions.rs).
 
 For the bounded #1604 scalar-index page shape, an exact singleton `SELECT *`
 may use an otherwise eligible scalar index, then fetch each matching full row

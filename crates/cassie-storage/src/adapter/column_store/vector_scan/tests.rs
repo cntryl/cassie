@@ -142,7 +142,7 @@ impl Fixture {
         &self,
         table: &str,
         fields: &[&str],
-        traversal: RowTraversal,
+        traversal: RowTraversal<'_>,
         request: &TestRequest,
     ) -> Result<Vec<ColumnVectorBatch>, CassieError> {
         let requested = fields.iter().map(|field| Some(*field)).collect::<Vec<_>>();

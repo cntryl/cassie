@@ -60,6 +60,7 @@ impl Midge {
         let field_name = field.name.clone();
         row_schema.add_field(field.clone())?;
         schema.fields.push(field);
+        self.require_date_keys_of_constraints(&row_schema, constraints)?;
 
         let mut overlay = StorageOverlay::default();
         overlay.stage_untracked(

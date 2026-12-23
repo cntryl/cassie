@@ -1,4 +1,4 @@
-//! Order-preserving, value-canonical index keys for `numeric` and `real`.
+//! Order-preserving, value-canonical index keys for `numeric`, `real` and dates.
 //!
 //! Scalar-index and unique-reservation keys are built from JSON carriers, and a
 //! `numeric` carrier may be the text `"1.0"` or the integer `1` for equal
@@ -8,7 +8,8 @@
 //! equality, range bounds, index order and uniqueness.
 
 use super::numeric::{self, NumericKey};
-use super::real;
+use super::{real, ExtendedType};
+use crate::types::DataType;
 
 /// Exponents are biased so the fixed-width hex text orders as the signed value.
 const EXPONENT_BIAS: i64 = 1 << 62;
@@ -137,9 +138,203 @@ pub fn real_probe_index_carrier(value: &serde_json::Value) -> Option<serde_json:
     Some(serde_json::Value::String(float_key_text(float)))
 }
 
+/// The most digits a year has, so that padded years order as numbers.
+const YEAR_DIGITS: usize = 7;
+const LARGEST_YEAR: u32 = 9_999_999;
+
+/// Whether an index orders `data_type` with [`date_index_carrier`].
+#[must_use]
+pub fn is_keyed_by_date(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::Date
+            | DataType::Timestamp
+            | DataType::Extended(
+                ExtendedType::Date
+                    | ExtendedType::Timestamp { .. }
+                    | ExtendedType::TimestampTz { .. }
+            )
+    )
+}
+
+/// The index carrier of the canonical text of a date or timestamp. `None` when
+/// that text sorts by time as it is, which holds for the years 1 to 9999 and
+/// for the infinities. Other years are marked, so that they sort before or
+/// after all of those, and padded, so that they sort among themselves.
+#[must_use]
+pub fn date_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let text = value.as_str()?;
+    let (text, before_christ) = match text.strip_suffix(" BC") {
+        Some(text) => (text, true),
+        None => (text, false),
+    };
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let (year, rest) = text.split_at(digits);
+    if !rest.starts_with('-') || !(before_christ || digits > 4) {
+        return None;
+    }
+    let year = year
+        .parse::<u32>()
+        .ok()
+        .filter(|year| *year <= LARGEST_YEAR)?;
+    Some(serde_json::Value::String(if before_christ {
+        // `/` sorts between `-infinity` and the digits. Later years come first.
+        format!("/{:0YEAR_DIGITS$}{rest}", LARGEST_YEAR - year)
+    } else {
+        // `A` sorts between the digits and `infinity`.
+        format!("A{year:0YEAR_DIGITS$}{rest}")
+    }))
+}
+
+/// The text that [`date_index_carrier`] made `carrier` from. `None` when it
+/// left that text as it was.
+#[must_use]
+pub fn date_index_carrier_text(carrier: &serde_json::Value) -> Option<serde_json::Value> {
+    let text = carrier.as_str()?;
+    let before_christ = text.starts_with('/');
+    let (year, rest) = text
+        .strip_prefix(['/', 'A'])?
+        .split_at_checked(YEAR_DIGITS)?;
+    let year = year.parse::<u32>().ok()?;
+    Some(serde_json::Value::String(if before_christ {
+        format!("{:04}{rest} BC", LARGEST_YEAR.checked_sub(year)?)
+    } else {
+        format!("{year}{rest}")
+    }))
+}
+
+/// The canonical text of a `timestamptz` constant that names the same instant
+/// in every session: one that is already in that form.
+#[must_use]
+pub fn is_canonical_timestamptz(value: &serde_json::Value) -> bool {
+    let kind = ExtendedType::TimestampTz { precision: None };
+    value.as_str().is_some_and(|text| {
+        kind.parse_text(text)
+            .is_ok_and(|value| value.text() == text)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn date_key(kind: ExtendedType, text: &str) -> String {
+        let value = kind.parse_text(text).expect("date or timestamp").to_json();
+        let key = date_index_carrier(&value).unwrap_or(value);
+        key.as_str().expect("key text").to_owned()
+    }
+
+    #[test]
+    fn should_order_date_keys_by_time() {
+        // Arrange
+        let ascending = [
+            "-infinity",
+            "4713-11-24 BC",
+            "0044-03-15 BC",
+            "0044-03-16 BC",
+            "0001-12-31 BC",
+            "0001-01-01",
+            "2024-01-01",
+            "9999-12-31",
+            "10000-01-01",
+            "12024-01-01",
+            "100000-01-01",
+            "5874897-12-31",
+            "infinity",
+        ];
+
+        // Act
+        let keys = ascending.map(|text| date_key(ExtendedType::Date, text));
+
+        // Assert
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
+    }
+
+    #[test]
+    fn should_order_timestamptz_keys_by_time() {
+        // Arrange
+        let ascending = [
+            "-infinity",
+            "0044-03-15 12:00:00+00 BC",
+            "0044-03-15 12:00:00.5+00 BC",
+            "0001-01-01 00:00:00+00",
+            "2024-01-01 11:59:59.999999+00",
+            "2024-01-01 12:00:00+00",
+            "2024-01-01 12:00:00.000001+00",
+            "2024-01-01 12:00:00.5+00",
+            "2024-01-01 12:00:00.55+00",
+            "2024-01-01 12:00:01+00",
+            "9999-12-31 23:59:59+00",
+            "9999-12-31 23:59:59-05",
+            "294276-12-31 23:59:59+00",
+            "infinity",
+        ];
+
+        // Act
+        let keys =
+            ascending.map(|text| date_key(ExtendedType::TimestampTz { precision: None }, text));
+
+        // Assert
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
+    }
+
+    #[test]
+    fn should_recover_the_text_a_date_key_was_made_from() {
+        // Arrange
+        let texts = [
+            "4713-11-24 BC",
+            "0044-03-15 12:00:00.5+00 BC",
+            "10000-01-01",
+            "294276-12-31 23:59:59+00",
+        ]
+        .map(|text| serde_json::json!(text));
+
+        // Act
+        let recovered = texts
+            .each_ref()
+            .map(|text| date_index_carrier(text).and_then(|key| date_index_carrier_text(&key)));
+
+        // Assert
+        assert_eq!(recovered, texts.map(Some));
+    }
+
+    #[test]
+    fn should_keep_the_text_of_dates_that_already_sort_by_time() {
+        // Arrange
+        let texts = [
+            "0001-01-01",
+            "9999-12-31",
+            "2024-01-01T12:00:00.000000Z",
+            "2024-01-01 12:00:00+00",
+            "infinity",
+            "-infinity",
+        ];
+
+        // Act
+        let carriers = texts.map(|text| date_index_carrier(&serde_json::json!(text)));
+
+        // Assert
+        assert_eq!(carriers, [const { None }; 6]);
+    }
+
+    #[test]
+    fn should_recognize_timestamptz_text_that_no_session_reads_differently() {
+        // Arrange
+        let texts = [
+            ("2024-01-01 12:00:00+00", true),
+            ("infinity", true),
+            ("2024-01-01 12:00:00", false),
+            ("2024-01-01 12:00:00+02", false),
+            ("2024-01-01", false),
+            ("today", false),
+        ];
+
+        // Act
+        let recognized = texts.map(|(text, _)| is_canonical_timestamptz(&serde_json::json!(text)));
+
+        // Assert
+        assert_eq!(recognized, texts.map(|(_, canonical)| canonical));
+    }
 
     fn key(text: &str) -> String {
         numeric_index_carrier(&serde_json::Value::String(text.to_string()))

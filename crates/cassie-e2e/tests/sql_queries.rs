@@ -104,6 +104,10 @@ mod own_qualified_references;
 mod integration_sql_ordering;
 
 // Formerly tests/integration_sql_predicates.rs.
+#[path = "sql_queries/predicates/indexed_conditions.rs"]
+mod indexed_conditions;
+#[path = "sql_queries/predicates/indexed_row_reads.rs"]
+mod indexed_row_reads;
 #[path = "sql_queries/predicates/predicates.rs"]
 mod integration_sql_predicates;
 

@@ -18,8 +18,7 @@ use crate::executor::batch::Batch;
 use crate::executor::semantic::compare_numeric_values;
 use crate::executor::QueryError;
 use crate::search::analyzer::AnalyzerConfig;
-use crate::sql::ast::FunctionCall;
-use crate::sql::ast::{BinaryOp, Expr};
+use crate::sql::ast::{BinaryOp, Expr, FunctionCall};
 use crate::types::{DataType, Value};
 
 #[path = "filter/catalog_dependencies.rs"]
@@ -129,6 +128,8 @@ mod search;
 mod search_functions;
 #[path = "filter/search_prepared.rs"]
 mod search_prepared;
+#[path = "filter/statement_constants.rs"]
+pub(crate) mod statement_constants;
 #[path = "filter/temporal.rs"]
 pub(crate) mod temporal;
 #[path = "filter/temporal_format.rs"]

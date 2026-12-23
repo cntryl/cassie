@@ -61,7 +61,7 @@ struct StreamingJoinSpec<'a> {
     left_scan_fields: Vec<String>,
     right_scan_fields: Vec<String>,
     output_budget: usize,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'static>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ struct IndexedJoinSpec<'a> {
     plan: &'a IndexedJoinPlan,
     filter: Option<IndexedFilter<'a>>,
     output_budget: usize,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'static>,
 }
 
 pub(super) fn try_execute_indexed_bounded_inner_join(
@@ -520,7 +520,7 @@ fn streaming_join_spec<'a>(
     kind: JoinKind,
     on: &'a Expr,
     row_budget: Option<usize>,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'static>,
 ) -> Option<StreamingJoinSpec<'a>> {
     let output_budget = row_budget?;
 

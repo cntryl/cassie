@@ -1,4 +1,5 @@
 //! Streaming numeric aggregate boundary over the common typed transport.
+use super::super::index_read::named_rows::{rows_to_read, Reader};
 use super::boolean;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
@@ -17,6 +18,7 @@ use crate::types::{DataType, Value};
 use cassie_executor::aggregate::boolean::BooleanState;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
+use cassie_storage::adapter::RowTraversal;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -458,7 +460,7 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     };
     if !plan.group_by.is_empty() {
-        return grouped::execute(cassie, session, plan, collection, &schema, params, controls);
+        return grouped::execute(cassie, session, plan, &schema, params, controls);
     }
     let Some(mut prepared) = prepare_specs(plan, &schema, controls)? else {
         return Ok(None);
@@ -467,7 +469,7 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     }
     let Some(mut stream) =
-        scan::TypedScanStream::open(cassie, session, collection, &prepared.fields, controls)?
+        open_filtered(cassie, session, plan, params, &prepared.fields, controls)?
     else {
         return Ok(None);
     };
@@ -529,6 +531,36 @@ pub(in crate::executor::execution) fn try_execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+/// The rows of the plan's table that its filter can accept, by columns.
+fn open_filtered<'a>(
+    cassie: &'a Cassie,
+    session: Option<&CassieSession>,
+    plan: &LogicalPlan,
+    params: &[Value],
+    fields: &[String],
+    controls: &'a QueryExecutionControls,
+) -> Result<Option<scan::TypedScanStream<'a>>, QueryError> {
+    let Some(collection) = crate::sql::physical_collection(&plan.source) else {
+        return Ok(None);
+    };
+    let rows = rows_to_read(
+        cassie,
+        session,
+        plan,
+        params,
+        (Reader::Columns, RowTraversal::CompleteSource),
+        controls,
+    )?;
+    scan::TypedScanStream::open_with_traversal(
+        cassie,
+        session,
+        collection,
+        fields,
+        rows.traversal(),
+        controls,
+    )
 }
 
 fn configure_cached_filter(

@@ -38,7 +38,7 @@ use feature_flags::{
     function_uses_fulltext, function_uses_vector, plan_expressions, plan_uses_fulltext,
     plan_uses_vector,
 };
-pub use index_conditions::{conditions, conditions_on_index, Condition};
+pub use index_conditions::{conditions, conditions_on_index, is_comparison, Condition};
 pub use index_selection::{read_operator_selection, ReadOperatorCandidate, ReadOperatorSelection};
 pub use scalar_paths::{
     scalar_index_plan_shape, ScalarIndexNullKeys, ScalarIndexPlanPath, ScalarIndexPlanShape,

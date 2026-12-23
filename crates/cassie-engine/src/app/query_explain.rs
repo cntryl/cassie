@@ -182,6 +182,65 @@ pub(super) fn plan_line(
     })
 }
 
+/// The rows that indexes name for the reader of a statement. Whether it uses
+/// them depends on how many there are, so only `ANALYZE` can tell.
+pub(super) struct NamedRows {
+    /// The count before the statement ran, when an index can name its rows.
+    before: Option<u64>,
+}
+
+impl NamedRows {
+    /// Appends the indexes to `plan`, when there are any.
+    pub(super) fn of(
+        cassie: &Cassie,
+        session: &super::CassieSession,
+        (physical, params): (
+            &crate::planner::physical::PhysicalPlan,
+            &[crate::types::Value],
+        ),
+        plan: &mut PlanText,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<Self, cassie_runtime::CassieError> {
+        let indexes = crate::executor::indexes_that_can_name_rows(
+            cassie,
+            Some(session),
+            &physical.logical,
+            params,
+            controls,
+        )?;
+        if indexes.is_empty() {
+            return Ok(Self { before: None });
+        }
+        plan.try_append(controls, |allocation| {
+            let names = allocation.join(indexes.iter().map(String::as_str), ",")?;
+            allocation.format(format_args!(" index_candidates={names}"))
+        })?;
+        let before = cassie.runtime.snapshot().read_paths.index_candidate_rows;
+        Ok(Self {
+            before: Some(before),
+        })
+    }
+
+    /// Appends how many rows the indexes named while the statement ran.
+    pub(super) fn append_count(
+        &self,
+        runtime: &crate::runtime::RuntimeState,
+        plan: &mut PlanText,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<(), cassie_runtime::CassieError> {
+        let Some(before) = self.before else {
+            return Ok(());
+        };
+        let rows = runtime.snapshot().read_paths.index_candidate_rows;
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " index_candidate_rows={}",
+                rows.saturating_sub(before)
+            ))
+        })
+    }
+}
+
 /// The access path of every mapping of every `GRAPH_TABLE` the statement reads.
 pub(super) fn graph_lines(
     cassie: &Cassie,

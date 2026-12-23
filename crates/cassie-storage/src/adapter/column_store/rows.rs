@@ -164,7 +164,7 @@ impl Midge {
         }
 
         let selection = ColumnFieldSelection::new(request.row_schema, request.projection);
-        if request.traversal == super::super::RowTraversal::CompleteSource {
+        if request.traversal != super::super::RowTraversal::VisitedRows {
             // D1: validate the fields this scan reads (selection plus the
             // filter field) and the markers, not every field of the table.
             let filter_field = request.filter.and_then(|filter| {

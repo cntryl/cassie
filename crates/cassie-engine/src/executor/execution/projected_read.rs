@@ -1,3 +1,4 @@
+use super::index_read::named_rows::{rows_to_read, Reader, RowSelection};
 use super::{
     batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
     BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
@@ -8,6 +9,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, grown_capacity, mul};
+use cassie_storage::adapter::RowTraversal;
 use std::mem::size_of;
 
 mod breakdown;
@@ -58,10 +60,20 @@ pub(super) fn json_to_query_value(value: &serde_json::Value) -> Value {
     Value::Json(value.clone())
 }
 
-fn record_projected_source_scan(cassie: &Cassie, spec: &ProjectedFilteredReadSpec, rows: usize) {
-    cassie
-        .runtime
-        .record_read_path_collection_scan(&spec.collection, spec.scan_fields.len(), rows);
+/// Records a scan of the table, unless the reader got only named rows.
+fn record_projected_source_scan(
+    cassie: &Cassie,
+    spec: &ProjectedFilteredReadSpec,
+    source_rows: &RowSelection,
+    rows: usize,
+) {
+    if !source_rows.is_named() {
+        cassie.runtime.record_read_path_collection_scan(
+            &spec.collection,
+            spec.scan_fields.len(),
+            rows,
+        );
+    }
 }
 
 pub(super) fn execute_projected_filtered_read(
@@ -125,6 +137,7 @@ pub(super) fn execute_projected_filtered_read(
         .and_then(projected_scan_pushdown_filter);
     let column_filter = plan.filter.as_ref().and_then(column_batch_scan_filter);
     let scan_limit = projected_result_scan_limit(plan, controls, spec.scan_limit);
+    let source_rows = finalization.rows_to_read(super::source::source_traversal(plan))?;
     if pushdown_filter.is_none() && column_filter.is_none() {
         if let Some(mut stream) = scan::projected_scan_stream_with_traversal(
             cassie,
@@ -132,7 +145,7 @@ pub(super) fn execute_projected_filtered_read(
             &spec.collection,
             &spec.scan_fields,
             scan_limit,
-            super::source::source_traversal(plan),
+            source_rows.traversal(),
             controls,
         )? {
             let rows = scan::collect_projected_stream_rows(&mut stream, controls)?;
@@ -142,7 +155,7 @@ pub(super) fn execute_projected_filtered_read(
                 (&spec.collection, &spec.scan_fields),
                 rows.len(),
             );
-            record_projected_source_scan(cassie, &spec, rows.len());
+            record_projected_source_scan(cassie, &spec, &source_rows, rows.len());
             let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
             return Ok(Some(finalize_projected_filtered_read(
                 finalization,
@@ -154,7 +167,7 @@ pub(super) fn execute_projected_filtered_read(
         collection: &spec.collection,
         fields: &spec.scan_fields,
         limit: scan_limit,
-        traversal: super::source::source_traversal(plan),
+        traversal: source_rows.traversal(),
         document_filter: pushdown_filter.as_ref(),
         column_filter: column_filter.as_ref(),
         controls,
@@ -162,7 +175,7 @@ pub(super) fn execute_projected_filtered_read(
     let batches = scan::scan_projected_filtered(cassie, session, &request)?;
 
     let rows = batches.iter().map(Vec::len).sum::<usize>();
-    record_projected_source_scan(cassie, &spec, rows);
+    record_projected_source_scan(cassie, &spec, &source_rows, rows);
 
     Ok(Some(finalize_projected_filtered_read(
         ProjectedReadFinalization {
@@ -190,6 +203,20 @@ pub(super) struct ProjectedReadFinalization<'a> {
     pub apply_filter: bool,
     pub apply_sort: bool,
     pub index_usage: Option<ProjectedReadIndexUsage>,
+}
+
+impl ProjectedReadFinalization<'_> {
+    /// The rows of the table to get, for a reader that gets whole rows.
+    fn rows_to_read(self, otherwise: RowTraversal<'static>) -> Result<RowSelection, QueryError> {
+        rows_to_read(
+            self.cassie,
+            self.session,
+            self.plan,
+            self.params,
+            (Reader::Rows, otherwise),
+            self.controls,
+        )
+    }
 }
 
 pub(super) fn finalize_projected_filtered_read(
@@ -889,9 +916,18 @@ fn scan_projected_read_batches(
     session: Option<&CassieSession>,
     spec: &ProjectedFilteredReadSpec,
     plan: &LogicalPlan,
+    params: &[Value],
     controls: &QueryExecutionControls,
 ) -> Result<ProjectedReadScan, QueryError> {
     let started = Instant::now();
+    let source_rows = rows_to_read(
+        cassie,
+        session,
+        plan,
+        params,
+        (Reader::Rows, super::source::source_traversal(plan)),
+        controls,
+    )?;
     let pushdown_filter = plan
         .filter
         .as_ref()
@@ -902,7 +938,7 @@ fn scan_projected_read_batches(
         collection: &spec.collection,
         fields: &spec.scan_fields,
         limit: scan_limit,
-        traversal: super::source::source_traversal(plan),
+        traversal: source_rows.traversal(),
         document_filter: pushdown_filter.as_ref(),
         column_filter: column_filter.as_ref(),
         controls,
@@ -910,9 +946,7 @@ fn scan_projected_read_batches(
     let (batches, scan_timings) =
         scan::scan_projected_filtered_with_timings(cassie, session, &request)?;
     let rows = batches.iter().map(Vec::len).sum::<usize>();
-    cassie
-        .runtime
-        .record_read_path_collection_scan(&spec.collection, spec.scan_fields.len(), rows);
+    record_projected_source_scan(cassie, spec, &source_rows, rows);
     ensure_query_memory_budget(controls, &batches)?;
     Ok(ProjectedReadScan {
         batches,

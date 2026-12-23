@@ -582,16 +582,16 @@ impl Catalog {
 
     #[must_use]
     pub fn field_type(&self, collection: &str, field: &str) -> Option<DataType> {
-        self.get_schema(collection).and_then(|schema| {
+        let reference = cassie_sql::column_identifier::ColumnIdentifierPath::parse(field).ok()?;
+        let type_in = |schema: &CollectionSchema| {
             schema
                 .fields
-                .into_iter()
-                .find(|entry| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::parse(field)
-                        .is_ok_and(|reference| reference.matches_field_name(&entry.name))
-                })
-                .map(|entry| entry.data_type)
-        })
+                .iter()
+                .find(|entry| reference.matches_field_name(&entry.name))
+                .map(|entry| entry.data_type.clone())
+        };
+        self.inspect_collection_schema(collection, type_in)
+            .unwrap_or_else(|| self.get_schema(collection).as_ref().and_then(type_in))
     }
 
     pub fn add_collection_field(&self, collection: &str, name: String, data_type: DataType) {

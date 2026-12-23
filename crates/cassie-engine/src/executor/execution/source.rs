@@ -40,6 +40,7 @@ pub(super) mod source_set_function;
 mod source_table_function;
 #[path = "source_values.rs"]
 mod source_values;
+use super::index_read::named_rows::{rows_to_read, Reader, RowSelection};
 use super::plan_inspection;
 #[cfg(test)]
 use super::reserve_projection_output_before_building;
@@ -174,7 +175,7 @@ pub(super) fn execute_query_source_with_traversal(
     qualify: bool,
     outer_row: Option<&BatchRow>,
     row_budget: Option<usize>,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
 ) -> SourceExecution {
     execute_query_source_in_scope(
         env,
@@ -209,7 +210,7 @@ pub(super) fn execute_query_source_in_scope(
     qualify: bool,
     scope: SourceRowScope<'_>,
     row_budget: Option<usize>,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
 ) -> SourceExecution {
     let (mut batches, text_fields) = match source {
         QuerySource::Values { rows } if rows.iter().flatten().any(Expr::contains_subquery) => {
@@ -292,7 +293,7 @@ pub(super) fn execute_query_source_in_scope(
                 on,
                 scope,
                 row_budget,
-                traversal,
+                traversal: traversal.unnamed(),
             },
             cte_context,
         ),
@@ -328,7 +329,7 @@ fn execute_collection_source(
     name: &str,
     qualify: bool,
     row_budget: Option<usize>,
-    traversal: cassie_storage::adapter::RowTraversal,
+    traversal: cassie_storage::adapter::RowTraversal<'_>,
 ) -> SourceExecution {
     if name
         .trim()
@@ -653,6 +654,23 @@ fn load_source_batches(
     let pushed = crate::planner::lateral_filter::pushed_source(plan, &|name| {
         outer_row.is_some_and(|row| row.get(name).is_some())
     });
+    // Scores depend on every row of the table, and an enclosing row can supply
+    // names that the filter would otherwise read from this one.
+    let reads_every_row = outer_row.is_some()
+        || pushed.is_some()
+        || plan_inspection::SearchFields::for_plan(plan, env.params).needs_corpus();
+    let rows = if reads_every_row {
+        RowSelection::every(source_traversal(plan))
+    } else {
+        rows_to_read(
+            env.cassie,
+            env.session,
+            plan,
+            env.params,
+            (Reader::Rows, source_traversal(plan)),
+            env.controls,
+        )?
+    };
     let (mut batches, text_fields) = execute_query_source_with_traversal(
         env,
         pushed.as_ref().unwrap_or(&plan.source),
@@ -660,7 +678,7 @@ fn load_source_batches(
         outer_row.is_some(),
         outer_row,
         source_row_budget(plan, env.controls.max_result_rows),
-        source_traversal(plan),
+        rows.traversal(),
     )?;
     if let Some(outer_row) = outer_row {
         batches = attach_outer_scope(batches, outer_row, env.controls)?;

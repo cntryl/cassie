@@ -62,7 +62,7 @@ pub(in crate::executor::execution) fn execute_projected_filtered_read_with_break
         return Ok(Some((rows, breakdown)));
     }
 
-    let scan = scan_projected_read_batches(cassie, session, &spec, plan, controls)?;
+    let scan = scan_projected_read_batches(cassie, session, &spec, plan, params, controls)?;
     let mut batches = scan.batches;
     let mut batch_memory = ensure_query_memory_budget(controls, &batches)?;
     record_scan_durations(&mut breakdown, &scan.scan_timings, scan.started);

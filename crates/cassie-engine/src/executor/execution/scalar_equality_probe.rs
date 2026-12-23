@@ -22,16 +22,20 @@ impl ControlledScalarCandidates {
     ) -> Result<Self, QueryError> {
         let (hits, hit_memory) = hits.into_parts();
         let retained_bytes = hits.iter().fold(0usize, |bytes, hit| {
-            bytes
-                .saturating_add(std::mem::size_of::<String>())
-                .saturating_add(3 * std::mem::size_of::<usize>())
-                .saturating_add(hit.id.len())
+            bytes.saturating_add(Self::id_bytes(&hit.id))
         });
         let id_memory = controls.reserve_query_memory(retained_bytes)?;
         Ok(Self {
             ids: hits.into_iter().map(|hit| hit.id).collect(),
             memory: vec![QueryMemoryReservation::from_core(hit_memory), id_memory],
         })
+    }
+
+    /// What it takes to retain `id`.
+    pub(super) fn id_bytes(id: &str) -> usize {
+        id.len()
+            .saturating_add(std::mem::size_of::<String>())
+            .saturating_add(3 * std::mem::size_of::<usize>())
     }
 
     pub(super) fn add(&mut self, other: Self) {

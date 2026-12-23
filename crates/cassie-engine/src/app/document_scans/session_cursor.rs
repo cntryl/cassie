@@ -47,6 +47,19 @@ impl SessionRowCursor {
         self.persisted.set_column_pruning(midge, filter);
     }
 
+    /// Makes a cursor that nobody has read yet return only `rows`, when the
+    /// table has rows that can be read by their ids.
+    pub(super) fn restrict_to(
+        &mut self,
+        rows: &std::sync::Arc<cassie_storage::adapter::NamedRows>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        if self.persisted.restrict_to(std::sync::Arc::clone(rows)) {
+            self.staged.restrict_to(rows, controls)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn new(
         session: Option<&CassieSession>,
         collection: &str,

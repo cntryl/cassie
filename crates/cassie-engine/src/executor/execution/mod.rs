@@ -193,12 +193,14 @@ pub(crate) use session_command::show_result_columns;
 mod vector_index_command;
 
 mod source;
+pub(crate) use index_read::named_rows::indexes_that_can_name_rows;
 pub(crate) use source::{aggregate_signature, explain_graph_sources, expr_key, group_expr_name};
 mod scored;
 pub(crate) use scored::{vector_prefilter_fallback_reason, vector_prefilter_supported};
 
 mod analytical_projection;
 mod index_probe_canonicalization;
+mod index_probe_constants;
 mod index_read;
 mod order_alias_shadow;
 mod ordered_read;

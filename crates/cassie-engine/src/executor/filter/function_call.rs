@@ -88,6 +88,9 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
     if name == crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION {
         return Ok(evaluate_row_constructor(args));
     }
+    if name == crate::sql::ast::NAMED_ROW_FUNCTION {
+        return Ok(evaluate_named_row(function, args));
+    }
     if name == crate::sql::ast::FIELD_ACCESS_FUNCTION {
         return evaluate_field_access(function, args);
     }
@@ -353,6 +356,30 @@ fn evaluate_row_constructor(args: Vec<Value>) -> Value {
         .collect();
     Value::Typed(crate::types::typed::TypedValue::Record(
         crate::types::RecordValue::anonymous(fields),
+    ))
+}
+
+/// The row of a relation, whose arguments are the name and value of each column.
+fn evaluate_named_row(function: &FunctionCall, args: Vec<Value>) -> Value {
+    let names = function.args.iter().step_by(2);
+    let (values, fields) = args
+        .into_iter()
+        .skip(1)
+        .step_by(2)
+        .zip(names)
+        .map(|(value, name)| {
+            let field = crate::types::composite::CompositeField {
+                name: match name {
+                    super::Expr::StringLiteral(name) => name.clone(),
+                    _ => String::new(),
+                },
+                data_type: crate::types::composite::value_data_type(&value),
+            };
+            (value, field)
+        })
+        .unzip();
+    Value::Typed(crate::types::typed::TypedValue::Record(
+        crate::types::RecordValue::of_columns(values, fields),
     ))
 }
 

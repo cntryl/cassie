@@ -129,9 +129,22 @@ pub(super) fn null_row(
     };
     let mut fields = source_fields(env, source, &namespace)
         .map_err(|error| QueryError::General(error.to_string()))?;
+    let base_table = is_base_table(env, unaliased(source));
+    if base_table && fields.iter().all(|field| field.name != "_id") {
+        // Scanned rows start with the identity that a declared `id` hides.
+        // Without it here, `_id` would find the identity of the other side's
+        // row.
+        fields.insert(
+            0,
+            crate::types::FieldSchema {
+                name: "_id".to_owned(),
+                data_type: crate::types::DataType::Text,
+                nullable: true,
+            },
+        );
+    }
     if let (QuerySource::Collection(_), Some(columns)) = (unaliased(source), env.columns) {
-        // The template has the slots of the rows it stands for. Those start
-        // with the row's identity.
+        // The template has the slots of the rows it stands for.
         fields.retain(|field| is_row_identity_column(&field.name) || columns.reads(&field.name));
     }
     if let (QuerySource::Cte(name), Some(memory)) = (unaliased(source), inferred_copy) {
@@ -187,15 +200,7 @@ pub(super) fn attach_types(
         // Aliasing qualifies lookups without changing physical slots. Its inner
         // source already attached the descriptors in the runtime row order.
         QuerySource::Aliased { .. } => return Ok(()),
-        QuerySource::Collection(name)
-            if env.cassie.catalog.get_schema(name).is_some()
-                && env.cassie.catalog.get_view(name).is_none()
-                && env
-                    .cassie
-                    .catalog
-                    .get_materialized_projection(name)
-                    .is_none() =>
-        {
+        QuerySource::Collection(_) if is_base_table(env, source) => {
             // Base scans carry their physical identity even when `id` is a
             // declared column. Share the scan's types in actual entry order;
             // the public relation shape can omit that hidden identity.
@@ -297,6 +302,16 @@ fn source_qualifier(source: &QuerySource) -> Option<String> {
 #[path = "source_template.rs"]
 mod template;
 use template::known_cte_template;
+
+fn is_base_table(env: &SourceExecutionEnv<'_>, source: &QuerySource) -> bool {
+    let QuerySource::Collection(name) = source else {
+        return false;
+    };
+    let catalog = &env.cassie.catalog;
+    catalog.get_schema(name).is_some()
+        && catalog.get_view(name).is_none()
+        && catalog.get_materialized_projection(name).is_none()
+}
 
 fn unaliased(mut source: &QuerySource) -> &QuerySource {
     while let QuerySource::Aliased { source: inner, .. } = source {

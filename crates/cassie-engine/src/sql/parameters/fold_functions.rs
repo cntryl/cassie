@@ -23,7 +23,7 @@ use width_bucket::{
 /// The result type of a call whose type does not depend on its arguments:
 /// `ROW(...)` is an anonymous `record`, and the hashing builtins are fixed.
 fn fixed_result_oid(name: &str) -> Option<i32> {
-    if name == ast::ROW_CONSTRUCTOR_FUNCTION {
+    if name == ast::ROW_CONSTRUCTOR_FUNCTION || name == ast::NAMED_ROW_FUNCTION {
         return Some(2249);
     }
     functions::hashing::return_type(name).and_then(|kind| i32::try_from(kind.type_oid()).ok())

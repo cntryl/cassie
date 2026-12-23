@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use cntryl_midge::ColumnFamilyHandle;
 
-use super::StagedDatabaseFamily;
+use super::{Midge, StagedDatabaseFamily};
 
 thread_local! {
     static STAGED: RefCell<Option<StagedDatabaseFamily>> = const { RefCell::new(None) };
@@ -28,7 +28,7 @@ pub(in crate::adapter) fn with_staged_database<T>(
     operation()
 }
 
-pub(in crate::adapter) fn staged_name() -> Option<String> {
+fn staged_name() -> Option<String> {
     STAGED.with(|staged| Some(staged.borrow().as_ref()?.metadata.name.clone()))
 }
 
@@ -39,4 +39,12 @@ pub(super) fn staged_family(database: &str) -> Option<ColumnFamilyHandle> {
         let is_staged = staged.metadata.name.eq_ignore_ascii_case(database);
         is_staged.then(|| staged.handle.clone())
     })
+}
+
+impl Midge {
+    /// The published databases, and the one this thread restores.
+    pub(in crate::adapter) fn database_names(&self) -> Vec<String> {
+        let published = self.database_families.read();
+        published.keys().cloned().chain(staged_name()).collect()
+    }
 }

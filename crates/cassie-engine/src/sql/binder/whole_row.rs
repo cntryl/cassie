@@ -15,9 +15,6 @@ use crate::types::composite::CompositeRef;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
-#[path = "whole_row_derived.rs"]
-mod derived;
-
 /// The table a single-table SELECT reads and the name its row is referenced by.
 struct RowScope {
     binding: String,
@@ -500,12 +497,14 @@ fn has_unsupported_whole_row(
     loop {
         let mut bindings = select_bindings(current, &ctes, catalog, context);
         if !is_single_table(current, &bindings) {
-            // The binder resolves an aliased table's row within a join itself.
+            // Alias lowering resolves an aliased table's row within a join.
             let mut aliases = Vec::new();
             aliases_of(&current.source, &mut aliases);
             bindings.retain(|(binding, _)| !aliases.iter().any(|alias| alias == binding));
         }
-        let unsupported = if is_single_table(current, &bindings) && std::ptr::eq(current, select) {
+        let unsupported = if std::ptr::eq(current, select)
+            && (select.set.is_none() || is_single_table(current, &bindings))
+        {
             mentions_in_unsupported_clauses(current, &bindings)
         } else {
             mentions_in_clauses(current, &bindings)
@@ -541,7 +540,6 @@ pub(super) fn rewrite(
     if has_unsupported_whole_row(select, catalog, context) {
         return Err(unsupported_whole_row());
     }
-    derived::rewrite(select, catalog, context);
     let ctes: Vec<String> = select.ctes.iter().map(|cte| cte.name.clone()).collect();
     let bindings = select_bindings(select, &ctes, catalog, context);
     let scope = if is_single_table(select, &bindings) {

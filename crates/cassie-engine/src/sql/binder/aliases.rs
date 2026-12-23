@@ -4,6 +4,7 @@
 //! retain the underlying source and supply distinct runtime row qualifiers.
 
 use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use crate::sql::ast::JoinKind;
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
 use cassie_runtime::CassieError;
@@ -111,6 +112,7 @@ fn namespaces(
                 )));
             }
             result.push(Namespace {
+                nullable: false,
                 qualifier_only: false,
                 hidden: match source.as_ref() {
                     QuerySource::Collection(name) => crate::catalog::qualifier_variants(name),
@@ -122,12 +124,28 @@ fn namespaces(
                 reserved_identity: base_identity(source, catalog, scope),
             });
         }
-        QuerySource::Join { left, right, .. } => {
+        QuerySource::Join {
+            left, right, kind, ..
+        } => {
+            let first = result.len();
             namespaces(left, catalog, scope, result)?;
+            let middle = result.len();
             namespaces(right, catalog, scope, result)?;
+            let (left, right) = result[first..].split_at_mut(middle - first);
+            if matches!(kind, JoinKind::Right | JoinKind::Full) {
+                for space in left {
+                    space.nullable = true;
+                }
+            }
+            if matches!(kind, JoinKind::Left | JoinKind::Full) {
+                for space in right {
+                    space.nullable = true;
+                }
+            }
         }
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
         QuerySource::Collection(name) => result.push(Namespace {
+            nullable: false,
             qualifier_only: false,
             name: name.to_string(),
             qualifier: name.to_string(),
@@ -137,6 +155,7 @@ fn namespaces(
         }),
         QuerySource::Cte(name) => {
             result.push(Namespace {
+                nullable: false,
                 qualifier_only: false,
                 name: name.clone(),
                 qualifier: crate::sql::cte_identity::qualifier(name),
@@ -147,6 +166,7 @@ fn namespaces(
         }
         QuerySource::TableFunction { name, .. } => {
             result.push(Namespace {
+                nullable: false,
                 qualifier_only: false,
                 name: name.clone(),
                 qualifier: name.clone(),
@@ -156,6 +176,7 @@ fn namespaces(
             });
         }
         QuerySource::Subquery { alias, .. } => result.push(Namespace {
+            nullable: false,
             qualifier_only: false,
             name: alias.clone(),
             qualifier: alias.clone(),
@@ -181,6 +202,7 @@ fn alias_resolution_error(error: AliasResolutionError) -> CassieError {
         | AliasResolutionError::Planner(message) => CassieError::Planner(message),
         AliasResolutionError::AmbiguousColumn(name) => CassieError::AmbiguousColumn(name),
         AliasResolutionError::UndefinedColumn(name) => CassieError::UndefinedColumn(name),
+        AliasResolutionError::Unsupported(message) => CassieError::Unsupported(message),
         AliasResolutionError::TooManyColumnAliases => CassieError::Planner(
             "relation alias list has more names than source columns".to_owned(),
         ),
@@ -250,11 +272,16 @@ pub(super) fn lower_select(
     lateral_fields: &std::collections::HashSet<String>,
     set_result: bool,
 ) -> Result<(), CassieError> {
-    if !needs_namespace_lowering(select) {
+    let needs_lowering = needs_namespace_lowering(select);
+    if !needs_lowering && !relation_row::may_be_in(select) {
         return Ok(());
     }
     let mut spaces = Vec::new();
     namespaces(&select.source, catalog, scope, &mut spaces)?;
+    let has_rows = relation_row::select_from(select, &spaces, lateral_fields);
+    if !needs_lowering && !has_rows {
+        return Ok(());
+    }
     if spaces.is_empty() {
         if let Some(name) = select.projection.iter().find_map(qualified_wildcard_name) {
             return Err(unknown_wildcard_qualifier(name));
@@ -263,16 +290,8 @@ pub(super) fn lower_select(
     }
     let correlated = select_contains_exists(select);
     let mut output_aliases = super::collect_projection_aliases(select);
-    // Reusing the collection's physical qualifier would hide an admitted
-    // enclosing reference to that same collection. Retain only this carrier.
-    let outer_source_collision = lateral_fields.iter().any(|name| {
-        ColumnIdentifierPath::parse(name)
-            .ok()
-            .and_then(|path| path.namespace_qualifier())
-            .is_some_and(|qualifier| spaces.iter().any(|space| space.hidden.contains(&qualifier)))
-    });
     let single = !correlated
-        && !outer_source_collision
+        && !collides_with_outer_source(&spaces, lateral_fields)
         && !qualified_order_collision(select, &spaces, &output_aliases)
         && matches!(&select.source, QuerySource::Aliased { source, .. }
         if matches!(source.as_ref(), QuerySource::Collection(_)));
@@ -330,6 +349,7 @@ pub(super) fn lower_select(
         // Global set ordering addresses exported result names, after projection.
         output_aliases.extend(super::collect_projection_aliases(select));
     }
+    relation_row::rename_grouped_outputs(select, &spaces, lateral_fields, &output_aliases)?;
     rewrite_source_clauses(select, &spaces, single, lateral_fields)?;
     for order in &mut select.order {
         if let Expr::Column(name) = &order.expr {
@@ -348,6 +368,20 @@ pub(super) fn lower_select(
         }
     }
     Ok(())
+}
+
+/// Reusing the collection's physical qualifier would hide an admitted
+/// enclosing reference to that same collection. Retain only this carrier.
+fn collides_with_outer_source(
+    spaces: &[Namespace],
+    lateral_fields: &std::collections::HashSet<String>,
+) -> bool {
+    lateral_fields.iter().any(|name| {
+        ColumnIdentifierPath::parse(name)
+            .ok()
+            .and_then(|path| path.namespace_qualifier())
+            .is_some_and(|qualifier| spaces.iter().any(|space| space.hidden.contains(&qualifier)))
+    })
 }
 
 fn needs_namespace_lowering(select: &SelectStatement) -> bool {
@@ -476,13 +510,19 @@ fn base_identity(source: &QuerySource, catalog: &Catalog, scope: &CteScope<'_>) 
 
 #[path = "alias_nested.rs"]
 mod nested;
+#[path = "relation_row.rs"]
+mod relation_row;
 #[path = "alias_scope.rs"]
 mod scope;
 
 #[path = "join_using.rs"]
 pub(super) mod join_using;
-pub(super) fn allocate_scope(select: &mut SelectStatement) -> Result<(), CassieError> {
-    scope::allocate(select)
+pub(super) fn allocate_scope(
+    select: &mut SelectStatement,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<(), CassieError> {
+    scope::allocate(select, catalog, scope)
 }
 
 /// Lower the existing lateral source's qualified references to its left scope.

@@ -22,8 +22,49 @@ pub struct Namespace {
     pub reserved_identity: bool,
     /// Physical qualifiers hidden by a relation alias.
     pub hidden: Vec<String>,
+    /// Whether an outer join can put `NULL`s in the place of its rows.
+    pub nullable: bool,
     /// A generated namespace whose references keep the qualifier and have no field map.
     pub qualifier_only: bool,
+}
+
+impl Namespace {
+    /// Whether the bare `name` is the name of this relation.
+    #[must_use]
+    pub fn is_called(&self, name: &str) -> bool {
+        let is_last_part = || {
+            [&self.name, name].map(|name| {
+                ColumnIdentifierPath::parse(name).map(|path| path.final_name().to_owned())
+            })
+        };
+        self.name == name
+            || self.qualifier == name
+            || (self.name.contains('.')
+                && matches!(is_last_part(), [Ok(own), Ok(name)] if own == name))
+    }
+}
+
+/// Whether the bare `name` stands for the row of one of `namespaces`. A column
+/// of that name has precedence.
+#[must_use]
+pub fn is_relation_row(
+    name: &str,
+    namespaces: &[Namespace],
+    outer_fields: &HashSet<String, impl BuildHasher>,
+) -> bool {
+    let Ok(path) = ColumnIdentifierPath::parse(name) else {
+        return false;
+    };
+    let column = path.field_lookup_key();
+    !path.is_qualified()
+        && namespaces.iter().any(|namespace| namespace.is_called(name))
+        && !outer_fields.contains(&column)
+        && !namespaces.iter().any(|namespace| {
+            namespace
+                .fields
+                .iter()
+                .any(|(visible, _)| *visible == column)
+        })
 }
 
 /// A failed alias mapping or relation reference, before engine error translation.
@@ -37,6 +78,8 @@ pub enum AliasResolutionError {
     AmbiguousColumn(String),
     /// The reference names a field hidden by an alias or absent from its relation.
     UndefinedColumn(String),
+    /// The reference is valid but has no lowering.
+    Unsupported(String),
     /// More positional aliases were supplied than the source exposes.
     TooManyColumnAliases,
 }
@@ -259,6 +302,7 @@ mod tests {
                 .collect(),
             reserved_identity,
             hidden: Vec::new(),
+            nullable: false,
             qualifier_only: false,
         }
     }

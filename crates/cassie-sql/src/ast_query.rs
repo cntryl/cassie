@@ -308,6 +308,10 @@ pub const ARRAY_CONSTRUCTOR_FUNCTION: &str = "__cassie_array_constructor";
 /// Internal parser/binder marker for SQL `ROW(...)` and implicit `(a, b)` constructors.
 pub const ROW_CONSTRUCTOR_FUNCTION: &str = "__cassie_row_constructor";
 
+/// Internal binder marker for the row of a relation; the arguments are the
+/// name of each column as a string literal, followed by its value.
+pub const NAMED_ROW_FUNCTION: &str = "__cassie_named_row";
+
 /// Internal marker for `(expr).field`; the arguments are the composite
 /// expression and the field name as a string literal.
 pub const FIELD_ACCESS_FUNCTION: &str = "__cassie_field_access";
@@ -318,6 +322,7 @@ pub const FIELD_ACCESS_ALL: &str = "*";
 #[must_use]
 pub fn is_record_syntax_function(name: &str) -> bool {
     name.eq_ignore_ascii_case(ROW_CONSTRUCTOR_FUNCTION)
+        || name.eq_ignore_ascii_case(NAMED_ROW_FUNCTION)
         || name.eq_ignore_ascii_case(FIELD_ACCESS_FUNCTION)
 }
 

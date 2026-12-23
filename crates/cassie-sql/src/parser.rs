@@ -395,7 +395,10 @@ use statements::{
 pub fn parse_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     preflight_sql(sql)?;
     let raw_sql = sql.trim().trim_end_matches(';').trim();
-    let decoded = lexical::decode_unicode_identifiers(raw_sql)?;
+    let mut decoded = lexical::decode_unicode_identifiers(raw_sql)?;
+    if !is_query_or_dml(&decoded) {
+        decoded = decoded.with_single_spaces();
+    }
     let start = lexical::separator_end(&decoded, 0);
     let leading_chars = sql[..sql.len() - sql.trim_start().len()].chars().count();
     let parsed = parse_statement_body(&decoded[start..])
@@ -404,6 +407,22 @@ pub fn parse_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
         raw_sql: raw_sql.to_string(),
         statement: parsed.statement,
     })
+}
+
+/// Whether the statement's parser reads any whitespace and comments between
+/// its words itself. The parsers of other statements expect single spaces.
+fn is_query_or_dml(sql: &str) -> bool {
+    let sql = lexical::skip_separators(sql);
+    let word = sql
+        .find(|character: char| !character.is_ascii_alphabetic())
+        .map_or(sql, |end| &sql[..end]);
+    word.is_empty()
+        || [
+            "select", "with", "values", "table", "insert", "update", "delete", "merge", "copy",
+            "explain",
+        ]
+        .iter()
+        .any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
 #[doc(hidden)]
@@ -742,6 +761,10 @@ fn starts_statement(lower: &str, keyword: &str) -> bool {
             .strip_prefix(keyword)
             .is_some_and(|remainder| lexical::separator_end(remainder, 0) > 0)
 }
+
+#[cfg(test)]
+#[path = "parser/declaration_spacing_tests.rs"]
+mod declaration_spacing_tests;
 
 #[cfg(test)]
 #[path = "parser/cte_materialization_tests.rs"]

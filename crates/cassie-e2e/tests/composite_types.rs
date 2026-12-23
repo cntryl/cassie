@@ -48,6 +48,8 @@ mod upsert;
 #[path = "composite_types/transactions.rs"]
 mod transactions;
 
+#[path = "composite_types/whole_row_json.rs"]
+mod whole_row_json;
 #[path = "composite_types/whole_row_names.rs"]
 mod whole_row_names;
 

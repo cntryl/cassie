@@ -69,7 +69,7 @@ fn legacy_store(values: &[&str]) -> (Midge, IndexMeta) {
         checks: Vec::new(),
     };
     store
-        .alter_collection_column_type(TABLE, "value", DataType::Domain(domain.into()))
+        .alter_collection_column_type(TABLE, "value", DataType::Domain(domain.into()), &[])
         .expect("declare the domain");
     let row_schema = store.row_schema(TABLE).expect("row schema");
     for (position, value) in values.iter().enumerate() {

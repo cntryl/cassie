@@ -306,6 +306,11 @@ impl Cassie {
             self.ensure_replay_source_identity(metadata, stored_metadata.as_ref(), &batch)?;
         let prepared =
             self.prepare_projection_replay(&metadata, stored_metadata.as_ref(), &batch)?;
+        let is_put = |write: &DocumentWriteOp| matches!(write, DocumentWriteOp::Put { .. });
+        if prepared.write_ops.iter().any(is_put) {
+            // Nothing is recorded, so that the batch can be repeated.
+            self.check_unique_index_keys(&batch.projection)?;
+        }
         pause_projection_replay_after_prepare(&batch.batch_id);
         PublicationControlScope::check_current()?;
         self.finalize_projection_replay(metadata, batch, prepared, stored_metadata, commit)

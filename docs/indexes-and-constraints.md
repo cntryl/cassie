@@ -287,12 +287,14 @@ An index belongs to every session, so neither may depend on `TimeZone`,
   own session. Otherwise it reads the rows another way. `ON CONFLICT ... WHERE`
   infers the index by the same rule, or fails with `42P10`.
 
-`ALTER TABLE ... ALTER COLUMN ... TYPE` checks each index that computes with the
-column before it changes a row. It fails with `42P17` if the index would depend
-on the session with the new type, with `0A000` if the expression would need
-other operators (drop the index, alter the column, and create the index again),
-and with the error of the expression if a new value has no key. PostgreSQL
-accepts some of the changes that fail with `0A000`.
+`ALTER TABLE ... ALTER COLUMN ... TYPE` gives each index that computes with the
+column the operators of the new type, in the same transaction as the type. `v + 1`
+becomes a `BIGINT` addition when `v` becomes a `BIGINT`. The statement checks the
+indexes and computes every new key before it changes a row. It fails with `42P17`
+if an index would depend on the session with the new type, with the error of the
+expression if the new type or a new value does not fit it, and with `0A000` if a
+unique index would get `JSONB` keys (drop the index, alter the column, and create
+the index again).
 
 ### Indexes of earlier versions
 
@@ -321,7 +323,8 @@ Then
 - a non-unique index stays unused,
 - a unique index cannot tell whether a new row repeats a key. `INSERT`,
   `UPDATE`, upserts and `COPY` into its table fail with `55000`, and the error
-  names the index. `SELECT` and `DELETE` keep working.
+  names the index. So does the replay of a batch with new or changed rows, which
+  records nothing and can be repeated later. `SELECT` and `DELETE` keep working.
 
 Remove the duplicates and run `REINDEX INDEX`, which reports `23505`, `42P17` or
 `42703` as long as the cause remains, or run `DROP INDEX`.

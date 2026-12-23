@@ -24,12 +24,15 @@ pub(crate) struct IndexDefinition {
 }
 
 impl IndexDefinition {
-    /// The definition that is stored with `index`, to be bound again.
+    /// The definition that is stored with `index`, to be bound again. The types
+    /// of its columns can have changed since it was bound.
     pub(crate) fn stored(index: &IndexMeta) -> Result<Self, CassieError> {
         let parse = |stored: &String| {
-            serde_json::from_str::<Expr>(&expression_in_sql(stored)).map_err(|error| {
-                CassieError::Parse(format!("invalid definition of '{}': {error}", index.name))
-            })
+            serde_json::from_str::<Expr>(&expression_in_sql(stored))
+                .map(|expression| unresolved(&expression))
+                .map_err(|error| {
+                    CassieError::Parse(format!("invalid definition of '{}': {error}", index.name))
+                })
         };
         Ok(Self {
             expressions: index
@@ -43,22 +46,17 @@ impl IndexDefinition {
 
     /// Makes this bound definition that of `index`.
     pub(crate) fn store_in(&self, index: &mut IndexMeta) -> Result<(), CassieError> {
-        (index.expressions, index.predicate) = self.texts()?;
-        index.definition_semantics_version = index.current_definition_version();
-        Ok(())
-    }
-
-    fn texts(&self) -> Result<(Vec<String>, Option<String>), CassieError> {
         let text = |expression: &Expr| {
             serde_json::to_string(expression).map_err(|error| CassieError::Parse(error.to_string()))
         };
-        Ok((
-            self.expressions
-                .iter()
-                .map(text)
-                .collect::<Result<_, _>>()?,
-            self.predicate.as_ref().map(text).transpose()?,
-        ))
+        index.expressions = self
+            .expressions
+            .iter()
+            .map(text)
+            .collect::<Result<_, _>>()?;
+        index.predicate = self.predicate.as_ref().map(text).transpose()?;
+        index.definition_semantics_version = index.current_definition_version();
+        Ok(())
     }
 
     /// This definition with the types of `schema`, and with the value that each
@@ -112,21 +110,20 @@ impl IndexDefinition {
         })
     }
 
-    /// Checks that the index stays the same when `field` of `schema` gets the
-    /// type `data_type`.
+    /// `index` as it computes its keys once `field` of `schema` is a `data_type`.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Self::bind`] for the new type, or `0A000` when the
-    /// expressions would have to select other operators.
-    pub(crate) fn check_new_type(
+    /// Returns the error of [`Self::bind`] for the new type.
+    pub(crate) fn with_new_type(
         index: &IndexMeta,
         (field, data_type): (&str, &DataType),
         schema: &CollectionSchema,
         catalog: &Catalog,
         context: &BindingContext,
-    ) -> Result<(), CassieError> {
-        let definition = Self::stored(index)?.unresolved();
+    ) -> Result<IndexMeta, CassieError> {
+        let mut index = index.clone();
+        let definition = Self::stored(&index)?;
         let column = crate::sql::ColumnIdentifierPath::stored_field_key(field);
         let reads_field = |expression: &Expr| {
             expression.any_descendant_or_self(
@@ -134,39 +131,34 @@ impl IndexDefinition {
             )
         };
         let mut expressions = definition.expressions.iter().chain(&definition.predicate);
-        if !expressions.any(reads_field) {
-            return Ok(());
-        }
-        let mut altered = schema.clone();
-        for stored in &mut altered.fields {
-            if stored.name == field {
-                stored.data_type.clone_from(data_type);
+        if expressions.any(reads_field) {
+            let mut altered = schema.clone();
+            for stored in &mut altered.fields {
+                if stored.name == field {
+                    stored.data_type.clone_from(data_type);
+                }
             }
+            definition
+                .bind(&altered, catalog, context)?
+                .store_in(&mut index)?;
         }
-        let after = definition.bind(&altered, catalog, context)?;
-        if after.texts()? == definition.bind(schema, catalog, context)?.texts()? {
-            return Ok(());
-        }
-        let index = crate::catalog::local_name(&index.name);
-        Err(DiagnosticError::new(
-            "0A000",
-            format!(
-                "cannot alter the type of column \"{field}\" that index \"{index}\" computes with"
-            ),
-        )
-        .with_hint(format!(
-            "Drop index \"{index}\", alter the column, and create the index again."
-        ))
-        .into())
+        Ok(index)
     }
+}
 
-    /// The definition with operators that binding resolves by their operands.
-    fn unresolved(&self) -> Self {
-        Self {
-            expressions: self.expressions.iter().map(unresolved).collect(),
-            predicate: self.predicate.as_ref().map(unresolved),
-        }
-    }
+/// The refusal of a type that gives a unique index another form of keys.
+pub(crate) fn unique_keys_of_another_form(index: &IndexMeta, field: &str) -> CassieError {
+    let index = crate::catalog::local_name(&index.name);
+    DiagnosticError::new(
+        "0A000",
+        format!(
+            "cannot alter the type of column \"{field}\" that unique index \"{index}\" computes with"
+        ),
+    )
+    .with_hint(format!(
+        "Drop index \"{index}\", alter the column, and create the index again."
+    ))
+    .into()
 }
 
 /// The refusal of a new row, or of a changed one, while nothing can tell whether
@@ -187,6 +179,7 @@ pub(crate) fn unique_index_without_keys(index: &IndexMeta) -> CassieError {
     .into()
 }
 
+/// `expression` with the operators that binding chooses by their operands.
 fn unresolved(expression: &Expr) -> Expr {
     match expression.map_children(unresolved) {
         Expr::Binary {

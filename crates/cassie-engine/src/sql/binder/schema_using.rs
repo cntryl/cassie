@@ -23,7 +23,7 @@ pub(super) fn bind(
     for index in catalog.list_indexes(table) {
         if index.is_evaluated() && !index.is_outdated() {
             let column = (field.as_str(), &*data_type);
-            IndexDefinition::check_new_type(&index, column, schema, catalog, context)?;
+            IndexDefinition::with_new_type(&index, column, schema, catalog, context)?;
         }
     }
     let local = super::local_name(table);

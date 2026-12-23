@@ -15,7 +15,9 @@ mod duplicate;
 
 #[path = "schema_index_definition.rs"]
 mod definition;
-pub(crate) use definition::{unique_index_without_keys, IndexDefinition};
+pub(crate) use definition::{
+    unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
+};
 
 #[path = "schema_index_fulltext.rs"]
 mod fulltext;

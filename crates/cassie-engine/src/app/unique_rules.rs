@@ -21,7 +21,7 @@ use super::{
 use crate::catalog::{CatalogQueryIndexes, IndexKind, IndexMeta, UniqueNullPolicy};
 use crate::midge::adapter::PublicationControlScope;
 use crate::midge::scalar_expression;
-use crate::sql::binder::unique_index_without_keys;
+use crate::sql::binder::{unique_index_without_keys, unique_keys_of_another_form};
 use crate::types::DataType;
 
 /// How a rule derives a row's key.
@@ -337,6 +337,9 @@ impl Cassie {
                 stored.data_type.clone_from(data_type);
             }
         }
+        if self.midge.legacy_jsonb_unique_index(index, &row_schema)? {
+            return Err(unique_keys_of_another_form(index, field));
+        }
         Ok(KeyDefinition {
             source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
             row_schema: Arc::new(row_schema),
@@ -356,6 +359,16 @@ impl Cassie {
             }
             None => resolve(),
         }
+    }
+
+    /// Fails while `collection` has a unique index without keys, for a writer
+    /// that leaves the check of its rows to storage.
+    pub(crate) fn check_unique_index_keys(&self, collection: &str) -> Result<(), CassieError> {
+        let indexes = self.catalog.list_indexes(collection);
+        indexes
+            .iter()
+            .find(|index| index.unique && index.is_outdated())
+            .map_or(Ok(()), |index| Err(unique_index_without_keys(index)))
     }
 
     fn resolve_unique_rules(&self, collection: &str) -> Result<UniqueRules, CassieError> {

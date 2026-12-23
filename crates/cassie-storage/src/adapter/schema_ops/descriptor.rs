@@ -1,6 +1,8 @@
 //! Current row encoding descriptors and focused descriptor type updates.
 
 use super::{CassieError, Midge, RowSchema, Schema};
+use crate::adapter::CatalogObjectKind;
+use cassie_sql::catalog_declarations::IndexMeta;
 
 impl Midge {
     /// Delayed work checks published identity, never an enclosing stale view.
@@ -88,6 +90,8 @@ impl Midge {
         Ok(RowSchema::from_schema(&schema))
     }
 
+    /// Gives `field` another type, and `indexes` the expressions and conditions
+    /// that go with it. The table has no rows meanwhile, so no key changes.
     ///
     /// # Errors
     /// Returns an error when type validation, row conversion, or schema publication fails.
@@ -96,6 +100,7 @@ impl Midge {
         collection: &str,
         field: &str,
         data_type: cassie_core::types::DataType,
+        indexes: &[IndexMeta],
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
         // An index of the column keys its rows as the new type from here on.
@@ -108,6 +113,22 @@ impl Midge {
         let _write_guard = write_gate.lock();
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         Self::stage_column_type(&mut tx, &collection, field, data_type)?;
+        for index in indexes {
+            let mut stored = Self::lookup_index_from_tx(&tx, &collection, &index.name)?
+                .ok_or_else(|| CassieError::CatalogObjectNotFound {
+                    kind: CatalogObjectKind::Index,
+                    name: index.name.clone(),
+                })?;
+            stored.expressions.clone_from(&index.expressions);
+            stored.predicate.clone_from(&index.predicate);
+            tx.put(
+                Self::index_key(&stored.collection, &stored.name),
+                serde_json::to_vec(&stored)
+                    .map_err(|error| CassieError::Parse(error.to_string()))?,
+                None,
+            )
+            .map_err(CassieError::from)?;
+        }
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }

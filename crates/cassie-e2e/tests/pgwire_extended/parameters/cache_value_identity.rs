@@ -6,7 +6,7 @@ use crate::support_type_metadata_contract as metadata;
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::extended::ExtendedType;
-use cassie::types::{TypedValue, Value};
+use cassie::types::Value;
 use std::time::Duration;
 
 const NUMERIC_OID: i32 = 1700;
@@ -190,25 +190,23 @@ fn should_keep_embedded_network_results_apart() {
     let cassie = engine();
     let session = cassie.create_session("root", None);
     let parameter = |kind: ExtendedType| -> Value {
-        Value::Typed(kind.parse_text("10.0.0.0/8").expect("network input"))
+        Value::Typed(kind.parse_text("10.0.0.1/32").expect("network input"))
     };
     let inet = parameter(ExtendedType::Inet);
     let cidr = parameter(ExtendedType::Cidr);
 
     // Act
-    let answers = [inet, cidr].map(|value| {
-        cassie
+    let texts = [inet, cidr].map(|value| {
+        let result = cassie
             .execute_sql(&session, "SELECT $1 AS value", vec![value])
-            .expect("network parameter")
+            .expect("network parameter");
+        match &result.rows()[0][0] {
+            Value::String(text) => text.clone(),
+            Value::Typed(typed) => typed.text(),
+            other => panic!("unexpected network result {other:?}"),
+        }
     });
 
     // Assert
-    assert!(matches!(
-        answers[0].rows()[0][0],
-        Value::Typed(TypedValue::Inet(_))
-    ));
-    assert!(matches!(
-        answers[1].rows()[0][0],
-        Value::Typed(TypedValue::Cidr(_))
-    ));
+    assert_eq!(texts, ["10.0.0.1", "10.0.0.1/32"]);
 }

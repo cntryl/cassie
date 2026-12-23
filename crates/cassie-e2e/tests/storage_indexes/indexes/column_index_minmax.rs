@@ -140,15 +140,16 @@ fn should_keep_timestamptz_extremes_given_a_column_index() {
 }
 
 #[test]
-fn should_keep_network_extremes_given_a_column_index() {
+fn should_refuse_network_extremes_given_a_column_index() {
     // Arrange
     let values = ["'9.0.0.1'", "NULL", "'10.0.0.1'"];
 
     // Act
-    let scans = assert_extremes_unchanged(&[], "INET", &values);
+    let (before, after, scans) = around_index(&[], "INET", &values, &[EXTREMES]);
 
-    // Assert
-    assert_eq!(scans, 0, "INET extremes must read the rows");
+    // Assert: there is no `min(inet)` here, and an index must not invent one.
+    assert_eq!(after, before);
+    assert_eq!(scans, 0, "INET extremes must not come from the summaries");
 }
 
 #[test]

@@ -1,4 +1,5 @@
-//! Order-preserving, value-canonical index keys for `numeric`, `real` and dates.
+//! Order-preserving, value-canonical index keys for `numeric`, `real`, dates
+//! and intervals.
 //!
 //! Scalar-index and unique-reservation keys are built from JSON carriers, and a
 //! `numeric` carrier may be the text `"1.0"` or the integer `1` for equal
@@ -203,6 +204,36 @@ pub fn date_index_carrier_text(carrier: &serde_json::Value) -> Option<serde_json
     }))
 }
 
+/// Makes every interval's ordering value positive. It needs 74 bits.
+const INTERVAL_BIAS: i128 = 1 << 79;
+
+/// The index carrier of a stored or probed `interval`. PostgreSQL compares
+/// intervals with days of 24 hours and months of 30 days, so `24 hours` and
+/// `1 day` are printed differently but share a key.
+#[must_use]
+pub fn interval_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let kind = ExtendedType::Interval { typmod: -1 };
+    let crate::types::typed::TypedValue::Interval(interval) =
+        kind.parse_text(value.as_str()?).ok()?
+    else {
+        return None;
+    };
+    Some(serde_json::Value::String(format!(
+        "{:020x}",
+        interval.order_key() + INTERVAL_BIAS
+    )))
+}
+
+/// Whether index and uniqueness keys of `data_type` were made from the text a
+/// statement wrote, instead of the stored one, before layout v8.
+#[must_use]
+pub fn was_keyed_as_written(data_type: &DataType) -> bool {
+    match data_type.flattened() {
+        DataType::Extended(kind) => !matches!(kind, ExtendedType::Numeric(_) | ExtendedType::Real),
+        _ => false,
+    }
+}
+
 /// The canonical text of a `timestamptz` constant that names the same instant
 /// in every session: one that is already in that form.
 #[must_use]
@@ -222,6 +253,48 @@ mod tests {
         let value = kind.parse_text(text).expect("date or timestamp").to_json();
         let key = date_index_carrier(&value).unwrap_or(value);
         key.as_str().expect("key text").to_owned()
+    }
+
+    #[test]
+    fn should_order_interval_keys_by_length() {
+        // Arrange
+        let ascending = [
+            "-infinity",
+            "-178000000 years",
+            "-1 day",
+            "-00:00:01",
+            "0",
+            "00:00:00.000001",
+            "23:59:59",
+            "1 day",
+            "29 days 23:59:59",
+            "1 mon",
+            "178000000 years",
+            "infinity",
+        ];
+
+        // Act
+        let keys = ascending.map(|text| interval_index_carrier(&text.into()).expect("interval"));
+
+        // Assert
+        let texts = keys.each_ref().map(|key| key.as_str().expect("key text"));
+        assert!(texts.windows(2).all(|pair| pair[0] < pair[1]), "{texts:?}");
+        assert!(texts.iter().all(|text| text.len() == 20), "{texts:?}");
+    }
+
+    #[test]
+    fn should_give_equal_intervals_one_key() {
+        // Arrange
+        let equal = [("24 hours", "1 day"), ("30 days", "1 mon"), ("60", "1 min")];
+
+        for (left, right) in equal {
+            // Act
+            let keys = [left, right].map(|text| interval_index_carrier(&text.into()));
+
+            // Assert
+            assert!(keys[0].is_some());
+            assert_eq!(keys[0], keys[1], "{left} and {right}");
+        }
     }
 
     #[test]

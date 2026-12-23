@@ -187,7 +187,8 @@ fn should_detect_projected_scan_pushdown_for_literal_equality() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let pushdown = projected_read::projected_scan_pushdown_filter(filter);
+    let pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     let pushdown = pushdown.expect("pushdown filter");
@@ -202,8 +203,10 @@ fn should_keep_json_shaped_string_equality_on_typed_filter_path() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let projected_pushdown = projected_read::projected_scan_pushdown_filter(filter);
-    let column_batch_pushdown = projected_read::column_batch_scan_filter(filter);
+    let projected_pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
+    let column_batch_pushdown =
+        projected_read::column_batch_scan_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     assert!(projected_pushdown.is_none());
@@ -217,7 +220,8 @@ fn should_reject_projected_scan_pushdown_for_row_id_equality() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let pushdown = projected_read::projected_scan_pushdown_filter(filter);
+    let pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     assert!(pushdown.is_none());

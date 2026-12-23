@@ -118,7 +118,7 @@ pub(super) fn update_target_row(
         for (column, value) in columns.iter().zip(values) {
             object.insert(
                 column.clone(),
-                update_assignment_to_json(column, &value, target.schema)?,
+                update_assignment_to_json(column, &value, target.schema, scope.session)?,
             );
         }
     }

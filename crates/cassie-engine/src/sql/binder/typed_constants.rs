@@ -7,6 +7,7 @@ use super::coalesce_results::ResultTypes;
 use super::{Catalog, DataType, Expr};
 use crate::sql::ast::{BinaryOp, CastIdentity, FunctionCall};
 use crate::types::extended::ExtendedType;
+use crate::types::stored_text;
 use cassie_runtime::CassieError;
 
 /// Types the constants that `expr` itself compares. The caller visits every
@@ -21,7 +22,7 @@ pub(super) fn rewrite(
             left,
             op: BinaryOp::Quantified { .. },
             right,
-        } => type_elements(left, right, types),
+        } => type_elements(left, right, types)?,
         Expr::Binary { left, op, right } if is_comparison(op) => pair(left, right, types, catalog)?,
         Expr::InList { expr, values, .. } => {
             for value in values.iter_mut() {
@@ -117,18 +118,32 @@ fn pair(
     Ok(())
 }
 
-/// The array in `uuid_column = ANY('{...}')` holds values of the column's type.
-fn type_elements(value: &Expr, elements: &mut Expr, types: &ResultTypes) {
+/// The array in `date_column = ANY('{...}')` holds values of the column's type.
+/// The text in `'2026-01-05' = ANY(dates)` is a value of the element type.
+fn type_elements(
+    value: &mut Expr,
+    elements: &mut Expr,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    if let (Expr::StringLiteral(text), Some(DataType::Array(element))) =
+        (&*value, types.expression_type(elements))
+    {
+        if let Some(typed) = typed_literal(text, element.flattened())? {
+            *value = typed;
+        }
+        return Ok(());
+    }
     if !matches!(elements, Expr::StringLiteral(_)) {
-        return;
+        return Ok(());
     }
     if let Some(data_type) = types.expression_type(value) {
         let element = data_type.flattened();
-        if canonical_text("", element).is_some() {
+        if canonical_text("", element).is_some() || stored_text::follows_session(element) {
             let array = DataType::Array(Box::new(element.clone()));
             super::source_bindings::cast_input(elements, &array, types);
         }
     }
+    Ok(())
 }
 
 /// PostgreSQL compares a `real` column with a list of two or more constants as
@@ -176,6 +191,20 @@ fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, Cassi
             Some(typed(DataType::Extended(ExtendedType::Numeric(None))))
         }
         DataType::Float | DataType::Extended(ExtendedType::Real) => Some(typed(data_type.clone())),
+        DataType::Extended(kind) => typed_text(text, untruncated(*kind)),
+        DataType::Date | DataType::Time | DataType::Timestamp => {
+            let constant = typed_text(text, data_type.clone());
+            if constant.is_none() {
+                return Err(CassieError::Planner(format!(
+                    "invalid {} literal '{text}'",
+                    data_type.type_name().to_ascii_uppercase()
+                )));
+            }
+            constant
+        }
+        DataType::Char { .. } => Some(Expr::StringLiteral(
+            crate::types::char_text::canonical_char_text(text).to_owned(),
+        )),
         _ => match canonical_text(text, data_type) {
             Some((_, Some(canonical))) => Some(Expr::StringLiteral(canonical)),
             Some((name, None)) => {
@@ -188,11 +217,52 @@ fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, Cassi
     })
 }
 
+/// A date, time, interval or network constant. One that every session reads the
+/// same way becomes the text its type stores, which an index can look up.
+/// Another keeps a cast, which reads it as the session that runs the statement
+/// does. `None` when `text` is not a value of the type.
+fn typed_text(text: &str, data_type: DataType) -> Option<Expr> {
+    if let Some(stored) = stored_text::stored_text_in_every_session(text, &data_type) {
+        // Text that orders as its values do can be compared as it is.
+        let is_text = !matches!(data_type, DataType::Extended(_))
+            || matches!(
+                data_type,
+                DataType::Extended(
+                    ExtendedType::TimestampTz { .. }
+                        | ExtendedType::TimeTz { .. }
+                        | ExtendedType::Interval { .. }
+                )
+            );
+        let literal = Expr::StringLiteral(stored);
+        return Some(if is_text {
+            literal
+        } else {
+            cast(literal, data_type)
+        });
+    }
+    stored_text::is_value_in_some_session(text, &data_type)
+        .then(|| cast(Expr::StringLiteral(text.to_owned()), data_type))
+}
+
+/// A constant takes the type of a column without its length or precision, so
+/// nothing is cut off before it is compared.
+fn untruncated(kind: ExtendedType) -> DataType {
+    DataType::Extended(match kind {
+        ExtendedType::Bit { .. } | ExtendedType::VarBit { .. } => {
+            ExtendedType::VarBit { length: None }
+        }
+        ExtendedType::Time { .. } => ExtendedType::Time { precision: None },
+        ExtendedType::TimeTz { .. } => ExtendedType::TimeTz { precision: None },
+        ExtendedType::Timestamp { .. } => ExtendedType::Timestamp { precision: None },
+        ExtendedType::TimestampTz { .. } => ExtendedType::TimestampTz { precision: None },
+        ExtendedType::Interval { .. } => ExtendedType::Interval { typmod: -1 },
+        kind => kind,
+    })
+}
+
 /// For a type that is stored as text in one spelling: its name, and `text` in
 /// that spelling if it is a value of the type.
 fn canonical_text(text: &str, data_type: &DataType) -> Option<(&'static str, Option<String>)> {
-    use crate::types::temporal;
-
     Some(match data_type {
         DataType::Uuid => (
             "UUID",
@@ -201,9 +271,6 @@ fn canonical_text(text: &str, data_type: &DataType) -> Option<(&'static str, Opt
                 .map(|uuid| uuid.to_string()),
         ),
         DataType::Bytea => ("BYTEA", canonical_bytes(text)),
-        DataType::Date => ("DATE", temporal::canonical_date(text).ok()),
-        DataType::Time => ("TIME", temporal::canonical_time(text).ok()),
-        DataType::Timestamp => ("TIMESTAMP", temporal::canonical_timestamp(text).ok()),
         _ => return None,
     })
 }

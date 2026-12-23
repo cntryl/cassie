@@ -90,7 +90,14 @@ pub(super) fn value_to_json_for_field(
     field: &str,
     value: &Value,
     data_type: &DataType,
+    session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
+    if let Value::String(text) = value {
+        if let Some(stored) = assigned_text(text, data_type, session) {
+            return Ok(serde_json::Value::String(stored));
+        }
+    }
+
     if let (DataType::Json | DataType::Jsonb, Value::String(text)) = (data_type, value) {
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
         let parsed = cassie_runtime::accounted::json_arena::parse_value_with_optional_controls(
@@ -142,11 +149,37 @@ pub(super) fn value_to_json_for_field(
         return value_to_json(&assigned);
     }
 
+    if let Some(session) = session.and_then(CassieSession::binding_temporal_session) {
+        if let Some(assigned) =
+            crate::executor::filter::temporal::assign(value, data_type, &session)
+        {
+            return value_to_json(&assigned?);
+        }
+    }
+
     if let Some(fitted) = fit_character_length(value, data_type) {
         return value_to_json(&fitted);
     }
 
     value_to_json(value)
+}
+
+/// The stored spelling of `text` assigned to a column of `data_type`, read
+/// with the time zone, date order and clock of the statement's session.
+fn assigned_text(
+    text: &str,
+    data_type: &DataType,
+    session: Option<&CassieSession>,
+) -> Option<String> {
+    use crate::types::stored_text::{follows_session, stored_text, stored_text_in};
+    let stored = stored_text(text, data_type);
+    if stored.as_deref() == Some(text) || !follows_session(data_type) {
+        return stored;
+    }
+    match session.and_then(CassieSession::binding_temporal_session) {
+        Some(session) => stored_text_in(text, data_type, &session),
+        None => stored,
+    }
 }
 
 /// Assignment to a length-limited character column drops excess trailing
@@ -190,10 +223,15 @@ fn unknown_literal_target(data_type: &DataType) -> Option<&DataType> {
 pub(super) fn unknown_literal_value(
     value: Value,
     data_type: &DataType,
+    session: Option<&CassieSession>,
 ) -> Result<Value, QueryError> {
     match unknown_literal_target(data_type) {
         Some(target) if matches!(value, Value::String(_)) => {
-            crate::executor::filter::cast_value(&value, target)
+            crate::executor::filter::cast_value_in(
+                &value,
+                target,
+                session.and_then(CassieSession::statement_execution_controls),
+            )
         }
         _ => Ok(value),
     }
@@ -253,6 +291,7 @@ fn update_assignment_to_json(
     field: &str,
     value: &Value,
     schema: &CollectionSchema,
+    session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
     if let Some(field_meta) = schema
         .fields
@@ -276,7 +315,7 @@ fn update_assignment_to_json(
         .iter()
         .find(|candidate| candidate.name == field)
     {
-        return value_to_json_for_field(field, value, &field_meta.data_type);
+        return value_to_json_for_field(field, value, &field_meta.data_type, session);
     }
 
     value_to_json(value)
@@ -287,6 +326,7 @@ fn apply_update_value(
     field: &str,
     value: &Value,
     schema: &CollectionSchema,
+    session: Option<&CassieSession>,
 ) -> Result<(), QueryError> {
     if matches!(value, Value::Null)
         && schema
@@ -298,7 +338,7 @@ fn apply_update_value(
     } else {
         payload.insert(
             field.to_string(),
-            update_assignment_to_json(field, value, schema)?,
+            update_assignment_to_json(field, value, schema, session)?,
         );
     }
     Ok(())

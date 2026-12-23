@@ -73,7 +73,9 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
         // An index of the column keys its rows as the new type from here on.
-        if cassie_core::types::extended::index_key::is_keyed_by_date(&data_type) {
+        if cassie_core::types::extended::index_key::was_keyed_as_written(&data_type) {
+            self.require_typed_index_key_layout()?;
+        } else if cassie_core::types::extended::index_key::is_keyed_by_date(&data_type) {
             self.require_date_index_key_layout()?;
         }
         let write_gate = self.collection_write_gate(&collection);

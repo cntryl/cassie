@@ -5,6 +5,7 @@
 
 use cassie_core::types::extended::index_key::{date_index_carrier_text, is_keyed_by_date};
 
+use super::typed_keys::keys_typed_text;
 use super::{
     scalar_expression_evaluator, scalar_index_canonical_payload, CassieError, IndexMeta, Midge,
     RowDecode, RowSchema,
@@ -47,19 +48,27 @@ fn earlier_key_values(
 }
 
 impl Midge {
-    /// Dates keyed by `columns` need a reader that knows their key form.
-    pub(in crate::adapter) fn require_date_keys_of<'a>(
+    /// Dates and typed text keyed by `columns` need a reader that knows their
+    /// key form.
+    pub(in crate::adapter) fn require_typed_keys_of<'a>(
         &self,
         row_schema: &RowSchema,
-        mut columns: impl Iterator<Item = &'a str>,
+        columns: impl Iterator<Item = &'a str>,
     ) -> Result<(), CassieError> {
-        if columns.any(|column| keys_a_date(row_schema, column)) {
+        let mut dated = false;
+        for column in columns {
+            if keys_typed_text(row_schema, column) {
+                return self.require_typed_index_key_layout();
+            }
+            dated |= keys_a_date(row_schema, column);
+        }
+        if dated {
             self.require_date_index_key_layout()?;
         }
         Ok(())
     }
 
-    pub(in crate::adapter) fn require_date_keys_of_constraints<A>(
+    pub(in crate::adapter) fn require_typed_keys_of_constraints<A>(
         &self,
         row_schema: &RowSchema,
         constraints: &[FieldConstraint<A>],
@@ -67,7 +76,7 @@ impl Midge {
         let unique = constraints
             .iter()
             .filter(|constraint| constraint.unique || constraint.primary_key);
-        self.require_date_keys_of(row_schema, unique.map(|constraint| &*constraint.field))
+        self.require_typed_keys_of(row_schema, unique.map(|constraint| &*constraint.field))
     }
 
     /// Rewrites the keys of dates that layouts before v7 kept out of order.
@@ -106,6 +115,9 @@ impl Midge {
         }
         if !Self::keys_dates_by_time(image_layout) && self.rekey_dates(&database)? {
             self.require_date_index_key_layout()?;
+        }
+        if !Self::keys_typed_text_as_stored(image_layout) && self.rekey_typed_text(&database)? {
+            self.require_typed_index_key_layout()?;
         }
         Ok(())
     }

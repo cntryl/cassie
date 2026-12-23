@@ -486,11 +486,11 @@ pub(super) fn updated_payload_from_row(
         } else {
             let value = match schema.fields.iter().find(|column| column.name == *field) {
                 Some(column) if matches!(expr, Expr::StringLiteral(_)) => {
-                    super::unknown_literal_value(value, &column.data_type)?
+                    super::unknown_literal_value(value, &column.data_type, session)?
                 }
                 _ => value,
             };
-            apply_update_value(&mut payload, field, &value, schema)?;
+            apply_update_value(&mut payload, field, &value, schema, session)?;
         }
     }
     Ok(serde_json::Value::Object(payload))
@@ -545,7 +545,7 @@ fn apply_array_update_value(
         crate::sql::ast::ArraySubscript::Index(expression) => {
             let index = evaluate_array_bound(expression, row, params, user_functions, session)?;
             let assigned = if assigned_unknown_literal {
-                super::unknown_literal_value(assigned.clone(), element_type)?
+                super::unknown_literal_value(assigned.clone(), element_type, session)?
             } else {
                 assigned.clone()
             };
@@ -580,7 +580,7 @@ fn apply_array_update_value(
                 .transpose()?
                 .unwrap_or(default_upper);
             let assigned = if assigned_unknown_literal {
-                super::unknown_literal_value(assigned.clone(), &field_schema.data_type)?
+                super::unknown_literal_value(assigned.clone(), &field_schema.data_type, session)?
             } else {
                 assigned.clone()
             };

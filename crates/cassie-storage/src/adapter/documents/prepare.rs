@@ -264,7 +264,11 @@ pub(super) fn prepare_index_payload<'a>(
                 Some(text) => add(mul(text.len(), 3)?, 64)?,
                 None => continue,
             },
-            DataType::Uuid | DataType::Date | DataType::Time | DataType::Timestamp
+            DataType::Uuid
+            | DataType::Date
+            | DataType::Time
+            | DataType::Timestamp
+            | DataType::Extended(_)
                 if value.is_string() =>
             {
                 add(value.as_str().map_or(0, str::len), 128)?

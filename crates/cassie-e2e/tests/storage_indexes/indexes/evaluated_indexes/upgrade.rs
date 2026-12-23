@@ -1,12 +1,12 @@
 //! Indexes that an earlier release built from untyped values.
 
-use cassie::app::{Cassie, CassieSession};
+use cassie::app::{Cassie, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::config::CassieRuntimeConfig;
 use cassie::sql::ast::{BinaryOp, CastIdentity, CopyFormat, CopyStatement, Expr, FunctionCall};
 use cassie::types::extended::ExtendedType;
 use cassie::types::{DataType, Value};
 use cassie_storage::adapter::{Midge, StorageFamily};
-use cassie_test_support::support_sql::test_root_password;
+use cassie_test_support::support_sql::{canonical_test_collection, test_root_password};
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use serde_json::{json, Value as Json};
 
@@ -65,6 +65,35 @@ impl Server {
             Ok(_) => "ok",
             Err(error) => error.sql_state(),
         }
+    }
+
+    /// Replays one event into `table`, which stores `row` as the document `id`
+    /// or deletes that document. Returns the SQLSTATE of a failure.
+    fn replay(&self, table: &str, id: &str, row: Option<Json>) -> Result<u64, &'static str> {
+        let batch = ProjectionReplayBatch {
+            projection: canonical_test_collection(&self.cassie, table),
+            source_identity: "numbers".to_owned(),
+            batch_id: format!("batch-{id}"),
+            lag: 0,
+            events: vec![ProjectionReplayEvent {
+                event_id: format!("event-{id}"),
+                checkpoint: format!("checkpoint-{id}"),
+                position: None,
+                document_id: id.to_owned(),
+                payload: row,
+            }],
+        };
+        self.cassie
+            .replay_projection_batch(batch)
+            .map(|report| report.applied_event_count)
+            .map_err(|error| error.sql_state())
+    }
+
+    /// The checkpoint of the last event that was replayed into `table`.
+    fn checkpoint(&self, table: &str) -> Option<String> {
+        let table = canonical_test_collection(&self.cassie, table);
+        let metadata = self.cassie.midge.projection_metadata(&table);
+        metadata.expect("read the projection")?.source_checkpoint
     }
 
     /// Whether `pg_index` calls the index valid and ready.
@@ -308,6 +337,70 @@ fn should_accept_new_rows_again_without_an_old_index_that_cannot_be_rebuilt() {
         server.outcome("INSERT INTO ae_copy VALUES (2, ARRAY['x'])"),
         DUPLICATE
     );
+}
+
+#[test]
+fn should_refuse_a_replay_of_new_rows_until_an_old_index_is_rebuilt() {
+    // Arrange
+    let database = Database::new("evaluated-index-replay");
+    let old = database.start();
+    old.rows("CREATE TABLE n (id INT PRIMARY KEY, v INT)");
+    old.rows("CREATE INDEX n_u ON n ((v + 1))");
+    old.rows("INSERT INTO n VALUES (1, 5), (2, 5)");
+    old.make_old("n", "n_u", |index| index["unique"] = json!(true));
+    drop(old);
+    let server = database.start();
+    let Value::String(first) = server.rows("SELECT _id FROM n WHERE id = 1")[0][0].clone() else {
+        panic!("a row id is a text");
+    };
+    let row = |id: i64, v: i64| Some(json!({ "id": id, "v": v }));
+
+    // Act
+    let refused = server.replay("n", "new", row(3, 7));
+    let checkpoint = server.checkpoint("n");
+    let stored = server.ids("SELECT id FROM n ORDER BY id");
+    let deleted = server.replay("n", &first, None);
+    let rebuilt = server.outcome("REINDEX INDEX n_u");
+    let repeated = server.replay("n", "new", row(3, 7));
+    let duplicate = server.replay("n", "again", row(4, 7));
+
+    // Assert
+    assert_eq!(refused, Err(NOT_REBUILT));
+    assert_eq!(checkpoint, None);
+    assert_eq!(stored, [1, 2]);
+    assert_eq!(deleted, Ok(1));
+    assert_eq!(rebuilt, "ok");
+    assert_eq!(repeated, Ok(1));
+    assert!(duplicate.is_err());
+    assert_eq!(server.checkpoint("n").as_deref(), Some("checkpoint-new"));
+    assert_eq!(server.ids("SELECT id FROM n ORDER BY id"), [2, 3]);
+}
+
+#[test]
+fn should_keep_the_operators_of_a_new_column_type_after_a_restart() {
+    // Arrange
+    let database = Database::new("evaluated-index-new-type");
+    let server = database.start();
+    server.rows("CREATE TABLE n (id INT PRIMARY KEY, v INT)");
+    server.rows("CREATE UNIQUE INDEX n_u ON n ((v + 1))");
+    server.rows("INSERT INTO n VALUES (1, 5), (2, 6)");
+    server.rows("ALTER TABLE n ALTER COLUMN v TYPE BIGINT USING v::BIGINT");
+    drop(server);
+
+    // Act
+    let server = database.start();
+    let valid = server.is_valid("n_u");
+    let found = server.ids("SELECT id FROM n WHERE v + 1 = 7");
+    let outcomes = [
+        server.outcome("INSERT INTO n VALUES (3, 6)"),
+        server.outcome("INSERT INTO n VALUES (3, 5000000000)"),
+        server.outcome("INSERT INTO n VALUES (4, 5000000000)"),
+    ];
+
+    // Assert
+    assert!(valid);
+    assert_eq!(found, [2]);
+    assert_eq!(outcomes, [DUPLICATE, "ok", DUPLICATE]);
 }
 
 #[test]

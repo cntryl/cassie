@@ -14,11 +14,21 @@ pub(super) struct AccountedTimeSeriesBatches {
 pub(super) fn finalize_batches(
     batches: Vec<Batch>,
     controls: &QueryExecutionControls,
-) -> Result<(Vec<BatchRow>, QueryMemoryReservation), crate::executor::QueryError> {
+) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
     super::check_timeout(controls)?;
-    let memory = super::ensure_query_memory_budget(controls, &batches)?;
-    let rows = crate::executor::batch::try_flatten_batches(batches)?;
-    Ok((rows, memory))
+    let _directory = directory(&batches, controls)?;
+    crate::executor::batch::try_flatten_batches(batches)
+}
+
+/// Admits the row directory an operator builds beside the one it drains.
+pub(super) fn directory(
+    batches: &[Batch],
+    controls: &QueryExecutionControls,
+) -> Result<QueryMemoryReservation, CassieError> {
+    let rows = batches
+        .iter()
+        .try_fold(0, |rows, batch| add(rows, batch.len()))?;
+    controls.reserve_query_memory(mul(rows, std::mem::size_of::<BatchRow>())?)
 }
 
 pub(super) fn document_batches(
@@ -86,11 +96,12 @@ fn build_document_batches(
     let mut batches = Vec::new();
     try_reserve(&mut batches, batch_count)?;
     let mut remaining = documents.len();
+    let names = super::RowNames::new(fields, schema);
     let mut current = Vec::new();
     try_reserve(&mut current, remaining.min(DEFAULT_BATCH_SIZE))?;
     for document in documents {
         current.push(crate::executor::scan::hydrate_character_arrays(
-            super::document_to_row(&document, fields, schema),
+            super::document_to_row(&document, &names, schema),
             controls,
         )?);
         remaining = remaining.saturating_sub(1);
@@ -138,7 +149,7 @@ fn time_series_row_bytes(document: &DocumentRef, fields: &[String]) -> Result<us
         .ok_or_else(time_series_output_overflow)?;
     let inline_bytes = entry_count
         .checked_mul(
-            std::mem::size_of::<(String, crate::types::Value)>()
+            std::mem::size_of::<(crate::types::ColumnName, crate::types::Value)>()
                 .saturating_add(4 * std::mem::size_of::<usize>()),
         )
         .and_then(|bytes| bytes.checked_add(std::mem::size_of::<BatchRow>()))
@@ -237,7 +248,7 @@ mod tests {
             Instant::now(),
         );
         let batches = vec![vec![BatchRow::new(vec![(
-            "label".to_string(),
+            "label".into(),
             Value::String("late-output".repeat(64)),
         )])]];
 
@@ -264,7 +275,7 @@ mod tests {
             cancellation.clone(),
         );
         let batches = vec![vec![BatchRow::new(vec![(
-            "label".to_string(),
+            "label".into(),
             Value::String("late-output".to_string()),
         )])]];
         cancellation.cancel();

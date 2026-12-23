@@ -39,18 +39,18 @@ pub fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<
             let namespace_oid =
                 crate::object_identity::stored_namespace_oid(catalog, &extension.schema)?;
             Some(vec![
-                ("oid".to_owned(), Value::Int64(i64::from(oid))),
-                ("extname".to_owned(), Value::String(extension.name)),
+                ("oid".into(), Value::Int64(i64::from(oid))),
+                ("extname".into(), Value::String(extension.name)),
                 (
-                    "extowner".to_owned(),
+                    "extowner".into(),
                     Value::Int64(i64::from(extension.owner_oid)),
                 ),
                 (
-                    "extnamespace".to_owned(),
+                    "extnamespace".into(),
                     Value::Int64(i64::from(namespace_oid)),
                 ),
-                ("extrelocatable".to_owned(), Value::Bool(true)),
-                ("extversion".to_owned(), Value::String(extension.version)),
+                ("extrelocatable".into(), Value::Bool(true)),
+                ("extversion".into(), Value::String(extension.version)),
             ])
         })
         .collect()
@@ -65,12 +65,9 @@ pub fn available_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<
                 .and_then(|database| catalog.get_extension(database, name))
                 .map_or(Value::Null, |extension| Value::String(extension.version));
             vec![
-                ("name".to_owned(), Value::String(name.to_owned())),
-                (
-                    "default_version".to_owned(),
-                    Value::String(version.to_owned()),
-                ),
-                ("installed_version".to_owned(), installed_version),
+                ("name".into(), Value::String(name.to_owned())),
+                ("default_version".into(), Value::String(version.to_owned())),
+                ("installed_version".into(), installed_version),
             ]
         })
         .collect()

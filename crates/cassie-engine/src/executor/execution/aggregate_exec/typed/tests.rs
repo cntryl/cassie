@@ -10,7 +10,7 @@ fn should_fold_selected_typed_integer_lanes_without_losing_precision() {
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("n".to_owned(), DataType::BigInt)],
+        &[("n".into(), DataType::BigInt)],
         &[vec![
             Value::Int64(9_007_199_254_740_993),
             Value::Null,
@@ -35,7 +35,7 @@ fn sum_at_split(values: &[Value], data_type: &DataType, split: usize) -> Result<
     for values in [&values[..split], &values[split..]] {
         let batch = TypedBatch::from_columns(
             &controls,
-            &[("n".to_owned(), data_type.clone())],
+            &[("n".into(), data_type.clone())],
             &[values.to_vec()],
             values.len(),
             None,
@@ -104,7 +104,7 @@ fn should_preserve_typed_aggregate_identities_without_non_null_inputs() {
     for values in [vec![], vec![Value::Null, Value::Null]] {
         let batch = TypedBatch::from_columns(
             &controls,
-            &[("n".to_owned(), DataType::BigInt)],
+            &[("n".into(), DataType::BigInt)],
             std::slice::from_ref(&values),
             values.len(),
             None,
@@ -193,7 +193,7 @@ fn should_match_scalar_aggregate_semantics_for_selected_numeric_carriers() {
     for (data_type, values) in numeric_cases() {
         let batch = TypedBatch::from_columns(
             &controls,
-            &[("n".to_owned(), data_type)],
+            &[("n".into(), data_type)],
             std::slice::from_ref(&values),
             values.len(),
             None,
@@ -201,7 +201,7 @@ fn should_match_scalar_aggregate_semantics_for_selected_numeric_carriers() {
         .expect("typed source");
         let rows = values
             .into_iter()
-            .map(|value| BatchRow::new(vec![("n".to_owned(), value)]))
+            .map(|value| BatchRow::new(vec![("n".into(), value)]))
             .collect::<Vec<_>>();
         for name in ["count", "sum", "avg", "min", "max"] {
             let function = crate::sql::ast::FunctionCall {
@@ -241,7 +241,7 @@ fn should_cancel_typed_aggregate_consumption_without_retaining_output() {
     );
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("n".to_owned(), DataType::BigInt)],
+        &[("n".into(), DataType::BigInt)],
         &[vec![Value::Int64(1)]],
         1,
         None,
@@ -342,7 +342,7 @@ fn should_fold_selected_numeric_view_representations() {
         for view in views {
             let batch = TypedBatch::from_views(
                 &controls,
-                &[("n".to_owned(), data_type.clone())],
+                &[("n".into(), data_type.clone())],
                 &[view],
                 3,
                 Some(&[2, 0, 2, 1]),

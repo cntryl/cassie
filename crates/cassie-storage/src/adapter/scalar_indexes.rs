@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator};
 use cassie_core::catalog::declarations::IndexKind;
-use cassie_core::types::{self, Value};
+use cassie_core::types::{self, ColumnName, Value};
 use cassie_sql::catalog_declarations::IndexMeta;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -46,7 +46,8 @@ pub struct ScalarIndexScanHit {
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
-type EvaluateScalarExpression = fn(&str, &str, &[(String, Value)]) -> Result<Value, CassieError>;
+type EvaluateScalarExpression =
+    fn(&str, &str, &[(ColumnName, Value)]) -> Result<Value, CassieError>;
 
 struct ScalarExpressionHook<'a> {
     index_name: &'a str,
@@ -64,7 +65,7 @@ impl ScalarExpressionEvaluator for ScalarExpressionHook<'_> {
     fn evaluate(
         &self,
         stored_expression: &str,
-        row: &[(String, Value)],
+        row: &[(ColumnName, Value)],
     ) -> Result<Value, CassieError> {
         (self.evaluate)(self.index_name, stored_expression, row)
     }
@@ -589,7 +590,7 @@ impl Midge {
         index: &IndexMeta,
         payload: &serde_json::Value,
         row_schema: &RowSchema,
-        evaluate: impl FnOnce(&str, &str, Vec<(String, Value)>) -> Result<bool, E>,
+        evaluate: impl FnOnce(&str, &str, Vec<(ColumnName, Value)>) -> Result<bool, E>,
     ) -> Result<bool, E>
     where
         E: From<crate::StorageError>,
@@ -715,7 +716,7 @@ pub fn canonical_field_value(
         .map(serde_json::Value::String)
 }
 
-fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(String, Value)> {
+fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(ColumnName, Value)> {
     let Some(object) = payload.as_object() else {
         return Vec::new();
     };
@@ -725,7 +726,7 @@ fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(S
             let data_type = row_schema
                 .active_field(field)
                 .map(|field_meta| field_meta.data_type.flattened());
-            (field.clone(), json_to_query_value(value, data_type))
+            (field.into(), json_to_query_value(value, data_type))
         })
         .collect()
 }

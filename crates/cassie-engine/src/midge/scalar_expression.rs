@@ -8,7 +8,7 @@ use cassie_storage::{ScalarExpressionEvaluationError, ScalarExpressionEvaluator,
 use crate::catalog::IndexMeta;
 use crate::executor::filter;
 use crate::sql::ast::Expr;
-use crate::types::{DataType, FieldSchema, Schema, Value};
+use crate::types::{ColumnName, DataType, FieldSchema, Schema, Value};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::Midge;
 
@@ -26,7 +26,7 @@ impl ScalarExpressionEvaluator for EngineScalarExpressionEvaluator<'_> {
     fn evaluate(
         &self,
         stored_expression: &str,
-        row: &[(String, Value)],
+        row: &[(ColumnName, Value)],
     ) -> Result<Value, CassieError> {
         evaluate_expression(self.index_name, stored_expression, row)
     }
@@ -93,7 +93,7 @@ pub(crate) fn catalog_expression_is_jsonb(raw: &str, schema: &Schema) -> Result<
 pub(crate) fn evaluate_stored_expression(
     index_name: &str,
     stored_expression: &str,
-    row: &[(String, Value)],
+    row: &[(ColumnName, Value)],
 ) -> Result<Value, StorageError> {
     evaluate_expression(index_name, stored_expression, row)
         .map_err(|error| StorageError::EngineCallback(Box::new(error)))
@@ -102,7 +102,7 @@ pub(crate) fn evaluate_stored_expression(
 pub(crate) fn evaluate_stored_predicate(
     index_name: &str,
     stored_predicate: &str,
-    row: Vec<(String, Value)>,
+    row: Vec<(ColumnName, Value)>,
 ) -> Result<bool, StorageError> {
     evaluate_predicate(index_name, stored_predicate, row)
         .map_err(|error| StorageError::EngineCallback(Box::new(error)))
@@ -111,7 +111,7 @@ pub(crate) fn evaluate_stored_predicate(
 fn evaluate_expression(
     index_name: &str,
     raw: &str,
-    row: &[(String, Value)],
+    row: &[(ColumnName, Value)],
 ) -> Result<Value, CassieError> {
     let expression: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(
@@ -125,7 +125,7 @@ fn evaluate_expression(
 fn evaluate_predicate(
     index_name: &str,
     raw: &str,
-    row: Vec<(String, Value)>,
+    row: Vec<(ColumnName, Value)>,
 ) -> Result<bool, CassieError> {
     let predicate: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(

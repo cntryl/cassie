@@ -14,6 +14,8 @@ mod support_temp_dirs;
 #[path = "everyday_queries/fixture.rs"]
 mod fixture;
 
+#[path = "everyday_queries/documents.rs"]
+mod documents;
 #[path = "everyday_queries/reads.rs"]
 mod reads;
 #[path = "everyday_queries/writes.rs"]

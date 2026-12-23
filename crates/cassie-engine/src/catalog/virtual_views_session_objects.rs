@@ -9,7 +9,7 @@ use crate::app::CassieSession;
 use crate::catalog::Catalog;
 use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 
 const CURSORS: &str = "pg_catalog.pg_cursors";
 const PREPARED: &str = "pg_catalog.pg_prepared_statements";
@@ -91,8 +91,8 @@ pub(super) fn rows(name: &str, session: Option<&CassieSession>) -> Option<Vec<Vi
                         text("parameter_types", &array_text(&parameters)),
                         text("result_types", &array_text(&prepared.result_types)),
                         boolean("from_sql", prepared.wire_id.is_none()),
-                        ("generic_plans".to_string(), Value::Int64(0)),
-                        ("custom_plans".to_string(), Value::Int64(0)),
+                        ("generic_plans".into(), Value::Int64(0)),
+                        ("custom_plans".into(), Value::Int64(0)),
                     ]
                 })
                 .collect()
@@ -104,17 +104,17 @@ fn array_text(items: &[String]) -> String {
     format!("{{{}}}", items.join(","))
 }
 
-fn text(name: &str, value: &str) -> (String, Value) {
-    (name.to_string(), Value::String(value.to_string()))
+fn text(name: &str, value: &str) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::String(value.to_string()))
 }
 
-fn boolean(name: &str, value: bool) -> (String, Value) {
-    (name.to_string(), Value::Bool(value))
+fn boolean(name: &str, value: bool) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::Bool(value))
 }
 
-fn timestamp(name: &str, micros: i64) -> (String, Value) {
+fn timestamp(name: &str, micros: i64) -> (ColumnName, Value) {
     (
-        name.to_string(),
+        name.to_string().into(),
         Value::Typed(TypedValue::TimestampTz(micros)),
     )
 }
@@ -122,9 +122,9 @@ fn timestamp(name: &str, micros: i64) -> (String, Value) {
 pub(in crate::catalog) fn optional_timestamp_value(
     name: &str,
     value: Option<i64>,
-) -> (String, Value) {
+) -> (ColumnName, Value) {
     (
-        name.to_string(),
+        name.to_string().into(),
         value.map_or(Value::Null, |micros| {
             let postgres_epoch_offset =
                 crate::types::extended::temporal::calendar::UNIX_TO_POSTGRES_SECS

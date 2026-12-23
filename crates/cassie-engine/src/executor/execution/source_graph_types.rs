@@ -9,6 +9,7 @@ use crate::types::extended::numeric::math;
 use crate::types::extended::numeric::Numeric;
 use crate::types::graph::{ElementRef, GraphDescriptors, KeyPart, Path};
 use crate::types::typed::TypedValue;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, grown_capacity, lookup_bytes, mul, value_clone_bytes};
 use cassie_runtime::CassieError;
@@ -78,7 +79,7 @@ fn row_bytes(names: &[&str]) -> Result<usize, QueryError> {
     Ok(add(
         size_of::<BatchRow>() + 64,
         add(
-            mul(names.len(), 2 * size_of::<(String, Value)>())?,
+            mul(names.len(), 2 * size_of::<(ColumnName, Value)>())?,
             add(names_bytes, lookup_bytes(names.len(), names_bytes)?)?,
         )?,
     )?)
@@ -99,7 +100,7 @@ fn row(columns: Vec<(&str, Value)>) -> BatchRow {
     BatchRow::new(
         columns
             .into_iter()
-            .map(|(name, value)| (name.to_owned(), value))
+            .map(|(name, value)| (name.into(), value))
             .collect(),
     )
 }

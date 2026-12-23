@@ -95,12 +95,13 @@ fn probe_loaded_phase(phase: JoinRetentionPhase) -> Result<JoinResult, CassieErr
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let text_key = phase == JoinRetentionPhase::HashBuild;
     let left = loaded_join_side(text_key, "left");
     let right = loaded_join_side(text_key, "right");
-    let left_template = BatchRow::new(vec![("left.key".to_owned(), Value::Null)]);
-    let right_template = BatchRow::new(vec![("right.key".to_owned(), Value::Null)]);
+    let left_template = BatchRow::new(vec![("left.key".into(), Value::Null)]);
+    let right_template = BatchRow::new(vec![("right.key".into(), Value::Null)]);
     let on = Expr::Binary {
         left: Box::new(Expr::Column("left.key".to_owned())),
         op: BinaryOp::Eq,

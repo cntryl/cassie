@@ -5,8 +5,10 @@ use std::sync::Arc;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;
 
+use super::batch::LeaseAttacher;
+use super::source_rows::RowQualifier;
 use super::{
-    check_timeout, qualify_batches, qualify_row, source_collection, Batch, BatchRow, QueryError,
+    check_timeout, qualify_batches, source_collection, Batch, BatchRow, QueryError,
     SourceExecutionEnv,
 };
 
@@ -20,24 +22,24 @@ pub(super) fn qualify_owned(
         return Ok(qualify_batches(batches, qualifier));
     }
     check_timeout(env.controls)?;
-    let bytes = batches.iter().flatten().filter(|row| owned(row)).try_fold(
+    let bytes = add(
         size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
-        |bytes, row| {
-            add(
-                bytes,
-                source_collection::row_qualification_bytes(qualifier, row)?,
-            )
-        },
+        source_collection::rows_qualification_bytes(
+            qualifier,
+            batches.iter().flatten().filter(|row| owned(row)),
+        )?,
     )?;
     let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
     let _scratch = source_collection::qualification_scratch(env, qualifier)?;
+    let mut qualifier = RowQualifier::new(qualifier);
+    let mut attacher = LeaseAttacher::new(env.controls, memory);
     for row in batches.iter_mut().flatten() {
         check_timeout(env.controls)?;
         let retain = owned(row);
         let previous = std::mem::replace(row, BatchRow::from_projected_values(Vec::new()));
-        *row = qualify_row(previous, qualifier);
+        *row = qualifier.qualify(previous);
         if retain {
-            row.attach_operator_memory(env.controls, Arc::clone(&memory))?;
+            attacher.attach(row)?;
         }
     }
     check_timeout(env.controls)?;

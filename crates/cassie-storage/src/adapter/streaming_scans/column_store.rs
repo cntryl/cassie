@@ -3,10 +3,10 @@ use super::{
     check_controls, key_encoding, AccountedDocument, CassieError, DocumentRef, Midge,
     MidgeRowCursor,
 };
-use crate::adapter::column_store::column_payload_logical_len;
 use crate::adapter::column_store::validation::{
     decode_field, decode_marker, field_is_required, missing_field,
 };
+use crate::adapter::column_store::{column_payload_logical_len, decoded_json_field_bytes};
 use crate::adapter::StorageRequestContext;
 
 impl MidgeRowCursor {
@@ -25,7 +25,7 @@ impl MidgeRowCursor {
             self.projection.as_ref(),
             false,
             raw_key.len(),
-            0,
+            0_usize,
         )?;
         let mut memory = controls.reserve_query_memory(base_bytes)?;
         let Some(id) = key_encoding::utf8_suffix_after_prefix(raw_key, &self.prefix) else {
@@ -67,7 +67,7 @@ impl MidgeRowCursor {
                 field.data_type,
                 cassie_core::types::DataType::Json | cassie_core::types::DataType::Jsonb
             ) {
-                cassie_core::request::accounted::json::serialized_decode_bytes(logical_len)?
+                decoded_json_field_bytes(&raw, &mut memory)?
             } else {
                 logical_len
                     .checked_mul(decode_expansion_factor(&field.data_type))

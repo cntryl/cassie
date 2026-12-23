@@ -54,7 +54,7 @@ pub(super) fn attach(batches: &mut [Batch], types: &HashMap<String, DataType>) {
     let positional: std::sync::Arc<Vec<DataType>> = row
         .entries()
         .iter()
-        .map(|(name, _)| types.get(name).cloned().unwrap_or(DataType::Null))
+        .map(|(name, _)| types.get(name.as_str()).cloned().unwrap_or(DataType::Null))
         .collect::<Vec<_>>()
         .into();
     for row in batches.iter_mut().flatten() {

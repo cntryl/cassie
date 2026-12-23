@@ -1,17 +1,14 @@
-use super::{
-    document_to_row, field_data_type, json_to_typed_value, json_to_value,
-    projected_document_matches, projected_field_value, push_row_identity, typed_row, Cassie,
-    CollectionSchema, ProjectedDocumentFilter,
-};
+use super::row_template::RowTemplate;
+use super::{projected_document_matches, Cassie, CollectionSchema, ProjectedDocumentFilter};
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
-use crate::types::{row_identity::is_identity_reference, Value};
+use crate::types::row_identity::is_identity_reference;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{AccountedDocument, DocumentRef};
 
-mod accounting;
+pub(super) mod accounting;
 mod proven;
 pub(crate) use accounting::identifier_scratch_bytes;
 pub(crate) use proven::own_proven_document;
@@ -22,10 +19,20 @@ pub(super) enum InputBatch {
 }
 
 impl InputBatch {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         match self {
             Self::Accounted(documents) => documents.len(),
             Self::Owned(documents) => documents.len(),
+        }
+    }
+
+    pub(super) fn accounted_bytes(&self) -> usize {
+        match self {
+            Self::Accounted(documents) => documents
+                .iter()
+                .map(AccountedDocument::accounted_bytes)
+                .sum(),
+            Self::Owned(_) => 0,
         }
     }
 
@@ -37,19 +44,10 @@ impl InputBatch {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Shape<'a> {
-    Full,
-    Projected {
-        fields: &'a [String],
-        filter: Option<&'a ProjectedDocumentFilter>,
-    },
-}
-
 pub(super) struct Request<'a> {
-    pub(super) schema: Option<&'a CollectionSchema>,
+    pub(super) rows: &'a RowTemplate,
+    pub(super) filter: Option<&'a ProjectedDocumentFilter>,
     pub(super) controls: &'a QueryExecutionControls,
-    pub(super) shape: Shape<'a>,
     pub(super) parallel: bool,
     #[cfg(test)]
     pub(super) after_row: Option<&'a (dyn Fn() + Sync)>,
@@ -60,114 +58,28 @@ pub(super) struct ConvertedBatches {
     pub(super) memory: QueryMemoryReservation,
 }
 
-pub(crate) fn projected_row_bytes(
+/// Builds one row under its own reservation; `rows` stays charged to its owner.
+pub(crate) fn own_document(
     document: &DocumentRef,
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> Result<usize, CassieError> {
-    accounting::projected_row_bytes(document, fields, schema)
-}
-
-pub(crate) fn full_row_bytes(
-    document: &DocumentRef,
-    schema: Option<&CollectionSchema>,
-) -> Result<usize, CassieError> {
-    accounting::row_bytes(document, schema, Shape::Full)
-}
-
-pub(super) fn visit_full_document(
-    document: &DocumentRef,
-    schema: Option<&CollectionSchema>,
+    rows: &RowTemplate,
     controls: &QueryExecutionControls,
-    visit: &mut impl FnMut(&super::BatchRow) -> Result<(), QueryError>,
-) -> Result<(), QueryError> {
-    let (_memory, row) = own_full_document(document, schema, controls)?;
-    visit(&row)
+) -> Result<(QueryMemoryReservation, BatchRow), QueryError> {
+    own_payload(&document.id, &document.payload, rows, controls)
 }
 
-pub(crate) fn own_full_document(
-    document: &DocumentRef,
-    schema: Option<&CollectionSchema>,
-    controls: &QueryExecutionControls,
-) -> Result<(QueryMemoryReservation, super::BatchRow), QueryError> {
-    check_controls(controls)?;
-    let mut memory = controls.reserve_query_memory(
-        accounting::full_document_identifier_scratch(document, schema)?,
-    )?;
-    memory.try_grow(full_row_bytes(document, schema)?)?;
-    check_controls(controls)?;
-    let row = super::hydrate_character_arrays(document_to_row(document, schema), controls)?;
-    check_controls(controls)?;
-    Ok((memory, row))
-}
-
-/// Own only the selected columns of an existing payload, keeping input bytes borrowed.
-pub(crate) fn own_projected_document(
+/// As [`own_document`], keeping the payload borrowed.
+pub(crate) fn own_payload(
     id: &str,
     payload: &serde_json::Value,
-    fields: &[String],
-    schema: &CollectionSchema,
+    rows: &RowTemplate,
     controls: &QueryExecutionControls,
-) -> Result<(QueryMemoryReservation, super::BatchRow), QueryError> {
+) -> Result<(QueryMemoryReservation, BatchRow), QueryError> {
     check_controls(controls)?;
-    let identifier_width = fields
-        .iter()
-        .map(String::len)
-        .max()
-        .unwrap_or_default()
-        .max(crate::types::row_identity::ROW_IDENTITY_COLUMN.len());
-    let schema = Some(schema);
-    let mut memory =
-        controls.reserve_query_memory(identifier_scratch_bytes(identifier_width, schema)?)?;
-    memory.try_grow(accounting::borrowed_row_bytes(
-        id,
-        payload,
-        schema,
-        Shape::Projected {
-            fields,
-            filter: None,
-        },
-    )?)?;
-    memory.try_grow(projected_lookup_bytes(fields, schema)?)?;
+    let memory = controls.reserve_query_memory(rows.row_bytes(id, payload)?)?;
     check_controls(controls)?;
-    let row = projected_payload_to_row(id, payload, fields, schema);
+    let row = super::hydrate_character_arrays(rows.row(id, payload), controls)?;
     check_controls(controls)?;
     Ok((memory, row))
-}
-
-pub(crate) fn projected_document_to_row(
-    document: &DocumentRef,
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> BatchRow {
-    projected_payload_to_row(&document.id, &document.payload, fields, schema)
-}
-
-fn projected_payload_to_row(
-    id: &str,
-    payload: &serde_json::Value,
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> BatchRow {
-    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
-    let mut row = Vec::with_capacity(fields.len() + 2);
-    push_row_identity(&mut row, id);
-    let object = payload.as_object();
-    for field in fields {
-        if is_identity_reference(field, schema_has_id) {
-            continue;
-        }
-        let value = object
-            .and_then(|object| projected_field_value(object, field))
-            .map_or(Value::Null, |value| {
-                field_data_type(schema, field).map_or_else(
-                    || json_to_value(value),
-                    |data_type| json_to_typed_value(value, data_type),
-                )
-            });
-        row.push((field.clone(), value));
-    }
-    typed_row(BatchRow::from_projected_values(row), schema)
 }
 
 pub(super) fn projected_value_heap(
@@ -187,22 +99,6 @@ pub(super) fn projected_value_heap(
     })
 }
 
-pub(crate) fn projected_lookup_bytes(
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> Result<usize, CassieError> {
-    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
-    let mut count = 1;
-    let mut names = crate::types::row_identity::ROW_IDENTITY_COLUMN.len();
-    for field in fields {
-        if !crate::types::row_identity::is_identity_reference(field, schema_has_id) {
-            count = accounting::add(count, 1)?;
-            names = accounting::add(names, field.len())?;
-        }
-    }
-    lookup_bytes(count, names)
-}
-
 pub(super) fn lookup_bytes(entries: usize, names_bytes: usize) -> Result<usize, CassieError> {
     accounting::add(
         accounting::hash_table_bytes::<(String, usize)>(entries)?,
@@ -220,66 +116,70 @@ pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), Qu
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum FallbackReport {
-    Record,
-    // A cursor-driven scan may convert one row per call. Its opener already
-    // recorded the single serial scan, so there is nothing to report here.
-    AlreadyRecorded,
+/// How the pages of one scan were converted, reported once for the scan.
+#[derive(Default)]
+pub(super) struct ConversionReport {
+    workers: usize,
+    batches: usize,
+    rows: usize,
+}
+
+impl ConversionReport {
+    pub(super) fn record(&self, cassie: &Cassie) {
+        if self.workers < 2 {
+            cassie.runtime.record_parallel_scan_fallback();
+        } else {
+            cassie
+                .runtime
+                .record_parallel_scan(self.workers, self.batches, self.rows);
+        }
+    }
 }
 
 pub(super) fn convert(
     cassie: &Cassie,
     inputs: Vec<InputBatch>,
     request: &Request<'_>,
+    report: &mut ConversionReport,
 ) -> Result<ConvertedBatches, QueryError> {
-    convert_with_fallback_report(cassie, inputs, request, FallbackReport::Record)
-}
-
-pub(super) fn convert_with_fallback_report(
-    cassie: &Cassie,
-    inputs: Vec<InputBatch>,
-    request: &Request<'_>,
-    fallback_report: FallbackReport,
-) -> Result<ConvertedBatches, QueryError> {
-    let record_fallback = || {
-        if matches!(fallback_report, FallbackReport::Record) {
-            cassie.runtime.record_parallel_scan_fallback();
-        }
+    check_controls(request.controls)?;
+    let worker_limit = worker_limit(cassie, request);
+    let workers = worker_limit.min(inputs.len());
+    let mut memory = request
+        .controls
+        .reserve_query_memory(accounting::conversion_bytes(&inputs, request, workers)?)?;
+    check_controls(request.controls)?;
+    let input_rows = inputs.iter().map(InputBatch::len).sum::<usize>();
+    let guard = if workers < 2 {
+        None
+    } else {
+        cassie.runtime.try_acquire_operator_workers(worker_limit)
+    };
+    let batches = if let Some(guard) = guard {
+        let workers = guard.workers().min(inputs.len());
+        let batches = convert_parallel(inputs, request, workers)?;
+        report.workers = report.workers.max(workers);
+        batches
+    } else {
+        convert_serial(inputs, request)?
     };
     check_controls(request.controls)?;
-    // Reserve identifier resolution scratch before the estimator or row builder parses names.
-    let worker_limit = if request.parallel {
+    let rows = batches.iter().map(Vec::len).sum::<usize>();
+    report.batches += batches.len();
+    report.rows += rows;
+    if rows < input_rows {
+        // Rows the filter rejected were admitted before they were compared.
+        memory.shrink_to(accounting::converted_bytes(&batches)?.min(memory.bytes()));
+    }
+    Ok(ConvertedBatches { batches, memory })
+}
+
+pub(super) fn worker_limit(cassie: &Cassie, request: &Request<'_>) -> usize {
+    if request.parallel {
         cassie.runtime.limits().parallel_scan_workers.max(1)
     } else {
         1
-    };
-    let workers = worker_limit.min(inputs.len());
-    let scratch = accounting::identifier_scratch(&inputs, request, workers)?;
-    let mut memory = request.controls.reserve_query_memory(scratch)?;
-    memory.try_grow(accounting::conversion_bytes(&inputs, request, workers)?)?;
-    check_controls(request.controls)?;
-    let batches = if workers < 2 {
-        let batches = convert_serial(inputs, request)?;
-        check_controls(request.controls)?;
-        record_fallback();
-        batches
-    } else if let Some(worker_guard) = cassie.runtime.try_acquire_operator_workers(worker_limit) {
-        let workers = worker_guard.workers().min(inputs.len());
-        let batches = convert_parallel(inputs, request, workers)?;
-        check_controls(request.controls)?;
-        let rows = batches.iter().map(Vec::len).sum::<usize>();
-        cassie
-            .runtime
-            .record_parallel_scan(workers, batches.len(), rows);
-        batches
-    } else {
-        let batches = convert_serial(inputs, request)?;
-        check_controls(request.controls)?;
-        record_fallback();
-        batches
-    };
-    Ok(ConvertedBatches { batches, memory })
+    }
 }
 
 fn convert_serial(
@@ -301,13 +201,11 @@ fn convert_batch(input: &InputBatch, request: &Request<'_>) -> Result<Batch, Que
     for index in 0..input.len() {
         check_controls(request.controls)?;
         let document = input.document(index);
-        let row = match request.shape {
-            Shape::Full => Some(document_to_row(document, request.schema)),
-            Shape::Projected { fields, filter } => filter
-                .is_none_or(|filter| projected_document_matches(&document.payload, filter))
-                .then(|| projected_document_to_row(document, fields, request.schema)),
-        };
-        if let Some(row) = row {
+        if request
+            .filter
+            .is_none_or(|filter| projected_document_matches(&document.payload, filter))
+        {
+            let row = request.rows.document_row(document);
             rows.push(super::hydrate_character_arrays(row, request.controls)?);
         }
         #[cfg(test)]
@@ -380,8 +278,15 @@ pub(super) fn convert_owned(
         documents.len(),
         std::mem::size_of::<InputBatch>(),
     )?)?;
+    let shared = request
+        .controls
+        .reserve_query_memory(request.rows.shared_bytes()?)?;
     let inputs = documents.into_iter().map(InputBatch::Owned).collect();
-    convert(cassie, inputs, request)
+    let mut report = ConversionReport::default();
+    let mut converted = convert(cassie, inputs, request, &mut report)?;
+    converted.memory.absorb(shared);
+    report.record(cassie);
+    Ok(converted)
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 }
 
 fn row(id: i64) -> BatchRow {
-    BatchRow::new(vec![("id".to_owned(), Value::Int64(id))])
+    BatchRow::new(vec![("id".into(), Value::Int64(id))])
 }
 
 #[test]

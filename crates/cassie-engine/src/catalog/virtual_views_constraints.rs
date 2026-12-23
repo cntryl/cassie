@@ -5,7 +5,7 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, FieldConstraint,
     IndexKind,
 };
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 
 use super::VirtualRow;
 
@@ -448,7 +448,7 @@ fn key_column_usage_row(
         string("constraint_name", constraint_name),
         int_value("ordinal_position", i64::from(ordinal_position)),
         (
-            "position_in_unique_constraint".to_string(),
+            "position_in_unique_constraint".into(),
             unique_position.map_or(Value::Null, |value| Value::Int64(i64::from(value))),
         ),
     ]
@@ -481,7 +481,7 @@ fn pg_constraint_row(
         ),
         string("contype", constraint_type),
         (
-            "conindid".to_string(),
+            "conindid".into(),
             if matches!(constraint_type, "p" | "u") {
                 catalog
                     .get_index(collection, constraint_name)
@@ -493,7 +493,7 @@ fn pg_constraint_row(
             },
         ),
         (
-            "conindid_oid".to_string(),
+            "conindid_oid".into(),
             if matches!(constraint_type, "p" | "u") {
                 catalog
                     .get_index(collection, constraint_name)
@@ -669,20 +669,20 @@ fn int(name: &str) -> (String, DataType) {
     (name.to_string(), DataType::Int)
 }
 
-fn string(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_string(), Value::String(value.into()))
+fn string(name: &str, value: impl Into<String>) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::String(value.into()))
 }
 
-fn int_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_string(), Value::Int64(value))
+fn int_value(name: &str, value: i64) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::Int64(value))
 }
 
 fn bool(name: &str) -> (String, DataType) {
     (name.to_string(), DataType::Boolean)
 }
 
-fn bool_value(name: &str, value: bool) -> (String, Value) {
-    (name.to_string(), Value::Bool(value))
+fn bool_value(name: &str, value: bool) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::Bool(value))
 }
 
 fn row_sort_key(row: &VirtualRow) -> String {

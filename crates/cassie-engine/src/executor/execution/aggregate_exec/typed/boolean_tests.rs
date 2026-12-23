@@ -43,7 +43,7 @@ fn should_merge_boolean_typed_states_given_empty_null_and_mixed_partials_when_ev
                 for values in [&values[..split], &values[split..], &[]] {
                     let batch = TypedBatch::from_columns(
                         &controls,
-                        &[("flag".to_owned(), DataType::Boolean)],
+                        &[("flag".into(), DataType::Boolean)],
                         &[values.to_vec()],
                         values.len(),
                         None,
@@ -75,7 +75,7 @@ fn should_release_boolean_typed_owners_given_cancellation_when_a_partition_is_co
     );
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("flag".to_owned(), DataType::Boolean)],
+        &[("flag".into(), DataType::Boolean)],
         &[vec![Value::Bool(false), Value::Bool(true)]],
         2,
         None,
@@ -133,7 +133,7 @@ fn should_cancel_boolean_typed_input_after_the_last_transition() {
     );
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("flag".to_owned(), DataType::Boolean)],
+        &[("flag".into(), DataType::Boolean)],
         &[vec![Value::Bool(false)]],
         1,
         None,

@@ -1,14 +1,18 @@
 use super::{
     evaluate_expression_index_values, ScalarExpressionEvaluationError, ScalarExpressionEvaluator,
 };
-use cassie_core::types::Value;
+use cassie_core::types::{ColumnName, Value};
 
 struct Evaluator;
 
 impl ScalarExpressionEvaluator for Evaluator {
     type Error = &'static str;
 
-    fn evaluate(&self, expression: &str, row: &[(String, Value)]) -> Result<Value, Self::Error> {
+    fn evaluate(
+        &self,
+        expression: &str,
+        row: &[(ColumnName, Value)],
+    ) -> Result<Value, Self::Error> {
         match expression {
             "integer" => Ok(row[0].1.clone()),
             "null" => Ok(Value::Null),

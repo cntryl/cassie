@@ -1,0 +1,287 @@
+//! The columns a query can read from its base tables, so a scan leaves the
+//! others in storage.
+
+use std::collections::HashSet;
+use std::ops::ControlFlow;
+
+use super::plan_inspection::SearchFields;
+use super::{Expr, LogicalPlan, QuerySource, Value};
+use crate::sql::ast::{
+    CommonTableExpression, CteQuery, FunctionCall, OrderExpr, ParsedStatement, QueryStatement,
+    SelectItem, SelectStatement, WindowFunctionCall,
+};
+use crate::sql::ColumnIdentifierPath;
+
+#[cfg(test)]
+#[path = "source_columns_tests.rs"]
+mod tests;
+
+/// Every name the query mentions, whichever relation it belongs to. A scan
+/// that keeps the columns with these names keeps all that the query can read.
+pub(in crate::executor::execution) struct SourceColumns {
+    names: HashSet<String>,
+}
+
+impl SourceColumns {
+    /// `None` when the query needs whole rows, or might.
+    pub(super) fn of(plan: &LogicalPlan, params: &[Value]) -> Option<Self> {
+        let search = SearchFields::for_plan(plan, params);
+        if search.needs_corpus() || !search.snippets.is_empty() {
+            return None;
+        }
+        let mut references = References::default();
+        let read = references.plan(plan);
+        // A relation's own name reads its whole row.
+        if read.is_break() || !references.relations.is_disjoint(&references.unqualified) {
+            return None;
+        }
+        Some(Self {
+            names: references.names,
+        })
+    }
+
+    pub(super) fn reads(&self, stored_name: &str) -> bool {
+        self.names
+            .contains(&ColumnIdentifierPath::stored_field_key(stored_name))
+            || self.names.contains(stored_name)
+    }
+}
+
+#[derive(Default)]
+struct References {
+    names: HashSet<String>,
+    unqualified: HashSet<String>,
+    relations: HashSet<String>,
+}
+
+/// Breaks at a reference that needs whole rows.
+type Read = ControlFlow<()>;
+
+impl References {
+    fn plan(&mut self, plan: &LogicalPlan) -> Read {
+        self.source(&plan.source)?;
+        self.items(&plan.projection)?;
+        self.expressions(&plan.distinct_on)?;
+        self.expressions(&plan.group_by)?;
+        self.expressions(plan.filter.iter().chain(&plan.having))?;
+        self.expressions(plan.limit.iter().chain(&plan.offset))?;
+        self.order(&plan.order)?;
+        self.ctes(&plan.ctes)?;
+        plan.set
+            .as_ref()
+            .map_or(Read::Continue(()), |set| self.select(&set.right))
+    }
+
+    fn select(&mut self, select: &SelectStatement) -> Read {
+        self.items(&select.projection)?;
+        self.select_input(select)
+    }
+
+    fn select_input(&mut self, select: &SelectStatement) -> Read {
+        self.source(&select.source)?;
+        self.expressions(&select.distinct_on)?;
+        self.expressions(&select.group_by)?;
+        self.expressions(select.filter.iter().chain(&select.having))?;
+        self.expressions(select.limit.iter().chain(&select.offset))?;
+        self.order(&select.order)?;
+        self.ctes(&select.ctes)?;
+        select
+            .set
+            .as_ref()
+            .map_or(Read::Continue(()), |set| self.select(&set.right))
+    }
+
+    fn statement(&mut self, statement: &ParsedStatement) -> Read {
+        match &statement.statement {
+            QueryStatement::Select(select) => self.select(select),
+            _ => Read::Break(()),
+        }
+    }
+
+    fn ctes(&mut self, ctes: &[CommonTableExpression]) -> Read {
+        for cte in ctes {
+            if cte.search.is_some() || cte.cycle.is_some() {
+                return Read::Break(());
+            }
+            match &cte.query {
+                CteQuery::Simple(statement) => self.statement(statement)?,
+                CteQuery::Recursive {
+                    base, recursive, ..
+                } => {
+                    self.statement(base)?;
+                    self.statement(recursive)?;
+                }
+            }
+        }
+        Read::Continue(())
+    }
+
+    fn source(&mut self, source: &QuerySource) -> Read {
+        match source {
+            QuerySource::Values { rows } => {
+                for row in rows {
+                    self.expressions(row)?;
+                }
+            }
+            QuerySource::Collection(name) => self.relation(&name.to_string()),
+            QuerySource::Cte(name) => self.relation(name),
+            QuerySource::TableSample {
+                source,
+                rate,
+                repeatable,
+                ..
+            } => {
+                self.source(source)?;
+                self.expressions(std::iter::once(rate).chain(repeatable))?;
+            }
+            QuerySource::Aliased {
+                source,
+                alias,
+                column_aliases,
+            } => {
+                // Column aliases rename a relation's columns by position.
+                if !column_aliases.is_empty() {
+                    return Read::Break(());
+                }
+                self.relation(alias);
+                self.source(source)?;
+            }
+            QuerySource::TableFunction {
+                name,
+                function,
+                form,
+                ..
+            } => {
+                if form.is_some() {
+                    return Read::Break(());
+                }
+                self.relation(name);
+                self.function(function)?;
+            }
+            QuerySource::Subquery { alias, select, .. } => {
+                self.relation(alias);
+                self.select(select)?;
+            }
+            QuerySource::Join {
+                left,
+                right,
+                on,
+                using,
+                ..
+            } => {
+                self.source(left)?;
+                self.source(right)?;
+                self.expression(on)?;
+                for name in using {
+                    self.column(name)?;
+                }
+            }
+            QuerySource::SingleRow => {}
+        }
+        Read::Continue(())
+    }
+
+    fn relation(&mut self, name: &str) {
+        self.relations
+            .insert(ColumnIdentifierPath::reference_field_key(name));
+    }
+
+    fn items(&mut self, items: &[SelectItem]) -> Read {
+        for item in items {
+            match item {
+                SelectItem::Wildcard => return Read::Break(()),
+                SelectItem::Column { name, .. } => self.column(name)?,
+                SelectItem::Function { function, .. } => self.function(function)?,
+                SelectItem::Expr { expr, .. } => self.expression(expr)?,
+                SelectItem::WindowFunction { function, .. } => self.window(function)?,
+            }
+        }
+        Read::Continue(())
+    }
+
+    fn window(&mut self, function: &WindowFunctionCall) -> Read {
+        if !counts_rows(&function.name, &function.args) {
+            self.expressions(&function.args)?;
+        }
+        self.expressions(function.filter.as_deref())?;
+        self.expressions(&function.partition_by)?;
+        self.order(&function.order_by)
+    }
+
+    fn function(&mut self, function: &FunctionCall) -> Read {
+        let arguments = if counts_rows(&function.name, &function.args) {
+            &[][..]
+        } else {
+            &function.args[..]
+        };
+        self.expressions(arguments)?;
+        self.expressions(function.filter.as_deref())?;
+        self.order(&function.order_by)
+    }
+
+    fn order(&mut self, order: &[OrderExpr]) -> Read {
+        self.expressions(order.iter().map(|order| &order.expr))
+    }
+
+    fn expressions<'a>(&mut self, expressions: impl IntoIterator<Item = &'a Expr>) -> Read {
+        expressions
+            .into_iter()
+            .try_for_each(|expression| self.expression(expression))
+    }
+
+    fn expression(&mut self, expression: &Expr) -> Read {
+        match expression {
+            Expr::Column(name) => self.column(name),
+            // Some functions take a column's name as text.
+            Expr::StringLiteral(text) => {
+                self.names.insert(text.clone());
+                Read::Continue(())
+            }
+            Expr::Function(function) => self.function(function),
+            // What an EXISTS query selects is never read.
+            Expr::Exists(statement) => match &statement.statement {
+                QueryStatement::Select(select) if select.set.is_none() => {
+                    if !select.projection.iter().any(is_wildcard) {
+                        self.items(&select.projection)?;
+                    }
+                    self.select_input(select)
+                }
+                _ => self.statement(statement),
+            },
+            Expr::Subquery(subquery) => {
+                self.expressions(subquery.operands())?;
+                self.statement(&subquery.query)
+            }
+            _ => expression.try_for_each_child(|child| self.expression(child)),
+        }
+    }
+
+    /// A reference may name a field of a composite column, so every part counts.
+    fn column(&mut self, name: &str) -> Read {
+        let Ok(path) = ColumnIdentifierPath::parse(name) else {
+            return Read::Break(());
+        };
+        if path.final_name() == "*" {
+            return Read::Break(());
+        }
+        if !path.is_qualified() {
+            self.unqualified.insert(path.field_lookup_key());
+        }
+        self.names.insert(path.field_lookup_key());
+        self.names.insert(path.final_name().to_owned());
+        for qualifier in path.namespace_prefix_keys() {
+            self.names
+                .insert(ColumnIdentifierPath::reference_field_key(&qualifier));
+        }
+        Read::Continue(())
+    }
+}
+
+fn is_wildcard(item: &SelectItem) -> bool {
+    matches!(item, SelectItem::Wildcard)
+}
+
+fn counts_rows(name: &str, arguments: &[Expr]) -> bool {
+    name.eq_ignore_ascii_case("count")
+        && matches!(arguments, [Expr::Column(argument)] if argument == "*")
+}

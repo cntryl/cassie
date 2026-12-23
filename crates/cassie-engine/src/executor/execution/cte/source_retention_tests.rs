@@ -24,7 +24,7 @@ fn should_release_cte_source_construction_allowance_after_building_integer_rows(
         _fields_memory: None,
     };
     // Act
-    let output = copy_source_rows(&relation, &controls, Some("seq")).expect("source copy");
+    let output = copy_source_rows(&relation, &controls).expect("source copy");
     let retained = controls.current_query_memory_bytes();
     let slots = output.capacity() * size_of::<BatchRow>();
     let mut actual_body = 0;

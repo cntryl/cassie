@@ -3,10 +3,8 @@ use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
 use crate::runtime::column_batch_metrics::ColumnBatchScanMetrics;
-use crate::types::row_identity::{
-    is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
-};
-use crate::types::{DataType, Value, Vector};
+use crate::types::row_identity::is_row_identity_column;
+use crate::types::{ColumnName, DataType, Value, Vector};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -18,6 +16,7 @@ use cassie_storage::adapter::{
     RowDecode,
 };
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cassie_executor::scan::character_arrays;
@@ -34,13 +33,11 @@ pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
 mod conversion;
-use conversion::FallbackReport;
-pub(crate) use conversion::{
-    full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
-    own_proven_document, projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
-};
+pub(crate) use conversion::{identifier_scratch_bytes, own_document, own_proven_document};
 mod field_lookup;
 mod ordered_projection_accounting;
+mod row_template;
+pub(crate) use row_template::RowTemplate;
 mod stream_open;
 mod typed;
 pub(crate) use field_lookup::field_data_type;
@@ -67,8 +64,9 @@ pub(crate) struct ProjectedDocumentFilter {
 pub(crate) struct ProjectedScanStream<'a> {
     cassie: &'a Cassie,
     cursor: SessionRowCursor,
-    fields: Vec<String>,
-    schema: Option<CollectionSchema>,
+    rows: RowTemplate,
+    _rows_memory: QueryMemoryReservation,
+    page_size: controlled_source::PageSize,
     controls: &'a QueryExecutionControls,
     remaining: usize,
     previous_page_memory: Option<QueryMemoryReservation>,
@@ -76,21 +74,17 @@ pub(crate) struct ProjectedScanStream<'a> {
 
 impl BatchStream for ProjectedScanStream<'_> {
     fn next_batch(&mut self) -> Result<Option<Batch>, QueryError> {
-        self.next_bounded_batch(DEFAULT_BATCH_SIZE, FallbackReport::Record)
+        self.next_bounded_batch(DEFAULT_BATCH_SIZE)
     }
 }
 
 impl ProjectedScanStream<'_> {
-    fn next_bounded_batch(
-        &mut self,
-        max_rows: usize,
-        fallback_report: FallbackReport,
-    ) -> Result<Option<Batch>, QueryError> {
+    fn next_bounded_batch(&mut self, max_rows: usize) -> Result<Option<Batch>, QueryError> {
         self.previous_page_memory = None;
         if self.remaining == 0 {
             return Ok(None);
         }
-        let batch_size = self.remaining.min(DEFAULT_BATCH_SIZE).min(max_rows);
+        let batch_size = self.remaining.min(self.page_size.rows()).min(max_rows);
         let accounted_documents = self
             .cursor
             .next_accounted_documents(&self.cassie.midge, batch_size, self.controls)
@@ -102,43 +96,39 @@ impl ProjectedScanStream<'_> {
         let _input_memory = self
             .controls
             .reserve_query_memory(std::mem::size_of::<conversion::InputBatch>())?;
-        let converted = conversion::convert_with_fallback_report(
+        let page = conversion::InputBatch::Accounted(accounted_documents);
+        self.page_size.observe(&page, self.controls);
+        // The opener recorded this scan as serial.
+        let converted = conversion::convert(
             self.cassie,
-            vec![conversion::InputBatch::Accounted(accounted_documents)],
+            vec![page],
             &conversion::Request {
-                schema: self.schema.as_ref(),
+                rows: &self.rows,
+                filter: None,
                 controls: self.controls,
-                shape: conversion::Shape::Projected {
-                    fields: &self.fields,
-                    filter: None,
-                },
                 parallel: false,
                 #[cfg(test)]
                 after_row: None,
             },
-            fallback_report,
+            &mut conversion::ConversionReport::default(),
         )?;
         self.previous_page_memory = Some(converted.memory);
         Ok(converted.batches.into_iter().next())
     }
 
     pub(crate) fn next_retained_row(&mut self) -> Result<Option<BatchRow>, QueryError> {
-        self.next_retained_row_with_backing(FallbackReport::Record, |_| Ok(0))
+        self.next_retained_row_with_backing(|_| Ok(0))
     }
 
     pub(crate) fn next_retained_row_with_lookup(&mut self) -> Result<Option<BatchRow>, QueryError> {
-        self.next_retained_row_with_backing(
-            FallbackReport::AlreadyRecorded,
-            BatchRow::pending_lookup_bytes,
-        )
+        self.next_retained_row_with_backing(BatchRow::pending_lookup_bytes)
     }
 
     fn next_retained_row_with_backing(
         &mut self,
-        fallback_report: FallbackReport,
         extra_bytes: impl FnOnce(&BatchRow) -> Result<usize, CassieError>,
     ) -> Result<Option<BatchRow>, QueryError> {
-        let Some(mut batch) = self.next_bounded_batch(1, fallback_report)? else {
+        let Some(mut batch) = self.next_bounded_batch(1)? else {
             return Ok(None);
         };
         debug_assert!(batch.len() <= 1);
@@ -212,48 +202,52 @@ pub(crate) fn scan_limit_retained(
         collection,
         limit,
         cassie_storage::adapter::RowTraversal::from_limit(limit),
+        None,
         controls,
     )
 }
 
+/// Reads a collection's rows, whole or with only the declared fields `reads` accepts.
 pub(crate) fn scan_limit_retained_with_traversal(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     collection: &str,
     limit: Option<usize>,
     traversal: cassie_storage::adapter::RowTraversal,
+    reads: Option<&dyn Fn(&str) -> bool>,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), crate::executor::QueryError> {
+    let schema = cassie.catalog.get_schema(collection);
+    let pruned = schema
+        .as_ref()
+        .zip(reads)
+        .filter(|(schema, _)| !schema.fields.is_empty())
+        .map(|(schema, reads)| RowTemplate::declared(schema, reads));
+    let decode = pruned.as_ref().map_or(RowDecode::Full, |rows| {
+        RowDecode::ProjectedHistorical(rows.stored_fields())
+    });
+    let rows = pruned.unwrap_or_else(|| RowTemplate::whole(schema.as_ref()));
     if let Some(cursor) = cassie
-        .open_session_row_cursor_with_traversal(
-            session,
-            collection,
-            RowDecode::Full,
-            traversal,
-            controls,
-        )
+        .open_session_row_cursor_with_traversal(session, collection, decode, traversal, controls)
         .map_err(|error| controlled_storage_error(cassie, controls, error))?
     {
-        let schema = cassie.catalog.get_schema(collection);
-        let source = controlled_source::collect(cassie, cursor, limit, controls)?;
-        let converted = conversion::convert(
+        let converted = controlled_source::read_rows(
             cassie,
-            source.batches,
+            cursor,
+            limit,
             &conversion::Request {
-                schema: schema.as_ref(),
+                rows: &rows,
+                filter: None,
                 controls,
-                shape: conversion::Shape::Full,
                 parallel: !uses_controlled_row_scan(cassie, collection),
                 #[cfg(test)]
                 after_row: None,
             },
         )?;
-        conversion::check_controls(controls)?;
         cassie
             .runtime
             .record_statement_storage_access(controls, "data", false, true);
         record_collection_scan(cassie, collection, schema.as_ref(), &converted.batches);
-        drop(source.memory);
         return Ok((converted.batches, converted.memory));
     }
 
@@ -268,15 +262,14 @@ pub(crate) fn scan_limit_retained_with_traversal(
     cassie
         .runtime
         .record_statement_storage_access(controls, "data", false, true);
-    let schema = cassie.catalog.get_schema(collection);
 
     let converted = conversion::convert_owned(
         cassie,
         document_batches,
         &conversion::Request {
-            schema: schema.as_ref(),
+            rows: &rows,
+            filter: None,
             controls,
-            shape: conversion::Shape::Full,
             parallel: true,
             #[cfg(test)]
             after_row: None,
@@ -350,23 +343,7 @@ pub(crate) fn scan_projected_filtered_with_timings(
             return Ok((result.batches, result.timings));
         }
     }
-    if let Some(fallback) = controlled_projected_row_fallback(cassie, session, request)? {
-        let schema = cassie.catalog.get_schema(request.collection);
-        let converted = conversion::convert(
-            cassie,
-            fallback.batches,
-            &conversion::Request {
-                schema: schema.as_ref(),
-                controls: request.controls,
-                shape: conversion::Shape::Projected {
-                    fields: request.fields,
-                    filter: request.document_filter,
-                },
-                parallel: !uses_controlled_row_scan(cassie, request.collection),
-                #[cfg(test)]
-                after_row: None,
-            },
-        )?;
+    if let Some(converted) = controlled_projected_row_fallback(cassie, session, request)? {
         let batches = converted.batches;
         if has_session_changes
             && has_covering_column_index(cassie, request.collection, request.fields)
@@ -379,7 +356,7 @@ pub(crate) fn scan_projected_filtered_with_timings(
         cassie
             .runtime
             .record_statement_storage_access(request.controls, "data", false, true);
-        drop(fallback.memory);
+        drop(converted.memory);
         return Ok((batches, ScanTimings::default()));
     }
     let (document_batches, raw_timings) = cassie
@@ -527,7 +504,7 @@ fn controlled_projected_row_fallback(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     request: &ProjectedFilteredScanRequest<'_>,
-) -> Result<Option<controlled_source::ControlledInputs>, crate::executor::QueryError> {
+) -> Result<Option<conversion::ConvertedBatches>, crate::executor::QueryError> {
     let Some(mut cursor) = cassie
         .open_session_row_cursor_with_traversal(
             session,
@@ -543,7 +520,21 @@ fn controlled_projected_row_fallback(
     if let Some(filter) = request.column_filter {
         cursor.set_column_pruning(&cassie.midge, filter);
     }
-    controlled_source::collect(cassie, cursor, request.limit, request.controls).map(Some)
+    let schema = cassie.catalog.get_schema(request.collection);
+    controlled_source::read_rows(
+        cassie,
+        cursor,
+        request.limit,
+        &conversion::Request {
+            rows: &RowTemplate::projected(request.fields, schema.as_ref()),
+            filter: request.document_filter,
+            controls: request.controls,
+            parallel: !uses_controlled_row_scan(cassie, request.collection),
+            #[cfg(test)]
+            after_row: None,
+        },
+    )
+    .map(Some)
 }
 
 fn controlled_storage_error(
@@ -631,83 +622,6 @@ fn value_to_json(value: &Value) -> Option<serde_json::Value> {
     }
 }
 
-pub(crate) fn document_to_row(
-    document: &DocumentRef,
-    schema: Option<&CollectionSchema>,
-) -> BatchRow {
-    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
-    let mut row = Vec::new();
-    push_row_identity(&mut row, &document.id);
-    if let Some(obj) = document.payload.as_object() {
-        if let Some(schema) = schema.as_ref() {
-            let mut seen = HashSet::new();
-            for field in &schema.fields {
-                if is_row_identity_column(&field.name) {
-                    continue;
-                }
-                let value = obj.get(&field.name).map_or(Value::Null, |value| {
-                    json_to_typed_value(value, &field.data_type)
-                });
-                row.push((field.name.clone(), value));
-                seen.insert(field.name.clone());
-            }
-            for (k, v) in obj {
-                if seen.contains(k) || is_row_identity_column(k) {
-                    continue;
-                }
-                // When the schema declares no `id` field, `id` names
-                // the internal identity already pushed above, and
-                // `aggregate::columns_from_projection` emits exactly
-                // one column for it. SQL writes cannot store such a
-                // key, but a payload from another write path could;
-                // dropping it keeps the row from being one value
-                // wider than its own column list.
-                if is_identity_reference(k, schema_has_id) {
-                    continue;
-                }
-                row.push((k.clone(), json_to_value(v)));
-            }
-        } else {
-            for (k, v) in obj {
-                if is_identity_reference(k, false) {
-                    continue;
-                }
-                row.push((k.clone(), json_to_value(v)));
-            }
-        }
-    }
-    typed_row(BatchRow::new(row), schema)
-}
-
-/// Every document has an internal identity that Cassie must always be able
-/// to resolve regardless of the user's schema (DML target resolution,
-/// retention, and scored retrieval all depend on it), so it is always
-/// pushed under the reserved `_id` key — and only that key.
-///
-/// A bare `id` never reaches row building on a table that declares no `id`
-/// field: `planner::logical::rewrite_reserved_id_references` renames it to
-/// `_id` at the logical-plan level first. A table that does declare `id`
-/// gets that field pushed as an ordinary column by the caller's own field
-/// loop. Neither case needs a second physical copy of the identity value in
-/// every row, so nothing is stored under `id` here. `SELECT *` resolves its
-/// leading `id` column from this entry at the final result boundary (see
-/// `execution::result::build_select_result`).
-pub(crate) fn push_row_identity(row: &mut Vec<(String, Value)>, document_id: &str) {
-    // Only `_id` is stored physically. Every reference to a bare `id` on a
-    // table without its own `id` field was already rewritten to `_id` at
-    // the logical-plan level (see
-    // `planner::logical::rewrite_reserved_id_references`) before reaching
-    // any code that reads rows, so nothing needs a duplicate `id` entry
-    // here — except the raw `SELECT *` value dump, which resolves it
-    // separately at the final result boundary (see
-    // `execution::result::build_select_result`) instead of paying for a
-    // second copy of the value in every row.
-    row.push((
-        ROW_IDENTITY_COLUMN.to_string(),
-        Value::String(document_id.to_string()),
-    ));
-}
-
 fn projected_document_batches_to_rows(
     cassie: &Cassie,
     document_batches: Vec<Vec<DocumentRef>>,
@@ -720,12 +634,9 @@ fn projected_document_batches_to_rows(
         cassie,
         document_batches,
         &conversion::Request {
-            schema,
+            rows: &RowTemplate::projected(fields, schema),
+            filter: document_filter,
             controls,
-            shape: conversion::Shape::Projected {
-                fields,
-                filter: document_filter,
-            },
             parallel: true,
             #[cfg(test)]
             after_row: None,
@@ -733,12 +644,11 @@ fn projected_document_batches_to_rows(
     )
 }
 
-fn typed_row(mut row: BatchRow, schema: Option<&CollectionSchema>) -> BatchRow {
-    attach_row_types(&mut row, schema);
-    row
-}
-
-pub(crate) fn attach_row_types(row: &mut BatchRow, schema: Option<&CollectionSchema>) {
+/// Declares the types of a collection's rows when their values need them.
+pub(crate) fn attach_types<'a>(
+    rows: impl IntoIterator<Item = &'a mut BatchRow>,
+    schema: Option<&CollectionSchema>,
+) {
     if !schema.is_some_and(|schema| {
         schema.fields.iter().any(|field| {
             matches!(
@@ -749,17 +659,33 @@ pub(crate) fn attach_row_types(row: &mut BatchRow, schema: Option<&CollectionSch
     }) {
         return;
     }
-    let types = row
-        .entries()
-        .iter()
-        .map(|(name, _)| {
-            field_data_type(schema, name)
-                .cloned()
-                .unwrap_or(DataType::Null)
-        })
-        .collect::<Vec<_>>()
-        .into();
-    row.set_data_types(types);
+    let mut last: Option<(Vec<ColumnName>, Arc<Vec<DataType>>)> = None;
+    for row in rows {
+        let names = last.as_ref().map(|(names, _)| names);
+        let same = names.is_some_and(|names| {
+            names.len() == row.entries().len()
+                && names
+                    .iter()
+                    .zip(row.entries())
+                    .all(|(name, (own, _))| name == own)
+        });
+        if !same {
+            let types = row
+                .entries()
+                .iter()
+                .map(|(name, _)| {
+                    field_data_type(schema, name)
+                        .cloned()
+                        .unwrap_or(DataType::Null)
+                })
+                .collect::<Vec<_>>();
+            let names = row.entries().iter().map(|(name, _)| name.clone()).collect();
+            last = Some((names, Arc::new(types)));
+        }
+        if let Some((_, types)) = &last {
+            row.set_data_types(Arc::clone(types));
+        }
+    }
 }
 
 fn projected_document_matches(

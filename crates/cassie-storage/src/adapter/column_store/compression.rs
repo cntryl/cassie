@@ -92,6 +92,23 @@ pub(crate) fn expand_column_field(raw: &[u8]) -> Result<Cow<'_, [u8]>, CassieErr
     Ok(Cow::Owned(expanded))
 }
 
+/// Upper bound for decoding a stored JSON value. A compressed one is expanded to read its
+/// text, within a lease of its own.
+///
+/// # Errors
+///
+/// Returns a resource-limit error, or the defect of a compressed payload.
+pub(crate) fn decoded_json_field_bytes(
+    raw: &[u8],
+    memory: &mut cassie_core::request::RequestMemoryReservation,
+) -> Result<usize, CassieError> {
+    let _expanded = memory.try_sibling(logical_len(raw))?;
+    let compact = expand_column_field(raw)?;
+    Ok(cassie_core::request::accounted::json::embedded_text_bytes(
+        &compact,
+    )?)
+}
+
 /// The byte length a stored value occupies once expanded, without expanding it.
 /// A malformed header reports the stored length; decoding then rejects it.
 pub(crate) fn logical_len(raw: &[u8]) -> usize {

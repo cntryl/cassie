@@ -164,13 +164,13 @@ fn subquery_outer_row(
     let (mut values, mut aliases) = existing_row.clone().into_parts();
     if let Some(alias) = statement.alias.as_deref() {
         for (index, (field, _)) in values.iter().enumerate() {
-            aliases.push((format!("{alias}.{field}"), index));
+            aliases.push((format!("{alias}.{field}").into(), index));
         }
     }
     values.extend(
         excluded_args
             .iter()
-            .map(|(name, value)| (name.clone(), value.clone())),
+            .map(|(name, value)| (name.into(), value.clone())),
     );
     BatchRow::with_aliases(values, aliases)
 }
@@ -316,13 +316,13 @@ fn conflict_existing_row(
     table: &str,
 ) -> BatchRow {
     let mut row = inserted_row_to_batch_row(row_id, schema, payload);
-    crate::executor::scan::attach_row_types(&mut row, Some(schema));
+    crate::executor::scan::attach_types([&mut row], Some(schema));
     let types = row.shared_data_types();
     let (values, mut aliases) = row.into_parts();
     let local_table = crate::catalog::local_name(table);
     for (index, (field, _)) in values.iter().enumerate() {
-        aliases.push((format!("{table}.{field}"), index));
-        aliases.push((format!("{local_table}.{field}"), index));
+        aliases.push((format!("{table}.{field}").into(), index));
+        aliases.push((format!("{local_table}.{field}").into(), index));
     }
     BatchRow::with_aliases(values, aliases).with_optional_data_types(types)
 }

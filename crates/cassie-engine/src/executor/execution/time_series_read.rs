@@ -1,11 +1,10 @@
 use super::{
-    batch, catalog, check_timeout, ensure_query_memory_budget, filter, projection, sort, BatchRow,
-    BinaryOp, Cassie, CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, QuerySource, RowDecode, Value,
+    batch, catalog, check_timeout, filter, projection, sort, BatchRow, BinaryOp, Cassie,
+    CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap, LogicalPlan,
+    QueryError, QuerySource, RowDecode, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
 };
@@ -20,7 +19,7 @@ mod memory;
 mod rows;
 #[cfg(test)]
 mod sort_tests;
-use rows::document_to_row;
+use rows::{document_to_row, RowNames};
 
 pub(super) fn try_execute_time_series_read(
     cassie: &Cassie,
@@ -115,7 +114,7 @@ fn execute_time_series_rows(
         indexed_total_buckets,
         bucket_native,
         fallback_reason,
-        memory: _source_memory,
+        memory: source_memory,
     } = selected;
     check_timeout(context.controls)?;
     sort_time_series_documents(&mut documents, context.timestamp_field);
@@ -128,12 +127,12 @@ fn execute_time_series_rows(
         context.schema,
         context.controls,
     )?;
-    let batches = accounted.batches;
-    let batch_memory = accounted.memory;
+    let mut batches = accounted.batches;
+    batch::settle(context.controls, &mut batches, Some(accounted.memory))?;
+    drop(source_memory);
     let before_filter_buckets =
         count_batch_row_buckets(&batches, context.timestamp_field, context.index);
-    let (mut batches, mut batch_memory) =
-        filter_time_series_batches(batches, batch_memory, context)?;
+    batches = filter_time_series_batches(batches, context)?;
     let (scanned_buckets, skipped_buckets) = time_series_bucket_metrics(
         &batches,
         context.timestamp_field,
@@ -150,45 +149,30 @@ fn execute_time_series_rows(
             user_functions: context.user_functions,
             session: context.session,
         };
-        let cloned_input_memory = ensure_query_memory_budget(context.controls, &batches)?;
-        let sorted_batches =
-            sort::sort_batches_with_controls(batches.clone(), &eval, context.controls)?;
-        let replacement_memory = ensure_query_memory_budget(context.controls, &sorted_batches)?;
-        drop(cloned_input_memory);
-        drop(batch_memory);
-        batches = sorted_batches;
-        batch_memory = replacement_memory;
+        batches = sort::sort_batches_with_controls(batches, &eval, context.controls)?;
     }
-    let cloned_input_memory = ensure_query_memory_budget(context.controls, &batches)?;
-    let projected_output_memory = super::reserve_projection_output_before_building(
+    let output_memory = super::projection_handoff::ProjectionOutputMemory::admit(
         context.controls,
         &batches,
         &context.plan.projection,
     )?;
-    let projected_batches = projection::project_batches(
-        batches.clone(),
+    batches = projection::project_batches(
+        batches,
         &context.plan.projection,
         context.params,
         None,
         context.user_functions,
         context.session,
     )?;
-    drop(cloned_input_memory);
-    drop(batch_memory);
-    batches = projected_batches;
-    batch_memory = projected_output_memory;
+    output_memory.settle(context.controls, &mut batches)?;
     if let Some((offset, limit)) = batch_window(context.plan) {
-        let moved_input_memory = ensure_query_memory_budget(context.controls, &batches)?;
-        let sliced_batches = batch::slice_batches(batches, offset, limit);
-        let replacement_memory = ensure_query_memory_budget(context.controls, &sliced_batches)?;
-        drop(moved_input_memory);
-        drop(batch_memory);
-        batches = sliced_batches;
-        batch_memory = replacement_memory;
+        let directory = memory::directory(&batches, context.controls)?;
+        batches = batch::slice_batches(batches, offset, limit);
+        drop(directory);
+        super::settle_batches(context.controls, &mut batches)?;
     }
     finish_time_series_rows(
         batches,
-        batch_memory,
         context,
         &TimeSeriesReadMetrics {
             scanned_buckets,
@@ -212,12 +196,10 @@ struct TimeSeriesReadMetrics {
 
 fn finish_time_series_rows(
     batches: Vec<batch::Batch>,
-    batch_memory: QueryMemoryReservation,
     context: &TimeSeriesExecutionContext<'_>,
     metrics: &TimeSeriesReadMetrics,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    let (rows, _flatten_memory) = memory::finalize_batches(batches, context.controls)?;
-    drop(batch_memory);
+    let rows = memory::finalize_batches(batches, context.controls)?;
     if metrics.bucket_native {
         context
             .cassie
@@ -261,23 +243,23 @@ fn sort_time_series_documents(documents: &mut Vec<DocumentRef>, timestamp_field:
 
 fn filter_time_series_batches(
     batches: Vec<batch::Batch>,
-    batch_memory: QueryMemoryReservation,
     context: &TimeSeriesExecutionContext<'_>,
-) -> Result<(Vec<batch::Batch>, QueryMemoryReservation), QueryError> {
+) -> Result<Vec<batch::Batch>, QueryError> {
     let Some(filter_expr) = &context.plan.filter else {
-        return Ok((batches, batch_memory));
+        return Ok(batches);
     };
-    let cloned_input_memory = ensure_query_memory_budget(context.controls, &batches)?;
-    let filtered_batches = filter::filter_batches(
-        batches.clone(),
+    let directory = memory::directory(&batches, context.controls)?;
+    let mut batches = filter::filter_batches(
+        batches,
         filter_expr,
         context.params,
         None,
         context.user_functions,
         context.session,
     )?;
-    drop(batch_memory);
-    Ok((filtered_batches, cloned_input_memory))
+    drop(directory);
+    super::settle_batches(context.controls, &mut batches)?;
+    Ok(batches)
 }
 
 fn scan_fields_with_index_fields(

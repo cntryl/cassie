@@ -7,7 +7,7 @@ use crate::sql::functions::CollectionAggregate;
 use crate::types::primitive_copy::{
     copy_primitive_array, OwnedPrimitiveArray, PrimitiveCopyProgress,
 };
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
@@ -39,7 +39,7 @@ enum OutputCopyMode {
 }
 
 struct OutputReplacement {
-    values: Vec<(String, Value)>,
+    values: Vec<(ColumnName, Value)>,
     memory: QueryMemoryReservation,
 }
 
@@ -226,7 +226,7 @@ pub(super) fn null_array_output(
 
 /// Physical values drop before their shared output lease on every error path.
 pub(super) struct OutputRow {
-    values: Vec<(String, Value)>,
+    values: Vec<(ColumnName, Value)>,
     memory: Option<QueryMemoryReservation>,
     controls: QueryExecutionControls,
 }
@@ -267,7 +267,7 @@ impl OutputRow {
                 let bytes = add(
                     mul(
                         self.values.capacity(),
-                        std::mem::size_of::<(String, Value)>(),
+                        std::mem::size_of::<(ColumnName, Value)>(),
                     )?,
                     add(
                         std::mem::size_of::<BatchRow>(),
@@ -414,7 +414,12 @@ pub(super) fn finish_with_observer(
         CollectionAggregate::Array => unreachable!("SQL arrays retain their own finalizer"),
     };
     let bound = output_bound(&values, &context, binary, object)?;
-    let mut memory = json::reserve(context.controls, bound)?;
+    // The encoded elements and the document joined from them. A binary document
+    // is canonicalized first, and admits its decoded form when its text is known.
+    let mut memory = context
+        .controls
+        .map(|controls| controls.reserve_query_memory(mul(bound, if binary { 8 } else { 2 })?))
+        .transpose()?;
     let mut entries = Vec::<EncodedEntry>::new();
     entries.try_reserve_exact(values.len()).map_err(|error| {
         CassieError::ResourceLimit(format!(
@@ -518,7 +523,7 @@ pub(super) fn finish_document_observing(
     // Reuse the still-live construction workspace. Grow before parsing only if
     // actual canonical/entry capacities require more than its original bound.
     let required = add(
-        cassie_runtime::accounted::json::serialized_decode_bytes(document.len())?,
+        cassie_runtime::accounted::json::decoded_text_bytes(document.as_bytes())?,
         add(document.capacity(), entry_bytes)?,
     )?;
     if let Some(memory) = memory.as_mut() {
@@ -584,7 +589,7 @@ enum OutputProgress {
 
 #[cfg(test)]
 fn push_output_observing(
-    values: &mut Vec<(String, Value)>,
+    values: &mut Vec<(ColumnName, Value)>,
     memory: &mut Option<QueryMemoryReservation>,
     controls: &QueryExecutionControls,
     name: &str,
@@ -603,7 +608,7 @@ fn push_output_observing(
 }
 
 fn push_output_mode_observing(
-    values: &mut Vec<(String, Value)>,
+    values: &mut Vec<(ColumnName, Value)>,
     memory: &mut Option<QueryMemoryReservation>,
     controls: &QueryExecutionControls,
     name: &str,
@@ -615,7 +620,7 @@ fn push_output_mode_observing(
         if mode != OutputCopyMode::Ordinary {
             return Err(output_overflow().into());
         }
-        values.push((name.to_owned(), value.clone()));
+        values.push((name.to_owned().into(), value.clone()));
         return Ok(());
     };
     prepare_output_directory(values, memory, controls, progress)?;
@@ -693,12 +698,12 @@ fn push_output_mode_observing(
             _,
         ) => return Err(output_overflow().into()),
     };
-    values.push((name, value));
+    values.push((name.into(), value));
     Ok(())
 }
 
 fn prepare_output_directory(
-    values: &mut Vec<(String, Value)>,
+    values: &mut Vec<(ColumnName, Value)>,
     memory: &mut QueryMemoryReservation,
     controls: &QueryExecutionControls,
     progress: &mut impl FnMut(OutputProgress),
@@ -707,7 +712,7 @@ fn prepare_output_directory(
     let old_capacity = values.capacity();
     if values.len() == old_capacity {
         let capacity = values.len().checked_add(1).ok_or_else(output_overflow)?;
-        let backing = mul(capacity, std::mem::size_of::<(String, Value)>())?;
+        let backing = mul(capacity, std::mem::size_of::<(ColumnName, Value)>())?;
         let mut replacement = OutputReplacement {
             values: Vec::new(),
             memory: memory.try_sibling(backing)?,
@@ -734,7 +739,7 @@ fn prepare_output_directory(
         let old = std::mem::replace(values, replacement.values);
         drop(old);
         memory.absorb(replacement.memory);
-        let old_bytes = mul(old_capacity, std::mem::size_of::<(String, Value)>())?;
+        let old_bytes = mul(old_capacity, std::mem::size_of::<(ColumnName, Value)>())?;
         let retained = memory
             .bytes()
             .checked_sub(old_bytes)

@@ -42,6 +42,7 @@ fn fixture(run: impl FnOnce(&SourceExecutionEnv<'_>)) {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     });
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);

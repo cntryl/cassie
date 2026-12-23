@@ -80,9 +80,9 @@ fn should_emit_only_sorted_tables_in_current_database(
     assert_eq!(actual.len(), expected.len());
     for (row, (schema, table, indexed)) in actual.iter().zip(expected) {
         assert_eq!(row.len(), 8);
-        assert_eq!(row[0], ("schemaname".to_owned(), Value::String(schema)));
-        assert_eq!(row[1], ("tablename".to_owned(), Value::String(table)));
-        assert_eq!(row[4], ("hasindexes".to_owned(), Value::Bool(indexed)));
+        assert_eq!(row[0], ("schemaname".into(), Value::String(schema)));
+        assert_eq!(row[1], ("tablename".into(), Value::String(table)));
+        assert_eq!(row[4], ("hasindexes".into(), Value::Bool(indexed)));
     }
 }
 
@@ -194,21 +194,21 @@ fn should_preserve_attribute_identities_and_dropped_slots(catalog: &Catalog, inp
         assert_eq!(row.len(), 14);
         assert_eq!(
             row[0],
-            ("attrelid".to_owned(), Value::Int64(expected.relation_oid))
+            ("attrelid".into(), Value::Int64(expected.relation_oid))
         );
         assert_eq!(
             row[2],
-            ("attname".to_owned(), Value::String(expected.name.clone()))
+            ("attname".into(), Value::String(expected.name.clone()))
         );
-        assert_eq!(row[3], ("attnum".to_owned(), Value::Int64(expected.attnum)));
-        assert_eq!(row[4], ("atttypid".to_owned(), Value::Int64(type_oid)));
+        assert_eq!(row[3], ("attnum".into(), Value::Int64(expected.attnum)));
+        assert_eq!(row[4], ("atttypid".into(), Value::Int64(type_oid)));
         assert_eq!(
             row[5],
-            ("attnotnull".to_owned(), Value::Bool(expected.attnum == 1))
+            ("attnotnull".into(), Value::Bool(expected.attnum == 1))
         );
         assert_eq!(
             row[8],
-            ("attisdropped".to_owned(), Value::Bool(expected.dropped))
+            ("attisdropped".into(), Value::Bool(expected.dropped))
         );
     }
 }

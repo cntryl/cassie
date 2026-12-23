@@ -1,4 +1,5 @@
 //! Admit both the independently owned GROUP BY values and normalized comparison key.
+use crate::types::ColumnName;
 use std::mem::size_of;
 
 use super::{
@@ -24,7 +25,7 @@ impl<T> KeyBuffer<T> {
     }
 }
 
-pub(super) type GroupValues = KeyBuffer<(String, Value)>;
+pub(super) type GroupValues = KeyBuffer<(ColumnName, Value)>;
 
 pub(super) fn group_values(
     row: Option<&BatchRow>,
@@ -85,7 +86,7 @@ pub(super) fn group_values(
         value_memory.shrink_to(bytes);
         keys.memory.absorb(name_memory);
         keys.memory.absorb(value_memory.into_reservation());
-        keys.values.push((name, value));
+        keys.values.push((name.into(), value));
     }
     Ok(keys)
 }

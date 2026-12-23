@@ -12,6 +12,7 @@ use super::cache::{reserve_map, with_cache, Pending};
 use super::keys::{key_of, KeyPart};
 use super::store::Reads;
 use super::{BatchRow, QueryError, SourceExecutionEnv};
+use crate::executor::scan::RowTemplate;
 use crate::types::DataType;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::{allocation_error, grow_vec};
@@ -44,22 +45,17 @@ pub(super) fn detach_row(
 fn hydrate(
     env: &SourceExecutionEnv<'_>,
     document: &DocumentRef,
-    schema: Option<&cassie_catalog::CollectionSchema>,
+    rows: &RowTemplate,
     memory: &mut QueryMemoryReservation,
 ) -> Result<BatchRow, QueryError> {
-    memory.try_grow(add(
-        64,
-        crate::executor::scan::full_row_bytes(document, schema)?,
-    )?)?;
+    memory.try_grow(add(64, rows.document_bytes(document)?)?)?;
     #[cfg(test)]
     crate::executor::execution::graph_memory_test_observer::record(
         "copy_lookup_row",
         env.controls.current_query_memory_bytes(),
     );
-    let row = crate::executor::scan::hydrate_character_arrays(
-        crate::executor::scan::document_to_row(document, schema),
-        env.controls,
-    )?;
+    let row =
+        crate::executor::scan::hydrate_character_arrays(rows.document_row(document), env.controls)?;
     // OperatorMemory owns controls, whose statement state owns this graph cache.
     // Detach a hydrated copy under this narrow owner to avoid retaining that cycle.
     if row.operator_memory().is_some() {
@@ -111,7 +107,8 @@ fn pending_of(
             .ids
             .try_reserve(count)
             .map_err(|error| allocation_error(&error))?;
-        let schema = env.cassie.catalog.get_schema(table);
+        let template = RowTemplate::whole(env.cassie.catalog.get_schema(table).as_ref());
+        pending.memory.try_grow(template.shared_bytes()?)?;
         for (id, change) in snapshot.ordered_changes().iter() {
             env.controls.check_interruption()?;
             pending.changes += 1;
@@ -145,12 +142,7 @@ fn pending_of(
                             payload: payload.clone(),
                         })
                     })?;
-                let row = hydrate(
-                    env,
-                    document.document(),
-                    schema.as_ref(),
-                    &mut pending.memory,
-                )?;
+                let row = hydrate(env, document.document(), &template, &mut pending.memory)?;
                 grow_vec(&mut pending.rows, 1, &mut pending.memory)?;
                 pending.rows.push((id.clone(), row));
             }
@@ -196,8 +188,10 @@ pub(super) fn lookup_rows(
     )?;
     let (hits, _hits_memory) = hits.into_parts();
     reads.index_entries += hits.len() as u64;
-    let schema = env.cassie.catalog.get_schema(table);
-    let mut directory = env.controls.reserve_query_memory(64)?;
+    let template = RowTemplate::whole(env.cassie.catalog.get_schema(table).as_ref());
+    let mut directory = env
+        .controls
+        .reserve_query_memory(add(64, template.shared_bytes()?)?)?;
     let mut rows = Vec::new();
     for hit in hits {
         env.controls.check_interruption()?;
@@ -218,7 +212,7 @@ pub(super) fn lookup_rows(
             "before_lookup_row",
             env.controls.current_query_memory_bytes(),
         );
-        let row = hydrate(env, &document, schema.as_ref(), &mut directory)?;
+        let row = hydrate(env, &document, &template, &mut directory)?;
         if matches_key(env, &row, columns, types, key)? {
             grow_vec(&mut rows, 1, &mut directory)?;
             rows.push(row);

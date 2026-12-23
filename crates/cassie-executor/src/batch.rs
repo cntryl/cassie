@@ -1,5 +1,15 @@
+mod combine;
+pub use combine::RowCombiner;
+
+mod lease;
+pub use lease::{rows_bytes, settle, LeaseAttacher, RowMeter};
+
 mod operator_memory;
 pub use operator_memory::OperatorMemory;
+
+mod shape;
+use shape::RowShape;
+pub use shape::{ColumnAppender, ShapeCache, SharedShape};
 
 mod window_type_accounting;
 pub use window_type_accounting::row_type_bytes_controlled;
@@ -15,17 +25,16 @@ mod operator_memory_tests;
 #[cfg(test)]
 mod window_type_accounting_tests;
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use cassie_core::types::{DataType, Value};
+use cassie_core::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::data_type_clone_bytes;
 use cassie_runtime::CassieError;
 
-pub type RowEntries = Vec<(String, Value)>;
-pub type RowAliases = Vec<(String, usize)>;
+pub type RowEntries = Vec<(ColumnName, Value)>;
+pub type RowAliases = Vec<(ColumnName, usize)>;
 
 /// Rows with at most this many entry and alias names resolve a name by
 /// scanning them; larger rows build a hash lookup on their first named read.
@@ -34,8 +43,8 @@ const LINEAR_LOOKUP_NAMES: usize = 12;
 #[derive(Debug, Clone)]
 pub struct BatchRow {
     values: RowEntries,
-    aliases: RowAliases,
-    lookup: OnceLock<HashMap<String, usize>>,
+    // Set once the row has aliases or needs a lookup; rows with equal names share it.
+    shape: OnceLock<Arc<RowShape>>,
     outer_scope: Option<Arc<Self>>,
     data_types: Option<Arc<Vec<DataType>>>,
     // A clone keeps its origin alive; this lease never admits the clone's new allocations.
@@ -54,23 +63,16 @@ impl BatchRow {
     pub fn with_aliases(values: RowEntries, aliases: RowAliases) -> Self {
         // The name lookup is built on the first named read: many joined rows
         // are only aggregated, projected by position or dropped by a filter.
-        Self {
-            values,
-            aliases,
-            lookup: OnceLock::new(),
-            outer_scope: None,
-            data_types: None,
-            query_memory: None,
-            operator_memory: None,
-        }
+        let mut row = Self::from_projected_values(values);
+        row.set_aliases(aliases);
+        row
     }
 
     #[must_use]
     pub fn from_projected_values(values: RowEntries) -> Self {
         Self {
             values,
-            aliases: Vec::new(),
-            lookup: OnceLock::new(),
+            shape: OnceLock::new(),
             outer_scope: None,
             data_types: None,
             query_memory: None,
@@ -78,13 +80,24 @@ impl BatchRow {
         }
     }
 
-    pub fn entries(&self) -> &[(String, Value)] {
+    pub fn entries(&self) -> &[(ColumnName, Value)] {
         &self.values
     }
 
     /// Logical hydration changes only value bytes; names and lookup positions stay fixed.
-    pub fn entries_mut(&mut self) -> &mut [(String, Value)] {
+    pub fn entries_mut(&mut self) -> &mut [(ColumnName, Value)] {
         &mut self.values
+    }
+
+    /// Gives the entries `names` in place and drops the row's aliases. A row of
+    /// another width keeps its names.
+    pub fn rename(&mut self, names: &[ColumnName]) {
+        self.shape = OnceLock::new();
+        if self.values.len() == names.len() {
+            for ((own, _), name) in self.values.iter_mut().zip(names) {
+                own.clone_from(name);
+            }
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
@@ -108,8 +121,8 @@ impl BatchRow {
         self.values.into_iter().map(|(_, value)| value).collect()
     }
 
-    pub fn aliases(&self) -> &[(String, usize)] {
-        self.aliases.as_slice()
+    pub fn aliases(&self) -> &[(ColumnName, usize)] {
+        self.shape.get().map_or(&[], |shape| shape.aliases())
     }
 
     /// Existing buffers survive a move; clone estimates cover only populated slots and names.
@@ -117,27 +130,10 @@ impl BatchRow {
     /// # Errors
     /// Returns retained-memory accounting overflow.
     pub fn retained_buffer_spare_bytes(&self) -> Result<usize, CassieError> {
-        use std::mem::size_of;
-
-        use cassie_runtime::memory::retained::{add, mul};
-
-        let bytes = add(
-            mul(
-                self.values.capacity() - self.values.len(),
-                size_of::<(String, Value)>(),
-            )?,
-            mul(
-                self.aliases.capacity() - self.aliases.len(),
-                size_of::<(String, usize)>(),
-            )?,
-        )?;
-        self.values
-            .iter()
-            .map(|(name, _)| name)
-            .chain(self.aliases.iter().map(|(name, _)| name))
-            .try_fold(bytes, |bytes, name| {
-                add(bytes, name.capacity() - name.len())
-            })
+        cassie_runtime::memory::retained::mul(
+            self.values.capacity() - self.values.len(),
+            std::mem::size_of::<(ColumnName, Value)>(),
+        )
     }
 
     #[must_use]
@@ -159,7 +155,8 @@ impl BatchRow {
     }
 
     pub fn into_parts(self) -> (RowEntries, RowAliases) {
-        (self.values, self.aliases)
+        let aliases = self.aliases().to_vec();
+        (self.values, aliases)
     }
 
     pub fn set_data_types(&mut self, data_types: Arc<Vec<DataType>>) {
@@ -168,6 +165,12 @@ impl BatchRow {
 
     pub fn data_types(&self) -> &[DataType] {
         self.data_types.as_deref().map_or_default(Vec::as_slice)
+    }
+
+    /// The declared types, which rows of one relation share.
+    #[must_use]
+    pub fn type_list(&self) -> Option<&Arc<Vec<DataType>>> {
+        self.data_types.as_ref()
     }
 
     pub fn shared_data_types(&self) -> Option<Arc<Vec<DataType>>> {
@@ -193,32 +196,9 @@ impl BatchRow {
         self
     }
 
-    pub fn append_value(&mut self, name: String, value: Value) {
-        self.values.push((name, value));
-        self.lookup = OnceLock::new();
-    }
-
-    /// Appends a value and its alias while admitting result-slot capacity.
-    ///
-    /// # Errors
-    /// Returns a resource-limit error when alias or value slots cannot be retained.
-    pub fn append_value_with_alias(
-        &mut self,
-        name: String,
-        value: Value,
-        alias: &str,
-    ) -> Result<(), CassieError> {
-        self.values.try_reserve_exact(1).map_err(|error| {
-            CassieError::ResourceLimit(format!("unable to retain window output slot: {error}"))
-        })?;
-        self.aliases.try_reserve_exact(1).map_err(|error| {
-            CassieError::ResourceLimit(format!("unable to retain window output alias: {error}"))
-        })?;
-        let index = self.values.len();
-        self.values.push((name, value));
-        self.aliases.push((alias.to_owned(), index));
-        self.lookup = OnceLock::new();
-        Ok(())
+    pub fn append_value(&mut self, name: impl Into<ColumnName>, value: Value) {
+        self.values.push((name.into(), value));
+        self.forget_lookup();
     }
 
     fn positional_index(
@@ -232,7 +212,7 @@ impl BatchRow {
         for name in qualified {
             let mut previous = None;
             if let Some(index) = self
-                .aliases
+                .aliases()
                 .iter()
                 .filter_map(|(alias, index)| (alias == name).then_some(*index))
                 .filter(|index| previous.replace(*index) != Some(*index))
@@ -242,7 +222,7 @@ impl BatchRow {
             }
         }
         // A standalone CTE emits its fields without building relation aliases.
-        if self.aliases.is_empty() || qualified.is_empty() {
+        if self.aliases().is_empty() || qualified.is_empty() {
             return self
                 .values
                 .iter()
@@ -282,32 +262,30 @@ impl BatchRow {
         })
     }
 
-    /// The first entry named `name`, else the first such alias, as
-    /// [`build_lookup`] records them. A row with at most
+    /// The first entry named `name`, else the first such alias, as the
+    /// shape's lookup records them. A row with at most
     /// [`LINEAR_LOOKUP_NAMES`] names is searched in place and builds no map.
     fn exact_index(&self, name: &str) -> Option<usize> {
-        if let Some(lookup) = self.lookup.get() {
-            return lookup.get(name).copied();
-        }
-        if self.values.len() + self.aliases.len() <= LINEAR_LOOKUP_NAMES {
+        if self.values.len() + self.aliases().len() <= LINEAR_LOOKUP_NAMES {
             return self
                 .values
                 .iter()
                 .position(|(entry, _)| entry == name)
                 .or_else(|| {
-                    self.aliases
+                    self.aliases()
                         .iter()
                         .find_map(|(alias, index)| (alias == name).then_some(*index))
                 });
         }
-        self.lookup
-            .get_or_init(|| build_lookup(&self.values, &self.aliases))
-            .get(name)
-            .copied()
+        self.shape
+            .get_or_init(Arc::default)
+            .index_of(&self.values, name)
     }
 
     pub fn lookup_initialized(&self) -> bool {
-        self.lookup.get().is_some()
+        self.shape
+            .get()
+            .is_some_and(|shape| shape.lookup_initialized())
     }
 }
 
@@ -319,7 +297,7 @@ pub trait RowAccess {
         None
     }
     fn get(&self, name: &str) -> Option<&Value>;
-    fn entries(&self) -> &[(String, Value)];
+    fn entries(&self) -> &[(ColumnName, Value)];
     fn column_type(&self, _name: &str) -> Option<&DataType> {
         None
     }
@@ -340,17 +318,6 @@ pub trait RowAccess {
             })
         })
     }
-}
-
-fn build_lookup(values: &[(String, Value)], aliases: &[(String, usize)]) -> HashMap<String, usize> {
-    let mut lookup = HashMap::with_capacity(values.len() + aliases.len());
-    for (index, (name, _)) in values.iter().enumerate() {
-        lookup.entry(name.clone()).or_insert(index);
-    }
-    for (name, index) in aliases {
-        lookup.entry(name.clone()).or_insert(*index);
-    }
-    lookup
 }
 
 impl RowAccess for BatchRow {
@@ -389,33 +356,33 @@ impl RowAccess for BatchRow {
         BatchRow::get(self, name)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         BatchRow::entries(self)
     }
 }
 
-impl RowAccess for Vec<(String, Value)> {
+impl RowAccess for Vec<(ColumnName, Value)> {
     fn get(&self, name: &str) -> Option<&Value> {
         entry_value(self, name)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self.as_slice()
     }
 }
 
-impl RowAccess for [(String, Value)] {
+impl RowAccess for [(ColumnName, Value)] {
     fn get(&self, name: &str) -> Option<&Value> {
         entry_value(self, name)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self
     }
 }
 
 /// Looks a canonical SQL column reference up in row entries.
-fn entry_value<'a>(entries: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
+fn entry_value<'a>(entries: &'a [(ColumnName, Value)], name: &str) -> Option<&'a Value> {
     let exact = entries
         .iter()
         .find(|(column, _)| column == name)
@@ -694,8 +661,8 @@ mod tests {
     #[test]
     fn should_pull_batches_until_stream_is_exhausted() {
         // Arrange
-        let first = vec![BatchRow::new(vec![("id".to_string(), Value::Int64(1))])];
-        let second = vec![BatchRow::new(vec![("id".to_string(), Value::Int64(2))])];
+        let first = vec![BatchRow::new(vec![("id".into(), Value::Int64(1))])];
+        let second = vec![BatchRow::new(vec![("id".into(), Value::Int64(2))])];
         let mut stream = VecBatchStream::new(vec![first, second]);
 
         // Act
@@ -741,11 +708,11 @@ mod tests {
     fn should_chunk_rows_into_batches() {
         // Arrange
         let rows = vec![
-            BatchRow::new(vec![("id".to_string(), Value::String("a".to_string()))]),
-            BatchRow::new(vec![("id".to_string(), Value::String("b".to_string()))]),
-            BatchRow::new(vec![("id".to_string(), Value::String("c".to_string()))]),
-            BatchRow::new(vec![("id".to_string(), Value::String("d".to_string()))]),
-            BatchRow::new(vec![("id".to_string(), Value::String("e".to_string()))]),
+            BatchRow::new(vec![("id".into(), Value::String("a".to_string()))]),
+            BatchRow::new(vec![("id".into(), Value::String("b".to_string()))]),
+            BatchRow::new(vec![("id".into(), Value::String("c".to_string()))]),
+            BatchRow::new(vec![("id".into(), Value::String("d".to_string()))]),
+            BatchRow::new(vec![("id".into(), Value::String("e".to_string()))]),
         ];
 
         // Act
@@ -775,7 +742,7 @@ mod tests {
                 let rows = (0..count)
                     .map(|index| {
                         BatchRow::new(vec![(
-                            "id".to_owned(),
+                            "id".into(),
                             Value::Int64(i64::try_from(index).expect("fixture row id")),
                         )])
                     })
@@ -821,18 +788,9 @@ mod tests {
         // Arrange
         let before = batch_buffers_built_for_tests();
         let rows = vec![
-            BatchRow::new(vec![(
-                "title".to_string(),
-                Value::String("alpha".to_string()),
-            )]),
-            BatchRow::new(vec![(
-                "title".to_string(),
-                Value::String("beta".to_string()),
-            )]),
-            BatchRow::new(vec![(
-                "title".to_string(),
-                Value::String("gamma".to_string()),
-            )]),
+            BatchRow::new(vec![("title".into(), Value::String("alpha".to_string()))]),
+            BatchRow::new(vec![("title".into(), Value::String("beta".to_string()))]),
+            BatchRow::new(vec![("title".into(), Value::String("gamma".to_string()))]),
         ];
 
         // Act
@@ -861,10 +819,10 @@ mod tests {
         // Arrange
         let before = row_tie_keys_built_for_tests();
         let row = BatchRow::new(vec![
-            ("title".to_string(), Value::String("alpha".to_string())),
-            ("score".to_string(), Value::Int64(7)),
+            ("title".into(), Value::String("alpha".to_string())),
+            ("score".into(), Value::Int64(7)),
             (
-                "embedding".to_string(),
+                "embedding".into(),
                 Value::Vector(cassie_core::types::Vector::new(vec![1.0, 2.0])),
             ),
         ]);
@@ -882,8 +840,8 @@ mod tests {
     fn should_resolve_row_values_by_name_without_scanning_entire_row() {
         // Arrange
         let row = BatchRow::new(vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ]);
 
         // Act
@@ -899,8 +857,8 @@ mod tests {
     fn should_resolve_projected_row_values_after_lazy_lookup_build() {
         // Arrange
         let row = BatchRow::from_projected_values(vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ]);
 
         // Act

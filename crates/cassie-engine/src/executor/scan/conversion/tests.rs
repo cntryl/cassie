@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::batch::BatchRow;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryCancellationHandle;
 
@@ -369,7 +369,7 @@ fn should_account_missing_schema_fields_with_recursive_array_metadata() {
     assert_eq!(row.data_types()[2], schema.fields[1].data_type);
     assert_eq!(row.data_types()[3], DataType::Null);
     let lower_bound = std::mem::size_of::<BatchRow>()
-        + 4 * std::mem::size_of::<(String, Value)>()
+        + 4 * std::mem::size_of::<(ColumnName, Value)>()
         + 4 * std::mem::size_of::<DataType>()
         + 2 * std::mem::size_of::<DataType>();
     assert!(output.memory.bytes() >= lower_bound);

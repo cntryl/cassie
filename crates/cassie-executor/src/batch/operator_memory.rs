@@ -2,7 +2,8 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::BatchRow;
+use super::{BatchRow, LINEAR_LOOKUP_NAMES};
+use cassie_core::types::{ColumnName, Value};
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -10,9 +11,9 @@ use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub struct OperatorMemory {
-    _parents: [Option<Arc<Self>>; 2],
+    parents: [Option<Arc<Self>>; 2],
     /// The origin lease a row attaches; a merge of two nodes has none of its own.
-    _reservation: Option<Arc<QueryMemoryReservation>>,
+    reservation: Option<Arc<QueryMemoryReservation>>,
     _metadata: QueryMemoryReservation,
     /// Shared by every node an operator attaches, so a node costs one reference.
     controls: Arc<QueryExecutionControls>,
@@ -36,6 +37,13 @@ impl OperatorMemory {
         Ok(parents)
     }
 
+    /// What this node kept alive, once nothing else refers to it.
+    pub(super) fn into_leases(
+        self,
+    ) -> ([Option<Arc<Self>>; 2], Option<Arc<QueryMemoryReservation>>) {
+        (self.parents, self.reservation)
+    }
+
     fn new(
         controls: &Arc<QueryExecutionControls>,
         reservation: Option<Arc<QueryMemoryReservation>>,
@@ -47,8 +55,8 @@ impl OperatorMemory {
         }
         let metadata = controls.reserve_query_memory(size_of::<Self>() + 2 * size_of::<usize>())?;
         Ok(Arc::new(Self {
-            _parents: parents,
-            _reservation: reservation,
+            parents,
+            reservation,
             _metadata: metadata,
             controls: Arc::clone(controls),
         }))
@@ -74,10 +82,6 @@ impl OperatorMemory {
 }
 
 impl BatchRow {
-    pub fn alias_capacity(&self) -> usize {
-        self.aliases.capacity()
-    }
-
     /// Owned plain entries survive materialization after the row's source owners drop.
     /// Counts plain row entries without inherited owners.
     ///
@@ -85,12 +89,9 @@ impl BatchRow {
     /// Returns retained-memory accounting overflow.
     pub fn plain_entries_bytes(&self) -> Result<usize, CassieError> {
         use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
-        let mut bytes = mul(
-            self.values.capacity(),
-            size_of::<(String, cassie_core::types::Value)>(),
-        )?;
-        for (name, value) in &self.values {
-            bytes = add(bytes, add(name.capacity(), value_clone_bytes(value)?)?)?;
+        let mut bytes = mul(self.values.capacity(), size_of::<(ColumnName, Value)>())?;
+        for (_, value) in &self.values {
+            bytes = add(bytes, value_clone_bytes(value)?)?;
         }
         Ok(bytes)
     }
@@ -117,61 +118,43 @@ impl BatchRow {
     /// # Errors
     /// Returns retained-memory accounting overflow.
     pub fn owned_body_bytes(&self) -> Result<usize, CassieError> {
-        use cassie_core::types::{DataType, Value};
-        use cassie_runtime::memory::retained::{
-            add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
-        };
-        let mut bytes = add(
-            mul(self.values.capacity(), size_of::<(String, Value)>())?,
-            mul(self.aliases.capacity(), size_of::<(String, usize)>())?,
-        )?;
-        for (name, value) in &self.values {
-            bytes = add(bytes, add(name.capacity(), value_clone_bytes(value)?)?)?;
-        }
-        for (name, _) in &self.aliases {
-            bytes = add(bytes, name.capacity())?;
-        }
-        if let Some(lookup) = self.lookup.get() {
-            bytes = add(
-                bytes,
-                hash_table_bytes::<(String, usize)>(lookup.capacity())?,
-            )?;
-            for name in lookup.keys() {
-                bytes = add(bytes, name.capacity())?;
+        let bytes = self.untyped_body_bytes()?;
+        match &self.data_types {
+            Some(types) => {
+                cassie_runtime::memory::retained::add(bytes, super::lease::type_list_bytes(types)?)
             }
+            None => Ok(bytes),
         }
-        if let Some(types) = &self.data_types {
-            bytes = add(
-                bytes,
-                add(
-                    size_of::<Vec<DataType>>() + 2 * size_of::<usize>(),
-                    mul(types.capacity(), size_of::<DataType>())?,
-                )?,
-            )?;
-            for data_type in types.iter() {
-                bytes = add(bytes, data_type_clone_bytes(data_type)?)?;
-            }
+    }
+
+    /// [`Self::owned_body_bytes`] without the type list, which rows may share.
+    pub(super) fn untyped_body_bytes(&self) -> Result<usize, CassieError> {
+        use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+        let mut bytes = mul(self.values.capacity(), size_of::<(ColumnName, Value)>())?;
+        for (_, value) in &self.values {
+            bytes = add(bytes, value_clone_bytes(value)?)?;
+        }
+        if let Some(shape) = self.shape.get().filter(|shape| !shape.is_shared()) {
+            bytes = add(bytes, shape.heap_bytes()?)?;
         }
         Ok(bytes)
     }
 
-    /// Projected rows build their lookup lazily; retain admission for that future cache.
-    /// Counts a future projected-name lookup cache.
+    /// Bytes of the lookup this row may still build for itself. Rows searched in
+    /// place never build one, and rows that share a shape build one between them.
     ///
     /// # Errors
     /// Returns retained-memory accounting overflow.
     pub fn pending_lookup_bytes(&self) -> Result<usize, CassieError> {
-        use cassie_runtime::memory::retained::{add, lookup_bytes};
-        if self.lookup.get().is_some() {
+        use cassie_runtime::memory::retained::{add, hash_table_bytes};
+        let names = add(self.values.len(), self.aliases().len())?;
+        if names <= LINEAR_LOOKUP_NAMES {
             return Ok(0);
         }
-        let names = self
-            .values
-            .iter()
-            .map(|(name, _)| name)
-            .chain(self.aliases.iter().map(|(name, _)| name))
-            .try_fold(0, |bytes, name| add(bytes, name.len()))?;
-        lookup_bytes(add(self.values.len(), self.aliases.len())?, names)
+        match self.shape.get() {
+            Some(shape) if shape.lookup_initialized() || shape.is_shared() => Ok(0),
+            _ => hash_table_bytes::<(ColumnName, usize)>(names),
+        }
     }
 
     /// Counts backing storage needed for one more append slot.
@@ -184,7 +167,7 @@ impl BatchRow {
         }
         cassie_runtime::memory::retained::mul(
             cassie_runtime::memory::retained::add(self.values.len(), 1)?,
-            size_of::<(String, cassie_core::types::Value)>(),
+            size_of::<(ColumnName, Value)>(),
         )
     }
 

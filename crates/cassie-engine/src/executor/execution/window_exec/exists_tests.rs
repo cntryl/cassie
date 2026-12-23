@@ -35,6 +35,7 @@ fn run(
         params: &[],
         parameter_type_oids: &[],
         controls,
+        columns: None,
     };
     let row = super::super::BatchRow::new(vec![(
         "doc".into(),

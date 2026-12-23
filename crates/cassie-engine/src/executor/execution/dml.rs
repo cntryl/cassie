@@ -1,8 +1,8 @@
 use super::dml_referential_actions;
 use super::{
-    aggregate, batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, projection,
-    reserve_projection_output_before_building, resolve_exists_expr, scan, BatchRow, Cassie,
-    CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
+    aggregate, batch, check_timeout, execute_plan, filter, projection,
+    reserve_projection_output_before_building, resolve_exists_expr, scan, settle_batches, BatchRow,
+    Cassie, CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
     FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
     SelectItem, Value,
 };
@@ -311,7 +311,7 @@ fn inserted_row_to_batch_row(
 ) -> BatchRow {
     let mut row = Vec::with_capacity(schema.fields.len() + 1);
     row.push((
-        ROW_IDENTITY_COLUMN.to_string(),
+        ROW_IDENTITY_COLUMN.into(),
         Value::String(row_id.to_string()),
     ));
 
@@ -336,7 +336,7 @@ fn inserted_row_to_batch_row(
                     .map_or_else(|| json_to_value(value), Value::Typed)
             }
         });
-        row.push((field.name.clone(), value));
+        row.push((field.name.as_str().into(), value));
     }
 
     BatchRow::new(row)

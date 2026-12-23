@@ -36,7 +36,7 @@ use crate::catalog::qualifier_variants;
 use crate::catalog::virtual_views;
 use crate::executor::semantic::SemanticKey;
 use crate::sql::ast::{Expr, QuerySource, SelectItem, SelectSet, SetOperator};
-use crate::types::{DataType, Schema, Value};
+use crate::types::{ColumnName, DataType, Schema, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{
@@ -56,12 +56,13 @@ pub(super) fn schema_text_fields(schema: &Schema) -> Vec<String> {
 }
 
 pub(super) fn qualify_batches(batches: Vec<Batch>, qualifier: &str) -> Vec<Batch> {
+    let mut qualifier = RowQualifier::new(qualifier);
     batches
         .into_iter()
         .map(|batch| {
             batch
                 .into_iter()
-                .map(|row| qualify_row(row, qualifier))
+                .map(|row| qualifier.qualify(row))
                 .collect()
         })
         .collect()
@@ -182,33 +183,56 @@ pub(in crate::executor::execution) fn source_contains_lateral(source: &QuerySour
 }
 
 pub(in crate::executor::execution) fn qualify_row(row: BatchRow, qualifier: &str) -> BatchRow {
-    qualify_row_with(row, &qualifier_variants(qualifier))
+    RowQualifier::new(qualifier).qualify(row)
 }
 
-/// [`qualify_row`] with the qualifier's [`qualifier_variants`] computed once
-/// by a caller that qualifies many rows of one relation.
-pub(in crate::executor::execution) fn qualify_row_with(
-    row: BatchRow,
-    qualifiers: &[String],
-) -> BatchRow {
-    let data_types = row.shared_data_types();
-    let query_memory = row.query_memory();
-    let operator_memory = row.operator_memory();
-    let (values, mut aliases) = row.into_parts();
-    for (index, (name, _)) in values.iter().enumerate() {
-        for qualifier in qualifiers {
-            // `format!` costs more than the copy itself on this per-row path.
-            let mut alias = String::with_capacity(qualifier.len() + 1 + name.len());
-            alias.push_str(qualifier);
-            alias.push('.');
-            alias.push_str(name);
-            aliases.push((alias, index));
+/// Adds `qualifier.column` aliases to one relation's rows. Rows with equal
+/// names share one set of aliases, however many rows the relation has.
+pub(in crate::executor::execution) struct RowQualifier {
+    relation: String,
+    qualifiers: Vec<String>,
+    shapes: batch::ShapeCache,
+}
+
+impl RowQualifier {
+    pub(in crate::executor::execution) fn new(qualifier: &str) -> Self {
+        Self {
+            relation: qualifier.to_owned(),
+            qualifiers: qualifier_variants(qualifier),
+            shapes: batch::ShapeCache::new(),
         }
     }
-    BatchRow::with_aliases(values, aliases)
-        .with_optional_data_types(data_types)
-        .with_query_memory(query_memory)
-        .with_operator_memory(operator_memory)
+
+    /// What [`Self::qualify`] allocates for `row`: nothing when the row
+    /// before it had the same names.
+    pub(in crate::executor::execution) fn pending_bytes(
+        &self,
+        row: &BatchRow,
+    ) -> Result<usize, cassie_runtime::CassieError> {
+        if self.shapes.covers(row) {
+            return Ok(0);
+        }
+        super::source_collection::row_qualification_bytes(&self.relation, row)
+    }
+
+    /// The names under which the relation's columns can be qualified.
+    pub(in crate::executor::execution) fn qualifiers(&self) -> &[String] {
+        &self.qualifiers
+    }
+
+    pub(in crate::executor::execution) fn qualify(&mut self, row: BatchRow) -> BatchRow {
+        let qualifiers = &self.qualifiers;
+        self.shapes.realias(row, |entries, existing| {
+            let mut aliases = Vec::with_capacity(existing.len() + entries.len() * qualifiers.len());
+            aliases.extend_from_slice(existing);
+            for (index, (name, _)) in entries.iter().enumerate() {
+                for qualifier in qualifiers {
+                    aliases.push((format!("{qualifier}.{name}").into(), index));
+                }
+            }
+            aliases
+        })
+    }
 }
 
 pub(in crate::executor::execution) fn combine_rows(
@@ -271,8 +295,8 @@ pub(in crate::executor::execution) fn row_columns(rows: &[BatchRow]) -> Vec<Stri
     let mut columns = Vec::new();
     for row in rows {
         for (column, _) in row.entries() {
-            if !columns.contains(column) {
-                columns.push(column.clone());
+            if !columns.iter().any(|known| column == known) {
+                columns.push(column.to_string());
             }
         }
     }
@@ -283,8 +307,8 @@ pub(in crate::executor::execution) fn row_lookup_columns(rows: &[BatchRow]) -> V
     let mut columns = row_columns(rows);
     for row in rows {
         for (column, _) in row.aliases() {
-            if !columns.contains(column) {
-                columns.push(column.clone());
+            if !columns.iter().any(|known| column == known) {
+                columns.push(column.to_string());
             }
         }
     }
@@ -319,7 +343,7 @@ pub(super) fn project_rows_to_schema(
 
         let mut values = Vec::with_capacity(schema.fields.len());
         for (field, (_name, value)) in schema.fields.iter().zip(entries) {
-            values.push((field.name.clone(), value));
+            values.push((field.name.as_str().into(), value));
         }
         projected.push(
             BatchRow::new(values)
@@ -350,7 +374,7 @@ pub(super) fn apply_projected_distinct(
     } else {
         projected.transform(|batches| distinct_batches(batches, controls))?;
     }
-    super::ensure_query_memory_budget(controls, projected.batches())?;
+    super::settle_batches(controls, projected.batches_mut())?;
     if unique {
         controls.check_interruption()?;
         crate::executor::typed_batch::relational_diagnostics::publish(
@@ -555,7 +579,7 @@ fn scalar_distinct_on_batches(
 pub(super) fn apply_set_operation(
     left: Vec<BatchRow>,
     right: Vec<BatchRow>,
-    left_output_names: &[String],
+    left_output_names: &[ColumnName],
     set: &SelectSet,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
@@ -700,35 +724,14 @@ fn set_signatures(
     Ok((signatures, memory))
 }
 
-fn rekey_set_rows(left_names: &[String], right: Vec<BatchRow>) -> Vec<BatchRow> {
-    if left_names.is_empty() {
-        return right;
+/// A set operation's rows all carry the left input's names.
+fn rekey_set_rows(left_names: &[ColumnName], mut right: Vec<BatchRow>) -> Vec<BatchRow> {
+    if !left_names.is_empty() {
+        for row in &mut right {
+            row.rename(left_names);
+        }
     }
     right
-        .into_iter()
-        .map(|row| {
-            let data_types = row.shared_data_types();
-            let operator_memory = row.operator_memory();
-            let query_memory = row.query_memory();
-            let entries = row.into_entries();
-            if entries.len() != left_names.len() {
-                return BatchRow::new(entries)
-                    .with_optional_data_types(data_types)
-                    .with_query_memory(query_memory)
-                    .with_operator_memory(operator_memory);
-            }
-            BatchRow::new(
-                left_names
-                    .iter()
-                    .cloned()
-                    .zip(entries.into_iter().map(|(_, value)| value))
-                    .collect(),
-            )
-            .with_optional_data_types(data_types)
-            .with_query_memory(query_memory)
-            .with_operator_memory(operator_memory)
-        })
-        .collect()
 }
 
 pub(in crate::executor::execution) fn slice_rows(
@@ -774,8 +777,8 @@ mod tests {
     fn should_add_qualified_lookup_without_duplicate_entries() {
         // Arrange
         let row = BatchRow::new(vec![
-            ("user_key".to_string(), Value::Int64(7)),
-            ("name".to_string(), Value::String("alpha".to_string())),
+            ("user_key".into(), Value::Int64(7)),
+            ("name".into(), Value::String("alpha".to_string())),
         ]);
 
         // Act
@@ -799,11 +802,11 @@ mod tests {
     fn should_preserve_qualified_lookup_when_combining_rows() {
         // Arrange
         let left = qualify_row(
-            BatchRow::new(vec![("user_key".to_string(), Value::Int64(7))]),
+            BatchRow::new(vec![("user_key".into(), Value::Int64(7))]),
             "postgres.public.users",
         );
         let right = qualify_row(
-            BatchRow::new(vec![("total".to_string(), Value::Int64(42))]),
+            BatchRow::new(vec![("total".into(), Value::Int64(42))]),
             "postgres.public.orders",
         );
 
@@ -821,7 +824,7 @@ mod tests {
     fn should_include_aliases_in_lookup_columns_without_expanding_entries() {
         // Arrange
         let rows = vec![qualify_row(
-            BatchRow::new(vec![("user_key".to_string(), Value::Int64(7))]),
+            BatchRow::new(vec![("user_key".into(), Value::Int64(7))]),
             "postgres.public.users",
         )];
 

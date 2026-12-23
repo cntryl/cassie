@@ -401,7 +401,7 @@ pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec
                 bool_value("indisvalid", ready),
                 bool_value("indisready", ready),
                 (
-                    "indpred".to_string(),
+                    "indpred".into(),
                     index
                         .predicate
                         .as_ref()
@@ -497,7 +497,7 @@ fn namespace_row(
         string("nspname", name),
         int_value("nspowner", postgres_role_oid()),
         (
-            "nspacl".to_string(),
+            "nspacl".into(),
             acl::schema_acl(catalog, current_database, canonical),
         ),
     ]
@@ -549,11 +549,11 @@ fn class_row(
         ),
         int_value("reltuples", 0),
         (
-            "relacl".to_string(),
+            "relacl".into(),
             acl::table_acl(catalog, current_database, name, kind),
         ),
         index.and_then(index_reloptions).map_or_else(
-            || ("reloptions".to_string(), Value::Null),
+            || ("reloptions".into(), Value::Null),
             |value| string("reloptions", value),
         ),
         int_value(
@@ -576,7 +576,7 @@ fn class_row(
         int_value("reltablespace", 0),
         int_value("reloftype", 0),
         string("relreplident", if kind == "r" { "d" } else { "n" }),
-        ("relpartbound".to_owned(), Value::Null),
+        ("relpartbound".into(), Value::Null),
     ]
 }
 

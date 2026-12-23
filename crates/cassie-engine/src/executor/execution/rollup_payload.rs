@@ -109,7 +109,7 @@ fn serialize_observing(
         let operator_memory = row.operator_memory();
         let mut payload = serde_json::Map::new();
         for (field_index, (name, value)) in row.into_entries().into_iter().enumerate() {
-            payload.insert(name, super::value_to_json(value)?);
+            payload.insert(name.into(), super::value_to_json(value)?);
             observe_field(row_index, field_index);
             super::check_timeout(controls)?;
         }

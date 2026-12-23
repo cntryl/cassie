@@ -314,7 +314,7 @@ fn write_scratch_bytes(
     schema: &RowSchema,
     payload: &serde_json::Value,
 ) -> Result<usize, CassieError> {
-    use cassie_core::request::accounted::json::retained_write_payload_bytes;
+    use cassie_core::request::accounted::json::retained_bytes;
     use cassie_core::types::DataType;
 
     let max_field = schema
@@ -364,9 +364,11 @@ fn write_scratch_bytes(
                     .checked_mul(size_of::<f32>())
                     .and_then(|bytes| bytes.checked_add(4))
                     .ok_or_else(overflow)?,
-                _ => retained_write_payload_bytes(value)?
-                    .checked_mul(8)
-                    .ok_or_else(overflow)?,
+                // The stored text, which the encoder writes into a growing buffer.
+                DataType::Json | DataType::Jsonb => {
+                    cassie_core::request::accounted::retained::serialized_json_bytes(value)?
+                }
+                _ => retained_bytes(value)?.checked_mul(8).ok_or_else(overflow)?,
             };
             value_bytes
                 .checked_mul(7)

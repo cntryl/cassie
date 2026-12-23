@@ -16,7 +16,7 @@ use crate::executor::typed_batch::{Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -315,18 +315,18 @@ fn declared_field_type(schema: &CollectionSchema, name: &str) -> Option<DataType
         .map(|field| field.data_type.clone())
 }
 
-fn typed_schema(schema: &CollectionSchema) -> Vec<(String, DataType)> {
+fn typed_schema(schema: &CollectionSchema) -> Vec<(ColumnName, DataType)> {
     let mut fields = schema
         .fields
         .iter()
-        .map(|field| (field.name.clone(), field.data_type.clone()))
+        .map(|field| (ColumnName::from(&field.name), field.data_type.clone()))
         .collect::<Vec<_>>();
     if !fields
         .iter()
         .any(|(name, _)| crate::types::row_identity::is_row_identity_column(name))
     {
         fields.push((
-            crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned(),
+            crate::types::row_identity::ROW_IDENTITY_COLUMN.into(),
             DataType::Text,
         ));
     }
@@ -528,7 +528,7 @@ fn candidate_memory(
     let mut bytes = add(
         size_of::<Candidate>() + size_of::<BatchRow>(),
         add(
-            mul(projected.schema().len(), size_of::<(String, Value)>())?,
+            mul(projected.schema().len(), size_of::<(ColumnName, Value)>())?,
             add(
                 mul(projected.schema().len(), size_of::<DataType>())?,
                 size_of::<Vec<DataType>>()

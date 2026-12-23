@@ -179,7 +179,7 @@ fn should_admit_source_serialization_scratch_before_copy_handoff() {
         _fields_memory: None,
     };
     // Act
-    let result = copy_source_rows(&relation, &controls, None);
+    let result = copy_source_rows(&relation, &controls);
     // Assert
     assert!(
         matches!(

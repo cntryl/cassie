@@ -14,8 +14,8 @@ pub(crate) use publication_fence::PublicationFenceScope;
 mod command_catalog;
 mod conflict_intents;
 pub(crate) use command_catalog::CommandCatalogScope;
-pub(crate) use conflict_intents::ConflictIntentInput;
 use conflict_intents::ConflictIntents;
+pub(crate) use conflict_intents::SharedConflictSource;
 mod failure_authority;
 #[cfg(test)]
 mod local_search_path_tests;
@@ -767,12 +767,16 @@ impl CassieSession {
 
     pub(crate) fn stage_conflict_intent(
         &self,
-        intent: ConflictIntentInput<'_>,
+        source: &Arc<SharedConflictSource>,
+        provisional_id: &str,
+        payload: &serde_json::Value,
         controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        transaction.conflict_intents.stage(intent, controls)
+        transaction
+            .conflict_intents
+            .stage(source, provisional_id, payload, controls)
     }
 
     pub(crate) fn transaction_conflict_intents(&self) -> ConflictIntents {

@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::{BatchRow, RowAccess};
 use crate::sql::ast::{Expr, OrderExpr, SortDirection};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -39,7 +39,7 @@ impl RowAccess for CancelingRow<'_> {
         self.row.get(name)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self.row.entries()
     }
 }
@@ -64,7 +64,7 @@ fn should_cancel_sort_after_retaining_the_first_key() {
     let rows = [3, 2, 1]
         .into_iter()
         .map(|value| CancelingRow {
-            row: BatchRow::new(vec![("value".to_owned(), Value::Int64(value))]),
+            row: BatchRow::new(vec![("value".into(), Value::Int64(value))]),
             controls: &controls,
             cancellation: &cancellation,
             key_reads: &key_reads,
@@ -137,8 +137,8 @@ fn should_admit_heap_keys_before_constructing_retained_semantic_values() {
 fn should_account_integer_formatting_overlap_when_building_a_sort_tie() {
     // Arrange
     let row = BatchRow::new(vec![
-        ("first".to_owned(), Value::Int64(i64::MIN)),
-        ("second".to_owned(), Value::Int64(i64::MIN)),
+        ("first".into(), Value::Int64(i64::MIN)),
+        ("second".into(), Value::Int64(i64::MIN)),
     ]);
     let integer_scratch = i64::MIN.to_string();
 
@@ -160,9 +160,9 @@ fn should_admit_inherited_array_type_clones_before_inferring_a_sort_key() {
     for _ in 0..128 {
         data_type = crate::types::DataType::Array(Box::new(data_type));
     }
-    let mut outer = BatchRow::new(vec![("outer.arr".to_owned(), Value::Null)]);
+    let mut outer = BatchRow::new(vec![("outer.arr".into(), Value::Null)]);
     outer.set_data_types(std::sync::Arc::new(vec![data_type]));
-    let row = BatchRow::new(vec![("local".to_owned(), Value::Int64(1))])
+    let row = BatchRow::new(vec![("local".into(), Value::Int64(1))])
         .with_outer_scope(std::sync::Arc::new(outer));
     let expr = Expr::Column("outer.arr".to_owned());
     let functions = HashMap::new();
@@ -258,8 +258,8 @@ fn should_cover_live_multirun_backing_at_every_merge_allocation() {
         .rev()
         .map(|value| {
             BatchRow::new(vec![
-                ("value".to_owned(), Value::Int64(value / 3)),
-                ("identity".to_owned(), Value::Int64(value)),
+                ("value".into(), Value::Int64(value / 3)),
+                ("identity".into(), Value::Int64(value)),
             ])
         })
         .collect();
@@ -396,10 +396,7 @@ fn probe_retained_key(phase: SortRetentionPhase, heap: bool) -> Result<(), Cassi
         },
         Instant::now(),
     );
-    let row = BatchRow::new(vec![(
-        "payload".to_owned(),
-        Value::String("p".repeat(8192)),
-    )]);
+    let row = BatchRow::new(vec![("payload".into(), Value::String("p".repeat(8192)))]);
     let input_memory = controls
         .reserve_query_memory(8192 + 512)
         .expect("input fits");

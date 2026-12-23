@@ -1,6 +1,7 @@
 use super::{evaluate, EvalContext, FunctionCall, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::Expr;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
@@ -11,7 +12,7 @@ fn call(
     args: &[Value],
 ) -> Result<Value, crate::executor::QueryError> {
     let functions = HashMap::new();
-    let row = Vec::<(String, Value)>::new();
+    let row = Vec::<(ColumnName, Value)>::new();
     let context = EvalContext {
         params: &[],
         search_context: None,

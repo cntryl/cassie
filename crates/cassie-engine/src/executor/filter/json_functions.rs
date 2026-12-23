@@ -157,27 +157,17 @@ fn inspect(
     if args.iter().any(|value| matches!(value, Value::Null)) {
         return Ok(Value::Null);
     }
-    let bytes = args.iter().try_fold(0, |bytes, value| {
-        let size = match value {
-            Value::String(text) => text.len(),
-            Value::Json(value) => {
-                if let (
-                    JsonFunction::ObjectKeys(_),
-                    serde_json::Value::Object(_),
-                    Some(controls),
-                    Some(_),
-                ) = (kind, value, controls, owner)
-                {
-                    selected_object_key_size(value, controls)?
-                } else {
-                    cassie_runtime::memory::retained::serialized_json_bytes(value)?
-                }
-            }
-            _ => 64,
-        };
-        cassie_runtime::memory::retained::add(bytes, size)
+    if let (JsonFunction::ObjectKeys(_), Some(controls), Some(_)) = (kind, controls, owner) {
+        if let Some(Value::Json(value @ serde_json::Value::Object(_))) = args.first() {
+            selected_object_key_size(value, controls)?;
+        }
+    }
+    let scratch = args.iter().try_fold(0, |bytes, value| {
+        cassie_runtime::memory::retained::add(
+            bytes,
+            cassie_runtime::memory::retained::decoded_document_bytes(value)?,
+        )
     })?;
-    let scratch = cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?;
     let _memory = controls
         .map(|controls| controls.reserve_query_memory(scratch))
         .transpose()?;

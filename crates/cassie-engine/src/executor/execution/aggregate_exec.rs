@@ -9,7 +9,7 @@ use crate::executor::filter;
 use crate::executor::semantic::SemanticKey;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, FunctionCall, SelectItem};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
@@ -27,7 +27,7 @@ mod group_rows;
 mod group_size;
 
 pub(super) fn window_row_entry_bytes(
-    values: &[(String, Value)],
+    values: &[(ColumnName, Value)],
     controls: &QueryExecutionControls,
 ) -> Result<usize, QueryError> {
     group_size::json_bytes_controlled(values, controls)
@@ -199,6 +199,19 @@ fn aggregate_serial_input(
         None
     };
 
+    if context.plan.group_by.is_empty() {
+        // One group, which exists without any row.
+        groups.insert(
+            SemanticKey::default(),
+            SerialGroup {
+                values: GroupValues::new(context)?,
+                rows: GroupRows::whole(input),
+                _signature_memory: context.controls.reserve_query_memory(0)?,
+            },
+        )?;
+        return finish_serial_groups(groups, grand_total, specs, context);
+    }
+
     let AggregateInput { directory, rows } = input;
     for row in rows {
         check_timeout(context.controls)?;
@@ -227,17 +240,6 @@ fn aggregate_serial_input(
         check_timeout(context.controls)?;
     }
     drop(directory);
-
-    if groups.is_empty() && context.plan.group_by.is_empty() {
-        groups.insert(
-            SemanticKey::default(),
-            SerialGroup {
-                values: GroupValues::new(context)?,
-                rows: GroupRows::new(context.controls)?,
-                _signature_memory: context.controls.reserve_query_memory(0)?,
-            },
-        )?;
-    }
 
     finish_serial_groups(groups, grand_total, specs, context)
 }
@@ -403,7 +405,7 @@ fn merge_partial_aggregations(
         for (spec, accumulator) in specs.iter().zip(group.accumulators) {
             let value = accumulator.finish()?;
             for name in &spec.output_names {
-                values.push((name.clone(), value.clone()));
+                values.push((name.clone().into(), value.clone()));
             }
         }
         out.push(BatchRow::new(values));
@@ -501,13 +503,13 @@ fn aggregate_partition(
 fn aggregate_group_values(
     row: &BatchRow,
     context: &AggregateExecutionContext<'_>,
-) -> Result<Vec<(String, Value)>, QueryError> {
+) -> Result<Vec<(ColumnName, Value)>, QueryError> {
     context
         .plan
         .group_by
         .iter()
         .map(|expr| {
-            let name = group_expr_name(expr);
+            let name = ColumnName::from(group_expr_name(expr));
             if let Some(value) = state_input::stored_json_column_value(row, expr) {
                 return Ok((name, value));
             }
@@ -526,7 +528,7 @@ fn aggregate_group_values(
 }
 
 fn aggregate_typed_group_signature(
-    group_values: &[(String, Value)],
+    group_values: &[(ColumnName, Value)],
     row: &BatchRow,
     context: &AggregateExecutionContext<'_>,
 ) -> Result<SemanticKey, QueryError> {

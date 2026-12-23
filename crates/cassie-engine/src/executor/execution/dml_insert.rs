@@ -154,6 +154,7 @@ fn execute_insert_payloads(
             .returning_aliases
             .is_some()
             .then_some(&conflict_images),
+        conflict_source: std::cell::OnceCell::new(),
     };
     let returning_schema = row_image_schema(statement, &schema);
     let result_context = DmlResultContext {
@@ -346,6 +347,7 @@ pub(super) fn insert_evaluated_row(
         controls,
         apply_defaults: true,
         conflict_images: None,
+        conflict_source: std::cell::OnceCell::new(),
     };
     let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
@@ -470,6 +472,26 @@ struct InsertExecutionContext<'a> {
     apply_defaults: bool,
     /// Prior payloads of rows a conflict update changed, for `RETURNING OLD`.
     conflict_images: Option<&'a std::cell::RefCell<HashMap<String, serde_json::Value>>>,
+    /// What the conflict intents of this statement's rows share, once one is staged.
+    conflict_source: std::cell::OnceCell<std::sync::Arc<crate::app::SharedConflictSource>>,
+}
+
+impl InsertExecutionContext<'_> {
+    fn conflict_source(
+        &self,
+    ) -> Result<&std::sync::Arc<crate::app::SharedConflictSource>, QueryError> {
+        if let Some(source) = self.conflict_source.get() {
+            return Ok(source);
+        }
+        let source = crate::app::SharedConflictSource::new(
+            self.statement,
+            self.params,
+            self.user_functions,
+            self.schema,
+            self.controls,
+        )?;
+        Ok(self.conflict_source.get_or_init(|| source))
+    }
 }
 
 fn execute_insert_source_row(
@@ -559,14 +581,9 @@ fn execute_insert_payload(
                         .filter(|session| session.is_transaction_active())
                     {
                         session.stage_conflict_intent(
-                            crate::app::ConflictIntentInput {
-                                provisional_id: &row_id,
-                                statement: context.statement,
-                                payload,
-                                params: context.params,
-                                user_functions: context.user_functions,
-                                schema: context.schema,
-                            },
+                            context.conflict_source()?,
+                            &row_id,
+                            &payload,
                             context.controls,
                         )?;
                     }

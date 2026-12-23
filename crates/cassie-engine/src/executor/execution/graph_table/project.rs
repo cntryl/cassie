@@ -107,7 +107,10 @@ pub(super) fn rows(
         memory.try_grow(add(
             size_of::<BatchRow>(),
             add(
-                mul(names.len(), size_of::<(String, crate::types::Value)>())?,
+                mul(
+                    names.len(),
+                    size_of::<(crate::types::ColumnName, crate::types::Value)>(),
+                )?,
                 add(name_bytes, lookup_bytes(names.len(), name_bytes)?)?,
             )?,
         )?)?;
@@ -129,7 +132,7 @@ pub(super) fn rows(
             };
             let (value, value_memory) = value.into_parts();
             memory.absorb(value_memory);
-            values.push((name.clone(), value));
+            values.push((name.into(), value));
         }
         grow_vec(&mut out, 1, memory)?;
         out.push(BatchRow::new(values));

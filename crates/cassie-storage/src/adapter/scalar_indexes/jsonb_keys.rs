@@ -45,8 +45,8 @@ pub(super) fn jsonb_expression_component(
             let _decoded_memory = controls
                 .as_ref()
                 .map(|controls| {
-                    let bytes = cassie_core::request::accounted::json::serialized_decode_bytes(
-                        serialized.len(),
+                    let bytes = cassie_core::request::accounted::json::decoded_text_bytes(
+                        serialized.as_bytes(),
                     )?;
                     controls.context().reserve_query_memory(bytes)
                 })

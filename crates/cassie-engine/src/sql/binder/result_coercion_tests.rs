@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use crate::executor::batch::RowAccess;
 use crate::executor::filter::evaluate_expr_value;
 use crate::sql::ast::Expr;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_binder::conditional::float_carrier;
 use cassie_core::types::DataType;
 use cassie_sql::definition_guard::original_operand;
 
 struct ReadOnceRow {
-    entries: [(String, Value); 1],
+    entries: [(ColumnName, Value); 1],
     reads: Cell<usize>,
 }
 
@@ -23,7 +23,7 @@ impl RowAccess for ReadOnceRow {
             .map(|(_, value)| value)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         &self.entries
     }
 }

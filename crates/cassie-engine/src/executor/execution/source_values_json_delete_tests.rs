@@ -30,6 +30,7 @@ fn should_hold_values_deletion_output_through_source_row_ownership() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     // Act
     let (rows, _) = execute(&env, &input(), &CteContext::new(), None, None).expect("VALUES");
@@ -62,6 +63,7 @@ fn should_release_values_deletion_owner_when_canceled_before_output_transfer() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     super::cancel_after_value_once(cancel.clone());
     // Act
@@ -88,6 +90,7 @@ fn should_enforce_measured_values_deletion_overlap_budget() {
         params: &[],
         parameter_type_oids: &[],
         controls: &baseline,
+        columns: None,
     };
     let (rows, _) = execute(&env, &input(), &CteContext::new(), None, None).expect("baseline");
     let peak = baseline.peak_query_memory_bytes();

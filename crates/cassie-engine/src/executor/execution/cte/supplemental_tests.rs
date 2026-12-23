@@ -278,14 +278,14 @@ fn should_preserve_rich_source_copy_ownership_at_peak_budget_boundary() {
             _fields_memory: Some(fields_memory),
         };
         let before = controls.current_query_memory_bytes();
-        let first = copy_source_rows(&relation, &controls, Some("c"));
+        let first = copy_source_rows(&relation, &controls);
         (controls, relation, before, first)
     };
     // Act
     let (successful, relation, before, first) = run(2 * 1024 * 1024);
     let first = first.expect("first independent copy");
     let peak = successful.peak_query_memory_bytes();
-    let second = copy_source_rows(&relation, &successful, Some("c")).expect("second reference");
+    let second = copy_source_rows(&relation, &successful).expect("second reference");
     // Assert
     assert!(successful.current_query_memory_bytes() > before);
     assert_eq!(first[0].entries(), rows[0]);

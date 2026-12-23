@@ -144,7 +144,7 @@ impl TypedBatch {
                             data_type_clone_bytes(data_type)?,
                         )?)?;
                         let label = crate::sql::ColumnIdentifierPath::parse(name)
-                            .map_or_else(|_| name.clone(), |column| column.display_name());
+                            .map_or_else(|_| name.clone(), |column| column.display_name().into());
                         schema.push((label, data_type.clone()));
                         columns.push(self.project_column(controls, index)?);
                     }
@@ -162,7 +162,7 @@ impl TypedBatch {
                             .map_or_else(|_| name.clone(), |column| column.implicit_output_label())
                     });
                     scratch.try_grow(data_type_clone_bytes(&self.schema()[index].1)?)?;
-                    schema.push((key, self.schema()[index].1.clone()));
+                    schema.push((key.into(), self.schema()[index].1.clone()));
                     columns.push(self.project_column(controls, index)?);
                 }
                 SelectItem::Expr { expr, alias } => {
@@ -175,7 +175,7 @@ impl TypedBatch {
                         &mut scratch,
                     )?;
                     columns.push(column);
-                    schema.push((label, data_type));
+                    schema.push((label.into(), data_type));
                 }
                 _ => {
                     return Err(invalid(
@@ -598,7 +598,10 @@ fn collect_columns(expr: &Expr, batch: &TypedBatch, output: &mut Vec<(usize, usi
     expr.for_each_child(|child| collect_columns(child, batch, output));
 }
 
-fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) -> usize {
+fn date_literal_count(
+    expr: &Expr,
+    schema: &[(crate::types::ColumnName, crate::types::DataType)],
+) -> usize {
     let own = matches!(expr, Expr::Binary { left, right, .. }
         if capability::date_literal_pair(left, right, schema).is_some());
     let mut count = usize::from(own);
@@ -636,7 +639,7 @@ fn prepared_date_literals(
 
 fn collect_date_literals(
     expr: &Expr,
-    schema: &[(String, crate::types::DataType)],
+    schema: &[(crate::types::ColumnName, crate::types::DataType)],
     output: &mut Vec<(usize, Value)>,
 ) -> Result<(), QueryError> {
     if let Expr::Binary { left, right, .. } = expr {

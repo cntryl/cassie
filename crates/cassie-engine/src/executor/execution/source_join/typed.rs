@@ -2,7 +2,7 @@
 use std::mem::size_of;
 
 use crate::executor::typed_batch::{join::HashJoin, TypedBatch};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 use super::{
@@ -168,7 +168,7 @@ fn from_rows(
         mul(width, size_of::<Vec<Value>>())?,
         mul(mul(width, rows.len())?, size_of::<Value>())?,
     )?;
-    bytes = add(bytes, mul(width, size_of::<(String, DataType)>())?)?;
+    bytes = add(bytes, mul(width, size_of::<(ColumnName, DataType)>())?)?;
     for (name, data_type) in first.entries().iter().map(|(name, _)| name).zip(types) {
         bytes = add(
             bytes,

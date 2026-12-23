@@ -1,11 +1,13 @@
 //! Controlled Midge-to-typed transport. JSON decoding remains a storage boundary.
 use super::{
-    controlled_storage_error, conversion, field_data_type, is_identity_reference,
-    is_row_identity_column, projected_field_value, try_json_to_typed_value, Cassie, CassieSession,
-    DataType, QueryError, RowDecode, SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
+    controlled_storage_error, conversion, field_data_type, is_row_identity_column,
+    projected_field_value, try_json_to_typed_value, Cassie, CassieSession, DataType, QueryError,
+    RowDecode, SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
 };
 use crate::executor::typed_batch::TypedBatch;
 use crate::types::lanes::RawLanes;
+use crate::types::row_identity::is_identity_reference;
+use crate::types::ColumnName;
 use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -30,7 +32,7 @@ pub(crate) struct TypedScanStream<'a> {
     /// field names.
     lane_slots: Option<(std::sync::Arc<[String]>, Vec<usize>)>,
     cached_filter: Option<cached_filter::CachedFilter>,
-    schema: Vec<(String, DataType)>,
+    schema: Vec<(ColumnName, DataType)>,
     controls: &'a QueryExecutionControls,
     _schema_memory: QueryMemoryReservation,
 }
@@ -515,7 +517,7 @@ struct ProfileLanes {
     json: usize,
 }
 
-type ProjectedSchema = (Vec<(String, DataType)>, QueryMemoryReservation);
+type ProjectedSchema = (Vec<(ColumnName, DataType)>, QueryMemoryReservation);
 
 fn projected_schema(
     catalog_schema: &cassie_catalog::CollectionSchema,
@@ -525,7 +527,7 @@ fn projected_schema(
     let bytes = fields.iter().try_fold(512, |bytes, field| {
         add(
             bytes,
-            add(mul(field.len(), 64)?, size_of::<(String, DataType)>())?,
+            add(mul(field.len(), 64)?, size_of::<(ColumnName, DataType)>())?,
         )
     })?;
     let mut memory = controls.reserve_query_memory(bytes)?;
@@ -540,7 +542,7 @@ fn projected_schema(
             memory.try_grow(data_type_clone_bytes(data_type)?)?;
             data_type.clone()
         };
-        schema.push((field.clone(), data_type));
+        schema.push((field.into(), data_type));
     }
     Ok(Some((schema, memory)))
 }
@@ -568,7 +570,7 @@ mod profile_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{FieldSchema, Schema};
+    use crate::types::{ColumnName, FieldSchema, Schema};
 
     #[test]
     fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {

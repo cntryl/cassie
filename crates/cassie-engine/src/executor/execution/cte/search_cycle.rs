@@ -5,7 +5,7 @@ use crate::executor::lineage_keys::{self, KeyType};
 use crate::sql::ast::{
     CteCycle, CteSearch, CteSearchOrder, Expr, ParsedStatement, QueryStatement, SelectItem,
 };
-use crate::types::{DataType, FieldSchema, Schema, Value};
+use crate::types::{ColumnName, DataType, FieldSchema, Schema, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
@@ -116,7 +116,7 @@ pub(super) fn append_base_metadata(
             row.try_reserve(added_columns)
                 .map_err(|error| retention::allocation(&error))?;
             row.push((
-                search.sequence_column.clone(),
+                search.sequence_column.clone().into(),
                 Value::String(search_value(search, &lineage, &keys)),
             ));
         } else {
@@ -127,15 +127,18 @@ pub(super) fn append_base_metadata(
             let keys = key_values(row, &cycle.by)?;
             lineage.cycle_path.push(keys);
             row.push((
-                cycle.mark_column.clone(),
+                cycle.mark_column.clone().into(),
                 clone_value(default_value.as_ref())?,
             ));
             row.push((
-                cycle.path_column.clone(),
+                cycle.path_column.clone().into(),
                 Value::String(record_array(&lineage.cycle_path)),
             ));
         }
-        row.push((lineage_column_name(cte_name), encode_lineage(&lineage)?));
+        row.push((
+            lineage_column_name(cte_name).into(),
+            encode_lineage(&lineage)?,
+        ));
     }
     shrink_expansion(rows)?;
     Ok(())
@@ -184,7 +187,7 @@ pub(super) fn append_recursive_metadata(
             row.try_reserve(added_columns)
                 .map_err(|error| retention::allocation(&error))?;
             row.push((
-                search.sequence_column.clone(),
+                search.sequence_column.clone().into(),
                 Value::String(search_value(search, &lineage, keys)),
             ));
         } else {
@@ -202,7 +205,7 @@ pub(super) fn append_recursive_metadata(
             }
             lineage.cycle_path.push(keys);
             row.push((
-                cycle.mark_column.clone(),
+                cycle.mark_column.clone().into(),
                 if lineage.cycle {
                     clone_value(mark_value)?
                 } else {
@@ -210,11 +213,14 @@ pub(super) fn append_recursive_metadata(
                 },
             ));
             row.push((
-                cycle.path_column.clone(),
+                cycle.path_column.clone().into(),
                 Value::String(record_array(&lineage.cycle_path)),
             ));
         }
-        row.push((lineage_column_name(cte_name), encode_lineage(&lineage)?));
+        row.push((
+            lineage_column_name(cte_name).into(),
+            encode_lineage(&lineage)?,
+        ));
     }
     shrink_expansion(rows)?;
     Ok(())
@@ -369,7 +375,7 @@ fn allocation_overflow() -> QueryError {
     cassie_runtime::CassieError::ResourceLimit("recursive CTE metadata size overflow".into()).into()
 }
 
-fn key_values(row: &[(String, Value)], names: &[String]) -> Result<Vec<Value>, QueryError> {
+fn key_values(row: &[(ColumnName, Value)], names: &[String]) -> Result<Vec<Value>, QueryError> {
     names
         .iter()
         .map(|name| {

@@ -74,6 +74,10 @@ pub(super) fn read_rows(
     env: &SourceExecutionEnv<'_>,
     table: &str,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    let env = &SourceExecutionEnv {
+        columns: None,
+        ..*env
+    };
     let batches = source_collection::scan_collection(
         env,
         table,

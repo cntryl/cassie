@@ -302,7 +302,7 @@ impl Folder<'_> {
         if self.parameters.is_some() {
             return Ok(None);
         }
-        let row: Vec<(String, crate::types::Value)> = Vec::new();
+        let row: Vec<(crate::types::ColumnName, crate::types::Value)> = Vec::new();
         match filter::eval_scalar(
             &row,
             expr,

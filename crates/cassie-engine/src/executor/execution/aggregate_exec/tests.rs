@@ -43,10 +43,10 @@ const SERIAL_GROUP_COUNT: usize = 4;
 fn tenant_row(index: usize) -> BatchRow {
     BatchRow::new(vec![
         (
-            "tenant".to_string(),
+            "tenant".into(),
             Value::String(format!("tenant-{}", index % SERIAL_GROUP_COUNT)),
         ),
-        ("score".to_string(), Value::Int64(1)),
+        ("score".into(), Value::Int64(1)),
     ])
 }
 
@@ -164,7 +164,7 @@ fn should_admit_statistical_numeric_state_growth_against_query_memory_budget() {
         12_345_678_901_234_567_890_123_456_789_012_345_678_i128,
     );
     let rows = [BatchRow::new(vec![(
-        "value".to_owned(),
+        "value".into(),
         Value::Typed(crate::types::typed::TypedValue::Numeric(value)),
     )])];
 
@@ -209,7 +209,7 @@ fn should_release_retained_numeric_memory_when_later_growth_exceeds_budget() {
     let controls = controls_with_budget(first_retained_bytes);
     let functions = HashMap::new();
     let context = aggregate_context(&plan, &functions, &controls);
-    let rows = [first, second].map(|value| BatchRow::new(vec![("value".to_owned(), value)]));
+    let rows = [first, second].map(|value| BatchRow::new(vec![("value".into(), value)]));
 
     // Act
     let error = AggregateAccumulator::evaluate(function, &rows, &context)
@@ -229,8 +229,7 @@ fn should_merge_exact_numeric_statistics_across_parallel_partitions() {
     let functions = HashMap::new();
     let controls = controls_with_budget(CassieRuntimeLimits::default().query_memory_budget_bytes);
     let context = aggregate_context(&plan, &functions, &controls);
-    let rows =
-        [1, 3, 5, 7].map(|value| BatchRow::new(vec![("value".to_owned(), Value::Int64(value))]));
+    let rows = [1, 3, 5, 7].map(|value| BatchRow::new(vec![("value".into(), Value::Int64(value))]));
     let eligibility = parallel_aggregation_eligibility(&plan, &specs, &functions);
 
     // Act
@@ -286,7 +285,7 @@ fn should_fall_back_to_row_order_for_parallel_float_statistics() {
                 2 => -1.0e16,
                 _ => 3.0,
             };
-            BatchRow::new(vec![("value".to_owned(), Value::Float64(value))])
+            BatchRow::new(vec![("value".into(), Value::Float64(value))])
         })
         .collect::<Vec<_>>();
     let serial = AggregateAccumulator::evaluate(aggregate_call(&plan), &rows, &context)
@@ -368,7 +367,7 @@ fn should_preserve_nan_with_overflow_order_before_parallel_partial_folds() {
                 } else {
                     "1e308"
                 };
-                BatchRow::new(vec![("value".to_owned(), Value::String(text.to_owned()))])
+                BatchRow::new(vec![("value".into(), Value::String(text.to_owned()))])
             })
             .collect::<Vec<_>>()
     };
@@ -401,7 +400,7 @@ fn should_cancel_statistical_aggregate_before_publishing_a_partial_result() {
     );
     cancellation.cancel();
     let context = aggregate_context(&plan, &functions, &controls);
-    let rows = [BatchRow::new(vec![("value".to_owned(), Value::Int64(1))])];
+    let rows = [BatchRow::new(vec![("value".into(), Value::Int64(1))])];
 
     // Act
     let error = AggregateAccumulator::evaluate(aggregate_call(&plan), &rows, &context)
@@ -414,8 +413,8 @@ fn should_cancel_statistical_aggregate_before_publishing_a_partial_result() {
 
 fn payload_row(tenant: &str, payload: String) -> BatchRow {
     BatchRow::new(vec![
-        ("tenant".to_string(), Value::String(tenant.to_string())),
-        ("payload".to_string(), Value::String(payload)),
+        ("tenant".into(), Value::String(tenant.to_string())),
+        ("payload".into(), Value::String(payload)),
     ])
 }
 
@@ -609,8 +608,8 @@ fn should_evaluate_later_boolean_inputs_given_a_decisive_value_when_a_later_row_
             ..Default::default()
         };
         let rows = [
-            BatchRow::new(vec![("flag".to_owned(), Value::Bool(first))]),
-            BatchRow::new(vec![("flag".to_owned(), Value::Int64(1))]),
+            BatchRow::new(vec![("flag".into(), Value::Bool(first))]),
+            BatchRow::new(vec![("flag".into(), Value::Int64(1))]),
         ];
         let result = AggregateAccumulator::evaluate(&function, &rows, &context);
 
@@ -638,7 +637,7 @@ fn should_merge_boolean_row_groups_given_null_only_partitions_when_workers_finis
         Value::Bool(false),
     ]
     .into_iter()
-    .map(|value| BatchRow::new(vec![("flag".to_owned(), value)]))
+    .map(|value| BatchRow::new(vec![("flag".into(), value)]))
     .collect::<Vec<_>>();
 
     // Act
@@ -680,7 +679,7 @@ fn should_merge_any_value_partitions_while_accounting_retained_non_null_values()
         Value::String("second".to_owned()),
     ]
     .into_iter()
-    .map(|value| BatchRow::new(vec![("item".to_owned(), value)]))
+    .map(|value| BatchRow::new(vec![("item".into(), value)]))
     .collect::<Vec<_>>();
 
     // Act
@@ -731,7 +730,7 @@ fn should_merge_integer_bitwise_aggregates_across_parallel_partitions() {
         Value::Null,
     ]
     .into_iter()
-    .map(|value| BatchRow::new(vec![("value".to_owned(), value)]))
+    .map(|value| BatchRow::new(vec![("value".into(), value)]))
     .collect::<Vec<_>>();
 
     // Act
@@ -775,8 +774,8 @@ fn should_cancel_boolean_aggregate_after_the_final_filtered_row() {
         };
         context.after_partition_row = Some(&observer);
         let rows = [BatchRow::new(vec![
-            ("flag".to_owned(), Value::Bool(true)),
-            ("included".to_owned(), included),
+            ("flag".into(), Value::Bool(true)),
+            ("included".into(), included),
         ])];
 
         // Act

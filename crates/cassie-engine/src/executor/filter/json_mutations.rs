@@ -68,7 +68,10 @@ fn run(
             Value::Json(value) => cassie_runtime::memory::retained::serialized_json_bytes(value)?,
             _ => 64,
         };
-        bound = add(bound, bytes)?;
+        bound = add(
+            bound,
+            cassie_runtime::memory::retained::decoded_document_bytes(value)?,
+        )?;
         let native_document = index == 0 && kind != JsonFunction::StripNulls(false)
             || index == 2
                 && matches!(
@@ -90,13 +93,7 @@ fn run(
         };
         output = add(output, encoded)?;
     }
-    let scratch = add(
-        mul(
-            cassie_runtime::accounted::json::serialized_decode_bytes(bound)?,
-            2,
-        )?,
-        mul(output.max(8), 8)?,
-    )?;
+    let scratch = add(mul(bound, 2)?, mul(output.max(8), 8)?)?;
     let memory = controls
         .map(|controls| controls.reserve_query_memory(scratch))
         .transpose()?;

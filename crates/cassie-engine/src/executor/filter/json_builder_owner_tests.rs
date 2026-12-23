@@ -2,7 +2,7 @@ use super::{build_array_query, evaluate, retain_builder_output, EvalContext, Fun
 use crate::config::CassieRuntimeLimits;
 use crate::executor::filter::EvaluationMemory;
 use crate::sql::ast::Expr;
-use crate::types::{DataType, SqlArray};
+use crate::types::{ColumnName, DataType, SqlArray};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::{collections::HashMap, time::Instant};
@@ -23,7 +23,7 @@ fn should_retain_workspace_for_selected_json_builder_variants() {
     // Arrange
     let controls = controls(10 * 1024 * 1024);
     let functions = HashMap::new();
-    let row = Vec::<(String, Value)>::new();
+    let row = Vec::<(ColumnName, Value)>::new();
     let owner = EvaluationMemory::new(&controls).expect("owner");
     let context = EvalContext {
         params: &[],
@@ -152,7 +152,7 @@ fn should_release_completed_builder_output_after_cancellation_before_transfer() 
     );
     let owner = EvaluationMemory::new(&controls).expect("owner");
     let functions = HashMap::new();
-    let row = Vec::<(String, Value)>::new();
+    let row = Vec::<(ColumnName, Value)>::new();
     let context = EvalContext {
         params: &[],
         search_context: None,
@@ -244,7 +244,7 @@ fn should_preserve_builder_null_with_error_cleanup() {
     let controls = controls(10 * 1024 * 1024);
     let owner = EvaluationMemory::new(&controls).expect("owner");
     let functions = HashMap::new();
-    let row = Vec::<(String, Value)>::new();
+    let row = Vec::<(ColumnName, Value)>::new();
     let context = EvalContext {
         params: &[],
         search_context: None,

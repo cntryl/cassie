@@ -64,11 +64,15 @@ impl<'a> Cursor<'a> {
         let mut fields = Vec::with_capacity(schema.fields.len() + 1);
         fields.push(crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned());
         for field in &schema.fields {
-            if only.is_none_or(|only| {
-                only.iter().any(|wanted| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(wanted, &field.name)
-                })
-            }) {
+            let read = only.map_or_else(
+                || env.columns.is_none_or(|columns| columns.reads(&field.name)),
+                |only| {
+                    only.iter().any(|wanted| {
+                        crate::sql::ColumnIdentifierPath::matches_stored_field(wanted, &field.name)
+                    })
+                },
+            );
+            if read {
                 fields.push(crate::sql::ColumnIdentifierPath::stored_field_key(
                     &field.name,
                 ));

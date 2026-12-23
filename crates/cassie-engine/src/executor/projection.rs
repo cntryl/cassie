@@ -7,7 +7,7 @@ use crate::executor::filter::SearchContext;
 use crate::executor::QueryError;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod character_casts;
@@ -25,6 +25,7 @@ mod json_object_keys_owner_tests;
 #[cfg(test)]
 #[path = "projection/operator_memory_tests.rs"]
 mod operator_memory_tests;
+mod output_row;
 #[cfg(test)]
 #[path = "projection/scalar_resource_owner_tests.rs"]
 mod scalar_resource_owner_tests;
@@ -98,6 +99,7 @@ where
         resolver,
     };
     let mut out = Vec::with_capacity(rows.len());
+    let mut output = output_row::OutputRows::default();
     for row in rows {
         let retain_deletion_memory = retain_object_keys
             || character_casts::deletion_required(&ops, &row, params, user_functions);
@@ -107,7 +109,7 @@ where
             session,
         )?;
         let data_types = super::projection_types::projected(&row, &ops, user_functions);
-        let mut projected = Vec::with_capacity(ops.len());
+        let mut projected = Vec::with_capacity(output_row::width(&ops, row.entries().len()));
         for op in &ops {
             match op {
                 ProjectionOp::Wildcard => {
@@ -165,8 +167,8 @@ where
         }
         out.push(
             cast_memory.retain(
-                BatchRow::from_projected_values(projected)
-                    .with_optional_data_types(data_types)
+                output
+                    .row(projected, data_types)
                     .with_query_memory(row.query_memory())
                     .with_operator_memory(row.operator_memory()),
             )?,
@@ -236,14 +238,11 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 });
                 ProjectionOp::Column {
                     source: name.clone(),
-                    key,
+                    key: key.into(),
                 }
             }
             SelectItem::Function { function, alias } => {
-                let key = alias
-                    .as_deref()
-                    .unwrap_or(function.name.as_str())
-                    .to_string();
+                let key = alias.as_deref().unwrap_or(function.name.as_str()).into();
                 if crate::sql::functions::is_aggregate_function(&function.name) {
                     let mut lookups =
                         vec![crate::executor::execution::aggregate_signature(function)];
@@ -261,7 +260,10 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 }
             }
             SelectItem::Expr { expr, alias } => ProjectionOp::ScalarFunction {
-                key: alias.clone().unwrap_or_else(|| expr.implicit_output_name()),
+                key: alias
+                    .clone()
+                    .unwrap_or_else(|| expr.implicit_output_name())
+                    .into(),
                 expr: expr.clone(),
                 precomputed_key: Some(crate::executor::execution::expr_key(expr)),
             },
@@ -269,10 +271,7 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 let source = window_value_key(window_index);
                 window_index += 1;
                 ProjectionOp::WindowFunction {
-                    key: alias
-                        .as_deref()
-                        .unwrap_or(function.name.as_str())
-                        .to_string(),
+                    key: alias.as_deref().unwrap_or(function.name.as_str()).into(),
                     source,
                 }
             }
@@ -378,13 +377,18 @@ fn owned_sources_are_distinct(ops: &[ProjectionOp]) -> bool {
 
 fn project_owned_batch(batch: Batch, ops: &[ProjectionOp]) -> Batch {
     let mut out = Vec::with_capacity(batch.len());
+    let mut output = output_row::OutputRows::default();
     for row in batch {
-        out.push(project_owned_row(row, ops));
+        out.push(project_owned_row(row, ops, &mut output));
     }
     out
 }
 
-fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
+fn project_owned_row(
+    row: BatchRow,
+    ops: &[ProjectionOp],
+    output: &mut output_row::OutputRows,
+) -> BatchRow {
     let operator_memory = row.operator_memory();
     let query_memory = row.query_memory();
     let data_types =
@@ -394,7 +398,7 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
         .into_iter()
         .map(|(name, value)| (name, Some(value)))
         .collect::<Vec<_>>();
-    let mut projected = Vec::with_capacity(ops.len());
+    let mut projected = Vec::with_capacity(output_row::width(ops, entries.len()));
 
     for op in ops {
         match op {
@@ -452,8 +456,8 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
         }
     }
 
-    BatchRow::from_projected_values(projected)
-        .with_optional_data_types(data_types)
+    output
+        .row(projected, data_types)
         .with_query_memory(query_memory)
         .with_operator_memory(operator_memory)
 }
@@ -462,21 +466,21 @@ pub(super) enum ProjectionOp {
     Wildcard,
     Column {
         source: String,
-        key: String,
+        key: ColumnName,
     },
     AggregateFunction {
-        key: String,
+        key: ColumnName,
         /// Read the aggregate's expression identity before its output label
         /// and the bare name supplied by some producers.
         lookups: Vec<String>,
     },
     ScalarFunction {
-        key: String,
+        key: ColumnName,
         expr: Expr,
         precomputed_key: Option<String>,
     },
     WindowFunction {
-        key: String,
+        key: ColumnName,
         source: String,
     },
 }
@@ -525,7 +529,7 @@ mod tests {
         }];
 
         // Act
-        let projected = project_rows::<Vec<(String, Value)>>(
+        let projected = project_rows::<Vec<(ColumnName, Value)>>(
             rows,
             projection.as_slice(),
             &[],
@@ -558,7 +562,7 @@ mod tests {
         }];
 
         // Act
-        let projected = project_rows::<Vec<(String, Value)>>(
+        let projected = project_rows::<Vec<(ColumnName, Value)>>(
             rows,
             projection.as_slice(),
             &[],
@@ -577,8 +581,8 @@ mod tests {
         // Arrange
         let before = owned_value_moves_for_tests();
         let batches = vec![vec![BatchRow::new(vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ])]];
         let projection = vec![SelectItem::Column {
             name: "title".to_string(),
@@ -611,8 +615,8 @@ mod tests {
         let payload = serde_json::json!({"nested": ["alpha", "beta"]});
         let vector = crate::types::Vector::new(vec![1.0, 2.0]);
         let batches = vec![vec![BatchRow::new(vec![
-            ("payload".to_string(), Value::Json(payload.clone())),
-            ("embedding".to_string(), Value::Vector(vector.clone())),
+            ("payload".into(), Value::Json(payload.clone())),
+            ("embedding".into(), Value::Vector(vector.clone())),
         ])]];
         let projection = vec![
             SelectItem::Column {
@@ -647,10 +651,10 @@ mod tests {
         // Arrange
         let batches = vec![vec![BatchRow::with_aliases(
             vec![
-                ("id".to_string(), Value::String("doc-1".to_string())),
-                ("name".to_string(), Value::String("alpha".to_string())),
+                ("id".into(), Value::String("doc-1".to_string())),
+                ("name".into(), Value::String("alpha".to_string())),
             ],
-            vec![("users.name".to_string(), 1)],
+            vec![("users.name".into(), 1)],
         )]];
         let projection = vec![SelectItem::Column {
             name: "users.name".to_string(),

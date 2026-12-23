@@ -1,6 +1,6 @@
 //! Typed evaluator boundary for persisted scalar expression indexes.
 
-use cassie_core::types::Value;
+use cassie_core::types::{ColumnName, Value};
 
 /// Evaluates one stored scalar-index expression against a typed row.
 pub trait ScalarExpressionEvaluator {
@@ -24,7 +24,7 @@ pub trait ScalarExpressionEvaluator {
     fn evaluate(
         &self,
         stored_expression: &str,
-        row: &[(String, Value)],
+        row: &[(ColumnName, Value)],
     ) -> Result<Value, Self::Error>;
 }
 
@@ -42,7 +42,7 @@ pub enum ScalarExpressionEvaluationError<E> {
 /// Returns the evaluator error or reports that a value cannot be represented as a scalar index key.
 pub fn evaluate_expression_index_values<Evaluator>(
     expressions: &[String],
-    row: &[(String, Value)],
+    row: &[(ColumnName, Value)],
     nulls_not_distinct: bool,
     evaluator: &Evaluator,
 ) -> Result<Option<Vec<serde_json::Value>>, ScalarExpressionEvaluationError<Evaluator::Error>>
@@ -60,7 +60,7 @@ where
 
 pub(crate) fn evaluate_expression_index_values_with<Evaluator>(
     expressions: &[String],
-    row: &[(String, Value)],
+    row: &[(ColumnName, Value)],
     nulls_not_distinct: bool,
     evaluator: &Evaluator,
     mut convert: impl FnMut(

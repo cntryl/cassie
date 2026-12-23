@@ -607,6 +607,7 @@ fn with_fixture(vectorized: bool, run: impl FnOnce(&SourceExecutionEnv<'_>)) {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     });
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);
@@ -654,7 +655,7 @@ fn should_admit_existing_alias_capacity_before_moving_join_inputs() {
         let mut aliases = Vec::with_capacity(64);
         aliases.push(("left.value".to_owned(), 0));
         let alias_backing = aliases.capacity() * std::mem::size_of::<(String, usize)>();
-        let row = BatchRow::with_aliases(vec![("value".to_owned(), Value::Int64(1))], aliases);
+        let row = BatchRow::with_aliases(vec![("value".into(), Value::Int64(1))], aliases);
         assert!(row.query_memory().is_none());
         assert_eq!(row.aliases().len(), 1);
         let batches = vec![vec![row]];
@@ -685,9 +686,9 @@ fn should_release_retained_join_output_after_a_boolean_predicate_error() {
         let left = [row("left", 1, &"l".repeat(1024))];
         let right_row = |accepted| {
             BatchRow::new(vec![
-                ("right.key".to_owned(), Value::Int64(1)),
-                ("right.payload".to_owned(), Value::String("r".repeat(1024))),
-                ("right.accepted".to_owned(), accepted),
+                ("right.key".into(), Value::Int64(1)),
+                ("right.payload".into(), Value::String("r".repeat(1024))),
+                ("right.accepted".into(), accepted),
             ])
         };
         let right = [

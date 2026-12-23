@@ -17,25 +17,43 @@ enum Cursor<'a> {
     Series(Box<super::source_series::Cursor>),
     Alias {
         inner: Box<Self>,
-        qualifier: String,
-        _memory: QueryMemoryReservation,
+        qualified: QualifiedRows,
     },
     Rows(std::vec::IntoIter<BatchRow>),
     Join(Box<JoinCursor<'a>>),
     Query(Box<QueryCursor<'a>>),
 }
 
+/// Gives a cursor's rows one set of qualified names, charged to the cursor.
+struct QualifiedRows {
+    qualifier: super::RowQualifier,
+    memory: QueryMemoryReservation,
+}
+
+impl QualifiedRows {
+    fn new(qualifier: &str, memory: QueryMemoryReservation) -> Self {
+        Self {
+            qualifier: super::RowQualifier::new(qualifier),
+            memory,
+        }
+    }
+
+    fn qualify(&mut self, row: BatchRow) -> Result<BatchRow, QueryError> {
+        self.memory.try_grow(self.qualifier.pending_bytes(&row)?)?;
+        Ok(self.qualifier.qualify(row))
+    }
+}
+
 struct QueryCursor<'a> {
     input: Cursor<'a>,
     plan: LogicalPlan,
-    qualifier: String,
+    qualified: QualifiedRows,
     outer: Option<BatchRow>,
     pending: super::projection::OwnedExpandedIter,
     skipped: usize,
     emitted: usize,
     predicate: Option<Predicate>,
     snippet: Option<Box<SearchContext>>,
-    _memory: QueryMemoryReservation,
 }
 
 enum Predicate {
@@ -120,8 +138,7 @@ impl<'a> Cursor<'a> {
                 drop(scratch);
                 Ok(Self::Alias {
                     inner: Box::new(inner),
-                    qualifier,
-                    _memory: memory,
+                    qualified: QualifiedRows::new(&qualifier, memory),
                 })
             }
             QuerySource::Join {
@@ -244,14 +261,13 @@ impl<'a> Cursor<'a> {
             return Ok(Self::Query(Box::new(QueryCursor {
                 input,
                 plan,
-                qualifier: alias.clone(),
+                qualified: QualifiedRows::new(alias, memory),
                 outer: outer.cloned(),
                 pending: super::projection::OwnedExpanded::untracked(Vec::new()).into_rows(),
                 skipped: 0,
                 emitted: 0,
                 predicate: None,
                 snippet,
-                _memory: memory,
             })));
         }
         let (batches, _) = super::execute_query_source_with_traversal(
@@ -274,16 +290,10 @@ impl<'a> Cursor<'a> {
             Self::Unnest(cursor) => cursor.next(env),
             Self::Series(cursor) => cursor.next(env),
             Self::Rows(rows) => Ok(rows.next()),
-            Self::Alias {
-                inner, qualifier, ..
-            } => {
-                let Some(row) = inner.next(env, ctes)? else {
-                    return Ok(None);
-                };
-                let batches =
-                    super::source_qualification::qualify_owned(env, vec![vec![row]], qualifier)?;
-                Ok(batches.into_iter().flatten().next())
-            }
+            Self::Alias { inner, qualified } => inner
+                .next(env, ctes)?
+                .map(|row| qualified.qualify(row))
+                .transpose(),
             Self::Join(join) => join.next(env, ctes),
             Self::Query(query) => query.next(env, ctes),
         }
@@ -308,12 +318,7 @@ impl<'a> QueryCursor<'a> {
                     continue;
                 }
                 self.emitted += 1;
-                let batches = super::source_qualification::qualify_owned(
-                    env,
-                    vec![vec![row]],
-                    &self.qualifier,
-                )?;
-                return Ok(batches.into_iter().flatten().next());
+                return self.qualified.qualify(row).map(Some);
             }
             let Some(row) = self.input.next(env, ctes)? else {
                 return Ok(None);
@@ -322,7 +327,7 @@ impl<'a> QueryCursor<'a> {
                 env,
                 &self.plan,
                 ctes,
-                row,
+                vec![row],
                 self.outer.as_ref(),
                 &mut self.predicate,
                 self.snippet.as_deref(),
@@ -341,12 +346,12 @@ fn filtered(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
     ctes: &mut CteContext,
-    row: BatchRow,
+    rows: super::Batch,
     outer: Option<&BatchRow>,
     state: &mut Option<Predicate>,
     snippet: Option<&SearchContext>,
 ) -> Result<Vec<super::Batch>, QueryError> {
-    let mut batches = vec![vec![row]];
+    let mut batches = vec![rows];
     if let Some(outer) = outer {
         batches = super::attach_outer_scope(batches, outer, env.controls)?;
     }
@@ -559,6 +564,9 @@ fn ordinary(plan: &LogicalPlan, search: &SearchFields) -> bool {
         && (!search.needs_corpus() || (plan.limit_value() == Some(0) && search.scored.is_empty()))
 }
 
+/// The most rows one pass filters and projects together.
+const PULLED_ROWS: usize = 64;
+
 pub(super) fn try_execute(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
@@ -594,14 +602,24 @@ pub(super) fn try_execute(
     let mut predicate = None;
     while output.len() < cap {
         env.controls.check_interruption()?;
-        let Some(row) = cursor.next(env, ctes)? else {
+        // Every row pulled at once is one this query still needs, so no
+        // expression runs for a row past the last one returned.
+        let needed = (offset - skipped).saturating_add(cap - output.len());
+        let mut rows = Vec::new();
+        while rows.len() < needed.min(PULLED_ROWS) {
+            let Some(row) = cursor.next(env, ctes)? else {
+                break;
+            };
+            rows.push(row);
+        }
+        if rows.is_empty() {
             break;
-        };
+        }
         let batches = filtered(
             env,
             plan,
             ctes,
-            row,
+            rows,
             outer,
             &mut predicate,
             snippet.as_ref(),

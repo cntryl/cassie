@@ -1,9 +1,9 @@
-use super::fixture::{scalar, small_budget_fixture};
+use super::fixture::{scalar, small_budget_fixture, small_write_budget_fixture};
 
 #[test]
 fn should_copy_a_table_with_insert_select() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-copy-a-table-with-insert-select");
+    let fixture = small_write_budget_fixture("everyday-copy-a-table-with-insert-select");
 
     // Act
     fixture.rows("INSERT INTO sink SELECT id, body, amount FROM items");
@@ -15,7 +15,7 @@ fn should_copy_a_table_with_insert_select() {
 #[test]
 fn should_insert_a_generated_series() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-insert-a-generated-series");
+    let fixture = small_write_budget_fixture("everyday-insert-a-generated-series");
 
     // Act
     fixture.rows(
@@ -29,7 +29,7 @@ fn should_insert_a_generated_series() {
 #[test]
 fn should_upsert_from_another_table() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-upsert-from-another-table");
+    let fixture = small_write_budget_fixture("everyday-upsert-from-another-table");
 
     // Act
     fixture.rows(
@@ -43,7 +43,7 @@ fn should_upsert_from_another_table() {
 #[test]
 fn should_create_a_table_from_a_query() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-create-a-table-from-a-query");
+    let fixture = small_write_budget_fixture("everyday-create-a-table-from-a-query");
 
     // Act
     fixture.rows("CREATE TABLE copied AS SELECT * FROM items");
@@ -55,7 +55,7 @@ fn should_create_a_table_from_a_query() {
 #[test]
 fn should_update_every_row() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-update-every-row");
+    let fixture = small_write_budget_fixture("everyday-update-every-row");
 
     // Act
     fixture.rows("UPDATE items SET amount = -1");
@@ -109,7 +109,7 @@ fn should_delete_rows_found_by_an_unindexed_filter() {
 #[test]
 fn should_merge_one_table_into_another() {
     // Arrange
-    let fixture = small_budget_fixture("everyday-merge-one-table-into-another");
+    let fixture = small_write_budget_fixture("everyday-merge-one-table-into-another");
 
     // Act
     fixture.rows(

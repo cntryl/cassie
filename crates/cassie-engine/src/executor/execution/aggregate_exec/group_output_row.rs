@@ -10,7 +10,7 @@ use cassie_runtime::controls::QueryMemoryReservation;
 impl OutputRow {
     #[cfg(test)]
     pub(in crate::executor::execution::aggregate_exec) fn new(
-        values: Vec<(String, Value)>,
+        values: Vec<(ColumnName, Value)>,
         specs: &[AggregateSpec],
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
@@ -57,7 +57,7 @@ impl OutputRow {
 
 #[cfg(test)]
 fn row_memory(
-    values: &Vec<(String, Value)>,
+    values: &Vec<(ColumnName, Value)>,
     specs: &[AggregateSpec],
     controls: &QueryExecutionControls,
 ) -> Result<Option<QueryMemoryReservation>, QueryError> {
@@ -75,7 +75,10 @@ fn row_memory(
         return Ok(None);
     }
     let mut bytes = add(
-        mul(values.capacity(), std::mem::size_of::<(String, Value)>())?,
+        mul(
+            values.capacity(),
+            std::mem::size_of::<(ColumnName, Value)>(),
+        )?,
         add(
             std::mem::size_of::<BatchRow>(),
             add(

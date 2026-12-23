@@ -96,8 +96,7 @@ fn parse_with_observer(
     observer: impl FnMut(),
 ) -> Result<Accounted<serde_json::Value>, ParseError> {
     checked_utf8(bytes, controls)?;
-    let bound =
-        super::serialized_decode_bytes(bytes.len().max(1)).map_err(ParseError::Controlled)?;
+    let bound = super::decoded_text_bytes(bytes).map_err(ParseError::Controlled)?;
     let memory = controls
         .reserve_query_memory(bound)
         .map_err(ParseError::Controlled)?;

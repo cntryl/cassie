@@ -27,10 +27,10 @@ pub(super) fn execute(
         sub_id,
     )?;
     let row = BatchRow::new(vec![
-        ("type".to_string(), text(identity.object_type)),
-        ("schema".to_string(), text(identity.schema)),
-        ("name".to_string(), text(identity.name)),
-        ("identity".to_string(), text(identity.identity)),
+        ("type".into(), text(identity.object_type)),
+        ("schema".into(), text(identity.schema)),
+        ("name".into(), text(identity.name)),
+        ("identity".into(), text(identity.identity)),
     ]);
     finalize_source_batches(
         env,

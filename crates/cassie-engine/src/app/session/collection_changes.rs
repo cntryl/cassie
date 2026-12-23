@@ -42,7 +42,9 @@ impl StagedRow {
     }
 
     fn payload_bytes(payload: &serde_json::Value) -> Result<usize, CassieError> {
-        Ok(cassie_core::request::accounted::json::retained_write_payload_bytes(payload)?)
+        Ok(cassie_core::request::accounted::json::retained_bytes(
+            payload,
+        )?)
     }
 
     fn is_unchanged(before: &Arc<Self>, after: &Arc<Self>) -> bool {

@@ -197,9 +197,11 @@ pub(super) fn try_execute_count(
         output_name.len(),
     )?;
     let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
-    let row =
-        BatchRow::from_projected_values(vec![(output_name, crate::types::Value::Int64(value))])
-            .with_query_memory(Some(memory));
+    let row = BatchRow::from_projected_values(vec![(
+        output_name.into(),
+        crate::types::Value::Int64(value),
+    )])
+    .with_query_memory(Some(memory));
     Ok(Some(vec![row]))
 }
 

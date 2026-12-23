@@ -35,7 +35,7 @@ pub(super) fn evaluate(
     let data_type = crate::sql::check_comparison::field_type(left, &check.field)
         .ok_or_else(|| CassieError::Unsupported("CHECK must retain its owning field".into()))?;
     let row = vec![(
-        check.field.clone(),
+        crate::types::ColumnName::from(&check.field),
         if is_sql_null {
             Value::Null
         } else {

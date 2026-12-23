@@ -417,7 +417,7 @@ fn estimates(runner: &mut CassieStressRunner) {
                 + map.keys().map(String::capacity).sum::<usize>();
             (Json::Object(map), bytes)
         },
-        json::retained_write_payload_bytes,
+        json::retained_bytes,
     );
     estimate(
         runner,

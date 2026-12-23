@@ -1,6 +1,6 @@
 //! Checked serialized-size accounting for aggregate entry slices.
 use crate::executor::QueryError;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "group_array_size.rs"]
@@ -14,7 +14,7 @@ pub(super) fn json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> usize {
 }
 
 pub(super) fn json_bytes_controlled(
-    values: &[(String, Value)],
+    values: &[(ColumnName, Value)],
     controls: &QueryExecutionControls,
 ) -> Result<usize, QueryError> {
     json_bytes_controlled_observing(values, controls, || {
@@ -43,7 +43,7 @@ pub(super) fn clear_next_chunk() {
 }
 
 fn json_bytes_controlled_observing(
-    values: &[(String, Value)],
+    values: &[(ColumnName, Value)],
     controls: &QueryExecutionControls,
     after_chunk: impl FnMut(),
 ) -> Result<usize, QueryError> {
@@ -51,7 +51,7 @@ fn json_bytes_controlled_observing(
 }
 
 fn json_bytes_with_observers(
-    values: &[(String, Value)],
+    values: &[(ColumnName, Value)],
     controls: &QueryExecutionControls,
     mut after_entry: impl FnMut(),
     mut after_chunk: impl FnMut(),

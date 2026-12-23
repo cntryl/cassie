@@ -13,7 +13,7 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_database_name, relation_schema_name,
     Catalog, GraphLabelMeta, PropertyGraphMeta, RoleGrantTarget, RoleObjectPrivilege,
 };
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 
 const GRAPHS: &str = "information_schema.property_graphs";
 const ELEMENT_TABLES: &str = "information_schema.pg_element_tables";
@@ -105,13 +105,13 @@ pub(super) fn schema_factory(name: &str) -> Option<super::virtual_views_schema::
     }
 }
 
-fn text(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_owned(), Value::String(value.into()))
+fn text(name: &str, value: impl Into<String>) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::String(value.into()))
 }
 
-fn position(index: usize) -> (String, Value) {
+fn position(index: usize) -> (ColumnName, Value) {
     let ordinal = i64::try_from(index).map_or(i64::MAX, |index| index.saturating_add(1));
-    ("ordinal_position".to_owned(), Value::Int64(ordinal))
+    ("ordinal_position".into(), Value::Int64(ordinal))
 }
 
 fn database_of(name: &str, current_database: Option<&str>) -> String {
@@ -200,7 +200,7 @@ fn element_rows(name: &str, element: &Element<'_>, database: &str) -> Vec<Virtua
             text("table_catalog", database_of(element.table, Some(database))),
             text("table_schema", relation_schema_name(element.table)),
             text("table_name", local_name(element.table)),
-            ("element_table_definition".to_owned(), Value::Null),
+            ("element_table_definition".into(), Value::Null),
         ]],
         KEY_COLUMNS => element
             .key
@@ -297,7 +297,7 @@ fn graph_rows(name: &str, graph: &PropertyGraphMeta, database: &str) -> Vec<Virt
             .map(|element| {
                 vec![
                     (
-                        "property_graph_oid".to_owned(),
+                        "property_graph_oid".into(),
                         Value::Int64(i64::try_from(graph.object_id).unwrap_or(i64::MAX)),
                     ),
                     text("property_graph_id", &graph.graph_id),

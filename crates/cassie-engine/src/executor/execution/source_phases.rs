@@ -1,8 +1,8 @@
 //! Blocking phases borrow the captured statement context and actual input rows.
 use super::{
-    aggregate_exec, distinct_on_batches, ensure_query_memory_budget, filter, plan_uses_aggregate,
-    sort, window_exec, Batch, BatchRow, CteContext, Expr, LogicalPlan, PhaseExecutionEnv,
-    QueryError, SourceExecutionEnv,
+    aggregate_exec, distinct_on_batches, filter, plan_uses_aggregate, settle_batches, sort,
+    window_exec, Batch, BatchRow, CteContext, Expr, LogicalPlan, PhaseExecutionEnv, QueryError,
+    SourceExecutionEnv,
 };
 
 pub(super) fn window(
@@ -29,7 +29,7 @@ pub(super) fn window(
         }
         _ => false,
     });
-    let batches = if deferred {
+    let mut batches = if deferred {
         window_exec::apply_resolving(env, ctes, &plan.source, batches, projection, search)?
     } else {
         let direct_source = (grouped_windows.is_none()
@@ -49,7 +49,7 @@ pub(super) fn window(
             env.controls,
         )?
     };
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     Ok(batches)
 }
 
@@ -96,7 +96,6 @@ pub(super) fn sort(
                 } else {
                     sort::sort_batches_with_controls(batches, &eval, env.controls)?
                 };
-                ensure_query_memory_budget(env.controls, &sorted)?;
                 Ok::<_, QueryError>(sorted)
             },
         )?;
@@ -135,7 +134,7 @@ pub(super) fn sort(
             env.session,
             env.controls,
         )?;
-        ensure_query_memory_budget(env.controls, &batches)?;
+        settle_batches(env.controls, &mut batches)?;
     }
     Ok(batches)
 }

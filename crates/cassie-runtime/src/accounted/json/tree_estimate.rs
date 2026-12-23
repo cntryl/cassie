@@ -111,10 +111,7 @@ pub fn estimate(value: &Value, controls: &QueryExecutionControls) -> Result<usiz
                 stack.push(Frame::Array(values.iter()))?;
             }
             Frame::Value(Value::Object(values)) => {
-                total = overflow_sum(
-                    total,
-                    checked_mul(values.len().max(1), super::JSON_MAP_ENTRY_BYTES)?,
-                )?;
+                total = overflow_sum(total, super::retained_map_bytes(values.len())?)?;
                 stack.push(Frame::Object(values.iter()))?;
             }
             Frame::Array(mut iter) => {

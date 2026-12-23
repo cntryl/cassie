@@ -1,5 +1,6 @@
 //! Existing recursive UNION identity, with admitted candidate and retained key backing.
 use crate::types::semantic_index::KeyedSet;
+use crate::types::ColumnName;
 use std::mem::size_of;
 
 #[cfg(test)]
@@ -50,7 +51,7 @@ impl<'fields> SeenRows<'fields> {
 
     pub(super) fn insert(
         &mut self,
-        row: &Vec<(String, Value)>,
+        row: &Vec<(ColumnName, Value)>,
         controls: &QueryExecutionControls,
     ) -> Result<bool, QueryError> {
         check_timeout(controls)?;
@@ -122,14 +123,14 @@ impl<'fields> SeenRows<'fields> {
 // Plain recursive working rows retain their declared fields in the CTE context.
 // Borrow those fields for identity; do not copy or reinterpret document-looking TEXT.
 struct TypedCteRow<'a> {
-    row: &'a Vec<(String, Value)>,
+    row: &'a Vec<(ColumnName, Value)>,
     fields: &'a [crate::types::FieldSchema],
 }
 impl crate::executor::batch::RowAccess for TypedCteRow<'_> {
     fn get(&self, name: &str) -> Option<&Value> {
         crate::executor::batch::RowAccess::get(self.row, name)
     }
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self.row
     }
     fn entry_type(&self, index: usize) -> Option<&crate::types::DataType> {

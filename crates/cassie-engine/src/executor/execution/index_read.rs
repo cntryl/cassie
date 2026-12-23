@@ -110,6 +110,11 @@ fn execute_scalar_spec(
     let schema = cassie.catalog.get_schema(&spec.collection);
     let mut rows = Vec::with_capacity(hits.len());
     let wildcard_projection = matches!(plan.projection.as_slice(), [SelectItem::Wildcard]);
+    let template = if wildcard_projection {
+        scan::RowTemplate::whole(schema.as_ref())
+    } else {
+        scan::RowTemplate::projected(&spec.scan_fields, schema.as_ref())
+    };
 
     for hit in hits {
         check_timeout(controls)?;
@@ -127,12 +132,10 @@ fn execute_scalar_spec(
             };
             document
         };
-        let row = if wildcard_projection {
-            scan::document_to_row(&document, schema.as_ref())
-        } else {
-            scan::projected_document_to_row(&document, &spec.scan_fields, schema.as_ref())
-        };
-        rows.push(scan::hydrate_character_arrays(row, controls)?);
+        rows.push(scan::hydrate_character_arrays(
+            template.document_row(&document),
+            controls,
+        )?);
     }
 
     record_scalar_index_read_path(cassie, spec, visited);

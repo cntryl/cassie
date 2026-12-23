@@ -1,6 +1,7 @@
 //! Differential and interruption probes for scalar aggregate-size accounting.
 use super::*;
 use crate::config::CassieRuntimeLimits;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
@@ -51,7 +52,7 @@ fn should_match_serde_entry_size_for_scalar_values_with_escaping() {
     );
     assert_eq!(
         json_bytes_controlled(&[], &controls).expect("empty"),
-        json_bytes(&[] as &[(String, Value)])
+        json_bytes(&[] as &[(ColumnName, Value)])
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

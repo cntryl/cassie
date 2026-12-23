@@ -7,12 +7,12 @@ use super::BatchRow;
 use super::{QueryError, SourceExecutionEnv};
 use crate::executor::filter::{evaluate_source_argument, EvaluationMemory};
 use crate::sql::ast::Expr;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 
-pub(super) type Entries = Vec<(String, Value)>;
+pub(super) type Entries = Vec<(ColumnName, Value)>;
 
 pub(super) struct Evaluator<'a> {
     env: &'a SourceExecutionEnv<'a>,
@@ -29,7 +29,7 @@ fn entries_bytes(entries: &Entries) -> Result<usize, cassie_runtime::CassieError
         add(
             size_of::<BatchRow>(),
             add(
-                mul(entries.len(), size_of::<(String, Value)>())?,
+                mul(entries.len(), size_of::<(ColumnName, Value)>())?,
                 lookup_bytes(entries.len(), names)?,
             )?,
         )?,
@@ -38,13 +38,16 @@ fn entries_bytes(entries: &Entries) -> Result<usize, cassie_runtime::CassieError
 }
 
 pub(super) fn push_entry(
-    entries: &mut AccountedVec<(String, Value)>,
+    entries: &mut AccountedVec<(ColumnName, Value)>,
     name: &str,
     value: Option<&Value>,
 ) -> Result<(), QueryError> {
     let heap = value.map_or(Ok(0), value_clone_bytes)?;
     entries.try_push_with(add(name.len(), heap)?, || {
-        (name.to_owned(), value.cloned().unwrap_or(Value::Null))
+        (
+            name.to_owned().into(),
+            value.cloned().unwrap_or(Value::Null),
+        )
     })?;
     Ok(())
 }

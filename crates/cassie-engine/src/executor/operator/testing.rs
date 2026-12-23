@@ -33,7 +33,7 @@ pub(crate) fn batch(controls: &QueryExecutionControls, values: &[i64]) -> TypedB
     let column = values.iter().copied().map(Value::Int64).collect::<Vec<_>>();
     TypedBatch::from_columns(
         controls,
-        &[("n".to_owned(), DataType::BigInt)],
+        &[("n".into(), DataType::BigInt)],
         &[column],
         values.len(),
         None,

@@ -479,7 +479,7 @@ fn empty_dimension_batch(
 ) -> Result<TypedBatch, QueryError> {
     let schema = fields
         .iter()
-        .map(|field| (field.name.clone(), field.data_type.clone()))
+        .map(|field| (field.name.as_str().into(), field.data_type.clone()))
         .collect::<Vec<_>>();
     let columns = schema
         .iter()
@@ -519,7 +519,6 @@ fn reserve_fact_output_row(
         qualifier,
         fields.len(),
         names,
-        0,
         0,
     )?;
     bytes = add(bytes, values)?;

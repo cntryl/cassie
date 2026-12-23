@@ -55,6 +55,11 @@ pub(super) fn execute(
         output_collection,
     );
     let output_collection = output_collection.to_string();
+    // The stored rows are read whole: `env`'s columns name the caller's relation.
+    let env = &SourceExecutionEnv {
+        columns: None,
+        ..*env
+    };
     let batches = source_collection::scan_collection(
         env,
         &output_collection,

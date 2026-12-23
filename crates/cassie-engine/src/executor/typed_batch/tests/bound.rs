@@ -16,9 +16,9 @@ fn mixed_batch(controls: &QueryExecutionControls) -> TypedBatch {
     TypedBatch::from_columns(
         controls,
         &[
-            ("i".to_owned(), DataType::Int),
-            ("j".to_owned(), DataType::BigInt),
-            ("t".to_owned(), DataType::Text),
+            ("i".into(), DataType::Int),
+            ("j".into(), DataType::BigInt),
+            ("t".into(), DataType::Text),
         ],
         &[
             vec![
@@ -90,8 +90,8 @@ fn should_evaluate_two_column_expressions_like_the_interpreter() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("a".to_owned(), DataType::BigInt),
-            ("b".to_owned(), DataType::BigInt),
+            ("a".into(), DataType::BigInt),
+            ("b".into(), DataType::BigInt),
         ],
         &[
             vec![Value::Int64(1), Value::Null, Value::Int64(3)],
@@ -166,7 +166,7 @@ fn should_charge_no_bound_tree_to_an_empty_batch() {
     let controls = controls();
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("a".to_owned(), DataType::BigInt)],
+        &[("a".into(), DataType::BigInt)],
         &[Vec::new()],
         0,
         None,
@@ -309,9 +309,9 @@ fn valid_batch(controls: &QueryExecutionControls) -> TypedBatch {
     TypedBatch::from_columns(
         controls,
         &[
-            ("i".to_owned(), DataType::Int),
-            ("j".to_owned(), DataType::BigInt),
-            ("t".to_owned(), DataType::Text),
+            ("i".into(), DataType::Int),
+            ("j".into(), DataType::BigInt),
+            ("t".into(), DataType::Text),
         ],
         &[
             (0..40).map(|lane| Value::Int64(lane * lane - 9)).collect(),
@@ -335,10 +335,7 @@ fn nullable_batch(controls: &QueryExecutionControls) -> TypedBatch {
     let kinds = ["revenue", "expense", "asset"];
     TypedBatch::from_columns(
         controls,
-        &[
-            ("i".to_owned(), DataType::Int),
-            ("t".to_owned(), DataType::Text),
-        ],
+        &[("i".into(), DataType::Int), ("t".into(), DataType::Text)],
         &[
             (0..40).map(|lane| Value::Int64(lane * lane - 9)).collect(),
             (0..40)
@@ -579,9 +576,9 @@ fn large_batch(controls: &QueryExecutionControls, lanes: i64) -> TypedBatch {
     TypedBatch::from_columns(
         controls,
         &[
-            ("i".to_owned(), DataType::Int),
-            ("j".to_owned(), DataType::BigInt),
-            ("t".to_owned(), DataType::Text),
+            ("i".into(), DataType::Int),
+            ("j".into(), DataType::BigInt),
+            ("t".into(), DataType::Text),
         ],
         &[
             (0..lanes)
@@ -690,7 +687,7 @@ fn should_raise_the_lane_error_when_arithmetic_overflows() {
     let controls = controls();
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("i".to_owned(), DataType::Int)],
+        &[("i".into(), DataType::Int)],
         &[vec![Value::Int64(1), Value::Int64(i64::from(i32::MAX))]],
         2,
         None,
@@ -733,7 +730,7 @@ fn should_raise_the_lane_error_when_a_later_chunk_declines() {
         .collect::<Vec<_>>();
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("i".to_owned(), DataType::Int)],
+        &[("i".into(), DataType::Int)],
         &[values],
         2_100,
         None,
@@ -779,8 +776,8 @@ fn should_decline_a_chunk_instead_of_raising_a_guarded_division_error() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("i".to_owned(), DataType::BigInt),
-            ("j".to_owned(), DataType::BigInt),
+            ("i".into(), DataType::BigInt),
+            ("j".into(), DataType::BigInt),
         ],
         &[
             (0..1_500)

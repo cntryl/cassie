@@ -169,6 +169,7 @@ fn qualified_outer_row(
             params: context.params,
             parameter_type_oids: context.parameter_type_oids,
             controls: context.controls,
+            columns: None,
         };
         return super::exists_projection::outer_row(&env, source, row);
     }
@@ -185,7 +186,8 @@ fn qualified_outer_row(
                         source,
                         Some(qualifier),
                         name,
-                    ),
+                    )
+                    .into(),
                     value.clone(),
                 )
             })
@@ -209,7 +211,7 @@ pub(super) fn scoped_outer_row(
     let mut names = 0_usize;
     let mut bytes = mul(
         row.entries().len(),
-        size_of::<(String, crate::types::Value)>() + size_of::<(String, usize)>(),
+        size_of::<(crate::types::ColumnName, crate::types::Value)>() + size_of::<(String, usize)>(),
     )?;
     for (name, value) in row.entries() {
         super::check_timeout(context.controls)?;
@@ -254,7 +256,7 @@ pub(super) fn scoped_outer_row(
         super::check_timeout(context.controls)?;
         let column = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
         if !inner_columns.as_slice().contains(&column) {
-            aliases.push((column, index));
+            aliases.push((column.into(), index));
         }
     }
     let mut retained = BatchRow::with_aliases(row.entries().to_vec(), aliases)

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use cassie_core::types::{DataType, Schema, Value};
+use cassie_core::types::{ColumnName, DataType, Schema, Value};
 
 use super::StorageError;
 
@@ -40,10 +40,10 @@ pub(super) fn open_midge_engine(
 
 #[doc(hidden)]
 pub type ScalarExpressionEvaluator =
-    fn(&str, &str, &[(String, Value)]) -> Result<Value, StorageError>;
+    fn(&str, &str, &[(ColumnName, Value)]) -> Result<Value, StorageError>;
 #[doc(hidden)]
 pub type ScalarPredicateEvaluator =
-    fn(&str, &str, Vec<(String, Value)>) -> Result<bool, StorageError>;
+    fn(&str, &str, Vec<(ColumnName, Value)>) -> Result<bool, StorageError>;
 
 /// Engine policy callbacks required by concrete Midge operations.
 #[derive(Clone, Copy)]

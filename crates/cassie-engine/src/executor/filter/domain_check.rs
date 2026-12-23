@@ -56,7 +56,7 @@ pub(crate) fn evaluate_check(check: &DomainCheck, value: &Value) -> Result<bool,
             check.name
         ))
     })?;
-    let row = BatchRow::new(vec![(DOMAIN_VALUE_COLUMN.to_owned(), value.clone())]);
+    let row = BatchRow::new(vec![(DOMAIN_VALUE_COLUMN.to_owned().into(), value.clone())]);
     let result = eval_scalar(&row, &expression, &[], None, &HashMap::new(), None, None)?;
     match result {
         ScalarValue::Bool(passes) => Ok(passes),

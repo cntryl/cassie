@@ -29,6 +29,7 @@ pub(crate) fn delete_document_with_referential_actions(
         cancellation,
     )
 }
+mod expression_work;
 pub mod filter;
 mod json_construction;
 pub(crate) mod numeric_controlled_text;

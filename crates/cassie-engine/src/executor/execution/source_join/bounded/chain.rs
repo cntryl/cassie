@@ -21,13 +21,14 @@ use cassie_runtime::request::ExplainPhase;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
-use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
+use super::super::super::source_collection::qualification_scratch;
+use super::super::super::source_rows::RowQualifier;
 use super::super::super::source_rows::TerminalDistinctKey;
 use super::super::{finish_retained_join, Batch};
 use super::{
-    combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key, scan,
-    usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
-    PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
+    combine_all, filter, has_session_changes, reserve_probe_key, scan, usable_scalar_join_index,
+    BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows, PendingJoinDiagnostic, QueryError,
+    QuerySource, SourceExecutionEnv, Value,
 };
 
 #[path = "chain/anchor.rs"]
@@ -95,12 +96,13 @@ const INTEGER_PROBE_BYTES: usize = (64 + 10) * 4 + 512 + size_of::<serde_json::V
 struct Relation<'a> {
     collection: &'a str,
     qualifier: String,
-    /// [`qualifier_variants`](cassie_core::catalog::scope::qualifier_variants)
-    /// of `qualifier`, computed once for every row this relation qualifies.
-    qualifiers: Vec<String>,
+    /// Every row this relation reads shares the aliases built for its first.
+    rows: std::cell::RefCell<RowQualifier>,
     schema: CollectionSchema,
     predicates: Vec<(&'a Expr, &'a str)>,
     projection: Option<FieldProjection>,
+    /// How this relation builds its rows, settled with the projection.
+    template: std::cell::OnceCell<scan::RowTemplate>,
     /// Opened on the first indexed read, after the projection is settled.
     point_reader: std::cell::OnceCell<RelationPointReader>,
     /// How the reader's proven whole rows map onto the schema, settled by the first one.
@@ -131,13 +133,30 @@ impl<'a> Relation<'a> {
         let qualifier = cassie_binder::aliases::qualifier(alias);
         Some(Self {
             collection,
-            qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),
+            rows: std::cell::RefCell::new(RowQualifier::new(&qualifier)),
             qualifier,
             schema,
             predicates: Vec::new(),
             projection: None,
+            template: std::cell::OnceCell::new(),
             point_reader: std::cell::OnceCell::new(),
             proven: std::cell::OnceCell::new(),
+        })
+    }
+
+    fn set_projection(&mut self, projection: Option<FieldProjection>) {
+        self.projection = projection;
+        self.template = std::cell::OnceCell::new();
+    }
+
+    /// Without a projection every stored field is kept, even one whose name
+    /// does not parse as a SQL column reference.
+    fn template(&self) -> &scan::RowTemplate {
+        self.template.get_or_init(|| match &self.projection {
+            Some(projection) => {
+                scan::RowTemplate::projected(&projection.fields, Some(&self.schema))
+            }
+            None => scan::RowTemplate::whole(Some(&self.schema)),
         })
     }
 
@@ -207,18 +226,7 @@ impl<'a> Relation<'a> {
         env: &SourceExecutionEnv<'_>,
         document: &DocumentRef,
     ) -> Result<BatchRow, QueryError> {
-        let (memory, row) = match &self.projection {
-            Some(projection) => scan::own_projected_document(
-                &document.id,
-                &document.payload,
-                &projection.fields,
-                &self.schema,
-                env.controls,
-            )?,
-            // Full conversion preserves even field names that do not parse
-            // as SQL column references.
-            None => scan::own_full_document(document, Some(&self.schema), env.controls)?,
-        };
+        let (memory, row) = scan::own_document(document, self.template(), env.controls)?;
         self.qualify(env, memory, row)
     }
 
@@ -230,8 +238,13 @@ impl<'a> Relation<'a> {
         values: Vec<cassie_storage::adapter::ProvenValue>,
         layout: &ProvenLayout,
     ) -> Result<BatchRow, QueryError> {
-        let (memory, row) =
-            scan::own_proven_document(id, values, layout, &self.schema, env.controls)?;
+        let (memory, row) = scan::own_proven_document(
+            id,
+            values,
+            layout,
+            (&self.schema, self.template()),
+            env.controls,
+        )?;
         self.qualify(env, memory, row)
     }
 
@@ -244,11 +257,15 @@ impl<'a> Relation<'a> {
         #[cfg(test)]
         compact_tests::qualified();
         memory.try_grow(add(
-            row_qualification_bytes(&self.qualifier, &row)?,
+            self.rows.borrow().pending_bytes(&row)?,
             RESERVATION_OWNER_BYTES,
         )?)?;
         let _scratch = qualification_scratch(env, &self.qualifier)?;
-        let row = qualify_row_with(row, &self.qualifiers).with_query_memory(Some(Arc::new(memory)));
+        let row = self
+            .rows
+            .borrow_mut()
+            .qualify(row)
+            .with_query_memory(Some(Arc::new(memory)));
         // One row of a driver or probe loop, which checks the deadline.
         env.controls.check_canceled()?;
         Ok(row)
@@ -753,12 +770,12 @@ impl Chain<'_> {
         // An abandoned DISTINCT attempt can have rebased these fields.
         self.output = None;
         // A cached point reader decodes the projection it was opened with.
-        self.first.projection = None;
+        self.first.set_projection(None);
         self.first.point_reader = std::cell::OnceCell::new();
         self.first.proven = std::cell::OnceCell::new();
         for probe in &mut self.probes {
             probe.prepared = std::cell::OnceCell::new();
-            probe.relation.projection = None;
+            probe.relation.set_projection(None);
             probe.relation.point_reader = std::cell::OnceCell::new();
             probe.relation.proven = std::cell::OnceCell::new();
         }

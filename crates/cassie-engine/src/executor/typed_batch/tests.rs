@@ -49,8 +49,8 @@ fn should_match_scalar_dispatch_for_supported_predicates() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("flag".to_owned(), DataType::Boolean),
-            ("n".to_owned(), DataType::BigInt),
+            ("flag".into(), DataType::Boolean),
+            ("n".into(), DataType::BigInt),
         ],
         &[
             vec![Value::Bool(true), Value::Bool(false), Value::Null],
@@ -178,7 +178,7 @@ fn should_emit_declared_label_for_qualified_typed_projection() {
     let controls = controls();
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("q.x".to_owned(), DataType::BigInt)],
+        &[("q.x".into(), DataType::BigInt)],
         &[vec![Value::Int64(1)]],
         1,
         None,
@@ -278,7 +278,7 @@ fn should_admit_projection_descriptor_copy_overlap_before_cloning_an_alias() {
     );
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("n".to_owned(), DataType::BigInt)],
+        &[("n".into(), DataType::BigInt)],
         &[vec![Value::Int64(1)]],
         1,
         None,
@@ -561,8 +561,8 @@ fn should_preserve_physical_identity_through_selected_typed_transport() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("f".to_owned(), DataType::Float),
-            ("a".to_owned(), array_type.clone()),
+            ("f".into(), DataType::Float),
+            ("a".into(), array_type.clone()),
         ],
         &[floats, vec![array.clone(), Value::Null, array.clone()]],
         3,
@@ -590,8 +590,8 @@ fn should_apply_selection_once_through_filtered_projection() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("n".to_owned(), DataType::BigInt),
-            ("flag".to_owned(), DataType::Boolean),
+            ("n".into(), DataType::BigInt),
+            ("flag".into(), DataType::Boolean),
         ],
         &[
             vec![Value::Int64(10), Value::Null, Value::Int64(30)],
@@ -660,8 +660,8 @@ fn should_use_bounded_case_fallback_only_for_demanded_selected_lanes() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("n".to_owned(), DataType::BigInt),
-            ("keep".to_owned(), DataType::Boolean),
+            ("n".into(), DataType::BigInt),
+            ("keep".into(), DataType::Boolean),
         ],
         &[
             vec![Value::Int64(0), Value::Int64(2), Value::Int64(0)],

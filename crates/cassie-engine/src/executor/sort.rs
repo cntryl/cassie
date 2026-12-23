@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap};
 
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
@@ -9,7 +9,7 @@ use crate::executor::filter;
 use crate::executor::filter::SearchContext;
 use crate::executor::semantic::SemanticValue;
 use crate::sql::ast::{Expr, NullsOrder, OrderExpr, SelectItem, SortDirection};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
@@ -28,6 +28,8 @@ use retention::{SortRetentionContext, SortRetentionPhase};
 pub(crate) mod accounting;
 mod exists;
 pub(crate) mod key_part;
+pub(crate) mod runs;
+use runs::sort_rows_by_key;
 mod streaming_top_k;
 pub(crate) mod tie;
 pub(crate) use streaming_top_k::StreamingTopK;
@@ -69,97 +71,6 @@ where
     sort_rows_by_key(rows, controls, retention, |row| {
         eval.row_key_with_context(row, &order, retention, Some(controls))
     })
-}
-
-fn sort_rows_by_key<R: RowAccess>(
-    rows: Vec<R>,
-    controls: &QueryExecutionControls,
-    retention: &SortRetentionContext<'_>,
-    mut key: impl FnMut(&R) -> Result<RowKey, crate::executor::QueryError>,
-) -> Result<Vec<R>, crate::executor::QueryError> {
-    use cassie_runtime::memory::retained::{add, mul};
-
-    let slots = mul(rows.len(), 2 * std::mem::size_of::<(RowKey, R)>())?;
-    let headers = mul(rows.len(), 2 * std::mem::size_of::<VecDeque<(RowKey, R)>>())?;
-    let run_memory = workspace::reserve(controls, add(slots, headers)?)?;
-    retention.before(SortRetentionPhase::RunBacking)?;
-    let mut runs = Vec::with_capacity(rows.len());
-    for (lane, row) in rows.into_iter().enumerate() {
-        check_query_controls_at(controls, lane)?;
-        let key = key(&row)?;
-        runs.push(VecDeque::from([(key, row)]));
-    }
-    while runs.len() > 1 {
-        #[cfg(test)]
-        let current_header_capacity = runs.capacity();
-        let mut merged = Vec::with_capacity(runs.len().div_ceil(2));
-        let mut run_iter = runs.into_iter();
-        while let Some(left) = run_iter.next() {
-            let Some(right) = run_iter.next() else {
-                merged.push(left);
-                break;
-            };
-            #[cfg(test)]
-            let backing = if retention.has_run_probe() {
-                Some(retention::RunBackingSnapshot {
-                    other_deque_slots: merged
-                        .iter()
-                        .chain(run_iter.as_slice())
-                        .try_fold(0, |slots, run| add(slots, run.capacity()))?,
-                    header_slots: add(current_header_capacity, merged.capacity())?,
-                    reservation_bytes: run_memory.bytes(),
-                })
-            } else {
-                None
-            };
-            merged.push(merge_sorted_runs(
-                left,
-                right,
-                controls,
-                #[cfg(test)]
-                retention,
-                #[cfg(test)]
-                backing.as_ref(),
-            )?);
-        }
-        runs = merged;
-    }
-    check_query_controls(controls)?;
-    let sorted = runs
-        .pop()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(_, row)| row)
-        .collect();
-    drop(run_memory);
-    Ok(sorted)
-}
-
-fn merge_sorted_runs<R>(
-    mut left: VecDeque<(RowKey, R)>,
-    mut right: VecDeque<(RowKey, R)>,
-    controls: &QueryExecutionControls,
-    #[cfg(test)] retention: &SortRetentionContext<'_>,
-    #[cfg(test)] backing: Option<&retention::RunBackingSnapshot>,
-) -> Result<VecDeque<(RowKey, R)>, crate::executor::QueryError> {
-    let mut merged = VecDeque::with_capacity(left.len() + right.len());
-    #[cfg(test)]
-    if let Some(backing) = backing {
-        retention.observe_run_merge(backing, &left, &right, &merged)?;
-    }
-    let mut lane = 0_usize;
-    while !left.is_empty() && !right.is_empty() {
-        check_query_controls_at(controls, lane)?;
-        lane += 1;
-        if compare_row_keys(&left[0].0, &right[0].0) == Ordering::Greater {
-            merged.push_back(right.pop_front().expect("right run is nonempty"));
-        } else {
-            merged.push_back(left.pop_front().expect("left run is nonempty"));
-        }
-    }
-    merged.append(&mut left);
-    merged.append(&mut right);
-    Ok(merged)
 }
 
 /// [`check_query_controls`] for lane `lane` of a sort loop: cancellation on
@@ -266,8 +177,13 @@ fn top_k_by_key(
     let mut backing_memory = controls.reserve_query_memory(0)?;
     for (lane, row) in batches.into_iter().flatten().enumerate() {
         check_query_controls_at(controls, lane)?;
+        let key = key(&row)?;
+        // Most rows of a large input rank below the worst one kept.
+        if top.len() == top_needed && ranks_below_worst(&top, &key) {
+            continue;
+        }
         let candidate = TopCandidate {
-            key: key(&row)?,
+            key: key.with_tie(&row, controls, retention)?,
             row,
         };
         if top.len() < top_needed && top.len() == top.capacity() {
@@ -301,6 +217,11 @@ fn top_k_by_key(
     ranked.sort_by(compare_top_candidates);
     check_query_controls(controls)?;
     chunk_rows_controlled(ranked.into_iter().map(|candidate| candidate.row), controls)
+}
+
+fn ranks_below_worst(top: &BinaryHeap<TopCandidate>, key: &RowKey) -> bool {
+    top.peek()
+        .is_some_and(|worst| compare_key_parts(key, &worst.key).is_gt())
 }
 
 fn chunk_rows_controlled(
@@ -352,10 +273,9 @@ pub(crate) fn maintain_top_k_kernel(
     let order = eval.resolved_order();
     let mut top = BinaryHeap::with_capacity(top_needed.saturating_add(1));
     for row in rows {
-        let candidate = TopCandidate {
-            key: eval.row_key(&row, &order)?,
-            row,
-        };
+        let mut key = eval.row_key(&row, &order)?;
+        key.tie_key = Some(row_tie_key(&row));
+        let candidate = TopCandidate { key, row };
         push_top_candidate(&mut top, top_needed, candidate);
     }
     let mut ranked = top.into_vec();
@@ -556,31 +476,13 @@ impl EvalInput<'_> {
                 nulls: order.nulls,
             });
         }
-        let tie_key = if let (Some(memory), Some(controls)) = (memory.as_mut(), controls) {
-            let probe = || retention.before(SortRetentionPhase::TieKey);
-            let tie = tie::serialize_with_probe(row, controls, Some(&probe))?;
-            let (text, tie_memory) = tie.into_parts();
-            if !tie_memory.belongs_to(controls) {
-                drop(text);
-                drop(tie_memory);
-                return Err(cassie_runtime::CassieError::ResourceLimit(
-                    "sort tie owner uses a different query tracker".into(),
-                )
-                .into());
-            }
-            memory.absorb(tie_memory);
-            text
-        } else {
-            retention.before(SortRetentionPhase::TieKey)?;
-            row_tie_key(row)
-        };
         if let Some(controls) = controls {
             check_query_cancellation(controls)?;
         }
         Ok(RowKey {
             parts,
-            tie_key,
-            _memory: memory,
+            tie_key: None,
+            memory,
         })
     }
 
@@ -603,7 +505,7 @@ impl EvalInput<'_> {
 
 /// Present the selected cell and its declared type to the existing key converter.
 struct OutputSortCell<'a> {
-    entry: &'a (String, Value),
+    entry: &'a (ColumnName, Value),
     data_type: Option<&'a DataType>,
 }
 
@@ -612,7 +514,7 @@ impl RowAccess for OutputSortCell<'_> {
         (self.entry.0 == name).then_some(&self.entry.1)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         std::slice::from_ref(self.entry)
     }
 
@@ -662,7 +564,7 @@ fn output_sort_key(
     };
     key_part::convert(
         &cell,
-        &Expr::Column(entry.0.clone()),
+        &Expr::Column(entry.0.to_string()),
         entry.1.clone(),
         &HashMap::new(),
         controls,
@@ -678,8 +580,29 @@ struct KeyPart {
 
 struct RowKey {
     parts: Vec<KeyPart>,
-    tie_key: String,
-    _memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
+    /// The row's values as text, for a row that is compared on its own. A full
+    /// sort builds the texts of equal rows only.
+    tie_key: Option<String>,
+    memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
+}
+
+impl RowKey {
+    fn with_tie(
+        mut self,
+        row: &impl RowAccess,
+        controls: &QueryExecutionControls,
+        retention: &SortRetentionContext<'_>,
+    ) -> Result<Self, crate::executor::QueryError> {
+        let probe = || retention.before(SortRetentionPhase::TieKey);
+        let (text, tie_memory) =
+            tie::serialize_with_probe(row, controls, Some(&probe))?.into_parts();
+        self.tie_key = Some(text);
+        match &mut self.memory {
+            Some(memory) => memory.absorb(tie_memory),
+            None => self.memory = Some(tie_memory),
+        }
+        Ok(self)
+    }
 }
 
 struct TopCandidate {
@@ -718,6 +641,10 @@ fn compare_top_candidates(left: &TopCandidate, right: &TopCandidate) -> Ordering
 }
 
 fn compare_row_keys(left: &RowKey, right: &RowKey) -> Ordering {
+    compare_key_parts(left, right).then_with(|| left.tie_key.cmp(&right.tie_key))
+}
+
+fn compare_key_parts(left: &RowKey, right: &RowKey) -> Ordering {
     for (left_part, right_part) in left.parts.iter().zip(&right.parts) {
         let cmp = compare_ordered_values(
             &left_part.value,
@@ -730,10 +657,7 @@ fn compare_row_keys(left: &RowKey, right: &RowKey) -> Ordering {
         }
     }
 
-    left.parts
-        .len()
-        .cmp(&right.parts.len())
-        .then_with(|| left.tie_key.cmp(&right.tie_key))
+    left.parts.len().cmp(&right.parts.len())
 }
 
 fn compare_ordered_values(

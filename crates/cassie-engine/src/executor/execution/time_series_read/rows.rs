@@ -2,26 +2,53 @@
 use super::{
     json_to_query_value, payload_field, BatchRow, CollectionSchema, DataType, DocumentRef, Value,
 };
+use crate::types::ColumnName;
+
+/// The names and types every row of one read shares.
+pub(super) struct RowNames {
+    identity: ColumnName,
+    fields: Vec<ColumnName>,
+    types: Option<std::sync::Arc<Vec<DataType>>>,
+}
+
+impl RowNames {
+    pub(super) fn new(fields: &[String], schema: Option<&CollectionSchema>) -> Self {
+        let declares_id = schema.is_some_and(CollectionSchema::declares_id);
+        let mut names = Self {
+            identity: ColumnName::from(crate::types::row_identity::ROW_IDENTITY_COLUMN),
+            fields: fields
+                .iter()
+                .filter(|field| {
+                    !crate::types::row_identity::is_identity_reference(field, declares_id)
+                })
+                .map(|field| ColumnName::from(field.as_str()))
+                .collect(),
+            types: None,
+        };
+        let mut untyped = names.row("", std::iter::repeat(Value::Null));
+        crate::executor::scan::attach_types([&mut untyped], schema);
+        names.types = untyped.shared_data_types();
+        names
+    }
+
+    fn row(&self, id: &str, values: impl Iterator<Item = Value>) -> BatchRow {
+        let mut entries = Vec::with_capacity(self.fields.len() + 1);
+        entries.push((self.identity.clone(), Value::String(id.to_owned())));
+        entries.extend(self.fields.iter().cloned().zip(values));
+        BatchRow::from_projected_values(entries).with_optional_data_types(self.types.clone())
+    }
+}
 
 pub(super) fn document_to_row(
     document: &DocumentRef,
-    fields: &[String],
+    names: &RowNames,
     schema: Option<&CollectionSchema>,
 ) -> BatchRow {
-    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
-    let mut values = Vec::with_capacity(fields.len() + 2);
-    crate::executor::scan::push_row_identity(&mut values, &document.id);
-    for field in fields {
-        if crate::types::row_identity::is_identity_reference(field, schema_has_id) {
-            continue;
-        }
-        let value = payload_field(&document.payload, field)
-            .map_or(Value::Null, |value| typed_value(value, schema, field));
-        values.push((field.clone(), value));
-    }
-    let mut row = BatchRow::from_projected_values(values);
-    crate::executor::scan::attach_row_types(&mut row, schema);
-    row
+    let values = names.fields.iter().map(|field| {
+        payload_field(&document.payload, field)
+            .map_or(Value::Null, |value| typed_value(value, schema, field))
+    });
+    names.row(&document.id, values)
 }
 
 fn typed_value(value: &serde_json::Value, schema: Option<&CollectionSchema>, field: &str) -> Value {

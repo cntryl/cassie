@@ -3,6 +3,7 @@ use super::{
     check_timeout, filter, insert_expr_to_value, Cassie, CassieSession, Expr, FunctionMeta,
     HashMap, QueryError, Value,
 };
+use crate::types::ColumnName;
 use cassie_mutations::InsertValue;
 use cassie_runtime::controls::QueryExecutionControls;
 
@@ -83,7 +84,7 @@ fn value(expression: &Expr, context: &ValuesContext<'_>) -> Result<Value, QueryE
         expression
     };
     filter::evaluate_expr_value(
-        &Vec::<(String, Value)>::new(),
+        &Vec::<(ColumnName, Value)>::new(),
         expression,
         context.params,
         None,

@@ -303,7 +303,7 @@ struct ProjectedRowReader<'a> {
     schema: &'a CollectionSchema,
     fields: &'a [String],
     controls: &'a QueryExecutionControls,
-    row_overhead: usize,
+    rows: scan::RowTemplate,
     _identifier_scratch: QueryMemoryReservation,
 }
 
@@ -331,16 +331,14 @@ impl<'a> ProjectedRowReader<'a> {
             .max()
             .unwrap_or_default();
         let identifier_bytes = scan::identifier_scratch_bytes(longest_reference, Some(schema))?;
-        let scratch = controls.reserve_query_memory(identifier_bytes)?;
-        let row_overhead = add(
-            scan::projected_lookup_bytes(&spec.scan_fields, Some(schema))?,
-            RESERVATION_OWNER_BYTES,
-        )?;
+        let mut scratch = controls.reserve_query_memory(identifier_bytes)?;
+        let rows = scan::RowTemplate::projected(&spec.scan_fields, Some(schema));
+        scratch.try_grow(rows.shared_bytes()?)?;
         Ok(Self {
             schema,
             fields: &spec.scan_fields,
             controls,
-            row_overhead,
+            rows,
             _identifier_scratch: scratch,
         })
     }
@@ -381,12 +379,13 @@ impl<'a> ProjectedRowReader<'a> {
             let (document, memory) = document.into_parts();
             (memory, document)
         };
-        let schema = Some(self.schema);
-        let bytes = scan::projected_row_bytes(&document, self.fields, schema)?;
+        let bytes = self.rows.document_bytes(&document)?;
         let memory = self
             .controls
-            .reserve_query_memory(add(bytes, self.row_overhead)?)?;
-        let row = scan::projected_document_to_row(&document, self.fields, schema)
+            .reserve_query_memory(add(bytes, RESERVATION_OWNER_BYTES)?)?;
+        let row = self
+            .rows
+            .document_row(&document)
             .with_query_memory(Some(Arc::new(memory)));
         Ok(Some(scan::hydrate_character_arrays(row, self.controls)?))
     }

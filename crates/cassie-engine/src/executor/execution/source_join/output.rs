@@ -108,7 +108,7 @@ fn controlled_text_fields(
             table_bytes = next_table;
             key_heap = add(key_heap, key.capacity())?;
             keys.insert(key);
-            fields.push(name.clone());
+            fields.push(name.to_string());
         }
     }
     drop(keys);

@@ -519,7 +519,7 @@ impl<'a> MergeRun<'a> {
         }
         let schema: &CollectionSchema = self.target.schema;
         let mut extras = vec![(
-            MERGE_ACTION_COLUMN.to_string(),
+            MERGE_ACTION_COLUMN.into(),
             Value::String(action.to_string()),
         )];
         extras.extend(row_image_entries(

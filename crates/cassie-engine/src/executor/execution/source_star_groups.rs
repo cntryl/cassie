@@ -4,8 +4,8 @@
 //! group rows built from joined source rows.
 
 use super::{
-    aggregate_exec, apply_projection_phase, ensure_query_memory_budget, finalize_plan_rows, phases,
-    plan_inspection, plan_uses_aggregate, record_plan_metrics, CteContext, HashSet, Instant,
+    aggregate_exec, apply_projection_phase, finalize_plan_rows, phases, plan_inspection,
+    plan_uses_aggregate, record_plan_metrics, settle_batches, CteContext, HashSet, Instant,
     LogicalPlan, QueryError, SourceExecutionEnv,
 };
 
@@ -46,12 +46,12 @@ pub(super) fn try_execute(
     {
         return Ok(None);
     }
-    let Some(batches) =
+    let Some(mut batches) =
         aggregate_exec::typed::try_execute_star_groups(env, plan, selected.as_ref())?
     else {
         return Ok(None);
     };
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     let batches = super::super::exists_phase::having(env, cte_context, plan, batches, None)?;
     let batches = phases::window(env, cte_context, batches, plan, None)?;
     let batches = phases::sort(env, cte_context, batches, plan, None)?;

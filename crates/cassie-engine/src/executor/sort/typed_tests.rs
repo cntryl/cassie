@@ -2,6 +2,7 @@ use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::typed_batch::relational_diagnostics;
+use crate::types::ColumnName;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -30,7 +31,7 @@ fn order() -> Vec<OrderExpr> {
     }]
 }
 
-fn entries(batches: &[Batch]) -> Vec<Vec<(String, Value)>> {
+fn entries(batches: &[Batch]) -> Vec<Vec<(ColumnName, Value)>> {
     batches
         .iter()
         .flatten()

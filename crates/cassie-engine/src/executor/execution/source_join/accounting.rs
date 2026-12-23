@@ -2,7 +2,7 @@ use std::mem::size_of;
 
 use crate::executor::semantic::{SemanticKey, SemanticValue};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
@@ -120,7 +120,7 @@ fn combined_payload_bytes(rows: &[&BatchRow]) -> Result<usize, CassieError> {
     }
     let mut names = 0;
     let mut bytes = add(
-        mul(entries, size_of::<(String, Value)>())?,
+        mul(entries, size_of::<(ColumnName, Value)>())?,
         mul(aliases, size_of::<(String, usize)>())?,
     )?;
     for row in rows {
@@ -146,7 +146,7 @@ pub(super) fn cloned_row_bytes(row: &BatchRow) -> Result<usize, CassieError> {
     let mut bytes = add(
         size_of::<BatchRow>(),
         add(
-            mul(entries, size_of::<(String, Value)>())?,
+            mul(entries, size_of::<(ColumnName, Value)>())?,
             mul(aliases, size_of::<(String, usize)>())?,
         )?,
     )?;
@@ -374,12 +374,10 @@ mod tests {
 
     impl GrowthFixture {
         fn new(shortfall: usize) -> Self {
-            let left = BatchRow::new(vec![("id".to_owned(), Value::Int64(3))]);
-            let initial = BatchRow::new(vec![("label".to_owned(), Value::String("a".to_owned()))]);
-            let candidate = BatchRow::new(vec![(
-                "label".to_owned(),
-                Value::String("longer".to_owned()),
-            )]);
+            let left = BatchRow::new(vec![("id".into(), Value::Int64(3))]);
+            let initial = BatchRow::new(vec![("label".into(), Value::String("a".to_owned()))]);
+            let candidate =
+                BatchRow::new(vec![("label".into(), Value::String("longer".to_owned()))]);
             let existing_payload =
                 4 * (combined_row_bytes(&left, &initial).expect("row size") - SLOT_BYTES);
             let candidate_payload =

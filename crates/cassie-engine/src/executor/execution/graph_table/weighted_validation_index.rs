@@ -97,6 +97,8 @@ impl InvalidWeights {
             .catalog
             .clone_schema_with_controls(table, env.controls)?;
         let projection = fields.iter().cloned().collect();
+        let rows = scan::RowTemplate::projected(fields, schema.as_ref());
+        let _rows_memory = env.controls.reserve_query_memory(rows.shared_bytes()?)?;
         let controls = env.controls.storage_request();
         let mut reads = Reads::default();
         env.cassie.midge.visit_scalar_index_documents(
@@ -116,9 +118,9 @@ impl InvalidWeights {
                     let document = source.document();
                     let _memory = env.controls.reserve_query_memory(retained_memory::add(
                         64,
-                        scan::projected_row_bytes(document, fields, schema.as_ref())?,
+                        rows.document_bytes(document)?,
                     )?)?;
-                    let row = scan::projected_document_to_row(document, fields, schema.as_ref());
+                    let row = rows.document_row(document);
                     drop(source);
                     env.controls.check_interruption()?;
                     visit(&row)?;

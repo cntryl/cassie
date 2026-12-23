@@ -4,7 +4,7 @@ use crate::executor::batch::BatchRow;
 use crate::executor::semantic::{compare_values, SemanticValue};
 use crate::sql::ast::FunctionCall;
 use crate::types::typed::TypedValue;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::CassieError;
 
 use super::bitwise;
@@ -22,12 +22,12 @@ use cassie_executor::aggregate::statistical::StatisticalAccumulator;
 
 #[derive(Clone)]
 pub(super) struct PartialAggregateGroup {
-    pub(super) group_values: Vec<(String, Value)>,
+    pub(super) group_values: Vec<(ColumnName, Value)>,
     pub(super) accumulators: Vec<AggregateAccumulator>,
 }
 
 impl PartialAggregateGroup {
-    pub(super) fn new(group_values: Vec<(String, Value)>, specs: &[AggregateSpec]) -> Self {
+    pub(super) fn new(group_values: Vec<(ColumnName, Value)>, specs: &[AggregateSpec]) -> Self {
         Self {
             group_values,
             accumulators: specs

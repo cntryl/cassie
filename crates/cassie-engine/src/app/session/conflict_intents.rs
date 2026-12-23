@@ -10,6 +10,10 @@ use crate::catalog::FunctionMeta;
 use crate::sql::ast::{IdentifierPath, InsertSource, InsertStatement};
 use crate::types::Value;
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::accounted::json_arena::{
+    parse_value_in_reserved_memory, parse_value_with_optional_controls, ValueParseError,
+};
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned as owned_memory;
@@ -22,51 +26,51 @@ use cassie_runtime::CassieError;
 
 type Functions = std::collections::HashMap<String, FunctionMeta>;
 
-pub(crate) struct ConflictIntentInput<'a, P = serde_json::Value> {
-    pub(crate) provisional_id: &'a str,
-    pub(crate) statement: &'a InsertStatement,
-    pub(crate) payload: P,
-    pub(crate) params: &'a [Value],
-    pub(crate) user_functions: &'a Functions,
-    pub(crate) schema: &'a CollectionSchema,
-}
-
+/// What every row that one INSERT proposes needs to retry its conflict action.
 #[derive(Debug, Clone)]
-pub(crate) struct TransactionConflictIntent {
-    pub(crate) provisional_id: String,
+pub(crate) struct ConflictSource {
     pub(crate) statement: InsertStatement,
-    pub(crate) payload: serde_json::Value,
     pub(crate) params: Vec<Value>,
     pub(crate) user_functions: Functions,
     pub(crate) schema: CollectionSchema,
 }
 
+/// One statement's [`ConflictSource`], shared by the intents of its rows.
 #[derive(Debug)]
-pub(crate) struct OwnedConflictIntent {
-    intent: TransactionConflictIntent,
+pub(crate) struct SharedConflictSource {
+    source: ConflictSource,
     memory: QueryMemoryReservation,
 }
 
-impl Deref for OwnedConflictIntent {
-    type Target = TransactionConflictIntent;
+impl Deref for SharedConflictSource {
+    type Target = ConflictSource;
 
     fn deref(&self) -> &Self::Target {
-        &self.intent
+        &self.source
     }
 }
 
-impl OwnedConflictIntent {
-    fn new(
-        input: ConflictIntentInput<'_>,
+impl SharedConflictSource {
+    pub(crate) fn new(
+        statement: &InsertStatement,
+        params: &[Value],
+        user_functions: &Functions,
+        schema: &CollectionSchema,
         controls: &QueryExecutionControls,
     ) -> Result<Arc<Self>, CassieError> {
-        let memory = controls.reserve_query_memory(memory::intent_bytes(&input, controls)?)?;
+        let memory = controls.reserve_query_memory(memory::source_bytes(
+            statement,
+            params,
+            user_functions,
+            schema,
+            controls,
+        )?)?;
         // Retry needs only the target, conflict clause and target alias. The
         // source and RETURNING have already executed.
         let statement = InsertStatement {
-            table: input.statement.table.clone(),
-            on_conflict: input.statement.on_conflict.clone(),
-            alias: input.statement.alias.clone(),
+            table: statement.table.clone(),
+            on_conflict: statement.on_conflict.clone(),
+            alias: statement.alias.clone(),
             columns: Vec::new(),
             source: InsertSource::Values(Vec::new()),
             returning: Vec::new(),
@@ -75,13 +79,11 @@ impl OwnedConflictIntent {
             ctes: Vec::new(),
         };
         Ok(Arc::new(Self {
-            intent: TransactionConflictIntent {
-                provisional_id: input.provisional_id.to_owned(),
+            source: ConflictSource {
                 statement,
-                payload: input.payload,
-                params: input.params.to_vec(),
-                user_functions: input.user_functions.clone(),
-                schema: input.schema.clone(),
+                params: params.to_vec(),
+                user_functions: user_functions.clone(),
+                schema: schema.clone(),
             },
             memory,
         }))
@@ -91,36 +93,136 @@ impl OwnedConflictIntent {
         &self,
         extra_bytes: usize,
         controls: Option<&QueryExecutionControls>,
-        edit: impl FnOnce(&mut TransactionConflictIntent) -> Result<(), CassieError>,
+        edit: impl FnOnce(&mut ConflictSource) -> Result<(), CassieError>,
     ) -> Result<Arc<Self>, CassieError> {
-        let bytes = add(self.memory.bytes(), extra_bytes)?;
-        let mut memory = match controls {
-            Some(controls) => controls.reserve_query_memory(bytes)?,
-            None => self.memory.try_sibling(bytes)?,
-        };
-        let mut intent = self.intent.clone();
-        edit(&mut intent)?;
+        let mut memory = remap_memory(&self.memory, extra_bytes, controls)?;
+        let mut source = self.source.clone();
+        edit(&mut source)?;
         if let Some(controls) = controls {
-            let retained = memory::intent_bytes(
-                &ConflictIntentInput {
-                    provisional_id: &intent.provisional_id,
-                    statement: &intent.statement,
-                    payload: &intent.payload,
-                    params: &intent.params,
-                    user_functions: &intent.user_functions,
-                    schema: &intent.schema,
-                },
+            let retained = memory::source_bytes(
+                &source.statement,
+                &source.params,
+                &source.user_functions,
+                &source.schema,
                 controls,
             )?;
-            if retained > memory.bytes() {
-                return Err(CassieError::ResourceLimit(
-                    "conflict intent remap exceeded admitted capacity".to_owned(),
-                ));
-            }
-            memory.shrink_to(retained);
+            settle_remap(&mut memory, retained)?;
         }
-        Ok(Arc::new(Self { intent, memory }))
+        Ok(Arc::new(Self { source, memory }))
     }
+}
+
+/// One proposed row, which a later conflict can still retarget.
+#[derive(Debug)]
+pub(crate) struct OwnedConflictIntent {
+    pub(crate) provisional_id: String,
+    /// The proposed row as JSON text. Few intents are ever retried, and the
+    /// staged write already holds the row as a tree.
+    payload: String,
+    pub(crate) source: Arc<SharedConflictSource>,
+    memory: QueryMemoryReservation,
+}
+
+impl OwnedConflictIntent {
+    fn new(
+        source: &Arc<SharedConflictSource>,
+        provisional_id: &str,
+        payload: &serde_json::Value,
+        controls: &QueryExecutionControls,
+    ) -> Result<Arc<Self>, CassieError> {
+        let memory =
+            controls.reserve_query_memory(memory::intent_bytes(provisional_id, payload)?)?;
+        Ok(Arc::new(Self {
+            provisional_id: provisional_id.to_owned(),
+            payload: payload_text(payload)?,
+            source: Arc::clone(source),
+            memory,
+        }))
+    }
+
+    /// The proposed row.
+    pub(crate) fn payload(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Result<Accounted<serde_json::Value>, CassieError> {
+        let memory = controls.reserve_query_memory(memory::payload_decode_bytes(&self.payload)?)?;
+        let payload = parse_value_in_reserved_memory(self.payload.as_bytes(), controls)
+            .map_err(payload_error)?;
+        Ok(Accounted::from_admitted(payload, memory))
+    }
+
+    /// This row under `source`, with its payload changed by `edit`.
+    fn remap(
+        &self,
+        source: Arc<SharedConflictSource>,
+        longer_name: usize,
+        controls: Option<&QueryExecutionControls>,
+        edit: Option<&dyn Fn(&mut serde_json::Value)>,
+    ) -> Result<Arc<Self>, CassieError> {
+        let extra = if edit.is_some() {
+            add(memory::payload_decode_bytes(&self.payload)?, longer_name)?
+        } else {
+            0
+        };
+        let mut memory = remap_memory(&self.memory, extra, controls)?;
+        let payload = match edit {
+            Some(edit) => {
+                let mut payload = parse_value_with_optional_controls(self.payload.as_bytes(), None)
+                    .map_err(payload_error)?
+                    .get()
+                    .clone();
+                edit(&mut payload);
+                let retained = memory::intent_bytes(&self.provisional_id, &payload)?;
+                let payload = payload_text(&payload)?;
+                settle_remap(&mut memory, retained)?;
+                payload
+            }
+            None => self.payload.clone(),
+        };
+        Ok(Arc::new(Self {
+            provisional_id: self.provisional_id.clone(),
+            payload,
+            source,
+            memory,
+        }))
+    }
+}
+
+fn payload_text(payload: &serde_json::Value) -> Result<String, CassieError> {
+    serde_json::to_string(payload).map_err(|error| {
+        CassieError::Execution(format!("unable to keep a proposed row for retry: {error}"))
+    })
+}
+
+fn payload_error(error: ValueParseError) -> CassieError {
+    match error {
+        ValueParseError::Controlled(error) => error,
+        ValueParseError::Invalid => {
+            CassieError::Execution("a proposed row kept for retry is not valid JSON".to_owned())
+        }
+    }
+}
+
+fn remap_memory(
+    current: &QueryMemoryReservation,
+    extra_bytes: usize,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<QueryMemoryReservation, CassieError> {
+    let bytes = add(current.bytes(), extra_bytes)?;
+    match controls {
+        Some(controls) => controls.reserve_query_memory(bytes),
+        None => Ok(current.try_sibling(bytes)?),
+    }
+}
+
+fn settle_remap(memory: &mut QueryMemoryReservation, retained: usize) -> Result<(), CassieError> {
+    if retained > memory.bytes() {
+        return Err(CassieError::ResourceLimit(
+            "conflict intent remap exceeded admitted capacity".to_owned(),
+        ));
+    }
+    memory.shrink_to(retained);
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -147,10 +249,12 @@ impl ConflictIntents {
 
     pub(super) fn stage(
         &mut self,
-        input: ConflictIntentInput<'_>,
+        source: &Arc<SharedConflictSource>,
+        provisional_id: &str,
+        payload: &serde_json::Value,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
-        let intent = OwnedConflictIntent::new(input, controls)?;
+        let intent = OwnedConflictIntent::new(source, provisional_id, payload, controls)?;
         self.extend(std::slice::from_ref(&intent), Some(controls))
     }
 
@@ -235,7 +339,7 @@ impl ConflictIntents {
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {
         let keep = |intent: &OwnedConflictIntent| {
-            !crate::catalog::name_matches(&intent.schema.collection, collection)
+            !crate::catalog::name_matches(&intent.source.schema.collection, collection)
         };
         let mut surviving = 0;
         for intent in self.iter() {
@@ -268,13 +372,19 @@ impl ConflictIntents {
             mul(next.len(), 8)?,
             4 * size_of::<crate::sql::ast::IdentifierComponent>(),
         )?;
-        self.remap(current, controls, |owned| {
-            owned.remap(extra, controls, |intent| {
-                replace_owned_name(&mut intent.schema.collection, next);
-                intent.statement.table = IdentifierPath::parse(next).map_err(CassieError::Parse)?;
-                Ok(())
-            })
-        })
+        self.remap(
+            current,
+            controls,
+            |source| {
+                source.remap(extra, controls, |source| {
+                    replace_owned_name(&mut source.schema.collection, next);
+                    source.statement.table =
+                        IdentifierPath::parse(next).map_err(CassieError::Parse)?;
+                    Ok(())
+                })
+            },
+            |intent, source| intent.remap(source, 0, controls, None),
+        )
     }
 
     pub(super) fn rename_column(
@@ -284,34 +394,58 @@ impl ConflictIntents {
         next: &str,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        self.remap(collection, controls, |owned| {
-            let extra = memory::column_rename_bytes(owned, current_key, next)?;
-            owned.remap(extra, controls, |intent| {
-                rename_column(intent, current_key, next);
-                Ok(())
-            })
-        })
+        self.remap(
+            collection,
+            controls,
+            |source| {
+                let extra = memory::column_rename_bytes(source, current_key, next)?;
+                source.remap(extra, controls, |source| {
+                    rename_column(source, current_key, next);
+                    Ok(())
+                })
+            },
+            |intent, source| {
+                let rename = |payload: &mut serde_json::Value| {
+                    rename_payload_field(payload, current_key, next);
+                };
+                intent.remap(source, next.len(), controls, Some(&rename))
+            },
+        )
     }
 
     fn remap(
         &mut self,
         collection: &str,
         controls: Option<&QueryExecutionControls>,
-        edit: impl Fn(&OwnedConflictIntent) -> Result<Arc<OwnedConflictIntent>, CassieError>,
+        edit_source: impl Fn(&SharedConflictSource) -> Result<Arc<SharedConflictSource>, CassieError>,
+        edit: impl Fn(
+            &OwnedConflictIntent,
+            Arc<SharedConflictSource>,
+        ) -> Result<Arc<OwnedConflictIntent>, CassieError>,
     ) -> Result<(), CassieError> {
         let matches = |intent: &OwnedConflictIntent| {
-            crate::catalog::name_matches(&intent.schema.collection, collection)
+            crate::catalog::name_matches(&intent.source.schema.collection, collection)
         };
         let Some(first) = self.iter().find(|intent| matches(intent)) else {
             return Ok(());
         };
         let mut remapped = Self::new_directory(self.len(), &first.memory, controls)?;
+        // The rows of one statement are neighbours and go on sharing one source.
+        let mut latest: Option<(&Arc<SharedConflictSource>, Arc<SharedConflictSource>)> = None;
         for old in self.iter() {
             if let Some(controls) = controls {
                 controls.check_interruption()?;
             }
             let entry = if matches(old) {
-                edit(old)?
+                let source = match &latest {
+                    Some((before, after)) if Arc::ptr_eq(before, &old.source) => Arc::clone(after),
+                    _ => {
+                        let after = edit_source(&old.source)?;
+                        latest = Some((&old.source, Arc::clone(&after)));
+                        after
+                    }
+                };
+                edit(old, source)?
             } else {
                 Arc::clone(old)
             };
@@ -326,16 +460,15 @@ fn changed_intents() -> CassieError {
     CassieError::Execution("session transaction changed while statement was executing".to_owned())
 }
 
-fn rename_column(intent: &mut TransactionConflictIntent, current_key: &str, next: &str) {
+fn rename_column(source: &mut ConflictSource, current_key: &str, next: &str) {
     use crate::sql::ast::InsertConflictAction;
 
-    rename_payload_field(&mut intent.payload, current_key, next);
-    for field in &mut intent.schema.fields {
+    for field in &mut source.schema.fields {
         if crate::sql::ColumnIdentifierPath::stored_field_key(&field.name) == current_key {
             replace_owned_name(&mut field.name, next);
         }
     }
-    if let Some(conflict) = &mut intent.statement.on_conflict {
+    if let Some(conflict) = &mut source.statement.on_conflict {
         for field in &mut conflict.target_fields {
             rename_column_reference(field, current_key, next);
         }

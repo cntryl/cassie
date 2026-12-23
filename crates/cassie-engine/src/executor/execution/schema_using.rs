@@ -55,6 +55,8 @@ impl Context<'_> {
         let schema = schema.ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
         let functions = std::collections::HashMap::new();
         let mut prepared = AccountedVec::try_new(self.controls)?;
+        let rows = scan::RowTemplate::whole(Some(&schema));
+        let _rows_memory = self.controls.reserve_query_memory(rows.shared_bytes()?)?;
         self.cassie.midge.scan_rows_until_with_traversal(
             table,
             RowDecode::Full,
@@ -64,7 +66,7 @@ impl Context<'_> {
                 let _row_memory = self
                     .controls
                     .reserve_query_memory(row_bytes(&document, &schema)?)?;
-                let row = scan::document_to_row(&document, Some(&schema));
+                let row = rows.document_row(&document);
                 let row = scan::hydrate_character_arrays(row, self.controls)?;
                 let _expression_memory = self.controls.reserve_query_memory(
                     crate::executor::execution::source::source_set_function::argument_scratch(

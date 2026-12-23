@@ -44,17 +44,12 @@ fn should_cancel_an_activated_merge_replacement_before_publishing_success() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
-    let left = [BatchRow::new(vec![(
-        "left.key".to_owned(),
-        Value::Int64(1),
-    )])];
-    let right = [BatchRow::new(vec![(
-        "right.key".to_owned(),
-        Value::Int64(1),
-    )])];
-    let left_template = BatchRow::new(vec![("left.key".to_owned(), Value::Null)]);
-    let right_template = BatchRow::new(vec![("right.key".to_owned(), Value::Null)]);
+    let left = [BatchRow::new(vec![("left.key".into(), Value::Int64(1))])];
+    let right = [BatchRow::new(vec![("right.key".into(), Value::Int64(1))])];
+    let left_template = BatchRow::new(vec![("left.key".into(), Value::Null)]);
+    let right_template = BatchRow::new(vec![("right.key".into(), Value::Null)]);
     let on = Expr::Binary {
         left: Box::new(Expr::Column("left.key".to_owned())),
         op: BinaryOp::Eq,

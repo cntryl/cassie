@@ -172,9 +172,9 @@ fn scalar_oracle(columns: &[Vec<Value>], predicate: &Expr) -> (Vec<Value>, Vec<V
     // These original physical positions are independent of every typed view.
     for index in [4, 4, 2, 3] {
         let row = BatchRow::from_projected_values(vec![
-            ("n".to_owned(), columns[0][index].clone()),
-            ("flag".to_owned(), columns[1][index].clone()),
-            ("payload".to_owned(), columns[2][index].clone()),
+            ("n".into(), columns[0][index].clone()),
+            ("flag".into(), columns[1][index].clone()),
+            ("payload".into(), columns[2][index].clone()),
         ]);
         let truth = evaluate_expr_value(&row, predicate, &[], None, &functions, None, None)
             .expect("original-row scalar predicate");

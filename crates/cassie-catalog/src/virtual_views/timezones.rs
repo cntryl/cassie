@@ -47,17 +47,17 @@ pub fn rows(name: &str) -> Option<Vec<VirtualRow>> {
                 let zone = zone::lookup_zone(&name)?;
                 let info = zone.info_at(now);
                 Some(vec![
-                    ("name".to_string(), Value::String(name)),
-                    ("abbrev".to_string(), Value::String(info.abbreviation)),
+                    ("name".into(), Value::String(name)),
+                    ("abbrev".into(), Value::String(info.abbreviation)),
                     (
-                        "utc_offset".to_string(),
+                        "utc_offset".into(),
                         Value::Typed(TypedValue::Interval(Interval::new(
                             0,
                             0,
                             i64::from(info.east) * USECS_PER_SEC,
                         ))),
                     ),
-                    ("is_dst".to_string(), Value::Bool(info.dst)),
+                    ("is_dst".into(), Value::Bool(info.dst)),
                 ])
             })
             .collect(),

@@ -1,8 +1,8 @@
 //! Borrow the actual phase row while evaluating reached correlated scalar nodes.
 use super::source::SourceExecutionEnv;
 use super::{
-    check_timeout, ensure_query_memory_budget, filter, Batch, BatchRow, CteContext,
-    ExistsResolutionContext, Expr, LogicalPlan, QueryError, QuerySource, Value,
+    check_timeout, filter, settle_batches, Batch, BatchRow, CteContext, ExistsResolutionContext,
+    Expr, LogicalPlan, QueryError, QuerySource, Value,
 };
 
 pub(super) fn evaluate(
@@ -114,7 +114,6 @@ pub(super) fn having(
         return Ok(batches);
     };
     let having = super::aggregate_exec::rewrite_aggregate_expr(having, &plan.group_by);
-    let _output_memory = ensure_query_memory_budget(env.controls, &batches)?;
     if super::exists_correlated::contains_exists_or_routine_subquery(&having, env.user_functions) {
         for batch in &mut batches {
             let mut failure = None;
@@ -151,6 +150,6 @@ pub(super) fn having(
             env.session,
         )?;
     }
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     Ok(batches)
 }

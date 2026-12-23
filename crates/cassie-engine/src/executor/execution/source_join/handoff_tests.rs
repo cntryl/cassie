@@ -28,6 +28,7 @@ fn should_keep_join_source_output_charged_after_returning_to_the_consumer() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Join {
         left: Box::new(QuerySource::SingleRow),
@@ -74,6 +75,7 @@ fn should_allocate_only_actual_row_slots_for_a_small_join_chunk() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Join {
         left: Box::new(QuerySource::SingleRow),
@@ -146,6 +148,7 @@ fn should_keep_collection_source_body_charged_after_returning_to_a_loaded_join()
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(&collection).expect("actual collection path"),
@@ -208,6 +211,7 @@ fn should_admit_owned_cte_left_inputs_before_reading_the_right_source() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let left = QuerySource::Cte("unleased_left".to_owned());
     let mut context = unleased_left_context();

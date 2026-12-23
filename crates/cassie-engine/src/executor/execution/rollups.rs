@@ -740,6 +740,7 @@ fn read_rollup_source_batches(
         params: &[],
         parameter_type_oids: &[],
         controls,
+        columns: None,
     };
     let (batches, text_fields) = super::source::execute_query_source(
         &env,

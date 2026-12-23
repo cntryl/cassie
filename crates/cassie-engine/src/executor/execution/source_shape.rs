@@ -126,8 +126,12 @@ pub(super) fn null_row(
     } else {
         None
     };
-    let fields = source_fields(env, source, &namespace)
+    let mut fields = source_fields(env, source, &namespace)
         .map_err(|error| QueryError::General(error.to_string()))?;
+    if let (QuerySource::Collection(_), Some(columns)) = (unaliased(source), env.columns) {
+        // The template has the slots of the rows it stands for.
+        fields.retain(|field| columns.reads(&field.name));
+    }
     if let (QuerySource::Cte(name), Some(memory)) = (unaliased(source), inferred_copy) {
         return aliased_cte_template(env, source, fields, memory, name);
     }
@@ -157,7 +161,7 @@ pub(super) fn null_row(
     let row = BatchRow::new(
         fields
             .into_iter()
-            .map(|field| (field.name, Value::Null))
+            .map(|field| (field.name.into(), Value::Null))
             .collect(),
     )
     .with_optional_data_types(data_types);

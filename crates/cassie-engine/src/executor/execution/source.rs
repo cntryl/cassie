@@ -45,11 +45,11 @@ use super::plan_inspection;
 use super::reserve_projection_output_before_building;
 use super::{
     aggregate, aggregate_accel, aggregate_exec, batch, catalog, check_timeout, deduce_text_fields,
-    ensure_query_memory_budget, execute_plan_with_outer_row, filter, load_fulltext_index_options,
+    execute_plan_with_outer_row, filter, load_fulltext_index_options,
     plan_execution_env_with_parameter_oids, projection, resolve_exists_expr, row_signature, scan,
-    sort, virtual_views, window_exec, AnalyzerConfig, Batch, BatchRow, Cassie, CassieSession,
-    CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet, Instant, JoinKind,
-    LogicalPlan, PlanExecutionEnv, QueryError, QuerySource, Value,
+    settle_batches, sort, virtual_views, window_exec, AnalyzerConfig, Batch, BatchRow, Cassie,
+    CassieSession, CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet,
+    Instant, JoinKind, LogicalPlan, PlanExecutionEnv, QueryError, QuerySource, Value,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 pub(super) use source_values::scratch_bytes as values_scratch_bytes;
@@ -89,11 +89,15 @@ mod phases;
 #[path = "source_projection.rs"]
 mod source_projection;
 use source_projection::apply_projection_phase;
+#[path = "source_columns.rs"]
+mod source_columns;
+pub(super) use source_columns::SourceColumns;
 #[path = "source_star_groups.rs"]
 mod star_groups;
 
 type SourceExecution = Result<(Vec<Batch>, Vec<String>), QueryError>;
 
+#[derive(Clone, Copy)]
 pub(super) struct SourceExecutionEnv<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
@@ -102,6 +106,8 @@ pub(super) struct SourceExecutionEnv<'a> {
     pub(super) params: &'a [Value],
     pub(super) parameter_type_oids: &'a [i32],
     pub(super) controls: &'a QueryExecutionControls,
+    /// The base columns the running plan reads; `None` for whole rows.
+    pub(super) columns: Option<&'a SourceColumns>,
 }
 
 impl<'a> SourceExecutionEnv<'a> {
@@ -367,8 +373,8 @@ fn execute_collection_source(
 }
 
 fn execute_single_row_source(env: &SourceExecutionEnv<'_>) -> SourceExecution {
-    let batches = batch::chunk_rows(vec![BatchRow::new(Vec::new())], batch::DEFAULT_BATCH_SIZE);
-    ensure_query_memory_budget(env.controls, &batches)?;
+    let mut batches = batch::chunk_rows(vec![BatchRow::new(Vec::new())], batch::DEFAULT_BATCH_SIZE);
+    settle_batches(env.controls, &mut batches)?;
     Ok((batches, Vec::new()))
 }
 
@@ -388,11 +394,7 @@ fn execute_cte_source(
     let relation = cte_context
         .get(name)
         .ok_or_else(|| QueryError::General(format!("relation '{name}' does not exist")))?;
-    let rows = super::cte::copy_source_rows(
-        relation,
-        env.controls,
-        qualify.then_some(qualifier.as_str()),
-    )?;
+    let rows = super::cte::copy_source_rows(relation, env.controls)?;
     let text_fields = deduce_text_fields(&rows);
     finalize_source_batches(
         env,
@@ -477,7 +479,7 @@ fn finalize_source_batches(
     if qualify {
         batches = source_qualification::qualify_owned(env, batches, qualifier)?;
     }
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     Ok((batches, text_fields))
 }
 
@@ -490,8 +492,8 @@ use source_rows::{
     source_row_budget,
 };
 pub(super) use source_rows::{
-    combine_all, combine_rows, qualify_row, qualify_row_with, row_lookup_columns, slice_rows,
-    source_contains_lateral, source_traversal,
+    combine_all, combine_rows, qualify_row, row_lookup_columns, slice_rows,
+    source_contains_lateral, source_traversal, RowQualifier,
 };
 pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 
@@ -512,6 +514,11 @@ pub(super) fn execute_source_query_with_outer_row(
     outer_row: Option<&BatchRow>,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
     check_timeout(env.controls)?;
+    let columns = SourceColumns::of(plan, env.params);
+    let env = &SourceExecutionEnv {
+        columns: columns.as_ref(),
+        ..*env
+    };
     if outer_row.is_none() {
         if let Some(rows) = super::index_read::materialized_view::execute(env, plan)? {
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
@@ -636,6 +643,7 @@ pub(super) fn source_execution_env_with_parameter_oids<'a>(
         params,
         parameter_type_oids,
         controls,
+        columns: None,
     }
 }
 
@@ -776,8 +784,7 @@ fn apply_filter_phase(
     let Some(filter_expr) = filter_expr else {
         return Ok(batches);
     };
-    let _output_memory = ensure_query_memory_budget(controls, &batches)?;
-    let batches = filter::filter_batches(
+    let mut batches = filter::filter_batches(
         batches,
         filter_expr,
         params,
@@ -785,7 +792,7 @@ fn apply_filter_phase(
         user_functions,
         session,
     )?;
-    ensure_query_memory_budget(controls, &batches)?;
+    settle_batches(controls, &mut batches)?;
     Ok(batches)
 }
 
@@ -798,9 +805,9 @@ fn apply_aggregate_phase(
     if !plan_uses_aggregate(plan) {
         return Ok(batches);
     }
-    let batches =
+    let mut batches =
         aggregate_exec::aggregate_query_batches(env.cassie, batches, &env.aggregate_context(plan))?;
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     super::exists_phase::having(
         &SourceExecutionEnv {
             cassie: env.cassie,
@@ -810,6 +817,7 @@ fn apply_aggregate_phase(
             params: env.params,
             parameter_type_oids: env.parameter_type_oids,
             controls: env.controls,
+            columns: None,
         },
         cte_context,
         plan,
@@ -889,7 +897,7 @@ fn set_left_output_names(
     env: &PhaseExecutionEnv<'_>,
     plan: &LogicalPlan,
     left_rows: &[BatchRow],
-) -> Vec<String> {
+) -> Vec<crate::types::ColumnName> {
     if let Some(row) = left_rows.first() {
         return row.entries().iter().map(|(name, _)| name.clone()).collect();
     }
@@ -901,7 +909,7 @@ fn set_left_output_names(
         env.user_functions,
     )
     .into_iter()
-    .map(|column| column.name)
+    .map(|column| column.name.into())
     .collect()
 }
 

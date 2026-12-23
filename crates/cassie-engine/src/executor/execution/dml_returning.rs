@@ -87,8 +87,7 @@ pub(super) fn project(
         context.controls,
     )?;
     let mut batches = vec![rows];
-    let (memory, _scratch) =
-        ProjectionOutputMemory::admit(context.controls, &batches, context.returning, true, true)?;
+    let memory = ProjectionOutputMemory::admit(context.controls, &batches, context.returning)?;
     let source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(context.table).map_err(QueryError::General)?,
     );
@@ -101,6 +100,7 @@ pub(super) fn project(
         params: context.params,
         parameter_type_oids: &[],
         controls: context.statement_read_controls,
+        columns: None,
     };
     {
         let (_read_scope, _overlay_scope) =
@@ -114,7 +114,7 @@ pub(super) fn project(
             None,
         )?;
     }
-    let _memory = memory.retain(context.controls, &mut batches)?;
+    memory.settle(context.controls, &mut batches)?;
     let count = batches
         .iter()
         .try_fold(0, |count, batch| add(count, batch.len()))?;
@@ -198,8 +198,8 @@ fn prepare_row_types(
     for name in row
         .entries()
         .iter()
-        .map(|(name, _)| name)
-        .chain(schema.fields.iter().map(|field| &field.name))
+        .map(|(name, _)| name.as_str())
+        .chain(schema.fields.iter().map(|field| field.name.as_str()))
     {
         bytes = add(bytes, mul(name.len(), 64)?)?;
     }

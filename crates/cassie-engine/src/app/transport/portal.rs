@@ -198,24 +198,13 @@ fn portal_document_result(
     // both the sizing pass and conversion, so admit it before either runs.
     let _identifiers =
         controls.reserve_query_memory(portal_identifier_bytes(spec, select, schema.as_ref())?)?;
+    let rows = crate::executor::scan::RowTemplate::projected(&spec.source_fields, schema.as_ref());
+    let _rows_memory = controls.reserve_query_memory(rows.shared_bytes()?)?;
     while let Some(document) = documents.pop_document() {
         controls.check_interruption()?;
-        let document = document.document();
-        let scratch = cassie_runtime::memory::retained::add(
-            crate::executor::scan::projected_row_bytes(
-                document,
-                &spec.source_fields,
-                schema.as_ref(),
-            )?,
-            crate::executor::scan::projected_lookup_bytes(&spec.source_fields, schema.as_ref())?,
-        )?;
-        let _projection = controls.reserve_query_memory(scratch)?;
-        let row = crate::executor::scan::projected_document_to_row(
-            document,
-            &spec.source_fields,
-            schema.as_ref(),
-        );
-        let row = crate::executor::scan::hydrate_character_arrays(row, controls)?;
+        let (_projection, row) =
+            crate::executor::scan::own_document(document.document(), &rows, controls)
+                .map_err(CassieError::from)?;
         builder.try_push_values(portal_projection_values(select, &row, schema.as_ref()))?;
     }
     builder.finish()

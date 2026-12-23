@@ -264,7 +264,7 @@ impl TimeSeriesRestartRead<'_, '_> {
             Some(&self.projection),
             false,
             row_key.len(),
-            raw.len(),
+            &raw[..],
         )?;
         let _memory = self.controls.reserve_query_memory(bytes)?;
         let payload = super::super::decode_projected_row_with_hooks(

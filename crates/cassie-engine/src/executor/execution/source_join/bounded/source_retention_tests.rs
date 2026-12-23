@@ -82,6 +82,7 @@ fn should_hold_full_source_body_admission_through_bounded_build_ownership() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
 
     // Act

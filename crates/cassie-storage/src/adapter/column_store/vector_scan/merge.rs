@@ -177,7 +177,7 @@ fn take_value(
         field.data_type,
         cassie_core::types::DataType::Json | cassie_core::types::DataType::Jsonb
     ) {
-        cassie_core::request::accounted::json::serialized_decode_bytes(logical_len)?
+        crate::adapter::column_store::decoded_json_field_bytes(raw, memory)?
     } else {
         logical_len
             .checked_mul(crate::adapter::streaming_scans::decode_expansion_factor(

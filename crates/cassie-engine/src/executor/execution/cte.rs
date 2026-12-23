@@ -6,6 +6,7 @@ use super::{
 use super::{execute_plan, Cassie};
 use crate::executor::semantic::SemanticKey;
 use crate::sql::ast::SetOperator;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 
 #[cfg(test)]
@@ -20,7 +21,7 @@ mod seen;
 pub(super) use context::CteContext;
 use retention::RetainedRows;
 
-pub(super) type CteRows = Vec<Vec<(String, Value)>>;
+pub(super) type CteRows = Vec<Vec<(ColumnName, Value)>>;
 pub(super) struct CteRelation {
     pub(super) rows: CteRows,
     pub(super) fields: Vec<crate::types::FieldSchema>,
@@ -341,9 +342,8 @@ fn execute_cte_plan(
 pub(super) fn copy_source_rows(
     relation: &CteRelation,
     controls: &QueryExecutionControls,
-    qualifier: Option<&str>,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
+    use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
     use std::sync::Arc;
     let count = relation.rows.len();
@@ -352,7 +352,6 @@ pub(super) fn copy_source_rows(
         return Ok(Vec::new());
     }
     let mut copied = RetainedRows::copy(&relation.rows, controls)?;
-    let qualifier_bytes = qualifier.map_or(0, str::len);
     let mut extra = add(
         mul(count, 2 * size_of::<BatchRow>())?,
         add(
@@ -367,24 +366,11 @@ pub(super) fn copy_source_rows(
             2 * size_of::<super::Batch>(),
         )?,
     )?;
+    let mut scratch = 0;
     for row in &copied.rows {
-        let names = row
-            .iter()
-            .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-        let names = add(names, mul(row.len(), qualifier_bytes)?)?;
-        // Lookup normalization, text-field inference and qualification alias backing overlap.
-        extra = add(
-            extra,
-            add(
-                512,
-                add(
-                    mul(names, 64)?,
-                    mul(row.len(), 16 * size_of::<(String, usize)>())?,
-                )?,
-            )?,
-        )?;
-        extra = add(extra, lookup_bytes(mul(row.len(), 8)?, mul(names, 8)?)?)?;
+        scratch = scratch.max(retention::name_scratch_bytes(row)?);
     }
+    extra = add(extra, scratch)?;
     let serializer = retention::serialization_scratch(&copied.rows)?;
     extra = add(extra, serializer)?;
     copied.memory.try_grow(extra)?;

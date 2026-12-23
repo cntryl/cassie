@@ -142,8 +142,7 @@ impl Midge {
             .get(&key_encoding::collection_metadata_key(collection))
             .map_err(CassieError::from)?
         {
-            let _memory =
-                controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+            let _memory = controls.reserve_query_memory(json::decoded_text_bytes(&raw)?)?;
             let metadata: CollectionMeta = serde_json::from_slice(&raw).map_err(|error| {
                 CassieError::Parse(format!("invalid collection metadata: {error}"))
             })?;
@@ -156,8 +155,7 @@ impl Midge {
             .get(&Self::row_schema_key(collection))
             .map_err(CassieError::from)?
         {
-            let memory =
-                controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+            let memory = controls.reserve_query_memory(json::decoded_text_bytes(&raw)?)?;
             // The existing reader normalizes persisted legacy field names.
             let schema = Self::load_row_schema_from_tx(&tx, collection)?
                 .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?;
@@ -168,7 +166,7 @@ impl Midge {
             .get(&Self::collection_schema_key(collection))
             .map_err(CassieError::from)?
             .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?;
-        let memory = controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+        let memory = controls.reserve_query_memory(json::decoded_text_bytes(&raw)?)?;
         let schema: Schema = serde_json::from_slice(&raw).map_err(|error| {
             CassieError::Parse(format!("invalid schema for '{collection}': {error}"))
         })?;
@@ -208,7 +206,7 @@ impl Midge {
                 controls.check_interruption()?;
                 let (_, raw) = entry.map_err(CassieError::from)?;
                 let lease = admission.try_sibling(add(
-                    add(raw.len(), json::serialized_decode_bytes(raw.len())?)?,
+                    add(raw.len(), json::decoded_text_bytes(&raw)?)?,
                     box_bytes,
                 )?)?;
                 let Some(source) = decode(&raw)? else {

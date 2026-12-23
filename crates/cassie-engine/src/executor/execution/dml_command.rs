@@ -2,6 +2,7 @@ use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
     ProcedureMeta, QueryError, Value, Volatility,
 };
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -646,7 +647,7 @@ fn execute_call_procedure_command(
         let call_session = session
             .cloned()
             .unwrap_or_else(|| CassieSession::new("root".to_string(), None));
-        let empty_row = Vec::<(String, Value)>::new();
+        let empty_row = Vec::<(ColumnName, Value)>::new();
         let evaluated_args = statement
             .args
             .iter()

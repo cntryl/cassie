@@ -258,7 +258,7 @@ fn should_enforce_containment_controls_during_constant_evaluation() {
 fn should_enforce_containment_controls_during_row_evaluation() {
     // Arrange
     let document = crate::types::Value::Json(serde_json::json!({"k":1}));
-    let row: Vec<(String, crate::types::Value)> = vec![
+    let row: Vec<(crate::types::ColumnName, crate::types::Value)> = vec![
         ("left".into(), document.clone()),
         ("right".into(), document),
     ];

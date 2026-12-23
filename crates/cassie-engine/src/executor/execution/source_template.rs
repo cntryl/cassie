@@ -2,7 +2,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::types::{DataType, FieldSchema};
+use crate::types::{ColumnName, DataType, FieldSchema};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, lookup_bytes, mul};
 
@@ -20,7 +20,7 @@ pub(super) fn known_cte_template(
         .iter()
         .try_fold(0, |bytes, field| add(bytes, field.name.len()))?;
     let mut bytes = add(
-        mul(fields.len(), size_of::<(String, Value)>())?,
+        mul(fields.len(), size_of::<(ColumnName, Value)>())?,
         add(
             lookup_bytes(fields.len(), names)?,
             size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
@@ -28,7 +28,7 @@ pub(super) fn known_cte_template(
     )?;
     bytes = add(
         bytes,
-        source_collection::qualification_bytes(qualifier, fields.len(), names, 0, 0)?,
+        source_collection::qualification_bytes(qualifier, fields.len(), names, 0)?,
     )?;
     let needs_types = fields
         .iter()
@@ -67,7 +67,7 @@ pub(super) fn known_cte_template(
         .map_err(|error| allocation(&error))?;
     for field in fields {
         check_timeout(env.controls)?;
-        values.push((field.name, Value::Null));
+        values.push((field.name.into(), Value::Null));
     }
     let row = BatchRow::new(values)
         .with_optional_data_types(data_types)

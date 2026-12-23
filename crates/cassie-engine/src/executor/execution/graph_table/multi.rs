@@ -77,7 +77,7 @@ impl Matches {
             Self::Joined(joined) => {
                 let width = joined.branches.len();
                 let mut entries = AccountedVec::try_new(env.controls)?;
-                let mut names = Vec::<String>::new();
+                let mut names = Vec::<crate::types::ColumnName>::new();
                 for (branch, plan) in plans.iter().enumerate() {
                     let path = &joined.branches[branch][joined.flat[index * width + branch]];
                     let part = scalar_entries(env, plan, store, path)?;

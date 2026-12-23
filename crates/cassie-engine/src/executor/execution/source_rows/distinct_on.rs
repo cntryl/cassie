@@ -1,11 +1,10 @@
 //! Direct DISTINCT ON keeps the first occurrence of each key in complete input order.
 use std::mem::size_of;
-use std::sync::Arc;
 
 use super::{Batch, BatchRow, Expr, QueryError};
 use crate::executor::typed_batch::{relational::TupleKeys, relational_diagnostics, row_bridge};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
+use cassie_runtime::memory::retained::{add, mul};
 
 pub(super) fn apply(
     batches: Vec<Batch>,
@@ -21,18 +20,8 @@ pub(super) fn apply(
         relational_diagnostics::publish("distinct_on", "empty_relation");
         return Ok(Vec::new());
     }
-    let old_slots = batches.iter().try_fold(
-        mul(batches.capacity(), size_of::<Batch>())?,
-        |bytes, batch| add(bytes, mul(batch.capacity(), size_of::<BatchRow>())?),
-    )?;
-    let _flatten_memory =
-        controls.reserve_query_memory(add(old_slots, mul(count, size_of::<BatchRow>())?)?)?;
-    let mut rows = Vec::with_capacity(count);
-    for row in batches.into_iter().flatten() {
-        super::super::check_timeout(controls)?;
-        rows.push(row);
-    }
-    let mut memory = super::typed::admit_rows(controls, &rows, &[], count)?;
+    let rows = super::typed::flatten(batches, count, controls)?;
+    let mut memory = super::typed::admit_rows(controls, &rows, &[])?;
     memory.try_grow(resolve_bytes(&rows, expressions)?)?;
     let Some(columns) = resolve_columns(&rows, expressions, controls)? else {
         return scalar(vec![rows]);
@@ -44,28 +33,11 @@ pub(super) fn apply(
         (TupleKeys::scalar_columns(controls, &rows, &columns)?, false)
     };
     let positions = keys.distinct_positions(controls)?;
-    let mut input = rows.into_iter().map(Some).collect::<Vec<_>>();
-    let memory = Arc::new(memory);
-    let mut selected = Vec::with_capacity(positions.len());
-    for position in positions {
-        super::super::check_timeout(controls)?;
-        let row = input[position]
-            .take()
-            .expect("distinct positions do not repeat");
-        selected.push(row.retain_operator_memory(controls, Arc::clone(&memory))?);
-    }
-    let mut rows = selected.into_iter();
-    let mut output = Vec::with_capacity(
-        rows.len()
-            .div_ceil(crate::executor::batch::DEFAULT_BATCH_SIZE),
-    );
-    while rows.len() > 0 {
-        super::super::check_timeout(controls)?;
-        let count = rows.len().min(crate::executor::batch::DEFAULT_BATCH_SIZE);
-        let mut batch = Vec::with_capacity(count);
-        batch.extend(rows.by_ref().take(count));
-        output.push(batch);
-    }
+    drop(keys);
+    let rows = super::typed::select(rows, positions, memory, controls)?;
+    let _directory = controls.reserve_query_memory(mul(rows.len(), size_of::<BatchRow>())?)?;
+    let output =
+        crate::executor::batch::chunk_rows(rows, crate::executor::batch::DEFAULT_BATCH_SIZE);
     super::super::check_timeout(controls)?;
     relational_diagnostics::publish(
         "distinct_on",
@@ -78,34 +50,24 @@ pub(super) fn apply(
     Ok(output)
 }
 
+/// One row resolves the names at a time, and a row that shares no lookup keeps
+/// the one it builds.
 fn resolve_bytes(
     rows: &[BatchRow],
     expressions: &[Expr],
 ) -> Result<usize, cassie_runtime::CassieError> {
-    let scratch = expressions.iter().try_fold(0, |bytes, expr| {
-        let Expr::Column(name) = expr else {
-            unreachable!("direct expressions selected")
-        };
-        add(bytes, add(512, mul(name.len(), 32)?)?)
-    })?;
-    rows.iter().try_fold(
+    let scratch = expressions.iter().try_fold(
         mul(expressions.len(), 2 * size_of::<usize>())?,
-        |bytes, row| {
-            let names = row
-                .entries()
-                .iter()
-                .map(|(name, _)| name)
-                .chain(row.aliases().iter().map(|(name, _)| name))
-                .try_fold(0, |bytes, name| add(bytes, name.len()))?;
-            add(
-                bytes,
-                add(
-                    scratch,
-                    lookup_bytes(add(row.entries().len(), row.aliases().len())?, names)?,
-                )?,
-            )
+        |bytes, expr| {
+            let Expr::Column(name) = expr else {
+                unreachable!("direct expressions selected")
+            };
+            add(bytes, add(512, mul(name.len(), 32)?)?)
         },
-    )
+    )?;
+    rows.iter().try_fold(scratch, |bytes, row| {
+        add(bytes, row.pending_lookup_bytes()?)
+    })
 }
 
 fn resolve_columns(

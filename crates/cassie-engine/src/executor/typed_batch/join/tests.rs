@@ -491,14 +491,8 @@ fn key_batch(
     keys: Vec<Value>,
 ) -> TypedBatch {
     let rows = keys.len();
-    TypedBatch::from_columns(
-        controls,
-        &[("key".to_owned(), data_type)],
-        &[keys],
-        rows,
-        None,
-    )
-    .expect("key batch")
+    TypedBatch::from_columns(controls, &[("key".into(), data_type)], &[keys], rows, None)
+        .expect("key batch")
 }
 
 fn matched_lanes(build: &HashJoinBuild<'_>, left: &TypedBatch) -> Vec<(usize, Option<usize>)> {

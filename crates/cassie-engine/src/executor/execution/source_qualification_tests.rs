@@ -40,6 +40,7 @@ fn should_retain_fresh_derived_qualification_backing_with_parent_roots() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let qualifier = "q".repeat(4096);
         // Act
@@ -89,6 +90,7 @@ fn should_deny_derived_qualification_before_constructing_long_aliases() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let result =
@@ -170,6 +172,7 @@ fn should_retain_cte_array_source_descriptor_replacement_until_output_drop() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let mut batches = vec![vec![BatchRow::new(vec![("n".into(), Value::Null)])
             .with_query_memory(Some(Arc::clone(&parent)))]];
@@ -248,6 +251,7 @@ fn should_retain_known_cte_null_template_copy_until_template_drop() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let template = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context)
@@ -304,6 +308,7 @@ fn should_deny_known_cte_null_template_copy_without_partial_publication() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let result = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context);
@@ -366,6 +371,7 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let left = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context)
             .expect("left template");
@@ -407,6 +413,7 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
             params: &[],
             parameter_type_oids: &[],
             controls: &denied,
+            columns: None,
         };
         let result = source_shape::null_row(&env, &source, &context);
         assert!(matches!(
@@ -465,6 +472,7 @@ fn should_retain_derived_lateral_cte_array_templates_until_drop() {
                 params: &[],
                 parameter_type_oids: &[],
                 controls: &controls,
+                columns: None,
             };
             // Act
             let template =
@@ -534,6 +542,7 @@ fn should_deny_derived_lateral_cte_template_aliases_before_construction() {
                 params: &[],
                 parameter_type_oids: &[],
                 controls: &controls,
+                columns: None,
             };
             // Act
             let result = source_shape::null_row(

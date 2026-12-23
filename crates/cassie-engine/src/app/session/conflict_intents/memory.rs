@@ -1,26 +1,41 @@
-use std::borrow::Borrow;
 use std::mem::{size_of, size_of_val};
 
-use super::{ConflictIntentInput, Functions, OwnedConflictIntent, TransactionConflictIntent};
+use super::{ConflictSource, Functions, OwnedConflictIntent, SharedConflictSource};
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::{
-    Expr, IdentifierComponent, InsertConflictAction, InsertConflictClause, ParsedStatement,
-    QueryStatement, RowSubqueryAssignment,
+    Expr, IdentifierComponent, InsertConflictAction, InsertConflictClause, InsertStatement,
+    ParsedStatement, QueryStatement, RowSubqueryAssignment,
 };
 use crate::sql::parse_analysis::{expression_clone_bytes, select_clone_bytes};
 use crate::types::Value;
-use cassie_catalog::FieldMeta;
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{
-    add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
+    add, data_type_clone_bytes, hash_table_bytes, mul, serialized_json_bytes, value_clone_bytes,
 };
 use cassie_runtime::CassieError;
 
+/// Bytes that one row's intent holds beside its shared source.
 pub(super) fn intent_bytes(
-    input: &ConflictIntentInput<'_, impl Borrow<serde_json::Value>>,
+    provisional_id: &str,
+    payload: &serde_json::Value,
+) -> Result<usize, CassieError> {
+    // The text grows by doubling while it is written.
+    let payload = mul(serialized_json_bytes(payload)?, 2)?;
+    add(
+        size_of::<OwnedConflictIntent>() + 2 * size_of::<usize>(),
+        add(provisional_id.len(), payload)?,
+    )
+}
+
+pub(super) fn source_bytes(
+    statement: &InsertStatement,
+    params: &[Value],
+    user_functions: &Functions,
+    schema: &CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
-    let table = &input.statement.table;
+    let table = &statement.table;
     let components = table.components();
     let name_bytes = components.iter().try_fold(
         add(
@@ -29,25 +44,21 @@ pub(super) fn intent_bytes(
         )?,
         |bytes, name| add(bytes, name.value().len()),
     )?;
-    let clause_bytes = input
-        .statement
+    let clause_bytes = statement
         .on_conflict
         .as_ref()
         .map_or(Ok(0), |clause| conflict_bytes(clause, controls))?;
-    let payload_bytes = cassie_core::request::accounted::json::retained_write_payload_bytes(
-        input.payload.borrow(),
-    )? - size_of::<serde_json::Value>();
-    let param_bytes = input.params.iter().try_fold(
-        mul(input.params.len(), size_of::<Value>())?,
-        |bytes, param| {
-            controls.check_interruption()?;
-            add(bytes, value_clone_bytes(param)?)
-        },
-    )?;
-    let schema_bytes = input.schema.fields.iter().try_fold(
+    let param_bytes =
+        params
+            .iter()
+            .try_fold(mul(params.len(), size_of::<Value>())?, |bytes, param| {
+                controls.check_interruption()?;
+                add(bytes, value_clone_bytes(param)?)
+            })?;
+    let schema_bytes = schema.fields.iter().try_fold(
         add(
-            input.schema.collection.len(),
-            mul(input.schema.fields.len(), size_of::<FieldMeta>())?,
+            schema.collection.len(),
+            mul(schema.fields.len(), size_of::<FieldMeta>())?,
         )?,
         |bytes, field| {
             controls.check_interruption()?;
@@ -58,18 +69,16 @@ pub(super) fn intent_bytes(
         },
     )?;
     [
-        input.provisional_id.len(),
         name_bytes,
         clause_bytes,
-        input.statement.alias.as_ref().map_or(0, String::len),
-        payload_bytes,
+        statement.alias.as_ref().map_or(0, String::len),
         param_bytes,
-        functions_bytes(input.user_functions, controls)?,
+        functions_bytes(user_functions, controls)?,
         schema_bytes,
     ]
     .into_iter()
     .try_fold(
-        size_of::<OwnedConflictIntent>() + 2 * size_of::<usize>(),
+        size_of::<SharedConflictSource>() + 2 * size_of::<usize>(),
         add,
     )
 }
@@ -161,31 +170,27 @@ fn conflict_bytes(
         })
 }
 
+/// Bytes for reading `payload` back, and for changing one of its names.
+pub(super) fn payload_decode_bytes(payload: &str) -> Result<usize, CassieError> {
+    add(
+        cassie_runtime::accounted::json::decoded_text_bytes(payload.as_bytes())?,
+        mul(payload.len(), 2)?,
+    )
+}
+
 pub(super) fn column_rename_bytes(
-    intent: &TransactionConflictIntent,
+    source: &ConflictSource,
     current: &str,
     next: &str,
 ) -> Result<usize, CassieError> {
     use crate::sql::ColumnIdentifierPath;
-    let mut bytes = intent.payload.as_object().map_or(Ok(0), |object| {
-        object
-            .keys()
-            .find(|key| ColumnIdentifierPath::stored_field_key(key) == current)
-            .map_or(Ok(0), |key| {
-                // The existing key is copied for removal, then the new node
-                // can split while reinserting the same value under its new key.
-                add(
-                    add(key.len(), next.len())?,
-                    cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES,
-                )
-            })
-    })?;
-    for field in &intent.schema.fields {
+    let mut bytes = 0;
+    for field in &source.schema.fields {
         if ColumnIdentifierPath::stored_field_key(&field.name) == current {
             bytes = add(bytes, next.len())?;
         }
     }
-    if let Some(clause) = &intent.statement.on_conflict {
+    if let Some(clause) = &source.statement.on_conflict {
         let mut count = 0;
         for field in &clause.target_fields {
             count = add(

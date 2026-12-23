@@ -71,6 +71,7 @@ impl RowSubqueries<'_> {
             params: self.params,
             parameter_type_oids: &[],
             controls: self.controls,
+            columns: None,
         };
         crate::executor::execution::exists_phase::evaluate(
             &env,

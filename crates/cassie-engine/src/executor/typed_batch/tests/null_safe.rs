@@ -16,8 +16,8 @@ fn numeric_batch(controls: &cassie_runtime::controls::QueryExecutionControls) ->
     TypedBatch::from_columns(
         controls,
         &[
-            ("i".to_owned(), DataType::BigInt),
-            ("f".to_owned(), DataType::Float),
+            ("i".into(), DataType::BigInt),
+            ("f".into(), DataType::Float),
         ],
         &[
             vec![
@@ -119,8 +119,8 @@ fn should_keep_nonnumeric_null_safe_operands_on_the_scalar_kernel() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("s".to_owned(), DataType::SmallInt),
-            ("flag".to_owned(), DataType::Boolean),
+            ("s".into(), DataType::SmallInt),
+            ("flag".into(), DataType::Boolean),
         ],
         &[
             vec![Value::Int64(1), Value::Null],

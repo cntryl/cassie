@@ -310,7 +310,7 @@ fn should_report_invalid_fraction_before_reaching_sorted_value_errors() {
         after_partition_row: None,
     };
     let rows = [BatchRow::new(vec![(
-        "value".to_owned(),
+        "value".into(),
         Value::String("not-a-float".to_owned()),
     )])];
 
@@ -346,8 +346,8 @@ fn should_retain_fraction_owner_during_actual_sort_with_release_on_cancel_or_emp
         ])
         .expect("fractions"),
     )];
-    let rows = [3.0, 1.0, 2.0]
-        .map(|value| BatchRow::new(vec![("value".to_owned(), Value::Float64(value))]));
+    let rows =
+        [3.0, 1.0, 2.0].map(|value| BatchRow::new(vec![("value".into(), Value::Float64(value))]));
     let functions = std::collections::HashMap::new();
     for cancel_on_sort in [false, true] {
         let cancellation = QueryCancellationHandle::new();
@@ -421,10 +421,7 @@ fn should_cancel_actual_percentile_evaluation_during_fraction_collection() {
         crate::types::SqlArray::from_elements(vec![Value::Float64(0.5), Value::Float64(1.5)])
             .expect("fractions"),
     )];
-    let rows = [BatchRow::new(vec![(
-        "value".to_owned(),
-        Value::Float64(1.0),
-    )])];
+    let rows = [BatchRow::new(vec![("value".into(), Value::Float64(1.0))])];
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),

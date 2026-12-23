@@ -10,7 +10,7 @@ use crate::sql::ast::{
     NullsOrder, SelectItem, SortDirection, WindowFrame, WindowFrameBound, WindowFrameExclusion,
     WindowFrameUnit, WindowFunctionCall,
 };
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::{check_timeout, QueryError};
@@ -29,7 +29,8 @@ pub(super) mod projected_frames;
 mod stable_order;
 use admitted::AdmittedWindowBuffer;
 use keys::{
-    compare_window_sort_keys, window_peer_key, window_sort_key, WindowSortKey, WindowSortPart,
+    compare_window_sort_keys, compare_window_sort_parts, window_peer_key, window_sort_key,
+    WindowSortPart,
 };
 use partition::{build as partition_window_rows, WindowPartitions};
 mod range;
@@ -182,7 +183,7 @@ fn apply_single_window(
     drop(partitions);
     values_memory.try_grow(
         values.len().saturating_mul(
-            std::mem::size_of::<(String, Value)>()
+            std::mem::size_of::<(ColumnName, Value)>()
                 .saturating_add(output_name.len())
                 .saturating_add(std::mem::size_of::<(String, usize)>())
                 .saturating_add(output_alias.len()),
@@ -661,8 +662,9 @@ fn append_window_values(
         types.push(data_type.clone());
         Some(types.into())
     });
+    let mut column = batch::ColumnAppender::new(output_name, output_alias);
     for (row, value) in rows.iter_mut().zip(values) {
-        row.append_value_with_alias(output_name.to_string(), value, output_alias)?;
+        column.append(row, value)?;
         if let Some(types) = &types {
             row.set_data_types(types.clone());
         }

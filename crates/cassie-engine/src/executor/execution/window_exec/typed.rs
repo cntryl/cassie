@@ -4,21 +4,19 @@ use std::sync::Arc;
 
 use super::{
     apply_scalar_window_functions, batch, check_timeout, collect_window_functions,
-    compare_window_sort_keys, frame_row_bounds, Batch, BatchRow, CmpOrdering, DirectWindowSource,
-    QueryError, SelectItem, SemanticValue, Value, WindowExecutionContext, WindowFrameExclusion,
-    WindowFrameUnit, WindowFunctionCall, WindowSortKey, WindowSortPart,
+    compare_window_sort_parts, frame_row_bounds, Batch, BatchRow, DirectWindowSource, QueryError,
+    SelectItem, SemanticValue, Value, WindowExecutionContext, WindowFrameExclusion,
+    WindowFrameUnit, WindowFunctionCall, WindowSortPart,
 };
 #[cfg(test)]
 use super::{HashMap, SortDirection};
 use crate::executor::sort::accounting;
 use crate::executor::typed_batch::{relational_diagnostics, row_bridge, Cell, TypedBatch};
 use crate::sql::ast::Expr;
-use crate::types::DataType;
+use crate::types::{ColumnName, DataType};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::retained::{
-    add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes,
-};
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
 struct Selection {
     partition: Vec<usize>,
@@ -28,7 +26,7 @@ struct Selection {
 
 struct Keys {
     partition: Vec<SemanticValue>,
-    order: WindowSortKey,
+    order: Vec<WindowSortPart>,
 }
 
 #[derive(Clone, Copy)]
@@ -76,8 +74,9 @@ pub(super) fn apply(
     }
     // Only the fully selected projection consumes native input; failures never retry scalar.
     let backing = Arc::new(backing);
+    let mut attacher = batch::LeaseAttacher::new(context.controls, backing);
     for row in &mut rows {
-        row.attach_operator_memory(context.controls, Arc::clone(&backing))?;
+        attacher.attach(row)?;
     }
     let mut native = true;
     let mut payload = false;
@@ -174,18 +173,13 @@ fn flatten(
     let count = batches
         .iter()
         .try_fold(0, |count, batch| add(count, batch.len()))?;
-    let bytes = batches.iter().try_fold(
-        mul(batches.capacity(), size_of::<Batch>())?,
-        |bytes, batch| add(bytes, mul(batch.capacity(), size_of::<BatchRow>())?),
-    )?;
+    // The rows' own leases cover the directories this one replaces, and this
+    // one is drained while the output's batches fill.
     let bytes = add(
-        bytes,
-        add(
-            mul(count, 2 * size_of::<BatchRow>())?,
-            mul(
-                count.div_ceil(batch::DEFAULT_BATCH_SIZE),
-                size_of::<Batch>(),
-            )?,
+        mul(count, size_of::<BatchRow>())?,
+        mul(
+            count.div_ceil(batch::DEFAULT_BATCH_SIZE),
+            size_of::<Batch>(),
         )?,
     )?;
     let memory = controls.reserve_query_memory(add(
@@ -216,31 +210,18 @@ fn input_bytes(
                 .chain(function.filter.as_deref())
             {
                 if let Expr::Column(name) = expr {
-                    bytes = add(bytes, mul(rows.len(), add(512, mul(name.len(), 32)?)?)?)?;
+                    // One row resolves the name at a time.
+                    bytes = add(bytes, add(512, mul(name.len(), 32)?)?)?;
                 }
                 bytes = add(bytes, size_of::<usize>())?;
             }
         }
     }
     for row in rows {
-        let names = row
-            .entries()
-            .iter()
-            .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-        let aliases = row
-            .aliases()
-            .iter()
-            .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-        bytes = add(
-            bytes,
-            add(
-                row.unleased_body_bytes()?,
-                lookup_bytes(
-                    add(row.entries().len(), row.aliases().len())?,
-                    add(names, aliases)?,
-                )?,
-            )?,
-        )?;
+        let body = row.unleased_body_bytes()?;
+        if body > 0 {
+            bytes = add(bytes, add(body, row.pending_lookup_bytes()?)?)?;
+        }
     }
     Ok(bytes)
 }
@@ -345,23 +326,8 @@ fn key_state_bytes(
             )?,
         )?,
     )?;
+    let mut type_scratch = 0_usize;
     for row in rows {
-        // A prior window append invalidates lookup; its new names must be re-admitted.
-        let names = row
-            .entries()
-            .iter()
-            .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-        let aliases = row
-            .aliases()
-            .iter()
-            .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-        bytes = add(
-            bytes,
-            lookup_bytes(
-                add(row.entries().len(), row.aliases().len())?,
-                add(names, aliases)?,
-            )?,
-        )?;
         for column in &selection.partition {
             bytes = add(
                 bytes,
@@ -369,10 +335,11 @@ fn key_state_bytes(
             )?;
         }
         for (item, column) in function.order_by.iter().zip(&selection.order) {
-            bytes = add(
-                bytes,
-                accounting::type_scratch(row, &item.expr, context.user_functions)?,
-            )?;
+            type_scratch = type_scratch.max(accounting::type_scratch(
+                row,
+                &item.expr,
+                context.user_functions,
+            )?);
             bytes = add(
                 bytes,
                 accounting::conversion_bytes(
@@ -381,11 +348,8 @@ fn key_state_bytes(
                 )?,
             )?;
         }
-        if !function.order_by.is_empty() {
-            bytes = add(bytes, accounting::tie_bytes(row)?)?;
-        }
     }
-    Ok(bytes)
+    add(bytes, type_scratch)
 }
 
 fn keys(
@@ -441,68 +405,39 @@ fn keys(
         }
         keys.push(Keys {
             partition,
-            order: WindowSortKey {
-                parts,
-                tie_key: if function.order_by.is_empty() {
-                    String::new()
-                } else {
-                    batch::row_tie_key(row)
-                },
-                _memory: None,
-            },
+            order: parts,
         });
     }
     Ok((keys, memory, native))
 }
 
+/// Rows of one partition follow the window's order, and rows that are peers in
+/// it follow the text of their values.
 fn sorted_indices(
+    rows: &[BatchRow],
     keys: &[Keys],
+    function: &WindowFunctionCall,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<usize>, QueryError> {
-    let mut input = (0..keys.len()).collect::<Vec<_>>();
-    let mut output = Vec::with_capacity(keys.len());
-    let mut width = 1;
-    while width < input.len() {
-        output.clear();
-        let step = add(width, width)?;
-        for start in (0..input.len()).step_by(step) {
-            let middle = add(start, width)?.min(input.len());
-            let end = add(start, step)?.min(input.len());
-            let (mut left, mut right) = (start, middle);
-            while left < middle || right < end {
-                check_timeout(controls)?;
-                let take_left = right == end
-                    || (left < middle && {
-                        let (a, b) = (input[left], input[right]);
-                        keys[a]
-                            .partition
-                            .cmp(&keys[b].partition)
-                            .then_with(|| compare_window_sort_keys(&keys[a].order, &keys[b].order))
-                            .then(a.cmp(&b))
-                            != CmpOrdering::Greater
-                    });
-                if take_left {
-                    output.push(input[left]);
-                    left += 1;
-                } else {
-                    output.push(input[right]);
-                    right += 1;
-                }
-            }
-        }
-        std::mem::swap(&mut input, &mut output);
-        width = step;
-    }
-    Ok(input)
+    crate::executor::sort::runs::sorted_positions(
+        rows,
+        controls,
+        !function.order_by.is_empty(),
+        |left, right| {
+            keys[left]
+                .partition
+                .cmp(&keys[right].partition)
+                .then_with(|| compare_window_sort_parts(&keys[left].order, &keys[right].order))
+        },
+    )
 }
 
 fn peers(left: &Keys, right: &Keys) -> bool {
-    left.order.parts.len() == right.order.parts.len()
+    left.order.len() == right.order.len()
         && left
             .order
-            .parts
             .iter()
-            .zip(&right.order.parts)
+            .zip(&right.order)
             .all(|(left, right)| left.value == right.value)
 }
 
@@ -599,7 +534,7 @@ fn payload(
     // Existing ScalarBacked transport carries exact original variants; public type stays separate.
     TypedBatch::from_columns(
         controls,
-        &[(String::new(), DataType::Json)],
+        &[(String::new().into(), DataType::Json)],
         &[values],
         rows.len(),
         None,
@@ -615,7 +550,7 @@ fn apply_one(
     context: &WindowExecutionContext<'_>,
 ) -> Result<bool, QueryError> {
     let (keys, _state_memory, native) = keys(rows, function, selection, context)?;
-    let indices = sorted_indices(&keys, context.controls)?;
+    let indices = sorted_indices(rows, &keys, function, context.controls)?;
     let targets = targets(&keys, &indices, function, context.controls)?;
     let payload = selection
         .payload
@@ -666,11 +601,12 @@ fn apply_one(
         types.push(data_type.clone());
         Some(Arc::new(types))
     });
+    let mut attacher = batch::LeaseAttacher::new(context.controls, output_memory);
+    let mut column = batch::ColumnAppender::new(&name, output_alias);
     for (row, value) in rows.iter_mut().zip(values) {
         check_timeout(context.controls)?;
-        row.reserve_append_slot()?;
-        row.attach_operator_memory(context.controls, Arc::clone(&output_memory))?;
-        row.append_value_with_alias(name.clone(), value, output_alias)?;
+        attacher.attach(row)?;
+        column.append(row, value)?;
         if let Some(types) = &types {
             row.set_data_types(Arc::clone(types));
         }
@@ -691,17 +627,26 @@ fn output_bytes(
         mul(rows.len(), size_of::<Value>())?,
         size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
     )?;
-    for (row, target) in rows.iter().zip(targets) {
-        bytes = add(
-            bytes,
-            add(
-                row.append_slot_backing_bytes()?,
-                add(
-                    name.len(),
-                    add(size_of::<(String, usize)>(), output_alias.len())?,
-                )?,
-            )?,
-        )?;
+    // A row that gains its slot by moving to a larger buffer holds both of them
+    // until its values have moved.
+    bytes = add(bytes, mul(rows.len(), size_of::<(ColumnName, Value)>())?)?;
+    let largest = rows.iter().try_fold(0_usize, |largest, row| {
+        Ok::<_, cassie_runtime::CassieError>(largest.max(row.append_slot_backing_bytes()?))
+    })?;
+    let aliases = rows.first().map_or(0, |row| row.aliases().len());
+    bytes = add(bytes, add(largest, BatchRow::SHAPE_BYTES)?)?;
+    bytes = add(
+        bytes,
+        mul(add(aliases, 1)?, size_of::<(ColumnName, usize)>())?,
+    )?;
+    bytes = add(
+        bytes,
+        add(
+            ColumnName::text_bytes(name.len()),
+            ColumnName::text_bytes(output_alias.len()),
+        )?,
+    )?;
+    for target in targets {
         if let (Target::Row(index), Some(column)) = (target, payload) {
             bytes = add(bytes, value_clone_bytes(&rows[*index].entries()[column].1)?)?;
         }

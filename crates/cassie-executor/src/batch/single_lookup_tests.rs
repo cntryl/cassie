@@ -1,4 +1,4 @@
-use super::{BatchRow, DataType, Value};
+use super::{BatchRow, ColumnName, DataType, Value};
 use std::sync::Arc;
 
 #[test]
@@ -36,8 +36,10 @@ fn should_preserve_missing_type_with_outer_scope_precedence_on_exact_match() {
 #[test]
 fn should_resolve_alias_with_nonexact_qualified_lookups_without_building_a_lookup() {
     // Arrange
-    let mut alias = BatchRow::from_projected_values(vec![("value".into(), Value::Int64(1))]);
-    alias.aliases.push(("alias".into(), 0));
+    let alias = BatchRow::with_aliases(
+        vec![("value".into(), Value::Int64(1))],
+        vec![("alias".into(), 0)],
+    );
     // Assert
     assert!(!alias.lookup_initialized());
     let outer = Arc::new(BatchRow::new(vec![("t.value".into(), Value::Int64(9))]));
@@ -134,8 +136,8 @@ fn should_prefer_the_first_entry_over_an_alias_without_building_a_lookup() {
 #[test]
 fn should_build_a_lookup_once_a_row_has_more_names_than_a_scan_covers() {
     // Arrange
-    let mut values: Vec<(String, Value)> = (0..12)
-        .map(|index| (format!("t.c{index}"), Value::Int64(index)))
+    let mut values: Vec<(ColumnName, Value)> = (0..12)
+        .map(|index| (format!("t.c{index}").into(), Value::Int64(index)))
         .collect();
     values.push(("t.c0".into(), Value::Int64(99)));
     let row = BatchRow::with_aliases(values, vec![("c0".into(), 12), ("t.c1".into(), 12)]);

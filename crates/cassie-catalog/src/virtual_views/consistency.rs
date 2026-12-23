@@ -1,7 +1,7 @@
 use crate::catalog::Catalog;
-use cassie_core::types::{DataType, Value};
+use cassie_core::types::{ColumnName, DataType, Value};
 
-pub type VirtualRow = Vec<(String, Value)>;
+pub type VirtualRow = Vec<(ColumnName, Value)>;
 
 #[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
@@ -74,16 +74,16 @@ fn int(name: &str) -> (String, DataType) {
     (name.to_string(), DataType::Int)
 }
 
-fn string(name: &str, value: String) -> (String, Value) {
-    (name.to_string(), Value::String(value))
+fn string(name: &str, value: String) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::String(value))
 }
 
-fn int_value<T>(name: &str, value: T) -> (String, Value)
+fn int_value<T>(name: &str, value: T) -> (ColumnName, Value)
 where
     T: TryInto<i64>,
 {
     (
-        name.to_string(),
+        name.to_string().into(),
         Value::Int64(value.try_into().unwrap_or(i64::MAX)),
     )
 }

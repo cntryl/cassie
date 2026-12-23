@@ -230,7 +230,7 @@ impl ExecutorKernel {
             610, 987, 1_597, 4, 6, 9, 12, 18, 27, 81, 243,
         ]
         .into_iter()
-        .map(|score| BatchRow::new(vec![("score".to_string(), Value::Int64(score))]))
+        .map(|score| BatchRow::new(vec![("score".into(), Value::Int64(score))]))
         .collect();
         let comparison_rows = [
             (1_i64, 2_i64),
@@ -245,19 +245,19 @@ impl ExecutorKernel {
         .into_iter()
         .map(|(left, right)| {
             BatchRow::new(vec![
-                ("left".to_string(), Value::Int64(left)),
-                ("right".to_string(), Value::Int64(right)),
+                ("left".into(), Value::Int64(left)),
+                ("right".into(), Value::Int64(right)),
             ])
         })
         .collect();
         let top_k_rows = [3_i64, 1, 7, 2, 9, 4]
             .into_iter()
-            .map(|score| BatchRow::new(vec![("score".to_string(), Value::Int64(score))]))
+            .map(|score| BatchRow::new(vec![("score".into(), Value::Int64(score))]))
             .collect();
         Self {
             predicate_row: BatchRow::new(vec![
-                ("score".to_string(), Value::Int64(42)),
-                ("status".to_string(), Value::String("approved".to_string())),
+                ("score".into(), Value::Int64(42)),
+                ("status".into(), Value::String("approved".to_string())),
             ]),
             predicate,
             filter_rows,
@@ -268,9 +268,9 @@ impl ExecutorKernel {
             ),
             filter_params: vec![Value::Int64(10)],
             projection_rows: vec![BatchRow::new(vec![
-                ("id".to_string(), Value::String("doc-1".to_string())),
-                ("title".to_string(), Value::String("alpha".to_string())),
-                ("body".to_string(), Value::String("beta".to_string())),
+                ("id".into(), Value::String("doc-1".to_string())),
+                ("title".into(), Value::String("alpha".to_string())),
+                ("body".into(), Value::String("beta".to_string())),
             ])],
             projection: vec![SelectItem::Column {
                 name: "title".to_string(),
@@ -441,12 +441,12 @@ impl SubsystemExecutorKernel {
         let make_row = |index: usize| {
             let score = i64::try_from(index % 100).expect("benchmark score should fit i64");
             BatchRow::new(vec![
-                ("id".to_string(), Value::String(format!("doc-{index}"))),
+                ("id".into(), Value::String(format!("doc-{index}"))),
                 (
-                    "title".to_string(),
+                    "title".into(),
                     Value::String(format!("title-{}", index % 16)),
                 ),
-                ("score".to_string(), Value::Int64(score)),
+                ("score".into(), Value::Int64(score)),
             ])
         };
         let fixture_rows = (0..rows).map(make_row).collect::<Vec<_>>();

@@ -62,7 +62,7 @@ pub(in crate::executor::execution::scored) fn document_filter_row_bytes(
 ) -> usize {
     let payload_entries = payload.as_object().map_or(0, serde_json::Map::len);
     let inline = payload_entries.saturating_add(1).saturating_mul(
-        std::mem::size_of::<(String, crate::types::Value)>()
+        std::mem::size_of::<(crate::types::ColumnName, crate::types::Value)>()
             .saturating_add(2 * std::mem::size_of::<usize>()),
     );
     payload.as_object().map_or(inline, |object| {
@@ -90,7 +90,7 @@ pub(in crate::executor::execution::scored) fn fulltext_result_row_variable_bytes
         .saturating_add(spec.snippets.len())
         .saturating_add(1);
     let inline = entry_count.saturating_mul(
-        std::mem::size_of::<(String, crate::types::Value)>()
+        std::mem::size_of::<(crate::types::ColumnName, crate::types::Value)>()
             .saturating_add(2 * std::mem::size_of::<usize>()),
     );
     let columns = spec.columns.iter().fold(inline, |bytes, column| {

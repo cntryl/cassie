@@ -53,7 +53,7 @@ fn should_reject_invalid_json_with_utf8_without_retaining_memory() {
 fn should_admit_owned_json_at_exact_budget_with_deny_below() {
     // Arrange
     let input = br#"{"x":[1,2]}"#;
-    let needed = super::super::serialized_decode_bytes(input.len()).expect("bound");
+    let needed = super::super::decoded_text_bytes(input).expect("bound");
     let limits = ExecutionSettings {
         query_memory_budget_bytes: needed,
         ..ExecutionSettings::default()

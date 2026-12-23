@@ -141,7 +141,7 @@ fn passing_value(
         }
         Value::String(text) if json => {
             let _decode = env.controls.reserve_query_memory(
-                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                cassie_runtime::accounted::json::decoded_text_bytes(text.as_bytes())?,
             )?;
             cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
                 text.as_bytes(),
@@ -311,7 +311,7 @@ impl<'a, 'e> Sink<'a, 'e> {
         let columns = values
             .into_iter()
             .enumerate()
-            .map(|(index, value)| (table_sources::physical_name(index), value))
+            .map(|(index, value)| (table_sources::physical_name(index).into(), value))
             .collect::<Vec<_>>();
         self.rows.push(
             BatchRow::from_projected_values(columns)

@@ -3,6 +3,7 @@
 use super::{
     check_timeout, BatchRow, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value,
 };
+use crate::types::ColumnName;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -37,12 +38,20 @@ pub(super) fn execute(
         mul(count, size_of::<BatchRow>())?,
     )?)?;
     let semantic_types = semantic_types(rows, count, env, &mut memory)?;
+    let width = rows.iter().take(count).map(Vec::len).max().unwrap_or(0);
+    memory.try_grow(mul(
+        width,
+        size_of::<ColumnName>() + ColumnName::text_bytes(26),
+    )?)?;
+    let names = (1..=width)
+        .map(|position| ColumnName::from(format!("column{position}")))
+        .collect::<Vec<_>>();
     let mut output = Vec::with_capacity(count);
     for expressions in rows.iter().take(count) {
         check_timeout(env.controls)?;
         let names_bytes = mul(expressions.len(), 26)?;
         memory.try_grow(add(
-            mul(expressions.len(), size_of::<(String, Value)>())?,
+            mul(expressions.len(), size_of::<(ColumnName, Value)>())?,
             add(names_bytes, lookup_bytes(expressions.len(), names_bytes)?)?,
         )?)?;
         let mut values = Vec::with_capacity(expressions.len());
@@ -68,7 +77,7 @@ pub(super) fn execute(
             });
             check_timeout(env.controls)?;
             memory.try_grow(value_clone_bytes(&value)?)?;
-            values.push((format!("column{}", index + 1), value));
+            values.push((names[index].clone(), value));
             drop(evaluation);
             drop(scratch);
         }

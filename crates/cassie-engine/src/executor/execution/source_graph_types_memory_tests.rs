@@ -70,6 +70,7 @@ fn assert_source_ownership(local: &str, admission: bool) {
         params: &params,
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let base = controls.current_query_memory_bytes();
 
@@ -187,6 +188,7 @@ fn should_use_the_outer_query_owner_for_a_nested_reference_constructor_scan() {
         params: &params,
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let _observation = observer::start();
     observer::expect_owner(&controls);
@@ -254,6 +256,7 @@ fn should_admit_the_complete_live_numeric_prefix_workspace() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let mut output = controls.reserve_query_memory(0).expect("output owner");
     let _observation = observer::start();

@@ -58,7 +58,9 @@ pub(super) fn bound(
         Value::Typed(value) => add(mul(value.heap_bytes(), 8)?, 128),
         Value::Array(array) => arrays::bound(array, kind, binary),
         Value::Vector(value) => add(mul(value.values.len(), 64)?, 2),
-        Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => Ok(64),
+        Value::Null | Value::Bool(_) => Ok(5),
+        Value::Int64(_) => Ok(20),
+        Value::Float64(_) => Ok(64),
     }
 }
 

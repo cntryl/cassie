@@ -616,8 +616,7 @@ fn copy_value_to_json(
 
     let allocation = match &field.data_type {
         DataType::Vector(_) | DataType::Array(_) => {
-            let bytes =
-                cassie_runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
+            let bytes = cassie_runtime::accounted::json::decoded_text_bytes(value.as_bytes())?;
             Some(controls.reserve_query_memory(bytes)?)
         }
         _ => None,

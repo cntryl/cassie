@@ -283,7 +283,7 @@ impl Midge {
         let values = specs
             .iter()
             .zip(accumulators)
-            .map(|(spec, accumulator)| Ok((spec.output_name.clone(), accumulator.finish())))
+            .map(|(spec, accumulator)| Ok((spec.output_name.as_str().into(), accumulator.finish())))
             .collect::<Result<Vec<_>, CassieError>>()?;
         Ok(ColumnBatchAggregateDecision::Hit(
             ColumnBatchAggregateOutcome {

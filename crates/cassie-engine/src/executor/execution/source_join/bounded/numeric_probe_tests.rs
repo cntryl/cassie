@@ -89,6 +89,7 @@ fn observe(fixture: &Fixture, dense: bool, reverse: bool) -> Observation {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let (left, right) = if reverse {
         (&fixture.float, &fixture.integer)

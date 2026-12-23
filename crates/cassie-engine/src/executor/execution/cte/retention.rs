@@ -1,4 +1,5 @@
 //! Retained plain CTE rows and independently admitted copies.
+use crate::types::ColumnName;
 use std::mem::size_of;
 use std::ops::{Deref, DerefMut};
 
@@ -16,21 +17,16 @@ pub(super) fn allocation(error: &std::collections::TryReserveError) -> QueryErro
         .into()
 }
 
-pub(super) fn row_bytes(row: &Vec<(String, Value)>) -> Result<usize, QueryError> {
+pub(super) fn row_bytes(row: &Vec<(ColumnName, Value)>) -> Result<usize, QueryError> {
     row.iter().try_fold(
-        mul(row.capacity(), size_of::<(String, Value)>())?,
-        |bytes, (name, value)| {
-            Ok(add(
-                bytes,
-                add(name.capacity(), value_clone_bytes(value)?)?,
-            )?)
-        },
+        mul(row.capacity(), size_of::<(ColumnName, Value)>())?,
+        |bytes, (_, value)| Ok(add(bytes, value_clone_bytes(value)?)?),
     )
 }
 
 pub(super) fn rows_bytes(rows: &CteRows) -> Result<usize, QueryError> {
     rows.iter().try_fold(
-        mul(rows.capacity(), size_of::<Vec<(String, Value)>>())?,
+        mul(rows.capacity(), size_of::<Vec<(ColumnName, Value)>>())?,
         |bytes, row| Ok(add(bytes, row_bytes(row)?)?),
     )
 }
@@ -118,7 +114,7 @@ impl RetainedRows {
         // New vector backing may overlap the entire old vector until reallocation completes.
         let next = add(self.rows.len(), new.len())?;
         let extra = new.iter().try_fold(
-            mul(next, size_of::<Vec<(String, Value)>>())?,
+            mul(next, size_of::<Vec<(ColumnName, Value)>>())?,
             |bytes, row| Ok::<_, QueryError>(add(bytes, row_bytes(row)?)?),
         )?;
         self.memory.try_grow(extra)?;
@@ -143,18 +139,11 @@ impl RetainedRows {
         if aliases.is_empty() || aliases.iter().any(|alias| alias == "*") {
             return Ok(self);
         }
-        let extra = self.rows.iter().try_fold(0, |bytes, row| {
-            aliases
-                .iter()
-                .take(row.len())
-                .try_fold(bytes, |bytes, alias| add(bytes, alias.len()))
-        })?;
-        self.memory.try_grow(extra)?;
+        let names = aliases.iter().map(ColumnName::from).collect::<Vec<_>>();
         for row in &mut self.rows {
             check_timeout(controls)?;
-            for ((name, _), alias) in row.iter_mut().zip(aliases) {
-                // Keep an independent exact-size clone: reusing capacity would alter admission.
-                drop(std::mem::replace(name, alias.clone()));
+            for ((name, _), alias) in row.iter_mut().zip(&names) {
+                name.clone_from(alias);
             }
         }
         self.memory.shrink_to(rows_bytes(&self.rows)?);
@@ -210,29 +199,26 @@ pub(super) fn source_backing_bytes(
             )?,
         )?,
     )?;
+    let mut names = 0;
     for row in rows {
         bytes = add(bytes, row.unleased_body_bytes()?)?;
-        // deduce_text_fields only normalizes names for String/JSON cells, before qualification.
-        if row
-            .entries()
-            .iter()
-            .any(|(_, value)| matches!(value, Value::String(_) | Value::Json(_)))
-        {
-            let names = row
-                .entries()
-                .iter()
-                .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-            bytes = add(
-                bytes,
-                add(
-                    512,
-                    add(
-                        mul(names, 64)?,
-                        mul(row.entries().len(), 16 * size_of::<(String, usize)>())?,
-                    )?,
-                )?,
-            )?;
-        }
+        names = names.max(name_scratch_bytes(row.entries())?);
     }
+    bytes = add(bytes, names)?;
     Ok(bytes)
+}
+
+/// Parsing one row's names for a lookup or for text-field inference. The rows
+/// of a CTE share their names, so the widest row bounds every row.
+pub(super) fn name_scratch_bytes(row: &[(ColumnName, Value)]) -> Result<usize, QueryError> {
+    let names = row
+        .iter()
+        .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
+    Ok(add(
+        512,
+        add(
+            mul(names, 64)?,
+            mul(row.len(), 16 * size_of::<(String, usize)>())?,
+        )?,
+    )?)
 }

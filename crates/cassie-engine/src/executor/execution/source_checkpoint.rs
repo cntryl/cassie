@@ -3,16 +3,16 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::sync::Arc;
 
 use super::{batch, Batch, BatchRow, QueryError, SourceExecutionEnv};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryMemoryReservation;
 
-fn text(name: &str, value: String) -> (String, Value) {
-    (name.to_owned(), Value::String(value))
+fn text(name: &str, value: String) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::String(value))
 }
 
-fn integer(name: &str, value: u64) -> (String, Value) {
+fn integer(name: &str, value: u64) -> (ColumnName, Value) {
     (
-        name.to_owned(),
+        name.to_owned().into(),
         Value::Int64(i64::try_from(value).unwrap_or(i64::MAX)),
     )
 }

@@ -113,7 +113,7 @@ pub(in crate::executor::execution) fn outer_row(
         let name = if let Ok(position) =
             values_columns.binary_search_by_key(&Some(index), |column| column.slot)
         {
-            values_columns[position].physical.clone()
+            values_columns[position].physical.as_str().into()
         } else {
             super::super::outer_names::outer_field_name(
                 &env.cassie.catalog,
@@ -121,6 +121,7 @@ pub(in crate::executor::execution) fn outer_row(
                 qualifier.as_deref(),
                 name,
             )
+            .into()
         };
         entries.push((name, value.clone()));
     }
@@ -136,7 +137,7 @@ pub(in crate::executor::execution) fn outer_row(
             super::super::outer_names::literal_outer_alias(&env.cassie.catalog, source, name, field)
         });
         if let Some(literal) = literal.filter(|literal| literal != name) {
-            aliases.push((literal, *index));
+            aliases.push((literal.into(), *index));
         }
     }
     let memory = std::sync::Arc::new(memory);
@@ -212,7 +213,7 @@ fn resolve_values_slots(
         if index >= row.entries().len() {
             continue;
         }
-        let found = columns.binary_search_by(|column| column.physical.cmp(name));
+        let found = columns.binary_search_by(|column| column.physical.as_str().cmp(name));
         if let Ok(position) = found {
             columns[position].slot.get_or_insert(index);
         }
@@ -221,7 +222,7 @@ fn resolve_values_slots(
 }
 
 fn append_values_aliases(
-    aliases: &mut Vec<(String, usize)>,
+    aliases: &mut Vec<(crate::types::ColumnName, usize)>,
     columns: &mut [ValuesColumn<'_>],
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<(), QueryError> {
@@ -233,9 +234,9 @@ fn append_values_aliases(
         };
         let name = columns[0].visible;
         if columns.len() == 1 {
-            aliases.push((name.to_owned(), index));
+            aliases.push((name.into(), index));
         } else {
-            aliases.push((format!("{AMBIGUOUS_PREFIX}{name}"), index));
+            aliases.push((format!("{AMBIGUOUS_PREFIX}{name}").into(), index));
         }
     }
     Ok(())

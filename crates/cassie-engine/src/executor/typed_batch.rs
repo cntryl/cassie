@@ -4,7 +4,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::QueryError;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
@@ -29,7 +29,7 @@ mod tests;
 
 pub(crate) use column::{Cell, Column, Lanes};
 
-type Schema = Vec<(String, DataType)>;
+type Schema = Vec<(ColumnName, DataType)>;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TypedBatch {
@@ -42,7 +42,7 @@ pub(crate) struct TypedBatch {
 impl TypedBatch {
     pub(crate) fn from_columns(
         controls: &QueryExecutionControls,
-        schema: &[(String, DataType)],
+        schema: &[(ColumnName, DataType)],
         values: &[Vec<Value>],
         domain: usize,
         selection: Option<&[usize]>,
@@ -63,7 +63,7 @@ impl TypedBatch {
 
     pub(crate) fn from_views(
         controls: &QueryExecutionControls,
-        schema: &[(String, DataType)],
+        schema: &[(ColumnName, DataType)],
         columns: &[Column],
         domain: usize,
         selection: Option<&[usize]>,
@@ -78,7 +78,7 @@ impl TypedBatch {
             return Err(invalid("schema, column type and domain disagree"));
         }
         let schema_bytes = schema.iter().try_fold(
-            owner_bytes::<Schema>(mul(schema.len(), size_of::<(String, DataType)>())?)?,
+            owner_bytes::<Schema>(mul(schema.len(), size_of::<(ColumnName, DataType)>())?)?,
             |bytes, (name, data_type)| {
                 add(bytes, add(name.len(), data_type_clone_bytes(data_type)?)?)
             },
@@ -115,7 +115,7 @@ impl TypedBatch {
         let schema = names
             .into_iter()
             .zip(self.schema())
-            .map(|(name, (_, data_type))| (name, data_type.clone()))
+            .map(|(name, (_, data_type))| (name.into(), data_type.clone()))
             .collect::<Vec<_>>();
         Self::from_views(
             controls,
@@ -134,7 +134,7 @@ impl TypedBatch {
             .map_or(self.domain, |selection| selection.get().len())
     }
 
-    pub(crate) fn schema(&self) -> &[(String, DataType)] {
+    pub(crate) fn schema(&self) -> &[(ColumnName, DataType)] {
         self.schema.get()
     }
 

@@ -14,6 +14,7 @@ use crate::app::StagedRowCursor;
 use crate::executor::typed_batch::{Column, TypedBatch};
 use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
+use crate::types::ColumnName;
 use cassie_executor::column_vector_eligibility::type_eligibility;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
@@ -41,7 +42,7 @@ pub(super) fn open(
     session: Option<&CassieSession>,
     collection: &str,
     fields: &[String],
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     traversal: cassie_storage::adapter::RowTraversal,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AuthoritativeSource>, QueryError> {
@@ -105,7 +106,7 @@ impl AuthoritativeSource {
     pub(super) fn next_batch(
         &mut self,
         cassie: &Cassie,
-        schema: &[(String, DataType)],
+        schema: &[(ColumnName, DataType)],
         max_rows: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Option<TypedBatch>, QueryError> {
@@ -157,7 +158,7 @@ impl AuthoritativeSource {
     fn lane_batch(
         &self,
         cassie: &Cassie,
-        schema: &[(String, DataType)],
+        schema: &[(ColumnName, DataType)],
         batch: ColumnVectorBatch,
         controls: &QueryExecutionControls,
     ) -> Result<TypedBatch, QueryError> {
@@ -169,7 +170,7 @@ impl AuthoritativeSource {
     fn merged_batch(
         &mut self,
         cassie: &Cassie,
-        schema: &[(String, DataType)],
+        schema: &[(ColumnName, DataType)],
         limit: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Option<TypedBatch>, QueryError> {
@@ -267,7 +268,7 @@ impl AuthoritativeSource {
 pub(super) fn lane_batch(
     cassie: &Cassie,
     outputs: &[ColumnVectorOutput],
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     batch: ColumnVectorBatch,
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
@@ -322,7 +323,7 @@ pub(super) fn lane_batch(
 fn push_staged(
     columns: &mut [Vec<Value>],
     memory: &mut cassie_runtime::controls::QueryMemoryReservation,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     id: &str,
     payload: &serde_json::Value,
 ) -> Result<(), QueryError> {

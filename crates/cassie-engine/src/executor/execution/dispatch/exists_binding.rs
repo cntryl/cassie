@@ -6,6 +6,8 @@ pub(in crate::executor::execution) fn build_exists_logical_plan_with_fields(
     statement: &crate::sql::ast::ParsedStatement,
     outer_fields: &std::collections::HashSet<String>,
 ) -> Result<LogicalPlan, QueryError> {
+    #[cfg(test)]
+    BINDS.set(BINDS.get() + 1);
     let binding_context = super::exists_binding_context(context);
     // Relation names resolve against the enclosing statement's CTEs first.
     let outer_ctes: HashMap<String, Vec<String>> = context
@@ -116,3 +118,12 @@ pub(super) fn outer_fields(
     }
     Ok((outer_fields, field_memory))
 }
+
+#[cfg(test)]
+thread_local! {
+    static BINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "exists_binding_tests.rs"]
+mod tests;

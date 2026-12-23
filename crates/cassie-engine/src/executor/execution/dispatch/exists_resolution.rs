@@ -310,8 +310,17 @@ pub(in crate::executor::execution) fn build_exists_logical_plan(
     context: &ExistsResolutionContext<'_>,
     statement: &crate::sql::ast::ParsedStatement,
 ) -> Result<LogicalPlan, QueryError> {
-    let (outer_fields, _field_memory) = exists_binding::outer_fields(context)?;
-    build_exists_logical_plan_with_fields(context, statement, &outer_fields)
+    let (outer_fields, field_memory) = exists_binding::outer_fields(context)?;
+    if context.outer_row.is_none() {
+        return build_exists_logical_plan_with_fields(context, statement, &outer_fields);
+    }
+    let bound = &context.cte_context.subqueries().bound;
+    if let Some(plan) = bound.find(statement, &outer_fields) {
+        return Ok(plan);
+    }
+    let plan = build_exists_logical_plan_with_fields(context, statement, &outer_fields)?;
+    bound.keep(context, statement, (outer_fields, field_memory), &plan);
+    Ok(plan)
 }
 
 pub(in crate::executor::execution) fn statement_binding_context(

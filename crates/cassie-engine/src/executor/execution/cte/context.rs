@@ -2,6 +2,7 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
+use super::super::bound_subqueries::BoundSubqueries;
 use super::super::correlated_source::CorrelatedSources;
 use super::super::exists_keys::ExistsKeys;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use cassie_runtime::memory::retained::{add, hash_table_bytes, mul};
 /// What the statement's subqueries over the relations of a context have found.
 #[derive(Default)]
 pub(in crate::executor::execution) struct Subqueries {
+    pub(in crate::executor::execution) bound: BoundSubqueries,
     pub(in crate::executor::execution) exists_keys: ExistsKeys,
     pub(in crate::executor::execution) sources: CorrelatedSources,
 }

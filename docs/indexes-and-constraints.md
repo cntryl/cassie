@@ -270,7 +270,8 @@ A key expression and an index condition have the value that a query computes for
 the row, for every column type. `(tags[1])`, `(abs(price))` and
 `WHERE paid < total` compare elements, numbers and dates, not their stored text.
 A write whose key or condition cannot be computed fails with the error of the
-expression, for example `22012` for `((1 / v))` with `v = 0`.
+expression, for example `22012` for `((1 / v))` with `v = 0`. `CREATE INDEX`
+fails in the same way when it meets such a row, and leaves nothing behind.
 
 An index belongs to every session, so neither may depend on `TimeZone`,
 `DateStyle` or `IntervalStyle`:

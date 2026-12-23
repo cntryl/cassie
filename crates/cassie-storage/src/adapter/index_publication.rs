@@ -436,9 +436,9 @@ impl Midge {
 fn is_deterministic_publication_failure(kind: IndexKind, error: &CassieError) -> bool {
     match error {
         CassieError::UniqueViolation { .. } | CassieError::CollectionNotFound(_) => true,
-        // The engine computes a key or a condition from a stored row alone, and a
-        // value without a key is unsupported. The same row fails again.
-        CassieError::EngineCallback(_) | CassieError::Unsupported(_) => {
+        // The engine computes a key or a condition from a stored row alone. The
+        // same row fails again.
+        CassieError::EngineCallback(_) | CassieError::UnsupportedIndexValue(_) => {
             matches!(kind, IndexKind::Scalar)
         }
         _ => false,

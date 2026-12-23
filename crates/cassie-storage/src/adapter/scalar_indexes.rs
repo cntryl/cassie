@@ -85,7 +85,7 @@ impl From<ScalarExpressionEvaluationError<CassieError>> for CassieError {
         match error {
             ScalarExpressionEvaluationError::Evaluation(error) => error,
             ScalarExpressionEvaluationError::UnsupportedValue(message) => {
-                Self::Unsupported(message)
+                Self::UnsupportedIndexValue(message)
             }
         }
     }

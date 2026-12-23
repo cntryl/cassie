@@ -321,8 +321,9 @@ fn should_insert_a_joined_wildcard_in_from_order() {
     let fixture = tables("star_order_insert", Some("orders"));
     fixture
         .execute(
-            "CREATE TABLE flat (amount INT, region_key INT, product_key INT, channel_key INT, \
-             name TEXT, r_key INT, r_name TEXT, p_key INT, p_name TEXT)",
+            "CREATE TABLE flat (o_id TEXT, amount INT, region_key INT, product_key INT, \
+             channel_key INT, name TEXT, r_id TEXT, r_key INT, r_name TEXT, \
+             p_id TEXT, p_key INT, p_name TEXT)",
         )
         .expect("destination");
 
@@ -363,4 +364,28 @@ fn should_list_a_column_added_after_the_plan_was_cached() {
     assert_eq!(before.0, before.1);
     assert_eq!(after.0, after.1);
     assert_eq!(after.0 .0.len(), before.0 .0.len() + 1);
+}
+
+#[test]
+fn should_answer_a_qualified_star_over_an_inlined_joined_wildcard() {
+    // Arrange
+    let fixture = tables("star_order_inlined", Some("orders"));
+    let query = |mode: &str, from: &str| {
+        format!("WITH c AS {mode} (SELECT * FROM {from}) SELECT c.* FROM c")
+    };
+    let expected = shape(&fixture, &query("", &from_clause(THREE, true)));
+
+    // Act
+    let plain = shape(
+        &fixture,
+        &query("NOT MATERIALIZED", &from_clause(THREE, false)),
+    );
+    let aliased = shape(
+        &fixture,
+        &query("NOT MATERIALIZED", &from_clause(THREE, true)),
+    );
+
+    // Assert
+    assert_eq!(plain, expected);
+    assert_eq!(aliased, expected);
 }

@@ -567,3 +567,71 @@ fn should_reject_an_image_with_a_newer_layout_than_this_binary_supports() {
         .expect("target")
         .is_none());
 }
+
+const V7: &str = "cassie-midge-layout-v7-date-index-keys";
+
+/// An image from before layout v8, when `24 hours` and `1 day` had two keys.
+fn image_with_equal_intervals() -> Vec<u8> {
+    let source = fixture();
+    let session = source.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE lengths (id INT PRIMARY KEY, at INTERVAL)",
+        "INSERT INTO lengths VALUES (1, '24 hours'), (2, '1 day')",
+    ] {
+        source.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    // Saving a constraint would refuse the rows, so its record is written raw.
+    let named =
+        |key: &[u8], name: &str| key.windows(name.len()).any(|part| part == name.as_bytes());
+    let (key, constraints) = source
+        .midge
+        .database_catalog_entries("postgres")
+        .expect("catalog")
+        .into_iter()
+        .find(|(key, _)| named(key, "constraints") && named(key, "lengths"))
+        .expect("constraints of the table");
+    let mut constraints: Vec<serde_json::Value> =
+        serde_json::from_slice(&constraints).expect("constraint records");
+    let mut unique = constraints[0].clone();
+    unique["field"] = "at".into();
+    unique["primary_key"] = false.into();
+    unique["unique"] = true.into();
+    unique["unique_name"] = "lengths_at_key".into();
+    constraints.push(unique);
+    let constraints = serde_json::to_vec(&constraints).expect("encode the constraints");
+    source
+        .midge
+        .raw_put(
+            cassie_storage::adapter::StorageFamily::Data,
+            &key,
+            &constraints,
+        )
+        .expect("unique intervals");
+    source
+        .midge
+        .require_storage_layout_version(V7)
+        .expect("layout of the earlier version");
+    collect(source.begin_database_backup("postgres").expect("backup"))
+}
+
+#[test]
+fn should_leave_no_database_when_equal_values_stop_a_restore() {
+    // Arrange
+    let image = image_with_equal_intervals();
+    let target = fixture();
+    let mut restore = target.begin_database_restore("restored").expect("staging");
+    restore.push_chunk(&image).expect("complete image");
+
+    // Act
+    let refused = restore.finish();
+
+    // Assert
+    let error = refused.expect_err("two rows with one length");
+    assert!(error.to_string().contains("lengths_at_key"), "{error}");
+    assert!(target
+        .midge
+        .get_database("restored")
+        .expect("target")
+        .is_none());
+    assert_eq!(target.midge.storage_layout_version().expect("version"), V7);
+}

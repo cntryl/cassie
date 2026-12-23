@@ -63,7 +63,7 @@ fn convert(
         ScalarValue::Array(array) => array,
         ScalarValue::Str(text) => {
             admission.grow(add(mul(text.len(), 128)?, 1024)?)?;
-            parsed = super::text_arrays::cast(value, &DataType::Text)?;
+            parsed = super::text_arrays::cast(value, &DataType::Text, None)?;
             let ScalarValue::Array(array) = &parsed else {
                 unreachable!("array text parser returns an array");
             };
@@ -186,7 +186,8 @@ pub(crate) fn validate_input(
         let _memory = controls
             .map(|controls| controls.reserve_query_memory(add(mul(text.len(), 128)?, 1024)?))
             .transpose()?;
-        let parsed = super::text_arrays::cast(&ScalarValue::Str(text.to_owned()), &DataType::Text)?;
+        let parsed =
+            super::text_arrays::cast(&ScalarValue::Str(text.to_owned()), &DataType::Text, None)?;
         let ScalarValue::Array(array) = parsed else {
             unreachable!("array parser result");
         };

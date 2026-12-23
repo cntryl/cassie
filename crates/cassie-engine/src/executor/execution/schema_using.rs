@@ -102,7 +102,10 @@ impl Context<'_> {
                     let value = match value {
                         Value::Array(array) => array.to_storage_json(),
                         value => crate::executor::execution::dml::value_to_json_for_field(
-                            field, &value, data_type,
+                            field,
+                            &value,
+                            data_type,
+                            self.session,
                         )
                         .map_err(CassieError::from)?,
                     };

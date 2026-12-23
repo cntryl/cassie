@@ -225,7 +225,7 @@ impl Midge {
                 self.configure_jsonb_unique_index(&mut metadata, &schema)?;
             }
             let columns = metadata.normalized_fields();
-            self.require_date_keys_of(&schema, columns.iter().map(String::as_str))?;
+            self.require_typed_keys_of(&schema, columns.iter().map(String::as_str))?;
         }
         let storage_id = if let Some(existing) = existing.as_ref() {
             existing.storage_id().ok_or_else(|| {

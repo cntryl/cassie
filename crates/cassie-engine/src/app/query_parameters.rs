@@ -27,6 +27,7 @@ pub(super) fn canonicalize_string_parameters(
     let oids = cassie.with_parameter_input_scope(session, |scope| {
         crate::sql::contextual_string_parameter_type_oids(parsed, &cassie.catalog, scope)
     });
+    let temporal = session.binding_temporal_session().unwrap_or_default();
     for (param, oid) in params.iter_mut().zip(oids) {
         let Value::String(text) = param else {
             continue;
@@ -36,9 +37,17 @@ pub(super) fn canonicalize_string_parameters(
                 crate::types::uuid_text::parse(text).map(|uuid| uuid.to_string())
             }
             Some(DataType::Bytea) => crate::midge::row_blob::canonical_bytea_text(text).ok(),
-            Some(DataType::Date) => crate::types::temporal::canonical_date(text).ok(),
-            Some(DataType::Time) => crate::types::temporal::canonical_time(text).ok(),
-            Some(DataType::Timestamp) => crate::types::temporal::canonical_timestamp(text).ok(),
+            Some(data_type @ (DataType::Date | DataType::Time | DataType::Timestamp)) => {
+                crate::types::stored_text::stored_text_in(text, &data_type, &temporal)
+            }
+            Some(data_type @ DataType::Array(_)) => {
+                let array =
+                    crate::types::session_text::array_in_session(text, &data_type, &temporal);
+                if let Some(Ok(array)) = array {
+                    *param = Value::Array(array);
+                }
+                continue;
+            }
             _ => None,
         };
         if let Some(canonical) = canonical {

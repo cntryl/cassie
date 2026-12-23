@@ -9,11 +9,11 @@ use cassie_core::types::{extended::ExtendedType, DataType};
 
 use super::{
     scalar_expression_evaluator, scalar_index_canonical_payload, unique_index_violation,
-    CassieError, Midge, RowDecode, RowSchema,
+    CassieError, IndexMeta, Midge, RowDecode, RowSchema,
 };
 use crate::adapter::{key_encoding, unique_keys::constraint_key_value};
 
-type Entries = Vec<(Vec<u8>, Vec<u8>)>;
+pub(super) type Entries = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// Whether a domain over `base` was keyed differently before layout v6.
 pub(in crate::adapter) fn base_keys_by_number(base: &DataType) -> bool {
@@ -58,7 +58,16 @@ impl Midge {
         self.require_domain_index_key_layout()
     }
 
-    pub(super) fn rekey_number_domains(&self, databases: &[String]) -> Result<(), CassieError> {
+    /// Finds the tables with a number domain, and refuses equal numbers in a
+    /// unique column. Nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the constraint that equal numbers violate, or a storage error.
+    pub(super) fn check_number_domain_keys(
+        &self,
+        databases: &[String],
+    ) -> Result<Vec<(String, RowSchema)>, CassieError> {
         let mut collections = Vec::new();
         for database in databases {
             let tx = self.begin_database_readonly_tx(database)?;
@@ -71,17 +80,23 @@ impl Midge {
                 affected.push((collection, row_schema));
             }
         }
-        // Report every conflict before any table changes.
         for (collection, row_schema) in &affected {
-            self.domain_index_entries(collection, row_schema)
+            self.rebuilt_index_entries(collection, row_schema, is_number_domain, |_| true)
                 .map_err(upgrade_conflict)?;
         }
+        Ok(affected)
+    }
+
+    /// Returns whether any table has a number domain.
+    pub(super) fn rekey_number_domains(&self, databases: &[String]) -> Result<bool, CassieError> {
+        // Report every conflict before any table changes.
+        let affected = self.check_number_domain_keys(databases)?;
         for (collection, row_schema) in &affected {
             self.with_collection_write_gates(std::slice::from_ref(collection), || {
                 self.rewrite_domain_index_keys(collection, row_schema)
             })?;
         }
-        Ok(())
+        Ok(!affected.is_empty())
     }
 
     fn rewrite_domain_index_keys(
@@ -89,7 +104,8 @@ impl Midge {
         collection: &str,
         row_schema: &RowSchema,
     ) -> Result<(), CassieError> {
-        let (prefixes, entries) = self.domain_index_entries(collection, row_schema)?;
+        let (prefixes, entries) =
+            self.rebuilt_index_entries(collection, row_schema, is_number_domain, |_| true)?;
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         for prefix in prefixes {
             Self::delete_keys_with_prefix(&mut tx, prefix)?;
@@ -101,11 +117,18 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
-    /// The key ranges to clear and the entries that replace them.
-    fn domain_index_entries(
+    /// The key ranges to clear and the entries that replace them, for the unique
+    /// constraints on columns whose type is `rekeyed` and the `selected` indexes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a unique violation when two rows have the same key.
+    pub(super) fn rebuilt_index_entries(
         &self,
         collection: &str,
         row_schema: &RowSchema,
+        rekeyed: fn(&DataType) -> bool,
+        selected: impl Fn(&IndexMeta) -> bool,
     ) -> Result<(Vec<Vec<u8>>, Entries), CassieError> {
         let hooks = self.value_hooks();
         let constraints = self.load_constraints(collection)?;
@@ -115,13 +138,14 @@ impl Midge {
                 crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
                     && row_schema
                         .active_field(&constraint.field)
-                        .is_some_and(|field| is_number_domain(&field.data_type))
+                        .is_some_and(|field| rekeyed(&field.data_type))
             })
             .collect::<Vec<_>>();
         let mut indexes = Vec::new();
         for index in self.list_indexes()? {
             // A legacy JSONB index keeps its keys until REINDEX replaces them.
             if index.collection == collection
+                && selected(&index)
                 && Self::scalar_index_supports_storage(&index)
                 && !self.legacy_jsonb_unique_index(&index, row_schema)?
             {
@@ -210,6 +234,14 @@ impl Midge {
 }
 
 fn upgrade_conflict(error: CassieError) -> CassieError {
+    equal_values_conflict(
+        error,
+        "equal numbers written differently, such as 1 and 1.0",
+    )
+}
+
+/// Names the constraint that `equal_values` keep from being upgraded.
+pub(super) fn equal_values_conflict(error: CassieError, equal_values: &str) -> CassieError {
     let CassieError::UniqueViolation {
         table,
         column,
@@ -219,7 +251,7 @@ fn upgrade_conflict(error: CassieError) -> CassieError {
         return error;
     };
     CassieError::StorageBootstrap(format!(
-        "cannot upgrade the index keys of {table}: unique constraint {constraint} on {column} holds equal numbers written differently, such as 1 and 1.0; remove the duplicate rows with the previous Cassie version, then upgrade"
+        "cannot upgrade the index keys of {table}: unique constraint {constraint} on {column} holds {equal_values}; remove the duplicate rows with the previous Cassie version, then upgrade"
     ))
 }
 

@@ -137,6 +137,7 @@ fn validate_and_bind_table_fields(
             field_name,
             &field.data_type,
             &mut field.constraints,
+            context,
         )?;
 
         if !seen.insert(field_name.to_string()) {

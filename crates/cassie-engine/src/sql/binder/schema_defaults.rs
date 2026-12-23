@@ -5,7 +5,7 @@
 //! a value the column can hold. A default the column could never accept is
 //! rejected here, before any metadata is written.
 
-use super::{AlterTableOperation, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -14,6 +14,7 @@ pub(super) fn bind_constraint_defaults(
     field: &str,
     data_type: &DataType,
     constraints: &mut [FieldConstraint],
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     for constraint in constraints {
         bind_column_default(
@@ -22,6 +23,7 @@ pub(super) fn bind_constraint_defaults(
             &mut constraint.default_value,
             constraint.default_expression.as_deref(),
             constraint.default_sequence.as_deref(),
+            context,
         )?;
     }
     Ok(())
@@ -33,6 +35,7 @@ pub(super) fn bind_column_default(
     default_value: &mut Option<serde_json::Value>,
     default_expression: Option<&str>,
     default_sequence: Option<&str>,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     if default_sequence.is_some() {
         return Ok(());
@@ -42,7 +45,8 @@ pub(super) fn bind_column_default(
     {
         *default_value = Some(fold_null_safe_default(expression)?);
     }
-    if let Some(value) = default_value.take() {
+    if let Some(mut value) = default_value.take() {
+        read_in_session(&mut value, data_type, context)?;
         let coerced =
             crate::catalog::coerce_default_literal(data_type, value).map_err(|message| {
                 CassieError::Planner(format!("invalid DEFAULT for column '{field}': {message}"))
@@ -61,11 +65,28 @@ pub(super) fn bind_column_default(
     Ok(())
 }
 
+/// A date or time default has the meaning its text has in the session that
+/// declares it, not in the sessions that insert rows later.
+fn read_in_session(
+    value: &mut serde_json::Value,
+    data_type: &DataType,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    if let (Some(text), Some(session)) = (value.as_str(), context.temporal.as_deref()) {
+        use crate::types::session_text::text_in_session;
+        if let Some(stored) = text_in_session(text, data_type, session)? {
+            *value = stored.into();
+        }
+    }
+    Ok(())
+}
+
 /// Binds the default carried by `ALTER TABLE ... ADD COLUMN` or
 /// `ALTER COLUMN ... SET DEFAULT` against the column's declared type.
 pub(super) fn bind_alter_defaults(
     operation: &mut AlterTableOperation,
     schema: &CollectionSchema,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     match operation {
         AlterTableOperation::AddColumn {
@@ -73,7 +94,7 @@ pub(super) fn bind_alter_defaults(
             data_type,
             constraints,
             ..
-        } => bind_constraint_defaults(field, data_type, constraints),
+        } => bind_constraint_defaults(field, data_type, constraints, context),
         AlterTableOperation::AlterColumnSetDefault {
             field,
             default_value,
@@ -94,6 +115,7 @@ pub(super) fn bind_alter_defaults(
                 default_value,
                 default_expression.as_deref(),
                 default_sequence.as_deref(),
+                context,
             )
         }
         _ => Ok(()),

@@ -544,6 +544,10 @@ fn should_bypass_result_cache_for_queries_that_read_the_clock() {
         "SELECT generated_at FROM (SELECT now() AS generated_at) AS nested_clock",
         "SELECT 'now'::timestamptz",
         "SELECT 'now'::timestamptz",
+        "SELECT '{now}'::timestamptz[]",
+        "SELECT '{now}'::timestamptz[]",
+        "SELECT marker FROM cache_clock_guard WHERE now() > ALL('{infinity,\"tomorrow\"}')",
+        "SELECT marker FROM cache_clock_guard WHERE now() > ALL('{infinity,\"tomorrow\"}')",
     ] {
         cassie
             .execute_sql(&session, sql, vec![])
@@ -561,7 +565,7 @@ fn should_bypass_result_cache_for_queries_that_read_the_clock() {
     assert_eq!(metrics["execution_result_cache"]["hits"].as_u64(), Some(1));
     assert_eq!(
         metrics["execution_result_cache"]["bypass_reasons"]["clock_dependent_builtin"].as_u64(),
-        Some(10)
+        Some(14)
     );
     let _ = std::fs::remove_dir_all(path);
 }

@@ -3,6 +3,7 @@ use super::Midge;
 use crate::adapter::key_encoding;
 use crate::adapter::{CassieError, Query};
 use cntryl_midge::TransactionMode;
+use std::sync::atomic::Ordering;
 
 #[path = "storage_compatibility/frontier.rs"]
 pub(super) mod frontier;
@@ -19,6 +20,11 @@ const DOMAIN_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v6-domain-ind
 
 const DATE_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v7-date-index-keys";
 
+const TYPED_INDEX_KEY_REBUILD_LAYOUT_VERSION: &str =
+    "cassie-midge-layout-v8-typed-index-keys-rebuilding";
+
+const TYPED_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v8-typed-index-keys";
+
 /// Ordered minimum-reader levels; a marker never moves to a lower level.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Compatibility {
@@ -29,6 +35,8 @@ pub(super) enum Compatibility {
     JsonbIndexKeys,
     DomainIndexKeys,
     DateIndexKeys,
+    TypedIndexKeyRebuild,
+    TypedIndexKeys,
 }
 
 impl Compatibility {
@@ -47,6 +55,12 @@ impl Compatibility {
                 Some(Self::DomainIndexKeys)
             }
             value if value == DATE_INDEX_KEY_LAYOUT_VERSION.as_bytes() => Some(Self::DateIndexKeys),
+            value if value == TYPED_INDEX_KEY_REBUILD_LAYOUT_VERSION.as_bytes() => {
+                Some(Self::TypedIndexKeyRebuild)
+            }
+            value if value == TYPED_INDEX_KEY_LAYOUT_VERSION.as_bytes() => {
+                Some(Self::TypedIndexKeys)
+            }
             _ => None,
         }
     }
@@ -60,6 +74,8 @@ impl Compatibility {
             Self::JsonbIndexKeys => JSONB_INDEX_KEY_LAYOUT_VERSION,
             Self::DomainIndexKeys => DOMAIN_INDEX_KEY_LAYOUT_VERSION,
             Self::DateIndexKeys => DATE_INDEX_KEY_LAYOUT_VERSION,
+            Self::TypedIndexKeyRebuild => TYPED_INDEX_KEY_REBUILD_LAYOUT_VERSION,
+            Self::TypedIndexKeys => TYPED_INDEX_KEY_LAYOUT_VERSION,
         }
     }
 }
@@ -73,6 +89,11 @@ impl Midge {
     /// Whether data at layout `version` keys dates of every year in time order.
     pub(in crate::adapter) fn keys_dates_by_time(version: &str) -> bool {
         Compatibility::parse(version.as_bytes()) >= Some(Compatibility::DateIndexKeys)
+    }
+
+    /// Whether data at layout `version` keys typed text by its stored form.
+    pub(in crate::adapter) fn keys_typed_text_as_stored(version: &str) -> bool {
+        Compatibility::parse(version.as_bytes()) >= Some(Compatibility::TypedIndexKeys)
     }
 
     pub(super) fn incompatible_layout_marker(value: &[u8]) -> CassieError {
@@ -168,6 +189,22 @@ impl Midge {
 
     pub(in crate::adapter) fn has_date_index_key_layout(&self) -> Result<bool, CassieError> {
         Ok(Self::keys_dates_by_time(self.storage_layout_version()?))
+    }
+
+    /// Typed text such as `timestamptz` and `interval` keys by its stored form
+    /// from this layout on. While older keys still wait for their rebuild, the
+    /// marker says so instead, and the next start repeats an interrupted rebuild.
+    pub(in crate::adapter) fn require_typed_index_key_layout(&self) -> Result<(), CassieError> {
+        if self.typed_keys_outdated.load(Ordering::Acquire) {
+            return self.require_typed_index_key_rebuild();
+        }
+        self.require_storage_layout_version(TYPED_INDEX_KEY_LAYOUT_VERSION)
+    }
+
+    /// Keeps versions that do not know the typed key form from opening a store
+    /// that is only partly rebuilt.
+    pub(in crate::adapter) fn require_typed_index_key_rebuild(&self) -> Result<(), CassieError> {
+        self.require_storage_layout_version(TYPED_INDEX_KEY_REBUILD_LAYOUT_VERSION)
     }
 
     pub(in crate::adapter) fn require_constraint_definitions<A>(

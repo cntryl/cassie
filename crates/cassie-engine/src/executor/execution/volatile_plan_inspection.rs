@@ -135,6 +135,9 @@ fn clock_function(name: &str, argument_count: usize) -> bool {
 
 fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
     use crate::types::{extended::ExtendedType, DataType};
+    if let DataType::Array(element) = data_type {
+        return is_temporal_type(element);
+    }
     matches!(
         data_type,
         DataType::Date
@@ -152,7 +155,9 @@ fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
 
 fn contains_clock_input(expression: &Expr) -> bool {
     if let Expr::StringLiteral(value) = expression {
-        if crate::sql::functions::is_clock_input(value) {
+        // An array such as `{now,infinity}` reads the clock for its elements.
+        let mut elements = value.split(['{', '}', ',', '"']);
+        if elements.any(crate::sql::functions::is_clock_input) {
             return true;
         }
     }

@@ -39,7 +39,7 @@ fn entry_prefix(cassie: &Cassie, table: &str, index: &str) -> Vec<u8> {
     let id = indexes
         .iter()
         .find(|stored| stored.name.rsplit('.').next() == Some(index))
-        .and_then(|stored| stored.storage_id())
+        .and_then(cassie::catalog::IndexMeta::storage_id)
         .expect("a stored index");
     let mut prefix = Midge::scalar_index_collection_prefix_for_diagnostics(relation);
     prefix.extend(encode_u64_component(id));

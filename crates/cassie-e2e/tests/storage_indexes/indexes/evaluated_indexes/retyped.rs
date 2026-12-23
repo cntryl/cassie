@@ -33,7 +33,7 @@ fn contents(fixture: &SqlFixture, table: &str) -> Vec<(String, Keys)> {
     let mut indexes = cassie
         .catalog
         .list_indexes(&canonical_test_collection(cassie, table));
-    indexes.retain(|index| index.is_evaluated());
+    indexes.retain(cassie::catalog::IndexMeta::is_evaluated);
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     let rows = fixture.rows(&format!("SELECT _id FROM {table} ORDER BY id"));
     let mut contents = Vec::new();

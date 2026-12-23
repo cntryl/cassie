@@ -82,6 +82,8 @@ mod integration_sql_ctes;
 // Formerly tests/integration_sql_explain.rs.
 #[path = "sql_queries/planning/explain.rs"]
 mod integration_sql_explain;
+#[path = "sql_queries/joins/needed_rows.rs"]
+mod join_needed_rows;
 // Formerly tests/integration_sql_join_plans.rs.
 #[path = "sql_queries/joins/join_plans.rs"]
 mod integration_sql_join_plans;

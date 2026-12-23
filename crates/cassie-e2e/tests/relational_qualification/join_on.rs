@@ -2,6 +2,8 @@
 use crate::support_relational_qualification::fixture;
 use cassie::types::Value;
 
+/// Runs `sql` on small tables. A join whose `ON` compares two columns only
+/// tries the pairs that are equal in them, and any other join tries every pair.
 fn run_case(sql: &str, expected: &[Vec<Value>]) {
     let fixture = fixture();
     for statement in [
@@ -22,10 +24,12 @@ fn run_case(sql: &str, expected: &[Vec<Value>]) {
         .execute_sql(&fixture.session, sql, vec![])
         .expect("actual pair ON predicate");
     assert_eq!(result.rows(), expected);
-    assert_eq!(
-        fixture.cassie.metrics()["joins"]["last_strategy"],
+    let strategy = if sql.contains(" ON q.id=r.id AND ") {
+        "merge"
+    } else {
         "nested_loop"
-    );
+    };
+    assert_eq!(fixture.cassie.metrics()["joins"]["last_strategy"], strategy);
     drop(result);
     assert_eq!(
         fixture.cassie.metrics()["query"]["current_accounted_memory_bytes"],

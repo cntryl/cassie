@@ -57,6 +57,7 @@ pub(super) use source_values::scratch_bytes as values_scratch_bytes;
 
 #[path = "source_join.rs"]
 mod source_join;
+pub(super) use source_join::indexes_that_can_name_joined_rows;
 pub(super) use source_join::{authoritative_fact_join_eligible, try_execute_indexed_owner_top_k};
 pub(in crate::executor::execution) use source_join::{selective_first_relation_rows, SelectedRows};
 
@@ -184,7 +185,7 @@ pub(super) fn execute_query_source_with_traversal(
         qualify,
         SourceRowScope {
             enclosing: outer_row,
-            preceding: None,
+            ..SourceRowScope::default()
         },
         row_budget,
         traversal,
@@ -195,6 +196,10 @@ pub(super) fn execute_query_source_with_traversal(
 pub(super) struct SourceRowScope<'a> {
     pub(super) enclosing: Option<&'a BatchRow>,
     pub(super) preceding: Option<&'a BatchRow>,
+    /// What the joins of the plan need of their tables.
+    pub(super) inputs: Option<&'a source_join::JoinInputs<'a>>,
+    /// The keys that rows of this source need to find a match.
+    pub(super) keys: Option<&'a source_join::MatchingKeys<'a>>,
 }
 
 impl<'a> SourceRowScope<'a> {
@@ -671,12 +676,21 @@ fn load_source_batches(
             env.controls,
         )?
     };
-    let (mut batches, text_fields) = execute_query_source_with_traversal(
+    let inputs = if reads_every_row {
+        None
+    } else {
+        source_join::JoinInputs::of(env, plan)
+    };
+    let (mut batches, text_fields) = execute_query_source_in_scope(
         env,
         pushed.as_ref().unwrap_or(&plan.source),
         cte_context,
         outer_row.is_some(),
-        outer_row,
+        SourceRowScope {
+            enclosing: outer_row,
+            inputs: inputs.as_ref(),
+            ..SourceRowScope::default()
+        },
         source_row_budget(plan, env.controls.max_result_rows),
         rows.traversal(),
     )?;

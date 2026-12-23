@@ -127,8 +127,13 @@ rows in the same way.
   pages that start with a row comparison, such as
   `WHERE (score, id) > ($1, $2) AND status = 'paid' ORDER BY score, id LIMIT 20`.
   When hardly any row passes, it stops looking and sorts the table instead.
-- Conditions on several keys of an index that mixes columns and expressions,
-  and joins, do not use this path.
+- A join reads the rows of each table that the conditions on that table allow.
+  It starts with the side that has fewer of them, and looks up their keys in an
+  index of the other side when that has at least four times as many rows as
+  there are keys. This holds for inner and outer joins, on one or several
+  columns, for integer and text keys and for columns of the same type.
+- Conditions on several keys of an index that mixes columns and expressions do
+  not use this path.
 
 How many rows the index names is only known when the statement runs. When they
 are too many for the size of the table, the table is scanned. `EXPLAIN` lists the

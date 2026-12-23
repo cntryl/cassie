@@ -151,7 +151,7 @@ fn execute_summary_aggregate(
                 return Ok(None);
             }
         };
-        values.push((spec.output_name.clone(), value));
+        values.push((spec.output_name.as_str().into(), value));
     }
     if cassie
         .midge

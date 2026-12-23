@@ -2,7 +2,7 @@
 use super::super::{QueryError, ScalarValue, Value};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
+use cassie_runtime::memory::retained::{add, decoded_document_bytes, mul, serialized_json_bytes};
 use cassie_runtime::CassieError;
 
 #[cfg(test)]
@@ -112,25 +112,28 @@ fn path_function_borrowed(
     if let Some(controls) = controls {
         controls.check_interruption()?;
     }
-    let input_bytes = [
+    let inputs = [
         Some(document_value),
         Some(path_value),
         variables_value,
         silent_value,
-    ]
-    .into_iter()
-    .flatten()
-    .try_fold(0, |total, value| {
-        add(
-            total,
-            match value {
-                Value::String(text) => text.len(),
-                Value::Json(value) => serialized_json_bytes(value)?,
-                _ => 16,
+    ];
+    let mut input_bytes = 0;
+    let mut decoded_bytes = 0;
+    for value in inputs.into_iter().flatten() {
+        input_bytes = add(input_bytes, document_text_bytes(value, 16)?)?;
+        decoded_bytes = add(
+            decoded_bytes,
+            // A path is parsed into its own steps, which are not JSON values.
+            if std::ptr::eq(value, path_value) {
+                cassie_runtime::accounted::json::serialized_decode_bytes(document_text_bytes(
+                    value, 16,
+                )?)?
+            } else {
+                decoded_document_bytes(value)?
             },
-        )
-    })?;
-    let decoded_bytes = cassie_runtime::accounted::json::serialized_decode_bytes(input_bytes)?;
+        )?;
+    }
     let estimated_bytes = add(mul(decoded_bytes, 2)?, mul(input_bytes.max(8), 8)?)?;
     let mut reservation = controls
         .map(|controls| controls.reserve_query_memory(estimated_bytes))
@@ -324,6 +327,14 @@ enum PathResult {
 
 fn json_item(value: sql_json_path::json::Cow<'_, serde_json::Value>) -> serde_json::Value {
     value.into_owned()
+}
+
+fn document_text_bytes(value: &Value, other: usize) -> Result<usize, CassieError> {
+    match value {
+        Value::String(text) => Ok(text.len()),
+        Value::Json(value) => serialized_json_bytes(value),
+        _ => Ok(other),
+    }
 }
 
 fn document_arg(
@@ -569,18 +580,17 @@ fn extract_segments(
     {
         return Ok(Value::Null);
     }
-    let mut bytes = match document_value {
-        Value::String(text) => text.len(),
-        Value::Json(value) => serialized_json_bytes(value)?,
-        _ => 64,
-    };
+    let mut bytes = document_text_bytes(document_value, 64)?;
+    let mut decoded = decoded_document_bytes(document_value)?;
     for value in segments {
-        bytes = add(
-            bytes,
-            match value {
-                Value::String(text) => text.len(),
-                _ => 64,
-            },
+        let segment = match value {
+            Value::String(text) => text.len(),
+            _ => 64,
+        };
+        bytes = add(bytes, segment)?;
+        decoded = add(
+            decoded,
+            cassie_runtime::accounted::json::serialized_decode_bytes(segment)?,
         )?;
     }
     let expanded = match document_value {
@@ -592,13 +602,7 @@ fn extract_segments(
         }
         _ => bytes,
     };
-    let scratch = add(
-        mul(
-            cassie_runtime::accounted::json::serialized_decode_bytes(bytes)?,
-            2,
-        )?,
-        mul(expanded.max(8), 8)?,
-    )?;
+    let scratch = add(mul(decoded, 2)?, mul(expanded.max(8), 8)?)?;
     let memory = controls
         .map(|controls| controls.reserve_query_memory(scratch))
         .transpose()?;

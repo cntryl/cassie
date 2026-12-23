@@ -27,14 +27,35 @@ pub(in crate::adapter) fn is_authoritative_row_key(key: &[u8]) -> bool {
         .is_some_and(|suffix| suffix.starts_with(b"\0r\0"))
 }
 
-/// Whether `key` holds a document stored before rows had their own family.
-pub(in crate::adapter) fn is_legacy_document_key(key: &[u8]) -> bool {
-    key.strip_prefix(ROOT)
-        .and_then(|key| key.strip_prefix(b"\0"))
-        .and_then(|key| key.strip_prefix(BASELINE))
-        .and_then(|key| key.strip_prefix(b"\0"))
-        .and_then(|key| key.strip_prefix(FAMILY_LEGACY_DOC))
-        .is_some_and(|key| key.starts_with(b"\0"))
+/// The table an authoritative row key belongs to, as far as the key tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::adapter) enum RowTable {
+    Heap(u64),
+    ColumnStore(u64),
+    /// A legacy document names its collection only, and a heap key may be
+    /// framed unlike any relation's.
+    Unknown,
+}
+
+/// The table of `key`, which must satisfy [`is_authoritative_row_key`]. Equal
+/// keys have equal tables.
+pub(in crate::adapter) fn row_table(key: &[u8]) -> RowTable {
+    if let Some(relation) = heap_row_relation(key) {
+        return RowTable::Heap(relation);
+    }
+    column_store_relation(key).map_or(RowTable::Unknown, RowTable::ColumnStore)
+}
+
+fn column_store_relation(key: &[u8]) -> Option<u64> {
+    let relation = key
+        .strip_prefix(ROOT)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(BASELINE)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(FAMILY_COLUMN_STORE)?
+        .strip_prefix(b"\0")?
+        .get(..size_of::<u64>())?;
+    Some(u64::from_be_bytes(relation.try_into().ok()?))
 }
 
 /// The storage relation id of a heap row key, or `None` for any other key,
@@ -64,12 +85,6 @@ fn heap_row_space() -> (Vec<u8>, Vec<u8>) {
     let mut end = start.clone();
     *end.last_mut().expect("framed prefix") += 1;
     (start, end)
-}
-
-/// Whether `key` lies in the heap row key space.
-pub(in crate::adapter) fn is_heap_row_space_key(key: &[u8]) -> bool {
-    let (start, end) = heap_row_space();
-    start.as_slice() <= key && key < end.as_slice()
 }
 
 /// Whether the range `[start, end)` can hold a heap row; an empty `end`

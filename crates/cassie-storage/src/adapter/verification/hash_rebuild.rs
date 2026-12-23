@@ -10,8 +10,8 @@ use super::storage::{
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
-    compute_row_hash_record, CassieError, Midge, ProjectionOutputFailurePoint, RootHashRecord,
-    RowHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
+    compute_row_hash_record, row_record, CassieError, Midge, ProjectionOutputFailurePoint,
+    RootHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
 
 const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
@@ -122,11 +122,8 @@ impl Midge {
         let existing =
             self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
         let mut obsolete_keys = Vec::new();
-        for (key, value) in existing {
-            let Ok(record) = serde_json::from_slice::<RowHashRecord>(&value) else {
-                continue;
-            };
-            if !live_ids.contains(&record.row_id) {
+        for (key, _) in existing {
+            if row_record::row_id(&collection, &key).is_some_and(|id| !live_ids.contains(id)) {
                 obsolete_keys.push(key);
             }
         }

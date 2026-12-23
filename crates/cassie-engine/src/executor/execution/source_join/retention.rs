@@ -107,7 +107,7 @@ impl JoinResult {
 
     pub(super) fn empty(env: &SourceExecutionEnv<'_>) -> Result<Self, QueryError> {
         Ok(Self {
-            rows: JoinRows::try_new(env.controls)?,
+            rows: JoinRows::for_join(env)?,
             diagnostic: None,
             switch_state: None,
         })

@@ -72,7 +72,7 @@ pub(super) fn prepare(
                 | DataType::Text
         ) {
             crate::executor::filter::evaluate_expr_value(
-                &Vec::<(String, crate::types::Value)>::new(),
+                &Vec::<(crate::types::ColumnName, crate::types::Value)>::new(),
                 right,
                 &[],
                 None,

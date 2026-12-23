@@ -1,5 +1,5 @@
 //! One operation/type decision shared by planning eligibility and runtime dispatch.
-use cassie_core::types::{temporal, DataType, IntegerWidth, Value};
+use cassie_core::types::{temporal, ColumnName, DataType, IntegerWidth, Value};
 use cassie_expressions::values::extended::ExtendedType;
 use cassie_sql::ast::{BinaryOp, Expr};
 
@@ -38,7 +38,7 @@ pub fn join_keys(left: &DataType, right: &DataType) -> Capability {
 #[must_use]
 pub fn expression<A>(
     expr: &Expr<A>,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     params: &[Value],
 ) -> Capability {
     match expr {
@@ -145,7 +145,7 @@ fn reads_column<A>(expr: &Expr<A>) -> bool {
     expr.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(_)))
 }
 
-fn integer_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn integer_type<A>(expr: &Expr<A>, schema: &[(ColumnName, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Null)
@@ -153,7 +153,7 @@ fn integer_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Valu
 }
 
 /// Only TEXT columns and literals: other string types carry their own equality.
-fn text_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn text_type<A>(expr: &Expr<A>, schema: &[(ColumnName, DataType)], params: &[Value]) -> bool {
     matches!(expr, Expr::StringLiteral(_))
         || matches!(expr, Expr::Column(_))
             && operand_type(expr, schema, params) == Some(DataType::Text)
@@ -161,7 +161,7 @@ fn text_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value])
 
 fn operand_type<A>(
     expr: &Expr<A>,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     params: &[Value],
 ) -> Option<DataType> {
     match expr {
@@ -218,7 +218,7 @@ fn operand_type<A>(
     }
 }
 
-fn numeric_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn numeric_type<A>(expr: &Expr<A>, schema: &[(ColumnName, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(
@@ -234,7 +234,7 @@ fn numeric_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Valu
 fn date_comparison<A>(
     left: &Expr<A>,
     right: &Expr<A>,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     params: &[Value],
 ) -> bool {
     let left_date = operand_type(left, schema, params)
@@ -261,7 +261,7 @@ fn date_comparison<A>(
 pub fn date_literal_pair<'a, A>(
     left: &'a Expr<A>,
     right: &'a Expr<A>,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
 ) -> Option<(&'a Expr<A>, &'a str)> {
     // The binder canonicalizes only a direct DATE-column/string-literal pair.
     // `date_comparison` admits the pair only when that canonical form is stable.
@@ -289,7 +289,11 @@ fn literal_date_text<A>(expr: &Expr<A>) -> Option<&str> {
     }
 }
 
-fn date_cast_comparison<A>(left: &Expr<A>, right: &Expr<A>, schema: &[(String, DataType)]) -> bool {
+fn date_cast_comparison<A>(
+    left: &Expr<A>,
+    right: &Expr<A>,
+    schema: &[(ColumnName, DataType)],
+) -> bool {
     date_literal_pair(left, right, schema).is_some_and(|(literal, text)| {
         matches!(literal, Expr::Cast { .. })
             && temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
@@ -317,7 +321,7 @@ fn is_date_type(data_type: &DataType) -> bool {
     )
 }
 
-fn date_column<A>(expr: &Expr<A>, schema: &[(String, DataType)]) -> bool {
+fn date_column<A>(expr: &Expr<A>, schema: &[(ColumnName, DataType)]) -> bool {
     let Expr::Column(name) = expr else {
         return false;
     };
@@ -326,7 +330,7 @@ fn date_column<A>(expr: &Expr<A>, schema: &[(String, DataType)]) -> bool {
         .any(|(column, data_type)| column == name && matches!(data_type, DataType::Date))
 }
 
-fn boolean_type<A>(expr: &Expr<A>, schema: &[(String, DataType)], params: &[Value]) -> bool {
+fn boolean_type<A>(expr: &Expr<A>, schema: &[(ColumnName, DataType)], params: &[Value]) -> bool {
     matches!(
         operand_type(expr, schema, params),
         Some(DataType::Boolean | DataType::Null)

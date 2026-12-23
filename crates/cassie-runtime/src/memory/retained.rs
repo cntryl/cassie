@@ -97,3 +97,20 @@ pub fn numeric_input_bytes(text: &str) -> Result<usize, CassieError> {
     let expansion = exponent.min(numeric::MAX_INTEGER_DIGITS + numeric::MAX_DSCALE as usize);
     add(mul(text.len(), 4)?, add(expansion, 16)?)
 }
+
+/// Upper bound for the document that decoding a SQL value gives, and for the text of one
+/// that is already decoded.
+///
+/// # Errors
+/// Returns a resource-limit error when the bound overflows.
+pub fn decoded_document_bytes(value: &Value) -> Result<usize, CassieError> {
+    match value {
+        Value::String(text) => crate::accounted::json::decoded_text_bytes(text.as_bytes()),
+        Value::Json(value) => add(
+            crate::accounted::json::decoded_copy_bytes(value)?,
+            // The text, and the buffer its longest string is read into.
+            mul(serialized_json_bytes(value)?, 3)?,
+        ),
+        _ => crate::accounted::json::serialized_decode_bytes(16),
+    }
+}

@@ -168,6 +168,7 @@ fn probe_phase_admission(selected: Path, phase: JoinRetentionPhase) -> Result<us
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let entry_bytes = Cell::new(0);
     let entered = Cell::new(0);

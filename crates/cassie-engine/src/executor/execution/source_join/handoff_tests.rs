@@ -28,6 +28,7 @@ fn should_keep_join_source_output_charged_after_returning_to_the_consumer() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Join {
         left: Box::new(QuerySource::SingleRow),
@@ -74,6 +75,7 @@ fn should_allocate_only_actual_row_slots_for_a_small_join_chunk() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Join {
         left: Box::new(QuerySource::SingleRow),
@@ -146,6 +148,7 @@ fn should_keep_collection_source_body_charged_after_returning_to_a_loaded_join()
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(&collection).expect("actual collection path"),
@@ -194,7 +197,7 @@ fn should_admit_owned_cte_left_inputs_before_reading_the_right_source() {
     ));
     let mut config = CassieRuntimeConfig::default();
     config.limits.query_timeout_ms = 0;
-    config.limits.query_memory_budget_bytes = 32 * 1024;
+    config.limits.query_memory_budget_bytes = 4 * 1024;
     let cassie = Cassie::new_with_data_dir_and_config(&path, config.clone())
         .expect("unleased left source fixture");
     let collection = poison_unleased_join_right_source(&cassie);
@@ -208,6 +211,7 @@ fn should_admit_owned_cte_left_inputs_before_reading_the_right_source() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let left = QuerySource::Cte("unleased_left".to_owned());
     let mut context = unleased_left_context();
@@ -222,13 +226,17 @@ fn should_admit_owned_cte_left_inputs_before_reading_the_right_source() {
         execute_query_source(&positive_env, &left, &mut context, true, None, Some(1))
             .expect("the admitted complete CTE source fits its separate positive budget");
     assert_eq!(positive.iter().map(Vec::len).sum::<usize>(), 1);
-    assert!(positive[0][0].query_memory().is_some());
+    assert!(positive[0][0].has_lease());
     assert!(
         positive_controls.current_query_memory_bytes()
-            >= super::accounting::cloned_row_bytes(&positive[0][0]).expect("retained source shape")
+            >= positive[0][0]
+                .owned_body_bytes()
+                .expect("retained source shape")
     );
     assert!(
-        super::accounting::cloned_row_bytes(&positive[0][0]).expect("complete input shape")
+        positive[0][0]
+            .owned_body_bytes()
+            .expect("complete input shape")
             > config.limits.query_memory_budget_bytes,
         "the existing complete input admission must reject before the RHS canary",
     );
@@ -314,12 +322,17 @@ fn poison_unleased_join_right_source(cassie: &Cassie) -> String {
 
 fn unleased_left_context() -> super::CteContext {
     let entries = (0..128)
-        .map(|index| (format!("field_{index:03}"), crate::types::Value::Int64(1)))
-        .collect::<Vec<_>>();
+        .map(|index| {
+            (
+                format!("field_{index:03}").into(),
+                crate::types::Value::Int64(1),
+            )
+        })
+        .collect::<Vec<(crate::types::ColumnName, _)>>();
     let fields = entries
         .iter()
         .map(|(name, _)| crate::types::FieldSchema {
-            name: name.clone(),
+            name: name.to_string(),
             data_type: crate::types::DataType::BigInt,
             nullable: false,
         })

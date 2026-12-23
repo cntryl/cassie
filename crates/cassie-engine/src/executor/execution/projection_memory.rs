@@ -1,175 +1,184 @@
-//! Borrow controlled projection state before constructing its owned copies.
+//! Bounds what a projection holds beside the rows it replaces.
 use std::mem::size_of;
+use std::sync::Arc;
 
-use crate::executor::batch::{Batch, BatchRow, RowAccess};
+use crate::executor::batch::{BatchRow, RowAccess, SharedShape};
+use crate::executor::expression_work::{row_expression_work, row_function_work, ExpressionWork};
 use crate::executor::projection::ProjectionOp;
 use crate::sql::SelectItem;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::memory::retained::{
-    add, grown_capacity, hash_table_bytes, lookup_bytes, mul, value_clone_bytes,
-};
+use cassie_runtime::memory::retained::{add, grown_capacity, mul, value_clone_bytes};
 use cassie_runtime::CassieError;
 
-pub(super) fn state_bytes(
-    batches: &[Batch],
+const SLOT_BYTES: usize = size_of::<(ColumnName, Value)>();
+
+/// Bytes to admit before `batches` are projected.
+///
+/// A projection drops each input row once its output row exists. The input's
+/// own leases go on covering what those rows held, so this counts only what an
+/// output row needs beyond its input row, and one whole row in hand.
+pub(super) fn output_bytes(
+    batches: &[super::batch::Batch],
     projection: &[SelectItem],
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
-    if has_operator_input(batches) {
-        owned_state_bytes(batches, projection, controls)
-    } else {
-        Ok(0)
+    let mut bytes = state_bytes(projection)?;
+    let copies_values = !moves_values(projection);
+    let largest_batch = batches.iter().map(Vec::len).max().unwrap_or(0);
+    bytes = add(bytes, mul(largest_batch, size_of::<BatchRow>())?)?;
+    bytes = add(
+        bytes,
+        mul(
+            grown_capacity(batches.len(), 4)?,
+            size_of::<super::batch::Batch>(),
+        )?,
+    )?;
+    let mut widest = 0;
+    let mut largest = 0;
+    let mut types: Option<&Arc<Vec<DataType>>> = None;
+    for (position, row) in batches.iter().flatten().enumerate() {
+        controls.check_interruption_at(position)?;
+        let width = output_width(row, projection);
+        widest = widest.max(width);
+        let held = row_bytes(row)?;
+        let mut output = mul(width.max(projection.len()), SLOT_BYTES)?;
+        let mut evaluation = 0;
+        // A value from an outer row is copied, whatever the projection moves.
+        if copies_values || row.has_outer_scope() {
+            let values = values_work(row, projection)?;
+            output = add(output, values.result)?;
+            evaluation = values.operands;
+        } else {
+            output = add(output, held.values)?;
+        }
+        if row.type_list().is_some() && !same_types(types, row.type_list()) {
+            types = row.type_list();
+            bytes = add(bytes, type_bytes(row, width)?)?;
+        }
+        largest = largest.max(add(add(output, evaluation)?, held.slots)?);
+        bytes = add(bytes, output.saturating_sub(add(held.values, held.slots)?))?;
+        bytes = add(bytes, row.unleased_body_bytes()?)?;
     }
-}
-
-pub(in crate::executor::execution) fn streamed_copy_state_bytes(
-    batches: &[Batch],
-    projection: &[SelectItem],
-    controls: &QueryExecutionControls,
-) -> Result<usize, CassieError> {
-    // The ordinary reservation accounts for this state only when it sees an
-    // operator root. Streamed rows can own their backing through a cursor lease.
-    let missing_state = if has_operator_input(batches) {
-        0
-    } else {
-        owned_state_bytes(batches, projection, controls)?
-    };
-    // The moving projector wraps one row's entries in Option<Value> while
-    // taking the selected values. The temporary directory can coexist with
-    // the input and new output directories.
-    let moved_entry_slots = batches.iter().flatten().try_fold(0, |largest, row| {
-        Ok::<_, CassieError>(largest.max(mul(
-            grown_capacity(row.entries().len(), 4)?,
-            size_of::<(String, Option<Value>)>(),
-        )?))
-    })?;
-    add(missing_state, moved_entry_slots)
-}
-
-fn has_operator_input(batches: &[Batch]) -> bool {
-    batches
-        .iter()
-        .flatten()
-        .any(|row| row.operator_memory().is_some())
-}
-
-fn owned_state_bytes(
-    batches: &[Batch],
-    projection: &[SelectItem],
-    controls: &QueryExecutionControls,
-) -> Result<usize, CassieError> {
-    let names = output_name_bytes(projection)?;
-    let source_names = projection.iter().try_fold(0, |bytes, item| {
-        add(
+    if types.is_none() && projection.iter().any(is_expression) {
+        bytes = add(
             bytes,
-            match item {
-                SelectItem::Column { name, .. } => name.len(),
-                _ => 0,
-            },
-        )
-    })?;
-    // Resolving direct names uses the same parsed lookup authority as projection.
-    // Admit its temporary strings before borrowing values from an outer scope.
-    let _resolution_scratch = controls.reserve_query_memory(mul(source_names, 64)?)?;
-    // The generic path compiles once per batch while its outer op list is live.
-    let op_slots = mul(
+            add(
+                size_of::<Vec<DataType>>() + 2 * size_of::<usize>(),
+                mul(grown_capacity(widest, 4)?, size_of::<DataType>())?,
+            )?,
+        )?;
+    }
+    add(bytes, add(largest, SharedShape::bytes(widest)?)?)
+}
+
+fn same_types(left: Option<&Arc<Vec<DataType>>>, right: Option<&Arc<Vec<DataType>>>) -> bool {
+    matches!((left, right), (Some(left), Some(right)) if Arc::ptr_eq(left, right))
+}
+
+struct Held {
+    slots: usize,
+    values: usize,
+}
+
+fn row_bytes(row: &BatchRow) -> Result<Held, CassieError> {
+    Ok(Held {
+        slots: mul(row.entries().len(), SLOT_BYTES)?,
+        values: row
+            .entries()
+            .iter()
+            .try_fold(0, |bytes, (_, value)| add(bytes, value_clone_bytes(value)?))?,
+    })
+}
+
+/// Whether every output value is an input value that no other output reads.
+fn moves_values(projection: &[SelectItem]) -> bool {
+    let mut sources = std::collections::HashSet::new();
+    projection.iter().all(|item| match item {
+        SelectItem::Wildcard => projection.len() == 1,
+        SelectItem::Column { name, .. } => {
+            sources.insert(crate::sql::ColumnIdentifierPath::reference_field_key(name))
+        }
+        SelectItem::WindowFunction { .. } => true,
+        SelectItem::Function { .. } | SelectItem::Expr { .. } => false,
+    })
+}
+
+fn is_expression(item: &SelectItem) -> bool {
+    matches!(item, SelectItem::Expr { .. } | SelectItem::Function { .. })
+}
+
+fn output_width(row: &BatchRow, projection: &[SelectItem]) -> usize {
+    projection
+        .iter()
+        .map(|item| match item {
+            SelectItem::Wildcard => row.entries().len(),
+            _ => 1,
+        })
+        .fold(0, usize::saturating_add)
+}
+
+/// Heap bytes of the values one output row holds. An expression's result is
+/// bounded by the values it reads here and measured once it exists.
+fn values_work(row: &BatchRow, projection: &[SelectItem]) -> Result<ExpressionWork, CassieError> {
+    let mut whole = None;
+    let mut row_values = || match whole {
+        Some(bytes) => Ok(bytes),
+        None => row_bytes(row).map(|held| *whole.insert(held.values)),
+    };
+    projection
+        .iter()
+        .try_fold(ExpressionWork::default(), |total, item| {
+            let copied = |result| ExpressionWork {
+                operands: 0,
+                result,
+            };
+            let work = match item {
+                SelectItem::Wildcard | SelectItem::WindowFunction { .. } => copied(row_values()?),
+                SelectItem::Column { name, .. } => {
+                    copied(row.get(name).map_or(Ok(0), value_clone_bytes)?)
+                }
+                SelectItem::Function { function, .. } => row_function_work(&function.args, row)?,
+                SelectItem::Expr { expr, .. } => row_expression_work(expr, &[], row)?,
+            };
+            Ok(ExpressionWork {
+                // One item is evaluated at a time, beside the results before it.
+                operands: total.operands.max(work.operands),
+                result: add(total.result, work.result)?,
+            })
+        })
+}
+
+fn type_bytes(row: &BatchRow, width: usize) -> Result<usize, CassieError> {
+    let slots = mul(grown_capacity(width, 4)?, size_of::<DataType>())?;
+    add(
+        size_of::<Vec<DataType>>() + 2 * size_of::<usize>(),
+        add(slots, mul(row.maximum_type_heap_bytes()?, width)?)?,
+    )
+}
+
+/// The compiled operations and output names, built once for each batch.
+fn state_bytes(projection: &[SelectItem]) -> Result<usize, CassieError> {
+    let slots = mul(
         grown_capacity(projection.len(), 4)?,
         size_of::<ProjectionOp>(),
     )?;
-    let mut bytes = add(
-        mul(op_slots, 2)?,
-        hash_table_bytes::<String>(projection.len())?,
-    )?;
-    bytes = add(bytes, add(mul(names, 2)?, mul(source_names, 64)?)?)?;
-    let rows = batches
-        .iter()
-        .try_fold(0, |rows, batch| add(rows, batch.len()))?;
-    bytes = add(bytes, mul(rows, 2 * size_of::<BatchRow>())?)?;
-    bytes = add(bytes, mul(batches.len(), 2 * size_of::<Batch>())?)?;
-    for row in batches.iter().flatten() {
-        let width = projection.iter().try_fold(0, |width, item| {
-            add(
-                width,
-                if matches!(item, SelectItem::Wildcard) {
-                    row.entries().len()
-                } else {
-                    1
-                },
-            )
-        })?;
-        let slots = grown_capacity(width.max(projection.len()), 4)?;
-        bytes = add(
-            bytes,
-            mul(
-                entry_slot_peak(width, projection.len())?,
-                size_of::<(String, Value)>(),
-            )?,
-        )?;
-        bytes = add(bytes, lookup_bytes(width, 0)?)?;
-        bytes = add(bytes, mul(names, 4)?)?;
-        let mut wildcard_names = 0;
-        let mut largest_value = 0;
-        for (name, value) in row.entries() {
-            wildcard_names = add(wildcard_names, name.len())?;
-            largest_value = largest_value.max(value_clone_bytes(value)?);
-        }
-        for item in projection {
-            if let SelectItem::Column { name, .. } = item {
-                if let Some(value) = row.get(name) {
-                    largest_value = largest_value.max(value_clone_bytes(value)?);
-                }
+    projection.iter().try_fold(mul(slots, 2)?, |bytes, item| {
+        let (source, name) = match item {
+            SelectItem::Wildcard => (0, 0),
+            SelectItem::Column { name, alias } => {
+                (name.len(), alias.as_ref().unwrap_or(name).len())
             }
-        }
-        let wildcards = projection
-            .iter()
-            .filter(|item| matches!(item, SelectItem::Wildcard))
-            .count();
-        bytes = add(bytes, mul(mul(wildcard_names, wildcards)?, 4)?)?;
-        bytes = add(bytes, mul(largest_value, width)?)?;
-        if crate::executor::projection_types::required(row)
-            || projection.iter().any(|item| match item {
-                SelectItem::Expr { .. } | SelectItem::Function { .. } => true,
-                SelectItem::Column { name, .. } => row
-                    .column_type(name)
-                    .is_some_and(crate::executor::projection_types::required_type),
-                _ => false,
-            })
-        {
-            let largest_type = row.maximum_type_heap_bytes()?;
-            bytes = add(bytes, mul(slots, size_of::<DataType>())?)?;
-            bytes = add(bytes, mul(largest_type, width)?)?;
-            bytes = add(bytes, size_of::<Vec<DataType>>() + 2 * size_of::<usize>())?;
-        }
-    }
-    Ok(bytes)
-}
-
-// Generic projection starts at the exact op count. Wildcard expansion can
-// cross that capacity; admit old and replacement arrays before Vec grows.
-fn entry_slot_peak(width: usize, initial: usize) -> Result<usize, CassieError> {
-    let mut capacity = initial;
-    let mut previous = 0;
-    while capacity < width {
-        previous = capacity;
-        capacity = mul(capacity, 2)?.max(4);
-    }
-    add(capacity, previous)
-}
-
-fn output_name_bytes(projection: &[SelectItem]) -> Result<usize, CassieError> {
-    projection.iter().try_fold(0, |bytes, item| {
-        let name = match item {
-            SelectItem::Wildcard => None,
-            SelectItem::Column { name, alias } => Some(alias.as_ref().unwrap_or(name)),
             SelectItem::Function { function, alias } => {
-                Some(alias.as_ref().unwrap_or(&function.name))
+                (0, alias.as_ref().unwrap_or(&function.name).len())
             }
             SelectItem::WindowFunction { function, alias } => {
-                Some(alias.as_ref().unwrap_or(&function.name))
+                (0, alias.as_ref().unwrap_or(&function.name).len())
             }
-            SelectItem::Expr { alias, .. } => alias.as_ref(),
+            SelectItem::Expr { alias, .. } => (0, alias.as_ref().map_or(0, String::len)),
         };
-        add(bytes, name.map_or(0, String::len))
+        // Resolving a direct name parses it and lists its lookup candidates.
+        let names = mul(ColumnName::text_bytes(name), 2)?;
+        add(bytes, add(names, mul(source, 64)?)?)
     })
 }

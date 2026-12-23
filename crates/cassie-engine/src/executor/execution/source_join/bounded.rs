@@ -1,10 +1,9 @@
 use super::{
     accounting, catalog, check_timeout, collection_join_columns, collection_scan_fields,
-    combine_all, combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
-    merge_join_keys, qualify_row, qualify_row_with, row_join_key, scan, BatchRow, CteContext,
-    EquiJoinKeys, Expr, JoinExecutionSpec, JoinKind, JoinResult, JoinRetentionContext,
-    JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
-    SourceExecutionEnv, Value,
+    combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
+    merge_join_keys, qualify_row, row_join_key, scan, BatchRow, CteContext, EquiJoinKeys, Expr,
+    JoinExecutionSpec, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
+    PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
 use crate::executor::semantic::SemanticKey;
@@ -455,7 +454,7 @@ fn execute_right_build_streaming_bounded_inner_join(
     };
     if right_rows.is_empty() {
         return Ok(JoinResult::new(
-            JoinRows::try_new(env.controls)?,
+            JoinRows::for_join(env)?,
             PendingJoinDiagnostic::Vectorized {
                 probe_rows: 0,
                 build_rows: 0,

@@ -45,6 +45,7 @@ pub(in crate::executor::execution) fn try_execute_indexed_owner_top_k(
         params: env.params,
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
+        columns: None,
     };
     if !ordinary_owner(env, &shape)? {
         return Ok(None);
@@ -184,6 +185,11 @@ struct ChildVisits {
 impl OwnerJoin<'_> {
     fn parent(&self, owner: &StatementRowStoreIndex<'_>) -> Result<ParentProbe, QueryError> {
         let schema = self.schema(&self.shape.parent)?;
+        let rows = scan::RowTemplate::whole(schema.0.as_ref());
+        let _rows_memory = self
+            .env
+            .controls
+            .reserve_query_memory(rows.shared_bytes()?)?;
         let _prefix_memory = self
             .env
             .controls
@@ -203,7 +209,7 @@ impl OwnerJoin<'_> {
                     owner,
                     &hit.id,
                     &self.shape.parent,
-                    schema.0.as_ref(),
+                    &rows,
                     self.shape.parent_key,
                 )?;
                 Ok::<_, QueryError>(false)
@@ -219,6 +225,11 @@ impl OwnerJoin<'_> {
         top: &mut StreamingTopK<'_>,
     ) -> Result<ChildVisits, QueryError> {
         let schema = self.schema(&self.shape.child)?;
+        let rows = scan::RowTemplate::whole(schema.0.as_ref());
+        let _rows_memory = self
+            .env
+            .controls
+            .reserve_query_memory(rows.shared_bytes()?)?;
         let _prefix_memory = self
             .env
             .controls
@@ -242,7 +253,7 @@ impl OwnerJoin<'_> {
                     owner,
                     &hit.id,
                     &self.shape.child,
-                    schema.0.as_ref(),
+                    &rows,
                     self.shape.child_key,
                 )? {
                     self.keep_candidate(parent, &child, top)?;
@@ -282,7 +293,7 @@ impl OwnerJoin<'_> {
         owner: &StatementRowStoreIndex<'_>,
         id: &str,
         side: &Side<'_>,
-        schema: Option<&CollectionSchema>,
+        rows: &scan::RowTemplate,
         key: &str,
     ) -> Result<Option<BatchRow>, QueryError> {
         let Some(document) = owner.read_document(id, &self.env.controls.storage_request())? else {
@@ -300,7 +311,7 @@ impl OwnerJoin<'_> {
         {
             return Ok(None);
         }
-        let (mut memory, row) = scan::own_full_document(&document, schema, self.env.controls)?;
+        let (mut memory, row) = scan::own_document(&document, rows, self.env.controls)?;
         memory.try_grow(add(
             row_qualification_bytes(&side.qualifier, &row)?,
             RESERVATION_OWNER_BYTES,

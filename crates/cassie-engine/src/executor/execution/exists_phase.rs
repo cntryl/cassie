@@ -2,8 +2,8 @@
 use super::source::SourceExecutionEnv;
 use super::subquery_runs::Subqueries;
 use super::{
-    check_timeout, ensure_query_memory_budget, filter, Batch, BatchRow, CteContext,
-    ExistsResolutionContext, Expr, LogicalPlan, QueryError, Value,
+    check_timeout, filter, settle_batches, Batch, BatchRow, CteContext, ExistsResolutionContext,
+    Expr, LogicalPlan, QueryError, Value,
 };
 
 pub(super) fn evaluate(
@@ -117,7 +117,6 @@ pub(super) fn having(
         return Ok(batches);
     };
     let having = super::aggregate_exec::rewrite_aggregate_expr(having, &plan.group_by);
-    let _output_memory = ensure_query_memory_budget(env.controls, &batches)?;
     if super::exists_correlated::contains_exists_or_routine_subquery(&having, env.user_functions) {
         let subqueries = Subqueries::of(&plan.source, [&having]);
         for batch in &mut batches {
@@ -153,8 +152,9 @@ pub(super) fn having(
             search,
             env.user_functions,
             env.session,
+            env.controls,
         )?;
     }
-    ensure_query_memory_budget(env.controls, &batches)?;
+    settle_batches(env.controls, &mut batches)?;
     Ok(batches)
 }

@@ -526,10 +526,10 @@ tests and previously accepted crates in place. B retains the iterator.
 
 `regclass`, `regproc` and `regprocedure` reach these paths through the
 executor's `executor/filter/object_ids.rs` and result conversion. Ordinary
-table binding uses the separate owned search-order API. The existing
-`pg_table_is_visible` implementation compares the row schema to the session
-path and does not exercise the iterator. The embedded cases use actual
-OID resolution and rendering and a representative catalog discovery query.
+table binding uses the separate owned search-order API. `pg_table_is_visible`
+decides as `regclass` display does whether a relation's bare name finds it. The
+embedded cases use actual OID resolution and rendering and a representative
+catalog discovery query.
 Reference rows come from the [catalog support contract](catalog-support.md)
 and local fixtures with independently declared object identifiers and names.
 

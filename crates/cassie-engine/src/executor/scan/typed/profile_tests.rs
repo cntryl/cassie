@@ -1,7 +1,7 @@
 //! Private profiling observations follow actual completed transport, not plan labels.
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -31,8 +31,15 @@ impl<S: Subscriber> Layer<S> for Capture {
         }
     }
 }
+/// While one dispatcher is alive, the first thread to reach an event decides
+/// for every thread whether it is recorded. A second one makes tracing ask
+/// them all, so tests running beside a capture cannot turn its events off.
+static SECOND_DISPATCHER: LazyLock<tracing::Dispatch> =
+    LazyLock::new(|| tracing::Dispatch::new(tracing_subscriber::registry()));
+
 impl Capture {
     fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        LazyLock::force(&SECOND_DISPATCHER);
         let subscriber = tracing_subscriber::registry().with(self.clone());
         tracing::subscriber::with_default(subscriber, work)
     }

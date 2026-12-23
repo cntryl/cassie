@@ -595,3 +595,7 @@ mod history_memory_tests {
 #[cfg(test)]
 #[path = "limits/sort_spill_tests.rs"]
 mod sort_spill_tests;
+
+#[cfg(test)]
+#[path = "limits/default_tests.rs"]
+mod default_tests;

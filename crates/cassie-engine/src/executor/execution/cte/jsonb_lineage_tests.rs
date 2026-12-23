@@ -156,7 +156,10 @@ fn recursive_rows_value(
     };
     let source = vec![vec![
         ("payload".into(), Value::String(current.into())),
-        (lineage_column_name("walk"), encode_lineage(&lineage)?),
+        (
+            lineage_column_name("walk").into(),
+            encode_lineage(&lineage)?,
+        ),
     ]];
     let mut rows = super::RetainedRows::copy(&source, controls)?;
     let cycle = CteCycle {

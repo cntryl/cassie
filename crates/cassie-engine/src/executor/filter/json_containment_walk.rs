@@ -96,10 +96,10 @@ impl Work<'_> {
     }
 
     fn pair(&self, candidate: &str, required: &str) -> Result<Pair, QueryError> {
-        let decode = cassie_runtime::accounted::json::serialized_decode_bytes(add(
-            candidate.len(),
-            required.len(),
-        )?)?;
+        let decode = add(
+            cassie_runtime::accounted::json::decoded_text_bytes(candidate.as_bytes())?,
+            cassie_runtime::accounted::json::decoded_text_bytes(required.as_bytes())?,
+        )?;
         let memory = self.reserve(add(decode, std::mem::size_of::<Frame>())?)?;
         // The existing pair reservation covers both bounded String capacities.
         let (candidate, required) = if let Some(controls) = self.controls {

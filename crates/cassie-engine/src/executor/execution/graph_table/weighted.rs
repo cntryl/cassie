@@ -312,21 +312,21 @@ fn rows(
         )
         .map(Value::Array)
         .map_err(|message| diagnostic("XX000", message))?;
-        let values = vec![
+        let values: crate::executor::batch::RowEntries = vec![
             (
-                "path_rank".to_owned(),
+                "path_rank".into(),
                 Value::Int64(i64::try_from(index + 1).unwrap_or(i64::MAX)),
             ),
             (
-                "cost".to_owned(),
+                "cost".into(),
                 Value::Typed(TypedValue::Numeric(candidate.cost.clone())),
             ),
-            ("path".to_owned(), path),
-            ("edge_costs".to_owned(), costs),
+            ("path".into(), path),
+            ("edge_costs".into(), costs),
         ];
         let mut bytes = size_of::<BatchRow>() + 64;
         for (name, value) in &values {
-            bytes = add(bytes, add(name.capacity() + 64, value_clone_bytes(value)?)?)?;
+            bytes = add(bytes, add(name.len() + 64, value_clone_bytes(value)?)?)?;
         }
         memory.try_grow(bytes)?;
         out.push(BatchRow::new(values));

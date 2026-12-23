@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use cassie_core::types::{DataType, Schema, Value};
+use cassie_core::types::{ColumnName, DataType, Schema, Value};
 
 use super::StorageError;
 
@@ -40,10 +40,10 @@ pub(super) fn open_midge_engine(
 
 #[doc(hidden)]
 pub type ScalarExpressionEvaluator =
-    fn(&str, &str, &[(String, Value)]) -> Result<Value, StorageError>;
+    fn(&str, &str, &[(ColumnName, Value)]) -> Result<Value, StorageError>;
 #[doc(hidden)]
 pub type ScalarPredicateEvaluator =
-    fn(&str, &str, Vec<(String, Value)>) -> Result<bool, StorageError>;
+    fn(&str, &str, Vec<(ColumnName, Value)>) -> Result<bool, StorageError>;
 
 /// Engine policy callbacks required by concrete Midge operations.
 #[derive(Clone, Copy)]
@@ -291,16 +291,7 @@ impl Midge {
     /// # Errors
     /// Returns an error if Midge cannot initialize its in-memory store.
     pub fn new_in_memory(default_database: impl Into<String>) -> Result<Self, CassieError> {
-        super::storage_config::reject_handoff_for_memory_storage()?;
-        let options = super::storage_config::memory_open_options()
-            .build()
-            .map_err(CassieError::from)?;
-        Self::open_with_write_policy(
-            options,
-            default_database,
-            super::storage_config::WritePolicy::Local,
-            false,
-        )
+        Self::new_in_memory_with_limits(default_database, None, None)
     }
 
     /// Opens an in-memory Midge instance with optional native memory limits.
@@ -311,9 +302,6 @@ impl Midge {
         budget: Option<usize>,
         memtable: Option<usize>,
     ) -> Result<Self, CassieError> {
-        if budget.is_none() && memtable.is_none() {
-            return Self::new_in_memory(default_database);
-        }
         super::storage_config::reject_handoff_for_memory_storage()?;
         let options = super::native_memory::build_options_with_limits(
             super::storage_config::memory_open_options(),

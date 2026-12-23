@@ -1,10 +1,11 @@
+use crate::types::ColumnName;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::{eval_scalar, BinaryOp, Expr, RowAccess, ScalarValue, Value};
 
 struct CountedRow {
-    values: [(String, Value); 2],
+    values: [(ColumnName, Value); 2],
     visits: RefCell<Vec<usize>>,
 }
 
@@ -14,7 +15,7 @@ impl RowAccess for CountedRow {
         self.visits.borrow_mut().push(index);
         Some(&self.values[index].1)
     }
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         &self.values
     }
 }

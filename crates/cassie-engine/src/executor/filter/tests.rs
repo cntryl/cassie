@@ -5,7 +5,7 @@ use crate::executor::batch::BatchRow;
 fn should_filter_integer_gte_parameter_rows() {
     // Arrange
     let rows = (0..32)
-        .map(|score| BatchRow::new(vec![("score".to_string(), Value::Int64(i64::from(score)))]))
+        .map(|score| BatchRow::new(vec![("score".into(), Value::Int64(i64::from(score)))]))
         .collect();
     let expression = Expr::Binary {
         left: Box::new(Expr::Column("score".to_string())),
@@ -107,7 +107,7 @@ fn should_reject_non_boolean_values_at_runtime_predicate_sinks() {
 fn should_score_term_stats_same_as_text_scoring() {
     // Arrange
     let row = BatchRow::new(vec![(
-        "body".to_string(),
+        "body".into(),
         Value::String("alpha beta alpha".to_string()),
     )]);
     let text_fields = vec!["body".to_string()];
@@ -137,11 +137,11 @@ fn should_build_search_context_from_term_stats_with_same_statistics_as_rows() {
     // Arrange
     let rows = [
         BatchRow::new(vec![(
-            "body".to_string(),
+            "body".into(),
             Value::String("alpha beta".to_string()),
         )]),
-        BatchRow::new(vec![("body".to_string(), Value::String(String::new()))]),
-        BatchRow::new(vec![("body".to_string(), Value::Null)]),
+        BatchRow::new(vec![("body".into(), Value::String(String::new()))]),
+        BatchRow::new(vec![("body".into(), Value::Null)]),
     ];
     let text_fields = vec!["body".to_string()];
     let row_context = SearchContext::from_rows(
@@ -184,7 +184,7 @@ fn should_share_analyzer_normalization_across_search_context_sources() {
         };
         let field_analyzer = HashMap::from([("body".to_string(), analyzer.clone())]);
         let row = BatchRow::new(vec![(
-            "body".to_string(),
+            "body".into(),
             Value::String("Rust compiler".to_string()),
         )]);
         let text_fields = vec!["body".to_string()];
@@ -453,7 +453,7 @@ fn should_preserve_direct_column_value_carriers() {
         Value::Json(serde_json::json!(u64::MAX)),
     ];
     for value in values {
-        let row = BatchRow::new(vec![("v".to_string(), value.clone())]);
+        let row = BatchRow::new(vec![("v".into(), value.clone())]);
 
         // Act
         let result = evaluate_expr_value(
@@ -488,7 +488,7 @@ fn should_preserve_column_document_classes_through_coalesce() {
         Value::Json(serde_json::json!(u64::MAX)),
     ];
     for value in values {
-        let row = BatchRow::new(vec![("doc".to_string(), value.clone())]);
+        let row = BatchRow::new(vec![("doc".into(), value.clone())]);
 
         // Act
         let result = evaluate_expr_value(&row, &expression, &[], None, &functions, None, None);
@@ -504,8 +504,8 @@ fn should_preserve_canonical_local_argument_precedence_at_value_boundaries() {
     let functions = HashMap::new();
     let vector = Value::Vector(crate::types::Vector::new(vec![f32::MAX, f32::MIN]));
     let row = BatchRow::new(vec![
-        ("Gate".to_string(), Value::Bool(false)),
-        ("v".to_string(), Value::Null),
+        ("Gate".into(), Value::Bool(false)),
+        ("v".into(), Value::Null),
     ]);
     let key = crate::sql::ColumnIdentifierPath::parse("\"Gate\"")
         .expect("quoted local argument")

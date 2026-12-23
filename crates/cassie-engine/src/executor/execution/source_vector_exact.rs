@@ -6,13 +6,11 @@
 //! selected rows by key, and returns them as the source; the unchanged generic phases then apply
 //! the filter, the ordering, the offset, the limit and the projection to those rows.
 
-use std::sync::Arc;
-
 use super::super::scored;
 use super::source_rows::{plan_uses_aggregate, TerminalDistinctKey};
 use super::{
-    check_timeout, ensure_query_memory_budget, load_source_batches, scan, Batch, BatchRow,
-    CteContext, LogicalPlan, QueryError, QuerySource, SourceExecutionEnv, Value,
+    check_timeout, load_source_batches, scan, settle_batches, Batch, BatchRow, CteContext,
+    LogicalPlan, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 use crate::sql::ast::SelectItem;
 
@@ -104,6 +102,7 @@ fn try_candidate_batches(
     let scanned_rows = candidates.scanned_rows();
     let (ids, _candidate_memory) = candidates.into_sorted_ids();
     let mut rows = Vec::with_capacity(ids.len());
+    let template = scan::RowTemplate::whole(Some(&schema));
     for id in ids {
         check_timeout(env.controls)?;
         let document = env
@@ -114,18 +113,11 @@ fn try_candidate_batches(
             // The row vanished between ranking and fetching; the scan decides the answer.
             return Ok(None);
         };
-        let row = scan::document_to_row(&document, Some(&schema));
+        let row = template.document_row(&document);
         rows.push(scan::hydrate_character_arrays(row, env.controls)?);
     }
     let mut batches = vec![rows];
-    let memory = Arc::new(ensure_query_memory_budget(env.controls, &batches)?);
-    for row in batches.iter_mut().flatten() {
-        let owned = std::mem::replace(
-            row,
-            crate::executor::batch::BatchRow::from_projected_values(Vec::new()),
-        );
-        *row = owned.with_query_memory(Some(Arc::clone(&memory)));
-    }
+    settle_batches(env.controls, &mut batches)?;
     super::source_shape::attach_types(env, &plan.source, cte_context, &mut batches)?;
     Ok(Some(LoadedSource {
         batches,

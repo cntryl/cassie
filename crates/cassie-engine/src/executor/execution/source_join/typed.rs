@@ -2,7 +2,7 @@
 use std::mem::size_of;
 
 use crate::executor::typed_batch::{join::HashJoin, TypedBatch};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 use super::{
@@ -61,7 +61,7 @@ pub(super) fn try_execute(
         batch_size,
         |_| retention.before(JoinRetentionPhase::HashBuild),
     )?;
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let budget = spec.row_budget.unwrap_or(usize::MAX);
     let mut batches = 0;
     let mut matched_rows = 0;
@@ -74,10 +74,10 @@ pub(super) fn try_execute(
             let left_row = &spec.left_rows[output.left[lane]];
             let right_row =
                 output.right[lane].map_or(spec.right_template, |index| &spec.right_rows[index]);
-            joined.try_push_combined(left_row, right_row, || {
+            joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::HashOutput)?;
                 check_timeout(env.controls)?;
-                row_from_output(&output.batch, lane, left_row, right_row).map(Some)
+                Ok(Some(rows.combine(&[left_row, right_row])))
             })?;
             matched_rows += usize::from(output.right[lane].is_some());
             probe_rows = probe_rows.max(output.left[lane] + 1);
@@ -168,7 +168,7 @@ fn from_rows(
         mul(width, size_of::<Vec<Value>>())?,
         mul(mul(width, rows.len())?, size_of::<Value>())?,
     )?;
-    bytes = add(bytes, mul(width, size_of::<(String, DataType)>())?)?;
+    bytes = add(bytes, mul(width, size_of::<(ColumnName, DataType)>())?)?;
     for (name, data_type) in first.entries().iter().map(|(name, _)| name).zip(types) {
         bytes = add(
             bytes,
@@ -201,47 +201,6 @@ fn from_rows(
         }
     }
     TypedBatch::from_columns(env.controls, &schema, &values, rows.len(), None)
-}
-
-fn row_from_output(
-    batch: &TypedBatch,
-    lane: usize,
-    left: &BatchRow,
-    right: &BatchRow,
-) -> Result<BatchRow, QueryError> {
-    let mut values = Vec::with_capacity(batch.schema().len());
-    for (column, (name, _)) in batch.schema().iter().enumerate() {
-        values.push((name.clone(), batch.cell(column, lane)?.to_owned()));
-    }
-    let width = left.entries().len();
-    let mut aliases = Vec::with_capacity(left.aliases().len() + right.aliases().len());
-    aliases.extend(left.aliases().iter().cloned());
-    aliases.extend(
-        right
-            .aliases()
-            .iter()
-            .map(|(name, index)| (name.clone(), width + index)),
-    );
-    let data_types = (!left.data_types().is_empty() || !right.data_types().is_empty()).then(|| {
-        let mut types = Vec::with_capacity(batch.schema().len());
-        for row in [left, right] {
-            for index in 0..row.entries().len() {
-                types.push(
-                    row.data_types()
-                        .get(index)
-                        .cloned()
-                        .unwrap_or(DataType::Null),
-                );
-            }
-        }
-        types.into()
-    });
-    Ok(BatchRow::with_aliases(values, aliases)
-        .with_optional_data_types(data_types)
-        .with_operator_memory(crate::executor::batch::OperatorMemory::merge(
-            left.operator_memory(),
-            right.operator_memory(),
-        )?))
 }
 
 struct TransportTypes {

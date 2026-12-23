@@ -196,7 +196,7 @@ pub(super) fn decode_document(
     Ok(Some(Fragment::Raw(raw)))
 }
 
-/// Reserves the decode bound of a text argument (`serialized_decode_bytes` plus the raw copy).
+/// Reserves the decode bound of a text argument (`decoded_text_bytes` plus the raw copy).
 pub(super) fn reserve_decode(
     env: &SourceExecutionEnv<'_>,
     argument: &Value,
@@ -204,7 +204,7 @@ pub(super) fn reserve_decode(
     match argument {
         Value::String(text) => Ok(Some(
             env.controls.reserve_query_memory(
-                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?
+                cassie_runtime::accounted::json::decoded_text_bytes(text.as_bytes())?
                     .saturating_add(text.len()),
             )?,
         )),

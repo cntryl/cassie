@@ -6,7 +6,11 @@ use crate::sql::ast::{CteQuery, QueryStatement};
 use cassie_runtime::CassieError;
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> {
+pub(super) fn allocate(
+    select: &mut SelectStatement,
+    catalog: &super::Catalog,
+    scope: &super::CteScope<'_>,
+) -> Result<(), CassieError> {
     let mut declared = Vec::new();
     let mut visible = HashSet::new();
     scope_names(&select.source, &mut declared, &mut visible);
@@ -51,17 +55,49 @@ pub(super) fn allocate(select: &mut SelectStatement) -> Result<(), CassieError> 
             fields: Vec::new(),
             reserved_identity: false,
             hidden: Vec::new(),
+            nullable: false,
             qualifier_only: true,
         });
         allocated.insert(name, carrier);
     }
     let mut scalar_names = HashSet::new();
     generated_column_names(&select.source, &mut scalar_names);
+    if super::relation_row::may_be_in(select) {
+        column_names(&select.source, catalog, scope, &mut scalar_names);
+    }
     rename_source(&mut select.source, &allocated);
     rename_alias_references(select, &allocated, &scalar_names);
     // The fresh carriers no longer shadow original names at this scope; inner
     // scopes still shadow them according to the existing qualified-name laws.
     nested::query(select, &spaces)
+}
+
+/// The columns of the aliased relations, which win over an alias of their name.
+/// The columns of a derived table are not known before it is bound.
+fn column_names(
+    source: &QuerySource,
+    catalog: &super::Catalog,
+    scope: &super::CteScope<'_>,
+    names: &mut HashSet<String>,
+) {
+    match source {
+        QuerySource::Aliased {
+            source,
+            column_aliases,
+            ..
+        } => names.extend(
+            super::columns(source, column_aliases, catalog, scope)
+                .into_iter()
+                .flatten()
+                .map(|(visible, _)| visible),
+        ),
+        QuerySource::TableSample { source, .. } => column_names(source, catalog, scope, names),
+        QuerySource::Join { left, right, .. } => {
+            column_names(left, catalog, scope, names);
+            column_names(right, catalog, scope, names);
+        }
+        _ => {}
+    }
 }
 
 fn generated_column_names(source: &QuerySource, names: &mut HashSet<String>) {

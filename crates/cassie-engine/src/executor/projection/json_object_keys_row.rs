@@ -1,7 +1,7 @@
 //! Pre-admitted result row for a JSON object-key expansion.
 use super::{observe, Progress};
 use crate::executor::batch::BatchRow;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -20,7 +20,7 @@ pub(super) fn prepare(
     let bytes = name
         .len()
         .checked_add(key.len())
-        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<(String, Value)>()))
+        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<(ColumnName, Value)>()))
         .ok_or_else(|| CassieError::ResourceLimit("JSON object-key row size overflow".into()))?;
     let memory = controls.reserve_query_memory(bytes)?;
     let name = copy(name, Progress::Name, controls)?;
@@ -34,7 +34,7 @@ pub(super) fn prepare(
             "JSON object-key row exceeded its admission".into(),
         ));
     }
-    entries.push((name, Value::String(key)));
+    entries.push((name.into(), Value::String(key)));
     observe(Progress::Entries);
     controls.check_interruption()?;
     let data_types = source.shared_data_types();

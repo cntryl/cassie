@@ -1,6 +1,6 @@
 use super::{
-    controlled_storage_error, uses_controlled_row_scan, Cassie, CassieSession, ProjectedScanStream,
-    RowDecode,
+    controlled_source::PageSize, controlled_storage_error, uses_controlled_row_scan, Cassie,
+    CassieSession, ProjectedScanStream, RowDecode, RowTemplate,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::RowTraversal;
@@ -50,11 +50,13 @@ pub(crate) fn projected_scan_stream_with_traversal<'a>(
         return Ok(None);
     };
     cassie.runtime.record_parallel_scan_fallback();
+    let rows = RowTemplate::projected(fields, cassie.catalog.get_schema(collection).as_ref());
     Ok(Some(ProjectedScanStream {
         cassie,
         cursor,
-        fields: fields.to_vec(),
-        schema: cassie.catalog.get_schema(collection),
+        _rows_memory: controls.reserve_query_memory(rows.shared_bytes()?)?,
+        rows,
+        page_size: PageSize::new(1),
         controls,
         remaining: limit.unwrap_or(usize::MAX),
         previous_page_memory: None,
@@ -84,17 +86,15 @@ pub(crate) fn visit_complete_full_rows(
     };
 
     let schema = cassie.catalog.get_schema(collection);
+    let template = RowTemplate::whole(schema.as_ref());
+    let _template_memory = controls.reserve_query_memory(template.shared_bytes()?)?;
     let mut rows = 0usize;
     while let Some(document) = cursor
         .next_accounted_document(&cassie.midge, controls)
         .map_err(|error| controlled_storage_error(cassie, controls, error))?
     {
-        super::conversion::visit_full_document(
-            document.document(),
-            schema.as_ref(),
-            controls,
-            &mut visit,
-        )?;
+        let (_memory, row) = super::own_document(document.document(), &template, controls)?;
+        visit(&row)?;
         rows += 1;
     }
     super::conversion::check_controls(controls)?;

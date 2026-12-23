@@ -258,7 +258,7 @@ fn should_delete_indexed_target_within_budget_given_unrelated_staged_rows() {
 }
 
 #[test]
-fn should_reject_delete_given_target_staged_data_larger_than_the_query_budget() {
+fn should_reject_delete_given_returned_staged_rows_larger_than_the_query_budget() {
     // Arrange
     let rejected = runtime().block_on(with_delete_query_budget(async |client| {
         for sql in [
@@ -279,14 +279,14 @@ fn should_reject_delete_given_target_staged_data_larger_than_the_query_budget() 
 
         // Act
         let rejected = client
-            .simple_query("DELETE FROM wide_delete_target WHERE id = 1 RETURNING id")
+            .simple_query("DELETE FROM wide_delete_target RETURNING id, payload")
             .await;
         client.batch_execute("ROLLBACK").await.expect("rollback");
         rejected
     }));
 
     // Assert
-    let error = rejected.expect_err("the oversized target staged overlay must fail");
+    let error = rejected.expect_err("the deleted rows and their returned copies must not fit");
     let message = error.as_db_error().expect("database error").message();
     assert!(
         message.starts_with("query memory budget exceeded: "),

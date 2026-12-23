@@ -1,7 +1,7 @@
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, SequenceMeta,
 };
-use cassie_core::types::{DataType, Value};
+use cassie_core::types::{ColumnName, DataType, Value};
 
 use super::VirtualRow;
 
@@ -96,10 +96,10 @@ fn int(name: &str) -> (String, DataType) {
     (name.to_string(), DataType::Int)
 }
 
-fn string(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_string(), Value::String(value.into()))
+fn string(name: &str, value: impl Into<String>) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::String(value.into()))
 }
 
-fn int_value(name: &str, value: i64) -> (String, Value) {
-    (name.to_string(), Value::Int64(value))
+fn int_value(name: &str, value: i64) -> (ColumnName, Value) {
+    (name.to_string().into(), Value::Int64(value))
 }

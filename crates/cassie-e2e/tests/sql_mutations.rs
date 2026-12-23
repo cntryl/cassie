@@ -200,6 +200,9 @@ mod integration_sql_upsert;
 // Formerly tests/integration_sql_upsert_concurrency.rs.
 #[path = "sql_mutations/conflicts/upsert_concurrency.rs"]
 mod integration_sql_upsert_concurrency;
+// Formerly tests/integration_sql_upsert_row_claims.rs.
+#[path = "sql_mutations/conflicts/upsert_row_claims.rs"]
+mod integration_sql_upsert_row_claims;
 
 // Formerly tests/migration_ddl_sequences.rs.
 #[path = "sql_mutations/ddl/migration_ddl_sequences.rs"]
@@ -231,6 +234,9 @@ mod foreign_key_ddl_lifecycle;
 
 #[path = "sql_mutations/constraints/foreign_keys/foreign_key_integrity.rs"]
 mod foreign_key_integrity;
+
+#[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
+mod referencing_row_lookup;
 
 #[path = "sql_mutations/constraints/unique/unique_violation_reporting.rs"]
 mod unique_violation_reporting;

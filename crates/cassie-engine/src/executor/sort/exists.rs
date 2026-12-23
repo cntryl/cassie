@@ -17,12 +17,13 @@ pub(crate) fn sort_batches_resolving(
     if eval.order.is_empty() {
         return Ok(batches);
     }
-    let (rows, _flatten_memory) = super::typed::flatten(batches, controls)?;
+    let rows = super::typed::flatten(batches, controls)?;
     let retention = SortRetentionContext::default();
     let rows = sort_rows_by_key(rows, controls, &retention, |row| {
         eval.row_key_with_evaluator(row, eval.order, &retention, Some(controls), evaluate)
     })?;
-    let output = chunk_rows_controlled(rows.into_iter(), controls)?;
+    let mut output = chunk_rows_controlled(rows.into_iter(), controls)?;
+    crate::executor::batch::settle(controls, &mut output, None)?;
     crate::executor::typed_batch::relational_diagnostics::publish(
         "sort",
         "scalar_expression_order",

@@ -4,13 +4,15 @@ use super::BatchRow;
 #[cfg(test)]
 use super::{super::AggregateSpec, mul, CollectionAggregate, Value};
 use super::{add, OutputRow, QueryError};
+#[cfg(test)]
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
 impl OutputRow {
     #[cfg(test)]
     pub(in crate::executor::execution::aggregate_exec) fn new(
-        values: Vec<(String, Value)>,
+        values: Vec<(ColumnName, Value)>,
         specs: &[AggregateSpec],
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
@@ -57,7 +59,7 @@ impl OutputRow {
 
 #[cfg(test)]
 fn row_memory(
-    values: &Vec<(String, Value)>,
+    values: &Vec<(ColumnName, Value)>,
     specs: &[AggregateSpec],
     controls: &QueryExecutionControls,
 ) -> Result<Option<QueryMemoryReservation>, QueryError> {
@@ -75,7 +77,10 @@ fn row_memory(
         return Ok(None);
     }
     let mut bytes = add(
-        mul(values.capacity(), std::mem::size_of::<(String, Value)>())?,
+        mul(
+            values.capacity(),
+            std::mem::size_of::<(ColumnName, Value)>(),
+        )?,
         add(
             std::mem::size_of::<BatchRow>(),
             add(
@@ -88,7 +93,7 @@ fn row_memory(
         bytes = add(
             bytes,
             add(
-                name.capacity(),
+                ColumnName::text_bytes(name.len()),
                 cassie_runtime::memory::retained::value_clone_bytes(value)?,
             )?,
         )?;

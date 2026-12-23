@@ -60,8 +60,8 @@ fn should_compute_deferred_sort_keys_once_before_comparisons() {
             .collect::<Vec<_>>(),
         vec![Value::Int64(2), Value::Int64(3), Value::Int64(1)]
     );
-    assert!(owner.upgrade().is_some());
+    assert!(output.iter().flatten().all(BatchRow::has_lease));
+    assert!(owner.upgrade().is_none(), "the input is released");
     drop(output);
-    assert!(owner.upgrade().is_none());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

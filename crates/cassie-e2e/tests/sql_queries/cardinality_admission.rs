@@ -73,7 +73,21 @@ fn should_keep_schema_qualified_cardinality_on_its_udf_route() {
     // Act
     let custom = fixture.rows("SELECT public.cardinality(ARRAY[1::numeric,2::numeric])");
     let builtin = fixture.rows("SELECT pg_catalog.cardinality(ARRAY[1::numeric,2::numeric])");
-    let generic_limit = fixture.execute(&format!("SELECT public.cardinality(ARRAY[{BIG},{BIG}])"));
+    let session = fixture.cassie.create_session("tester", None);
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &cassie::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 10 * 1024 * 1024,
+            ..cassie::config::CassieRuntimeLimits::default()
+        },
+        std::time::Instant::now(),
+    );
+    let generic_limit = fixture.cassie.execute_sql_with_controls(
+        &session,
+        &format!("SELECT public.cardinality(ARRAY[{BIG},{BIG}])"),
+        Vec::new(),
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
+        &controls,
+    );
     // Assert
     assert_eq!(custom, vec![vec![Value::Int64(88)]]);
     assert_eq!(builtin, vec![vec![Value::Int64(2)]]);

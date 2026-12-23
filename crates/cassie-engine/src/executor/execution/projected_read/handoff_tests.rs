@@ -685,11 +685,8 @@ fn should_admit_physical_backing_for_a_streamed_projection() {
         assert_eq!(row.get("rank"), Some(&Value::Int64(rank)));
         assert_eq!(row.get("payload"), Some(&payload));
     }
-    let retained = rows
-        .iter()
-        .map(|row| row.owned_body_bytes().expect("owned output body"))
-        .sum::<usize>()
-        + rows.capacity() * std::mem::size_of::<BatchRow>();
+    assert_eq!(rows.capacity(), rows.len(), "a lease covers every slot");
+    let retained = batch::rows_bytes(&rows).expect("owned output rows");
     assert!(controls.current_query_memory_bytes() >= retained);
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);

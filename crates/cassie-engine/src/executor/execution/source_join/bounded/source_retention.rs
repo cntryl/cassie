@@ -8,9 +8,8 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;
 use cassie_storage::adapter::DocumentRef;
 
-use super::super::super::source_collection::{
-    qualification_bytes, qualification_scratch, row_qualification_bytes,
-};
+use super::super::super::source_collection::{qualification_bytes, qualification_scratch};
+use super::super::super::source_rows::RowQualifier;
 use super::super::accounting;
 use super::{
     check_timeout, qualify_row, scan, BatchRow, JoinRetentionContext, JoinRetentionPhase,
@@ -53,7 +52,7 @@ pub(super) fn project_source_row(
         crate::types::row_identity::ROW_IDENTITY_COLUMN.len(),
         |bytes, field| add(bytes, field.len()),
     )?;
-    let aliases = qualification_bytes(shape.collection, entries, names, 0, 0)?;
+    let aliases = qualification_bytes(shape.collection, entries, names, 0)?;
     let lease = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
     let memory = env
         .controls
@@ -62,7 +61,7 @@ pub(super) fn project_source_row(
     retention.before(phase)?;
     let row = qualify_row(
         scan::hydrate_character_arrays(
-            scan::projected_document_to_row(document, shape.fields, shape.schema),
+            scan::RowTemplate::projected(shape.fields, shape.schema).document_row(document),
             env.controls,
         )?,
         shape.collection,
@@ -84,11 +83,12 @@ pub(super) fn load_collection_rows(
     let body_memory = Arc::new(body_memory);
     let mut rows = AccountedVec::try_new(env.controls)?;
     let _qualification_scratch = qualification_scratch(env, collection)?;
+    let mut qualifier = RowQualifier::new(collection);
     for row in batches.into_iter().flatten() {
         let row = row.with_query_memory(Some(Arc::clone(&body_memory)));
         check_timeout(env.controls)?;
-        let aliases = row_qualification_bytes(collection, &row)?;
-        rows.try_push_with(aliases, || qualify_row(row, collection))?;
+        let aliases = qualifier.pending_bytes(&row)?;
+        rows.try_push_with(aliases, || qualifier.qualify(row))?;
     }
     drop(body_memory);
     check_timeout(env.controls)?;

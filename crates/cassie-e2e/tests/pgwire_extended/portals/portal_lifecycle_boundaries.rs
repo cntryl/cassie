@@ -289,15 +289,15 @@ fn should_keep_portal_given_exact_boundary_page_when_retention_budget_is_exhaust
 
     runtime.block_on(async {
         let mut client = fixture.connect().await;
-        for portal in ["exact_one", "exact_two", "exact_three"] {
+        for portal in ["exact_one", "exact_two"] {
             assert_eq!(support::error_code(&client.page(portal).await), None);
         }
 
-        // Act: the fourth portal's single page returns every row.
+        // Act: the third portal's single page returns every row.
         let frames = client
             .cycle(vec![
-                support::bind_frame("exact_four", "memory_stmt", &[]),
-                support::execute_limited_frame("exact_four", 64),
+                support::bind_frame("exact_three", "memory_stmt", &[]),
+                support::execute_limited_frame("exact_three", 64),
                 support::sync_frame(),
             ])
             .await;

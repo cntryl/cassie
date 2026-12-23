@@ -8,7 +8,7 @@ use super::{
 };
 use crate::executor::semantic::SemanticValue;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -484,7 +484,7 @@ fn gather_output(
         flags_bytes,
         mul(
             width,
-            add(size_of::<Column>(), size_of::<(String, DataType)>())?,
+            add(size_of::<Column>(), size_of::<(ColumnName, DataType)>())?,
         )?,
     )?;
     for (name, data_type) in left.schema().iter().chain(right.schema()) {

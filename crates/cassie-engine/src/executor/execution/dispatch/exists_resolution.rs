@@ -3,6 +3,7 @@ use super::{
     Cassie, CassieSession, CteContext, ExistsResolutionContext, Expr, ExprResolution, FunctionMeta,
     HashMap, LogicalPlan, QueryError, Value,
 };
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 pub(in crate::executor::execution) fn resolve_statement_exists(
     cassie: &Cassie,
@@ -148,7 +149,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
             Ok::<_, QueryError>((
                 cassie_runtime::memory::retained::add(
                     entries,
-                    std::mem::size_of::<(String, Value)>(),
+                    std::mem::size_of::<(ColumnName, Value)>(),
                 )?,
                 cassie_runtime::memory::retained::add(names, name.capacity())?,
                 cassie_runtime::memory::retained::add(
@@ -177,7 +178,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
     let row = BatchRow::new(
         local_args
             .iter()
-            .map(|(name, value)| (name.clone(), value.clone()))
+            .map(|(name, value)| (name.into(), value.clone()))
             .collect(),
     )
     .with_query_memory(Some(memory));

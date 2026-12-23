@@ -1,27 +1,23 @@
-//! Retain fresh operator-bearing projections across private read handoffs.
-use std::mem::size_of;
-use std::sync::Arc;
-
-use super::dispatch::streamed_copy_state_bytes;
+//! Admits a projection's output and hands its rows on with exactly their own memory.
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
+use crate::executor::projection::ValueCharge;
 use crate::sql::SelectItem;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::retained::{add, grown_capacity, mul};
+use cassie_runtime::memory::retained::{add, value_clone_bytes};
+
+/// The most rows projected before the rows they replace are discounted, and the
+/// results that make the next discount come sooner.
+const CHECKED_ROWS: usize = 64;
+const CHECKED_BYTES: usize = 1024 * 1024;
 
 pub(super) struct ProjectionOutputMemory {
     memory: QueryMemoryReservation,
-    retain: bool,
-    tighten: bool,
-    scalar_boundary: bool,
-    final_slots: usize,
-}
-
-#[derive(Clone, Copy)]
-enum ProjectionInput {
-    Unowned,
-    Operator,
-    StreamedCopy,
+    /// What the rows projected so far hold beyond the rows they replaced.
+    grown: usize,
+    /// The input came from an operator that owns its rows' memory.
+    operator_input: bool,
+    copies: bool,
 }
 
 impl ProjectionOutputMemory {
@@ -29,54 +25,9 @@ impl ProjectionOutputMemory {
         controls: &QueryExecutionControls,
         batches: &[batch::Batch],
         projection: &[SelectItem],
-        will_flatten: bool,
-        retain_scalar: bool,
-    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
-        let input = if batches
-            .iter()
-            .flatten()
-            .any(|row| row.operator_memory().is_some())
-        {
-            ProjectionInput::Operator
-        } else {
-            ProjectionInput::Unowned
-        };
-        Self::admit_with_retention(
-            controls,
-            batches,
-            projection,
-            will_flatten,
-            retain_scalar,
-            input,
-        )
-    }
-
-    pub(super) fn admit_retained_copy(
-        controls: &QueryExecutionControls,
-        batches: &[batch::Batch],
-        projection: &[SelectItem],
-    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
-        // Streamed winners carry their cursor origin. The freshly copied
-        // projection must gain its own retained reservation at handoff.
-        Self::admit_with_retention(
-            controls,
-            batches,
-            projection,
-            true,
-            false,
-            ProjectionInput::StreamedCopy,
-        )
-    }
-
-    fn admit_with_retention(
-        controls: &QueryExecutionControls,
-        batches: &[batch::Batch],
-        projection: &[SelectItem],
-        will_flatten: bool,
-        retain_scalar: bool,
-        input: ProjectionInput,
-    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
-        let copy = projection.iter().all(|item| match item {
+    ) -> Result<Self, QueryError> {
+        check_timeout(controls)?;
+        let copies = projection.iter().all(|item| match item {
             SelectItem::Wildcard
             | SelectItem::Column { .. }
             | SelectItem::WindowFunction { .. } => true,
@@ -85,256 +36,109 @@ impl ProjectionOutputMemory {
             }
             SelectItem::Expr { .. } => false,
         });
-        let retain_input = !matches!(input, ProjectionInput::Unowned);
-        let tighten = retain_input && copy;
-        let retain = retain_input && (copy || retain_scalar);
-        let scalar_boundary = retain_input && !copy;
-        if tighten {
-            check_timeout(controls)?;
-        }
-        let mut memory = reserve_projection_output_before_building(controls, batches, projection)?;
-        if matches!(input, ProjectionInput::StreamedCopy) {
-            memory.try_grow(streamed_copy_state_bytes(batches, projection, controls)?)?;
-        }
-        let mut final_slots = 0;
-        let mut scratch = None;
-        if retain {
-            if tighten && will_flatten {
-                let rows = batches
-                    .iter()
-                    .try_fold(0, |rows, batch| add(rows, batch.len()))?;
-                final_slots = mul(
-                    mul(grown_capacity(rows, 4)?, 2)?,
-                    size_of::<batch::BatchRow>(),
-                )?;
-                let slice_slots = batches.iter().try_fold(0, |bytes, batch| {
-                    add(
-                        bytes,
-                        mul(
-                            grown_capacity(batch.len(), 4)?,
-                            size_of::<batch::BatchRow>(),
-                        )?,
-                    )
-                })?;
-                scratch = Some(controls.reserve_query_memory(add(
-                    slice_slots,
-                    mul(grown_capacity(batches.len(), 4)?, size_of::<batch::Batch>())?,
-                )?)?);
-            }
-            memory.try_grow(add(final_slots, Self::arc_bytes())?)?;
-        }
-        Ok((
-            Self {
-                memory,
-                retain,
-                tighten,
-                scalar_boundary,
-                final_slots,
-            },
-            scratch,
-        ))
+        Ok(Self {
+            memory: reserve_projection_output_before_building(controls, batches, projection)?,
+            grown: 0,
+            operator_input: batches
+                .iter()
+                .flatten()
+                .any(|row| row.operator_memory().is_some()),
+            copies,
+        })
     }
 
-    pub(super) fn retain(
+    /// Projects `batches` a few rows at a time, and charges what each few hold
+    /// in place of the rows they were made from.
+    pub(super) fn project(
+        &mut self,
+        controls: &QueryExecutionControls,
+        batches: Vec<batch::Batch>,
+        mut project: impl FnMut(
+            Vec<batch::Batch>,
+            &mut ValueCharge<'_>,
+        ) -> Result<Vec<batch::Batch>, QueryError>,
+    ) -> Result<Vec<batch::Batch>, QueryError> {
+        if self.copies {
+            return project(batches, &mut |_| Ok(()));
+        }
+        let mut output = Vec::with_capacity(batches.len());
+        let mut rows = 1;
+        for batch in batches {
+            let mut projected = Vec::with_capacity(batch.len());
+            let mut input = batch.into_iter();
+            while input.len() > 0 {
+                let chunk = input.by_ref().take(rows).collect::<Vec<_>>();
+                let before = batch::rows_bytes(&chunk)?;
+                let chunk = self.charge_values(|charge| project(vec![chunk], charge))?;
+                let after = batch::rows_bytes(chunk.iter().flatten())?;
+                projected.extend(chunk.into_iter().flatten());
+                self.charge(before, after)?;
+                check_timeout(controls)?;
+                rows = if after > CHECKED_BYTES {
+                    rows.div_ceil(2)
+                } else {
+                    (rows * 2).min(CHECKED_ROWS)
+                };
+            }
+            output.push(projected);
+        }
+        Ok(output)
+    }
+
+    /// Charges each value `build` computes before the next one. An expression's
+    /// result can be far larger than the admitted estimate.
+    pub(super) fn charge_values<T>(
+        &mut self,
+        build: impl FnOnce(&mut ValueCharge<'_>) -> Result<T, QueryError>,
+    ) -> Result<T, QueryError> {
+        let memory = &mut self.memory;
+        let mut held = self.grown;
+        build(&mut |value| {
+            held = add(held, value_clone_bytes(value)?)?;
+            memory.try_grow(held.saturating_sub(memory.bytes()))?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn into_reservation(self) -> QueryMemoryReservation {
+        self.memory
+    }
+
+    /// Charges rows that took the place of `before` bytes and hold `after`.
+    pub(super) fn charge(&mut self, before: usize, after: usize) -> Result<(), QueryError> {
+        self.grown = self.grown.saturating_add(after.saturating_sub(before));
+        self.memory
+            .try_grow(self.grown.saturating_sub(self.memory.bytes()))
+            .map_err(QueryError::from)
+    }
+
+    /// Charges the projected rows for what they hold and releases the rows they
+    /// were made from.
+    ///
+    /// On error the rows are dropped before their memory is released.
+    pub(super) fn settle(
         self,
         controls: &QueryExecutionControls,
         batches: &mut Vec<batch::Batch>,
-    ) -> Result<QueryMemoryReservation, QueryError> {
-        self.retain_with_output_lease(controls, batches)
-            .map(|(memory, _)| memory)
-    }
-
-    /// Reports whether this projection attached a fresh reservation to its rows.
-    pub(super) fn retain_with_output_lease(
-        mut self,
-        controls: &QueryExecutionControls,
-        batches: &mut Vec<batch::Batch>,
-    ) -> Result<(QueryMemoryReservation, bool), QueryError> {
-        if !self.retain {
-            if self.scalar_boundary {
-                crate::executor::typed_batch::relational_diagnostics::publish(
-                    "projection",
-                    "scalar_expression_projection",
-                );
-            }
-            return Ok((self.memory, false));
+    ) -> Result<(), QueryError> {
+        if let Err(error) = check_timeout(controls) {
+            *batches = Vec::new();
+            return Err(error);
         }
-        if self.tighten {
-            let retained = match check_timeout(controls)
-                .and_then(|()| self.retained_bytes(batches, batches.capacity()))
-            {
-                Ok(retained) => retained,
-                Err(error) => {
-                    // The caller borrows this fresh buffer. Release its rows and
-                    // outer backing while their construction admission is live.
-                    *batches = Vec::new();
-                    return Err(error);
-                }
-            };
-            assert!(
-                retained <= self.memory.bytes(),
-                "projection retained backing must fit preadmission"
-            );
-            self.memory.shrink_to(retained);
-        }
-        let memory = Arc::new(self.memory);
-        let shared = Arc::new(controls.clone());
-        let attached = batches
-            .iter_mut()
-            .flatten()
-            .try_for_each(|row| row.attach_operator_memory_shared(&shared, Arc::clone(&memory)));
-        if let Err(error) = attached {
+        if let Err(error) = batch::settle(controls, batches, Some(self.memory)) {
             *batches = Vec::new();
             return Err(error.into());
         }
-        if self.scalar_boundary {
+        if self.operator_input && !self.copies {
             crate::executor::typed_batch::relational_diagnostics::publish(
                 "projection",
                 "scalar_expression_projection",
             );
         }
-        // Operator roots now own the retained reservation; keep the legacy caller's
-        // local reservation type without charging an additional body copy.
-        match controls.reserve_query_memory(0) {
-            Ok(local) => Ok((local, batches.iter().any(|batch| !batch.is_empty()))),
-            Err(error) => {
-                *batches = Vec::new();
-                Err(error.into())
-            }
-        }
-    }
-
-    fn retained_bytes(
-        &self,
-        batches: &[batch::Batch],
-        capacity: usize,
-    ) -> Result<usize, QueryError> {
-        batches
-            .iter()
-            .try_fold(
-                add(
-                    add(Self::arc_bytes(), self.final_slots)?,
-                    mul(capacity, size_of::<batch::Batch>())?,
-                )?,
-                |bytes, batch| {
-                    batch.iter().try_fold(
-                        add(bytes, mul(batch.capacity(), size_of::<batch::BatchRow>())?)?,
-                        |bytes, row| {
-                            add(
-                                bytes,
-                                add(row.owned_body_bytes()?, row.pending_lookup_bytes()?)?,
-                            )
-                        },
-                    )
-                },
-            )
-            .map_err(QueryError::from)
-    }
-
-    const fn arc_bytes() -> usize {
-        size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>()
+        Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::CassieRuntimeLimits;
-    use crate::types::Value;
-    use cassie_runtime::CassieError;
-    use std::time::Instant;
-
-    #[test]
-    fn should_release_partially_attached_projection_buffers_before_resource_error_returns() {
-        // Arrange
-        let budget = 16 * 1024 * 1024;
-        let controls = QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
-                query_memory_budget_bytes: budget,
-                ..CassieRuntimeLimits::default()
-            },
-            Instant::now(),
-        );
-        let rows = (0..2)
-            .map(|_| batch::BatchRow::new(vec![("n".into(), Value::String("s".repeat(65536)))]))
-            .collect::<Vec<_>>();
-        let body = rows
-            .iter()
-            .map(|row| row.unleased_body_bytes().expect("source body"))
-            .sum();
-        let origin = Arc::new(
-            controls
-                .reserve_query_memory(body)
-                .expect("external origin"),
-        );
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                row.with_query_memory(Some(Arc::clone(&origin)))
-                    .retain_operator_memory(&controls, Arc::clone(&origin))
-                    .expect("prior root")
-            })
-            .collect();
-        let input = vec![rows];
-        let projection = (0..17)
-            .map(|index| SelectItem::Column {
-                name: "n".into(),
-                alias: Some(format!("x{index}")),
-            })
-            .collect::<Vec<_>>();
-        let (mut memory, _) =
-            ProjectionOutputMemory::admit(&controls, &input, &projection, false, false)
-                .expect("preadmission");
-        let mut projected = crate::executor::projection::project_batches(
-            input,
-            &projection,
-            &[],
-            None,
-            &std::collections::HashMap::new(),
-            None,
-        )
-        .expect("fresh copies");
-        // Prime the exact state retain computes before attachment. This private
-        // fixture avoids a production hook or a misleading pre-shrink budget.
-        let retained = memory
-            .retained_bytes(&projected, projected.capacity())
-            .expect("retained backing");
-        assert!(retained <= memory.memory.bytes());
-        memory.memory.shrink_to(retained);
-        let node = size_of::<batch::OperatorMemory>() + 2 * size_of::<usize>();
-        // Each row first captures its current origin, then its new output node.
-        let available = 2 * node;
-        let blocker = controls
-            .reserve_query_memory(budget - controls.current_query_memory_bytes() - available)
-            .expect("controlled budget pressure");
-        let before = controls.current_query_memory_bytes();
-        // Act
-        let result = memory.retain(&controls, &mut projected);
-        // Assert
-        let error = result.expect_err("second row metadata must be denied");
-        assert!(matches!(
-            &error,
-            QueryError::Cassie(CassieError::ResourceLimit(_))
-        ));
-        assert_eq!(
-            controls.peak_query_memory_bytes(),
-            before + available,
-            "both first-row nodes must be admitted before second-row origin denial"
-        );
-        assert_eq!(controls.peak_query_memory_bytes(), budget);
-        assert!(error
-            .to_string()
-            .contains(&format!("{} > {budget}", budget + node)));
-        assert!(projected.is_empty());
-        assert_eq!(projected.capacity(), 0);
-        assert_eq!(
-            controls.current_query_memory_bytes(),
-            origin.bytes() + blocker.bytes()
-        );
-        println!("midattach first_row_metadata={available} peak={} second_requested={} fresh_len={} fresh_cap={} external_current={}", controls.peak_query_memory_bytes(), budget + node, projected.len(), projected.capacity(), controls.current_query_memory_bytes());
-        drop(blocker);
-        assert_eq!(controls.current_query_memory_bytes(), origin.bytes());
-        drop(origin);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
-    }
-}
+#[path = "projection_handoff_tests.rs"]
+mod tests;

@@ -32,6 +32,53 @@ fn infer_case_result_type(
     })
 }
 
+/// The value of `ROW(...)`.
+fn anonymous_row_type(
+    function: &crate::sql::ast::FunctionCall,
+    source_schema: &Schema,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Option<DataType> {
+    let types = function
+        .args
+        .iter()
+        .map(|argument| {
+            if matches!(argument, Expr::Null) {
+                Some(DataType::Text)
+            } else {
+                infer_expr_type(argument, source_schema, user_functions, parameter_types)
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(DataType::Composite(
+        crate::types::CompositeType::anonymous(types).into(),
+    ))
+}
+
+/// The row of a relation, whose arguments are the name and value of each column.
+fn named_row_type(
+    function: &crate::sql::ast::FunctionCall,
+    source_schema: &Schema,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Option<DataType> {
+    let columns = function.args.as_chunks::<2>().0.iter();
+    let fields = columns
+        .map(|[name, value]| {
+            let Expr::StringLiteral(name) = name else {
+                return None;
+            };
+            Some(crate::types::composite::CompositeField {
+                name: name.clone(),
+                data_type: infer_expr_type(value, source_schema, user_functions, parameter_types)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(DataType::Composite(
+        crate::types::CompositeType::of_columns(fields).into(),
+    ))
+}
+
 pub(crate) fn infer_expr_type(
     expr: &Expr,
     source_schema: &Schema,
@@ -72,20 +119,14 @@ pub(crate) fn infer_expr_type(
                 .name
                 .eq_ignore_ascii_case(crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION) =>
         {
-            let types = function
-                .args
-                .iter()
-                .map(|argument| {
-                    if matches!(argument, Expr::Null) {
-                        Some(DataType::Text)
-                    } else {
-                        infer_expr_type(argument, source_schema, user_functions, parameter_types)
-                    }
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(DataType::Composite(
-                crate::types::CompositeType::anonymous(types).into(),
-            ))
+            anonymous_row_type(function, source_schema, user_functions, parameter_types)
+        }
+        Expr::Function(function)
+            if function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::NAMED_ROW_FUNCTION) =>
+        {
+            named_row_type(function, source_schema, user_functions, parameter_types)
         }
         Expr::Function(function)
             if function

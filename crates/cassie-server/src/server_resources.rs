@@ -10,6 +10,8 @@ use std::path::{Component, Path};
 
 const NOMINAL_CONNECTION_BYTES: usize = 2 * 1024 * 1024;
 const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
+/// Shared query memory set aside for each worker a container may run.
+const TYPICAL_QUERY_BYTES: usize = 10 * 1024 * 1024;
 
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 mod allocator;
@@ -160,7 +162,12 @@ fn apply_container_limits(
     limits.query_memory_budget_bytes = limits
         .query_memory_budget_bytes
         .min(shared_query_budget.get());
-    let worker_cap = shared_query_budget.get() / limits.query_memory_budget_bytes.max(1);
+    // One query may use far more than most do, so the largest one does not
+    // decide how many may run. The shared budget still bounds them together.
+    let worker_memory = limits
+        .query_memory_budget_bytes
+        .clamp(1, TYPICAL_QUERY_BYTES);
+    let worker_cap = shared_query_budget.get() / worker_memory;
     let cpu_cap = parallelism.max(1);
     limits.max_query_workers = limits.max_query_workers.min(cpu_cap).min(worker_cap);
     limits.parallel_scan_workers = limits.parallel_scan_workers.min(cpu_cap);
@@ -519,19 +526,31 @@ mod tests {
     }
 
     #[test]
-    fn should_limit_workers_by_the_accounted_query_envelope() {
+    fn should_size_workers_by_a_typical_query_given_a_larger_query_budget() {
         // Arrange
-        let mut config = CassieRuntimeConfig::default();
-        config.limits.query_memory_budget_bytes = 24 * MIB;
+        let budgets = [None, Some(24 * MIB), Some(5 * MIB)];
 
         // Act
-        apply_container_limits(&mut config, Some(512 * MIB), 8, || Ok(256 * MIB), false)
-            .expect("small server profile");
+        let limits = budgets.map(|budget| {
+            let mut config = CassieRuntimeConfig::default();
+            if let Some(budget) = budget {
+                config.limits.query_memory_budget_bytes = budget;
+            }
+            apply_container_limits(&mut config, Some(512 * MIB), 16, || Ok(256 * MIB), false)
+                .expect("small server profile");
+            config.limits
+        });
 
         // Assert
-        assert_eq!(config.limits.query_memory_budget_bytes, 24 * MIB);
-        assert_eq!(config.limits.max_query_workers, 2);
-        assert_eq!(config.limits.rest_max_blocking_workers, 2);
+        assert_eq!(
+            limits
+                .each_ref()
+                .map(|limits| (limits.query_memory_budget_bytes, limits.max_query_workers)),
+            [(64 * MIB, 6), (24 * MIB, 6), (5 * MIB, 12)]
+        );
+        for limits in limits {
+            assert_eq!(limits.rest_max_blocking_workers, limits.max_query_workers);
+        }
     }
 
     #[test]

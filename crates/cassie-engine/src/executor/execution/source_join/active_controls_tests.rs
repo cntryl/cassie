@@ -8,9 +8,10 @@ use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_loaded_join_with_replacement_probe, reserve_join_rows, BatchRow, BinaryOp, Expr,
-    JoinKind, JoinRowsSpec, SourceExecutionEnv, Value, VECTOR_TO_MERGE_SWITCH_PAIR,
+    execute_loaded_join_with_replacement_probe, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec,
+    SourceExecutionEnv, Value, VECTOR_TO_MERGE_SWITCH_PAIR,
 };
 
 #[test]
@@ -44,17 +45,12 @@ fn should_cancel_an_activated_merge_replacement_before_publishing_success() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
-    let left = [BatchRow::new(vec![(
-        "left.key".to_owned(),
-        Value::Int64(1),
-    )])];
-    let right = [BatchRow::new(vec![(
-        "right.key".to_owned(),
-        Value::Int64(1),
-    )])];
-    let left_template = BatchRow::new(vec![("left.key".to_owned(), Value::Null)]);
-    let right_template = BatchRow::new(vec![("right.key".to_owned(), Value::Null)]);
+    let left = [BatchRow::new(vec![("left.key".into(), Value::Int64(1))])];
+    let right = [BatchRow::new(vec![("right.key".into(), Value::Int64(1))])];
+    let left_template = BatchRow::new(vec![("left.key".into(), Value::Null)]);
+    let right_template = BatchRow::new(vec![("right.key".into(), Value::Null)]);
     let on = Expr::Binary {
         left: Box::new(Expr::Column("left.key".to_owned())),
         op: BinaryOp::Eq,

@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use crate::executor::batch::BatchRow;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -56,10 +56,8 @@ pub(crate) fn ordered_projection_shape<'a>(
     let mut fields = Vec::with_capacity(count);
     fields.extend(projection.clone().map(|(field, _)| field.to_owned()));
 
-    let temporary = add(
-        conversion::projected_row_bytes(document, &fields, schema)?,
-        conversion::projected_lookup_bytes(&fields, schema)?,
-    )?;
+    let rows = super::RowTemplate::projected(&fields, schema);
+    let temporary = add(rows.shared_bytes()?, rows.document_bytes(document)?)?;
     let order_value_bytes = order_column.map_or(Ok(0), |field| {
         conversion::projected_value_heap(document, field, schema)
     })?;
@@ -72,7 +70,7 @@ pub(crate) fn ordered_projection_shape<'a>(
     let final_row = add(
         size_of::<BatchRow>(),
         add(
-            mul(count, size_of::<(String, Value)>())?,
+            mul(count, size_of::<(ColumnName, Value)>())?,
             add(final_values, output_names)?,
         )?,
     )?;

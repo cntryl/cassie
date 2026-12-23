@@ -1,5 +1,5 @@
 use super::{
-    accounting, check_timeout, combine_rows, evaluate_scoped_join_on,
+    accounting, check_timeout, evaluate_scoped_join_on,
     keys::{left_key, right_key},
     BatchRow, EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
     JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
@@ -37,7 +37,7 @@ pub(super) fn execute_merge_join_with_context(
     right_keyed.sort_by(|left, right| left.key.cmp(&right.key));
     check_timeout(env.controls)?;
     let mut state = MergeJoinState {
-        joined: JoinRows::try_new(env.controls)?,
+        joined: JoinRows::for_join(env)?,
         matched_rows: 0,
         left_index: 0,
         right_index: 0,
@@ -205,10 +205,10 @@ fn merge_equal_key_groups(
     'left: for (left_index, left_row) in spec.left.iter().enumerate() {
         for (right_index, right_row) in spec.right.iter().enumerate() {
             check_timeout(env.controls)?;
-            let accepted = joined.try_push_combined(left_row.row, right_row.row, || {
+            let accepted = joined.try_push_combined(left_row.row, right_row.row, |rows| {
                 retention.before(JoinRetentionPhase::MergeOutput)?;
                 check_timeout(env.controls)?;
-                let mut combined = combine_rows(left_row.row, right_row.row)?;
+                let mut combined = rows.combine(&[left_row.row, right_row.row]);
                 let passes = evaluate_scoped_join_on(
                     env,
                     spec.rows.predicate_context,
@@ -289,10 +289,10 @@ fn append_unmatched(
         } else {
             (spec.left_template, row.row)
         };
-        joined.try_push_combined(left, right, || {
+        joined.try_push_combined(left, right, |rows| {
             retention.before(JoinRetentionPhase::MergeOutput)?;
             check_timeout(env.controls)?;
-            Ok(Some(combine_rows(left, right)?))
+            Ok(Some(rows.combine(&[left, right])))
         })?;
     }
     Ok(())

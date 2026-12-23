@@ -1,5 +1,6 @@
 //! Options expansion with admitted argument scratch and retained output ownership.
 use super::{Batch, BatchRow, Expr, QueryError, SourceExecutionEnv, Value};
+use crate::types::ColumnName;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -39,7 +40,7 @@ pub(super) fn execute(
     let values = array.elements();
     let mut bytes = mul(
         values.len(),
-        size_of::<BatchRow>() + 2 * size_of::<(String, Value)>() + 23 + lookup_bytes(2, 23)?,
+        size_of::<BatchRow>() + 2 * size_of::<(ColumnName, Value)>() + 23 + lookup_bytes(2, 23)?,
     )?;
     for value in values {
         env.controls.check_interruption()?;

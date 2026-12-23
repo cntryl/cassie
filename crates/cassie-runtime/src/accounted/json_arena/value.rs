@@ -26,8 +26,8 @@ pub fn parse_value(
     controls
         .check_interruption()
         .map_err(ValueParseError::Controlled)?;
-    let retained_bytes = super::super::json::serialized_decode_bytes(input.len().max(1))
-        .map_err(ValueParseError::Controlled)?;
+    let retained_bytes =
+        super::super::json::decoded_text_bytes(input).map_err(ValueParseError::Controlled)?;
     let reservation = controls
         .reserve_query_memory(retained_bytes)
         .map_err(ValueParseError::Controlled)?;

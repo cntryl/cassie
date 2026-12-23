@@ -632,14 +632,15 @@ pub(super) fn check_timeout(controls: &QueryExecutionControls) -> Result<(), Que
     Ok(())
 }
 
-pub(super) fn ensure_query_memory_budget(
+/// Leaves `batches` charged for exactly what they hold.
+///
+/// Rows arrive with the leases of the operator that produced them, which also
+/// covered its input and its workspace. On error the rows are dropped.
+pub(super) fn settle_batches(
     controls: &QueryExecutionControls,
-    batches: &[batch::Batch],
-) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
-    let bytes = estimate_batch_bytes(batches);
-    controls
-        .reserve_query_memory(bytes)
-        .map_err(QueryError::from)
+    batches: &mut Vec<batch::Batch>,
+) -> Result<(), QueryError> {
+    batch::settle(controls, batches, None).map_err(QueryError::from)
 }
 
 pub(super) fn reserve_projection_output_before_building(
@@ -647,164 +648,12 @@ pub(super) fn reserve_projection_output_before_building(
     batches: &[batch::Batch],
     projection: &[SelectItem],
 ) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
-    let row_count = batches.iter().map(Vec::len).sum::<usize>();
-    let baseline = estimate_batch_bytes(batches).max(row_count.saturating_mul(64));
-    let expansion = projection
-        .iter()
-        .map(select_item_expansion_weight)
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let bytes = cassie_runtime::memory::retained::add(
-        baseline.saturating_mul(expansion),
-        projection_memory::state_bytes(batches, projection, controls)?,
-    )?;
     controls
-        .reserve_query_memory(bytes)
+        .reserve_query_memory(projection_memory::output_bytes(
+            batches, projection, controls,
+        )?)
         .map_err(QueryError::from)
 }
 
 #[path = "projection_memory.rs"]
 mod projection_memory;
-pub(super) use projection_memory::streamed_copy_state_bytes;
-
-fn select_item_expansion_weight(item: &SelectItem) -> usize {
-    match item {
-        SelectItem::Wildcard | SelectItem::Column { .. } => 1,
-        SelectItem::Function { function, .. } => function
-            .args
-            .iter()
-            .map(expression_expansion_weight)
-            .sum::<usize>()
-            .max(1),
-        SelectItem::Expr { expr, .. } => expression_expansion_weight(expr),
-        SelectItem::WindowFunction { function, .. } => function
-            .args
-            .iter()
-            .chain(function.filter.as_deref())
-            .chain(&function.partition_by)
-            .chain(function.order_by.iter().map(|order| &order.expr))
-            .map(expression_expansion_weight)
-            .sum::<usize>()
-            .max(1),
-    }
-}
-
-fn expression_expansion_weight(expr: &Expr) -> usize {
-    match expr {
-        Expr::Case {
-            operand,
-            branches,
-            else_expr,
-        } => operand
-            .as_ref()
-            .map_or(0, |expr| expression_expansion_weight(expr))
-            .saturating_add(
-                branches
-                    .iter()
-                    .map(|(when, then)| {
-                        expression_expansion_weight(when)
-                            .saturating_add(expression_expansion_weight(then))
-                    })
-                    .sum::<usize>(),
-            )
-            .saturating_add(
-                else_expr
-                    .as_ref()
-                    .map_or(0, |expr| expression_expansion_weight(expr)),
-            ),
-        Expr::RowCompare(comparison) => comparison
-            .left
-            .iter()
-            .chain(&comparison.right)
-            .map(expression_expansion_weight)
-            .sum(),
-        Expr::Function(function) => function
-            .args
-            .iter()
-            .map(expression_expansion_weight)
-            .sum::<usize>()
-            .max(1),
-        Expr::ArraySubscript { array, subscripts } => {
-            subscripts
-                .iter()
-                .fold(expression_expansion_weight(array), |weight, subscript| {
-                    let bounds = match subscript {
-                        crate::sql::ast::ArraySubscript::Index(index) => {
-                            expression_expansion_weight(index)
-                        }
-                        crate::sql::ast::ArraySubscript::Slice { lower, upper } => lower
-                            .iter()
-                            .chain(upper.iter())
-                            .map(expression_expansion_weight)
-                            .sum(),
-                    };
-                    weight.saturating_add(bounds)
-                })
-        }
-        Expr::Binary { left, right, .. } => {
-            expression_expansion_weight(left).saturating_add(expression_expansion_weight(right))
-        }
-        Expr::Cast {
-            expr,
-            data_type:
-                crate::types::DataType::Char {
-                    length: Some(width),
-                },
-            ..
-        } => expression_expansion_weight(expr)
-            .saturating_add(usize::try_from(*width).unwrap_or(usize::MAX)),
-        Expr::IsNull { expr, .. }
-        | Expr::TruthTest { expr, .. }
-        | Expr::Not { expr }
-        | Expr::Cast { expr, .. }
-        | Expr::Collate { expr, .. }
-        | Expr::UnaryNumeric { expr, .. }
-        | Expr::IntegerNegate { expr, .. } => expression_expansion_weight(expr),
-        Expr::InList { expr, values, .. } => values
-            .iter()
-            .fold(expression_expansion_weight(expr), |weight, value| {
-                weight.saturating_add(expression_expansion_weight(value))
-            }),
-        Expr::Between {
-            expr, low, high, ..
-        }
-        | Expr::Like {
-            expr,
-            pattern: low,
-            escape: high,
-            ..
-        } => expression_expansion_weight(expr)
-            .saturating_add(expression_expansion_weight(low))
-            .saturating_add(expression_expansion_weight(high)),
-        Expr::Column(_)
-        | Expr::Exists(_)
-        | Expr::Subquery(_)
-        | Expr::Param(_)
-        | Expr::StringLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::IntegerLiteral(_)
-        | Expr::NumericLiteral(_)
-        | Expr::BoolLiteral(_)
-        | Expr::Null => 1,
-    }
-}
-
-pub(super) fn estimate_batch_bytes(batches: &[batch::Batch]) -> usize {
-    batches
-        .iter()
-        .flat_map(|batch| batch.iter())
-        .flat_map(batch::BatchRow::entries)
-        // The entries' retained bytes, sized structurally rather than by
-        // serializing every row.
-        .map(|(name, value)| {
-            std::mem::size_of::<(String, Value)>()
-                .saturating_add(name.capacity())
-                .saturating_add(
-                    cassie_core::request::accounted::retained::value_clone_bytes(value)
-                        .unwrap_or(usize::MAX),
-                )
-        })
-        .fold(0_usize, usize::saturating_add)
-        .saturating_add(batch::row_type_bytes(batches.iter().flatten()))
-}

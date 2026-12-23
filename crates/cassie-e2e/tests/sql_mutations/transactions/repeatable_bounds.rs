@@ -187,117 +187,74 @@ fn should_allow_repeatable_delete_of_an_unchanged_row() {
     assert_eq!(visible, vec![vec![Value::Int64(1), Value::Int64(10)]]);
 }
 
-/// Outcome of one competing commit while an RR owner holds a retained view.
-struct HistoryProbe {
-    owner_captured: bool,
-    competing: Result<(), CassieError>,
-    rows_after: Option<i64>,
-}
+/// Holds the keys of about a hundred changed rows.
+const SMALL_HISTORY_BUDGET: usize = 16 * 1024;
 
-fn probe_history_budget(budget: usize) -> HistoryProbe {
+fn small_history() -> (Cassie, CassieSession) {
     let mut config = CassieRuntimeConfig::default();
-    config.limits.repeatable_read_history_memory_budget_bytes = budget;
-    let Ok(cassie) = Cassie::new_in_memory_with_config(config) else {
-        return HistoryProbe {
-            owner_captured: false,
-            competing: Ok(()),
-            rows_after: None,
-        };
-    };
-    let owner = cassie.create_session("tester", None);
-    let writer = cassie.create_session("tester", None);
-    cassie
-        .execute_sql(
-            &writer,
-            "CREATE TABLE rr_history_rows (id INT PRIMARY KEY)",
-            Vec::new(),
-        )
-        .expect("create table");
-    let owner_captured = [
-        "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE",
-        "SELECT count(*) FROM rr_history_rows",
-    ]
-    .into_iter()
-    .all(|sql| cassie.execute_sql(&owner, sql, Vec::new()).is_ok());
-    if !owner_captured {
-        return HistoryProbe {
-            owner_captured,
-            competing: Ok(()),
-            rows_after: None,
-        };
+    config.limits.repeatable_read_history_memory_budget_bytes = SMALL_HISTORY_BUDGET;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("fixture");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE rr_large (id INT PRIMARY KEY, v INT)",
+        "CREATE TABLE rr_small (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO rr_small VALUES (1, 0)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, Vec::new())
+            .expect("schema");
     }
-    let competing = cassie
-        .execute_sql(
-            &writer,
-            "INSERT INTO rr_history_rows VALUES (1), (2), (3)",
-            Vec::new(),
-        )
-        .map(|_| ());
-    cassie
-        .execute_sql(&owner, "ROLLBACK", Vec::new())
-        .expect("retire the retained owner");
-    let rows_after = cassie
-        .execute_sql(&writer, "SELECT count(*) FROM rr_history_rows", Vec::new())
-        .ok()
-        .and_then(|result| match result.rows() {
-            [row] => match row.as_slice() {
-                [Value::Int64(count)] => Some(*count),
-                _ => None,
-            },
-            _ => None,
-        });
-    HistoryProbe {
-        owner_captured,
-        competing,
-        rows_after,
-    }
-}
-
-fn smallest_budget(admits: impl Fn(&HistoryProbe) -> bool) -> usize {
-    let mut low = 0_usize;
-    let mut high = 10 * 1024 * 1024;
-    assert!(admits(&probe_history_budget(high)), "default budget admits");
-    while low + 1 < high {
-        let middle = low + (high - low) / 2;
-        if admits(&probe_history_budget(middle)) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-    high
+    (cassie, session)
 }
 
 #[test]
-fn should_bound_retained_history_at_the_configured_budget() {
+fn should_write_more_rows_than_the_history_budget_holds() {
     // Arrange
-    let capture_budget = smallest_budget(|probe| probe.owner_captured);
-    let commit_budget = smallest_budget(|probe| probe.owner_captured && probe.competing.is_ok());
+    let (cassie, session) = small_history();
+    let run = |sql: &str| cassie.execute_sql(&session, sql, Vec::new());
 
     // Act
-    let below_capture = probe_history_budget(capture_budget - 1);
-    let below_commit = probe_history_budget(commit_budget - 1);
-    let at_commit = probe_history_budget(commit_budget);
+    let inserted = run("INSERT INTO rr_large SELECT i, 0 FROM generate_series(1, 1000) AS s(i)");
+    let updated = run("UPDATE rr_large SET v = 1");
+    let deleted = run("DELETE FROM rr_large WHERE id > 10");
 
     // Assert
-    assert!(!below_capture.owner_captured);
-    assert!(
-        commit_budget > capture_budget,
-        "recording competing keys needs more than the capture header"
-    );
-    assert!(below_commit.owner_captured);
-    let error = below_commit
-        .competing
-        .expect_err("history growth above the budget rejects the competing commit");
-    assert!(
-        matches!(error, CassieError::ResourceLimit(_)),
-        "resource-limit errors map to SQLSTATE 54000"
-    );
-    assert_eq!(
-        below_commit.rows_after,
-        Some(0),
-        "a rejected history admission publishes no rows"
-    );
-    assert!(at_commit.competing.is_ok());
-    assert_eq!(at_commit.rows_after, Some(3));
+    assert!(inserted.is_ok(), "{inserted:?}");
+    assert!(updated.is_ok(), "{updated:?}");
+    assert!(deleted.is_ok(), "{deleted:?}");
+    let left = run("SELECT count(*), sum(v)::bigint FROM rr_large").expect("read back");
+    assert_eq!(left.rows(), [[Value::Int64(10), Value::Int64(10)]]);
+}
+
+#[test]
+fn should_fail_an_older_writer_of_a_table_whose_changes_did_not_fit_the_history() {
+    // Arrange
+    let (cassie, session) = small_history();
+    let run = |session: &CassieSession, sql: &str| cassie.execute_sql(session, sql, Vec::new());
+    run(
+        &session,
+        "INSERT INTO rr_large SELECT i, 0 FROM generate_series(1, 1000) AS s(i)",
+    )
+    .expect("rows");
+    let writers = ["rr_large", "rr_small"].map(|table| {
+        let writer = cassie.create_session("tester", None);
+        for sql in [
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE",
+            "SELECT count(*) FROM rr_small",
+        ] {
+            run(&writer, sql).expect("retained view");
+        }
+        (writer, format!("UPDATE {table} SET v = 2 WHERE id = 1"))
+    });
+    run(&session, "UPDATE rr_large SET v = 1").expect("competing commit");
+
+    // Act
+    let outcomes = writers.map(|(writer, update)| {
+        run(&writer, &update).and_then(|_| run(&writer, "COMMIT").map(|_| ()))
+    });
+
+    // Assert
+    let error = outcomes[0].as_ref().expect_err("row 1 changed");
+    assert!(is_serialization_failure(error), "{error}");
+    assert!(outcomes[1].is_ok(), "{:?}", outcomes[1]);
 }

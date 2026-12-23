@@ -2,11 +2,11 @@
 mod wait_inputs;
 use super::dml_returning;
 use super::{
-    apply_update_value, build_dml_result, check_timeout, dml_referential_actions, execute_plan,
-    filter, inserted_row_to_batch_row, integral_json_number, json_to_value,
-    value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
-    DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QuerySource, Value,
+    apply_update_value, check_timeout, dml_referential_actions, execute_plan, filter,
+    inserted_row_to_batch_row, integral_json_number, json_to_value, value_to_json_for_field,
+    BatchRow, Cassie, CassieSession, CollectionSchema, CteContext, DataType, DmlResultContext,
+    Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
+    ReturningRows, Value,
 };
 use cassie_mutations::InsertValue;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -74,6 +74,7 @@ pub(in crate::executor::execution) fn execute_insert(
         user_functions,
         controls,
         InsertPayloads {
+            claim_row: None,
             schema,
             has_exists_returning,
             returning_read_controls,
@@ -112,7 +113,11 @@ fn conflict_update_snapshot_controls(
         .map(Some)
 }
 
-struct InsertPayloads<I> {
+/// Makes the statement the owner of an existing row before it reads that row.
+pub(in crate::executor::execution) type ClaimRow<'a> = &'a dyn Fn(&str) -> Result<(), QueryError>;
+
+struct InsertPayloads<'a, I> {
+    claim_row: Option<ClaimRow<'a>>,
     schema: CollectionSchema,
     has_exists_returning: bool,
     returning_read_controls: Option<QueryExecutionControls>,
@@ -126,9 +131,10 @@ fn execute_insert_payloads(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-    inputs: InsertPayloads<impl Iterator<Item = Result<serde_json::Value, QueryError>>>,
+    inputs: InsertPayloads<'_, impl Iterator<Item = Result<serde_json::Value, QueryError>>>,
 ) -> Result<QueryResult, QueryError> {
     let InsertPayloads {
+        claim_row,
         schema,
         has_exists_returning,
         returning_read_controls,
@@ -139,7 +145,6 @@ fn execute_insert_payloads(
     let controls = snapshot_controls.as_ref().unwrap_or(controls);
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let mut affected_count = 0usize;
-    let mut returning_rows = Vec::new();
     let conflict_images = std::cell::RefCell::new(HashMap::new());
     let insert_context = InsertExecutionContext {
         cassie,
@@ -154,6 +159,8 @@ fn execute_insert_payloads(
             .returning_aliases
             .is_some()
             .then_some(&conflict_images),
+        conflict_source: std::cell::OnceCell::new(),
+        claim_row,
     };
     let returning_schema = row_image_schema(statement, &schema);
     let result_context = DmlResultContext {
@@ -175,44 +182,37 @@ fn execute_insert_payloads(
         .as_ref()
         .map(|_| cassie_runtime::accounted::AccountedVec::try_new(controls))
         .transpose()?;
+    let mut returning = ReturningRows::new(result_context)?;
     let mut affected_row_ids = std::collections::HashSet::new();
     for payload in payloads {
         check_timeout(controls)?;
-        let Some(row_id) = execute_insert_payload(&insert_context, payload?, &affected_row_ids)?
+        let Some(row_id) = execute_insert_payload(&insert_context, &payload?, &affected_row_ids)?
         else {
             continue;
         };
         affected_row_ids.insert(row_id.clone());
         affected_count += 1;
-        append_insert_returning_row(
-            cassie,
-            session,
-            statement,
-            &schema,
-            &row_id,
-            &mut returning_rows,
-        )?;
-        attach_insert_returning_aliases(
-            statement,
-            &schema,
-            &row_id,
-            &conflict_images,
-            &mut returning_rows,
-        );
-        project_insert_returning_row(
-            &result_context,
-            projection_schema.as_ref(),
-            projected_returning_rows.as_mut(),
-            &mut returning_rows,
-        )?;
+        let Some(row) = insert_returning_row(&insert_context, &row_id)? else {
+            continue;
+        };
+        if let (Some(projection_schema), Some(projected_rows)) =
+            (&projection_schema, &mut projected_returning_rows)
+        {
+            for row in dml_returning::project(&result_context, projection_schema, vec![row])? {
+                projected_rows.try_push_with(0, || row)?;
+            }
+        } else {
+            returning.push(row)?;
+        }
     }
-    finish_insert_returning(
-        &result_context,
-        projection_schema.as_ref(),
-        projected_returning_rows,
-        affected_count,
-        returning_rows,
-    )
+    if let (Some(projection_schema), Some(projected_rows)) =
+        (&projection_schema, projected_returning_rows)
+    {
+        let (rows, _rows_memory) = projected_rows.into_parts();
+        dml_returning::finish_projected(&result_context, projection_schema, affected_count, rows)
+    } else {
+        returning.finish(affected_count)
+    }
 }
 
 fn prepare_insert_returning_read_controls(
@@ -266,53 +266,6 @@ fn prepare_insert_source_rows(
     Ok((target_fields, source_rows))
 }
 
-fn attach_insert_returning_aliases(
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
-    row_id: &str,
-    conflict_images: &std::cell::RefCell<HashMap<String, serde_json::Value>>,
-    returning_rows: &mut Vec<BatchRow>,
-) {
-    if let Some(aliases) = &statement.returning_aliases {
-        if let Some(row) = returning_rows.pop() {
-            let before = conflict_images.borrow_mut().remove(row_id);
-            returning_rows.push(with_row_images(row, schema, aliases, before.as_ref()));
-        }
-    }
-}
-
-fn project_insert_returning_row(
-    context: &DmlResultContext<'_>,
-    projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<&mut cassie_runtime::accounted::AccountedVec<BatchRow>>,
-    returning_rows: &mut Vec<BatchRow>,
-) -> Result<(), QueryError> {
-    if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
-        if let Some(row) = returning_rows.pop() {
-            let projected = dml_returning::project(context, projection_schema, vec![row])?;
-            for row in projected {
-                projected_rows.try_push_with(0, || row)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn finish_insert_returning(
-    context: &DmlResultContext<'_>,
-    projection_schema: Option<&dml_returning::ProjectionSchema>,
-    projected_rows: Option<cassie_runtime::accounted::AccountedVec<BatchRow>>,
-    affected_count: usize,
-    returning_rows: Vec<BatchRow>,
-) -> Result<QueryResult, QueryError> {
-    if let (Some(projection_schema), Some(projected_rows)) = (projection_schema, projected_rows) {
-        let (rows, _rows_memory) = projected_rows.into_parts();
-        dml_returning::finish_projected(context, projection_schema, affected_count, rows)
-    } else {
-        build_dml_result(context, affected_count, returning_rows)
-    }
-}
-
 /// Inserts one already-evaluated row, as `MERGE ... THEN INSERT` does, and
 /// returns its stored row id.
 pub(super) fn insert_evaluated_row(
@@ -346,6 +299,8 @@ pub(super) fn insert_evaluated_row(
         controls,
         apply_defaults: true,
         conflict_images: None,
+        conflict_source: std::cell::OnceCell::new(),
+        claim_row: None,
     };
     let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
@@ -471,6 +426,39 @@ struct InsertExecutionContext<'a> {
     apply_defaults: bool,
     /// Prior payloads of rows a conflict update changed, for `RETURNING OLD`.
     conflict_images: Option<&'a std::cell::RefCell<HashMap<String, serde_json::Value>>>,
+    /// What the conflict intents of this statement's rows share, once one is staged.
+    conflict_source: std::cell::OnceCell<std::sync::Arc<crate::app::SharedConflictSource>>,
+    claim_row: Option<ClaimRow<'a>>,
+}
+
+impl InsertExecutionContext<'_> {
+    fn referential<'a>(
+        &'a self,
+        children: &'a super::dml_referential_actions::ChildRows,
+    ) -> super::dml_referential_actions::ReferentialScope<'a> {
+        super::dml_referential_actions::ReferentialScope {
+            cassie: self.cassie,
+            session: self.session,
+            controls: self.controls,
+            children,
+        }
+    }
+
+    fn conflict_source(
+        &self,
+    ) -> Result<&std::sync::Arc<crate::app::SharedConflictSource>, QueryError> {
+        if let Some(source) = self.conflict_source.get() {
+            return Ok(source);
+        }
+        let source = crate::app::SharedConflictSource::new(
+            self.statement,
+            self.params,
+            self.user_functions,
+            self.schema,
+            self.controls,
+        )?;
+        Ok(self.conflict_source.get_or_init(|| source))
+    }
 }
 
 fn execute_insert_source_row(
@@ -484,19 +472,19 @@ fn execute_insert_source_row(
         source_row,
         context.session,
     )?);
-    execute_insert_payload(context, payload, affected_row_ids)
+    execute_insert_payload(context, &payload, affected_row_ids)
 }
 
 fn execute_insert_payload(
     context: &InsertExecutionContext<'_>,
-    payload: serde_json::Value,
+    payload: &serde_json::Value,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
     let maybe_conflict_id = find_insert_conflict_row_id(
         context.cassie,
         context.session,
         context.statement,
-        &payload,
+        payload,
         context.schema,
         context.controls,
     )?;
@@ -517,7 +505,7 @@ fn execute_insert_payload(
                     context.session,
                     &context.statement.table,
                     context.schema,
-                    &payload,
+                    payload,
                     None,
                 )?;
                 Ok(None)
@@ -533,13 +521,13 @@ fn execute_insert_payload(
                     context.session,
                     &context.statement.table,
                     context.schema,
-                    &payload,
+                    payload,
                     None,
                 )?;
                 reject_second_conflict_update(&conflict_id, affected_row_ids)?;
                 execute_insert_conflict_update(
                     context,
-                    &payload,
+                    payload,
                     &conflict_id,
                     assignments,
                     filter.as_ref(),
@@ -564,14 +552,9 @@ fn execute_insert_payload(
                         .filter(|session| session.is_transaction_active())
                     {
                         session.stage_conflict_intent(
-                            crate::app::ConflictIntentInput {
-                                provisional_id: &row_id,
-                                statement: context.statement,
-                                payload,
-                                params: context.params,
-                                user_functions: context.user_functions,
-                                schema: context.schema,
-                            },
+                            context.conflict_source()?,
+                            &row_id,
+                            payload,
                             context.controls,
                         )?;
                     }
@@ -584,26 +567,25 @@ fn execute_insert_payload(
                         .session
                         .is_some_and(CassieSession::is_transaction_active) =>
             {
-                resolve_autocommit_insert_conflict(context, &payload, error, affected_row_ids)
+                resolve_autocommit_insert_conflict(context, payload, error, affected_row_ids)
             }
             Err(error) => Err(QueryError::from(error)),
         },
     }
 }
 
-fn append_insert_returning_row(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    statement: &crate::sql::ast::InsertStatement,
-    schema: &CollectionSchema,
+/// The row that `RETURNING` reads for the inserted or updated `row_id`.
+fn insert_returning_row(
+    context: &InsertExecutionContext<'_>,
     row_id: &str,
-    returning_rows: &mut Vec<BatchRow>,
-) -> Result<(), QueryError> {
+) -> Result<Option<BatchRow>, QueryError> {
+    let statement = context.statement;
     if statement.returning.is_empty() || row_id.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let document = cassie
-        .get_document_for_session(session, &statement.table, row_id)
+    let document = context
+        .cassie
+        .get_document_for_session(context.session, &statement.table, row_id)
         .map_err(QueryError::from)?
         .ok_or_else(|| {
             QueryError::General(format!(
@@ -611,8 +593,16 @@ fn append_insert_returning_row(
                 statement.table
             ))
         })?;
-    returning_rows.push(inserted_row_to_batch_row(row_id, schema, &document.payload));
-    Ok(())
+    let row = inserted_row_to_batch_row(row_id, context.schema, &document.payload);
+    Ok(Some(match &statement.returning_aliases {
+        Some(aliases) => {
+            let before = context
+                .conflict_images
+                .and_then(|images| images.borrow_mut().remove(row_id));
+            with_row_images(row, context.schema, aliases, before.as_ref())
+        }
+        None => row,
+    }))
 }
 
 /// The `RETURNING` row shape when it names `OLD`/`NEW` row images.

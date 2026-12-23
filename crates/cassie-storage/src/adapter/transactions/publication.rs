@@ -33,12 +33,11 @@ impl StorageOverlay {
         self.deletes_ranges() || self.changes.contains_key(&Midge::data_epoch_key())
     }
 
-    /// Applies this overlay to the commit transaction: its range deletions,
-    /// the preimage assertions Midge validates against committed state at
-    /// commit, then its writes and deletions. The data epoch counts the writes
-    /// of every table, so it advances from its committed value and not from
-    /// the one that was staged; the caller holds the family's epoch write
-    /// lock.
+    /// Applies this overlay to the commit transaction: the values its keys
+    /// must still have at commit, its range deletions, then its writes and
+    /// deletions. The data epoch counts the writes of every table, so it
+    /// advances from its committed value and not from the one that was
+    /// staged; the caller holds the family's epoch write lock.
     ///
     /// # Errors
     /// Returns the native error from registering an assertion or staging a
@@ -47,13 +46,13 @@ impl StorageOverlay {
         &self,
         tx: &mut AdapterTransaction,
     ) -> Result<(), CassieError> {
-        for (start, end) in &self.ranges {
-            tx.delete_range(start.clone(), end.clone())
-                .map_err(CassieError::from)?;
-        }
         let epoch = Midge::data_epoch_key();
         for (key, change) in self.changes.iter().filter(|(key, _)| **key != epoch) {
             tx.assert_expected_value(key.clone(), &change.expected)
+                .map_err(CassieError::from)?;
+        }
+        for (start, end) in &self.ranges {
+            tx.delete_range(start.clone(), end.clone())
                 .map_err(CassieError::from)?;
         }
         for (key, change) in self.changes.iter().filter(|(key, _)| **key != epoch) {

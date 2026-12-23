@@ -93,8 +93,11 @@ pub(super) fn vector_rows_from_ranked(
         .take(spec.limit)
         .map(|candidate| {
             BatchRow::new(vec![
-                (spec.id_column.clone(), Value::String(candidate.id)),
-                (spec.score_column.clone(), Value::Float64(candidate.score)),
+                (spec.id_column.clone().into(), Value::String(candidate.id)),
+                (
+                    spec.score_column.clone().into(),
+                    Value::Float64(candidate.score),
+                ),
             ])
         })
         .collect()

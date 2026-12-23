@@ -1,7 +1,7 @@
 use super::{enum_rows, type_rows};
 use crate::catalog::{Catalog, EnumTypeMeta, ENUM_TYPE_FORMAT_VERSION};
 use crate::types::enum_type::EnumMember;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 
 fn register(catalog: &Catalog, database: &str, name: &str, object_id: u64) {
     let member = |offset: u64, label: &str, sort_order: f32| EnumMember {
@@ -22,7 +22,7 @@ fn register(catalog: &Catalog, database: &str, name: &str, object_id: u64) {
     });
 }
 
-fn value<'a>(row: &'a [(String, Value)], column: &str) -> &'a Value {
+fn value<'a>(row: &'a [(ColumnName, Value)], column: &str) -> &'a Value {
     row.iter()
         .find(|(name, _)| name == column)
         .map(|(_, value)| value)

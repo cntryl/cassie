@@ -6,12 +6,13 @@
 //! conjuncts when every key is a plain scalar and evaluating the full condition
 //! on each candidate pair.
 
+use crate::types::ColumnName;
 use std::collections::{BTreeSet, HashMap as StdHashMap};
 use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{
-    batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, scan, BatchRow, Cassie,
+    batch, check_timeout, execute_plan, filter, scan, settle_batches, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, Expr, FieldMeta, FunctionMeta, HashMap,
     LogicalPlan, QueryError, QuerySource, Value,
 };
@@ -102,12 +103,25 @@ impl SourceRows {
     }
 }
 
-pub(super) struct ExecutionScope<'a> {
-    pub(super) cassie: &'a Cassie,
-    pub(super) session: Option<&'a CassieSession>,
-    pub(super) params: &'a [Value],
-    pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
-    pub(super) controls: &'a QueryExecutionControls,
+pub(in crate::executor::execution) struct ExecutionScope<'a> {
+    pub(in crate::executor::execution) cassie: &'a Cassie,
+    pub(in crate::executor::execution) session: Option<&'a CassieSession>,
+    pub(in crate::executor::execution) params: &'a [Value],
+    pub(in crate::executor::execution) user_functions: &'a HashMap<String, FunctionMeta>,
+    pub(in crate::executor::execution) controls: &'a QueryExecutionControls,
+    /// What the statement has found of the rows that reference its targets.
+    pub(in crate::executor::execution) children: &'a super::dml_referential_actions::ChildRows,
+}
+
+impl<'a> ExecutionScope<'a> {
+    pub(super) fn referential(&self) -> super::dml_referential_actions::ReferentialScope<'a> {
+        super::dml_referential_actions::ReferentialScope {
+            cassie: self.cassie,
+            session: self.session,
+            controls: self.controls,
+            children: self.children,
+        }
+    }
 }
 
 /// Reads every target row visible to the statement.
@@ -123,8 +137,8 @@ pub(super) fn target_rows(
     let controls = statement_controls.for_uncapped_input();
     let (_read_scope, _overlay_scope) =
         crate::executor::execution::entrypoints::enter_statement_read(&controls);
-    let batches = scan::scan(scope.cassie, scope.session, table, &controls)?;
-    ensure_query_memory_budget(&controls, &batches)?;
+    let mut batches = scan::scan(scope.cassie, scope.session, table, &controls)?;
+    settle_batches(&controls, &mut batches)?;
     Ok(batch::flatten_batches(batches))
 }
 
@@ -231,13 +245,13 @@ pub(super) fn combined_row(
     target_row: Option<&BatchRow>,
     source: &SourceRows,
     source_row: Option<&[Value]>,
-    extras: Vec<(String, Value)>,
+    extras: Vec<(ColumnName, Value)>,
 ) -> BatchRow {
     let mut entries =
         Vec::with_capacity(target.schema.fields.len() + source.fields.len() + extras.len() + 1);
     let mut aliases = Vec::new();
     if let Some(row_id) = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN)) {
-        entries.push((ROW_IDENTITY_COLUMN.to_string(), row_id.clone()));
+        entries.push((ROW_IDENTITY_COLUMN.into(), row_id.clone()));
     }
     for field in &target.schema.fields {
         let key = field_key(field);
@@ -248,18 +262,18 @@ pub(super) fn combined_row(
         // An unmatched source row has no target row, so its bare column names
         // can only mean source columns (PostgreSQL's MERGE INSERT scope).
         if target_row.is_some() {
-            aliases.push((key.clone(), entries.len()));
-            aliases.push((field.name.clone(), entries.len()));
+            aliases.push((ColumnName::from(&key), entries.len()));
+            aliases.push((field.name.as_str().into(), entries.len()));
         }
-        entries.push((format!("{}.{key}", target.qualifier), value));
+        entries.push((format!("{}.{key}", target.qualifier).into(), value));
     }
     for (index, field) in source.fields.iter().enumerate() {
         let value = source_row
             .and_then(|row| row.get(index))
             .cloned()
             .unwrap_or(Value::Null);
-        aliases.push((field.column.clone(), entries.len()));
-        entries.push((field.qualified_name(), value));
+        aliases.push((field.column.as_str().into(), entries.len()));
+        entries.push((field.qualified_name().into(), value));
     }
     let types = target
         .types
@@ -276,7 +290,7 @@ pub(super) fn row_image_entries(
     aliases: Option<&ReturningAliases>,
     old: Option<&serde_json::Value>,
     new: Option<&serde_json::Value>,
-) -> Vec<(String, Value)> {
+) -> Vec<(ColumnName, Value)> {
     let Some(aliases) = aliases else {
         return Vec::new();
     };
@@ -286,7 +300,7 @@ pub(super) fn row_image_entries(
             let value = payload
                 .and_then(|payload| payload.get(&field.name))
                 .map_or(Value::Null, |value| stored_value(field, value));
-            entries.push((format!("{qualifier}.{}", field_key(field)), value));
+            entries.push((format!("{qualifier}.{}", field_key(field)).into(), value));
         }
     }
     entries

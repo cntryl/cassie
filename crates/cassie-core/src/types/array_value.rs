@@ -129,7 +129,15 @@ impl SqlArray {
             length,
             lower_bound: 1,
         }];
-        let mut elements = Vec::new();
+        let mut elements = Vec::with_capacity(
+            values
+                .iter()
+                .map(|value| match value {
+                    Value::Array(array) => array.len(),
+                    _ => 0,
+                })
+                .sum(),
+        );
         let mut child_dimensions: Option<Vec<ArrayDimension>> = None;
         for value in values {
             let Value::Array(array) = value else {
@@ -350,6 +358,15 @@ impl SqlArray {
         let mut object = serde_json::Map::new();
         object.insert(STORAGE_KEY.to_string(), JsonValue::Object(envelope));
         JsonValue::Object(object)
+    }
+
+    /// The number of dimensions and the stored elements of a storage envelope,
+    /// without decoding them. `None` for any other document.
+    #[must_use]
+    pub fn storage_parts(value: &JsonValue) -> Option<(usize, &[JsonValue])> {
+        let envelope = value.as_object()?.get(STORAGE_KEY)?;
+        let dimensions = envelope.get("dimensions")?.as_array()?;
+        Some((dimensions.len(), envelope.get("elements")?.as_array()?))
     }
 
     /// Decode the stable storage envelope, rejecting malformed shapes.

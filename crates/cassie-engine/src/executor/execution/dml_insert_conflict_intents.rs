@@ -17,38 +17,42 @@ pub(crate) fn resolve_transaction_conflict_intents(
         .or(fallback_controls.as_ref())
         .expect("fallback controls are present when caller controls are absent");
     for intent in session.transaction_conflict_intents().iter() {
-        session.remove_document_change(&intent.statement.table, &intent.provisional_id)?;
+        session.remove_document_change(&intent.source.statement.table, &intent.provisional_id)?;
+        let payload = intent.payload(controls)?;
         let context = InsertExecutionContext {
             cassie,
             session: Some(session),
-            statement: &intent.statement,
-            params: &intent.params,
-            user_functions: &intent.user_functions,
-            schema: &intent.schema,
+            statement: &intent.source.statement,
+            params: &intent.source.params,
+            user_functions: &intent.source.user_functions,
+            schema: &intent.source.schema,
             controls,
             apply_defaults: false,
             conflict_images: None,
+            conflict_source: std::cell::OnceCell::new(),
+            claim_row: None,
         };
         let Some(conflict_id) = find_insert_conflict_row_id(
             cassie,
             Some(session),
-            &intent.statement,
-            &intent.payload,
-            &intent.schema,
+            &intent.source.statement,
+            payload.get(),
+            &intent.source.schema,
             controls,
         )?
         else {
             session
                 .stage_retry_document_write(
-                    &intent.statement.table,
+                    &intent.source.statement.table,
                     &intent.provisional_id,
-                    &intent.payload,
+                    payload.get(),
                     controls,
                 )
                 .map_err(QueryError::from)?;
             continue;
         };
         let on_conflict = intent
+            .source
             .statement
             .on_conflict
             .as_ref()
@@ -61,7 +65,7 @@ pub(crate) fn resolve_transaction_conflict_intents(
         {
             execute_insert_conflict_update(
                 &context,
-                &intent.payload,
+                payload.get(),
                 &conflict_id,
                 assignments,
                 filter.as_ref(),
@@ -89,18 +93,20 @@ pub(crate) fn repeatable_conflict_failure(
         .expect("current commit controls");
     let diagnosed: Result<(), QueryError> = (|| {
         for intent in session.transaction_conflict_intents().iter() {
-            session.remove_document_change(&intent.statement.table, &intent.provisional_id)?;
+            session
+                .remove_document_change(&intent.source.statement.table, &intent.provisional_id)?;
+            let payload = intent.payload(controls)?;
             if let Some(id) = find_insert_conflict_row_id(
                 cassie,
                 Some(session),
-                &intent.statement,
-                &intent.payload,
-                &intent.schema,
+                &intent.source.statement,
+                payload.get(),
+                &intent.source.schema,
                 controls,
             )? {
                 cassie.check_repeatable_conflict_row(
                     session,
-                    &intent.statement.table,
+                    &intent.source.statement.table,
                     &id,
                     controls,
                 )?;

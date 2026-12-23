@@ -3,6 +3,7 @@
 //! The input decode bound is reserved before parsing and held until the rows exist; the
 //! retained size of every row is admitted before its fields are converted, so a malformed
 //! document, a failed conversion or a resource limit never publishes a partial result.
+use crate::types::ColumnName;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -212,7 +213,7 @@ impl<'a> RowBuilder<'a> {
     fn new(env: &SourceExecutionEnv<'_>, shape: &'a Shape) -> Result<Self, QueryError> {
         env.controls.check_interruption()?;
         let columns = shape.types.len();
-        let slots = columns.saturating_mul(size_of::<(String, Value)>() + 32);
+        let slots = columns.saturating_mul(size_of::<(ColumnName, Value)>() + 32);
         let row_overhead = size_of::<BatchRow>()
             .saturating_add(slots)
             .saturating_add(64);
@@ -249,7 +250,7 @@ impl<'a> RowBuilder<'a> {
             self.admitted = self.used;
         }
         let mut columns = (0..values.len())
-            .map(table_sources::physical_name)
+            .map(|index| table_sources::physical_name(index).into())
             .zip(values)
             .collect::<Vec<_>>();
         if self.shape.ordinal {
@@ -257,7 +258,7 @@ impl<'a> RowBuilder<'a> {
                 CassieError::ResourceLimit("JSON record ordinality overflow".into())
             })?;
             columns.push((
-                table_sources::physical_name(columns.len()),
+                table_sources::physical_name(columns.len()).into(),
                 Value::Int64(ordinal),
             ));
         }

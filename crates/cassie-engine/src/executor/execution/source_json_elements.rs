@@ -1,9 +1,10 @@
 //! Bounded `json[b]_array_elements[_text]` and `json[b]_each[_text]` FROM sources.
 //!
-//! Text input reserves its decode bound (`serialized_decode_bytes` plus the raw span copy)
+//! Text input reserves its decode bound (`decoded_text_bytes` plus the raw span copy)
 //! before parsing and holds it until the rows exist; the complete retained output is then
 //! admitted before any row is built, so a malformed document or a resource failure never
 //! publishes a partial result.
+use crate::types::ColumnName;
 use std::fmt;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -84,7 +85,7 @@ pub(super) fn execute(
     let _decode = match &argument {
         Value::String(text) => Some(
             env.controls.reserve_query_memory(
-                cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?
+                cassie_runtime::accounted::json::decoded_text_bytes(text.as_bytes())?
                     .saturating_add(text.len()),
             )?,
         ),
@@ -99,6 +100,10 @@ pub(super) fn execute(
             .map(|(_, data_type)| data_type.clone())
             .collect::<Vec<DataType>>(),
     );
+    let names = columns
+        .iter()
+        .map(|(name, _)| ColumnName::from(name))
+        .collect::<Vec<_>>();
     // Admit the complete retained expansion before any row is built.
     let mut memory = env.controls.reserve_query_memory(0)?;
     let mut total = size_of::<Vec<BatchRow>>();
@@ -115,8 +120,12 @@ pub(super) fn execute(
         env.controls.check_interruption()?;
         let Entry { key, value } = entry;
         let mut values = Vec::with_capacity(columns.len());
-        let mut names = columns.iter().map(|(name, _)| name.clone());
-        let mut next_name = || names.next().unwrap_or_default();
+        let mut names = names.iter().cloned();
+        let mut next_name = || {
+            names
+                .next()
+                .expect("one name for each JSON expansion column")
+        };
         if source.each {
             values.push((next_name(), key.map_or(Value::Null, Value::String)));
         }
@@ -340,7 +349,7 @@ fn entry_bytes(
         Element::Tree(value) => cassie_runtime::accounted::json::retained_bytes(value)?,
     };
     let key = entry.key.as_ref().map_or(0, String::capacity);
-    let slots = columns.saturating_mul(size_of::<(String, Value)>() + 32);
+    let slots = columns.saturating_mul(size_of::<(ColumnName, Value)>() + 32);
     Ok(size_of::<BatchRow>()
         .saturating_add(slots)
         .saturating_add(key)

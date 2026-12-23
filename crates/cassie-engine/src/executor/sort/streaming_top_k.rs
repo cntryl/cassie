@@ -4,8 +4,8 @@ use std::mem::size_of;
 use std::num::NonZeroUsize;
 
 use super::{
-    compare_top_candidates, push_top_candidate, sort_allocation_error, typed, EvalInput,
-    TopCandidate,
+    compare_top_candidates, push_top_candidate, ranks_below_worst, sort_allocation_error, typed,
+    EvalInput, SortRetentionContext, TopCandidate,
 };
 use crate::executor::batch::BatchRow;
 use crate::executor::typed_batch::relational_diagnostics;
@@ -40,15 +40,23 @@ impl<'a> StreamingTopK<'a> {
     }
 
     pub(crate) fn push(&mut self, row: BatchRow) -> Result<(), QueryError> {
-        let candidate = self.admit_candidate(row)?;
-        push_top_candidate(&mut self.candidates, self.max_candidates.get(), candidate);
+        if let Some(candidate) = self.admit_candidate(row)? {
+            push_top_candidate(&mut self.candidates, self.max_candidates.get(), candidate);
+        }
         Ok(())
     }
 
-    fn admit_candidate(&mut self, row: BatchRow) -> Result<TopCandidate, QueryError> {
+    /// `None` for a row that ranks below every one of a full window's.
+    fn admit_candidate(&mut self, row: BatchRow) -> Result<Option<TopCandidate>, QueryError> {
         self.controls.check_interruption()?;
+        let key = typed::streaming_direct_key(&row, &self.eval, self.controls)?;
+        if self.candidates.len() == self.max_candidates.get()
+            && ranks_below_worst(&self.candidates, &key)
+        {
+            return Ok(None);
+        }
         let candidate = TopCandidate {
-            key: typed::streaming_direct_key(&row, &self.eval, self.controls)?,
+            key: key.with_tie(&row, self.controls, &SortRetentionContext::default())?,
             row,
         };
         if self.candidates.len() < self.max_candidates.get()
@@ -56,7 +64,7 @@ impl<'a> StreamingTopK<'a> {
         {
             self.grow_heap()?;
         }
-        Ok(candidate)
+        Ok(Some(candidate))
     }
 
     #[cfg(test)]

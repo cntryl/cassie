@@ -214,9 +214,45 @@ impl Midge {
 }
 
 const DOCUMENT_WRITE_BATCH_ATTEMPTS: u32 = 400;
+/// Memory storage flushes nothing, so only a reader that lets go of
+/// superseded rows can make room.
+const FULL_MEMORY_ATTEMPTS: u32 = 8;
 const WRITE_CONFLICT_ATTEMPTS: u32 = 8;
 const WRITE_STALL_BACKOFF_STEP: Duration = Duration::from_millis(5);
 const WRITE_STALL_MAX_DELAY: Duration = Duration::from_millis(250);
+
+impl Midge {
+    /// How long to wait before a write that failed with `error` is tried
+    /// again.
+    ///
+    /// # Errors
+    /// Returns the error to report when trying again cannot help.
+    pub(in crate::adapter) fn document_write_retry(
+        &self,
+        error: CassieError,
+        attempts: u32,
+    ) -> Result<Duration, CassieError> {
+        if self.uses_memory_storage()
+            && attempts >= FULL_MEMORY_ATTEMPTS
+            && error.storage_retry_kind() == Some(StorageRetryKind::WriteStall)
+        {
+            let memory = self.native_memory_configuration();
+            // The automatic memtable size is a third of the budget, about the
+            // most that starts. Only one set well below it can grow alone.
+            let (setting, now) = if memory.flush_threshold < memory.total / 4 {
+                ("CASSIE_STORAGE_MEMTABLE_SIZE_BYTES", memory.flush_threshold)
+            } else {
+                ("CASSIE_STORAGE_MEMORY_BUDGET_BYTES", memory.total)
+            };
+            return Err(CassieError::ResourceLimit(format!(
+                "memory storage is full: its rows and indexes reached {} bytes; raise {setting} \
+                 (now {now}) or use local storage",
+                memory.flush_threshold.saturating_mul(2)
+            )));
+        }
+        document_write_retry_delay(&error, attempts).ok_or(error)
+    }
+}
 
 /// Returns how long to wait before retrying a failed document write batch, or
 /// `None` when the failure must be returned to the caller.

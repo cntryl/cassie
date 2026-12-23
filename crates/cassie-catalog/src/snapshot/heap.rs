@@ -141,10 +141,7 @@ impl<C: SnapshotControls> HeapBytes<C> for serde_json::Value {
             Self::String(value) => value.heap_bytes(controls),
             Self::Array(values) => values.heap_bytes(controls),
             Self::Object(values) => values.iter().try_fold(
-                mul(
-                    values.len().max(1),
-                    cassie_core::request::accounted::json::JSON_MAP_ENTRY_BYTES,
-                )?,
+                cassie_core::request::accounted::json::retained_map_bytes(values.len())?,
                 |bytes, (key, value)| {
                     add(
                         add(bytes, key.heap_bytes(controls)?)?,

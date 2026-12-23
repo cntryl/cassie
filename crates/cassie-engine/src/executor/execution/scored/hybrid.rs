@@ -1,4 +1,5 @@
 use crate::midge::fulltext::FulltextRequestReads;
+use crate::types::ColumnName;
 use cassie_storage::adapter::QueryStorageRequest;
 
 use super::{
@@ -651,6 +652,7 @@ fn fetch_hybrid_candidate_rows<'a>(
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
     let mut rows = Vec::new();
+    let template = scan::RowTemplate::projected(&fields, Some(request.context.schema));
     let mut candidate_row_fetches = 0usize;
     for id in text_ids.filter(|id| request.vector_ids.contains(*id)) {
         candidate_row_fetches += 1;
@@ -666,7 +668,7 @@ fn fetch_hybrid_candidate_rows<'a>(
         let (document, mut document_memory) = document.into_parts();
         let row_bytes = projected_hybrid_row_bytes(&document, &fields);
         document_memory.try_grow(row_bytes)?;
-        let row = scan::projected_document_to_row(&document, &fields, Some(request.context.schema));
+        let row = template.document_row(&document);
         let row = scan::hydrate_character_arrays(row, request.controls)?;
         retrieval_memory.push(document_memory);
         rows.push(row);
@@ -737,6 +739,7 @@ fn prefilter_hybrid_rows(
     };
     let mut rows = Vec::new();
     let mut memory = Vec::new();
+    let template = scan::RowTemplate::projected(&fields, Some(context.schema));
     loop {
         let accounted = cursor
             .next_accounted_documents(&cassie.midge, batch::DEFAULT_BATCH_SIZE, controls)
@@ -748,7 +751,7 @@ fn prefilter_hybrid_rows(
             let (document, reservation) = document.into_parts();
             let mut reservation = QueryMemoryReservation::from_core(reservation);
             reservation.try_grow(projected_hybrid_row_bytes(&document, &fields))?;
-            let row = scan::projected_document_to_row(&document, &fields, Some(context.schema));
+            let row = template.document_row(&document);
             let row = scan::hydrate_character_arrays(row, controls)?;
             memory.push(reservation);
             rows.push(row);
@@ -807,7 +810,7 @@ fn projected_hybrid_row_bytes(
     let entries = fields.len().saturating_add(1);
     std::mem::size_of::<BatchRow>()
         .saturating_add(std::mem::size_of::<QueryMemoryReservation>())
-        .saturating_add(entries.saturating_mul(std::mem::size_of::<(String, Value)>()))
+        .saturating_add(entries.saturating_mul(std::mem::size_of::<(ColumnName, Value)>()))
         .saturating_add(document.id.len())
         .saturating_add(fields.iter().map(String::len).sum::<usize>())
         .saturating_add(json_retained_bytes(&document.payload))

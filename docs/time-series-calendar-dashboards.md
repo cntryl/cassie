@@ -213,11 +213,10 @@ recent observed sum, an observed all-NULL bucket resets the carry to NULL, and o
 cannot carry into another device.
 
 The result grid contains one row per device per included boundary. Bound the number of devices and
-the requested interval so this product stays within Cassie's configured
-`CassieRuntimeConfig.limits.max_result_rows` (default 100,000 rows). Exceeding the result-row
-limit returns SQLSTATE `54000`; the prepared pgwire contract returns no partial `DataRow` frames.
-The server setting `CASSIE_MAX_RESULT_ROWS` controls this cap. Normal query memory and deadline
-limits (`CASSIE_QUERY_MEMORY_BUDGET_BYTES` and `CASSIE_QUERY_TIMEOUT_MS`) also apply. Calendar
+the requested interval so this product fits the query memory budget. The server setting
+`CASSIE_MAX_RESULT_ROWS` adds a limit on result rows; none applies by default. Exceeding either
+returns SQLSTATE `54000`; the prepared pgwire contract returns no partial `DataRow` frames. Normal
+query memory and deadline limits (`CASSIE_QUERY_MEMORY_BUDGET_BYTES` and `CASSIE_QUERY_TIMEOUT_MS`) also apply. Calendar
 queries do not bypass those limits.
 
 For indexed reads, keep each device's direct half-open timestamp predicate in its own materialized

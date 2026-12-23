@@ -902,7 +902,7 @@ mod tests {
         };
         let rows = [3.0, 1.0, 2.0].map(|value| {
             crate::executor::batch::BatchRow::new(vec![(
-                "value".to_owned(),
+                "value".into(),
                 crate::types::Value::Float64(value),
             )])
         });

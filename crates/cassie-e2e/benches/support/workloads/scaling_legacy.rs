@@ -422,30 +422,17 @@ pub fn prepare_projection_repair(context: &BenchContext) {
         .into_iter()
         .next()
         .expect("scaling projection row hash");
-    let row_hash_key = context
-        .cassie
-        .midge
-        .raw_scan_prefix(StorageFamily::Data, b"")
-        .expect("scan scaling projection row hash")
-        .into_iter()
-        .find_map(|(key, value)| {
-            let record = serde_json::from_slice::<RowHashRecord>(&value).ok()?;
-            (record.collection == *output_collection && record.row_id == row_hash.row_id)
-                .then_some(key)
-        })
-        .expect("scaling projection row hash key");
     row_hash.state = StoredHashState::Stale;
+    let (row_hash_key, row_hash_value) = row_hash
+        .stored_entry()
+        .expect("scaling projection row hash entry");
     let mut tx = context
         .cassie
         .midge
         .data_tx(cntryl_midge::TransactionMode::ReadWrite)
         .expect("open scaling projection corruption transaction");
-    tx.put(
-        row_hash_key,
-        serde_json::to_vec(&row_hash).expect("encode corrupted scaling projection row hash"),
-        None,
-    )
-    .expect("write corrupted scaling projection row hash");
+    tx.put(row_hash_key, row_hash_value, None)
+        .expect("write corrupted scaling projection row hash");
     tx.commit(cntryl_midge::WriteOptions::sync())
         .expect("commit corrupted scaling projection row hash");
     let verification = context

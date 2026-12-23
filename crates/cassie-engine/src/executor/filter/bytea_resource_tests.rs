@@ -2,6 +2,7 @@
 use super::{evaluate as evaluate_with_context, Value};
 use crate::config::CassieRuntimeLimits;
 use crate::sql::ast::FunctionCall;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -14,7 +15,7 @@ fn evaluate(
         name: name.to_owned(),
         ..FunctionCall::default()
     };
-    let row: &[(String, Value)] = &[];
+    let row: &[(ColumnName, Value)] = &[];
     evaluate_with_context(name, &function, row, args, controls)
 }
 

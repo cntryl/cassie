@@ -5,6 +5,7 @@ use super::{
 };
 mod compression;
 pub(super) mod field_selection;
+pub(crate) use compression::decoded_json_field_bytes;
 pub(crate) use compression::logical_len as column_payload_logical_len;
 mod pruning;
 pub use pruning::ColumnPruningSnapshot;

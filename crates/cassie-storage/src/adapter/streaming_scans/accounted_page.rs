@@ -170,7 +170,7 @@ pub(crate) fn provisional_document_bytes(
     projection: Option<&HashSet<String>>,
     include_historical_aliases: bool,
     raw_key_bytes: usize,
-    raw_value_bytes: usize,
+    raw_value: impl StoredValue,
 ) -> Result<usize, CassieError> {
     provisional_page_bytes(
         &mut None,
@@ -178,13 +178,45 @@ pub(crate) fn provisional_document_bytes(
         projection,
         include_historical_aliases,
         raw_key_bytes,
-        raw_value_bytes,
+        raw_value,
     )
+}
+
+/// The stored bytes that a decode is admitted for.
+pub(crate) trait StoredValue: Copy {
+    fn size(self) -> usize;
+
+    /// The bound for a JSON column among the bytes.
+    fn decoded_json_bytes(self) -> Result<usize, CassieError>;
+}
+
+impl StoredValue for &[u8] {
+    fn size(self) -> usize {
+        self.len()
+    }
+
+    fn decoded_json_bytes(self) -> Result<usize, CassieError> {
+        Ok(json::embedded_text_bytes(self)?)
+    }
+}
+
+/// Bytes of a known length that are not at hand.
+impl StoredValue for usize {
+    fn size(self) -> usize {
+        self
+    }
+
+    fn decoded_json_bytes(self) -> Result<usize, CassieError> {
+        Ok(json::serialized_decode_bytes(self)?)
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct ProvisionalTerms {
+    /// The largest expansion of a column other than JSON.
     expansion_factor: usize,
+    /// The most output names of one JSON column.
+    json_names: usize,
     field_overhead: usize,
 }
 
@@ -199,18 +231,27 @@ pub(crate) fn provisional_page_bytes(
     projection: Option<&HashSet<String>>,
     include_historical_aliases: bool,
     raw_key_bytes: usize,
-    raw_value_bytes: usize,
+    raw_value: impl StoredValue,
 ) -> Result<usize, CassieError> {
     if let Some(terms) = terms {
-        let decoded_payload = checked_mul(raw_value_bytes, terms.expansion_factor)?;
+        let decoded_payload = terms.decoded_payload(raw_value)?;
         return provisional_total(raw_key_bytes, decoded_payload, terms.field_overhead);
     }
     #[cfg(test)]
     TERM_BUILDS.set(TERM_BUILDS.get() + 1);
 
+    let is_json = |data_type: &DataType| matches!(data_type, DataType::Json | DataType::Jsonb);
+    let json_names = row_schema
+        .fields
+        .iter()
+        .filter(|field| is_json(&field.data_type))
+        .map(|field| decoded_field_name_count(field, projection, include_historical_aliases))
+        .max()
+        .unwrap_or(0);
     let expansion_factor = row_schema
         .fields
         .iter()
+        .filter(|field| !is_json(&field.data_type))
         .map(|field| {
             let output_names =
                 decoded_field_name_count(field, projection, include_historical_aliases);
@@ -219,12 +260,13 @@ pub(crate) fn provisional_page_bytes(
         .try_fold(0usize, |largest, factor| {
             factor.map(|factor| largest.max(factor))
         })?;
-    let decoded_payload = checked_mul(raw_value_bytes, expansion_factor)?;
-    let field_overhead = row_schema.fields.iter().try_fold(0usize, |bytes, field| {
+    let mut entries = 0usize;
+    let names = row_schema.fields.iter().try_fold(0usize, |bytes, field| {
         let output_names = decoded_field_name_count(field, projection, include_historical_aliases);
         if output_names == 0 {
             return Ok(bytes);
         }
+        entries = checked_add(entries, output_names)?;
         let aliases = if include_historical_aliases {
             field
                 .aliases
@@ -243,20 +285,35 @@ pub(crate) fn provisional_page_bytes(
         } else {
             0
         };
-        let entry_overhead = checked_mul(json::JSON_MAP_ENTRY_BYTES, output_names)?;
-        checked_add(
-            bytes,
-            entry_overhead
-                .saturating_add(field.name.len())
-                .saturating_add(aliases),
-        )
+        checked_add(bytes, checked_add(field.name.len(), aliases)?)
     })?;
-    let total = provisional_total(raw_key_bytes, decoded_payload, field_overhead)?;
-    *terms = Some(ProvisionalTerms {
+    let field_overhead = if entries == 0 {
+        0
+    } else {
+        checked_add(json::retained_map_bytes(entries)?, names)?
+    };
+    let resolved = ProvisionalTerms {
         expansion_factor,
+        json_names,
         field_overhead,
-    });
+    };
+    let decoded_payload = resolved.decoded_payload(raw_value)?;
+    let total = provisional_total(raw_key_bytes, decoded_payload, field_overhead)?;
+    *terms = Some(resolved);
     Ok(total)
+}
+
+impl ProvisionalTerms {
+    fn decoded_payload(self, raw_value: impl StoredValue) -> Result<usize, CassieError> {
+        let columns = checked_mul(raw_value.size(), self.expansion_factor)?;
+        if self.json_names == 0 {
+            return Ok(columns);
+        }
+        checked_add(
+            columns,
+            checked_mul(raw_value.decoded_json_bytes()?, self.json_names)?,
+        )
+    }
 }
 
 fn provisional_total(
@@ -397,14 +454,14 @@ mod tests {
             r#""Old.Dot""#.to_owned(),
             "gone".to_owned(),
         ]);
-        let entry = super::json::JSON_MAP_ENTRY_BYTES;
+        let entry = super::json::retained_map_bytes(1).expect("one node");
         let base = size_of::<AccountedDocument>() + size_of::<serde_json::Value>();
         // Each selected field charges its current name once plus projected aliases.
         // Retirement records the retired spelling itself as a historical alias.
         for (projection, historical, factor, overhead) in [
             (None, false, 3, entry + 4),
             (Some(&all), false, 3, entry + 4),
-            (Some(&all), true, 6, 3 * entry + 4 + 7 + 4 + 4),
+            (Some(&all), true, 6, entry + 4 + 7 + 4 + 4),
             (Some(&old), true, 3, entry + 4 + 7),
             (Some(&old), false, 0, 0),
             (Some(&retired), true, 2, entry + 4 + 4),
@@ -440,7 +497,7 @@ mod tests {
         });
         let fixed = size_of::<AccountedDocument>()
             + size_of::<serde_json::Value>()
-            + super::json::JSON_MAP_ENTRY_BYTES
+            + super::json::retained_map_bytes(1).expect("one node")
             + 1;
         let mut terms = None;
 

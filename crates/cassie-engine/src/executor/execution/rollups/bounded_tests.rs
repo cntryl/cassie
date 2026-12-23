@@ -339,7 +339,7 @@ impl Fixture {
             let payload = Value::Object(
                 row.into_entries()
                     .into_iter()
-                    .map(|(name, value)| (name, value_to_json(value).unwrap()))
+                    .map(|(name, value)| (name.into(), value_to_json(value).unwrap()))
                     .collect(),
             );
             (stable_rollup_row_id(&meta, &payload).unwrap(), payload)

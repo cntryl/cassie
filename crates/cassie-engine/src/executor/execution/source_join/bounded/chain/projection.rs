@@ -228,9 +228,9 @@ impl Chain<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter();
-        self.first.projection = projections.next().flatten();
+        self.first.set_projection(projections.next().flatten());
         for (probe, projection) in self.probes.iter_mut().zip(projections) {
-            probe.relation.projection = projection;
+            probe.relation.set_projection(projection);
         }
         Ok(())
     }

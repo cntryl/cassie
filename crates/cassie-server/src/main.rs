@@ -74,7 +74,7 @@ fn run_process() -> Result<(), ServerFailure> {
         let opened = server_storage::open_with_retry(
             move || open_server_attempt(&data_dir, storage_config.clone(), cloud_flush_cap),
             stop.as_mut(),
-            server_storage::CLOUD_WRITER_LEASE_GRACE,
+            server_storage::WRITER_LEASE_GRACE,
         )
         .await?;
         let Some(opened) = opened else {

@@ -1,20 +1,22 @@
 //! Early evaluation of WHERE conjuncts for inner joins whose right side is a lateral
-//! generated set-returning source.
+//! generated set-returning source or a lateral subquery.
 //!
 //! An inner-join `ON` conjunct is equivalent to a `WHERE` conjunct, and one that reads only
-//! preserved-side columns can run before the set-returning function expands that row. A left
-//! join may receive a conjunct that reads only its preserved side: a row that fails it is
-//! null-extended without expansion and the `WHERE` then removes it. Only simple,
+//! preserved-side columns can run before the lateral side runs for that row. A left join may
+//! receive a conjunct that reads only its preserved side: a row that fails it is
+//! null-extended without running the lateral side and the `WHERE` then removes it. Only simple,
 //! side-effect-free expressions qualify; the original `WHERE` stays in place.
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource};
 
-fn is_lateral_generated(source: &QuerySource) -> bool {
+/// Whether `source` is a lateral source that a filter should spare rows.
+fn runs_for_each_row(source: &QuerySource) -> bool {
     match source {
-        QuerySource::Aliased { source, .. } => is_lateral_generated(source),
+        QuerySource::Aliased { source, .. } => runs_for_each_row(source),
         QuerySource::TableFunction {
             function, lateral, ..
         } => *lateral && crate::sql::table_sources::is_generated(&function.name),
+        QuerySource::Subquery { lateral, .. } => *lateral,
         _ => false,
     }
 }
@@ -108,7 +110,7 @@ pub(crate) fn simple_columns<'a>(expr: &'a Expr, out: &mut Vec<&'a str>) -> bool
 }
 
 /// Copies eligible `WHERE` conjuncts into the `ON` of every cross, inner or left join on the
-/// left spine of the plan source whose right side is a lateral generated source. A cross join
+/// left spine of the plan source whose right side is such a lateral source. A cross join
 /// becomes an inner join; a left join only receives conjuncts that read its preserved side.
 pub(crate) fn push_into_lateral_join(plan: &mut LogicalPlan) {
     let Some(filter) = &plan.filter else {
@@ -129,7 +131,7 @@ pub(crate) fn pushed_source(
     outer: &dyn Fn(&str) -> bool,
 ) -> Option<QuerySource> {
     let filter = plan.filter.as_ref()?;
-    if !has_lateral_generated_join(&plan.source) {
+    if !has_lateral_join(&plan.source) {
         return None;
     }
     let mut terms = Vec::new();
@@ -140,12 +142,10 @@ pub(crate) fn pushed_source(
     push_terms(&mut source, &terms, &scope, outer).then_some(source)
 }
 
-/// Whether the left spine of `source` holds a join onto a lateral generated source.
-fn has_lateral_generated_join(source: &QuerySource) -> bool {
+/// Whether the left spine of `source` holds a join onto such a lateral source.
+fn has_lateral_join(source: &QuerySource) -> bool {
     match source {
-        QuerySource::Join { left, right, .. } => {
-            is_lateral_generated(right) || has_lateral_generated_join(left)
-        }
+        QuerySource::Join { left, right, .. } => runs_for_each_row(right) || has_lateral_join(left),
         _ => false,
     }
 }
@@ -180,7 +180,7 @@ fn push_terms(
         return false;
     }
     let mut changed = false;
-    if is_lateral_generated(right) {
+    if runs_for_each_row(right) {
         let mut own = Vec::new();
         if matches!(kind, JoinKind::Left) {
             // A conjunct that reads the nullable side must stay above the outer join.

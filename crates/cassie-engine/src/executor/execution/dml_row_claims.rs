@@ -32,7 +32,7 @@ use cassie_runtime::memory::retained::{add, mul};
 
 #[path = "dml_row_claims/publication.rs"]
 mod publication;
-pub(super) use publication::{RowMutation, RowWaitContext};
+pub(in crate::executor::execution) use publication::{RowMutation, RowWaitContext};
 
 #[cfg(test)]
 #[path = "dml_row_claim_memory_tests.rs"]
@@ -138,6 +138,16 @@ pub(super) fn reserve_target_ids(
         Ok::<_, QueryError>(add(bytes, id.capacity())?)
     })?;
     Ok(controls.reserve_query_memory(bytes)?)
+}
+
+impl RowClaim {
+    /// Releases everything `owner` claims when dropped.
+    pub(in crate::executor::execution) const fn new(
+        waits: Arc<TransactionUniqueWaits>,
+        owner: Uuid,
+    ) -> Self {
+        Self { waits, owner }
+    }
 }
 
 impl Drop for RowClaim {
@@ -348,12 +358,14 @@ fn initial_delete_join(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<AdmittedJoin, QueryError> {
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls,
+        children: &children,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -392,12 +404,14 @@ pub(in crate::executor::execution) fn admit_merge_rows(
         user_functions,
         controls,
         |controls, _| {
+            let children = super::dml_referential_actions::ChildRows::default();
             let scope = ExecutionScope {
                 cassie,
                 session,
                 params,
                 user_functions,
                 controls,
+                children: &children,
             };
             let (schema, qualifier) =
                 joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;

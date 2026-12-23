@@ -18,7 +18,7 @@ use crate::executor::scan::conversion;
 use crate::executor::typed_batch::TypedBatch;
 use crate::executor::QueryError;
 use crate::runtime::OperatorWorkerGuard;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_storage::adapter::QueryStorageRequest;
@@ -46,7 +46,7 @@ pub(crate) enum Partitioning<'scan> {
 pub(crate) struct PartitionedScan<'scan> {
     source: &'scan AuthoritativeSource,
     cassie: &'scan Cassie,
-    schema: &'scan [(String, DataType)],
+    schema: &'scan [(ColumnName, DataType)],
     controls: &'scan QueryExecutionControls,
     workers: usize,
     // Released after the last wave, even on failure.
@@ -66,7 +66,7 @@ impl AuthoritativeSource {
     pub(in crate::executor::scan::typed) fn partitioning<'scan>(
         &'scan mut self,
         cassie: &'scan Cassie,
-        schema: &'scan [(String, DataType)],
+        schema: &'scan [(ColumnName, DataType)],
         requested: usize,
         controls: &'scan QueryExecutionControls,
     ) -> Result<Partitioning<'scan>, QueryError> {
@@ -251,6 +251,6 @@ const _: () = shared::<AuthoritativeSource>();
 const _: () = shared::<Cassie>();
 const _: () = shared::<QueryExecutionControls>();
 const _: () = shared::<cassie_storage::adapter::ColumnVectorReader>();
-const _: () = shared::<Vec<(String, DataType)>>();
+const _: () = shared::<Vec<(ColumnName, DataType)>>();
 const fn sent<T: Send>() {}
 const _: () = sent::<TypedBatch>();

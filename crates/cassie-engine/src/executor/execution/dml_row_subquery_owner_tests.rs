@@ -21,7 +21,7 @@ fn row(values: Vec<Value>) -> BatchRow {
         values
             .into_iter()
             .enumerate()
-            .map(|(i, value)| (i.to_string(), value))
+            .map(|(i, value)| (i.to_string().into(), value))
             .collect(),
     )
 }

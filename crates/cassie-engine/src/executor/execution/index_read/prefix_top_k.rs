@@ -41,8 +41,8 @@ pub(super) fn try_execute(
     let identifier_bytes = scan::identifier_scratch_bytes(longest_reference, schema.as_ref())?;
     let mut identifier_scratch = None;
     let owner_bytes = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
-    let lookup_bytes = scan::projected_lookup_bytes(&spec.scan_fields, schema.as_ref())?;
-    let row_overhead = add(lookup_bytes, owner_bytes)?;
+    let template = scan::RowTemplate::projected(&spec.scan_fields, schema.as_ref());
+    let _template_memory = controls.reserve_query_memory(template.shared_bytes()?)?;
     let eval = sort::EvalInput {
         order: &plan.order,
         projection: &plan.projection,
@@ -67,12 +67,11 @@ pub(super) fn try_execute(
             if identifier_scratch.is_none() {
                 identifier_scratch = Some(controls.reserve_query_memory(identifier_bytes)?);
             }
-            let row_bytes =
-                scan::projected_row_bytes(&document, &spec.scan_fields, schema.as_ref())?;
-            let memory = controls.reserve_query_memory(add(row_bytes, row_overhead)?)?;
-            let row =
-                scan::projected_document_to_row(&document, &spec.scan_fields, schema.as_ref())
-                    .with_query_memory(Some(Arc::new(memory)));
+            let row_bytes = template.document_bytes(&document)?;
+            let memory = controls.reserve_query_memory(add(row_bytes, owner_bytes)?)?;
+            let row = template
+                .document_row(&document)
+                .with_query_memory(Some(Arc::new(memory)));
             let row = scan::hydrate_character_arrays(row, controls)?;
             top.push(row)?;
             visited = visited.saturating_add(1);

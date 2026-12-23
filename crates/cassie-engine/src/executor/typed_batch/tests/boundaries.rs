@@ -8,8 +8,8 @@ pub(super) fn scalar_bag(
     (0..columns[0].len())
         .filter_map(|index| {
             let row = crate::executor::batch::BatchRow::from_projected_values(vec![
-                ("n".to_owned(), columns[0][index].clone()),
-                ("flag".to_owned(), columns[1][index].clone()),
+                ("n".into(), columns[0][index].clone()),
+                ("flag".into(), columns[1][index].clone()),
             ]);
             let truth = crate::executor::filter::evaluate_expr_value(
                 &row,

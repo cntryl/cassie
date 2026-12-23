@@ -24,9 +24,9 @@ fn should_preserve_bound_conditional_float_values_through_typed_scalar_projectio
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("n".to_owned(), DataType::BigInt),
-            ("f".to_owned(), DataType::Float),
-            ("flag".to_owned(), DataType::Boolean),
+            ("n".into(), DataType::BigInt),
+            ("f".into(), DataType::Float),
+            ("flag".into(), DataType::Boolean),
         ],
         &[
             vec![Value::Int64(9_007_199_254_740_993), Value::Int64(1)],
@@ -74,9 +74,9 @@ fn should_preserve_bound_conditional_float_values_through_typed_scalar_projectio
     assert_eq!(
         rows[0].entries(),
         &[
-            ("a".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
-            ("b".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
-            ("c".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
+            ("a".into(), Value::Float64(9_007_199_254_740_992.0)),
+            ("b".into(), Value::Float64(9_007_199_254_740_992.0)),
+            ("c".into(), Value::Float64(9_007_199_254_740_992.0)),
         ]
     );
     assert_eq!(

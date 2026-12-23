@@ -151,6 +151,15 @@ impl CassieSession {
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let transaction = self.transaction.lock();
+        let history = transaction
+            .repeatable_read
+            .as_ref()
+            .and_then(|owner| owner.history.as_ref())
+            .ok_or_else(|| {
+                CassieError::Unsupported(
+                    "REPEATABLE READ publication requires its retained row history".to_owned(),
+                )
+            })?;
         let rows = transaction.writes.iter().flat_map(|(collection, changes)| {
             let relation_id = catalog.collection_storage_id(collection);
             changes.keys().map(move |id| {
@@ -166,7 +175,7 @@ impl CassieSession {
             })
         });
         fence
-            .validate_rows(rows, &controls.storage_request())
+            .validate_rows(rows, history, &controls.storage_request())
             .map_err(CassieError::from)
     }
 

@@ -406,6 +406,37 @@ fn should_restrict_pg_table_visibility_to_search_path() {
 }
 
 #[test]
+fn should_find_whether_a_table_is_visible_from_its_oid_alone() {
+    // Arrange
+    let cassie = new_in_memory_cassie().expect("fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", Some("postgres".to_owned()));
+    let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    run("CREATE TABLE teams (id BIGINT PRIMARY KEY)");
+    run("CREATE TABLE shadowed (id BIGINT PRIMARY KEY)");
+    run("CREATE SCHEMA other");
+    run("CREATE TABLE other.hidden (id BIGINT PRIMARY KEY)");
+    run("CREATE TABLE other.shadowed (id BIGINT PRIMARY KEY)");
+    let visible = "pg_table_is_visible(c.oid) AND c.relkind = 'r'";
+    let alone = format!("SELECT c.relname FROM pg_class c WHERE {visible} ORDER BY c.relname");
+    let joined = format!(
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE {visible} ORDER BY c.relname"
+    );
+
+    // Act
+    let alone = run(&alone);
+    let joined = run(&joined);
+    let missing = run("SELECT pg_table_is_visible(1::oid), pg_table_is_visible(NULL)");
+
+    // Assert
+    let names = ["shadowed", "teams"].map(|name| vec![Value::String(name.to_owned())]);
+    assert_eq!(alone.rows(), names);
+    assert_eq!(joined.rows(), names);
+    assert_eq!(missing.rows(), [[Value::Null, Value::Null]]);
+}
+
+#[test]
 fn should_reject_relation_creation_in_system_schemas() {
     // Arrange
     let cassie = new_in_memory_cassie().unwrap();

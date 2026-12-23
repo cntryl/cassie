@@ -16,6 +16,7 @@ pub fn namespace(
         reserved_identity,
         hidden: Vec::new(),
         qualifier_only: false,
+        nullable: false,
     }
 }
 

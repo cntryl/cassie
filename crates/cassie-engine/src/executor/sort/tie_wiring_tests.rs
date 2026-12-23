@@ -53,21 +53,25 @@ fn should_build_extreme_bound_tie_with_owned_sort_key_at_measured_budget() {
             &SortRetentionContext::default(),
             Some(&baseline),
         )
+        .and_then(|key| key.with_tie(&row, &baseline, &SortRetentionContext::default()))
         .expect("sort key");
     let peak = baseline.peak_query_memory_bytes();
     // Assert
-    assert_eq!(key.tie_key, "[2147483646:2147483646][7]");
-    assert!(baseline.current_query_memory_bytes() >= key.tie_key.capacity());
+    let tie_key = key.tie_key.as_ref().expect("tie text");
+    assert_eq!(tie_key, "[2147483646:2147483646][7]");
+    assert!(baseline.current_query_memory_bytes() >= tie_key.capacity());
     drop(key);
     assert_eq!(baseline.current_query_memory_bytes(), 0);
     for (budget, succeeds) in [(peak, true), (peak - 1, false)] {
         let controls = controls(budget);
-        let result = eval.row_key_with_context(
-            &row,
-            &order,
-            &SortRetentionContext::default(),
-            Some(&controls),
-        );
+        let result = eval
+            .row_key_with_context(
+                &row,
+                &order,
+                &SortRetentionContext::default(),
+                Some(&controls),
+            )
+            .and_then(|key| key.with_tie(&row, &controls, &SortRetentionContext::default()));
         assert_eq!(result.is_ok(), succeeds);
         drop(result);
         assert_eq!(controls.current_query_memory_bytes(), 0);

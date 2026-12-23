@@ -1,6 +1,7 @@
 //! A step in a terminal-only DISTINCT chain can use a verified integer
 //! directly. A declined hit still belongs to the ordinary row converter.
 
+use crate::types::ColumnName;
 use std::mem::size_of;
 
 use crate::types::row_identity::is_row_identity_column;
@@ -67,7 +68,7 @@ impl Shape {
     ) -> Result<Self, CassieError> {
         let relation = &probe.relation;
         if !relation.predicates.is_empty()
-            || !matches!(relation.qualifiers.as_slice(), [only] if only == &relation.qualifier)
+            || !matches!(relation.rows.borrow().qualifiers(), [only] if only == &relation.qualifier)
         {
             return Ok(Self::General);
         }
@@ -110,7 +111,7 @@ impl Shape {
         }
         let slots = mul(
             fields.len(),
-            size_of::<(String, Value)>() + size_of::<(String, usize)>(),
+            size_of::<(ColumnName, Value)>() + size_of::<(String, usize)>(),
         )?;
         let fixed = add(
             add(slots, names)?,
@@ -228,8 +229,8 @@ fn emit(
             alias.push_str(&relation.qualifier);
             alias.push('.');
             alias.push_str(name);
-            aliases.push((alias, entries.len()));
-            entries.push((name.clone(), value));
+            aliases.push((alias.into(), entries.len()));
+            entries.push((name.into(), value));
         }
         BatchRow::with_aliases(entries, aliases)
     })?;

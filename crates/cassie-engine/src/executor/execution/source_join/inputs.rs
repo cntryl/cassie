@@ -545,6 +545,7 @@ pub(in crate::executor::execution) fn indexes_that_can_name_joined_rows(
         params,
         parameter_type_oids: &[],
         controls,
+        columns: None,
     };
     let mut indexes = BTreeSet::new();
     for table in JoinInputs::of(&env, plan)
@@ -692,7 +693,7 @@ fn fails_for_nulls(env: &SourceExecutionEnv<'_>, condition: &Expr) -> bool {
     let mut columns = Vec::new();
     let mut condition = condition.clone();
     rename(&mut condition, &mut |name| {
-        columns.push((name.to_owned(), Value::Null));
+        columns.push((name.into(), Value::Null));
         Some(name.to_owned())
     });
     filter::eval_scalar(

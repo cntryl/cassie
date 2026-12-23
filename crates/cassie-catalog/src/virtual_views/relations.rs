@@ -3,7 +3,7 @@ use super::VirtualRow;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, SequenceMeta,
 };
-use cassie_core::types::{DataType, Value};
+use cassie_core::types::{ColumnName, DataType, Value};
 
 #[must_use]
 pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
@@ -205,7 +205,7 @@ fn sequence_row(sequence: &SequenceMeta) -> VirtualRow {
         flag("cycle", sequence.cycle),
         number("cache_size", sequence.cache),
         (
-            "last_value".to_owned(),
+            "last_value".into(),
             if sequence.is_called {
                 Value::Int64(sequence.current_value)
             } else {
@@ -235,15 +235,15 @@ fn bigint(name: &str) -> (String, DataType) {
 fn boolean(name: &str) -> (String, DataType) {
     (name.to_owned(), DataType::Boolean)
 }
-fn string(name: &str, value: impl Into<String>) -> (String, Value) {
-    (name.to_owned(), Value::String(value.into()))
+fn string(name: &str, value: impl Into<String>) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::String(value.into()))
 }
-fn null(name: &str) -> (String, Value) {
-    (name.to_owned(), Value::Null)
+fn null(name: &str) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::Null)
 }
-fn flag(name: &str, value: bool) -> (String, Value) {
-    (name.to_owned(), Value::Bool(value))
+fn flag(name: &str, value: bool) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::Bool(value))
 }
-fn number(name: &str, value: i64) -> (String, Value) {
-    (name.to_owned(), Value::Int64(value))
+fn number(name: &str, value: i64) -> (ColumnName, Value) {
+    (name.to_owned().into(), Value::Int64(value))
 }

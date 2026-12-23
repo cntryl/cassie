@@ -3,9 +3,23 @@ use std::mem::size_of;
 
 use super::{check_controls, relational::native_type, QueryError, TypedBatch};
 use crate::executor::batch::BatchRow;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
+
+/// Whether every value of `columns` is NULL or one native scalar per column.
+pub(crate) fn native_columns(
+    controls: &QueryExecutionControls,
+    rows: &[BatchRow],
+    columns: &[usize],
+) -> Result<bool, QueryError> {
+    for column in columns {
+        if infer_column(controls, rows, *column)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 pub(crate) fn from_rows(
     controls: &QueryExecutionControls,
@@ -23,7 +37,7 @@ pub(crate) fn from_rows(
             return Ok(None);
         }
     }
-    let inline = add(size_of::<Vec<Value>>(), size_of::<(String, DataType)>())?;
+    let inline = add(size_of::<Vec<Value>>(), size_of::<(ColumnName, DataType)>())?;
     let bytes = mul(
         columns.len(),
         add(inline, mul(rows.len(), size_of::<Value>())?)?,
@@ -34,7 +48,7 @@ pub(crate) fn from_rows(
     for column in columns {
         let data_type = infer_column(controls, rows, *column)?
             .expect("eligibility was established without modifying input");
-        schema.push((String::new(), data_type));
+        schema.push((ColumnName::from(""), data_type));
         let mut cells = Vec::with_capacity(rows.len());
         for row in rows {
             check_controls(controls)?;

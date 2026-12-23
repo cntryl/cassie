@@ -18,8 +18,8 @@ use super::dml_joined::{
 use super::dml_joined_update::{delete_target_row, update_target_row, RowChange};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::{
-    build_dml_result, check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
-    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
+    check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema,
+    DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{
@@ -41,7 +41,7 @@ struct MergeRun<'a> {
     subqueries: Subqueries<'a>,
     modified: HashSet<usize>,
     affected: usize,
-    returning: Vec<BatchRow>,
+    returning: ReturningRows<'a>,
 }
 
 pub(in crate::executor::execution) fn execute_merge(
@@ -68,12 +68,14 @@ pub(in crate::executor::execution) fn execute_merge(
         controls,
         admitted.and_then(|rows| rows.expression_read.as_deref()),
     )?;
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls: &statement_controls,
+        children: &children,
     };
     let captured_source;
     let join = admitted.map(|rows| rows.join.as_ref().expect("MERGE admission"));
@@ -104,6 +106,25 @@ pub(in crate::executor::execution) fn execute_merge(
     };
     let prepared_row_subqueries =
         prepare_merge_row_subqueries(&scope, statement, &outer_qualifiers)?;
+    let returning_schema = joined_returning_schema(
+        &schema,
+        &qualifier,
+        &source.fields,
+        statement.returning_aliases.as_ref(),
+        true,
+    );
+    let returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "MERGE",
+        controls,
+        statement_read_controls: &statement_controls,
+        returning_schema: Some(&returning_schema),
+    })?;
     let on = PairCondition::of(&scope, Some(&statement.on));
     let mut run = MergeRun {
         target: JoinedTarget::new(
@@ -121,36 +142,15 @@ pub(in crate::executor::execution) fn execute_merge(
         subqueries: merge_subqueries(statement, &prepared_row_subqueries),
         modified: HashSet::new(),
         affected: 0,
-        returning: Vec::new(),
+        returning,
     };
     if let Some(join) = join {
         run.apply_admitted_pairs(join)?;
     } else {
         run.apply_initial_pairs()?;
     }
-    let returning_schema = joined_returning_schema(
-        &schema,
-        &qualifier,
-        &run.source.fields,
-        statement.returning_aliases.as_ref(),
-        true,
-    );
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "MERGE",
-            controls,
-            statement_read_controls: &statement_controls,
-            returning_schema: Some(&returning_schema),
-        },
-        run.affected,
-        run.returning,
-    )
+    let affected = run.affected;
+    run.returning.finish(affected)
 }
 
 fn prepare_merge_statement(
@@ -427,14 +427,14 @@ impl<'a> MergeRun<'a> {
                     source_index,
                     Some(&change.before),
                     Some(&change.after),
-                );
+                )?;
             }
             MergeAction::Delete => {
                 let Some(before) = delete_target_row(&self.scope, &self.target, &row_id)? else {
                     return Ok(());
                 };
                 self.affected += 1;
-                self.push_returning("DELETE", &row_id, source_index, Some(&before), None);
+                self.push_returning("DELETE", &row_id, source_index, Some(&before), None)?;
             }
             MergeAction::DoNothing | MergeAction::Insert { .. } => {}
         }
@@ -482,6 +482,8 @@ impl<'a> MergeRun<'a> {
             self.scope.user_functions,
             self.scope.controls,
         )?;
+        // The new row can reference a target that a later source row deletes.
+        self.scope.children.forget();
         self.affected += 1;
         if !self.statement.returning.is_empty() {
             let stored = self
@@ -501,7 +503,7 @@ impl<'a> MergeRun<'a> {
                 Some(source_index),
                 None,
                 Some(&stored.payload),
-            );
+            )?;
         }
         Ok(())
     }
@@ -554,13 +556,13 @@ impl<'a> MergeRun<'a> {
         source_index: Option<usize>,
         before: Option<&serde_json::Value>,
         after: Option<&serde_json::Value>,
-    ) {
-        if self.statement.returning.is_empty() {
-            return;
+    ) -> Result<(), QueryError> {
+        if !self.returning.is_wanted() {
+            return Ok(());
         }
         let schema: &CollectionSchema = self.target.schema;
         let mut extras = vec![(
-            MERGE_ACTION_COLUMN.to_string(),
+            MERGE_ACTION_COLUMN.into(),
             Value::String(action.to_string()),
         )];
         extras.extend(row_image_entries(
@@ -579,6 +581,6 @@ impl<'a> MergeRun<'a> {
             self.source_row(source_index),
             extras,
         );
-        self.returning.push(row);
+        self.returning.push(row)
     }
 }

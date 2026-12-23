@@ -55,6 +55,8 @@ pub use copy_snapshot::{CheckpointStorageSnapshot, CopyStorageSnapshot, StagedCh
 mod index_cleanup_guard;
 pub use index_cleanup_guard::{IndexCleanupCommitGuard, IndexCleanupGateNames};
 
+#[path = "transactions/conflict_check.rs"]
+mod conflict_check;
 #[path = "transactions/mutation_error.rs"]
 mod mutation_error;
 #[path = "transactions/publication.rs"]
@@ -92,6 +94,7 @@ pub struct AdapterTransaction {
     index_relations: Vec<u64>,
     /// Where this read-only snapshot sits in its family's publications.
     epoch: Option<super::publication::SnapshotEpoch>,
+    conflicts: conflict_check::ConflictCheck,
     value_hooks: super::StorageValueHooks,
 }
 
@@ -123,6 +126,7 @@ impl AdapterTransaction {
             heap_ranges: false,
             index_relations: Vec::new(),
             epoch: None,
+            conflicts: conflict_check::ConflictCheck::default(),
             value_hooks,
         }
     }
@@ -145,6 +149,7 @@ impl AdapterTransaction {
             heap_ranges: false,
             index_relations: Vec::new(),
             epoch: None,
+            conflicts: conflict_check::ConflictCheck::default(),
             value_hooks,
         }
     }
@@ -224,6 +229,7 @@ impl AdapterTransaction {
         self.inner_mut()
             .delete_range(start_key.clone(), end_key.clone())
             .map_err(AdapterMutationError::Native)?;
+        self.conflicts.count(start_key.len(), end_key.len());
         self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key)
             || super::key_encoding::range_may_hold_scalar_index_entries(&start_key, &end_key);
         if self.stage_writes {
@@ -251,6 +257,7 @@ impl AdapterTransaction {
         };
         self.inner_mut()
             .put(key.clone(), value.clone(), ttl_seconds)?;
+        self.conflicts.count(key.len(), value.len());
         self.install_row_mutation(row_key);
         self.record_index_write(&key);
         if self.stage_writes {
@@ -270,6 +277,7 @@ impl AdapterTransaction {
             ExpectedStorageValue::Untracked
         };
         self.inner_mut().delete(key.clone())?;
+        self.conflicts.count(key.len(), 0);
         self.install_row_mutation(row_key);
         self.record_index_write(&key);
         if self.stage_writes {
@@ -285,18 +293,15 @@ impl AdapterTransaction {
         if !super::key_encoding::is_authoritative_row_key(key) {
             return Ok(None);
         }
-        if self.row_keys.is_none() {
-            let publication = self.publication.as_ref().ok_or_else(|| {
-                CassieError::Unsupported(
-                    "authoritative row mutation requires an observed publication owner".to_owned(),
-                )
-            })?;
-            self.row_keys = Some(publication.row_history.key_log()?);
-        }
-        self.row_keys
-            .as_mut()
-            .expect("prepared key log")
-            .prepare(key)
+        let publication = self.publication.as_ref().ok_or_else(|| {
+            CassieError::Unsupported(
+                "authoritative row mutation requires an observed publication owner".to_owned(),
+            )
+        })?;
+        let keys = self
+            .row_keys
+            .get_or_insert_with(|| publication.row_history.key_log());
+        Ok(Some(keys.prepare(key)))
     }
 
     /// Index entries are cached by probe (`scalar_indexes/probe_cache.rs`),
@@ -310,7 +315,7 @@ impl AdapterTransaction {
     }
 
     fn install_row_mutation(&mut self, key: Option<super::publication::PreparedKey>) {
-        if let Some(keys) = &mut self.row_keys {
+        if let Some((keys, key)) = self.row_keys.as_mut().zip(key) {
             keys.install(key);
         }
     }
@@ -340,6 +345,7 @@ impl AdapterTransaction {
     }
 
     pub fn set_conflict_policy(&mut self, policy: ConflictPolicy) {
+        self.conflicts.follow(policy);
         self.inner_mut().set_conflict_policy(policy);
     }
 
@@ -359,13 +365,16 @@ impl AdapterTransaction {
         key: Vec<u8>,
         expected: &ExpectedStorageValue,
     ) -> Result<(), cntryl_midge::MidgeError> {
-        match expected {
-            ExpectedStorageValue::Untracked => Ok(()),
-            ExpectedStorageValue::Missing => self.inner_mut().assert_value(key, None),
-            ExpectedStorageValue::Present(value) => {
-                self.inner_mut().assert_value(key, Some(value.clone()))
-            }
-        }
+        let expected = match expected {
+            ExpectedStorageValue::Untracked => return Ok(()),
+            ExpectedStorageValue::Missing => None,
+            ExpectedStorageValue::Present(value) => Some(value.clone()),
+        };
+        let inner = self
+            .inner
+            .as_mut()
+            .expect("transaction is consumed only at commit");
+        self.conflicts.expect(inner, key, expected)
     }
 
     /// # Panics
@@ -411,13 +420,21 @@ impl AdapterTransaction {
         }
         let heap_ranges = self.heap_ranges;
         let index_relations = self.index_relations;
+        let conflicts = self.conflicts;
+        let epochs = self
+            .publication
+            .as_ref()
+            .map(|publication| Arc::clone(&publication.epochs));
         let submit = || {
+            let mut inner = inner;
+            let conflicts = conflicts.skip_when_first(&mut inner, epochs.as_deref())?;
             commit_native_transaction(
                 inner,
                 options,
                 #[cfg(feature = "replay-benchmark-observation")]
                 hash_probe,
             )
+            .map_err(|error| conflicts.refusal(error))
         };
         if let Some(publication) = self.publication {
             if let Some(keys) = self.row_keys {
@@ -515,12 +532,19 @@ impl Midge {
         mode: TransactionMode,
     ) -> Result<AdapterTransaction, CassieError> {
         let publication = self.publication.family(family_id);
-        let (mut transaction, epoch) = publication
-            .epochs
-            .observe(|| self.begin_scoped_adapter_tx(family_id, mode))?;
+        let open = || self.begin_scoped_adapter_tx(family_id, mode);
+        let (mut transaction, epoch) = if mode == TransactionMode::ReadOnly {
+            publication.epochs.observe(open)?
+        } else {
+            publication.epochs.observe_write(open)?
+        };
         // A scope's staged overlay makes this snapshot differ from the epoch.
-        if mode == TransactionMode::ReadOnly && transaction.overlay.is_none() {
-            transaction.epoch = epoch;
+        if transaction.overlay.is_none() {
+            if mode == TransactionMode::ReadOnly {
+                transaction.epoch = epoch;
+            } else {
+                transaction.conflicts = conflict_check::ConflictCheck::starting_at(epoch);
+            }
         }
         transaction.publication = Some(publication);
         Ok(transaction)
@@ -648,12 +672,17 @@ impl Midge {
         mode: TransactionMode,
     ) -> Result<AdapterTransaction, CassieError> {
         self.publication.ensure_recovered()?;
-        let inner = self
-            .engine
-            .begin_tx(family_id, mode)
-            .map_err(CassieError::from)?;
+        let publication = self.publication.family(family_id);
+        let (inner, epoch) = publication.epochs.observe_write(|| {
+            self.engine
+                .begin_tx(family_id, mode)
+                .map_err(CassieError::from)
+        })?;
         let mut transaction = AdapterTransaction::raw(inner, self.value_hooks());
-        transaction.publication = Some(self.publication.family(family_id));
+        if mode != TransactionMode::ReadOnly {
+            transaction.conflicts = conflict_check::ConflictCheck::starting_at(epoch);
+        }
+        transaction.publication = Some(publication);
         Ok(transaction)
     }
 
@@ -673,41 +702,9 @@ impl Midge {
         };
         self.begin_raw_adapter_tx(family_id, mode)
     }
-
-    ///
-    /// # Errors
-    /// Returns an error if overlay changes cannot be committed.
-    pub fn commit_storage_overlay(
-        &self,
-        database: &str,
-        overlay: &StorageOverlay,
-    ) -> Result<(), CassieError> {
-        if overlay.changes.is_empty() && overlay.ranges.is_empty() {
-            return Ok(());
-        }
-        let (_, publication) = self.data_epoch_publication(database)?;
-        let _epoch_write = overlay
-            .advances_data_epoch()
-            .then(|| publication.lock_data_epoch_write())
-            .transpose()?;
-        let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
-        tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
-        overlay.apply_to_transaction(&mut tx)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
-    }
 }
 
 impl Midge {
-    pub(super) fn database_names(&self) -> Vec<String> {
-        let published = self.database_families.read();
-        published
-            .keys()
-            .cloned()
-            .chain(super::databases::staged_scope::staged_name())
-            .collect()
-    }
-
     pub(super) fn scan_database_families(
         &self,
         prefix: &[u8],

@@ -124,7 +124,7 @@ fn should_complete_multi_row_composite_key_do_nothing_within_default_budget() {
 fn should_admit_waiting_json_upserts_before_building_rows() {
     // Arrange
     let mut config = cassie::config::CassieRuntimeConfig::default();
-    config.limits.query_memory_budget_bytes = 256 * 1_024;
+    config.limits.query_memory_budget_bytes = 32 * 1_024;
     let fixture = cassie_test_support::support_sql_fixture::sql_fixture_with_config(
         "json-waiting-upsert-memory",
         &["CREATE TABLE json_waiting_upsert (id INT PRIMARY KEY, doc JSONB)"],
@@ -459,19 +459,27 @@ fn should_reject_transaction_conflict_resolution_of_referenced_key() {
                 )
                 .unwrap();
             cassie
+                .execute_sql(
+                    &transaction_session,
+                    // A writer of an indexed key does not wait for another one.
+                    "CREATE UNIQUE INDEX upsert_tx_fk_titles ON upsert_tx_fk_parents (title)",
+                    vec![],
+                )
+                .unwrap();
+            cassie
                 .execute_sql(&transaction_session, "BEGIN", vec![])
                 .unwrap();
             cassie
                 .execute_sql(
                     &transaction_session,
-                    "INSERT INTO upsert_tx_fk_parents VALUES (1, 'staged') ON CONFLICT (id) DO UPDATE SET id = 2",
+                    "INSERT INTO upsert_tx_fk_parents VALUES (3, 'same') ON CONFLICT (title) DO UPDATE SET id = 2",
                     vec![],
                 )
                 .unwrap();
             cassie
                 .execute_sql(
                     &concurrent_session,
-                    "INSERT INTO upsert_tx_fk_parents VALUES (1, 'committed')",
+                    "INSERT INTO upsert_tx_fk_parents VALUES (1, 'same')",
                     vec![],
                 )
                 .unwrap();
@@ -488,7 +496,7 @@ fn should_reject_transaction_conflict_resolution_of_referenced_key() {
             let parents = cassie
                 .execute_sql(
                     &concurrent_session,
-                    "SELECT title FROM upsert_tx_fk_parents",
+                    "SELECT id FROM upsert_tx_fk_parents",
                     vec![],
                 )
                 .unwrap();
@@ -507,7 +515,7 @@ fn should_reject_transaction_conflict_resolution_of_referenced_key() {
                 .contains("still references"));
             assert_eq!(
                 parents.rows(),
-                vec![vec![Value::String("committed".to_string())]]
+                vec![vec![Value::Int64(1)]]
             );
             assert_eq!(children.rows(), vec![vec![Value::Int64(1)]]);
 

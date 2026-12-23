@@ -91,7 +91,7 @@ impl Midge {
             return Ok(None);
         };
         let bytes =
-            provisional_document_bytes(row_schema, Some(projection), false, key.len(), raw.len())?;
+            provisional_document_bytes(row_schema, Some(projection), false, key.len(), &raw[..])?;
         AccountedDocument::try_build_fresh_decode_optional(controls, bytes, || {
             let payload = super::decode_projected_row_with_hooks(
                 row_schema,
@@ -420,7 +420,7 @@ impl MidgeRowCursor {
                 self.projection.as_ref(),
                 self.include_historical_aliases,
                 raw_key.len(),
-                raw_value.len(),
+                &raw_value[..],
             )?;
             let Some(document) = AccountedDocument::try_build_fresh_decode_optional(
                 controls,

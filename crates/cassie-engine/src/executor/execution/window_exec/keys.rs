@@ -177,16 +177,22 @@ fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError>
 }
 
 pub(super) fn compare_window_sort_keys(left: &WindowSortKey, right: &WindowSortKey) -> CmpOrdering {
-    for (left, right) in left.parts.iter().zip(&right.parts) {
-        let cmp = compare_window_sort_parts(left, right);
-        if cmp != CmpOrdering::Equal {
-            return cmp;
-        }
-    }
-    left.tie_key.cmp(&right.tie_key)
+    compare_window_sort_parts(&left.parts, &right.parts)
+        .then_with(|| left.tie_key.cmp(&right.tie_key))
 }
 
-fn compare_window_sort_parts(left: &WindowSortPart, right: &WindowSortPart) -> CmpOrdering {
+pub(super) fn compare_window_sort_parts(
+    left: &[WindowSortPart],
+    right: &[WindowSortPart],
+) -> CmpOrdering {
+    left.iter()
+        .zip(right)
+        .map(|(left, right)| compare_part(left, right))
+        .find(|order| order.is_ne())
+        .unwrap_or(CmpOrdering::Equal)
+}
+
+fn compare_part(left: &WindowSortPart, right: &WindowSortPart) -> CmpOrdering {
     let left_null = left.value.is_null();
     let right_null = right.value.is_null();
     if left_null != right_null {

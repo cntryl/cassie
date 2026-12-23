@@ -764,14 +764,14 @@ pub(super) fn document_filter_row(id: &str, payload: &serde_json::Value) -> Batc
     // unfiltered resolves either case correctly without needing schema
     // access here.
     let mut entries = vec![(
-        crate::types::row_identity::ROW_IDENTITY_COLUMN.to_string(),
+        crate::types::row_identity::ROW_IDENTITY_COLUMN.into(),
         Value::String(id.to_string()),
     )];
     if let Some(object) = payload.as_object() {
         entries.extend(
             object
                 .iter()
-                .map(|(name, value)| (name.clone(), json_to_query_value(value))),
+                .map(|(name, value)| (name.into(), json_to_query_value(value))),
         );
     }
     BatchRow::new(entries)
@@ -796,7 +796,7 @@ pub(super) fn fulltext_result_row(
         } else {
             json_projected_value(payload, &column.name).map_or(Value::Null, json_to_query_value)
         };
-        entries.push((column.output_name.clone(), value));
+        entries.push((column.output_name.as_str().into(), value));
     }
     for snippet in &spec.snippets {
         let value = json_projected_value(payload, &snippet.field)
@@ -804,9 +804,9 @@ pub(super) fn fulltext_result_row(
             .map_or(Value::Null, |source| {
                 Value::String(highlight.0.snippet(source, highlight.1))
             });
-        entries.push((snippet.output_name.clone(), value));
+        entries.push((snippet.output_name.as_str().into(), value));
     }
-    entries.push((spec.score_column.clone(), Value::Float64(score)));
+    entries.push((spec.score_column.as_str().into(), Value::Float64(score)));
     BatchRow::new(entries)
 }
 

@@ -111,7 +111,7 @@ pub(super) fn try_execute(
         .reserve_query_memory(size_of::<batch::Batch>())?;
     let sort_finished = started.filter(|_| window.is_some()).map(|_| Instant::now());
     let (rows, mut slots) = selection.into_rows()?;
-    let batches = vec![rows];
+    let mut batches = vec![rows];
     slots.absorb(header);
     if window.is_some() {
         if let (Some(breakdown), Some(sort_finished)) = (&mut breakdown, sort_finished) {
@@ -119,7 +119,8 @@ pub(super) fn try_execute(
         }
         finish_projected_top_k(finalization, batches, slots, breakdown).map(Some)
     } else {
-        finish_projected_batches(finalization, batches, None, Some(slots), breakdown).map(Some)
+        batch::settle(finalization.controls, &mut batches, Some(slots))?;
+        finish_projected_batches(finalization, batches, breakdown).map(Some)
     }
 }
 

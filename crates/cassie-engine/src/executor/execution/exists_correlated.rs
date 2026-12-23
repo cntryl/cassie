@@ -10,6 +10,7 @@
 use super::{
     batch, filter, Batch, BatchRow, ExistsResolutionContext, Expr, QueryError, QuerySource,
 };
+use crate::types::ColumnName;
 
 /// Returns whether `expr` contains an `EXISTS` or other subquery.
 pub(super) fn contains_exists(expr: &Expr) -> bool {
@@ -171,6 +172,7 @@ fn qualified_outer_row(
             params: context.params,
             parameter_type_oids: context.parameter_type_oids,
             controls: context.controls,
+            columns: None,
         };
         return super::exists_projection::outer_row(&env, source, row);
     }
@@ -189,6 +191,7 @@ fn qualified_outer_row(
                         Some(qualifier),
                         name,
                     )
+                    .into()
                 });
                 (outer, value.clone())
             })
@@ -199,10 +202,15 @@ fn qualified_outer_row(
 /// The outer names of the columns by their position in the last row. The rows
 /// of a source seldom differ in them.
 #[derive(Default)]
-struct OuterNames(Vec<(String, String)>);
+struct OuterNames(Vec<(ColumnName, ColumnName)>);
 
 impl OuterNames {
-    fn get(&mut self, position: usize, name: &str, outer: impl FnOnce() -> String) -> String {
+    fn get(
+        &mut self,
+        position: usize,
+        name: &ColumnName,
+        outer: impl FnOnce() -> ColumnName,
+    ) -> ColumnName {
         if let Some((known, outer)) = self.0.get(position) {
             if known == name {
                 return outer.clone();
@@ -210,7 +218,7 @@ impl OuterNames {
         }
         let outer = outer();
         self.0.truncate(position);
-        self.0.push((name.to_owned(), outer.clone()));
+        self.0.push((name.clone(), outer.clone()));
         outer
     }
 }
@@ -231,7 +239,7 @@ pub(super) fn scoped_outer_row(
     let mut names = 0_usize;
     let mut bytes = mul(
         row.entries().len(),
-        size_of::<(String, crate::types::Value)>() + size_of::<(String, usize)>(),
+        size_of::<(crate::types::ColumnName, crate::types::Value)>() + size_of::<(String, usize)>(),
     )?;
     for (name, value) in row.entries() {
         super::check_timeout(context.controls)?;
@@ -276,7 +284,7 @@ pub(super) fn scoped_outer_row(
         super::check_timeout(context.controls)?;
         let column = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
         if !inner_columns.as_slice().contains(&column) {
-            aliases.push((column, index));
+            aliases.push((column.into(), index));
         }
     }
     let mut retained = BatchRow::with_aliases(row.entries().to_vec(), aliases)

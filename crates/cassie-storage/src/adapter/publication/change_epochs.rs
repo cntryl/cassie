@@ -13,7 +13,10 @@
 //! was in flight, with the epoch unchanged across the open, holds exactly the
 //! family state at that epoch, metadata included. A family that ever issued a
 //! native writable handle can change rows outside this order, so it reports no
-//! epochs from then on.
+//! epochs from then on. Storage another process may write reports none either.
+//! Commits of this process keep their order there: Midge refuses a commit
+//! once another process holds the writer lease, and never compares one with
+//! what another process wrote.
 
 use std::collections::HashMap;
 
@@ -71,6 +74,14 @@ struct State {
     family: u64,
     relations: HashMap<u64, u64>,
     native_writer: bool,
+    shared_writers: bool,
+}
+
+impl State {
+    /// Every change to this family's rows is in the publication order.
+    const fn is_complete(&self) -> bool {
+        !self.native_writer && !self.shared_writers
+    }
 }
 
 /// Clears the in-flight mark when its publication ends, however it ends.
@@ -116,9 +127,30 @@ impl ChangeEpochs {
         &self,
         open: impl FnOnce() -> Result<T, E>,
     ) -> Result<(T, Option<SnapshotEpoch>), E> {
+        self.place(State::is_complete, open)
+    }
+
+    /// Opens a write transaction with `open`, returning it with its place in
+    /// the order of this process's commits, or `None` once a native writer
+    /// broke that order.
+    ///
+    /// # Errors
+    /// Returns `open`'s error.
+    pub(in crate::adapter) fn observe_write<T, E>(
+        &self,
+        open: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(T, Option<SnapshotEpoch>), E> {
+        self.place(|state| !state.native_writer, open)
+    }
+
+    fn place<T, E>(
+        &self,
+        is_ordered: impl FnOnce(&State) -> bool,
+        open: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(T, Option<SnapshotEpoch>), E> {
         let (published, in_flight, ordered) = {
             let state = self.state.lock();
-            (state.published, state.in_flight, !state.native_writer)
+            (state.published, state.in_flight, is_ordered(&state))
         };
         let opened = open()?;
         let quiet = !in_flight && self.state.lock().published == published;
@@ -133,7 +165,7 @@ impl ChangeEpochs {
     /// epoch is at least `epoch`.
     pub(in crate::adapter) fn unchanged_since(&self, relation: u64, epoch: u64) -> bool {
         let state = self.state.lock();
-        !state.native_writer
+        state.is_complete()
             && state.family <= epoch
             && state
                 .relations
@@ -150,13 +182,26 @@ impl ChangeEpochs {
             .iter()
             .filter_map(|relation| state.relations.get(relation).copied())
             .fold(state.family, u64::max);
-        (!state.native_writer && last <= epoch).then_some(last)
+        (state.is_complete() && last <= epoch).then_some(last)
+    }
+
+    /// Whether the publication in flight is the first since `epoch`. Called
+    /// between [`Self::begin`] and the native commit, inside the family's
+    /// publication mutex, so no other one can start before that commit.
+    pub(in crate::adapter) fn is_first_since(&self, epoch: u64) -> bool {
+        let state = self.state.lock();
+        !state.native_writer && state.published == epoch.saturating_add(1)
     }
 
     /// Stops reporting epochs: a native writable handle can change rows
     /// outside the publication order.
     pub(in crate::adapter) fn disable(&self) {
         self.state.lock().native_writer = true;
+    }
+
+    /// Stops reporting epochs to readers: another process may change rows.
+    pub(in crate::adapter) fn admit_shared_writers(&self) {
+        self.state.lock().shared_writers = true;
     }
 }
 

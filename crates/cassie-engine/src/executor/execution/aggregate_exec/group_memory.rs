@@ -1,7 +1,7 @@
 use crate::executor::batch::BatchRow;
 use crate::executor::semantic::SemanticKey;
 #[cfg(test)]
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::state::{AggregateAccumulator, PartialAggregateGroup};
@@ -61,7 +61,7 @@ impl GroupMemory {
 #[cfg(test)]
 pub(super) fn serial_group_bytes(
     signature: &SemanticKey,
-    values: &[(String, Value)],
+    values: &[(ColumnName, Value)],
     controls: &QueryExecutionControls,
 ) -> Result<usize, QueryError> {
     Ok(signature
@@ -94,8 +94,4 @@ pub(super) fn partial_group_bytes(
                 .map(AggregateAccumulator::retained_bytes)
                 .fold(0, usize::saturating_add),
         ))
-}
-
-pub(super) fn json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> usize {
-    serde_json::to_vec(value).map_or_default(|bytes| bytes.len())
 }

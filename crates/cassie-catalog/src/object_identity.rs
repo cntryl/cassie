@@ -468,14 +468,24 @@ impl<'a> ObjectScope<'a> {
         ))
     }
 
-    fn relation_label(&self, oid: u32) -> Option<String> {
+    /// Whether the relation's bare name finds it on the search path. `None` for
+    /// an unknown `oid`.
+    #[must_use]
+    pub fn relation_is_visible(&self, oid: u32) -> Option<bool> {
         let relation = self.relation_by_oid(oid)?;
-        let visible = self
-            .scope
+        Some(self.is_visible(&relation))
+    }
+
+    fn is_visible(&self, relation: &RelationIdentity) -> bool {
+        self.scope
             .relation_search_iter()
             .find_map(|schema| self.relation_in_schema(schema, &relation.name))
-            .is_some_and(|found| found.oid == oid);
-        Some(if visible {
+            .is_some_and(|found| found.oid == relation.oid)
+    }
+
+    fn relation_label(&self, oid: u32) -> Option<String> {
+        let relation = self.relation_by_oid(oid)?;
+        Some(if self.is_visible(&relation) {
             quote_identifier(&relation.name)
         } else {
             format!(

@@ -1,5 +1,6 @@
 //! Pull one admitted UNNEST row at a time from retained native array arguments.
 
+use crate::types::ColumnName;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -95,7 +96,7 @@ impl Cursor {
         let count = self.arguments.len() + usize::from(self.ordinal);
         let names = mul(count, 26)?;
         let mut bytes = add(
-            mul(count, size_of::<(String, Value)>())?,
+            mul(count, size_of::<(ColumnName, Value)>())?,
             add(names, lookup_bytes(count, names)?)?,
         )?;
         bytes = add(
@@ -124,7 +125,10 @@ impl Cursor {
                     .unwrap_or(Value::Null),
                 _ => Value::Null,
             };
-            values.push((crate::sql::table_sources::physical_name(index), value));
+            values.push((
+                crate::sql::table_sources::physical_name(index).into(),
+                value,
+            ));
         }
         self.position += 1;
         if self.ordinal {
@@ -132,7 +136,7 @@ impl Cursor {
                 cassie_runtime::CassieError::ResourceLimit("UNNEST ordinality overflow".into())
             })?;
             values.push((
-                crate::sql::table_sources::physical_name(self.arguments.len()),
+                crate::sql::table_sources::physical_name(self.arguments.len()).into(),
                 Value::Int64(ordinal),
             ));
         }
@@ -187,18 +191,8 @@ pub(in crate::executor::execution) fn argument_scratch(
     params: &[Value],
     row: &BatchRow,
 ) -> Result<usize, QueryError> {
-    let own = match expression {
-        Expr::Column(name) => value_clone_bytes(row.get(name).unwrap_or(&Value::Null))?,
-        Expr::Param(index) => params.get(*index).map_or(Ok(0), value_clone_bytes)?,
-        Expr::StringLiteral(text) => text.len(),
-        _ => 0,
-    };
-    let mut bytes = add(mul(own, 32)?, 1024)?;
-    expression.try_visit_children(|child| {
-        bytes = add(bytes, argument_scratch(child, params, row)?)?;
-        Ok::<_, QueryError>(())
-    })?;
-    Ok(bytes)
+    let work = crate::executor::expression_work::row_expression_work(expression, params, row)?;
+    Ok(add(add(work.operands, work.result)?, 1024)?)
 }
 
 pub(super) fn argument_value(

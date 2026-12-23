@@ -36,8 +36,8 @@ fn publication(budget: usize) -> Arc<DatabasePublication> {
 }
 
 fn keys(publication: &DatabasePublication, key: &[u8]) -> MutationKeys {
-    let mut keys = publication.row_history.key_log().expect("key log");
-    let prepared = keys.prepare(key).expect("key backing admitted");
+    let mut keys = publication.row_history.key_log();
+    let prepared = keys.prepare(key);
     keys.install(prepared);
     keys
 }
@@ -239,49 +239,35 @@ fn should_serialize_owner_retirement_with_native_confirmation() {
         .is_ok());
 }
 
-fn admitted_publication(budget: usize) -> Result<(usize, Arc<DatabasePublication>), CassieError> {
+/// The peak bytes of one watched commit, and how many keys and tables its
+/// history then holds.
+fn watched_publication(budget: usize) -> (usize, [usize; 2]) {
     let publication = publication(budget);
-    let owner = RowHistory::register(&publication)?;
-    let key = Midge::row_key(17, "one");
-    let mut keys = publication.row_history.key_log()?;
-    let prepared = keys.prepare(&key)?;
-    keys.install(prepared);
+    let _owner = RowHistory::register(&publication).expect("capture");
+    let staged = keys(&publication, &Midge::row_key(17, "one"));
     publication
-        .publish_rows_current(keys, false, &[], || Ok(()))
-        .map_err(CassieError::from)?;
-    let peak = publication
-        .row_history
-        .state
-        .lock()
-        .admission
-        .as_ref()
-        .expect("admitted tracker")
-        .tracker_peak_bytes();
-    drop(owner);
-    Ok((peak, publication))
+        .publish_rows_current(staged, false, &[], || Ok(()))
+        .expect("a watched commit is never refused");
+    let state = publication.row_history.state.lock();
+    let admission = state.admission.as_ref().expect("admitted tracker");
+    assert!(admission.tracker_used_bytes() <= budget);
+    (
+        admission.tracker_peak_bytes(),
+        [state.entries.len(), state.tables.len()],
+    )
 }
 
 #[test]
 fn should_enforce_the_complete_history_admission_boundary() {
     // Arrange
-    let (peak, _) = admitted_publication(1024 * 1024).expect("measure complete backing overlap");
+    let (peak, _) = watched_publication(1024 * 1024);
 
     // Act
-    let denied = admitted_publication(peak - 1);
-    let admitted = admitted_publication(peak);
+    let (_, below) = watched_publication(peak - 1);
+    let (_, exact) = watched_publication(peak);
 
     // Assert
-    assert!(matches!(denied, Err(CassieError::ResourceLimit(_))));
-    let (_, publication) = admitted.expect("exact complete budget");
-    let state = publication.row_history.state.lock();
-    assert_eq!(
-        state
-            .admission
-            .as_ref()
-            .expect("admitted tracker")
-            .tracker_used_bytes(),
-        state.admission.as_ref().expect("admitted tracker").bytes()
-    );
+    assert_eq!((below, exact), ([0, 1], [1, 0]));
 }
 
 #[test]
@@ -381,10 +367,10 @@ fn should_classify_binary_relation_boundaries_before_column_row_markers() {
 fn full_directory_update(budget: usize) -> Result<usize, CassieError> {
     let publication = publication(budget);
     let _owner = RowHistory::register(&publication)?;
-    let mut staged = publication.row_history.key_log()?;
+    let mut staged = publication.row_history.key_log();
     for id in ["one", "two", "six", "ten"] {
         let key = Midge::row_key(17, id);
-        let next = staged.prepare(&key)?;
+        let next = staged.prepare(&key);
         staged.install(next);
     }
     publication
@@ -512,4 +498,37 @@ fn should_complete_confirmed_history_with_no_remaining_admission() {
             ..
         }
     ));
+}
+
+#[test]
+fn should_find_every_kind_of_row_in_a_change_too_large_to_list() {
+    // Arrange
+    let kinds: [fn(&str) -> Vec<u8>; 3] = [
+        |id| Midge::row_key(17, id),
+        |id| Midge::column_store_row_key(17, id),
+        |id| Midge::doc_key("postgres.public.items", id),
+    ];
+
+    // Act
+    let outcomes = kinds.map(|key| {
+        let publication = publication(4 * 1024);
+        let owner = RowHistory::register(&publication).expect("capture");
+        let mut staged = publication.row_history.key_log();
+        for row in 0..100 {
+            let next = staged.prepare(&key(&row.to_string()));
+            staged.install(next);
+        }
+        let published = publication.publish_rows_current(staged, false, &[], || Ok(()));
+        let newer = RowHistory::register(&publication).expect("later capture");
+        let changed = key("50");
+        let check = |owner: &RetainedRowHistory| {
+            owner
+                .check_keys([changed.as_slice()], &controls().context())
+                .is_ok()
+        };
+        (published.is_ok(), check(&owner), check(&newer))
+    });
+
+    // Assert
+    assert_eq!(outcomes, [(true, false, true); 3]);
 }

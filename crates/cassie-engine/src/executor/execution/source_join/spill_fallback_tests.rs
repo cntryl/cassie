@@ -6,9 +6,10 @@ use crate::config::{CassieRuntimeConfig, OperatorSwitchingEnabled};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_loaded_join, reserve_join_rows, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec,
-    SourceExecutionEnv, Value,
+    execute_loaded_join, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec, SourceExecutionEnv,
+    Value,
 };
 
 #[test]
@@ -36,10 +37,11 @@ fn should_record_spill_fallback_before_merge_retention_failure() {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     // These already loaded rows isolate operator selection from source qualification.
-    let left = [BatchRow::new(vec![("a".to_owned(), Value::Int64(1))])];
-    let right = [BatchRow::new(vec![("b".to_owned(), Value::Int64(2))])];
+    let left = [BatchRow::new(vec![("a".into(), Value::Int64(1))])];
+    let right = [BatchRow::new(vec![("b".into(), Value::Int64(2))])];
     let left_template = BatchRow::new(Vec::new());
     let right_template = BatchRow::new(Vec::new());
     let on = Expr::Binary {

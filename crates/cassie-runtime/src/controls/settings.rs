@@ -14,7 +14,7 @@ pub const DEFAULT_BATCH_SIZE: usize = 1024;
 pub struct ExecutionSettings {
     /// Statement timeout in milliseconds; zero disables the deadline.
     pub query_timeout_ms: u64,
-    /// Rows a result may hold before the request fails.
+    /// Rows a result may hold before the request fails; `usize::MAX` for no limit.
     pub max_result_rows: usize,
     /// Bytes of accounted query memory the request may hold.
     pub query_memory_budget_bytes: usize,
@@ -30,7 +30,7 @@ impl Default for ExecutionSettings {
     fn default() -> Self {
         Self {
             query_timeout_ms: 30_000,
-            max_result_rows: 100_000,
+            max_result_rows: usize::MAX,
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
             cte_recursion_depth: 64,
             rest_deadline: None,

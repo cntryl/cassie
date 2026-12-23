@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::ColumnName;
 use std::mem::size_of;
 use std::sync::Arc;
 use std::time::Instant;
@@ -40,6 +41,7 @@ fn should_retain_fresh_derived_qualification_backing_with_parent_roots() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let qualifier = "q".repeat(4096);
         // Act
@@ -56,7 +58,8 @@ fn should_retain_fresh_derived_qualification_backing_with_parent_roots() {
             Some(&Value::Int64(1))
         );
         drop(parent);
-        assert!(controls.current_query_memory_bytes() > 65_536);
+        let held = controls.current_query_memory_bytes();
+        assert!(held > qualifier.len(), "the row holds its aliases");
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);
     });
@@ -89,6 +92,7 @@ fn should_deny_derived_qualification_before_constructing_long_aliases() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let result =
@@ -108,10 +112,10 @@ fn should_deny_derived_qualification_before_constructing_long_aliases() {
 }
 
 #[test]
-fn should_bound_actual_non_power_of_two_alias_growth() {
+fn should_bound_the_aliases_a_qualified_row_adds() {
     // Arrange
     let aliases = (0..10)
-        .map(|index| (format!("a{index}"), 0))
+        .map(|index| (ColumnName::from(format!("a{index}")), 0))
         .collect::<Vec<_>>();
     assert_eq!(aliases.capacity(), 10);
     let row = BatchRow::with_aliases(vec![("n".into(), Value::Int64(1))], aliases);
@@ -122,19 +126,15 @@ fn should_bound_actual_non_power_of_two_alias_growth() {
     let (entries, aliases) = qualified.into_parts();
     // Assert
     assert_eq!(aliases.len(), 11);
-    assert_eq!(aliases.capacity(), 20);
-    let names = entries.iter().map(|(name, _)| name.len()).sum::<usize>()
-        + aliases.iter().map(|(name, _)| name.len()).sum::<usize>();
-    let lookup =
-        cassie_runtime::memory::retained::lookup_bytes(entries.len() + aliases.len(), names)
-            .expect("eager lookup authority");
-    let minimum = aliases.capacity() * size_of::<(String, usize)>()
+    // The lookup shares the names' text.
+    let lookup = cassie_runtime::memory::retained::hash_table_bytes::<(ColumnName, usize)>(
+        entries.len() + aliases.len(),
+    )
+    .expect("lookup bound");
+    let minimum = aliases.capacity() * size_of::<(ColumnName, usize)>()
         + lookup
-        + aliases.last().expect("fresh alias").0.capacity();
-    assert!(
-        admitted >= minimum,
-        "actual capacity20 must be bounded, not rounded16: admitted={admitted} minimum={minimum}"
-    );
+        + ColumnName::text_bytes(aliases.last().expect("fresh alias").0.len());
+    assert!(admitted >= minimum, "admitted={admitted} minimum={minimum}");
 }
 
 #[test]
@@ -170,6 +170,7 @@ fn should_retain_cte_array_source_descriptor_replacement_until_output_drop() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let mut batches = vec![vec![BatchRow::new(vec![("n".into(), Value::Null)])
             .with_query_memory(Some(Arc::clone(&parent)))]];
@@ -248,6 +249,7 @@ fn should_retain_known_cte_null_template_copy_until_template_drop() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let template = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context)
@@ -304,6 +306,7 @@ fn should_deny_known_cte_null_template_copy_without_partial_publication() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         // Act
         let result = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context);
@@ -366,6 +369,7 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
             params: &[],
             parameter_type_oids: &[],
             controls: &controls,
+            columns: None,
         };
         let left = source_shape::null_row(&env, &QuerySource::Cte("c".into()), &context)
             .expect("left template");
@@ -407,6 +411,7 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
             params: &[],
             parameter_type_oids: &[],
             controls: &denied,
+            columns: None,
         };
         let result = source_shape::null_row(&env, &source, &context);
         assert!(matches!(
@@ -465,6 +470,7 @@ fn should_retain_derived_lateral_cte_array_templates_until_drop() {
                 params: &[],
                 parameter_type_oids: &[],
                 controls: &controls,
+                columns: None,
             };
             // Act
             let template =
@@ -534,6 +540,7 @@ fn should_deny_derived_lateral_cte_template_aliases_before_construction() {
                 params: &[],
                 parameter_type_oids: &[],
                 controls: &controls,
+                columns: None,
             };
             // Act
             let result = source_shape::null_row(

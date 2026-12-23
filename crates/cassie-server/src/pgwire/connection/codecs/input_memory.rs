@@ -39,7 +39,7 @@ pub(in crate::pgwire::connection) fn binary(
         BinaryCodecKind::Name => Ok(input.len().min(63)),
         BinaryCodecKind::Uuid => Ok(36),
         BinaryCodecKind::Jsonb => {
-            let parsed = cassie_runtime::accounted::json::serialized_decode_bytes(input.len())?;
+            let parsed = cassie_runtime::accounted::json::decoded_text_bytes(input)?;
             let rendered = input
                 .get(1..)
                 .and_then(|text| std::str::from_utf8(text).ok())

@@ -647,13 +647,13 @@ impl Midge {
                 id,
             },
             controls,
-            |raw_key_bytes, raw_value_bytes| {
+            |raw_key_bytes, raw_value| {
                 super::super::streaming_scans::provisional_controlled_document_bytes(
                     row_schema,
                     projection,
                     false,
                     raw_key_bytes,
-                    raw_value_bytes,
+                    raw_value,
                 )
             },
             |raw| match projection {
@@ -678,7 +678,7 @@ impl Midge {
         &self,
         target: &HeapRowRead<'_>,
         controls: &StorageRequestContext<'_>,
-        retained: impl FnOnce(usize, usize) -> Result<usize, CassieError>,
+        retained: impl FnOnce(usize, &[u8]) -> Result<usize, CassieError>,
         decode: impl FnOnce(&[u8]) -> Result<serde_json::Value, CassieError>,
     ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
         Ok(self
@@ -697,7 +697,7 @@ impl Midge {
         &self,
         target: &HeapRowRead<'_>,
         controls: &StorageRequestContext<'_>,
-        retained: impl FnOnce(usize, usize) -> Result<usize, CassieError>,
+        retained: impl FnOnce(usize, &[u8]) -> Result<usize, CassieError>,
         decode: impl FnOnce(&[u8]) -> Result<T, CassieError>,
     ) -> Result<Option<(T, RequestMemoryReservation)>, CassieError> {
         let HeapRowRead {
@@ -720,7 +720,7 @@ impl Midge {
         let Some(raw) = raw else {
             return Ok(None);
         };
-        let retained_bytes = retained(raw_key_bytes, raw.len())?;
+        let retained_bytes = retained(raw_key_bytes, &raw)?;
         let memory = controls.reserve(retained_bytes)?;
         let decoded = decode(&raw)?;
         controls.check_interruption()?;

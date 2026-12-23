@@ -69,7 +69,7 @@ impl Midge {
         } else {
             let schema = self.row_schema(&collection)?;
             let mut terms = None;
-            provisional_page_bytes(&mut terms, &schema, projection.as_ref(), false, 0, 0)?;
+            provisional_page_bytes(&mut terms, &schema, projection.as_ref(), false, 0, 0_usize)?;
             let terms = terms.ok_or_else(|| {
                 CassieError::Execution("point reader size terms were not resolved".to_owned())
             })?;
@@ -128,14 +128,14 @@ impl RelationPointReader {
                 id,
             },
             controls,
-            |raw_key_bytes, raw_value_bytes| {
+            |raw_key_bytes, raw_value| {
                 provisional_page_bytes(
                     &mut Some(heap.terms),
                     &heap.schema,
                     self.projection.as_ref(),
                     false,
                     raw_key_bytes,
-                    raw_value_bytes,
+                    raw_value,
                 )
             },
             |raw| {
@@ -183,14 +183,14 @@ impl RelationPointReader {
         let read = self.midge.read_row_store_with(
             &target,
             controls,
-            |raw_key_bytes, raw_value_bytes| {
+            |raw_key_bytes, raw_value| {
                 provisional_page_bytes(
                     &mut Some(heap.terms),
                     &heap.schema,
                     None,
                     false,
                     raw_key_bytes,
-                    raw_value_bytes,
+                    raw_value,
                 )
             },
             |raw| match proof.decode_row(raw) {

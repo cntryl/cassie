@@ -1,18 +1,17 @@
 //! Finite direct-key ordering with admitted blocking backing and retained row owners.
 use std::mem::size_of;
-use std::sync::Arc;
 
 use super::{
     accounting, check_query_controls, chunk_rows_controlled, output_index, output_sort_key,
-    row_tie_key, sort_rows_by_key, sort_rows_with_controls, sort_set_rows_scalar,
-    top_k_batches_with_context, top_k_by_key, Batch, EvalInput, Expr, KeyPart, OrderExpr,
-    RowAccess, RowKey, SelectItem, SemanticValue, SortRetentionContext, Value, DEFAULT_BATCH_SIZE,
+    sort_rows_by_key, sort_rows_with_controls, sort_set_rows_scalar, top_k_batches_with_context,
+    top_k_by_key, Batch, EvalInput, Expr, KeyPart, OrderExpr, RowAccess, RowKey, SelectItem,
+    SemanticValue, SortRetentionContext, Value,
 };
 use crate::executor::batch::BatchRow;
-use crate::executor::typed_batch::{relational_diagnostics, row_bridge, Cell, TypedBatch};
+use crate::executor::typed_batch::{relational_diagnostics, row_bridge};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
+use cassie_runtime::memory::retained::{add, mul};
 
 pub(super) fn sort_batches(
     batches: Vec<Batch>,
@@ -27,9 +26,10 @@ pub(super) fn sort_batches(
         relational_diagnostics::publish("sort", "empty_relation");
         return Ok(Vec::new());
     }
-    let (rows, _flatten_memory) = flatten(batches, controls)?;
+    let rows = flatten(batches, controls)?;
     let (rows, path) = ordered_rows(rows, eval, controls, false)?;
-    let output = chunk_rows_controlled(rows.into_iter(), controls)?;
+    let mut output = chunk_rows_controlled(rows.into_iter(), controls)?;
+    crate::executor::batch::settle(controls, &mut output, None)?;
     relational_diagnostics::publish("sort", path);
     Ok(output)
 }
@@ -40,8 +40,10 @@ pub(super) fn sort_set_rows(
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
     let (rows, path) = ordered_rows(rows, eval, controls, true)?;
+    let mut output = vec![rows];
+    crate::executor::batch::settle(controls, &mut output, None)?;
     relational_diagnostics::publish("sort", path);
-    Ok(rows)
+    Ok(output.pop().unwrap_or_default())
 }
 
 fn ordered_rows(
@@ -67,22 +69,28 @@ fn ordered_rows(
     let Some(order) = DirectOrder::new(eval, controls, set_order)? else {
         return scalar_sort(rows).map(|rows| (rows, "scalar_expression_order"));
     };
-    let memory = admit_rows(&rows, rows.len(), &order.order, controls)?;
+    let _memory = admit_rows(&rows, &order.order, controls)?;
     let Some(columns) = direct_columns(&rows, &order.order, controls)? else {
         return scalar_sort(rows).map(|rows| (rows, "scalar_expression_order"));
     };
-    let batch = row_bridge::from_rows(controls, &rows, &columns)?;
-    let path = key_path(batch.as_ref());
-    let mut lane = 0;
+    let native = native_columns(&rows, &columns, controls)?;
     let rows = sort_rows_by_key(rows, controls, &SortRetentionContext::default(), |row| {
-        let key = direct_key(row, &order.order, batch.as_ref(), lane, eval, controls)?;
-        lane += 1;
-        Ok(key)
+        direct_key(row, &order.order, native, eval, controls)
     })?;
-    let memory = Arc::new(memory);
-    let rows = retain_rows(rows, &memory, controls)?;
     check_query_controls(controls)?;
-    Ok((rows, path))
+    Ok((rows, key_path(native.is_some())))
+}
+
+/// The key columns' positions when every one of them holds native scalars.
+fn native_columns<'a>(
+    rows: &[BatchRow],
+    columns: &'a [usize],
+    controls: &QueryExecutionControls,
+) -> Result<Option<&'a [usize]>, crate::executor::QueryError> {
+    if controls.uses_relational_cte_boundary() {
+        return Ok(None);
+    }
+    Ok(row_bridge::native_columns(controls, rows, columns)?.then_some(columns))
 }
 
 pub(super) fn top_k_batches(
@@ -122,12 +130,12 @@ pub(super) fn top_k_batches(
         relational_diagnostics::publish("top_k", "scalar_expression_order");
         return Ok(output);
     };
-    let (rows, _flatten_memory) = flatten(batches, controls)?;
+    let rows = flatten(batches, controls)?;
     if rows.is_empty() {
         relational_diagnostics::publish("top_k", "empty_relation");
         return Ok(Vec::new());
     }
-    let memory = admit_rows(&rows, count.min(rows.len()), &order.order, controls)?;
+    let _memory = admit_rows(&rows, &order.order, controls)?;
     let Some(columns) = direct_columns(&rows, &order.order, controls)? else {
         let output = top_k_batches_with_context(
             vec![rows],
@@ -139,122 +147,64 @@ pub(super) fn top_k_batches(
         relational_diagnostics::publish("top_k", "scalar_expression_order");
         return Ok(output);
     };
-    let batch = row_bridge::from_rows(controls, &rows, &columns)?;
-    let path = key_path(batch.as_ref());
-    let mut lane = 0;
+    let native = native_columns(&rows, &columns, controls)?;
     let mut output = top_k_by_key(
         vec![rows],
         count,
         controls,
         &SortRetentionContext::default(),
-        |row| {
-            let key = direct_key(row, &order.order, batch.as_ref(), lane, eval, controls)?;
-            lane += 1;
-            Ok(key)
-        },
+        |row| direct_key(row, &order.order, native, eval, controls),
     )?;
-    let memory = Arc::new(memory);
-    let shared = Arc::new(controls.clone());
-    for row in output.iter_mut().flatten() {
-        row.attach_operator_memory_shared(&shared, Arc::clone(&memory))?;
-    }
+    crate::executor::batch::settle(controls, &mut output, None)?;
     check_query_controls(controls)?;
-    relational_diagnostics::publish("top_k", path);
+    relational_diagnostics::publish("top_k", key_path(native.is_some()));
     Ok(output)
 }
 
-fn key_path(batch: Option<&TypedBatch>) -> &'static str {
-    if batch.is_some() {
+const fn key_path(native: bool) -> &'static str {
+    if native {
         "native_primitive_keys"
     } else {
         "bounded_semantic_keys"
     }
 }
 
-fn retain_rows(
-    mut rows: Vec<BatchRow>,
-    memory: &Arc<QueryMemoryReservation>,
-    controls: &QueryExecutionControls,
-) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
-    let shared = Arc::new(controls.clone());
-    for row in &mut rows {
-        row.attach_operator_memory_shared(&shared, Arc::clone(memory))?;
-    }
-    Ok(rows)
-}
-
 pub(super) fn flatten(
     batches: Vec<Batch>,
     controls: &QueryExecutionControls,
-) -> Result<(Vec<BatchRow>, QueryMemoryReservation), crate::executor::QueryError> {
+) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
     check_query_controls(controls)?;
     let count = batches
         .iter()
         .try_fold(0, |count, batch| add(count, batch.len()))?;
-    let old = batches.iter().try_fold(
-        mul(batches.capacity(), size_of::<Batch>())?,
-        |bytes, batch| add(bytes, mul(batch.capacity(), size_of::<BatchRow>())?),
-    )?;
-    let memory = controls.reserve_query_memory(add(old, mul(count, size_of::<BatchRow>())?)?)?;
+    // The rows' own leases cover the directories this one replaces.
+    let _memory = controls.reserve_query_memory(mul(count, size_of::<BatchRow>())?)?;
     let mut rows = Vec::with_capacity(count);
     for row in batches.into_iter().flatten() {
         check_query_controls(controls)?;
         rows.push(row);
     }
-    Ok((rows, memory))
+    Ok(rows)
 }
 
+/// Admits rows that arrived without an owner, and one row's name resolution.
 fn admit_rows(
     rows: &[BatchRow],
-    output: usize,
     order: &[OrderExpr],
     controls: &QueryExecutionControls,
 ) -> Result<QueryMemoryReservation, crate::executor::QueryError> {
-    let slots = add(
-        mul(rows.len(), size_of::<BatchRow>())?,
-        mul(output, size_of::<BatchRow>())?,
-    )?;
-    let headers = mul(
-        output.div_ceil(DEFAULT_BATCH_SIZE).max(1),
-        size_of::<Batch>(),
-    )?;
     let lookup_scratch = order.iter().try_fold(0, |bytes, order| match &order.expr {
         Expr::Column(name) => add(bytes, add(512, mul(name.len(), 32)?)?),
         Expr::IntegerLiteral(_) => Ok(bytes),
         _ => unreachable!("resolved direct order"),
     })?;
-    let bytes = rows.iter().try_fold(
-        add(
-            slots,
-            add(
-                headers,
-                size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
-            )?,
-        )?,
-        |bytes, row| {
-            let names = row
-                .entries()
-                .iter()
-                .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-            let aliases = row
-                .aliases()
-                .iter()
-                .try_fold(0, |bytes, (name, _)| add(bytes, name.len()))?;
-            add(
-                bytes,
-                add(
-                    row.unleased_body_bytes()?,
-                    add(
-                        lookup_bytes(
-                            add(row.entries().len(), row.aliases().len())?,
-                            add(names, aliases)?,
-                        )?,
-                        lookup_scratch,
-                    )?,
-                )?,
-            )
-        },
-    )?;
+    let bytes = rows.iter().try_fold(lookup_scratch, |bytes, row| {
+        let body = row.unleased_body_bytes()?;
+        if body == 0 {
+            return Ok(bytes);
+        }
+        add(bytes, add(body, row.pending_lookup_bytes()?)?)
+    })?;
     controls
         .reserve_query_memory(bytes)
         .map_err(crate::executor::QueryError::from)
@@ -374,100 +324,22 @@ fn direct_columns(
 fn direct_key(
     row: &BatchRow,
     order: &[OrderExpr],
-    batch: Option<&TypedBatch>,
-    lane: usize,
+    native: Option<&[usize]>,
     eval: &EvalInput<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<RowKey, crate::executor::QueryError> {
-    let mut key = direct_key_parts(row, order, batch, lane, eval, controls)?;
-    key.memory.try_grow(accounting::tie_bytes(row)?)?;
-    let tie_key = row_tie_key(row);
-    check_query_controls(controls)?;
-    Ok(RowKey {
-        parts: key.parts,
-        tie_key,
-        _memory: Some(key.memory),
-    })
-}
-
-pub(super) fn streaming_direct_key(
-    row: &BatchRow,
-    eval: &EvalInput<'_>,
-    controls: &QueryExecutionControls,
-) -> Result<RowKey, crate::executor::QueryError> {
-    let mut key = direct_key_parts(row, eval.order, None, 0, eval, controls)?;
-    let (tie_key, tie_memory) = super::tie::serialize(row, controls)?.into_parts();
-    key.memory.absorb(tie_memory);
-    Ok(RowKey {
-        parts: key.parts,
-        tie_key,
-        _memory: Some(key.memory),
-    })
-}
-
-struct DirectKeyParts {
-    parts: Vec<KeyPart>,
-    memory: QueryMemoryReservation,
-}
-
-fn direct_key_parts(
-    row: &BatchRow,
-    order: &[OrderExpr],
-    batch: Option<&TypedBatch>,
-    lane: usize,
-    eval: &EvalInput<'_>,
-    controls: &QueryExecutionControls,
-) -> Result<DirectKeyParts, crate::executor::QueryError> {
-    let mut memory = controls.reserve_query_memory(add(
-        size_of::<RowKey>(),
-        add(mul(order.len(), size_of::<KeyPart>())?, 64)?,
-    )?)?;
+    let mut memory = controls.reserve_query_memory(mul(order.len(), size_of::<KeyPart>())?)?;
     let mut parts = Vec::with_capacity(order.len());
-    for (column, order) in order.iter().enumerate() {
+    for (index, order) in order.iter().enumerate() {
         check_query_controls(controls)?;
-        let semantic = if let Some(batch) = batch {
-            match batch.cell(column, lane)? {
-                Cell::Null => SemanticValue::Null,
-                Cell::Integer(value) => SemanticValue::from_value(&Value::Int64(value)),
-                Cell::Float(value) => SemanticValue::from_value(&Value::Float64(value)),
-                Cell::Boolean(value) => SemanticValue::Bool(value),
-                Cell::Scalar(value) => SemanticValue::from_value(value),
-                Cell::Text(_) => unreachable!("primitive bridge eligibility"),
-            }
+        let semantic = if let Some(columns) = native {
+            SemanticValue::from_value(&row.entries()[columns[index]].1)
         } else if let Expr::IntegerLiteral(position) = order.expr {
             let (semantic, part_memory) = output_sort_key(row, position, controls, || Ok(()))?;
             memory.absorb(part_memory);
             semantic
         } else {
-            let Expr::Column(name) = &order.expr else {
-                unreachable!("direct order")
-            };
-            // A missing direct field has the same NULL value as scalar column lookup.
-            let value = row.get(name).unwrap_or(&Value::Null);
-            memory.try_grow(accounting::type_scratch(
-                row,
-                &order.expr,
-                eval.user_functions,
-            )?)?;
-            let data_type = row
-                .has_array_types()
-                .then(|| {
-                    crate::executor::array_order::expression_type(
-                        row,
-                        &order.expr,
-                        eval.user_functions,
-                    )
-                })
-                .flatten();
-            memory.try_grow(accounting::conversion_bytes(value, data_type.as_ref())?)?;
-            // This borrowed-value bound precedes every rich clone/semantic adaptation.
-            crate::executor::array_order::key(
-                row,
-                &order.expr,
-                value,
-                eval.user_functions,
-                Some(controls),
-            )?
+            named_key(row, &order.expr, &mut memory, eval, controls)?
         };
         parts.push(KeyPart {
             value: semantic,
@@ -475,5 +347,46 @@ fn direct_key_parts(
             nulls: order.nulls,
         });
     }
-    Ok(DirectKeyParts { parts, memory })
+    Ok(RowKey {
+        parts,
+        tie_key: None,
+        memory: Some(memory),
+    })
+}
+
+fn named_key(
+    row: &BatchRow,
+    expr: &Expr,
+    memory: &mut QueryMemoryReservation,
+    eval: &EvalInput<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<SemanticValue, crate::executor::QueryError> {
+    let Expr::Column(name) = expr else {
+        unreachable!("direct order")
+    };
+    // A missing direct field has the same NULL value as scalar column lookup.
+    let value = row.get(name).unwrap_or(&Value::Null);
+    let _scratch =
+        controls.reserve_query_memory(accounting::type_scratch(row, expr, eval.user_functions)?)?;
+    let data_type = row
+        .has_array_types()
+        .then(|| crate::executor::array_order::expression_type(row, expr, eval.user_functions))
+        .flatten();
+    memory.try_grow(accounting::conversion_bytes(value, data_type.as_ref())?)?;
+    // This borrowed-value bound precedes every rich clone/semantic adaptation.
+    Ok(crate::executor::array_order::key(
+        row,
+        expr,
+        value,
+        eval.user_functions,
+        Some(controls),
+    )?)
+}
+
+pub(super) fn streaming_direct_key(
+    row: &BatchRow,
+    eval: &EvalInput<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<RowKey, crate::executor::QueryError> {
+    direct_key(row, eval.order, None, eval, controls)
 }

@@ -76,7 +76,16 @@ pub(super) fn build_options_with_limits(
     if let Some(bytes) = memtable {
         builder = builder.with_memtable_size_limit(bytes);
     }
-    builder.build().map_err(CassieError::from)
+    let options = builder.clone().build().map_err(CassieError::from)?;
+    if memtable.is_some() || !matches!(options.storage(), cntryl_midge::Storage::InMemory) {
+        return Ok(options);
+    }
+    // Memory storage never flushes: two memtables hold all of its data. The
+    // transaction and compaction pools leave them at least 70% of the budget.
+    builder
+        .with_memtable_size_limit(options.memory_budget_bytes() / 3)
+        .build()
+        .map_err(CassieError::from)
 }
 
 pub(super) fn build_cloud_options_with_flush_cap(

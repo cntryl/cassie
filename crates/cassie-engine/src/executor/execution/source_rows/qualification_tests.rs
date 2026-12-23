@@ -81,15 +81,16 @@ fn should_preserve_distinct_winners_across_default_batch_boundary() {
 
         // Assert
         assert_eq!(cells(&rows), vec![None, Some(1), Some(2), Some(3), Some(0)]);
-        assert!(rows.iter().all(|row| row.operator_memory().is_some()
-            && row.query_memory().is_some()
-            && row.data_types() == [DataType::BigInt]));
+        assert!(rows
+            .iter()
+            .all(|row| row.has_lease() && row.data_types() == [DataType::BigInt]));
         assert_eq!(
             owners
                 .iter()
                 .filter(|owner| owner.upgrade().is_some())
                 .count(),
-            if split > 0 && split < 5 { 2 } else { 1 }
+            0,
+            "the winners have a lease of their own"
         );
         assert_eq!(
             crate::executor::typed_batch::relational_diagnostics::last_path(),
@@ -115,7 +116,7 @@ fn should_preserve_three_branch_set_bag_across_owner_partition_grid() {
                 let (middle, middle_owners) =
                     partitions(&[Some(1), Some(2), None, None], b, &controls);
                 let (right, right_owners) = partitions(&[Some(2), None], c, &controls);
-                let names = ["n".to_owned()];
+                let names = ["n".into()];
 
                 // Act
                 let inner = apply_set_operation(
@@ -143,9 +144,7 @@ fn should_preserve_three_branch_set_bag_across_owner_partition_grid() {
                     vec![None, Some(1), Some(2)],
                     "partitions {a}/{b}/{c}"
                 );
-                assert!(output
-                    .iter()
-                    .all(|row| row.operator_memory().is_some() && row.query_memory().is_some()));
+                assert!(output.iter().all(BatchRow::has_lease));
                 assert!(controls.current_query_memory_bytes() > 0);
                 assert_eq!(
                     crate::executor::typed_batch::relational_diagnostics::last_path(),
@@ -255,10 +254,10 @@ fn should_preserve_signed_zero_first_winner_with_exact_numeric_classes() {
             crate::executor::typed_batch::relational_diagnostics::last_path(),
             Some(("distinct", "bounded_semantic_keys"))
         );
-        assert!(weak.upgrade().is_some());
+        assert!(rows.iter().all(|row| row.has_lease()));
+        assert!(weak.upgrade().is_none(), "the source is released");
         drop(rows);
         drop(output);
-        assert!(weak.upgrade().is_none());
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }
@@ -305,17 +304,17 @@ fn should_preserve_declared_array_null_identity_across_batch_splits() {
             rows[2].get("a"),
             Some(&Value::Json(serde_json::json!(["x", null])))
         );
-        assert!(rows.iter().all(|row| row.data_types() == types.as_slice()
-            && row.operator_memory().is_some()
-            && row.query_memory().is_some()));
+        assert!(rows
+            .iter()
+            .all(|row| row.data_types() == types.as_slice() && row.has_lease()));
         assert_eq!(
             crate::executor::typed_batch::relational_diagnostics::last_path(),
             Some(("distinct", "bounded_semantic_keys"))
         );
-        assert!(weak.upgrade().is_some());
+        assert!(rows.iter().all(|row| row.has_lease()));
+        assert!(weak.upgrade().is_none(), "the source is released");
         drop(rows);
         drop(output);
-        assert!(weak.upgrade().is_none());
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }

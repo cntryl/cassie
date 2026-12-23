@@ -1,4 +1,5 @@
 //! Literal complete-input join semantics across independently owned source partitions.
+use super::test_support::reserve_join_rows;
 use super::*;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
@@ -42,6 +43,7 @@ fn fixture(run: impl FnOnce(&SourceExecutionEnv<'_>)) {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     });
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);
@@ -51,8 +53,14 @@ fn fixture(run: impl FnOnce(&SourceExecutionEnv<'_>)) {
 }
 fn row(side: &str, id: Option<i64>, key: Option<i64>) -> BatchRow {
     BatchRow::new(vec![
-        (format!("{side}.id"), id.map_or(Value::Null, Value::Int64)),
-        (format!("{side}.key"), key.map_or(Value::Null, Value::Int64)),
+        (
+            format!("{side}.id").into(),
+            id.map_or(Value::Null, Value::Int64),
+        ),
+        (
+            format!("{side}.key").into(),
+            key.map_or(Value::Null, Value::Int64),
+        ),
     ])
     .with_optional_data_types(Some(Arc::new(vec![DataType::BigInt, DataType::BigInt])))
 }

@@ -161,9 +161,9 @@ fn should_stop_limit_scan_before_low_memory_budget_is_exhausted() {
 fn should_stop_exists_scan_after_first_inner_row_given_low_memory_budget() {
     // Arrange
     let _hook_guard = query_scan_control_test_guard();
-    // The memory backend needs 3,170 bytes for the first-row EXISTS path; a
-    // full inner scan still exceeds this 4 KiB budget.
-    let cassie = configured_cassie(4 * 1024);
+    // The first-row EXISTS path needs about 4.5 KiB, for one 1 KiB document. A
+    // full inner scan reads 64 of them and still exceeds this budget.
+    let cassie = configured_cassie(8 * 1024);
     let session = cassie.create_session("tester", None);
     cassie
         .execute_sql(
@@ -312,7 +312,7 @@ fn should_bound_native_reads_for_limit_with_transaction_overlay() {
 #[test]
 fn should_report_join_budget_failure_with_program_limit_sqlstate() {
     // Arrange
-    const FIXTURE_BUDGET_BYTES: usize = 256 * 1_024;
+    const FIXTURE_BUDGET_BYTES: usize = 64 * 1_024;
     let _hook_guard = query_scan_control_test_guard();
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("runtime config"),

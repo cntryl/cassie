@@ -11,7 +11,8 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::sequence_owner;
-use super::{CassieError, Midge};
+use super::{CassieError, ConflictPolicy, Midge, TransactionMode};
+use crate::adapter::error::StorageRetryKind;
 use crate::catalog::{canonical_relation_name, is_system_schema, parse_name, ParsedName};
 
 #[derive(Debug, Clone, Default)]
@@ -166,5 +167,42 @@ impl StorageScopeGuard {
 impl Drop for StorageScopeGuard {
     fn drop(&mut self) {
         ACTIVE_STORAGE_SCOPE.with(|current| current.replace(self.previous.take()));
+    }
+}
+
+impl Midge {
+    ///
+    /// # Errors
+    /// Returns an error if overlay changes cannot be committed.
+    pub fn commit_storage_overlay(
+        &self,
+        database: &str,
+        overlay: &StorageOverlay,
+    ) -> Result<(), CassieError> {
+        if overlay.changes.is_empty() && overlay.ranges.is_empty() {
+            return Ok(());
+        }
+        let (_, publication) = self.data_epoch_publication(database)?;
+        let _epoch_write = overlay
+            .advances_data_epoch()
+            .then(|| publication.lock_data_epoch_write())
+            .transpose()?;
+        let commit = || {
+            let mut tx =
+                self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
+            tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
+            overlay.apply_to_transaction(&mut tx)?;
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)
+        };
+        match commit() {
+            // Another commit finished meanwhile. The expected values decide
+            // whether it matters, and none can get between a second time.
+            Err(error) if error.storage_retry_kind() == Some(StorageRetryKind::WriteConflict) => {
+                let _publications = publication.lock_publications()?;
+                commit()
+            }
+            result => result,
+        }
     }
 }

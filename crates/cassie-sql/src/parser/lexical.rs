@@ -302,6 +302,46 @@ impl std::ops::Deref for DecodedSql<'_> {
 }
 
 impl DecodedSql<'_> {
+    /// The statement with one space for each run of whitespace and comments,
+    /// up to the query that a declaration ends with. Text in quotes stays as it
+    /// is, and positions still refer to the original.
+    pub(super) fn with_single_spaces(self) -> Self {
+        let input = &*self.text;
+        let source = |byte: usize| {
+            let offsets = self.source_offsets.as_ref();
+            offsets.map_or(byte, |offsets| offsets[byte])
+        };
+        let mut text = String::with_capacity(input.len());
+        let mut offsets = Vec::with_capacity(input.len() + 1);
+        let mut index = separator_end(input, 0);
+        while index < input.len() {
+            let gap = separator_end(input, index);
+            if gap > index {
+                text.push(' ');
+                offsets.push(source(index));
+                index = gap;
+                continue;
+            }
+            let end = if query_follows(&text, &input[index..]) {
+                input.len()
+            } else {
+                quoted_end(input, index).unwrap_or_else(|| next_char(input, index))
+            };
+            text.push_str(&input[index..end]);
+            offsets.extend((index..end).map(source));
+            index = end;
+        }
+        if text == input {
+            return self;
+        }
+        offsets.push(source(input.len()));
+        Self {
+            original: self.original,
+            text: Cow::Owned(text),
+            source_offsets: Some(offsets),
+        }
+    }
+
     pub(super) fn source_position(&self, decoded_byte: usize) -> usize {
         let source_byte = self
             .source_offsets
@@ -319,6 +359,20 @@ impl DecodedSql<'_> {
             .copied()
             .unwrap_or(self.text.len())
     }
+}
+
+/// Whether `declaration` ends with `AS` and `rest` is a query, as in a view.
+fn query_follows(declaration: &str, rest: &str) -> bool {
+    let words = declaration.trim_end();
+    let ends_with_as = words
+        .len()
+        .checked_sub(3)
+        .and_then(|start| words.get(start..))
+        .is_some_and(|word| word.eq_ignore_ascii_case(" as"));
+    ends_with_as
+        && ["select", "with", "values", "table"]
+            .iter()
+            .any(|keyword| pattern_end(rest, 0, keyword).is_some())
 }
 
 pub(super) fn decode_unicode_identifiers(input: &str) -> Result<DecodedSql<'_>, super::SqlError> {

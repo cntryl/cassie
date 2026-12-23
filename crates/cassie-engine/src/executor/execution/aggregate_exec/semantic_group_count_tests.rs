@@ -14,11 +14,11 @@ fn nested_key() -> SemanticKey {
 fn should_preserve_nested_group_estimate_at_exact_scratch_budget() {
     // Arrange
     let key = nested_key();
-    let values = vec![("field".to_string(), Value::String("value".into()))];
+    let values = vec![("field".into(), Value::String("value".into()))];
     let controls = controls_with_budget(1_000_000);
     let expected = key
         .estimated_bytes()
-        .saturating_add(group_memory::json_bytes(&values));
+        .saturating_add(serde_json::to_vec(&values).expect("group JSON").len());
     // Act
     let actual = group_memory::serial_group_bytes(&key, &values, &controls).expect("estimate");
     // Assert

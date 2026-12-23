@@ -13,6 +13,7 @@ use crate::sql::ast::{BinaryOp, ParsedStatement, QuerySource, QueryStatement, Se
 use crate::sql::binder::clauses;
 use crate::sql::functions::contains_aggregate;
 use crate::sql::ColumnIdentifierPath;
+use crate::types::ColumnName;
 
 /// Looking rows up by an index costs about as much as reading this many rows.
 const ROWS_PER_LOOKUP: u64 = 256;
@@ -506,7 +507,7 @@ pub(super) fn value(
     params: &[Value],
 ) -> Result<Value, QueryError> {
     filter::evaluate_expr_value(
-        &Vec::<(String, Value)>::new(),
+        &Vec::<(ColumnName, Value)>::new(),
         expression,
         params,
         None,

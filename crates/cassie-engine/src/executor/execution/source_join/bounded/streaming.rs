@@ -1,9 +1,9 @@
 use super::super::{accounting, JoinResult, JoinRows, PendingJoinDiagnostic};
 use super::{
-    can_dense_stream, check_timeout, collection_scan_fields, combine_rows, filter,
-    is_temp_budget_error, load_collection_rows, project_source_row, reserve_probe_key,
-    row_join_key, BatchRow, JoinRetentionContext, JoinRetentionPhase, QueryError,
-    SourceExecutionEnv, SourceRowShape, StreamingJoinSpec,
+    can_dense_stream, check_timeout, collection_scan_fields, filter, is_temp_budget_error,
+    load_collection_rows, project_source_row, reserve_probe_key, row_join_key, BatchRow,
+    JoinRetentionContext, JoinRetentionPhase, QueryError, SourceExecutionEnv, SourceRowShape,
+    StreamingJoinSpec,
 };
 use crate::executor::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
@@ -98,7 +98,7 @@ pub(super) fn execute_dense_streaming_bounded_inner_join(
         fields: &right_scan_fields,
         schema: right_schema.as_ref(),
     };
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let mut counts = DenseJoinCounts::default();
     let mut right_scanned = 0usize;
 
@@ -239,7 +239,7 @@ fn empty_vectorized_join(
     batch_size: usize,
 ) -> Result<JoinResult, QueryError> {
     Ok(JoinResult::new(
-        JoinRows::try_new(env.controls)?,
+        JoinRows::for_join(env)?,
         PendingJoinDiagnostic::Vectorized {
             probe_rows: 0,
             build_rows: 0,
@@ -330,7 +330,7 @@ fn stream_rows(
         fields,
         schema: schema.as_ref(),
     };
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let mut probe_rows = 0usize;
     let mut matched_rows = 0usize;
     let scanned = env
@@ -391,9 +391,9 @@ fn append_matching_row(
     retention: &JoinRetentionContext<'_>,
 ) -> Result<bool, QueryError> {
     retention.enter(JoinRetentionPhase::BoundedOutput);
-    joined.try_push_combined(left, right, || {
+    joined.try_push_combined(left, right, |rows| {
         retention.before(JoinRetentionPhase::BoundedOutput)?;
-        let combined = combine_rows(left, right)?;
+        let combined = rows.combine(&[left, right]);
         Ok(filter::eval_scalar(
             &combined,
             spec.on,

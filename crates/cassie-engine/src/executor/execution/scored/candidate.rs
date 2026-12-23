@@ -1,4 +1,5 @@
 use super::{BatchRow, BinaryHeap, QueryError, Value};
+use crate::types::ColumnName;
 use cassie_executor::retrieval::ranked_candidate::{compare_ranked_candidates, RankedCandidate};
 use cassie_runtime::controls::QueryExecutionControls;
 
@@ -26,8 +27,11 @@ pub(super) fn scored_candidates_to_rows(
     let mut rows = Vec::with_capacity(limit.min(ranked.len().saturating_sub(offset)));
     for candidate in ranked.into_iter().skip(offset).take(limit) {
         rows.push(BatchRow::from_projected_values(vec![
-            (id_column.to_string(), Value::String(candidate.id)),
-            (score_column.to_string(), Value::Float64(candidate.score)),
+            (id_column.to_string().into(), Value::String(candidate.id)),
+            (
+                score_column.to_string().into(),
+                Value::Float64(candidate.score),
+            ),
         ]));
     }
     Ok(AccountedScoredRows { rows, memory })
@@ -49,7 +53,7 @@ fn scored_row_retained_bytes(
     id_column: &str,
     score_column: &str,
 ) -> usize {
-    let entry_bytes = 2usize.saturating_mul(std::mem::size_of::<(String, Value)>());
+    let entry_bytes = 2usize.saturating_mul(std::mem::size_of::<(ColumnName, Value)>());
     std::mem::size_of::<BatchRow>()
         .saturating_add(entry_bytes)
         .saturating_add(candidate.id.len())

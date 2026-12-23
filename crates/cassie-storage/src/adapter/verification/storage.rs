@@ -13,23 +13,15 @@ pub(crate) fn write_ranges(
 }
 
 pub(super) fn retry_storage_write(
+    midge: &Midge,
     mut write: impl FnMut() -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {
     let mut attempts = 1_u32;
-    loop {
-        match write() {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let Some(delay) =
-                    super::super::documents::document_write_retry_delay(&error, attempts)
-                else {
-                    return Err(error);
-                };
-                attempts = attempts.saturating_add(1);
-                std::thread::sleep(delay);
-            }
-        }
+    while let Err(error) = write() {
+        std::thread::sleep(midge.document_write_retry(error, attempts)?);
+        attempts = attempts.saturating_add(1);
     }
+    Ok(())
 }
 
 pub(crate) fn should_flush_projection_output_batch(
@@ -44,11 +36,9 @@ pub(super) fn write_row_hash_record_to_tx(
     tx: &mut impl ProjectionPut,
     record: &RowHashRecord,
 ) -> Result<(), CassieError> {
-    tx.put_projection_value(
-        Midge::row_hash_key(&record.collection, &record.row_id),
-        serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?,
-    )
-    .map_err(CassieError::from)?;
+    let (key, value) = record.stored_entry()?;
+    tx.put_projection_value(key, value)
+        .map_err(CassieError::from)?;
     Ok(())
 }
 

@@ -24,7 +24,6 @@ mod report;
 #[path = "documents/unique_reservations.rs"]
 mod unique_reservations;
 pub use super::projections::ReplayBatchCommit;
-pub(super) use commit::document_write_retry_delay;
 mod copy_retry;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 #[doc(hidden)]
@@ -328,6 +327,7 @@ impl Midge {
         collections.sort_by_cached_key(|(collection, _)| collection.to_ascii_lowercase());
 
         let mut attempts = 0u32;
+        let mut lost_a_race = false;
         let mut copy_retry = copy_retry::CopyRetry::new(copy_controls);
         loop {
             copy_retry.check_interruption()?;
@@ -374,6 +374,11 @@ impl Midge {
 
             let (family, publication) = self.data_epoch_publication(&database)?;
             let epoch_write = publication.lock_data_epoch_write()?;
+            // Commits that write no rows can still get between this
+            // transaction and its commit. One that did is kept out next time.
+            let publications = lost_a_race
+                .then(|| publication.lock_publications())
+                .transpose()?;
             let mut tx = self.begin_data_rw_tx(family)?;
             if let Some(overlay) = overlay {
                 overlay.apply_to_transaction(&mut tx)?;
@@ -399,10 +404,11 @@ impl Midge {
                 Err(error) if options.replay.is_some() => return Err(error),
                 Err(error) => {
                     copy_retry.record_failure(&error)?;
-                    let Some(delay) = commit::document_write_retry_delay(&error, attempts) else {
-                        return Err(error);
-                    };
-                    if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
+                    let kind = error.storage_retry_kind();
+                    let delay = self.document_write_retry(error, attempts)?;
+                    lost_a_race |= kind == Some(StorageRetryKind::WriteConflict);
+                    drop(publications);
+                    if kind == Some(StorageRetryKind::WriteStall) {
                         let wait = std::time::Duration::from_millis(100).saturating_mul(attempts);
                         copy_retry.wait_for_write_stall(self, &database, wait)?;
                     }

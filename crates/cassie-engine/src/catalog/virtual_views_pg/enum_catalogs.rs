@@ -1,6 +1,6 @@
 //! `pg_type` and `pg_enum` rows for user enum types (#827).
 use crate::catalog::{canonical_schema_name, Catalog, EnumTypeMeta};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 
 use super::{bool_value, int_value, string, type_row_with_oid, VirtualRow};
 
@@ -12,7 +12,7 @@ fn visible(catalog: &Catalog, current_database: Option<&str>) -> Vec<EnumTypeMet
 }
 
 /// Replaces the value of column `name` in `row`.
-fn replace(row: &mut VirtualRow, name: &str, value: (String, Value)) {
+fn replace(row: &mut VirtualRow, name: &str, value: (ColumnName, Value)) {
     if let Some(slot) = row.iter_mut().find(|(column, _)| column == name) {
         *slot = value;
     }
@@ -84,7 +84,7 @@ pub(in crate::catalog::virtual_views) fn enum_rows(
                 ),
                 int_value("enumtypid", type_oid),
                 (
-                    "enumsortorder".to_owned(),
+                    "enumsortorder".into(),
                     Value::Float64(f64::from(member.sort_order)),
                 ),
                 string("enumlabel", member.label.clone()),

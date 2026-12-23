@@ -27,7 +27,7 @@ use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, QuerySource};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
@@ -146,13 +146,13 @@ pub(in crate::executor::execution) fn try_execute(
         })
         .transpose()?;
     let batches = finish_grouped_output(groups, grand_total, env.controls, |group| {
-        let mut values = KeyBuffer::<(String, Value)>::new(&context)?;
+        let mut values = KeyBuffer::<(ColumnName, Value)>::new(&context)?;
         for (expr, value) in plan.group_by.iter().zip(group.values) {
             let name = group_expr_name(expr);
             values
                 .memory
                 .try_grow(add(name.capacity(), value_clone_bytes(&value)?)?)?;
-            values.values.push((name, value));
+            values.values.push((name.into(), value));
         }
         finish_row(values, group.states, &specs, &inputs, false, &context)
     })?;

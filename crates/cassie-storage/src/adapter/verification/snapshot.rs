@@ -1,6 +1,4 @@
-use serde::de::DeserializeOwned;
-
-use super::{RangeHashRecord, RootHashRecord, RowHashRecord};
+use super::{row_record, RangeHashRecord, RootHashRecord, RowHashRecord};
 use crate::adapter::{AdapterTransaction, CassieError, Midge, ProjectionMeta, Query};
 use crate::catalog::{name_matches, parse_name, relation_database_name, ParsedName};
 
@@ -47,14 +45,18 @@ impl Midge {
         }
         super::require_complete_hashes(&tx, &output)?;
         let root = read_root(&tx, &output)?;
-        let mut ranges: Vec<RangeHashRecord> =
-            read_hashes(&tx, Self::range_hash_prefix(&output), "range")?;
+        let mut ranges = read_hashes(
+            &tx,
+            Self::range_hash_prefix(&output),
+            "range",
+            |_, value| serde_json::from_slice::<RangeHashRecord>(value).ok(),
+        )?;
         ranges.sort_by_key(|range| range.range_id);
         let rows = if include_rows {
-            let mut rows: Vec<RowHashRecord> =
-                read_hashes(&tx, Self::row_hash_prefix(&output), "row")?;
-            rows.sort_by(|left, right| left.row_id.cmp(&right.row_id));
-            rows
+            // Keys end in the row id, so the scan is already in row order.
+            read_hashes(&tx, Self::row_hash_prefix(&output), "row", |key, value| {
+                row_record::decode(&output, row_record::row_id(&output, key)?, value)
+            })?
         } else {
             Vec::new()
         };
@@ -154,18 +156,19 @@ pub(super) fn read_root(
     Ok((root.built_generation == generation).then_some(root))
 }
 
-fn read_hashes<T: DeserializeOwned>(
+fn read_hashes<T>(
     tx: &AdapterTransaction,
     prefix: Vec<u8>,
     kind: &str,
+    decode: impl Fn(&[u8], &[u8]) -> Option<T>,
 ) -> Result<Vec<T>, CassieError> {
     let scan = tx
         .scan(&Query::new().prefix(prefix.into()))
         .map_err(CassieError::from)?;
     scan.map(|entry| {
-        let (_, value) = entry.map_err(CassieError::from)?;
-        serde_json::from_slice(&value)
-            .map_err(|error| CassieError::Parse(format!("invalid {kind} hash metadata: {error}")))
+        let (key, value) = entry.map_err(CassieError::from)?;
+        decode(&key, &value)
+            .ok_or_else(|| CassieError::Parse(format!("invalid {kind} hash metadata")))
     })
     .collect()
 }

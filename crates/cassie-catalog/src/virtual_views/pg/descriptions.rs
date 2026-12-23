@@ -25,21 +25,18 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
         .map(|metadata| {
             vec![
                 (
-                    "objoid".to_owned(),
+                    "objoid".into(),
                     Value::Int64(i64::from(metadata.address.object_oid)),
                 ),
                 (
-                    "classoid".to_owned(),
+                    "classoid".into(),
                     Value::Int64(i64::from(metadata.address.class_oid)),
                 ),
                 (
-                    "objsubid".to_owned(),
+                    "objsubid".into(),
                     Value::Int64(i64::from(metadata.address.object_sub_id)),
                 ),
-                (
-                    "description".to_owned(),
-                    Value::String(metadata.description),
-                ),
+                ("description".into(), Value::String(metadata.description)),
             ]
         })
         .collect()

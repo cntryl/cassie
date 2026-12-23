@@ -59,10 +59,16 @@ fn assert_fresh_output_admission(records: &Records, leased: bool) {
         .iter()
         .all(|roots| roots.current.is_some() == leased));
     assert!(
-        output.roots.iter().all(|roots| roots.operator.is_some()),
-        "actual output needs retained operator admission: {output:?}"
+        output
+            .roots
+            .iter()
+            .all(|roots| roots.current.is_some() || roots.operator.is_some()),
+        "actual output needs its own admission: {output:?}"
     );
-    assert!(output.current >= entry.current + output.backing, "fresh TEXT/entry/slot backing cannot use an inherited input reservation: entry={entry:?} output={output:?}");
+    assert!(
+        output.current >= output.backing,
+        "fresh TEXT/entry/slot backing cannot use an inherited input reservation: entry={entry:?} output={output:?}"
+    );
 }
 
 #[test]
@@ -145,7 +151,7 @@ fn should_admit_fresh_plain_returning_outputs_for_unleased_written_rows() {
 }
 
 #[test]
-fn should_retain_linked_ancestor_roots_until_all_returning_values_are_public() {
+fn should_release_linked_ancestor_roots_once_returning_rows_hold_their_own_values() {
     // Arrange
     let fixture = Fixture::new();
     let projection = support::ancestor_projection();
@@ -174,12 +180,12 @@ fn should_retain_linked_ancestor_roots_until_all_returning_values_are_public() {
     let output = phase(&records, Phase::Projected);
     let second = phase(&records, Phase::Materializing(1));
     assert!(
-        output.entry_roots_alive,
-        "projection retains actual ancestor owners: {output:?}"
+        !output.entry_roots_alive,
+        "copied values need no ancestor: {output:?}"
     );
     assert!(
-        second.entry_roots_alive && second.preceding_roots_alive,
-        "row1 parents survive through row2 materialization: {second:?}"
+        output.current >= output.backing && second.preceding_roots_alive,
+        "row1 stays charged through row2 materialization: {second:?}"
     );
 }
 

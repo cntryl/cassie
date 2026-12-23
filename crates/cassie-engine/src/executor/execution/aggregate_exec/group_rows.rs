@@ -1,12 +1,12 @@
 //! Ownership of the row directories used by scalar aggregation.
-use std::mem::size_of;
-
-use super::{check_timeout, group_memory, Batch, BatchRow, QueryError};
+use super::{check_timeout, Batch, BatchRow, QueryError};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
 use cassie_runtime::memory::owned::try_reserve_vec;
-use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::memory::retained::add;
+#[cfg(test)]
+use cassie_runtime::memory::retained::mul;
 
 #[cfg(test)]
 #[path = "group_rows_tests.rs"]
@@ -23,20 +23,16 @@ impl AggregateInput {
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
         let mut length = 0;
-        let mut original_bytes = mul(batches.capacity(), size_of::<Batch>())?;
         for rows in &batches {
             check_timeout(controls)?;
             length = add(length, rows.len())?;
-            original_bytes = add(original_bytes, mul(rows.capacity(), size_of::<BatchRow>())?)?;
         }
 
-        let directory = controls.reserve_query_memory(original_bytes)?;
+        // The rows' own leases cover the directories they arrive in.
+        let directory = controls.reserve_query_memory(0)?;
         let mut batches = batches;
         if batches.len() <= 1 {
             let rows = batches.pop().unwrap_or_default();
-            drop(batches);
-            let mut directory = directory;
-            directory.shrink_to(mul(rows.capacity(), size_of::<BatchRow>())?);
             return Ok(Self { rows, directory });
         }
 
@@ -60,8 +56,8 @@ impl AggregateInput {
         rows: Vec<BatchRow>,
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
-        let directory =
-            controls.reserve_query_memory(mul(rows.capacity(), size_of::<BatchRow>())?)?;
+        let directory = controls
+            .reserve_query_memory(mul(rows.capacity(), std::mem::size_of::<BatchRow>())?)?;
         Ok(Self { rows, directory })
     }
 }
@@ -79,12 +75,23 @@ impl GroupRows {
         })
     }
 
+    /// Every row of the input as one group.
+    pub(super) fn whole(input: AggregateInput) -> Self {
+        let AggregateInput { rows, directory } = input;
+        Self {
+            rows,
+            memory: directory,
+        }
+    }
+
     pub(super) fn push(
         &mut self,
         row: BatchRow,
         controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
-        let bytes = group_memory::serial_row_bytes(&row, controls)?;
+        check_timeout(controls)?;
+        // The body of a row with its own lease is already charged.
+        let bytes = row.unleased_body_bytes()?;
         let candidate = (row, self.memory.try_sibling(bytes)?);
         grow_vec(&mut self.rows, 1, &mut self.memory)?;
         self.rows.push(candidate.0);

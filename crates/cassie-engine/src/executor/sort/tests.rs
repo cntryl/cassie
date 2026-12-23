@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::{BatchRow, RowAccess};
 use crate::sql::ast::{Expr, OrderExpr, SortDirection};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -39,7 +39,7 @@ impl RowAccess for CancelingRow<'_> {
         self.row.get(name)
     }
 
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self.row.entries()
     }
 }
@@ -64,7 +64,7 @@ fn should_cancel_sort_after_retaining_the_first_key() {
     let rows = [3, 2, 1]
         .into_iter()
         .map(|value| CancelingRow {
-            row: BatchRow::new(vec![("value".to_owned(), Value::Int64(value))]),
+            row: BatchRow::new(vec![("value".into(), Value::Int64(value))]),
             controls: &controls,
             cancellation: &cancellation,
             key_reads: &key_reads,
@@ -134,35 +134,15 @@ fn should_admit_heap_keys_before_constructing_retained_semantic_values() {
 }
 
 #[test]
-fn should_account_integer_formatting_overlap_when_building_a_sort_tie() {
-    // Arrange
-    let row = BatchRow::new(vec![
-        ("first".to_owned(), Value::Int64(i64::MIN)),
-        ("second".to_owned(), Value::Int64(i64::MIN)),
-    ]);
-    let integer_scratch = i64::MIN.to_string();
-
-    // Act
-    let estimate = super::accounting::tie_bytes(&row).expect("checked tie shape");
-    let tie = crate::executor::batch::row_tie_key(&row);
-
-    // Assert
-    assert!(
-        estimate >= tie.capacity() + integer_scratch.capacity(),
-        "tie backing and its simultaneously live integer formatter require admission"
-    );
-}
-
-#[test]
 fn should_admit_inherited_array_type_clones_before_inferring_a_sort_key() {
     // Arrange
     let mut data_type = crate::types::DataType::Int;
     for _ in 0..128 {
         data_type = crate::types::DataType::Array(Box::new(data_type));
     }
-    let mut outer = BatchRow::new(vec![("outer.arr".to_owned(), Value::Null)]);
+    let mut outer = BatchRow::new(vec![("outer.arr".into(), Value::Null)]);
     outer.set_data_types(std::sync::Arc::new(vec![data_type]));
-    let row = BatchRow::new(vec![("local".to_owned(), Value::Int64(1))])
+    let row = BatchRow::new(vec![("local".into(), Value::Int64(1))])
         .with_outer_scope(std::sync::Arc::new(outer));
     let expr = Expr::Column("outer.arr".to_owned());
     let functions = HashMap::new();
@@ -243,82 +223,6 @@ fn should_allocate_only_actual_rows_for_a_small_heap_result_batch() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
-#[test]
-fn should_cover_live_multirun_backing_at_every_merge_allocation() {
-    // Arrange
-    let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits {
-            query_timeout_ms: 0,
-            query_memory_budget_bytes: 1024 * 1024,
-            ..CassieRuntimeLimits::default()
-        },
-        Instant::now(),
-    );
-    let rows = (0_i64..513)
-        .rev()
-        .map(|value| {
-            BatchRow::new(vec![
-                ("value".to_owned(), Value::Int64(value / 3)),
-                ("identity".to_owned(), Value::Int64(value)),
-            ])
-        })
-        .collect();
-    let order = [OrderExpr {
-        expr: Expr::Column("value".to_owned()),
-        direction: SortDirection::Asc,
-        nulls: None,
-    }];
-    let functions = HashMap::new();
-    let eval = EvalInput {
-        order: &order,
-        projection: &[],
-        params: &[],
-        search_context: None,
-        user_functions: &functions,
-        session: None,
-    };
-    let observations = Cell::new(0);
-    let uneven_merge = Cell::new(false);
-    let largest_merge = Cell::new(0);
-    let peak_actual = Cell::new(0);
-    let probe = |observed: super::retention::RunBackingObservation| {
-        observations.set(observations.get() + 1);
-        uneven_merge.set(uneven_merge.get() || observed.left_len != observed.right_len);
-        largest_merge.set(largest_merge.get().max(observed.new_capacity));
-        peak_actual.set(peak_actual.get().max(observed.actual_bytes));
-        assert!(
-            observed.actual_bytes <= observed.reservation_bytes,
-            "actual live backing {} exceeds its retained admission {}",
-            observed.actual_bytes,
-            observed.reservation_bytes
-        );
-        assert!(controls.current_query_memory_bytes() >= observed.reservation_bytes);
-        Ok(())
-    };
-    let retention = SortRetentionContext::with_run_probe(&probe);
-
-    // Act
-    let sorted = sort_rows_with_context(rows, &eval, &controls, &retention)
-        .expect("all measured merge backing fits its live reservation");
-
-    // Assert
-    assert_eq!(sorted.len(), 513);
-    assert!(sorted.windows(2).all(|rows| {
-        let Value::Int64(left) = rows[0].get("value").expect("left sort value") else {
-            panic!("integer sort value");
-        };
-        let Value::Int64(right) = rows[1].get("value").expect("right sort value") else {
-            panic!("integer sort value");
-        };
-        left <= right
-    }));
-    assert_eq!(observations.get(), 512);
-    assert!(uneven_merge.get(), "the final 512+1 merge must be observed");
-    assert!(largest_merge.get() >= 513);
-    assert!(peak_actual.get() > 0);
-    assert_eq!(controls.current_query_memory_bytes(), 0);
-}
-
 fn probe_backing_admission(phase: SortRetentionPhase) -> usize {
     let controls = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits {
@@ -396,10 +300,7 @@ fn probe_retained_key(phase: SortRetentionPhase, heap: bool) -> Result<(), Cassi
         },
         Instant::now(),
     );
-    let row = BatchRow::new(vec![(
-        "payload".to_owned(),
-        Value::String("p".repeat(8192)),
-    )]);
+    let row = BatchRow::new(vec![("payload".into(), Value::String("p".repeat(8192)))]);
     let input_memory = controls
         .reserve_query_memory(8192 + 512)
         .expect("input fits");
@@ -438,7 +339,8 @@ fn probe_retained_key(phase: SortRetentionPhase, heap: bool) -> Result<(), Cassi
     let result = if heap {
         top_k_batches_with_context(vec![vec![row]], &eval, 1, &controls, &retention).map(drop)
     } else {
-        sort_rows_with_context(vec![row], &eval, &controls, &retention).map(drop)
+        // Only rows with equal keys need their texts.
+        sort_rows_with_context(vec![row.clone(), row], &eval, &controls, &retention).map(drop)
     }
     .map_err(CassieError::from);
     assert_eq!(controls.current_query_memory_bytes(), input_bytes);

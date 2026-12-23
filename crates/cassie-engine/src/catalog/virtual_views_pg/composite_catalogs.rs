@@ -19,7 +19,11 @@ fn namespace(metadata: &CompositeTypeMeta) -> String {
 }
 
 /// Replaces the value of column `name` in `row`.
-fn replace(row: &mut VirtualRow, name: &str, value: (String, crate::types::Value)) {
+fn replace(
+    row: &mut VirtualRow,
+    name: &str,
+    value: (crate::types::ColumnName, crate::types::Value),
+) {
     if let Some(slot) = row.iter_mut().find(|(column, _)| column == name) {
         *slot = value;
     }

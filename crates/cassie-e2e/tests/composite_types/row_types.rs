@@ -2,6 +2,7 @@
 
 use crate::support_composite_types::{first_column_text, only_text};
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use cassie::types::Value;
 
 fn fixture(label: &str) -> SqlFixture {
     sql_fixture(
@@ -363,16 +364,18 @@ fn should_not_treat_a_cte_named_like_the_table_as_the_table_row() {
 }
 
 #[test]
-fn should_reject_a_whole_row_reference_in_a_join_with_sqlstate_0a000() {
+fn should_select_the_whole_row_of_a_joined_table() {
     // Arrange
     let fixture = fixture("row_type_whole_row_join");
     fixture.execute("CREATE TABLE u (k int)").unwrap();
+    fixture.execute("INSERT INTO u VALUES (1)").unwrap();
 
     // Act
-    let error = fixture.error("SELECT t FROM t JOIN u ON u.k = t.id");
+    let rows = fixture
+        .rows("SELECT t::text = (SELECT t::text FROM t WHERE id = 1) FROM t JOIN u ON u.k = t.id");
 
     // Assert
-    assert_eq!(error.sql_state(), "0A000");
+    assert_eq!(rows, vec![vec![Value::Bool(true)]]);
 }
 
 #[test]

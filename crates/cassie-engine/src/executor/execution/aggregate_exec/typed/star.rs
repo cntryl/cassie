@@ -23,7 +23,7 @@ use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource, Selec
 use crate::sql::functions::is_aggregate_function;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 /// Wider joins stay on the general executor.
@@ -547,7 +547,7 @@ impl<'p> Star<'p> {
         let mut names = Vec::with_capacity(self.specs.len());
         let mut values = Vec::with_capacity(self.specs.len());
         for spec in self.specs {
-            names.push(spec.name);
+            names.push(ColumnName::from(spec.name));
             values.push(spec.state.finish()?);
         }
         let hidden = BatchRow::from_projected_values(
@@ -570,16 +570,24 @@ impl<'p> Star<'p> {
                         env.session,
                         None,
                     )?;
-                    (name, value)
+                    (name.into(), value)
                 }
             });
         }
         let bytes = entries.iter().try_fold(
             add(
                 size_of::<BatchRow>(),
-                mul(entries.len(), size_of::<(String, Value)>())?,
+                mul(entries.len(), size_of::<(ColumnName, Value)>())?,
             )?,
-            |bytes, (name, value)| add(bytes, add(name.capacity(), value_clone_bytes(value)?)?),
+            |bytes, (name, value)| {
+                add(
+                    bytes,
+                    add(
+                        ColumnName::text_bytes(name.len()),
+                        value_clone_bytes(value)?,
+                    )?,
+                )
+            },
         )?;
         let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
         Ok(vec![
@@ -673,7 +681,7 @@ fn load(
         .map(|field| {
             relation
                 .field_type(field)
-                .map(|data_type| (relation.canonical(field), data_type.clone()))
+                .map(|data_type| (relation.canonical(field).into(), data_type.clone()))
                 .ok_or_else(missing_key)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -682,7 +690,7 @@ fn load(
 
 fn concat(
     env: &SourceExecutionEnv<'_>,
-    schema: &[(String, DataType)],
+    schema: &[(ColumnName, DataType)],
     parts: &[TypedBatch],
 ) -> Result<TypedBatch, QueryError> {
     let rows = parts.iter().map(TypedBatch::len).sum::<usize>();

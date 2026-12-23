@@ -255,25 +255,6 @@ impl Cassie {
     }
 }
 
-/// Whether two values stored in `column` can be equal without being the same
-/// text, so that only their keys tell.
-pub(crate) fn equal_values_differ_in_text(
-    schema: Option<&cassie_catalog::CollectionSchema>,
-    column: &str,
-) -> bool {
-    use crate::types::extended::ExtendedType;
-    schema
-        .and_then(|schema| schema.fields.iter().find(|field| field.name == column))
-        .is_some_and(|field| {
-            matches!(
-                field.data_type.flattened(),
-                crate::types::DataType::Extended(
-                    ExtendedType::Interval { .. } | ExtendedType::Numeric(_) | ExtendedType::Real
-                )
-            )
-        })
-}
-
 /// The match key of a value stored in `column`: `numeric`, `real` and
 /// `interval` carriers compare by value, so a child `1` matches a parent
 /// `1.00`, and `24 hours` matches `1 day`.

@@ -2,8 +2,8 @@
 
 use super::source_rows::{apply_projected_distinct, TerminalDistinctKey};
 use super::{
-    aggregate_exec, ensure_query_memory_budget, filter, plan_uses_aggregate, projection, Batch,
-    CassieSession, FunctionMeta, HashMap, LogicalPlan, PhaseExecutionEnv, QueryError, Value,
+    aggregate_exec, filter, plan_uses_aggregate, projection, Batch, CassieSession, FunctionMeta,
+    HashMap, LogicalPlan, PhaseExecutionEnv, QueryError, Value,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 
@@ -56,27 +56,27 @@ fn apply(
     let grouped_projection = plan_uses_aggregate(plan)
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped_projection.as_deref().unwrap_or(&plan.projection);
-    let (output_memory, _) = super::super::projection_handoff::ProjectionOutputMemory::admit(
-        controls, &batches, projection, false, true,
+    let mut output_memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
+        controls, &batches, projection,
     )?;
-    let batches = projection::project_batches(
-        batches,
-        projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-    )?;
+    let batches = output_memory.project(controls, batches, |batches, charge| {
+        projection::project_batches_charging(
+            batches,
+            projection,
+            &crate::executor::filter::evaluation::ProjectionValueContext {
+                params,
+                search: search_context,
+                functions: user_functions,
+                session,
+                resolver: None,
+            },
+            charge,
+        )
+    })?;
     let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;
-    let (_output_memory, owns_projection) =
-        output_memory.retain_with_output_lease(controls, expanded.batches_mut())?;
-    ensure_query_memory_budget(controls, expanded.batches())?;
+    output_memory.settle(controls, expanded.batches_mut())?;
     if plan.distinct {
-        apply_projected_distinct(
-            &mut expanded,
-            controls,
-            terminal_key.filter(|_| owns_projection),
-        )?;
+        apply_projected_distinct(&mut expanded, controls, terminal_key)?;
     }
     Ok(expanded)
 }

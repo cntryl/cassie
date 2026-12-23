@@ -33,3 +33,269 @@ fn should_truncate_a_large_table_without_materializing_row_ids() {
         vec![vec![cassie::types::Value::Int64(0)]]
     );
 }
+
+/// Statements may use 16 MiB here, and each result below is over 100 kB.
+fn budgeted(label: &str, setup: &[&str]) -> cassie_test_support::support_sql_fixture::SqlFixture {
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 16 * 1024 * 1024;
+    let mut statements = vec![
+        "CREATE TABLE wide (id BIGINT PRIMARY KEY, n BIGINT, t TEXT)",
+        "INSERT INTO wide SELECT i, 0, 'x' FROM generate_series(1, 1000) AS g(i)",
+        "CREATE SEQUENCE built",
+    ];
+    statements.extend(setup);
+    sql_fixture_with_config(label, &statements, config)
+}
+
+/// Runs a statement the budget refuses, and counts the rows it built first.
+/// A sequence keeps its value when the statement that advanced it fails.
+fn rows_built_before_refusal(
+    fixture: &cassie_test_support::support_sql_fixture::SqlFixture,
+    statement: &str,
+) -> i64 {
+    let refused = fixture.execute(statement).expect_err("over the budget");
+    assert!(
+        refused.to_string().contains("query memory budget exceeded"),
+        "{refused}"
+    );
+    match &fixture.rows("SELECT nextval('built')")[0][0] {
+        cassie::types::Value::Int64(next) => next - 1,
+        other => panic!("sequence value {other:?}"),
+    }
+}
+
+#[test]
+fn should_stop_an_update_when_its_new_rows_outgrow_the_budget() {
+    // Arrange
+    let fixture = budgeted("update_prepared_memory", &[]);
+
+    // Act
+    let built = rows_built_before_refusal(
+        &fixture,
+        "UPDATE wide SET t = repeat('x', 100000), n = nextval('built')",
+    );
+
+    // Assert
+    assert!(built < 200, "{built} rows of 100 kB were built");
+}
+
+#[test]
+fn should_stop_an_update_when_its_returned_rows_outgrow_the_budget() {
+    // Arrange
+    let fixture = budgeted("update_returning_memory", &[]);
+
+    // Act
+    let built = rows_built_before_refusal(
+        &fixture,
+        "UPDATE wide SET n = 1 RETURNING repeat(t, 100000), nextval('built')",
+    );
+
+    // Assert
+    assert!(built < 200, "{built} rows of 100 kB were built");
+}
+
+#[test]
+fn should_stop_an_insert_when_its_returned_rows_outgrow_the_budget() {
+    // Arrange
+    let fixture = budgeted("insert_returning_memory", &[]);
+
+    // Act
+    let built = rows_built_before_refusal(
+        &fixture,
+        "INSERT INTO wide SELECT i, 0, 'x' FROM generate_series(1001, 2000) AS g(i) \
+         RETURNING repeat(t, 100000), nextval('built')",
+    );
+
+    // Assert
+    assert!(built < 200, "{built} rows of 100 kB were built");
+}
+
+#[test]
+fn should_stop_a_projection_when_large_results_follow_small_ones() {
+    // Arrange
+    let fixture = budgeted("projection_growth_memory", &[]);
+
+    // Act
+    let built = rows_built_before_refusal(
+        &fixture,
+        "SELECT CASE WHEN id <= 191 THEN t ELSE repeat(t, 4000000) END, nextval('built') \
+         FROM wide ORDER BY id",
+    );
+
+    // Assert
+    assert!(built < 200, "{} rows of 4 MB were built", built - 191);
+}
+
+#[test]
+fn should_stop_an_array_aggregate_when_its_elements_outgrow_the_budget() {
+    // Arrange
+    let fixture = budgeted("array_aggregate_memory", &[]);
+
+    // Act
+    let built = rows_built_before_refusal(
+        &fixture,
+        "SELECT array_agg(string_to_array(repeat(',', 9999), ',')) \
+         FILTER (WHERE nextval('built') > 0) FROM wide",
+    );
+
+    // Assert
+    assert!(
+        built < 40,
+        "{built} arrays of 10,000 elements were collected"
+    );
+}
+
+#[test]
+fn should_store_an_array_that_the_budget_can_hold() {
+    // Arrange
+    let fixture = budgeted("stored_array_memory", &["CREATE TABLE lists (v BIGINT[])"]);
+
+    // Act
+    let stored = fixture
+        .execute("INSERT INTO lists SELECT array_agg(i) FROM generate_series(1, 5000) AS g(i)");
+
+    // Assert
+    assert!(stored.is_ok(), "{stored:?}");
+    assert_eq!(
+        fixture.rows("SELECT cardinality(v) FROM lists"),
+        vec![vec![cassie::types::Value::Int64(5000)]]
+    );
+}
+
+#[test]
+fn should_build_a_jsonb_object_that_the_budget_can_hold() {
+    // Arrange
+    let fixture = budgeted("jsonb_object_memory", &[]);
+
+    // Act
+    let rows = fixture.rows(
+        "SELECT length(jsonb_object_agg(i, 'x')::text) FROM generate_series(1, 8000) AS g(i)",
+    );
+
+    // Assert
+    assert_eq!(rows, vec![vec![cassie::types::Value::Int64(102_893)]]);
+}
+
+/// 2,000 rows of 3 kB. The budget holds them once, but not old and new rows
+/// of a whole statement together.
+const HEAVY: [&str; 2] = [
+    "CREATE TABLE heavy (id BIGINT PRIMARY KEY, code BIGINT, mail TEXT, gone TIMESTAMP, n BIGINT, t TEXT)",
+    "INSERT INTO heavy SELECT i, i, 'm' || i, NULL, 0, repeat('x', 3000) FROM generate_series(1, 2000) AS g(i)",
+];
+
+/// The outcome of adding one to `n` in every row of `heavy` beside `rule`.
+fn update_beside(label: &str, rule: &str) -> Result<(), String> {
+    let fixture = budgeted(label, &[HEAVY[0], HEAVY[1], rule]);
+    fixture
+        .execute("UPDATE heavy SET n = n + 1")
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn should_update_every_row_beside_a_unique_index_on_other_columns() {
+    // Arrange
+    let rules = [
+        "CREATE UNIQUE INDEX heavy_code ON heavy (code)",
+        "CREATE UNIQUE INDEX heavy_live ON heavy (code) WHERE gone IS NULL",
+        "CREATE UNIQUE INDEX heavy_mail ON heavy (lower(mail))",
+    ];
+
+    // Act
+    let updated = rules.map(|rule| update_beside("update_unrelated_rule", rule));
+
+    // Assert
+    assert_eq!(updated, [Ok(()), Ok(()), Ok(())]);
+}
+
+#[test]
+fn should_update_every_row_when_children_cascade_from_another_column() {
+    // Arrange
+    let rules = [
+        "CREATE TABLE child (id BIGINT PRIMARY KEY, heavy BIGINT, \
+         FOREIGN KEY (heavy) REFERENCES heavy (id) ON UPDATE CASCADE)",
+        "ALTER TABLE heavy ADD CONSTRAINT itself FOREIGN KEY (code) REFERENCES heavy (id)",
+    ];
+
+    // Act
+    let updated = rules.map(|rule| update_beside("update_unrelated_cascade", rule));
+
+    // Assert
+    assert_eq!(updated, [Ok(()), Ok(())]);
+}
+
+/// How many rows each statement returns, or why the budget refused it. Every
+/// statement runs on its own copy of `heavy`.
+fn returned_rows(statements: &[&str]) -> Vec<Result<usize, String>> {
+    statements
+        .iter()
+        .map(|statement| {
+            let fixture = budgeted("returning_wide_rows", &HEAVY);
+            fixture
+                .execute(statement)
+                .map(|result| result.rows().len())
+                .map_err(|error| format!("{statement}: {error}"))
+        })
+        .collect()
+}
+
+#[test]
+fn should_return_a_key_from_every_written_row() {
+    // Arrange
+    let statements = [
+        "INSERT INTO heavy SELECT i, i, 'm', NULL, 0, repeat('y', 3000) \
+         FROM generate_series(2001, 4000) AS g(i) RETURNING id",
+        "UPDATE heavy SET n = 1 RETURNING id",
+        "UPDATE heavy SET n = 1 RETURNING id + n, upper(mail)",
+        "DELETE FROM heavy RETURNING id",
+        "UPDATE heavy SET n = v.x FROM (VALUES (0, 7)) AS v(n, x) WHERE heavy.n = v.n \
+         RETURNING heavy.id, v.x",
+        "DELETE FROM heavy USING (VALUES (0)) AS v(n) WHERE heavy.n = v.n RETURNING heavy.id",
+        "MERGE INTO heavy USING (SELECT i FROM generate_series(1, 2000) AS g(i)) AS s \
+         ON heavy.id = s.i WHEN MATCHED THEN UPDATE SET n = 1 RETURNING heavy.id",
+    ];
+
+    // Act
+    let returned = returned_rows(&statements);
+
+    // Assert
+    assert_eq!(returned, statements.map(|_| Ok(2000)));
+}
+
+#[test]
+fn should_charge_a_returned_row_once_while_a_function_reads_it() {
+    // Arrange
+    let fixture = budgeted(
+        "returning_function_of_large_rows",
+        &[
+            "CREATE FUNCTION next_of(v BIGINT) RETURNS BIGINT AS 'SELECT v + 1' LANGUAGE sql",
+            "CREATE TABLE pages (id BIGINT PRIMARY KEY, n BIGINT, t TEXT)",
+            "INSERT INTO pages SELECT i, i, repeat('x', 100000) FROM generate_series(1, 35) AS g(i)",
+            "INSERT INTO pages SELECT i, i, repeat('x', 100000) FROM generate_series(36, 70) AS g(i)",
+        ],
+    );
+
+    // Act
+    let returned = fixture
+        .execute("DELETE FROM pages RETURNING next_of(n)")
+        .map(|result| result.rows().len())
+        .map_err(|error| error.to_string());
+
+    // Assert
+    assert_eq!(returned, Ok(70));
+}
+
+#[test]
+fn should_return_what_each_large_value_becomes() {
+    // Arrange
+    let statements = [
+        "UPDATE heavy SET n = 1 RETURNING length(t)",
+        "DELETE FROM heavy RETURNING length(t)",
+    ];
+
+    // Act
+    let returned = returned_rows(&statements);
+
+    // Assert
+    assert_eq!(returned, statements.map(|_| Ok(2000)));
+}

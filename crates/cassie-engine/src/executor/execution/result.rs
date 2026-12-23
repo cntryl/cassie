@@ -347,7 +347,7 @@ pub(super) fn deduce_text_fields<R: RowAccess>(rows: &[R]) -> Vec<String> {
 
             let field_key = crate::sql::ColumnIdentifierPath::stored_row_lookup_key(name);
             if fields.insert(field_key) {
-                ordered.push(name.clone());
+                ordered.push(name.to_string());
             }
         }
     }

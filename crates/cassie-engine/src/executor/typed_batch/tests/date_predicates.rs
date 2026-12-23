@@ -31,7 +31,7 @@ fn should_compare_date_parameters_with_native_day_order() {
     ];
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("d".to_owned(), DataType::Date)],
+        &[("d".into(), DataType::Date)],
         &[dates.to_vec()],
         dates.len(),
         None,
@@ -90,7 +90,7 @@ fn should_keep_mixed_date_timestamp_comparison_on_scalar_fallback() {
     let date = Value::Typed(TypedValue::Date(0));
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("d".to_owned(), DataType::Date)],
+        &[("d".into(), DataType::Date)],
         &[vec![date]],
         1,
         None,
@@ -147,7 +147,7 @@ fn should_compare_date_columns_with_typed_date_literals_in_native_day_order() {
     ];
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("d".to_owned(), DataType::Date)],
+        &[("d".into(), DataType::Date)],
         &[dates.to_vec()],
         dates.len(),
         None,

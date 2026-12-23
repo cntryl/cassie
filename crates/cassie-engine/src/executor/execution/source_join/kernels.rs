@@ -1,5 +1,5 @@
 use super::{
-    accounting, check_timeout, combine_rows, evaluate_scoped_join_on, row_join_key_with_nulls,
+    accounting, check_timeout, evaluate_scoped_join_on, row_join_key_with_nulls,
     vectorized_join_selection, BatchRow, JoinKind, JoinResult, JoinRetentionContext,
     JoinRetentionPhase, JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError,
     SourceExecutionEnv, VectorizedJoinOutcome, VectorizedJoinSelection, VectorizedJoinSpec,
@@ -13,7 +13,7 @@ pub(super) fn execute_nested_loop_join(
     spec: JoinRowsSpec<'_>,
     retention: &JoinRetentionContext<'_>,
 ) -> Result<JoinResult, QueryError> {
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     let _matched_memory = env.controls.reserve_query_memory(spec.right_rows.len())?;
     let mut right_matched = vec![false; spec.right_rows.len()];
     let mut matched_rows = 0usize;
@@ -23,10 +23,10 @@ pub(super) fn execute_nested_loop_join(
         let mut matched = false;
         for (right_index, right_row) in spec.right_rows.iter().enumerate() {
             check_timeout(env.controls)?;
-            let accepted = joined.try_push_combined(left_row, right_row, || {
+            let accepted = joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
                 check_timeout(env.controls)?;
-                let mut combined = combine_rows(left_row, right_row)?;
+                let mut combined = rows.combine(&[left_row, right_row]);
                 let passes = matches!(spec.kind, JoinKind::Cross)
                     || evaluate_scoped_join_on(
                         env,
@@ -46,10 +46,10 @@ pub(super) fn execute_nested_loop_join(
             }
         }
         if !matched && matches!(spec.kind, JoinKind::Left | JoinKind::Full) {
-            joined.try_push_combined(left_row, spec.right_template, || {
+            joined.try_push_combined(left_row, spec.right_template, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
                 check_timeout(env.controls)?;
-                Ok(Some(combine_rows(left_row, spec.right_template)?))
+                Ok(Some(rows.combine(&[left_row, spec.right_template])))
             })?;
             if joined.len() >= output_budget {
                 break;
@@ -60,10 +60,10 @@ pub(super) fn execute_nested_loop_join(
         for (right_index, right_row) in spec.right_rows.iter().enumerate() {
             check_timeout(env.controls)?;
             if !right_matched[right_index] {
-                joined.try_push_combined(spec.left_template, right_row, || {
+                joined.try_push_combined(spec.left_template, right_row, |rows| {
                     retention.before(JoinRetentionPhase::NestedOutput)?;
                     check_timeout(env.controls)?;
-                    Ok(Some(combine_rows(spec.left_template, right_row)?))
+                    Ok(Some(rows.combine(&[spec.left_template, right_row])))
                 })?;
                 if joined.len() >= output_budget {
                     break;
@@ -102,7 +102,7 @@ pub(super) fn execute_vectorized_join(
             }
         };
     let output_budget = spec.row_budget.unwrap_or(usize::MAX);
-    let mut joined = JoinRows::try_new(env.controls)?;
+    let mut joined = JoinRows::for_join(env)?;
     if output_budget == 0 {
         return Ok(empty_vectorized_join(joined, batch_size));
     }
@@ -149,10 +149,10 @@ pub(super) fn execute_vectorized_join(
             if let Some(right_group) = right_group {
                 for right in right_group {
                     check_timeout(env.controls)?;
-                    joined.try_push_combined(left, right, || {
+                    joined.try_push_combined(left, right, |rows| {
                         retention.before(JoinRetentionPhase::HashOutput)?;
                         check_timeout(env.controls)?;
-                        Ok(Some(combine_rows(left, right)?))
+                        Ok(Some(rows.combine(&[left, right])))
                     })?;
                     matched_rows += 1;
                     if joined.len() >= output_budget {
@@ -160,10 +160,10 @@ pub(super) fn execute_vectorized_join(
                     }
                 }
             } else if matches!(spec.kind, JoinKind::Left) {
-                joined.try_push_combined(left, spec.right_template, || {
+                joined.try_push_combined(left, spec.right_template, |rows| {
                     retention.before(JoinRetentionPhase::HashOutput)?;
                     check_timeout(env.controls)?;
-                    Ok(Some(combine_rows(left, spec.right_template)?))
+                    Ok(Some(rows.combine(&[left, spec.right_template])))
                 })?;
                 if joined.len() >= output_budget {
                     break 'probe;

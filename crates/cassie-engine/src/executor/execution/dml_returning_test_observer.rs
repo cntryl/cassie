@@ -201,7 +201,7 @@ pub(super) fn record(records: &Records, observation: &Observation<'_>) {
                 };
                 Some(TextBuffer {
                     id: row_id(row),
-                    name: name.clone(),
+                    name: name.to_string(),
                     address: value.as_ptr() as usize,
                     length: value.len(),
                     capacity: value.capacity(),

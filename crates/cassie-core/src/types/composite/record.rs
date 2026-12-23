@@ -40,6 +40,15 @@ impl RecordValue {
         }
     }
 
+    /// The row of a relation that owns no row type: a value for each of `columns`.
+    #[must_use]
+    pub fn of_columns(fields: Vec<Value>, columns: Vec<super::CompositeField>) -> Self {
+        Self {
+            descriptor: CompositeRef::new(CompositeType::of_columns(columns)),
+            fields,
+        }
+    }
+
     #[must_use]
     pub const fn descriptor(&self) -> &CompositeRef {
         &self.descriptor

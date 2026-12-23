@@ -14,7 +14,7 @@ use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedSet;
 use crate::types::typed::TypedValue;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_executor::aggregate::boolean::BooleanState;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
@@ -524,7 +524,7 @@ fn finish_row(specs: Vec<Spec>, controls: &QueryExecutionControls) -> Result<Bat
         add(
             add(
                 size_of::<BatchRow>(),
-                mul(specs.len(), size_of::<(String, Value)>())?,
+                mul(specs.len(), size_of::<(ColumnName, Value)>())?,
             )?,
             add(
                 size_of::<cassie_runtime::controls::QueryMemoryReservation>(),
@@ -536,7 +536,7 @@ fn finish_row(specs: Vec<Spec>, controls: &QueryExecutionControls) -> Result<Bat
     let output_memory = Arc::new(controls.reserve_query_memory(bytes)?);
     let mut values = Vec::with_capacity(specs.len());
     for spec in specs {
-        values.push((spec.name, spec.state.finish()?));
+        values.push((spec.name.into(), spec.state.finish()?));
     }
     Ok(BatchRow::from_projected_values(values).with_query_memory(Some(output_memory)))
 }

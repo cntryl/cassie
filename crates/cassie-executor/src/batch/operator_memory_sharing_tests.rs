@@ -15,7 +15,7 @@ fn should_share_one_controls_handle_across_every_attached_node() {
     let shared = Arc::new(controls());
     let reservation = Arc::new(shared.reserve_query_memory(64).expect("reservation"));
     let mut rows = (0..3)
-        .map(|value| BatchRow::new(vec![("n".to_owned(), Value::Int64(value))]))
+        .map(|value| BatchRow::new(vec![("n".into(), Value::Int64(value))]))
         .collect::<Vec<_>>();
 
     // Act
@@ -38,7 +38,7 @@ fn should_charge_a_merged_node_one_lease_for_its_own_allocation() {
     let shared = Arc::new(controls());
     let reservation = Arc::new(shared.reserve_query_memory(64).expect("reservation"));
     let mut rows = (0..2)
-        .map(|value| BatchRow::new(vec![("n".to_owned(), Value::Int64(value))]))
+        .map(|value| BatchRow::new(vec![("n".into(), Value::Int64(value))]))
         .collect::<Vec<_>>();
     for row in &mut rows {
         row.attach_operator_memory_shared(&shared, Arc::clone(&reservation))

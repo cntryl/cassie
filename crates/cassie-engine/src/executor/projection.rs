@@ -7,7 +7,7 @@ use crate::executor::filter::SearchContext;
 use crate::executor::QueryError;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod character_casts;
@@ -25,6 +25,8 @@ mod json_object_keys_owner_tests;
 #[cfg(test)]
 #[path = "projection/operator_memory_tests.rs"]
 mod operator_memory_tests;
+mod output_row;
+pub(crate) use output_row::OutputRows;
 #[cfg(test)]
 #[path = "projection/scalar_resource_owner_tests.rs"]
 mod scalar_resource_owner_tests;
@@ -63,42 +65,39 @@ pub(crate) fn project_rows<R>(
 where
     R: RowAccess,
 {
-    project_rows_resolving_exists(
+    project_rows_charging(
         rows,
         projection,
-        params,
-        search_context,
-        user_functions,
-        session,
-        None,
+        &filter::evaluation::ProjectionValueContext {
+            params,
+            search: search_context,
+            functions: user_functions,
+            session,
+            resolver: None,
+        },
+        &mut |_| Ok(()),
     )
 }
 
-pub(crate) fn project_rows_resolving_exists<R>(
+/// Told of each value an expression computes before the next one is computed.
+pub(crate) type ValueCharge<'a> = dyn FnMut(&Value) -> Result<(), QueryError> + 'a;
+
+fn project_rows_charging<R>(
     rows: Vec<R>,
     projection: &[SelectItem],
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &std::collections::HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    resolver: Option<&filter::ExistsResolver<'_>>,
+    evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+    charge: &mut ValueCharge<'_>,
 ) -> Result<Vec<BatchRow>, QueryError>
 where
     R: RowAccess,
 {
     let compiled = CompiledProjection::of(projection);
-    let evaluation = filter::evaluation::ProjectionValueContext {
-        params,
-        search: search_context,
-        functions: user_functions,
-        session,
-        resolver,
-    };
     // Collecting could keep the larger allocation of the input, which the
     // memory reserved for the output does not cover.
     let mut out = Vec::with_capacity(rows.len());
+    let mut output = OutputRows::default();
     for row in rows {
-        out.push(compiled.project(&row, &evaluation)?);
+        out.push(compiled.project(&row, evaluation, &mut output, charge)?);
     }
     Ok(out)
 }
@@ -133,6 +132,8 @@ impl CompiledProjection {
         &self,
         row: &R,
         evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+        output: &mut OutputRows,
+        charge: &mut ValueCharge<'_>,
     ) -> Result<BatchRow, QueryError> {
         let retain_deletion_memory = self.retain_object_keys
             || character_casts::deletion_required(
@@ -147,7 +148,7 @@ impl CompiledProjection {
             evaluation.session,
         )?;
         let data_types = super::projection_types::projected(row, &self.ops, evaluation.functions);
-        let mut projected = Vec::with_capacity(self.ops.len());
+        let mut projected = Vec::with_capacity(output_row::width(&self.ops, row.entries().len()));
         for op in &self.ops {
             match op {
                 ProjectionOp::Wildcard => {
@@ -196,6 +197,7 @@ impl CompiledProjection {
                         &cast_memory,
                         evaluation,
                     )?;
+                    charge(&value)?;
                     projected.push((key.clone(), value));
                 }
                 ProjectionOp::WindowFunction { key, source } => {
@@ -204,8 +206,8 @@ impl CompiledProjection {
             }
         }
         cast_memory.retain(
-            BatchRow::from_projected_values(projected)
-                .with_optional_data_types(data_types)
+            output
+                .row(projected, data_types)
                 .with_query_memory(row.query_memory())
                 .with_operator_memory(row.operator_memory()),
         )
@@ -272,14 +274,11 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 });
                 ProjectionOp::Column {
                     source: name.clone(),
-                    key,
+                    key: key.into(),
                 }
             }
             SelectItem::Function { function, alias } => {
-                let key = alias
-                    .as_deref()
-                    .unwrap_or(function.name.as_str())
-                    .to_string();
+                let key = alias.as_deref().unwrap_or(function.name.as_str()).into();
                 if crate::sql::functions::is_aggregate_function(&function.name) {
                     let mut lookups =
                         vec![crate::executor::execution::aggregate_signature(function)];
@@ -297,7 +296,10 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 }
             }
             SelectItem::Expr { expr, alias } => ProjectionOp::ScalarFunction {
-                key: alias.clone().unwrap_or_else(|| expr.implicit_output_name()),
+                key: alias
+                    .clone()
+                    .unwrap_or_else(|| expr.implicit_output_name())
+                    .into(),
                 expr: expr.clone(),
                 precomputed_key: Some(crate::executor::execution::expr_key(expr)),
             },
@@ -305,10 +307,7 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                 let source = window_value_key(window_index);
                 window_index += 1;
                 ProjectionOp::WindowFunction {
-                    key: alias
-                        .as_deref()
-                        .unwrap_or(function.name.as_str())
-                        .to_string(),
+                    key: alias.as_deref().unwrap_or(function.name.as_str()).into(),
                     source,
                 }
             }
@@ -316,6 +315,7 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn project_batches(
     batches: Vec<Batch>,
     projection: &[SelectItem],
@@ -324,9 +324,30 @@ pub(crate) fn project_batches(
     user_functions: &std::collections::HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
 ) -> Result<Vec<Batch>, QueryError> {
+    project_batches_charging(
+        batches,
+        projection,
+        &filter::evaluation::ProjectionValueContext {
+            params,
+            search: search_context,
+            functions: user_functions,
+            session,
+            resolver: None,
+        },
+        &mut |_| Ok(()),
+    )
+}
+
+pub(crate) fn project_batches_charging(
+    batches: Vec<Batch>,
+    projection: &[SelectItem],
+    evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+    charge: &mut ValueCharge<'_>,
+) -> Result<Vec<Batch>, QueryError> {
     check_projection_build_failure_point()?;
     let ops = compile_projection_ops(projection);
-    if ops.iter().all(ProjectionOp::can_move_owned)
+    if evaluation.resolver.is_none()
+        && ops.iter().all(ProjectionOp::can_move_owned)
         && owned_sources_are_distinct(&ops)
         && batches.iter().all(|batch| {
             batch
@@ -342,16 +363,7 @@ pub(crate) fn project_batches(
 
     batches
         .into_iter()
-        .map(|batch| {
-            project_rows(
-                batch,
-                projection,
-                params,
-                search_context,
-                user_functions,
-                session,
-            )
-        })
+        .map(|batch| project_rows_charging(batch, projection, evaluation, charge))
         .collect()
 }
 
@@ -388,13 +400,14 @@ fn owned_sources_are_distinct(ops: &[ProjectionOp]) -> bool {
 
 fn project_owned_batch(batch: Batch, ops: &[ProjectionOp]) -> Batch {
     let mut out = Vec::with_capacity(batch.len());
+    let mut output = OutputRows::default();
     for row in batch {
-        out.push(project_owned_row(row, ops));
+        out.push(project_owned_row(row, ops, &mut output));
     }
     out
 }
 
-fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
+fn project_owned_row(row: BatchRow, ops: &[ProjectionOp], output: &mut OutputRows) -> BatchRow {
     let operator_memory = row.operator_memory();
     let query_memory = row.query_memory();
     let data_types =
@@ -404,7 +417,7 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
         .into_iter()
         .map(|(name, value)| (name, Some(value)))
         .collect::<Vec<_>>();
-    let mut projected = Vec::with_capacity(ops.len());
+    let mut projected = Vec::with_capacity(output_row::width(ops, entries.len()));
 
     for op in ops {
         match op {
@@ -462,8 +475,8 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp]) -> BatchRow {
         }
     }
 
-    BatchRow::from_projected_values(projected)
-        .with_optional_data_types(data_types)
+    output
+        .row(projected, data_types)
         .with_query_memory(query_memory)
         .with_operator_memory(operator_memory)
 }
@@ -472,21 +485,21 @@ pub(super) enum ProjectionOp {
     Wildcard,
     Column {
         source: String,
-        key: String,
+        key: ColumnName,
     },
     AggregateFunction {
-        key: String,
+        key: ColumnName,
         /// Read the aggregate's expression identity before its output label
         /// and the bare name supplied by some producers.
         lookups: Vec<String>,
     },
     ScalarFunction {
-        key: String,
+        key: ColumnName,
         expr: Expr,
         precomputed_key: Option<String>,
     },
     WindowFunction {
-        key: String,
+        key: ColumnName,
         source: String,
     },
 }
@@ -526,8 +539,8 @@ mod tests {
     fn should_project_column_aliases() {
         // Arrange
         let rows = vec![vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ]];
         let projection = vec![SelectItem::Column {
             name: "title".to_string(),
@@ -535,7 +548,7 @@ mod tests {
         }];
 
         // Act
-        let projected = project_rows::<Vec<(String, Value)>>(
+        let projected = project_rows::<Vec<(ColumnName, Value)>>(
             rows,
             projection.as_slice(),
             &[],
@@ -557,7 +570,7 @@ mod tests {
     #[test]
     fn should_evaluate_expression_when_alias_matches_source_column() {
         // Arrange
-        let rows = vec![vec![("n".to_string(), Value::Int64(1))]];
+        let rows = vec![vec![("n".into(), Value::Int64(1))]];
         let projection = vec![SelectItem::Expr {
             expr: Expr::Binary {
                 left: Box::new(Expr::Column("n".to_string())),
@@ -568,7 +581,7 @@ mod tests {
         }];
 
         // Act
-        let projected = project_rows::<Vec<(String, Value)>>(
+        let projected = project_rows::<Vec<(ColumnName, Value)>>(
             rows,
             projection.as_slice(),
             &[],
@@ -587,8 +600,8 @@ mod tests {
         // Arrange
         let before = owned_value_moves_for_tests();
         let batches = vec![vec![BatchRow::new(vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ])]];
         let projection = vec![SelectItem::Column {
             name: "title".to_string(),
@@ -621,8 +634,8 @@ mod tests {
         let payload = serde_json::json!({"nested": ["alpha", "beta"]});
         let vector = crate::types::Vector::new(vec![1.0, 2.0]);
         let batches = vec![vec![BatchRow::new(vec![
-            ("payload".to_string(), Value::Json(payload.clone())),
-            ("embedding".to_string(), Value::Vector(vector.clone())),
+            ("payload".into(), Value::Json(payload.clone())),
+            ("embedding".into(), Value::Vector(vector.clone())),
         ])]];
         let projection = vec![
             SelectItem::Column {
@@ -657,10 +670,10 @@ mod tests {
         // Arrange
         let batches = vec![vec![BatchRow::with_aliases(
             vec![
-                ("id".to_string(), Value::String("doc-1".to_string())),
-                ("name".to_string(), Value::String("alpha".to_string())),
+                ("id".into(), Value::String("doc-1".to_string())),
+                ("name".into(), Value::String("alpha".to_string())),
             ],
-            vec![("users.name".to_string(), 1)],
+            vec![("users.name".into(), 1)],
         )]];
         let projection = vec![SelectItem::Column {
             name: "users.name".to_string(),

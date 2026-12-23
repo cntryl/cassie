@@ -1,8 +1,8 @@
 use super::super::scalar_indexes::{scalar_expression_evaluator, unique_index_violation};
 use super::super::StorageValueHooks;
 use super::{
-    key_encoding, CassieError, DocumentWriteBatchContext, FieldConstraint, IndexMeta, Midge,
-    PreparedWrite, RowSchema,
+    key_encoding, prepare, CassieError, DocumentWriteBatchContext, FieldConstraint, IndexMeta,
+    Midge, PreparedWrite, RowSchema,
 };
 use cassie_core::catalog::declarations::UniqueNullPolicy;
 
@@ -17,6 +17,8 @@ enum UniqueReservationDescriptor {
 }
 
 impl Midge {
+    /// Frees the unique values that rows of a batch give up, so another row of
+    /// the batch can take them. Values a row keeps stay reserved.
     pub(super) fn release_unique_reservations_for_batch<A>(
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
@@ -33,13 +35,20 @@ impl Midge {
             let existing = Self::existing_document_state_for_prepared_write(
                 tx, collection, context, write.id,
             )?;
-            Self::sync_unique_reservations_for_document(
+            if existing.payload.is_none() {
+                continue;
+            }
+            let next = write
+                .payload
+                .map(|payload| prepare::prepare_index_payload(&context.row_schema, payload))
+                .transpose()?;
+            Self::release_stale_unique_reservations(
                 tx,
                 collection,
                 context,
                 write.id,
                 existing.payload.as_ref(),
-                None,
+                next.as_ref().map(|next| next.payload.as_ref()),
             )?;
         }
         Ok(())
@@ -54,31 +63,14 @@ impl Midge {
         next_payload: Option<&serde_json::Value>,
     ) -> Result<(), CassieError> {
         let owner = id.as_bytes();
-        let mut stale_targets = Self::collect_unique_reservation_targets(
+        let next_targets = Self::release_stale_unique_reservations(
+            tx,
             collection,
-            &context.unique_constraints,
-            &context.unique_scalar_indexes,
-            &context.row_schema,
+            context,
+            id,
             previous_payload,
-            tx.value_hooks(),
-        )?;
-        let next_targets = Self::collect_unique_reservation_targets(
-            collection,
-            &context.unique_constraints,
-            &context.unique_scalar_indexes,
-            &context.row_schema,
             next_payload,
-            tx.value_hooks(),
         )?;
-
-        for (key, _descriptor) in stale_targets.drain(..) {
-            if !Self::unique_reservation_targets_contains(&key, &next_targets) {
-                let current_owner = tx.get(&key).map_err(CassieError::from)?;
-                if current_owner.as_deref() == Some(owner) {
-                    tx.delete(key).map_err(CassieError::from)?;
-                }
-            }
-        }
 
         for (key, descriptor) in next_targets {
             if let Some(current_owner) = tx.get(&key).map_err(CassieError::from)? {
@@ -103,6 +95,39 @@ impl Midge {
         }
 
         Ok(())
+    }
+
+    /// Frees what `previous_payload` reserved and `next_payload` does not, and
+    /// returns what `next_payload` needs.
+    fn release_stale_unique_reservations<A>(
+        tx: &mut crate::adapter::AdapterTransaction,
+        collection: &str,
+        context: &DocumentWriteBatchContext<A>,
+        id: &str,
+        previous_payload: Option<&serde_json::Value>,
+        next_payload: Option<&serde_json::Value>,
+    ) -> Result<Vec<(Vec<u8>, UniqueReservationDescriptor)>, CassieError> {
+        let [previous, next] = [previous_payload, next_payload].map(|payload| {
+            Self::collect_unique_reservation_targets(
+                collection,
+                &context.unique_constraints,
+                &context.unique_scalar_indexes,
+                &context.row_schema,
+                payload,
+                tx.value_hooks(),
+            )
+        });
+        let next = next?;
+        for (key, _descriptor) in previous? {
+            if Self::unique_reservation_targets_contains(&key, &next) {
+                continue;
+            }
+            let holder = tx.get(&key).map_err(CassieError::from)?;
+            if holder.as_deref() == Some(id.as_bytes()) {
+                tx.delete(key).map_err(CassieError::from)?;
+            }
+        }
+        Ok(next)
     }
 
     fn collect_unique_reservation_targets<A>(
@@ -191,3 +216,7 @@ impl Midge {
         targets.iter().any(|(key, _)| key == candidate)
     }
 }
+
+#[cfg(test)]
+#[path = "unique_reservations_tests.rs"]
+mod tests;

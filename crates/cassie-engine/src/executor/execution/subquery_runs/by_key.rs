@@ -100,7 +100,7 @@ impl ByKey {
                 tested
                     .into_iter()
                     .enumerate()
-                    .map(|(position, value)| (format!("{TEST_COLUMN}{position}"), value))
+                    .map(|(position, value)| (format!("{TEST_COLUMN}{position}").into(), value))
                     .collect(),
             );
             rows.get_or_insert(key, Vec::new).push((values, tested));

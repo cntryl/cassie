@@ -412,10 +412,10 @@ fn should_switch_vectorized_join_to_merge_when_threshold_exceeded() {
 fn should_report_operator_switch_failure_without_claiming_success() {
     // Arrange
     let mut config = operator_switch_config(true, 0);
-    // The 12 KiB boundary rejects query capture at 12,373 bytes before the
-    // adaptive operator can be attempted; 13 KiB admits capture but rejects
-    // the keyed replacement.
-    config.limits.query_memory_budget_bytes = 13 * 1_024;
+    // 4 KiB rejects the query's inputs before the adaptive operator can be
+    // attempted, and 7 KiB fits the whole join. In between, the inputs fit but
+    // the keyed replacement does not.
+    config.limits.query_memory_budget_bytes = 5_632;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -6,6 +6,7 @@ use super::{
 use super::{rows_to_read, Reader};
 use crate::executor::operator::{Demand, Evaluation, Filter, Limit, Operator, Project, Scan};
 use crate::executor::typed_batch::TypedBatch;
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use std::mem::size_of;
@@ -389,7 +390,7 @@ fn output_rows(
         batch.len(),
         add(
             size_of::<BatchRow>(),
-            mul(width, size_of::<(String, Value)>())?,
+            mul(width, size_of::<(ColumnName, Value)>())?,
         )?,
     )?;
     bytes = add(
@@ -401,7 +402,7 @@ fn output_rows(
     )?;
     for (column, (name, data_type)) in batch.schema().iter().enumerate() {
         bytes = add(bytes, data_type_clone_bytes(data_type)?)?;
-        bytes = add(bytes, mul(batch.len(), name.len())?)?;
+        bytes = add(bytes, ColumnName::text_bytes(name.len()))?;
         for lane in 0..batch.len() {
             bytes = add(
                 bytes,
@@ -616,8 +617,8 @@ mod tests {
         assert_eq!(
             rows[0].entries(),
             &[
-                ("x".to_owned(), Value::Int64(9_007_199_254_740_993)),
-                ("y".to_owned(), Value::Int64(9_007_199_254_740_993))
+                ("x".into(), Value::Int64(9_007_199_254_740_993)),
+                ("y".into(), Value::Int64(9_007_199_254_740_993))
             ]
         );
         assert_eq!(

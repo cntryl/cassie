@@ -8,7 +8,8 @@ use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };
 use crate::sql::ast::{
-    ArraySubscript, DeleteStatement, Expr, MergeAction, MergeStatement, SelectItem, UpdateStatement,
+    ArraySubscript, DeleteStatement, Expr, InsertConflictAction, InsertStatement, MergeAction,
+    MergeStatement, RowSubqueryAssignment, SelectItem, UpdateStatement,
 };
 use cassie_mutations::write::referential_row_wait::ReferenceProof;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -21,6 +22,26 @@ pub(in crate::executor::execution) enum RowMutation<'a> {
     Update(&'a UpdateStatement),
     Delete(&'a DeleteStatement),
     Merge(&'a MergeStatement),
+    /// `INSERT ... ON CONFLICT DO UPDATE`, whose inserted rows are evaluated
+    /// before the first wait.
+    Upsert(&'a InsertStatement),
+}
+
+/// The parts of the update that an upsert applies to an existing row.
+fn conflict_update(
+    statement: &InsertStatement,
+) -> (&[(String, Expr)], Option<&Expr>, &[RowSubqueryAssignment]) {
+    let Some(clause) = &statement.on_conflict else {
+        return (&[], None, &[]);
+    };
+    let InsertConflictAction::DoUpdate {
+        assignments,
+        filter,
+    } = &clause.action
+    else {
+        return (&[], None, &[]);
+    };
+    (assignments, filter.as_ref(), &clause.update_row_subqueries)
 }
 
 impl<'a> RowMutation<'a> {
@@ -29,13 +50,14 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => &statement.table,
             Self::Delete(statement) => &statement.table,
             Self::Merge(statement) => &statement.table,
+            Self::Upsert(statement) => &statement.table,
         }
     }
 
     fn deletes_rows(self) -> bool {
         match self {
             Self::Delete(_) => true,
-            Self::Update(_) => false,
+            Self::Update(_) | Self::Upsert(_) => false,
             Self::Merge(statement) => statement
                 .clauses
                 .iter()
@@ -44,11 +66,20 @@ impl<'a> RowMutation<'a> {
     }
 
     fn updated_fields(self) -> impl Iterator<Item = &'a str> {
-        let (update, merge) = match self {
-            Self::Update(statement) => (Some(statement), None),
-            Self::Delete(_) => (None, None),
-            Self::Merge(statement) => (None, Some(statement)),
+        let (update, merge, upsert) = match self {
+            Self::Update(statement) => (Some(statement), None, None),
+            Self::Delete(_) => (None, None, None),
+            Self::Merge(statement) => (None, Some(statement), None),
+            Self::Upsert(statement) => (None, None, Some(statement)),
         };
+        let upsert_fields = upsert.into_iter().flat_map(|statement| {
+            let (assignments, _, subqueries) = conflict_update(statement);
+            assignments.iter().map(|(field, _)| field.as_str()).chain(
+                subqueries
+                    .iter()
+                    .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
+            )
+        });
         let direct_fields = update.into_iter().flat_map(|statement| {
             statement
                 .assignments
@@ -78,7 +109,7 @@ impl<'a> RowMutation<'a> {
                         .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
                 )
             });
-        direct_fields.chain(merge_fields)
+        direct_fields.chain(merge_fields).chain(upsert_fields)
     }
 
     /// After admission, joined inputs already own their rows and field types.
@@ -139,6 +170,13 @@ impl<'a> RowMutation<'a> {
                     })
                     || returning(&statement.returning)
             }
+            Self::Upsert(statement) => {
+                let (assignments, filter, subqueries) = conflict_update(statement);
+                !subqueries.is_empty()
+                    || filter.is_some_and(deferred)
+                    || assignments.iter().any(|(_, value)| deferred(value))
+                    || returning(&statement.returning)
+            }
         }
     }
 
@@ -151,6 +189,7 @@ impl<'a> RowMutation<'a> {
         match self {
             Self::Update(statement) => uses_default(&statement.assignments),
             Self::Delete(_) => false,
+            Self::Upsert(statement) => uses_default(conflict_update(statement).0),
             Self::Merge(statement) => statement.clauses.iter().any(|clause| match &clause.action {
                 MergeAction::Update { assignments, .. } => uses_default(assignments),
                 // INSERT can use a column's default even without a DEFAULT expression.
@@ -165,6 +204,7 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => current.authorize_update(session, binding, statement),
             Self::Delete(statement) => current.authorize_delete(session, binding, statement),
             Self::Merge(statement) => current.authorize_merge(session, binding, statement),
+            Self::Upsert(statement) => current.authorize_insert(session, binding, statement),
         })
     }
 }
@@ -225,7 +265,7 @@ impl RowWaitContext<'_> {
         Ok((schema.relation_id, schema.schema_version))
     }
 
-    pub(super) fn wait(
+    pub(in crate::executor::execution) fn wait(
         &self,
         controls: &QueryExecutionControls,
         wait: impl FnOnce() -> Result<(), CassieError>,

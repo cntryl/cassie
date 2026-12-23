@@ -9,6 +9,7 @@ use crate::executor::array_order;
 use crate::planner::logical::{plan_clone_bytes, LogicalPlan};
 use crate::sql::ast::{FunctionCall, SelectItem};
 use crate::sql::functions::is_aggregate_function;
+use crate::types::ColumnName;
 use crate::types::DataType;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
@@ -229,7 +230,10 @@ fn snapshot(
     evaluate_subquery: &InputResolver<'_>,
 ) -> Result<BatchRow, QueryError> {
     memory.try_grow(add(
-        mul(slots, size_of::<(String, Value)>() + size_of::<DataType>())?,
+        mul(
+            slots,
+            size_of::<(ColumnName, Value)>() + size_of::<DataType>(),
+        )?,
         size_of::<BatchRow>() + size_of::<Vec<DataType>>() + 4 * size_of::<usize>(),
     )?)?;
     let mut values = Vec::with_capacity(slots);
@@ -246,7 +250,7 @@ fn snapshot(
             memory.try_grow(name.len())?;
             name_bytes = add(name_bytes, name.len())?;
             types.push(DataType::Boolean);
-            values.push((name.clone(), Value::Bool(included)));
+            values.push((name.as_str().into(), Value::Bool(included)));
             included
         } else {
             true
@@ -280,7 +284,7 @@ fn snapshot(
                 data_type_clone_bytes(&data_type)?,
             )?)?;
             name_bytes = add(name_bytes, name.len())?;
-            values.push((name.clone(), value));
+            values.push((name.as_str().into(), value));
             types.push(data_type);
         }
     }

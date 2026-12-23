@@ -1,14 +1,18 @@
 use super::{
     evaluate_expression_index_values, ScalarExpressionEvaluationError, ScalarExpressionEvaluator,
 };
-use cassie_core::types::Value;
+use cassie_core::types::{ColumnName, Value};
 
 struct Evaluator;
 
 impl ScalarExpressionEvaluator for Evaluator {
     type Error = &'static str;
 
-    fn evaluate(&self, expression: &str, row: &[(String, Value)]) -> Result<Value, Self::Error> {
+    fn evaluate(
+        &self,
+        expression: &str,
+        row: &[(ColumnName, Value)],
+    ) -> Result<Value, Self::Error> {
         match expression {
             "integer" => Ok(row[0].1.clone()),
             "null" => Ok(Value::Null),
@@ -22,7 +26,7 @@ impl ScalarExpressionEvaluator for Evaluator {
 fn should_apply_null_uniqueness_to_typed_expression_values() {
     // Arrange
     let expressions = ["integer".to_owned(), "null".to_owned()];
-    let row = [("n".to_owned(), Value::Int64(7))];
+    let row = [("n".into(), Value::Int64(7))];
 
     // Act
     let distinct = evaluate_expression_index_values(&expressions, &row, true, &Evaluator);
@@ -40,7 +44,7 @@ fn should_apply_null_uniqueness_to_typed_expression_values() {
 fn should_preserve_typed_expression_evaluator_errors() {
     // Arrange
     let expressions = ["failure".to_owned()];
-    let row = [("n".to_owned(), Value::Int64(7))];
+    let row = [("n".into(), Value::Int64(7))];
 
     // Act
     let result = evaluate_expression_index_values(&expressions, &row, true, &Evaluator);

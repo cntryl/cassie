@@ -1,13 +1,12 @@
 use super::index_read::named_rows::{rows_to_read, Reader, RowSelection};
 use super::{
-    batch, catalog, ensure_query_memory_budget, filter, projection, scan, sort, virtual_views,
-    BatchRow, BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta,
-    HashMap, Instant, LogicalPlan, QueryError, SelectItem, Value,
+    batch, catalog, filter, projection, scan, settle_batches, sort, virtual_views, BatchRow,
+    BinaryOp, Cassie, CassieSession, ExecutionBreakdownDurations, Expr, FunctionMeta, HashMap,
+    Instant, LogicalPlan, QueryError, SelectItem, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
 use cassie_runtime::controls::QueryExecutionControls;
 
-use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, grown_capacity, mul};
 use cassie_storage::adapter::RowTraversal;
 use std::mem::size_of;
@@ -241,52 +240,38 @@ pub(super) fn finalize_projected_filtered_read_with_index_usage(
 ) -> Result<Vec<BatchRow>, QueryError> {
     if let Some(collection) = crate::sql::physical_collection(&finalization.plan.source) {
         let schema = finalization.cassie.catalog.get_schema(collection);
-        for row in batches.iter_mut().flatten() {
-            scan::attach_row_types(row, schema.as_ref());
-        }
+        scan::attach_types(batches.iter_mut().flatten(), schema.as_ref());
     }
     if let crate::sql::ast::QuerySource::Aliased { alias, .. } = &finalization.plan.source {
         // Physical reads use canonical stored field keys. Retain the source's
         // namespace as row aliases before evaluating qualified expressions.
-        let qualifier = cassie_binder::aliases::qualifier(alias);
+        let mut qualifier =
+            super::source::RowQualifier::new(&cassie_binder::aliases::qualifier(alias));
         for batch in &mut batches {
             *batch = std::mem::take(batch)
                 .into_iter()
-                .map(|row| super::source::qualify_row(row, &qualifier))
+                .map(|row| qualifier.qualify(row))
                 .collect();
         }
     }
-    let mut batch_memory = ensure_query_memory_budget(finalization.controls, &batches)?;
-    let mut filter_slots = None;
+    settle_batches(finalization.controls, &mut batches)?;
     if let Some(filter_expr) = finalization
         .plan
         .filter
         .as_ref()
         .filter(|_| finalization.apply_filter)
     {
-        let (filtered_batches, slots) =
-            filter_projected_batches(finalization, batches, filter_expr)?;
-        batches = filtered_batches;
-        filter_slots = Some(slots);
-        // The filter can only remove rows. Keep the existing reservation for the
-        // surviving backing rather than admitting it a second time.
-        batch_memory.shrink_to(super::dispatch::estimate_batch_bytes(&batches));
+        batches = filter_projected_batches(finalization, batches, filter_expr)?;
     }
 
-    finish_projected_batches(
-        finalization,
-        batches,
-        Some(batch_memory),
-        filter_slots,
-        None,
-    )
+    finish_projected_batches(finalization, batches, None)
 }
 
 fn filter_projected_batches(
     finalization: ProjectedReadFinalization<'_>,
     batches: Vec<batch::Batch>,
     filter_expr: &Expr,
-) -> Result<(Vec<batch::Batch>, QueryMemoryReservation), QueryError> {
+) -> Result<Vec<batch::Batch>, QueryError> {
     // Filtering moves row bodies but builds replacement arrays while draining
     // the old ones. Admit the new headers and row slots through their handoff.
     let headers = mul(grown_capacity(batches.len(), 4)?, size_of::<batch::Batch>())?;
@@ -294,7 +279,7 @@ fn filter_projected_batches(
         add(bytes, mul(batch.len(), size_of::<BatchRow>())?)
     })?;
     let memory = finalization.controls.reserve_query_memory(slots)?;
-    let filtered = filter::filter_batches_with_controls(
+    let mut filtered = filter::filter_batches(
         batches,
         filter_expr,
         finalization.params,
@@ -303,7 +288,9 @@ fn filter_projected_batches(
         finalization.session,
         finalization.controls,
     )?;
-    Ok((filtered, memory))
+    drop(memory);
+    settle_batches(finalization.controls, &mut filtered)?;
+    Ok(filtered)
 }
 
 fn execute_projected_point_lookup_read(
@@ -329,7 +316,8 @@ fn execute_projected_point_lookup_read(
         .runtime
         .record_read_path_point_lookup(&spec.collection, true);
     let schema = cassie.catalog.get_schema(&spec.collection);
-    let row = scan::projected_document_to_row(&document, &spec.scan_fields, schema.as_ref());
+    let row =
+        scan::RowTemplate::projected(&spec.scan_fields, schema.as_ref()).document_row(&document);
     let row = scan::hydrate_character_arrays(row, controls)?;
     let batches = vec![vec![row]];
 
@@ -749,11 +737,11 @@ fn scan_projected_read_batches(
         column_filter: column_filter.as_ref(),
         controls,
     };
-    let (batches, scan_timings) =
+    let (mut batches, scan_timings) =
         scan::scan_projected_filtered_with_timings(cassie, session, &request)?;
     let rows = batches.iter().map(Vec::len).sum::<usize>();
     record_projected_source_scan(cassie, spec, &source_rows, rows);
-    ensure_query_memory_budget(controls, &batches)?;
+    settle_batches(controls, &mut batches)?;
     Ok(ProjectedReadScan {
         batches,
         scan_timings,

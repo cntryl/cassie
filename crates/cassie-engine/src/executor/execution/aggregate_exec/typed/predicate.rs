@@ -6,7 +6,7 @@ use crate::executor::scan::field_data_type;
 use crate::executor::typed_batch::{capability, TypedBatch};
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::extended::ExtendedType;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
@@ -34,9 +34,10 @@ pub(super) fn prepare(
     if !collect(expression, schema, params, prepared)? {
         return Ok(false);
     }
-    prepared
-        .memory
-        .try_grow(mul(prepared.fields.len(), size_of::<(String, DataType)>())?)?;
+    prepared.memory.try_grow(mul(
+        prepared.fields.len(),
+        size_of::<(ColumnName, DataType)>(),
+    )?)?;
     let mut typed_schema = Vec::with_capacity(prepared.fields.len());
     for name in &prepared.fields {
         let Some(field) = schema.fields.iter().find(|field| {
@@ -45,7 +46,7 @@ pub(super) fn prepare(
             return Ok(false);
         };
         prepared.memory.try_grow(name.len())?;
-        typed_schema.push((name.clone(), field.data_type.clone()));
+        typed_schema.push((name.into(), field.data_type.clone()));
     }
     Ok(capability::expression(expression, &typed_schema, params)
         != capability::Capability::ExistingUnsupported)

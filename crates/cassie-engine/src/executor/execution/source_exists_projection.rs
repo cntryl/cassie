@@ -1,7 +1,7 @@
 //! Admit correlated output in its existing projection and DISTINCT phase.
 use super::{
-    aggregate_exec, distinct_batches, ensure_query_memory_budget, plan_uses_aggregate, Batch,
-    CteContext, LogicalPlan, QueryError, SourceExecutionEnv,
+    aggregate_exec, distinct_batches, plan_uses_aggregate, settle_batches, Batch, CteContext,
+    LogicalPlan, QueryError, SourceExecutionEnv,
 };
 
 pub(super) fn apply(
@@ -18,12 +18,10 @@ pub(super) fn apply(
     let grouped = plan_uses_aggregate(plan)
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped.as_deref().unwrap_or(&plan.projection);
-    let (memory, _) = super::super::projection_handoff::ProjectionOutputMemory::admit(
+    let mut memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
         env.controls,
         &batches,
         projection,
-        false,
-        true,
     )?;
     let mut batches = super::super::exists_projection::project(
         env,
@@ -32,12 +30,12 @@ pub(super) fn apply(
         batches,
         projection,
         search,
+        &mut memory,
     )?;
-    let _memory = memory.retain(env.controls, &mut batches)?;
-    ensure_query_memory_budget(env.controls, &batches)?;
+    memory.settle(env.controls, &mut batches)?;
     if plan.distinct {
         batches = distinct_batches(batches, env.controls)?;
-        ensure_query_memory_budget(env.controls, &batches)?;
+        settle_batches(env.controls, &mut batches)?;
     }
     Ok(batches)
 }

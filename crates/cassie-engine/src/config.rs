@@ -375,7 +375,7 @@ impl Default for CassieRuntimeLimits {
     fn default() -> Self {
         Self {
             query_timeout_ms: 30_000,
-            max_result_rows: 100_000,
+            max_result_rows: usize::MAX,
             cte_recursion_depth: 64,
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
             shared_query_memory_budget_bytes: None,

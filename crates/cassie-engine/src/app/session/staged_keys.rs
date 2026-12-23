@@ -111,21 +111,39 @@ impl StagedKeys {
         // A changed table leaves the order of its former key behind.
         self.directories
             .retain(|directory| directory.definition.shares_row_schema(definition));
-        let mut directory = KeyDirectory {
+        self.reserve(size_of::<KeyDirectory>(), row_memory)?;
+        self.directories.push(KeyDirectory {
             definition: Arc::clone(definition),
             rows: SharedList::default(),
             key_bytes: 0,
-        };
-        self.reserve(size_of::<KeyDirectory>(), row_memory)?;
+        });
+        if let Err(error) = self.order_rows(rows, row_memory, definition) {
+            self.directories.pop();
+            self.release();
+            return Err(error);
+        }
+        Ok(self.directories.last().expect("built directory"))
+    }
+
+    /// Fills the newest order. Each row gives back what it did not need before
+    /// the next one is admitted, since few of them split a chunk.
+    fn order_rows(
+        &mut self,
+        rows: &SharedList<Arc<StagedRow>>,
+        row_memory: Option<&QueryMemoryReservation>,
+        definition: &Arc<KeyDefinition>,
+    ) -> Result<(), CassieError> {
         for row in rows.iter() {
             if let Some(added) = KeyedRow::new(definition, row)? {
                 self.reserve(added.reserved_bytes(), row_memory)?;
-                directory.add(added);
+                self.directories
+                    .last_mut()
+                    .expect("order being built")
+                    .add(added);
+                self.release();
             }
         }
-        self.directories.push(directory);
-        self.release();
-        Ok(self.directories.last().expect("built directory"))
+        Ok(())
     }
 
     /// Derives the keys of a row that is about to change and admits the memory

@@ -1,7 +1,6 @@
 //! Plain TEXT fixtures and real private-helper invocation for RETURNING probes.
 use super::super::{
-    build_dml_result, BatchRow, Cassie, CassieSession, DmlResultContext, QueryError, SelectItem,
-    Value,
+    BatchRow, Cassie, CassieSession, DmlResultContext, QueryError, ReturningRows, SelectItem, Value,
 };
 use super::observer::{record, Hook, Observation, Phase, Records};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
@@ -219,22 +218,24 @@ pub(super) fn call_helper(
     read_controls: &QueryExecutionControls,
     rows: Vec<BatchRow>,
 ) -> Result<QueryResult, QueryError> {
-    build_dml_result(
-        &DmlResultContext {
-            cassie: &fixture.cassie,
-            session: Some(&fixture.session),
-            table: "rt_memory",
-            returning: projection,
-            params: &[],
-            user_functions: &HashMap::new(),
-            command_prefix: "UPDATE",
-            controls,
-            statement_read_controls: read_controls,
-            returning_schema: None,
-        },
-        rows.len(),
-        rows,
-    )
+    let user_functions = HashMap::new();
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie: &fixture.cassie,
+        session: Some(&fixture.session),
+        table: "rt_memory",
+        returning: projection,
+        params: &[],
+        user_functions: &user_functions,
+        command_prefix: "UPDATE",
+        controls,
+        statement_read_controls: read_controls,
+        returning_schema: None,
+    })?;
+    for row in rows {
+        returning.push(row)?;
+    }
+    let affected = returning.count();
+    returning.finish(affected)
 }
 
 pub(super) fn captured(

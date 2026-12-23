@@ -73,7 +73,7 @@ pub(super) fn open_config(data_dir: &Path) -> Result<StorageConfig, CassieError>
     open_config_from(data_dir, &|key| env::var(key).ok())
 }
 
-fn open_config_from(
+pub(super) fn open_config_from(
     data_dir: &Path,
     read_env: &impl Fn(&str) -> Option<String>,
 ) -> Result<StorageConfig, CassieError> {

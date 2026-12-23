@@ -12,8 +12,8 @@ use super::super::index_read::candidates::candidates_for;
 use super::super::index_read::named_rows::Reader;
 use super::super::scalar_equality_probe::expression_literal;
 use super::{
-    batch, check_timeout, ensure_query_memory_budget, scan, BatchRow, Cassie, CassieSession,
-    CollectionSchema, Expr, QueryError, Value,
+    batch, check_timeout, scan, settle_batches, BatchRow, Cassie, CassieSession, CollectionSchema,
+    Expr, QueryError, Value,
 };
 use crate::catalog::collections::CollectionStorageMode;
 use crate::types::row_identity::is_row_identity_column;
@@ -41,8 +41,8 @@ pub(super) fn candidate_rows(
         return Ok(rows);
     }
     request.cassie.runtime.record_dml_full_scan();
-    let batches = scan::scan(request.cassie, request.session, request.table, controls)?;
-    ensure_query_memory_budget(controls, &batches)?;
+    let mut batches = scan::scan(request.cassie, request.session, request.table, controls)?;
+    settle_batches(controls, &mut batches)?;
     Ok(batch::flatten_batches(batches))
 }
 
@@ -205,6 +205,7 @@ fn fetch_rows<'a>(
     missing_is_absent: bool,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let mut rows = Vec::with_capacity(ids.len());
+    let template = scan::RowTemplate::whole(Some(schema));
     for id in ids {
         check_timeout(controls)?;
         let document = request
@@ -217,13 +218,12 @@ fn fetch_rows<'a>(
             }
             return Ok(None);
         };
-        let row = scan::document_to_row(&document, Some(schema));
+        let row = template.document_row(&document);
         rows.push(scan::hydrate_character_arrays(row, controls)?);
     }
-    let fetched = [rows];
-    ensure_query_memory_budget(controls, &fetched)?;
-    let [rows] = fetched;
-    Ok(Some(rows))
+    let mut fetched = vec![rows];
+    settle_batches(controls, &mut fetched)?;
+    Ok(fetched.pop())
 }
 
 fn identity_key(expr: &Expr, params: &[Value]) -> Option<String> {

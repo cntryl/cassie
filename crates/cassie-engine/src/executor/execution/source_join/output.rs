@@ -32,6 +32,7 @@ fn retain_output(env: &SourceExecutionEnv<'_>, joined: JoinResult) -> SourceExec
         retention::publish(env, diagnostic, switch_state, 0);
         return Ok((Vec::new(), Vec::new()));
     }
+    let from_operator = joined.is_from_operator();
     let (slots, mut memory, rows) = joined.into_parts();
     let row_count = rows.len();
     let batch_count = row_count.div_ceil(batch::DEFAULT_BATCH_SIZE);
@@ -46,9 +47,11 @@ fn retain_output(env: &SourceExecutionEnv<'_>, joined: JoinResult) -> SourceExec
     // Chunking has retired the joined directory. The new batches own the payload and slots.
     drop(slots);
     let memory = Arc::new(memory);
+    let mut attacher =
+        from_operator.then(|| batch::LeaseAttacher::new(env.controls, Arc::clone(&memory)));
     for row in batches.iter_mut().flatten() {
-        if row.operator_memory().is_some() {
-            row.attach_operator_memory(env.controls, Arc::clone(&memory))?;
+        if let Some(attacher) = attacher.as_mut() {
+            attacher.attach(row)?;
         }
         let owned = std::mem::replace(row, BatchRow::from_projected_values(Vec::new()));
         *row = owned.with_query_memory(Some(Arc::clone(&memory)));
@@ -108,7 +111,7 @@ fn controlled_text_fields(
             table_bytes = next_table;
             key_heap = add(key_heap, key.capacity())?;
             keys.insert(key);
-            fields.push(name.clone());
+            fields.push(name.to_string());
         }
     }
     drop(keys);

@@ -44,6 +44,16 @@ pub(super) fn validate(
     })
 }
 
+/// The names that the parts of a FROM clause can use, and whether an unknown
+/// one among them is an error already.
+#[derive(Clone, Copy)]
+struct Scopes<'a> {
+    /// Also those of the same FROM clause, for ON and LATERAL.
+    visible: (&'a Names, bool),
+    /// Only those of the enclosing queries.
+    enclosing: (&'a Names, bool),
+}
+
 #[derive(Clone, Copy)]
 struct Walk<'a> {
     catalog: &'a Catalog,
@@ -283,7 +293,11 @@ impl Walk<'_> {
         self.check()?;
         let mut visible = outer.clone();
         let active = self.source_names(&select.source, &mut visible)? || inherited;
-        self.source(&select.source, &visible, active)?;
+        let scopes = Scopes {
+            visible: (&visible, active),
+            enclosing: (outer, inherited),
+        };
+        self.source(&select.source, scopes)?;
         self.items(&select.projection, &visible, active)?;
         for expr in select
             .filter
@@ -305,16 +319,13 @@ impl Walk<'_> {
         for cte in &select.ctes {
             match &cte.query {
                 super::CteQuery::Simple(statement) => {
-                    self.child()
-                        .statement_names(statement, &Names::default(), false)?;
+                    self.child().statement_names(statement, outer, inherited)?;
                 }
                 super::CteQuery::Recursive {
                     base, recursive, ..
                 } => {
-                    self.child()
-                        .statement_names(base, &Names::default(), false)?;
-                    self.child()
-                        .statement_names(recursive, &Names::default(), false)?;
+                    self.child().statement_names(base, outer, inherited)?;
+                    self.child().statement_names(recursive, outer, inherited)?;
                 }
             }
         }
@@ -324,32 +335,27 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn source(
-        &self,
-        source: &QuerySource,
-        visible: &Names,
-        active: bool,
-    ) -> Result<(), CassieError> {
+    fn source(&self, source: &QuerySource, scopes: Scopes<'_>) -> Result<(), CassieError> {
         self.check()?;
+        let (visible, active) = scopes.visible;
         match source {
-            QuerySource::Aliased { source: inner, .. } => {
-                self.child().source(inner, visible, active)
-            }
+            QuerySource::Aliased { source: inner, .. } => self.child().source(inner, scopes),
             QuerySource::Join {
                 left, right, on, ..
             } => {
-                self.child().source(left, visible, active)?;
-                self.child().source(right, visible, active)?;
+                self.child().source(left, scopes)?;
+                self.child().source(right, scopes)?;
                 self.expression(on, visible, active)
             }
             QuerySource::Subquery {
                 select, lateral, ..
             } => {
-                if *lateral {
-                    self.child().query(select, visible, active)
+                let (names, active) = if *lateral {
+                    scopes.visible
                 } else {
-                    self.child().query(select, &Names::default(), false)
-                }
+                    scopes.enclosing
+                };
+                self.child().query(select, names, active)
             }
             QuerySource::TableFunction { function, .. } => {
                 for expr in function.expressions() {

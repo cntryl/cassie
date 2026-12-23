@@ -6,7 +6,7 @@ use crate::types::extended::{
     numeric::Numeric,
     temporal::{self, zone::Zone, Interval},
 };
-use crate::types::{typed::TypedValue, DataType};
+use crate::types::{typed::TypedValue, ColumnName, DataType};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::cmp::Ordering;
@@ -36,8 +36,8 @@ enum State {
 
 pub(super) struct Cursor {
     state: State,
-    data_type: DataType,
-    ordinal: bool,
+    names: Vec<ColumnName>,
+    types: Arc<Vec<DataType>>,
     position: i64,
     _memory: QueryMemoryReservation,
 }
@@ -85,10 +85,23 @@ impl Cursor {
         } else {
             Self::state(env, signature.kind, &arguments, &mut memory)?
         };
+        let mut types = vec![signature.output];
+        if ordinal {
+            types.push(DataType::BigInt);
+        }
+        let names = (0..types.len())
+            .map(|index| crate::sql::table_sources::physical_name(index).into())
+            .collect::<Vec<ColumnName>>();
+        for name in &names {
+            memory.try_grow(add(
+                ColumnName::text_bytes(name.len()),
+                size_of::<ColumnName>() + size_of::<DataType>(),
+            )?)?;
+        }
         Ok(Self {
             state,
-            data_type: signature.output,
-            ordinal,
+            names,
+            types: Arc::new(types),
             position: 0,
             _memory: memory,
         })
@@ -258,11 +271,23 @@ impl Cursor {
         })
     }
 
+    /// The next row with a lease of its own.
     pub(super) fn next(
         &mut self,
         env: &SourceExecutionEnv<'_>,
     ) -> Result<Option<BatchRow>, QueryError> {
         env.controls.check_interruption()?;
+        let lease = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
+        let memory = env
+            .controls
+            .reserve_query_memory(add(self.row_bytes()?, lease)?)?;
+        Ok(self
+            .next_row()?
+            .map(|row| row.with_query_memory(Some(Arc::new(memory)))))
+    }
+
+    /// What the next row holds beside the names and types every row shares.
+    fn row_bytes(&self) -> Result<usize, QueryError> {
         let heap = match &self.state {
             State::Decimal {
                 current: Numeric::Finite { mantissa, .. },
@@ -270,28 +295,25 @@ impl Cursor {
             } => usize::try_from(mantissa.bits().div_ceil(8)).unwrap_or(usize::MAX),
             _ => 0,
         };
-        let memory = Arc::new(env.controls.reserve_query_memory(add(1024, heap)?)?);
+        let slots = mul(self.names.len(), size_of::<(ColumnName, Value)>())?;
+        Ok(add(size_of::<BatchRow>(), add(slots, heap)?)?)
+    }
+
+    fn next_row(&mut self) -> Result<Option<BatchRow>, QueryError> {
         let Some(value) = self.state.next()? else {
             return Ok(None);
         };
         self.position = self.position.checked_add(1).ok_or_else(|| {
             cassie_runtime::CassieError::ResourceLimit("generate_series ordinality overflow".into())
         })?;
-        let mut values = vec![(crate::sql::table_sources::physical_name(0), value)];
-        let mut types = vec![self.data_type.clone()];
-        if self.ordinal {
-            values.push((
-                crate::sql::table_sources::physical_name(1),
-                Value::Int64(self.position),
-            ));
-            types.push(DataType::BigInt);
-        }
+        let cells = [value, Value::Int64(self.position)];
+        let mut values = Vec::with_capacity(self.names.len());
+        values.extend(self.names.iter().cloned().zip(cells));
         #[cfg(test)]
         super::source_set_function::probe::after_row();
         Ok(Some(
             BatchRow::from_projected_values(values)
-                .with_optional_data_types(Some(Arc::new(types)))
-                .with_query_memory(Some(memory)),
+                .with_optional_data_types(Some(Arc::clone(&self.types))),
         ))
     }
 }
@@ -388,28 +410,25 @@ pub(super) fn execute(
         return Ok((Vec::new(), Vec::new()));
     }
     let mut cursor = Cursor::open(env, function, ordinal, outer, ctes)?;
-    let mut rows = Vec::new();
+    let mut batches = Vec::new();
+    let mut batch = Vec::new();
     let mut memory = env.controls.reserve_query_memory(0)?;
-    while rows.len() < budget.unwrap_or(usize::MAX) {
-        let Some(row) = cursor.next(env)? else {
+    for lane in 0..budget.unwrap_or(usize::MAX) {
+        env.controls.check_interruption_at(lane)?;
+        memory.try_grow(cursor.row_bytes()?)?;
+        let Some(row) = cursor.next_row()? else {
             break;
         };
-        memory.try_grow(size_of::<BatchRow>())?;
-        rows.try_reserve_exact(1).map_err(|error| {
-            cassie_runtime::CassieError::ResourceLimit(format!(
-                "unable to retain series input: {error}"
-            ))
-        })?;
-        rows.push(row);
+        if batch.len() == super::batch::DEFAULT_BATCH_SIZE {
+            batches.push(std::mem::take(&mut batch));
+        }
+        batch.push(row);
     }
-    let memory = Arc::new(memory);
-    for row in &mut rows {
-        row.attach_operator_memory(env.controls, Arc::clone(&memory))?;
+    if !batch.is_empty() {
+        batches.push(batch);
     }
-    Ok((
-        super::batch::chunk_rows(rows, super::batch::DEFAULT_BATCH_SIZE),
-        Vec::new(),
-    ))
+    super::batch::settle(env.controls, &mut batches, Some(memory))?;
+    Ok((batches, Vec::new()))
 }
 
 fn invalid(message: &str) -> QueryError {

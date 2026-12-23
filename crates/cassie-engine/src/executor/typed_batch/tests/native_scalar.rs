@@ -103,9 +103,9 @@ fn should_answer_every_admitted_native_form_like_the_scalar_evaluator() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("i".to_owned(), DataType::Int),
-            ("j".to_owned(), DataType::BigInt),
-            ("t".to_owned(), DataType::Text),
+            ("i".into(), DataType::Int),
+            ("j".into(), DataType::BigInt),
+            ("t".into(), DataType::Text),
         ],
         &[
             vec![
@@ -176,7 +176,7 @@ fn should_skip_the_right_operand_once_the_left_decides_a_logical_operator() {
     };
     let batch = TypedBatch::from_columns(
         &controls,
-        &[("i".to_owned(), DataType::Int)],
+        &[("i".into(), DataType::Int)],
         &[vec![Value::Int64(0), Value::Int64(4), Value::Null]],
         3,
         None,
@@ -231,7 +231,7 @@ fn should_leave_a_constant_logical_operand_to_scalar_constant_pruning() {
     // Arrange
     use IntegerOperation::Div;
     use IntegerWidth::I32;
-    let schema = [("i".to_owned(), DataType::Int)];
+    let schema = [("i".into(), DataType::Int)];
     let divides = || {
         binary(
             integer(Div, I32, Expr::IntegerLiteral(1), column("i")),
@@ -261,8 +261,8 @@ fn should_read_the_same_columns_through_per_batch_bound_references() {
     let batch = TypedBatch::from_columns(
         &controls,
         &[
-            ("a".to_owned(), DataType::BigInt),
-            ("b".to_owned(), DataType::BigInt),
+            ("a".into(), DataType::BigInt),
+            ("b".into(), DataType::BigInt),
         ],
         &[
             vec![Value::Int64(1), Value::Null, Value::Int64(3)],

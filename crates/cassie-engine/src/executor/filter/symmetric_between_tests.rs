@@ -112,7 +112,7 @@ fn should_interrupt_runtime_constants_given_session_deadline_when_comparisons_re
     let session = crate::app::CassieSession::new("tester".into(), None)
         .with_statement_text("SELECT nested_ranges", &controls)
         .expect("statement scope");
-    let row: Vec<(String, crate::types::Value)> = Vec::new();
+    let row: Vec<(crate::types::ColumnName, crate::types::Value)> = Vec::new();
     // Act
     let result = super::eval_scalar(
         &row,

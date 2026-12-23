@@ -265,6 +265,7 @@ fn stream_exact_vector_candidates(
     }
     let skipped_field = prefilter_supported.then_some(request.stored_vector_field);
     let schema = cassie.catalog.get_schema(&spec.collection);
+    let rows = scan::RowTemplate::whole(schema.as_ref());
     let mut ranker = Ranker::try_new(spec, mode, request.controls)?;
     let mut scanned_count = 0usize;
     let direct = if prefilter_supported {
@@ -275,7 +276,7 @@ fn stream_exact_vector_candidates(
     if let Some(column) = direct {
         let context = FilterContext {
             mode,
-            schema: schema.as_ref(),
+            rows: &rows,
             skipped_field,
         };
         let page_rows = direct_page_rows(spec.query.len());
@@ -309,7 +310,7 @@ fn stream_exact_vector_candidates(
                 scanned_count = scanned_count.saturating_add(1);
                 let filter = FilterContext {
                     mode,
-                    schema: schema.as_ref(),
+                    rows: &rows,
                     skipped_field,
                 };
                 let FilterOutcome::Accepted(detached) =
@@ -321,21 +322,7 @@ fn stream_exact_vector_candidates(
                     .as_ref()
                     .or_else(|| document.payload.get(request.stored_vector_field))
                     .filter(|value| !value.is_null());
-                let vector = match value {
-                    None => None,
-                    Some(value) => {
-                        let Some(vector) = vector_from_json(value) else {
-                            if mode == StreamMode::Candidates {
-                                return Ok(StreamOutcome::Declined);
-                            }
-                            return Err(QueryError::General(
-                                "exact vector candidate is invalid".to_string(),
-                            ));
-                        };
-                        Some(vector)
-                    }
-                };
-                if !ranker.rank(request.controls, &document.id, vector)? {
+                if !ranker.rank_stored(request.controls, &document.id, value)? {
                     return Ok(StreamOutcome::Declined);
                 }
             }
@@ -366,6 +353,25 @@ impl<'a> Ranker<'a> {
             candidate_count: 0,
             unscored_count: 0,
         })
+    }
+
+    /// [`Self::rank`] for a vector as its document stores it.
+    fn rank_stored(
+        &mut self,
+        controls: &QueryExecutionControls,
+        id: &str,
+        value: Option<&serde_json::Value>,
+    ) -> Result<bool, QueryError> {
+        let vector = value.map(vector_from_json);
+        if vector.as_ref().is_some_and(Option::is_none) {
+            if self.mode == StreamMode::Candidates {
+                return Ok(false);
+            }
+            return Err(QueryError::General(
+                "exact vector candidate is invalid".to_string(),
+            ));
+        }
+        self.rank(controls, id, vector.flatten())
     }
 
     /// Ranks one row. `false` means the generic executor must answer instead.
@@ -432,7 +438,7 @@ fn finish_stream(
 /// What the per-document filter step needs besides the document and the request.
 pub(super) struct FilterContext<'a> {
     pub(super) mode: StreamMode,
-    pub(super) schema: Option<&'a cassie_catalog::CollectionSchema>,
+    pub(super) rows: &'a scan::RowTemplate,
     pub(super) skipped_field: Option<&'a str>,
 }
 
@@ -457,7 +463,7 @@ pub(super) fn filter_document(
                 .payload
                 .as_object_mut()
                 .and_then(|payload| payload.remove(request.stored_vector_field));
-            typed_row_matches(document, filter.schema, filter_expr, request)?
+            typed_row_matches(document, filter.rows, filter_expr, request)?
         }
         _ => document_matches_filter(
             document,
@@ -477,11 +483,11 @@ pub(super) fn filter_document(
 
 fn typed_row_matches(
     document: &cassie_storage::adapter::DocumentRef,
-    schema: Option<&cassie_catalog::CollectionSchema>,
+    rows: &scan::RowTemplate,
     filter_expr: &Expr,
     request: &ExactVectorRequest<'_>,
 ) -> Result<bool, QueryError> {
-    let row = scan::document_to_row(document, schema);
+    let row = rows.document_row(document);
     let row = scan::hydrate_character_arrays(row, request.controls)?;
     filter::filter_rows(
         vec![row],
@@ -516,7 +522,7 @@ fn document_matches_filter(
     // `id` entry when the schema declares one) flow through unfiltered
     // resolves either case correctly without needing schema access here.
     let mut entries = vec![(
-        crate::types::row_identity::ROW_IDENTITY_COLUMN.to_string(),
+        crate::types::row_identity::ROW_IDENTITY_COLUMN.into(),
         Value::String(document.id.clone()),
     )];
     if let Some(payload) = document.payload.as_object() {
@@ -527,7 +533,7 @@ fn document_matches_filter(
                 .filter(|(name, _)| Some(name.as_str()) != skipped_field)
                 .map(|(name, value)| {
                     (
-                        name.clone(),
+                        name.into(),
                         super::super::super::projected_read::json_to_query_value(value),
                     )
                 }),

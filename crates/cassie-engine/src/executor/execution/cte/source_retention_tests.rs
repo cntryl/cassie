@@ -24,7 +24,7 @@ fn should_release_cte_source_construction_allowance_after_building_integer_rows(
         _fields_memory: None,
     };
     // Act
-    let output = copy_source_rows(&relation, &controls, Some("seq")).expect("source copy");
+    let output = copy_source_rows(&relation, &controls).expect("source copy");
     let retained = controls.current_query_memory_bytes();
     let slots = output.capacity() * size_of::<BatchRow>();
     let mut actual_body = 0;
@@ -47,6 +47,7 @@ fn should_release_cte_source_construction_allowance_after_building_integer_rows(
             * size_of::<super::super::Batch>()
         + retention::fields_bytes(&relation.fields).expect("field backing")
         + retention::serialization_scratch(&relation.rows).expect("serializer scratch")
+        + retention::name_scratch_bytes(&relation.rows[0]).expect("one row's names")
         + size_of::<cassie_runtime::controls::QueryMemoryReservation>()
         + 2 * size_of::<usize>();
     assert!(

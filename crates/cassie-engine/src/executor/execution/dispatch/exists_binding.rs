@@ -94,7 +94,7 @@ pub(super) fn outer_fields(
                 .strip_prefix(AMBIGUOUS_PREFIX)
                 .is_some_and(|field| !outer_fields.contains(field))
             {
-                outer_fields.insert(name.clone());
+                outer_fields.insert(name.to_string());
             }
         }
         for name in row

@@ -117,7 +117,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
             .or_else(|| super::object_ids::evaluate_lookup(name, args, session))
             .or_else(|| super::sequence_functions::evaluate(name, args, session))
             .or_else(|| super::comment_functions::evaluate(name, args, session))
-            .or_else(|| evaluate_system_function(name, row, args, session))
+            .or_else(|| evaluate_system_function(name, args, session))
             .or_else(|| super::conditional::evaluate(name, args))
             .or_else(|| {
                 let local = name.strip_prefix("pg_catalog.").unwrap_or(name);
@@ -224,9 +224,8 @@ fn evaluate_pg_input_is_valid(
     })())
 }
 
-fn evaluate_system_function<R: RowAccess + ?Sized>(
+fn evaluate_system_function(
     name: &str,
-    row: &R,
     args: &[Value],
     session: Option<&CassieSession>,
 ) -> Option<Result<Value, QueryError>> {
@@ -310,10 +309,6 @@ fn evaluate_system_function<R: RowAccess + ?Sized>(
         "pg_get_viewdef" | "pg_catalog.pg_get_viewdef" => {
             Some(evaluate_pg_get_viewdef(name, args, session))
         }
-        "pg_table_is_visible" | "pg_catalog.pg_table_is_visible" => Some(
-            require_arg_count(name, args, 1)
-                .map(|()| Value::Bool(pg_table_is_visible(row, args, session))),
-        ),
         _ => None,
     }
 }
@@ -525,58 +520,6 @@ fn parse_set_config_local(value: Option<&Value>) -> Result<bool, QueryError> {
             }
         }
         _ => Err(invalid()),
-    }
-}
-
-fn pg_table_is_visible<R: RowAccess + ?Sized>(
-    row: &R,
-    args: &[Value],
-    session: Option<&CassieSession>,
-) -> bool {
-    if let Some(Value::Int64(expected_oid)) = args.first() {
-        let Some(actual_oid) = row.get("oid").and_then(value_as_i64) else {
-            return false;
-        };
-        if actual_oid != *expected_oid {
-            return false;
-        }
-    }
-
-    let schema = row
-        .get("relnamespace")
-        .and_then(value_as_string)
-        .or_else(|| row.get("nspname").and_then(value_as_string))
-        .or_else(|| row.get("n.nspname").and_then(value_as_string))
-        .or_else(|| row.get("schemaname").and_then(value_as_string))
-        .or_else(|| row.get("table_schema").and_then(value_as_string))
-        .unwrap_or_else(|| DEFAULT_SCHEMA.to_string());
-    if schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA) {
-        return true;
-    }
-
-    session.is_none_or(|session| {
-        session.search_path().into_iter().any(|entry| {
-            let entry = if entry == crate::app::USER_SEARCH_PATH_ENTRY {
-                session.user.as_str()
-            } else {
-                entry.as_str()
-            };
-            entry.eq_ignore_ascii_case(&schema)
-        })
-    })
-}
-
-fn value_as_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Int64(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn value_as_string(value: &Value) -> Option<String> {
-    match value {
-        Value::String(value) => Some(value.clone()),
-        _ => None,
     }
 }
 

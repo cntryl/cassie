@@ -6,38 +6,29 @@ use super::{check_controls, Cell, QueryError, TypedBatch};
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
+use crate::executor::expression_work::{expression_work, own_operand, Operand};
 use crate::executor::filter;
 use crate::sql::ast::Expr;
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes, value_clone_bytes};
+use cassie_runtime::CassieError;
 
 struct ScalarRow<'a> {
-    entries: Vec<(String, Value)>,
-    schema: &'a [(String, DataType)],
+    entries: Vec<(ColumnName, Value)>,
+    schema: &'a [(ColumnName, DataType)],
 }
 
 impl RowAccess for ScalarRow<'_> {
     fn get(&self, name: &str) -> Option<&Value> {
-        <[(String, Value)] as RowAccess>::get(&self.entries, name)
+        <[(ColumnName, Value)] as RowAccess>::get(&self.entries, name)
     }
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         &self.entries
     }
     fn column_type(&self, name: &str) -> Option<&DataType> {
-        let index = self
-            .entries
-            .iter()
-            .position(|(column, _)| column == name)
-            .or_else(|| {
-                let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
-                let candidates = reference.row_lookup_candidates();
-                self.entries
-                    .iter()
-                    .position(|(column, _)| candidates.iter().any(|candidate| candidate == column))
-            })?;
-        Some(&self.schema[index].1)
+        column_index(self.schema, name).map(|index| &self.schema[index].1)
     }
     fn entry_type(&self, index: usize) -> Option<&DataType> {
         self.schema.get(index).map(|(_, data_type)| data_type)
@@ -46,6 +37,27 @@ impl RowAccess for ScalarRow<'_> {
         self.schema
             .iter()
             .any(|(_, data_type)| matches!(data_type, DataType::Array(_)))
+    }
+}
+
+fn column_index(schema: &[(ColumnName, DataType)], name: &str) -> Option<usize> {
+    schema
+        .iter()
+        .position(|(column, _)| column == name)
+        .or_else(|| {
+            let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
+            let candidates = reference.row_lookup_candidates();
+            schema
+                .iter()
+                .position(|(column, _)| candidates.iter().any(|candidate| candidate == column))
+        })
+}
+
+fn cell_operand(batch: &TypedBatch, index: usize, lane: usize) -> Result<Operand, CassieError> {
+    match batch.cell(index, lane).map_err(CassieError::from)? {
+        Cell::Text(text) => Ok(Operand::plain(text.len())),
+        Cell::Scalar(value) => Operand::of(value),
+        _ => Ok(Operand::default()),
     }
 }
 
@@ -64,23 +76,23 @@ impl Environment<'_> {
         expr: &Expr,
     ) -> Result<Accounted<Value>, QueryError> {
         check_controls(self.controls)?;
-        let mut bytes = mul(batch.schema().len(), size_of::<(String, Value)>())?;
-        for (index, (name, _)) in batch.schema().iter().enumerate() {
-            bytes = add(
-                bytes,
-                add(name.len(), cell_heap(batch.cell(index, lane)?)?)?,
-            )?;
-        }
-        // Parser/name resolution, scalar clones and serialized JSON temporaries share
-        // this explicit lane admission. Only the selected expression enters the adapter.
-        bytes = add(
-            mul(
-                add(bytes.max(64), literal_bytes(expr, self.params)?)?,
-                expression_weight(expr),
-            )?,
-            1024,
+        let row_bytes = (0..batch.schema().len()).try_fold(
+            mul(batch.schema().len(), size_of::<(ColumnName, Value)>())?,
+            |bytes, index| add(bytes, cell_operand(batch, index, lane)?.value),
         )?;
-        let memory = self.controls.reserve_query_memory(bytes)?;
+        // The lane's own copy, then what evaluating the expression over it can hold.
+        let work = expression_work(expr, &|expr| match expr {
+            Expr::Column(name) => match column_index(batch.schema(), name) {
+                Some(index) => cell_operand(batch, index, lane),
+                // A reference to a whole row copies each of its values.
+                None => Ok(Operand::plain(row_bytes)),
+            },
+            _ => own_operand(expr, self.params),
+        })?;
+        let evaluation = add(add(work.operands, work.result)?, 1024)?;
+        let memory = self
+            .controls
+            .reserve_query_memory(add(row_bytes, evaluation)?)?;
         let mut entries = Vec::with_capacity(batch.schema().len());
         for (index, (name, _)) in batch.schema().iter().enumerate() {
             entries.push((name.clone(), batch.cell(index, lane)?.to_owned()));
@@ -129,7 +141,11 @@ impl Environment<'_> {
             add(bytes, literal_bytes(expr, self.params)?)?,
             expression_weight(expr),
         )?)?;
-        let schema = crate::types::Schema::from_iter(batch.schema().iter().cloned());
+        let schema = batch
+            .schema()
+            .iter()
+            .map(|(name, data_type)| (name.to_string(), data_type.clone()))
+            .collect::<crate::types::Schema>();
         let parameter_types = self.params.iter().map(parameter_oid).collect::<Vec<_>>();
         let data_type =
             crate::sql::binder::infer_expr_type(expr, &schema, self.functions, &parameter_types)
@@ -174,28 +190,11 @@ fn expression_weight(expr: &Expr) -> usize {
     weight
 }
 
-fn literal_bytes(expr: &Expr, params: &[Value]) -> Result<usize, cassie_runtime::CassieError> {
-    let mut bytes = match expr {
-        Expr::StringLiteral(text) | Expr::NumericLiteral(text) => Ok(text.len()),
-        Expr::Cast {
-            data_type,
-            source_type,
-            ..
-        } => {
-            let target = cassie_runtime::memory::retained::data_type_clone_bytes(data_type)?;
-            let source = source_type.as_ref().map_or(
-                Ok(0),
-                cassie_runtime::memory::retained::data_type_clone_bytes,
-            )?;
-            add(target, source)
-        }
-        Expr::Collate { collation, .. } => Ok(collation.len()),
-        Expr::Param(index) => params.get(*index).map_or(Ok(0), value_clone_bytes),
-        _ => Ok(0),
-    };
-    expr.for_each_child(|child| {
-        let previous = std::mem::replace(&mut bytes, Ok(0));
-        bytes = previous.and_then(|bytes| add(bytes, literal_bytes(child, params)?));
-    });
-    bytes
+fn literal_bytes(expr: &Expr, params: &[Value]) -> Result<usize, CassieError> {
+    let mut bytes = own_operand(expr, params)?.value;
+    expr.try_visit_children(|child| {
+        bytes = add(bytes, literal_bytes(child, params)?)?;
+        Ok::<_, CassieError>(())
+    })?;
+    Ok(bytes)
 }

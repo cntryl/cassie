@@ -138,6 +138,12 @@ mod integration_sql_case;
 #[path = "sql_queries/type_resolution/numeric_typing.rs"]
 mod integration_sql_numeric_typing;
 
+#[path = "sql_queries/type_resolution/derived_subquery_columns.rs"]
+mod sql_type_derived_subquery_columns;
+
+#[path = "sql_queries/relations/nested_outer_references.rs"]
+mod sql_nested_outer_references;
+
 // Formerly tests/integration_sql_sets.rs.
 #[path = "sql_queries/set_operations/sets.rs"]
 mod integration_sql_sets;

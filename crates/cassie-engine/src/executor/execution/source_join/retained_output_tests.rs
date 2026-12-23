@@ -3,14 +3,14 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::types::DataType;
+use crate::types::{ColumnName, DataType};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::request::ExplainPhase;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_lateral_join, execute_loaded_join, finish_retained_join, reserve_join_rows, BatchRow,
-    BinaryOp, Expr, JoinExecutionSpec, JoinKind, JoinRowsSpec, QuerySource, SourceExecutionEnv,
-    Value,
+    batch, execute_lateral_join, execute_loaded_join, finish_retained_join, BatchRow, BinaryOp,
+    Expr, JoinExecutionSpec, JoinKind, JoinRowsSpec, QuerySource, SourceExecutionEnv, Value,
 };
 
 #[test]
@@ -23,7 +23,7 @@ fn should_report_typed_outer_join_work_with_all_null_build_keys() {
     ] {
         with_fixture(true, |env| {
             let typed_row = |side: &str| {
-                BatchRow::new(vec![(format!("{side}.key"), Value::Null)])
+                BatchRow::new(vec![(format!("{side}.key").into(), Value::Null)])
                     .with_optional_data_types(Some(std::sync::Arc::new(vec![DataType::BigInt])))
             };
             let left = [typed_row("left"), typed_row("left"), typed_row("left")];
@@ -73,7 +73,7 @@ fn should_count_typed_probe_work_at_selected_output_boundaries() {
     for (budget, expected_probe, expected_output) in [(1, 3, 1), (2, 3, 2), (3, 4, 2)] {
         with_fixture(true, |env| {
             let typed_row = |side: &str, key| {
-                BatchRow::new(vec![(format!("{side}.key"), key)])
+                BatchRow::new(vec![(format!("{side}.key").into(), key)])
                     .with_optional_data_types(Some(std::sync::Arc::new(vec![DataType::BigInt])))
             };
             let left = [
@@ -132,8 +132,11 @@ fn should_separate_typed_join_loaded_inputs_from_capped_kernel_work() {
     with_fixture(true, |env| {
         let typed_row = |side: &str, key, payload: &str| {
             BatchRow::new(vec![
-                (format!("{side}.key"), key),
-                (format!("{side}.payload"), Value::String(payload.to_owned())),
+                (format!("{side}.key").into(), key),
+                (
+                    format!("{side}.payload").into(),
+                    Value::String(payload.to_owned()),
+                ),
             ])
             .with_optional_data_types(Some(std::sync::Arc::new(vec![
                 DataType::BigInt,
@@ -330,14 +333,18 @@ fn should_release_nested_candidates_rejected_by_the_predicate() {
 
         // Assert
         assert!(joined.rows.is_empty());
-        assert!(env.controls.peak_query_memory_bytes() > input_bytes);
-        assert_eq!(env.controls.current_query_memory_bytes(), input_bytes);
+        assert!(env.controls.peak_query_memory_bytes() > input_bytes + 2 * 4096);
+        assert!(
+            env.controls.current_query_memory_bytes() < input_bytes + 4096,
+            "only the layout outlives a rejected candidate"
+        );
         assert_eq!(
             env.cassie.runtime.snapshot().joins.executions,
             before.joins.executions
         );
         let (batches, _) = finish_retained_join(env, joined).expect("empty completion");
         assert!(batches.is_empty());
+        assert_eq!(env.controls.current_query_memory_bytes(), input_bytes);
         drop(input);
     });
 }
@@ -556,16 +563,19 @@ fn rows_spec<'a>(
 
 fn row(side: &str, key: i64, payload: &str) -> BatchRow {
     BatchRow::new(vec![
-        (format!("{side}.key"), Value::Int64(key)),
-        (format!("{side}.payload"), Value::String(payload.to_owned())),
+        (format!("{side}.key").into(), Value::Int64(key)),
+        (
+            format!("{side}.payload").into(),
+            Value::String(payload.to_owned()),
+        ),
     ])
 }
 
 fn templates() -> (BatchRow, BatchRow) {
     let row = |side| {
         BatchRow::new(vec![
-            (format!("{side}.key"), Value::Null),
-            (format!("{side}.payload"), Value::Null),
+            (format!("{side}.key").into(), Value::Null),
+            (format!("{side}.payload").into(), Value::Null),
         ])
     };
     (row("left"), row("right"))
@@ -607,6 +617,7 @@ fn with_fixture(vectorized: bool, run: impl FnOnce(&SourceExecutionEnv<'_>)) {
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     });
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);
@@ -614,34 +625,34 @@ fn with_fixture(vectorized: bool, run: impl FnOnce(&SourceExecutionEnv<'_>)) {
 }
 
 #[test]
-fn should_preserve_exact_loaded_input_slots_through_backing_transfer() {
+fn should_charge_loaded_inputs_once_through_the_move_to_one_list() {
     // Arrange
     with_fixture(false, |env| {
-        let batches = vec![vec![row("left", 1, "payload")]];
-        let body_bytes = super::accounting::moved_row_bytes(&batches[0][0])
-            .expect("complete retained input shape");
-        let old_backing = batches.capacity() * std::mem::size_of::<super::Batch>()
-            + batches[0].capacity() * std::mem::size_of::<BatchRow>();
-        assert_eq!(env.controls.current_query_memory_bytes(), 0);
+        let mut batches = vec![
+            vec![row("left", 1, "payload")],
+            vec![row("left", 2, "other")],
+        ];
+        batch::settle(env.controls, &mut batches, None).expect("input lease");
+        let held = env.controls.current_query_memory_bytes();
 
         // Act
         let (rows, memory) = super::prepare_join_rows(env, batches, ExplainPhase::JoinPrepareLeft)
-            .expect("complete input and temporary backing overlap fit");
+            .expect("the input and its new list fit");
 
         // Assert
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows.capacity(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.capacity(), 2);
         assert_eq!(
             rows[0].get("left.payload"),
             Some(&Value::String("payload".to_owned()))
         );
-        assert_eq!(env.controls.current_query_memory_bytes(), body_bytes);
+        assert_eq!(env.controls.current_query_memory_bytes(), held);
         assert_eq!(
             env.controls.peak_query_memory_bytes(),
-            body_bytes + old_backing
+            held + 2 * std::mem::size_of::<BatchRow>()
         );
+        assert_eq!(memory.bytes(), 0);
         drop(rows);
-        assert_eq!(env.controls.current_query_memory_bytes(), body_bytes);
         drop(memory);
         assert_eq!(env.controls.current_query_memory_bytes(), 0);
     });
@@ -652,9 +663,9 @@ fn should_admit_existing_alias_capacity_before_moving_join_inputs() {
     // Arrange
     with_fixture(false, |env| {
         let mut aliases = Vec::with_capacity(64);
-        aliases.push(("left.value".to_owned(), 0));
-        let alias_backing = aliases.capacity() * std::mem::size_of::<(String, usize)>();
-        let row = BatchRow::with_aliases(vec![("value".to_owned(), Value::Int64(1))], aliases);
+        aliases.push(("left.value".into(), 0));
+        let alias_backing = aliases.capacity() * std::mem::size_of::<(ColumnName, usize)>();
+        let row = BatchRow::with_aliases(vec![("value".into(), Value::Int64(1))], aliases);
         assert!(row.query_memory().is_none());
         assert_eq!(row.aliases().len(), 1);
         let batches = vec![vec![row]];
@@ -685,9 +696,9 @@ fn should_release_retained_join_output_after_a_boolean_predicate_error() {
         let left = [row("left", 1, &"l".repeat(1024))];
         let right_row = |accepted| {
             BatchRow::new(vec![
-                ("right.key".to_owned(), Value::Int64(1)),
-                ("right.payload".to_owned(), Value::String("r".repeat(1024))),
-                ("right.accepted".to_owned(), accepted),
+                ("right.key".into(), Value::Int64(1)),
+                ("right.payload".into(), Value::String("r".repeat(1024))),
+                ("right.accepted".into(), accepted),
             ])
         };
         let right = [
@@ -698,14 +709,20 @@ fn should_release_retained_join_output_after_a_boolean_predicate_error() {
         let on = Expr::Column("right.accepted".to_owned());
         let input = reserve_join_rows(env, &left, &right).expect("complete inputs fit");
         let input_bytes = env.controls.current_query_memory_bytes();
-        let first_output = super::accounting::combined_row_bytes(&left[0], &right[0])
-            .expect("first retained candidate shape");
-        let second_output = super::accounting::combined_row_bytes(&left[0], &right[1])
-            .expect("second retained candidate shape");
+        let mut combiner = crate::executor::batch::RowCombiner::new();
+        let layout = combiner
+            .layout_bytes(&[&left[0], &right[0]])
+            .expect("layout of both candidates");
+        let first_output = combiner
+            .row_bytes(&[&left[0], &right[0]])
+            .expect("first retained candidate");
+        let second_output = combiner
+            .row_bytes(&[&left[0], &right[1]])
+            .expect("second retained candidate");
         let slot = std::mem::size_of::<BatchRow>();
         let expected = [
-            input_bytes + right.len() + first_output - slot,
-            input_bytes + right.len() + first_output + second_output + 2 * slot,
+            input_bytes + right.len() + layout + first_output,
+            input_bytes + right.len() + layout + first_output + second_output + 4 * slot,
         ];
         assert!(expected[1] < env.controls.query_memory_budget_bytes);
         let calls = std::cell::Cell::new(0);

@@ -552,7 +552,7 @@ fn evaluate_constant(
     memory: Option<&super::EvaluationMemory>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     let functions = super::HashMap::new();
-    let row: Vec<(String, super::Value)> = Vec::new();
+    let row: Vec<(crate::types::ColumnName, super::Value)> = Vec::new();
     resolve(
         expression,
         &row,

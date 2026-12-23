@@ -318,3 +318,29 @@ fn should_release_string_aggregate_memory_given_cancellation_after_a_row_transit
         .expect("canceled string aggregate releases its memory reservation");
     drop(reused);
 }
+
+#[test]
+fn should_measure_each_collected_value_a_fixed_number_of_times() {
+    // Arrange
+    let functions = HashMap::new();
+    let controls = controls_with_budget(1_048_576);
+    let rows = (0..500)
+        .map(|index| BatchRow::new(vec![("payload".into(), Value::Int64(index))]))
+        .collect::<Vec<_>>();
+    let measured = &super::super::retained_change::MEASURED_VALUES;
+
+    for aggregate in ["array_agg", "json_agg", "jsonb_agg"] {
+        let plan = aggregate_plan(&format!("SELECT {aggregate}(payload) FROM events"));
+        let context = aggregate_context(&plan, &functions, &controls);
+        measured.with(|count| count.set(0));
+
+        // Act
+        let result = AggregateAccumulator::evaluate(call(&plan), &rows, &context);
+
+        // Assert
+        assert!(result.is_ok(), "{result:?}");
+        let measured = measured.with(std::cell::Cell::get);
+        assert!(measured <= rows.len() * 8, "{aggregate}: {measured}");
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+}

@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::Expr;
-use crate::types::{DataType, Schema, SqlArray, Value};
+use crate::types::{ColumnName, DataType, Schema, SqlArray, Value};
 
 use super::batch::RowAccess;
 use super::semantic::SemanticValue;
@@ -293,7 +293,7 @@ impl<R: RowAccess + ?Sized> RowAccess for ComparisonScope<'_, R> {
     fn get(&self, name: &str) -> Option<&Value> {
         self.row.get(name)
     }
-    fn entries(&self) -> &[(String, Value)] {
+    fn entries(&self) -> &[(ColumnName, Value)] {
         self.row.entries()
     }
     fn has_array_types(&self) -> bool {

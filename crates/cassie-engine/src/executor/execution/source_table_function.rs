@@ -123,27 +123,27 @@ fn execute_settings(env: &SourceExecutionEnv<'_>, name: &str, qualify: bool) -> 
         .iter()
         .map(|spec| {
             BatchRow::new(vec![
-                ("name".to_string(), Value::String(spec.name.to_string())),
+                ("name".into(), Value::String(spec.name.to_string())),
                 (
-                    "setting".to_string(),
+                    "setting".into(),
                     Value::String(
                         session
                             .setting(spec.name)
                             .unwrap_or_else(|_| spec.default.to_string()),
                     ),
                 ),
-                ("unit".to_string(), Value::Null),
+                ("unit".into(), Value::Null),
                 (
-                    "category".to_string(),
+                    "category".into(),
                     Value::String("Client Connection Defaults".to_string()),
                 ),
                 (
-                    "short_desc".to_string(),
+                    "short_desc".into(),
                     Value::String("Cassie compatibility setting".to_string()),
                 ),
-                ("extra_desc".to_string(), Value::Null),
+                ("extra_desc".into(), Value::Null),
                 (
-                    "context".to_string(),
+                    "context".into(),
                     Value::String(
                         if spec.kind == crate::app::SettingKind::Mutable {
                             "user"
@@ -153,22 +153,16 @@ fn execute_settings(env: &SourceExecutionEnv<'_>, name: &str, qualify: bool) -> 
                         .to_string(),
                     ),
                 ),
-                ("vartype".to_string(), Value::String("string".to_string())),
-                ("source".to_string(), Value::String("default".to_string())),
-                ("min_val".to_string(), Value::Null),
-                ("max_val".to_string(), Value::Null),
-                ("enumvals".to_string(), Value::Null),
-                (
-                    "boot_val".to_string(),
-                    Value::String(spec.default.to_string()),
-                ),
-                (
-                    "reset_val".to_string(),
-                    Value::String(spec.default.to_string()),
-                ),
-                ("sourcefile".to_string(), Value::Null),
-                ("sourceline".to_string(), Value::Null),
-                ("pending_restart".to_string(), Value::Bool(false)),
+                ("vartype".into(), Value::String("string".to_string())),
+                ("source".into(), Value::String("default".to_string())),
+                ("min_val".into(), Value::Null),
+                ("max_val".into(), Value::Null),
+                ("enumvals".into(), Value::Null),
+                ("boot_val".into(), Value::String(spec.default.to_string())),
+                ("reset_val".into(), Value::String(spec.default.to_string())),
+                ("sourcefile".into(), Value::Null),
+                ("sourceline".into(), Value::Null),
+                ("pending_restart".into(), Value::Bool(false)),
             ])
         })
         .collect::<Vec<_>>();

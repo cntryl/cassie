@@ -1,7 +1,7 @@
 use crate::executor::semantic::SemanticValue;
 use crate::types::Value;
 
-/// Retained accumulator bytes before and after an update or merge.
+/// Bytes of what an update or merge replaced, and of what it put there.
 #[derive(Clone, Copy, Default)]
 pub(in crate::executor::execution) struct RetainedChange {
     pub(super) before: usize,
@@ -24,6 +24,11 @@ impl RetainedChange {
         }
     }
 
+    /// What an accumulator that held `bytes` holds after this change.
+    pub(super) fn applied_to(self, bytes: usize) -> usize {
+        bytes.saturating_sub(self.before).saturating_add(self.after)
+    }
+
     pub(super) fn absorb(&mut self, other: Self) {
         self.before = self.before.saturating_add(other.before);
         self.after = self.after.saturating_add(other.after);
@@ -31,5 +36,13 @@ impl RetainedChange {
 }
 
 pub(super) fn value_retained_bytes(value: &Value) -> usize {
-    super::group_memory::json_bytes(value)
+    #[cfg(test)]
+    MEASURED_VALUES.with(|count| count.set(count.get() + 1));
+    cassie_runtime::memory::retained::value_clone_bytes(value).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread measured a value.
+    pub(super) static MEASURED_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

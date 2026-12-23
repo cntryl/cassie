@@ -137,12 +137,14 @@ fn apply_row_subqueries(
     if row_subqueries.is_empty() {
         return Ok(());
     }
+    let children = super::super::dml_referential_actions::ChildRows::default();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        children: &children,
     };
     for assignment in row_subqueries {
         let mut values =
@@ -164,13 +166,13 @@ fn subquery_outer_row(
     let (mut values, mut aliases) = existing_row.clone().into_parts();
     if let Some(alias) = statement.alias.as_deref() {
         for (index, (field, _)) in values.iter().enumerate() {
-            aliases.push((format!("{alias}.{field}"), index));
+            aliases.push((format!("{alias}.{field}").into(), index));
         }
     }
     values.extend(
         excluded_args
             .iter()
-            .map(|(name, value)| (name.clone(), value.clone())),
+            .map(|(name, value)| (name.into(), value.clone())),
     );
     BatchRow::with_aliases(values, aliases)
 }
@@ -183,12 +185,14 @@ fn resolved_conflict_payload(
     assignments: &[(String, Expr)],
     assignment_context: &ConflictAssignmentContext<'_>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
+    let children = super::super::dml_referential_actions::ChildRows::default();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        children: &children,
     };
     let assignments = assignments
         .iter()
@@ -202,6 +206,25 @@ fn resolved_conflict_payload(
     merged_conflict_payload(current, &assignments, assignment_context)
 }
 
+/// The conflicting row as it is once this statement owns it.
+fn claimed_row(
+    context: &InsertExecutionContext<'_>,
+    conflict_id: &str,
+) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
+    if let Some(claim_row) = context.claim_row {
+        claim_row(conflict_id)?;
+    }
+    context
+        .cassie
+        .get_document_for_session(context.session, &context.statement.table, conflict_id)?
+        .ok_or_else(|| {
+            QueryError::General(format!(
+                "conflicting row '{conflict_id}' was not found in '{}'",
+                context.statement.table
+            ))
+        })
+}
+
 pub(super) fn execute_insert_conflict_update(
     context: &InsertExecutionContext<'_>,
     payload: &serde_json::Value,
@@ -209,16 +232,7 @@ pub(super) fn execute_insert_conflict_update(
     assignments: &[(String, Expr)],
     conflict_filter: Option<&Expr>,
 ) -> Result<Option<String>, QueryError> {
-    let current = context
-        .cassie
-        .get_document_for_session(context.session, &context.statement.table, conflict_id)
-        .map_err(QueryError::from)?
-        .ok_or_else(|| {
-            QueryError::General(format!(
-                "conflicting row '{conflict_id}' was not found in '{}'",
-                context.statement.table
-            ))
-        })?;
+    let current = claimed_row(context, conflict_id)?;
     let existing_row = conflict_existing_row(
         conflict_id,
         context.schema,
@@ -292,14 +306,14 @@ pub(super) fn execute_insert_conflict_update(
             Some(conflict_id),
         )
         .map_err(QueryError::from)?;
+    // Rows inserted since the last conflict can be children too.
+    let children = dml_referential_actions::ChildRows::default();
     dml_referential_actions::update_existing_row(
-        context.cassie,
-        context.session,
+        &context.referential(&children),
         &context.statement.table,
         conflict_id,
         &current.payload,
         prepared,
-        context.controls,
     )?;
     if let Some(images) = context.conflict_images {
         images
@@ -316,13 +330,13 @@ fn conflict_existing_row(
     table: &str,
 ) -> BatchRow {
     let mut row = inserted_row_to_batch_row(row_id, schema, payload);
-    crate::executor::scan::attach_row_types(&mut row, Some(schema));
+    crate::executor::scan::attach_types([&mut row], Some(schema));
     let types = row.shared_data_types();
     let (values, mut aliases) = row.into_parts();
     let local_table = crate::catalog::local_name(table);
     for (index, (field, _)) in values.iter().enumerate() {
-        aliases.push((format!("{table}.{field}"), index));
-        aliases.push((format!("{local_table}.{field}"), index));
+        aliases.push((format!("{table}.{field}").into(), index));
+        aliases.push((format!("{local_table}.{field}").into(), index));
     }
     BatchRow::with_aliases(values, aliases).with_optional_data_types(types)
 }

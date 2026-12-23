@@ -252,8 +252,8 @@
         ]
       ],
       "unaliased_sql": "SELECT pg_l.id,pg_h.id FROM pg_l LEFT JOIN pg_h ON pg_l.k=pg_h.k ORDER BY pg_l.id,pg_h.id",
-      "enabled_strategy": "vectorized",
-      "enabled_right_input": 4
+      "enabled_strategy": "typed_hash",
+      "enabled_right_input": 5
     },
     {
       "invariant": "SQL-020",

@@ -292,12 +292,12 @@ fn ordered_projection_row(
         .iter()
         .map(|column| column.name.clone())
         .collect::<Vec<_>>();
-    let projected = scan::projected_document_to_row(document, &projected_fields, schema);
+    let projected = scan::RowTemplate::projected(&projected_fields, schema).document_row(document);
     let values = projection
         .iter()
         .map(|column| {
             let value = projected.get(&column.name).cloned().unwrap_or(Value::Null);
-            (column.output_name.clone(), value)
+            (column.output_name.as_str().into(), value)
         })
         .collect();
     let mut output = BatchRow::from_projected_values(values);

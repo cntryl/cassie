@@ -41,6 +41,7 @@ fn run_build(
         params: &[],
         parameter_type_oids: &[],
         controls: &controls,
+        columns: None,
     };
     let keys = EquiJoinKeys {
         nulls_equal: false,
@@ -112,7 +113,7 @@ fn should_admit_normalized_hash_build_keys_at_the_measured_boundary() {
     // Long existing key names keep the measured key build above the selector's conservative floor.
     let key = "k".repeat(64);
     let rows = [9_007_199_254_740_993, 9_007_199_254_740_992]
-        .map(|value| BatchRow::new(vec![(key.clone(), Value::Int64(value))]));
+        .map(|value| BatchRow::new(vec![(key.clone().into(), Value::Int64(value))]));
     let required =
         accounting::hash_build_bytes::<&BatchRow>(&rows, &key, NumericComparisonDomain::Float8)
             .expect("measured Float8 build");

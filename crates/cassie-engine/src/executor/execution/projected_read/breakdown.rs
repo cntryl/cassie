@@ -1,6 +1,6 @@
 use super::{
-    ensure_query_memory_budget, execute_projected_point_lookup_read, filter_projected_batches,
-    finish_projected_batches, ordered_filter, point_lookup_read_spec, projected_filtered_read_spec,
+    execute_projected_point_lookup_read, filter_projected_batches, finish_projected_batches,
+    ordered_filter, point_lookup_read_spec, projected_filtered_read_spec,
     scan_projected_read_batches, virtual_views, BatchRow, Cassie, CassieSession,
     ExecutionBreakdownDurations, FunctionMeta, HashMap, Instant, LogicalPlan,
     ProjectedReadFinalization, QueryError, Value,
@@ -64,27 +64,15 @@ pub(in crate::executor::execution) fn execute_projected_filtered_read_with_break
 
     let scan = scan_projected_read_batches(cassie, session, &spec, plan, params, controls)?;
     let mut batches = scan.batches;
-    let mut batch_memory = ensure_query_memory_budget(controls, &batches)?;
     record_scan_durations(&mut breakdown, &scan.scan_timings, scan.started);
 
-    let mut filter_slots = None;
     if let Some(filter_expr) = plan.filter.as_ref().filter(|_| scan.pushdown_filter_absent) {
         let filter_started = Instant::now();
-        let (filtered_batches, slots) =
-            filter_projected_batches(finalization, batches, filter_expr)?;
-        batches = filtered_batches;
-        filter_slots = Some(slots);
-        batch_memory.shrink_to(super::super::dispatch::estimate_batch_bytes(&batches));
+        batches = filter_projected_batches(finalization, batches, filter_expr)?;
         breakdown.filter += filter_started.elapsed();
     }
 
-    let rows = finish_projected_batches(
-        finalization,
-        batches,
-        Some(batch_memory),
-        filter_slots,
-        Some(&mut breakdown),
-    )?;
+    let rows = finish_projected_batches(finalization, batches, Some(&mut breakdown))?;
     Ok(Some((rows, breakdown)))
 }
 

@@ -228,10 +228,10 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
             vec![
                 string("name", spec.name),
                 string("setting", setting),
-                ("unit".to_string(), Value::Null),
+                ("unit".into(), Value::Null),
                 string("category", "Client Connection Defaults"),
                 string("short_desc", "Cassie compatibility setting"),
-                ("extra_desc".to_string(), Value::Null),
+                ("extra_desc".into(), Value::Null),
                 string(
                     "context",
                     if spec.kind == crate::app::SettingKind::Mutable {
@@ -242,13 +242,13 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
                 ),
                 string("vartype", "string"),
                 string("source", "default"),
-                ("min_val".to_string(), Value::Null),
-                ("max_val".to_string(), Value::Null),
-                ("enumvals".to_string(), Value::Null),
+                ("min_val".into(), Value::Null),
+                ("max_val".into(), Value::Null),
+                ("enumvals".into(), Value::Null),
                 string("boot_val", spec.default),
                 string("reset_val", spec.default),
-                ("sourcefile".to_string(), Value::Null),
-                ("sourceline".to_string(), Value::Null),
+                ("sourcefile".into(), Value::Null),
+                ("sourceline".into(), Value::Null),
                 bool_value("pending_restart", false),
             ]
         })
@@ -509,7 +509,7 @@ fn pg_roles_rows(catalog: &Catalog) -> Vec<VirtualRow> {
                 bool_value("rolcanlogin", role.can_login),
                 bool_value("rolsuper", role.is_admin),
                 (
-                    "oid".to_owned(),
+                    "oid".into(),
                     oid.map_or(Value::Null, |oid| Value::Int64(i64::from(oid))),
                 ),
             ]

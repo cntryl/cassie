@@ -48,7 +48,7 @@ and provenance boundaries through the same pure helpers used by the campaign.
 
 The reader explicitly selects **64 MiB query memory**, a **120,000 ms per-query
 deadline**, and disables execution-result caching per instance. These are diagnostic
-profile choices; ordinary 10 MiB/30-second defaults are unchanged. Operators can
+profile choices; the ordinary 256 MiB/30-second defaults still apply elsewhere. Operators can
 select the corresponding documented `CASSIE_QUERY_MEMORY_BUDGET_BYTES` and
 `CASSIE_QUERY_TIMEOUT_MS` values when that explicit profile is appropriate; a
 120-second query cap is not a whole-campaign deadline or a throughput promise.

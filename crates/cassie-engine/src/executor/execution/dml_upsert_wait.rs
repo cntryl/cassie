@@ -1,11 +1,17 @@
-//! Claim the selected arbiter before executing an upsert action or RETURNING.
+//! Claims for `INSERT ... ON CONFLICT`: the selected arbiter before the first
+//! read, an existing row before it is read for its update, and every unique
+//! key of the written rows before they are published.
+use super::dml::{ExecutionScope, RowClaim, RowMutation, RowWaitContext};
 use super::{Cassie, CassieSession, FunctionMeta, HashMap, QueryError, Value};
-use crate::app::{ArbiterKeys, UniqueKeyClaim, UniqueTransactionKey};
+use crate::app::{
+    ArbiterKeys, FailureAuthorityIdentity, RowKeyClaim, UniqueKeyClaim, UniqueTransactionKey,
+};
 use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "dml_upsert_wait_tests.rs"]
@@ -133,6 +139,14 @@ fn targetless_do_nothing_primary_key(cassie: &Cassie, table: &str) -> Option<Str
     Some(primary_key.field.clone())
 }
 
+/// Whether the statement can update a row that exists already.
+pub(super) fn may_update(statement: &InsertStatement) -> bool {
+    statement
+        .on_conflict
+        .as_ref()
+        .is_some_and(|clause| matches!(clause.action, InsertConflictAction::DoUpdate { .. }))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct UpsertRequest<'a> {
     pub(super) cassie: &'a Cassie,
@@ -141,213 +155,316 @@ pub(super) struct UpsertRequest<'a> {
     pub(super) params: &'a [Value],
     pub(super) functions: &'a HashMap<String, FunctionMeta>,
     pub(super) controls: &'a QueryExecutionControls,
-    pub(super) arbiter: &'a [String],
+    /// The columns of a unique key that can be claimed before the first read.
+    pub(super) arbiter: Option<&'a [String]>,
 }
 
-#[derive(Default)]
-struct PendingUpsert {
+/// What an upsert keeps between its attempts.
+struct PendingUpsert<'a> {
+    request: UpsertRequest<'a>,
+    session: &'a CassieSession,
+    identity: FailureAuthorityIdentity,
+    owner: uuid::Uuid,
     prepared: Option<super::dml::WaitingInsert>,
     keys: Option<ArbiterKeys>,
-    owner: Option<uuid::Uuid>,
-    anonymous_session: Option<CassieSession>,
+}
+
+/// Another transaction that has to end before the statement can go on.
+struct Blocked {
+    by: uuid::Uuid,
+    wait_id: uuid::Uuid,
+    on: Contended,
+}
+
+enum Contended {
+    Key(UniqueTransactionKey),
+    Row { collection: String, id: String },
+}
+
+enum Attempt {
+    Published(QueryResult),
+    Blocked(Blocked),
 }
 
 pub(super) fn execute(request: UpsertRequest<'_>) -> Result<QueryResult, QueryError> {
+    let UpsertRequest {
+        cassie, controls, ..
+    } = request;
     let fallback = request
         .session
         .is_none()
-        .then(|| request.cassie.create_session("root", None));
-    let request = UpsertRequest {
-        session: request.session.or(fallback.as_ref()),
-        ..request
+        .then(|| cassie.create_session("root", None));
+    let session = request
+        .session
+        .or(fallback.as_ref())
+        .expect("upsert session");
+    let collections = cassie.referential_write_collections(&request.statement.table);
+    let identity = session.with_row_admission_owner(None, controls, Ok)?;
+    let owner = session.transaction_unique_owner_id();
+    let waits = &cassie.transaction_unique_waits;
+    // A transaction keeps its claims until it ends.
+    let _claims = identity
+        .transaction
+        .is_none()
+        .then(|| RowClaim::new(Arc::clone(waits), owner));
+    let mut pending = PendingUpsert {
+        request,
+        session,
+        identity,
+        owner,
+        prepared: None,
+        keys: None,
     };
-    let collections = request
-        .cassie
-        .referential_write_collections(&request.statement.table);
-    let mut pending = PendingUpsert::default();
     loop {
-        let attempt = request
-            .cassie
+        let attempt = cassie
             .midge
-            .with_collection_write_gates(&collections, || pending.attempt(request))?;
+            .with_collection_write_gates(&collections, || pending.attempt())?;
         match attempt {
             Attempt::Published(result) => return Ok(result),
-            Attempt::Wait {
-                key,
-                blocker,
-                owner,
-                wait_id,
-            } => request.cassie.transaction_unique_waits.wait_for_key(
-                owner,
-                blocker,
-                &key,
-                wait_id,
-                request.controls,
-            )?,
+            Attempt::Blocked(blocked) => {
+                let waited = pending.wait(&blocked);
+                if waited.is_err() {
+                    waits.abandon_row_wait(owner, blocked.by, blocked.wait_id);
+                }
+                waited?;
+            }
         }
     }
 }
 
-impl PendingUpsert {
-    fn attempt(&mut self, request: UpsertRequest<'_>) -> Result<Attempt, QueryError> {
+impl PendingUpsert<'_> {
+    /// Waits outside the write gates, so that the owner can commit.
+    fn wait(&self, blocked: &Blocked) -> Result<(), QueryError> {
         let UpsertRequest {
             cassie,
-            session,
+            statement,
+            functions,
+            controls,
+            ..
+        } = self.request;
+        let waits = &cassie.transaction_unique_waits;
+        let context = RowWaitContext {
+            cassie,
+            session: self.session,
+            mutation: RowMutation::Upsert(statement),
+            functions,
+            admission_owner: self.identity,
+        };
+        context.wait(controls, || match &blocked.on {
+            Contended::Key(key) => {
+                waits.wait_for_key(self.owner, blocked.by, key, blocked.wait_id, controls)
+            }
+            Contended::Row { collection, id } => waits.wait_for_row(
+                self.owner,
+                blocked.by,
+                collection,
+                id,
+                blocked.wait_id,
+                controls,
+            ),
+        })?;
+        Ok(())
+    }
+
+    fn attempt(&mut self) -> Result<Attempt, QueryError> {
+        let UpsertRequest {
+            cassie,
             statement,
             params,
             functions,
             controls,
             arbiter,
-        } = request;
-        let Self {
-            prepared,
-            keys,
-            owner,
-            anonymous_session,
-        } = self;
+            ..
+        } = self.request;
         controls.check_interruption()?;
-        let input_session = session.unwrap_or_else(|| {
-            anonymous_session.get_or_insert_with(|| cassie.create_session("root", None))
-        });
-        let current_owner = retain_waiting_owner(owner, input_session)?;
+        if self.session.transaction_unique_owner_id() != self.owner {
+            return Err(cassie_runtime::CassieError::Execution(
+                "transaction changed while upsert waited".into(),
+            )
+            .into());
+        }
         // Default/identity expressions execute once before the working base is
         // captured. A wait reuses these candidates and never repeats inputs.
-        if prepared.is_none() {
-            let input_cassie = cassie.with_statement_metadata_writer(input_session)?;
-            *prepared = Some(super::dml::prepare_waiting_insert(
+        if self.prepared.is_none() {
+            let input_cassie = cassie.with_statement_metadata_writer(self.session)?;
+            self.prepared = Some(super::dml::prepare_waiting_insert(
                 &input_cassie,
-                input_session,
+                self.session,
                 statement,
                 params,
                 functions,
                 controls,
             )?);
         }
-        let batch = cassie.new_statement_batch(Some(input_session))?;
+        let prepared = self.prepared.as_ref().expect("prepared candidates");
+        let batch = cassie.new_statement_batch(Some(self.session))?;
         let statement_controls = super::entrypoints::working_statement_read_controls(
             cassie,
-            Some(input_session),
+            Some(self.session),
             batch.session(),
             controls,
         )?;
-        let controls = &statement_controls;
         let working_cassie = cassie.with_statement_metadata_writer(batch.session())?;
-        let keys = match keys {
-            Some(keys) => keys,
-            slot @ None => {
-                let payloads = prepared.as_ref().expect("prepared candidates").payloads();
-                slot.insert(working_cassie.upsert_arbiter_keys(
+        if self.keys.is_none() {
+            self.keys = Some(match arbiter {
+                Some(arbiter) => working_cassie.upsert_arbiter_keys(
                     Some(batch.session()),
                     &statement.table,
                     arbiter,
-                    payloads,
-                )?)
-            }
-        };
-        let claimed = match cassie
-            .transaction_unique_waits
-            .claim_keys(current_owner, keys.claims())?
-        {
-            UniqueKeyClaim::Wait {
-                key,
-                owner,
-                wait_id,
-            } => {
-                return Ok(Attempt::Wait {
-                    key,
-                    blocker: owner,
-                    owner: current_owner,
-                    wait_id,
-                })
-            }
+                    prepared.payloads(),
+                )?,
+                None => ArbiterKeys::default(),
+            });
+        }
+        let keys = self.keys.as_ref().expect("arbiter keys");
+        let waits = &cassie.transaction_unique_waits;
+        let claimed = match waits.claim_keys(self.owner, keys.claims())? {
             UniqueKeyClaim::Claimed(claimed) => claimed,
+            claim @ UniqueKeyClaim::Wait { .. } => {
+                return Ok(Attempt::Blocked(blocked_on_key(claim)));
+            }
         };
-        let result = publish_prepared_upsert(PreparedUpsertPublication {
-            request,
-            controls,
-            working_cassie: &working_cassie,
-            batch,
-            prepared,
-            keys,
-        });
-        // An open transaction keeps the claims of the rows it wrote.
-        let released = match &result {
-            Ok((_, unused)) if session.is_some_and(CassieSession::is_transaction_active) => {
+        let publication = self.publish(&statement_controls, &working_cassie, batch, prepared, keys);
+        // A waiting statement must not hold keys that the owner may need. An
+        // open transaction keeps the keys of the rows it wrote.
+        let released = match &publication {
+            Ok(Publication::Done { unused, .. }) if self.identity.transaction.is_some() => {
                 claimed.intersection(unused).cloned().collect()
             }
             _ => claimed,
         };
-        cassie
+        waits.release_keys(self.owner, &released);
+        Ok(match publication? {
+            Publication::Done { result, .. } => Attempt::Published(result),
+            Publication::Blocked(blocked) => Attempt::Blocked(blocked),
+        })
+    }
+
+    fn publish(
+        &self,
+        controls: &QueryExecutionControls,
+        working_cassie: &Cassie,
+        batch: crate::app::StatementMutationBatch,
+        prepared: &super::dml::WaitingInsert,
+        keys: &ArbiterKeys,
+    ) -> Result<Publication, QueryError> {
+        let UpsertRequest {
+            cassie,
+            statement,
+            params,
+            functions,
+            ..
+        } = self.request;
+        let blocked = std::cell::RefCell::new(None);
+        let claim_row = |id: &str| {
+            let claim = self.claim_row(id)?;
+            let Some((collection, id, by, wait_id)) = claim.into_wait() else {
+                return Ok(());
+            };
+            blocked.replace(Some(Blocked {
+                by,
+                wait_id,
+                on: Contended::Row { collection, id },
+            }));
+            Err(QueryError::General(
+                "another transaction owns the conflicting row".into(),
+            ))
+        };
+        let children = super::dml_referential_actions::ChildRows::default();
+        let scope = ExecutionScope {
+            cassie: working_cassie,
+            session: Some(batch.session()),
+            params,
+            user_functions: functions,
+            controls,
+            children: &children,
+        };
+        let result = super::dml::execute_prepared_insert(&scope, statement, prepared, &claim_row);
+        if let Some(blocked) = blocked.take() {
+            return Ok(Publication::Blocked(blocked));
+        }
+        let result = result?;
+        let unused = keys.unused_claims(batch.session(), &statement.table)?;
+        let written = match self.claim_written_keys(&batch)? {
+            UniqueKeyClaim::Claimed(written) => written,
+            claim @ UniqueKeyClaim::Wait { .. } => {
+                return Ok(Publication::Blocked(blocked_on_key(claim)));
+            }
+        };
+        if let Err(error) = cassie.publish_statement_batch(Some(self.session), batch, controls) {
+            cassie
+                .transaction_unique_waits
+                .release_keys(self.owner, &written);
+            return Err(error.into());
+        }
+        Ok(Publication::Done { result, unused })
+    }
+
+    /// Repeatable Read finds a changed row when it commits, as its `UPDATE` does.
+    fn claims_rows(&self) -> bool {
+        !self.session.is_repeatable_read_write()
+    }
+
+    fn claim_row(&self, id: &str) -> Result<RowKeyClaim, cassie_runtime::CassieError> {
+        let UpsertRequest {
+            cassie,
+            statement,
+            controls,
+            ..
+        } = self.request;
+        if !self.claims_rows() {
+            return Ok(RowKeyClaim::Claimed);
+        }
+        let ids = BTreeSet::from([id.to_owned()]);
+        self.session
+            .with_row_admission_owner(Some(self.identity), controls, |_| {
+                cassie
+                    .transaction_unique_waits
+                    .claim_row_keys(self.owner, &statement.table, &ids)
+            })
+    }
+
+    /// Claims every unique key of the written rows, not only the arbiter's.
+    fn claim_written_keys(
+        &self,
+        batch: &crate::app::StatementMutationBatch,
+    ) -> Result<UniqueKeyClaim, QueryError> {
+        let cassie = self.request.cassie;
+        if !self.claims_rows() {
+            return Ok(UniqueKeyClaim::Claimed(BTreeSet::new()));
+        }
+        // Current data decides, whatever the statement itself may read.
+        let _read = crate::app::StatementReadScope::enter(None);
+        let _overlay = crate::app::SessionReadScope::enter(None);
+        let keys =
+            cassie.statement_unique_keys(batch.session(), &batch.changed_row_ids()?, true)?;
+        Ok(cassie
             .transaction_unique_waits
-            .release_keys(current_owner, &released);
-        result.map(|(result, _)| Attempt::Published(result))
+            .claim_keys(self.owner, &keys.claims)?)
     }
 }
 
-struct PreparedUpsertPublication<'a> {
-    request: UpsertRequest<'a>,
-    controls: &'a QueryExecutionControls,
-    working_cassie: &'a Cassie,
-    batch: crate::app::StatementMutationBatch,
-    prepared: &'a mut Option<super::dml::WaitingInsert>,
-    keys: &'a ArbiterKeys,
-}
-
-/// Returns the result and the claims that no written row needs.
-fn publish_prepared_upsert(
-    publication: PreparedUpsertPublication<'_>,
-) -> Result<(QueryResult, BTreeSet<UniqueTransactionKey>), QueryError> {
-    let PreparedUpsertPublication {
-        request,
-        controls,
-        working_cassie,
-        batch,
-        prepared,
-        keys,
-    } = publication;
-    let UpsertRequest {
-        cassie,
-        session,
-        statement,
-        params,
-        functions,
-        ..
-    } = request;
-    let result = super::dml::execute_prepared_insert(
-        working_cassie,
-        batch.session(),
-        statement,
-        params,
-        functions,
-        controls,
-        prepared.take().expect("prepared candidates"),
-    )?;
-    let unused = keys.unused_claims(batch.session(), &statement.table)?;
-    cassie.publish_statement_batch(session, batch, controls)?;
-    Ok((result, unused))
-}
-
-enum Attempt {
-    Published(QueryResult),
-    Wait {
-        key: UniqueTransactionKey,
-        blocker: uuid::Uuid,
-        owner: uuid::Uuid,
-        wait_id: uuid::Uuid,
+enum Publication {
+    Done {
+        result: QueryResult,
+        /// Arbiter claims that no written row needs.
+        unused: BTreeSet<UniqueTransactionKey>,
     },
+    Blocked(Blocked),
 }
 
-fn retain_waiting_owner(
-    owner: &mut Option<uuid::Uuid>,
-    session: &CassieSession,
-) -> Result<uuid::Uuid, QueryError> {
-    let current = session.transaction_unique_owner_id();
-    if owner.is_some_and(|owner| owner != current) {
-        return Err(cassie_runtime::CassieError::Execution(
-            "transaction changed while upsert waited".into(),
-        )
-        .into());
+fn blocked_on_key(claim: UniqueKeyClaim) -> Blocked {
+    let UniqueKeyClaim::Wait {
+        key,
+        owner,
+        wait_id,
+    } = claim
+    else {
+        unreachable!("only a wait blocks")
+    };
+    Blocked {
+        by: owner,
+        wait_id,
+        on: Contended::Key(key),
     }
-    *owner = Some(current);
-    Ok(current)
 }

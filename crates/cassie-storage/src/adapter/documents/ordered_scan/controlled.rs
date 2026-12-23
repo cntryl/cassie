@@ -204,7 +204,7 @@ impl ControlledOrderedRowCursor {
             self.projection.as_ref(),
             self.include_historical_aliases,
             selected.id.len(),
-            selected.raw.len(),
+            &selected.raw[..],
         )?;
         let AccountedRawEntry { id, raw, _memory } = selected;
         let document =

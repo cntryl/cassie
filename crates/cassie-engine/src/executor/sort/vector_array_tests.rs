@@ -77,7 +77,7 @@ fn should_preserve_search_lineage_error_before_vector_key_building() {
     // Arrange
     let mut row = row();
     row.append_value(
-        "\0cassie_cte_lineage:walk".into(),
+        "\0cassie_cte_lineage:walk",
         Value::String("{invalid".into()),
     );
     let order = [OrderExpr {

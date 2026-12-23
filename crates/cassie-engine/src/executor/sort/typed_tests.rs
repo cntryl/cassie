@@ -2,6 +2,7 @@ use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
 use crate::executor::typed_batch::relational_diagnostics;
+use crate::types::ColumnName;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -30,7 +31,7 @@ fn order() -> Vec<OrderExpr> {
     }]
 }
 
-fn entries(batches: &[Batch]) -> Vec<Vec<(String, Value)>> {
+fn entries(batches: &[Batch]) -> Vec<Vec<(ColumnName, Value)>> {
     batches
         .iter()
         .flatten()
@@ -69,10 +70,7 @@ fn should_select_native_primitive_sort_with_retained_output_backing() {
             relational_diagnostics::last_path(),
             Some(("sort", "native_primitive_keys"))
         );
-        assert!(output
-            .iter()
-            .flatten()
-            .all(|row| row.operator_memory().is_some()));
+        assert!(output.iter().flatten().all(BatchRow::has_lease));
         assert!(controls.current_query_memory_bytes() > 0);
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -120,13 +118,10 @@ fn should_match_native_top_k_prefix_with_large_parent_lease() {
             relational_diagnostics::last_path(),
             Some(("top_k", "native_primitive_keys"))
         );
-        assert!(output
-            .iter()
-            .flatten()
-            .all(|row| row.operator_memory().is_some()));
+        assert!(output.iter().flatten().all(BatchRow::has_lease));
         assert!(
-            controls.current_query_memory_bytes() > 65_536,
-            "output backing and full shared source parent remain charged"
+            controls.current_query_memory_bytes() < 65_536,
+            "the rows keep what they hold and release their source"
         );
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);

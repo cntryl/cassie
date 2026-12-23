@@ -19,7 +19,7 @@ use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
-use crate::types::{DataType, Value};
+use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
@@ -75,8 +75,8 @@ impl Aggregate {
 }
 
 enum Output {
-    Key { index: usize, name: String },
-    Aggregate { index: usize, name: String },
+    Key { index: usize, name: ColumnName },
+    Aggregate { index: usize, name: ColumnName },
 }
 
 pub(super) struct Shape {
@@ -476,7 +476,7 @@ impl Shape {
         let row_bytes = add(
             add(
                 size_of::<BatchRow>(),
-                mul(self.outputs.len(), size_of::<(String, Value)>())?,
+                mul(self.outputs.len(), size_of::<(ColumnName, Value)>())?,
             )?,
             names,
         )?;
@@ -713,7 +713,10 @@ fn prepare_outputs(
                         .map_or_else(|_| name.clone(), |column| column.implicit_output_label())
                 });
                 prepared.memory.try_grow(name.len())?;
-                output.outputs.push(Output::Key { index, name });
+                output.outputs.push(Output::Key {
+                    index,
+                    name: name.into(),
+                });
             }
             SelectItem::Function { function, alias } => {
                 let signature = crate::executor::execution::aggregate_signature(function);
@@ -724,7 +727,10 @@ fn prepare_outputs(
                 };
                 let name = alias.clone().unwrap_or_else(|| function.name.clone());
                 prepared.memory.try_grow(name.len())?;
-                output.outputs.push(Output::Aggregate { index, name });
+                output.outputs.push(Output::Aggregate {
+                    index,
+                    name: name.into(),
+                });
             }
             _ => return Ok(false),
         }
@@ -760,7 +766,7 @@ fn prepare_hidden_having_outputs(
             prepared.memory.try_grow(signature.len())?;
             output.outputs.push(Output::Aggregate {
                 index,
-                name: signature,
+                name: signature.into(),
             });
         }
     }

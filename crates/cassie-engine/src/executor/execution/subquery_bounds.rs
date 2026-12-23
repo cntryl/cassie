@@ -1,7 +1,7 @@
 //! `LIMIT (SELECT ...)` and `OFFSET (SELECT ...)`: PostgreSQL evaluates the
 //! bound once, before reading the source, as an integer.
 use super::{filter, resolve_exists_expr, ExistsResolutionContext, Expr, LogicalPlan, QueryError};
-use crate::types::Value;
+use crate::types::{ColumnName, Value};
 use cassie_executor::join::subquery_cardinality::{integer_bound, BoundClause, BoundError};
 
 pub(super) fn fold(
@@ -26,7 +26,7 @@ fn bound(
     }
     let resolved = resolve_exists_expr(context, &expr)?;
     let value = filter::evaluate_expr_value(
-        &Vec::<(String, Value)>::new(),
+        &Vec::<(ColumnName, Value)>::new(),
         &resolved,
         context.params,
         None,

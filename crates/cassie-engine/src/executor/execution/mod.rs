@@ -112,12 +112,12 @@ use cte::{execute_cte, CteContext};
 use dispatch::execute_physical_plan;
 use dispatch::{
     build_logical_plan, build_logical_plan_in_context, build_logical_plan_in_session,
-    check_timeout, ensure_query_memory_budget, execute_physical_plan_with_parameter_oids,
-    execute_plan, execute_plan_with_execution_breakdown, execute_plan_with_outer_row,
+    check_timeout, execute_physical_plan_with_parameter_oids, execute_plan,
+    execute_plan_with_execution_breakdown, execute_plan_with_outer_row,
     execute_plan_with_parameter_oids, plan_execution_env_with_binding_context,
     plan_execution_env_with_parameter_oids, reserve_projection_output_before_building,
     resolve_exists_expr, resolve_exists_expr_with_local_args, resolve_statement_exists,
-    ExistsResolutionContext, PlanExecutionEnv,
+    settle_batches, ExistsResolutionContext, PlanExecutionEnv,
 };
 #[cfg(test)]
 use dispatch::{preferred_access_path_route, AccessPathRoute};
@@ -128,6 +128,7 @@ pub(crate) use dml::{delete_is_joined, joined_returning_schema, update_is_joined
 pub(crate) use dml::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 mod dml_command;
 mod dml_referential_actions;
+pub(crate) use dml_referential_actions::index_finds_reference;
 #[path = "dml_upsert_wait.rs"]
 mod dml_upsert_wait;
 

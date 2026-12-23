@@ -68,6 +68,16 @@ impl CompositeType {
         }
     }
 
+    /// The transient descriptor of the row of a relation that owns no row type,
+    /// such as a derived table. `fields` are its columns.
+    #[must_use]
+    pub fn of_columns(fields: Vec<CompositeField>) -> Self {
+        Self {
+            fields,
+            ..Self::anonymous(Vec::new())
+        }
+    }
+
     #[must_use]
     pub const fn is_anonymous(&self) -> bool {
         self.oid == RECORD_OID

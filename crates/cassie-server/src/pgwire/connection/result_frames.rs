@@ -577,7 +577,7 @@ fn jsonb_cell_bytes(value: &Value, format: i16) -> Result<CellBytes, CassieError
                 encoded,
                 add(
                     mul(encoded.max(8), 8)?,
-                    cassie_runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                    cassie_runtime::accounted::json::decoded_text_bytes(text.as_bytes())?,
                 )?,
             )
         }

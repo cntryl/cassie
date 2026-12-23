@@ -105,10 +105,10 @@ fn partition_rows(with_canary: bool) -> Vec<BatchRow> {
             };
             BatchRow::new(vec![
                 (
-                    "tenant".to_owned(),
+                    "tenant".into(),
                     Value::String(format!("tenant-{}", index / (ACTIVE_ROW_COUNT / 2))),
                 ),
-                ("score".to_owned(), score),
+                ("score".into(), score),
             ])
         })
         .collect()
@@ -285,7 +285,7 @@ fn should_cancel_any_value_partition_without_returning_partial_group() {
     context.after_partition_row = Some(&observer);
     let rows = ["first", "later"]
         .into_iter()
-        .map(|item| BatchRow::new(vec![("item".to_owned(), Value::String(item.to_owned()))]))
+        .map(|item| BatchRow::new(vec![("item".into(), Value::String(item.to_owned()))]))
         .collect::<Vec<_>>();
 
     // Act

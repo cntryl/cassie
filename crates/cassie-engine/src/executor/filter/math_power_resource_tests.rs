@@ -58,7 +58,7 @@ fn should_reject_filter_row_when_numeric_power_workspace_exceeds_the_query_budge
             .expect("numeric power predicate");
 
     // Act
-    let result = crate::executor::filter::filter_batches_with_controls(
+    let result = crate::executor::filter::filter_batches(
         vec![vec![row]],
         &expression,
         &[],

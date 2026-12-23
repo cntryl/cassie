@@ -1,15 +1,13 @@
 use super::dml_referential_actions;
 use super::{
-    aggregate, batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, projection,
-    reserve_projection_output_before_building, resolve_exists_expr, scan, BatchRow, Cassie,
-    CassieSession, CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr,
-    FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
-    SelectItem, Value,
+    aggregate, batch, check_timeout, command_output, execute_plan, exists_projection, filter,
+    projection, resolve_exists_expr, scan, settle_batches, BatchRow, Cassie, CassieSession,
+    CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr, FieldMeta, FunctionMeta,
+    HashMap, InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
-use cassie_runtime::QueryResult;
 
 #[path = "dml_delete.rs"]
 mod dml_delete;
@@ -49,9 +47,12 @@ pub(super) use dml_insert::{
 };
 pub(crate) use dml_insert::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 pub(crate) use dml_joined::joined_returning_schema;
+pub(super) use dml_joined::ExecutionScope;
 pub(crate) use dml_joined_update::{delete_is_joined, update_is_joined};
 pub(super) use dml_merge::execute_merge;
+use dml_returning::ReturningRows;
 pub(super) use dml_row_claims::{admit_delete_rows, admit_merge_rows};
+pub(super) use dml_row_claims::{RowClaim, RowMutation, RowWaitContext};
 pub(super) use dml_truncate::execute_truncate;
 pub(super) use dml_update::admit_read_committed_update_rows;
 pub(super) use dml_update::execute_update;
@@ -354,7 +355,7 @@ fn inserted_row_to_batch_row(
 ) -> BatchRow {
     let mut row = Vec::with_capacity(schema.fields.len() + 1);
     row.push((
-        ROW_IDENTITY_COLUMN.to_string(),
+        ROW_IDENTITY_COLUMN.into(),
         Value::String(row_id.to_string()),
     ));
 
@@ -379,7 +380,7 @@ fn inserted_row_to_batch_row(
                     .map_or_else(|| json_to_value(value), Value::Typed)
             }
         });
-        row.push((field.name.clone(), value));
+        row.push((field.name.as_str().into(), value));
     }
 
     BatchRow::new(row)
@@ -428,6 +429,7 @@ fn integral_json_number(value: f64) -> Option<serde_json::Number> {
     format!("{value:.0}").parse::<i64>().ok().map(Into::into)
 }
 
+#[derive(Clone, Copy)]
 struct DmlResultContext<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
@@ -440,73 +442,6 @@ struct DmlResultContext<'a> {
     statement_read_controls: &'a QueryExecutionControls,
     /// The row shape a joined mutation's `RETURNING` resolves against.
     returning_schema: Option<&'a CollectionSchema>,
-}
-
-fn build_dml_result(
-    context: &DmlResultContext<'_>,
-    affected_count: usize,
-    mut returning_rows: Vec<BatchRow>,
-) -> Result<QueryResult, QueryError> {
-    if context.returning.is_empty() {
-        return super::command_output::counted(
-            context.command_prefix,
-            affected_count,
-            context.controls,
-        );
-    }
-    #[cfg(test)]
-    dml_returning_tests::observe(
-        dml_returning_tests::Phase::Entry,
-        context.controls,
-        affected_count,
-        &returning_rows,
-        returning_rows.capacity(),
-    );
-    if super::exists_projection::contains(context.returning) {
-        return dml_returning::build(context, affected_count, returning_rows);
-    }
-    let projection_schema = dml_returning::prepare_projection_schema(context)?;
-    let column_schema = projection_schema.schema.as_ref();
-    let has_arrays = column_schema.is_some_and(|schema| {
-        schema
-            .fields
-            .iter()
-            .any(|field| matches!(field.data_type, DataType::Array(_)))
-    });
-    let _returning_memory = if has_arrays {
-        let capacity = returning_rows.capacity();
-        dml_returning::prepare_inputs(
-            &mut returning_rows,
-            capacity,
-            column_schema,
-            context.controls,
-        )?;
-        Some(reserve_projection_output_before_building(
-            context.controls,
-            std::slice::from_ref(&returning_rows),
-            context.returning,
-        )?)
-    } else {
-        None
-    };
-    let projected = projection::project_rows(
-        returning_rows,
-        context.returning,
-        context.params,
-        None,
-        context.user_functions,
-        context.session,
-    )?;
-    #[cfg(test)]
-    dml_returning_tests::observe(
-        dml_returning_tests::Phase::Projected,
-        context.controls,
-        affected_count,
-        &projected,
-        projected.capacity(),
-    );
-    let columns = dml_returning_columns(context.returning, column_schema, context.user_functions);
-    dml_returning::finish(context, affected_count, &columns, projected)
 }
 
 fn row_id_from_batch_row(row: &BatchRow) -> Result<String, QueryError> {

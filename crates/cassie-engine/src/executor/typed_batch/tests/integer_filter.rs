@@ -42,8 +42,8 @@ fn batch(controls: &cassie_runtime::controls::QueryExecutionControls) -> TypedBa
     TypedBatch::from_columns(
         controls,
         &[
-            ("day".to_owned(), DataType::BigInt),
-            ("qty".to_owned(), DataType::Int),
+            ("day".into(), DataType::BigInt),
+            ("qty".into(), DataType::Int),
         ],
         &[
             vec![
@@ -283,8 +283,8 @@ fn should_select_over_columns_without_nulls_like_columns_with_nulls() {
     let source = TypedBatch::from_columns(
         &controls,
         &[
-            ("day".to_owned(), DataType::BigInt),
-            ("qty".to_owned(), DataType::Int),
+            ("day".into(), DataType::BigInt),
+            ("qty".into(), DataType::Int),
         ],
         &[
             (0..8).map(|lane| Value::Int64(lane * 10)).collect(),

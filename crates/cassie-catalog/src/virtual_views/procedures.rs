@@ -29,13 +29,13 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
         .iter()
         .map(|procedure| {
             vec![
-                ("oid".to_owned(), Value::Int64(i64::from(procedure.oid))),
-                ("proname".to_owned(), Value::String(procedure.name.clone())),
+                ("oid".into(), Value::Int64(i64::from(procedure.oid))),
+                ("proname".into(), Value::String(procedure.name.clone())),
                 (
-                    "prorettype".to_owned(),
+                    "prorettype".into(),
                     Value::Int64(i64::from(procedure.return_type)),
                 ),
-                ("pronamespace".to_owned(), Value::Int64(11)),
+                ("pronamespace".into(), Value::Int64(11)),
             ]
         })
         .collect::<Vec<_>>();
@@ -63,13 +63,10 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 continue;
             };
             rows.push(vec![
-                ("oid".to_owned(), Value::Int64(i64::from(oid))),
-                ("proname".to_owned(), Value::String("digest".to_owned())),
-                ("prorettype".to_owned(), Value::Int64(17)),
-                (
-                    "pronamespace".to_owned(),
-                    Value::Int64(i64::from(namespace)),
-                ),
+                ("oid".into(), Value::Int64(i64::from(oid))),
+                ("proname".into(), Value::String("digest".to_owned())),
+                ("prorettype".into(), Value::Int64(17)),
+                ("pronamespace".into(), Value::Int64(i64::from(namespace))),
             ]);
         }
     }

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::catalog::ColumnBatchMetadata;
-use cassie_core::types::Value;
+use cassie_core::types::{ColumnName, Value};
 
 #[derive(Debug, Clone)]
 pub struct DocumentRef {
@@ -57,7 +57,7 @@ pub struct ColumnBatchAggregateSpec {
 
 #[derive(Debug, Clone)]
 pub struct ColumnBatchAggregateOutcome {
-    pub values: Vec<(String, Value)>,
+    pub values: Vec<(ColumnName, Value)>,
     pub segments_read: usize,
     pub selected_rows: usize,
 }

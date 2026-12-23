@@ -3,7 +3,7 @@ use crate::config::CassieRuntimeLimits;
 use std::time::Instant;
 
 #[test]
-fn should_admit_rebuilt_rich_window_lookup_after_large_prior_alias() {
+fn should_share_a_long_prior_alias_when_a_window_reads_its_rows() {
     // Arrange
     let limits = CassieRuntimeLimits {
         query_memory_budget_bytes: 70_000 + 8192,
@@ -55,13 +55,8 @@ fn should_admit_rebuilt_rich_window_lookup_after_large_prior_alias() {
     // Act
     let result = keys(&[row], &function, &selection, &context);
     // Assert
-    assert!(
-        matches!(
-            result.map_err(cassie_runtime::CassieError::from),
-            Err(cassie_runtime::CassieError::ResourceLimit(_))
-        ),
-        "a rebuilt lookup must admit its copied long prior name"
-    );
+    assert!(result.is_ok(), "no copy of the name is made");
+    drop(result);
     assert_eq!(controls.current_query_memory_bytes(), 70_000);
     drop(parent);
     assert_eq!(controls.current_query_memory_bytes(), 0);

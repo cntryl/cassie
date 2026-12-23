@@ -3,14 +3,17 @@ use std::collections::BTreeSet;
 
 use super::dml_row_claims::{claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext};
 use super::{
-    apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
-    inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
-    CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
+    apply_update_value, check_timeout, dml_referential_actions, filter, inserted_row_to_batch_row,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
+    Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
+use cassie_mutations::write::referential_action::ForeignKeyAction;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::add;
 use cassie_runtime::QueryResult;
+use std::mem::size_of;
 
 #[cfg(test)]
 #[path = "dml_update_admission_tests.rs"]
@@ -30,6 +33,66 @@ struct PreparedUpdateRow {
     row_id: String,
     before_payload: serde_json::Value,
     payload: serde_json::Value,
+}
+
+impl PreparedUpdateRow {
+    fn retained_bytes(&self) -> Result<usize, QueryError> {
+        use cassie_runtime::accounted::json::retained_bytes;
+        Ok(add(
+            add(size_of::<Self>(), self.row_id.len())?,
+            add(
+                retained_bytes(&self.before_payload)?,
+                retained_bytes(&self.payload)?,
+            )?,
+        )?)
+    }
+}
+
+/// Whether preparing one row gives the same result before and after another row
+/// of the statement is written. Such rows need not all be held at once.
+fn rows_are_independent(context: &PrepareUpdateContext<'_>) -> Result<bool, QueryError> {
+    let statement = context.statement;
+    if statement
+        .assignments
+        .iter()
+        .any(|(_, value)| value.contains_subquery())
+    {
+        return Ok(false);
+    }
+    let rules = context
+        .cassie
+        .unique_rules(context.session, &statement.table)?;
+    if rules.iter().any(|rule| {
+        statement
+            .assignments
+            .iter()
+            .any(|(column, _)| rule.may_read_column(column))
+    }) {
+        return Ok(false);
+    }
+    // Only a new value of a referenced key can reach other rows of this table,
+    // through a cascade or a row that refers to it.
+    let mut independent = true;
+    context.cassie.catalog.visit_referencing_constraints(
+        &statement.table,
+        context.controls,
+        |child, constraint| {
+            let changes_key = constraint.references_field.as_ref().is_none_or(|key| {
+                statement
+                    .assignments
+                    .iter()
+                    .any(|(column, _)| column.eq_ignore_ascii_case(key))
+            });
+            let stays_outside = !child.name.eq_ignore_ascii_case(&statement.table)
+                && matches!(
+                    ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
+                    ForeignKeyAction::NoAction | ForeignKeyAction::Restrict
+                );
+            independent &= stays_outside || !changes_key;
+            Ok(())
+        },
+    )?;
+    Ok(independent)
 }
 
 struct PrepareUpdateContext<'a> {
@@ -99,8 +162,19 @@ pub(in crate::executor::execution) fn execute_update(
         },
         admitted.map(|rows| &rows.ids),
     )?;
-    let mut returning_rows = Vec::new();
     let assignments = stored_assignments(&schema, &statement.assignments);
+    let mut returning = ReturningRows::new(DmlResultContext {
+        cassie,
+        session,
+        table: &statement.table,
+        returning: &statement.returning,
+        params,
+        user_functions,
+        command_prefix: "UPDATE",
+        controls,
+        statement_read_controls,
+        returning_schema: None,
+    })?;
     let prepare_context = PrepareUpdateContext {
         cassie,
         session,
@@ -111,43 +185,53 @@ pub(in crate::executor::execution) fn execute_update(
         controls,
         assignments: &assignments,
     };
-    let mut prepared_rows = Vec::with_capacity(matched_rows.len());
-    for row in &matched_rows {
-        check_timeout(controls)?;
-        prepared_rows.push(prepare_update_row(&prepare_context, row)?);
+    update_matched_rows(&prepare_context, &matched_rows, &mut returning)?;
+    let updated_count = if returning.is_wanted() {
+        returning.count()
+    } else {
+        matched_rows.len()
+    };
+    returning.finish(updated_count)
+}
+
+fn update_matched_rows(
+    context: &PrepareUpdateContext<'_>,
+    matched_rows: &[BatchRow],
+    returning: &mut ReturningRows<'_>,
+) -> Result<(), QueryError> {
+    let controls = context.controls;
+    let children = dml_referential_actions::ChildRows::default();
+    let scope = dml_referential_actions::ReferentialScope {
+        cassie: context.cassie,
+        session: context.session,
+        controls,
+        children: &children,
+    };
+    if rows_are_independent(context)? {
+        for row in matched_rows {
+            apply_update_row(
+                context,
+                &scope,
+                prepare_update_row(context, row)?,
+                returning,
+            )?;
+        }
+        return Ok(());
+    }
+    let mut memory = controls.reserve_query_memory(0)?;
+    let mut prepared_rows = Vec::new();
+    for row in matched_rows {
+        let prepared = prepare_update_row(context, row)?;
+        memory.try_grow(prepared.retained_bytes()?)?;
+        prepared_rows.push(prepared);
     }
     for prepared in prepared_rows {
-        apply_update_row(
-            cassie,
-            session,
-            statement,
-            &schema,
-            prepared,
-            &mut returning_rows,
-            controls,
-        )?;
+        // The written row is charged where it is staged.
+        let written = prepared.retained_bytes()?;
+        apply_update_row(context, &scope, prepared, returning)?;
+        memory.shrink_to(memory.bytes().saturating_sub(written));
     }
-    let updated_count = if statement.returning.is_empty() {
-        matched_rows.len()
-    } else {
-        returning_rows.len()
-    };
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "UPDATE",
-            controls,
-            statement_read_controls,
-            returning_schema: None,
-        },
-        updated_count,
-        returning_rows,
-    )
+    Ok(())
 }
 
 fn update_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, QueryError> {
@@ -613,31 +697,25 @@ fn evaluate_array_bound(
 }
 
 fn apply_update_row(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    statement: &crate::sql::ast::UpdateStatement,
-    schema: &CollectionSchema,
+    context: &PrepareUpdateContext<'_>,
+    scope: &dml_referential_actions::ReferentialScope<'_>,
     prepared: PreparedUpdateRow,
-    returning_rows: &mut Vec<BatchRow>,
-    controls: &QueryExecutionControls,
+    returning: &mut ReturningRows<'_>,
 ) -> Result<(), QueryError> {
-    check_timeout(controls)?;
-    let row_id = prepared.row_id.clone();
+    check_timeout(context.controls)?;
     let document = dml_referential_actions::update_existing_row(
-        cassie,
-        session,
-        &statement.table,
+        scope,
+        &context.statement.table,
         &prepared.row_id,
         &prepared.before_payload,
         prepared.payload,
-        controls,
     )?;
-    if !statement.returning.is_empty() {
-        returning_rows.push(inserted_row_to_batch_row(
-            &row_id,
-            schema,
+    if returning.is_wanted() {
+        returning.push(inserted_row_to_batch_row(
+            &prepared.row_id,
+            context.schema,
             &document.payload,
-        ));
+        ))?;
     }
     Ok(())
 }

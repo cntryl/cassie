@@ -19,8 +19,7 @@ pub(crate) struct TieText {
     memory: QueryMemoryReservation,
 }
 impl TieText {
-    #[cfg(test)]
-    fn text(&self) -> &str {
+    pub(super) fn text(&self) -> &str {
         &self.text
     }
     pub(crate) fn into_parts(self) -> (String, QueryMemoryReservation) {

@@ -2,6 +2,7 @@ use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
     ProcedureMeta, QueryError, Value, Volatility,
 };
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -646,7 +647,7 @@ fn execute_call_procedure_command(
         let call_session = session
             .cloned()
             .unwrap_or_else(|| CassieSession::new("root".to_string(), None));
-        let empty_row = Vec::<(String, Value)>::new();
+        let empty_row = Vec::<(ColumnName, Value)>::new();
         let evaluated_args = statement
             .args
             .iter()
@@ -699,7 +700,8 @@ fn execute_insert_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        let result = if let Some(arbiter) = super::dml_upsert_wait::arbiter(cassie, statement) {
+        let arbiter = super::dml_upsert_wait::arbiter(cassie, statement);
+        let result = if arbiter.is_some() || super::dml_upsert_wait::may_update(statement) {
             super::dml_upsert_wait::execute(super::dml_upsert_wait::UpsertRequest {
                 cassie,
                 session,
@@ -707,7 +709,7 @@ fn execute_insert_command(
                 params,
                 functions: user_functions,
                 controls,
-                arbiter: &arbiter,
+                arbiter: arbiter.as_deref(),
             })?
         } else {
             execute_atomic_dml(

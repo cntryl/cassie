@@ -16,8 +16,8 @@ fn should_stop_recursive_search_cycle_metadata_when_canceled() {
     );
     let lineage = encode_lineage(&Lineage::default()).expect("encode lineage");
     let input = vec![vec![
-        ("node".to_owned(), Value::Int64(1)),
-        (lineage_column_name("walk"), lineage),
+        ("node".into(), Value::Int64(1)),
+        (lineage_column_name("walk").into(), lineage),
     ]];
     let mut rows = super::super::RetainedRows::copy(&input, &controls).expect("retained rows");
     let original_rows = rows.rows.clone();

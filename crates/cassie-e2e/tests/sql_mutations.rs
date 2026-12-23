@@ -56,6 +56,9 @@ mod transaction_errors;
 #[path = "sql_mutations/transactions/ddl_beside_writes.rs"]
 mod ddl_beside_writes;
 
+#[path = "sql_mutations/transactions/open_writer_schema_change.rs"]
+mod open_writer_schema_change;
+
 #[path = "sql_mutations/transactions/transactional_ddl.rs"]
 mod postgresql18_transactional_ddl;
 

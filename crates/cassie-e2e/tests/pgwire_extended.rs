@@ -80,6 +80,9 @@ mod transaction_errors;
 #[path = "pgwire_extended/transactions/projector_visibility.rs"]
 mod projector_visibility;
 
+#[path = "pgwire_extended/transactions/open_writer_schema_change.rs"]
+mod open_writer_schema_change;
+
 #[path = "pgwire_extended/protocol/vector_carriers.rs"]
 mod pgwire_type_vector_carriers;
 

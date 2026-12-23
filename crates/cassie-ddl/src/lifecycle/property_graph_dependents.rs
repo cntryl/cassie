@@ -45,7 +45,7 @@ pub fn dependency_error(subject: &str, graphs: &[PropertyGraphMeta], cascade: bo
 /// Whether a mapping of `table` reads `column` as a key, endpoint or property.
 #[must_use]
 pub fn references_column(graph: &PropertyGraphMeta, table: &str, column: &str) -> bool {
-    let same = |candidate: &str| candidate.eq_ignore_ascii_case(column);
+    let same = |candidate: &str| candidate == column;
     let on_table = |candidate: &str| candidate.eq_ignore_ascii_case(table);
     let labelled = |labels: &[GraphLabelMeta]| {
         labels
@@ -138,10 +138,9 @@ pub fn reject_key_nullable(
     let keyed = graphs
         .iter()
         .filter(|graph| {
-            mapped_keys(graph, canonical).iter().any(|key| {
-                key.iter()
-                    .any(|part| part.name.eq_ignore_ascii_case(column))
-            })
+            mapped_keys(graph, canonical)
+                .iter()
+                .any(|key| key.iter().any(|part| part.name == column))
         })
         .cloned()
         .collect::<Vec<_>>();

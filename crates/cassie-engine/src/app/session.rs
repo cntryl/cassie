@@ -839,11 +839,21 @@ fn rename_stored_column(column: &mut String, current_key: &str, next: &str) {
     }
 }
 
-/// Renames an SQL column reference, folding it as SQL does.
+/// Renames an SQL column reference, folding it as SQL does. Its qualifier stays,
+/// and the new name takes the spelling a reference needs, quoted if necessary.
 fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
-    if crate::sql::ColumnIdentifierPath::reference_field_key(column) == current_key {
-        replace_owned_name(column, next);
+    use crate::sql::ColumnIdentifierPath;
+    let key = ColumnIdentifierPath::reference_field_key(column);
+    if key != current_key {
+        return;
     }
+    // A reference ends with the key of its column, after any qualifier.
+    let qualifier = column.strip_suffix(key.as_str()).unwrap_or_default();
+    let renamed = format!(
+        "{qualifier}{}",
+        ColumnIdentifierPath::stored_field_key(next)
+    );
+    *column = renamed;
 }
 
 fn rename_expression_column(expression: &mut crate::sql::ast::Expr, current_key: &str, next: &str) {

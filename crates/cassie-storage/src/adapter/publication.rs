@@ -11,10 +11,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard};
 
 use super::{CassieError, Midge, NativeRequestControls, StorageRequestContext};
-use cassie_core::request::{
-    Interruption, InterruptionError, RequestCancellation, RequestMemory,
-    DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
-};
+use cassie_core::request::{Interruption, InterruptionError, RequestCancellation, RequestMemory};
 
 #[path = "publication/change_epochs.rs"]
 mod change_epochs;
@@ -37,6 +34,9 @@ pub struct RepeatableHistoryMemoryStatus {
     pub aggregate_peak_bytes: usize,
 }
 
+/// Mutation history an adapter may retain before its owner configures a budget.
+const DEFAULT_HISTORY_MEMORY_BUDGET_BYTES: usize = 10 * 1024 * 1024;
+
 struct HistoryBudgets {
     per_family: usize,
     aggregate: RequestMemory,
@@ -45,8 +45,8 @@ struct HistoryBudgets {
 impl Default for HistoryBudgets {
     fn default() -> Self {
         Self {
-            per_family: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
-            aggregate: RequestMemory::new(DEFAULT_QUERY_MEMORY_BUDGET_BYTES),
+            per_family: DEFAULT_HISTORY_MEMORY_BUDGET_BYTES,
+            aggregate: RequestMemory::new(DEFAULT_HISTORY_MEMORY_BUDGET_BYTES),
         }
     }
 }
@@ -213,8 +213,8 @@ impl PublicationCoordinator {
     fn history_memory_status(&self) -> RepeatableHistoryMemoryStatus {
         let Some(history) = self.history_budgets.get() else {
             return RepeatableHistoryMemoryStatus {
-                per_family_limit_bytes: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
-                aggregate_limit_bytes: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+                per_family_limit_bytes: DEFAULT_HISTORY_MEMORY_BUDGET_BYTES,
+                aggregate_limit_bytes: DEFAULT_HISTORY_MEMORY_BUDGET_BYTES,
                 aggregate_current_bytes: 0,
                 aggregate_peak_bytes: 0,
             };

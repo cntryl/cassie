@@ -321,9 +321,9 @@ later durability frontier.
 | Variable | Allowed value | Default | Purpose |
 | --- | --- | --- | --- |
 | `CASSIE_QUERY_TIMEOUT_MS` | Unsigned milliseconds; `0` disables the deadline | `30000` | Per-query execution deadline. |
-| `CASSIE_MAX_RESULT_ROWS` | Unsigned integer | `100000` | Maximum rows returned by a query. |
+| `CASSIE_MAX_RESULT_ROWS` | Unsigned integer | Unset; no row limit | Maximum rows returned by a query. The query memory budget applies either way. |
 | `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
-| `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted memory budget for one query. |
+| `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `268435456` (256 MiB) | Accounted memory budget for one query. A finite cgroup caps it at the shared query allowance. |
 | `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
 | `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted staging and retained mutation-history limit per physical database family. |
 | `CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES` | Unsigned bytes | Effective per-family limit | Combined allowance for the same reservations across all database families. |
@@ -411,15 +411,18 @@ the ceiling to the configured native budget or to Midge's automatic budget when
 the setting is omitted. It uses the same ceiling for automatic cloud runtime
 and honors an explicit cloud runtime budget when a recovery setting is supplied.
 One eighth is the ceiling for the shared accounted query allowance. A smaller
-explicit value sets the shared limit, and the server uses that limit to size the
-per-query budget and active worker count. The result cache, lane cache,
+explicit value sets the shared limit. One query may use up to its own budget or
+the whole shared limit, whichever is smaller. The active worker count is the
+shared limit divided by 10 MiB, or by the query budget when that is smaller, so
+raising the query budget does not lower concurrency. Queries that together
+exceed the shared limit fail with SQLSTATE `54000`. The result cache, lane cache,
 per-family repeatable-read history limit, and aggregate history limit are each
 capped at one thirty-second.
 At 512 MiB and one effective CPU, the resulting maxima are 192 MiB for
-local, in-memory, or automatically sized cloud native runtime, 64 MiB per active
-query with one worker, 16 MiB for the result cache, one password worker,
+local, in-memory, or automatically sized cloud native runtime, 64 MiB for all
+active queries together with one worker, 16 MiB for the result cache, one password worker,
 16 admitted pgwire connections, and 8 REST connections. A default query's
-10 MiB budget remains 10 MiB.
+256 MiB budget becomes 64 MiB.
 
 Runtime-issued requests and each pgwire portal owner keep their individual
 budget and charge the same reservations to the shared budget. Suspended

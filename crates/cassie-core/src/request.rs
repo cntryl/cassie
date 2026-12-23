@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 /// Default request budget shared by execution and standalone native owners.
-pub const DEFAULT_QUERY_MEMORY_BUDGET_BYTES: usize = 10 * 1024 * 1024;
+pub const DEFAULT_QUERY_MEMORY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 #[repr(u8)]
 enum CancellationState {

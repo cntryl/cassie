@@ -975,6 +975,23 @@ fn should_configure_history_memory_independently_of_query_memory() {
 }
 
 #[test]
+fn should_give_a_query_256_mib_and_no_row_limit_by_default() {
+    // Arrange
+    let unset = |_: &str| None;
+
+    // Act
+    let limits = limits_from_env(&unset, &CassieRuntimeLimits::default()).expect("default limits");
+
+    // Assert
+    assert_eq!(limits.query_memory_budget_bytes, 256 * 1024 * 1024);
+    assert_eq!(limits.max_result_rows, usize::MAX);
+    assert_eq!(
+        limits.repeatable_read_history_memory_budget_bytes,
+        10 * 1024 * 1024
+    );
+}
+
+#[test]
 fn should_match_runtime_default_execution_settings() {
     // Arrange
     let configured = CassieRuntimeLimits::default();

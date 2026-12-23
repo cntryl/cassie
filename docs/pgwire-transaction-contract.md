@@ -658,7 +658,22 @@ removes its record with the rows. The transaction's own schema changes, and
 changes of other tables, do not fail the commit. Neither do another session's
 new or dropped indexes, defaults, comments and dropped rules on the same table:
 COMMIT maintains the indexes, unique keys and foreign keys that exist when it
-publishes, so a staged row that breaks a new unique index returns `23505`.
+publishes. A staged row that breaks a new unique index returns `23505`, and one
+that breaks a new foreign key returns `23503`.
+
+A pgwire statement outside `BEGIN` is a transaction of its own. Its COMMIT runs
+after the statement has released the catalog, so an `ALTER TABLE` that was waiting
+can publish first. A single `INSERT`, `UPDATE` or `DELETE` in autocommit can
+therefore return `40001` too. PostgreSQL does not do that, so a client that
+retries only its explicit transactions must also retry these statements.
+
+An `ALTER TABLE` that runs outside a transaction over REST or in an embedded
+process changes storage before the catalog. While it runs, every COMMIT with
+staged rows waits, on all tables and in all databases, and so do pgwire autocommit
+writes. The wait can last as long as the table takes to rewrite. A COMMIT that
+reaches its own timeout first returns `57014` and is rolled back. An `ALTER TABLE`
+over pgwire or inside `BEGIN` does not cause this wait.
+
 Evidence:
 [`open_writer_schema_change.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/open_writer_schema_change.rs).
 

@@ -74,6 +74,14 @@ fn counter(tenant: i64, day: &str, n: i64) -> Vec<Value> {
     ]
 }
 
+/// An upsert that only replaces a smaller number.
+fn raise(n: i64) -> String {
+    format!(
+        "INSERT INTO daily VALUES (7, '2026-12-23', {n}) ON CONFLICT (tenant, day) \
+         DO UPDATE SET n = excluded.n WHERE daily.n < excluded.n"
+    )
+}
+
 fn refused(sql_state: &str) -> Result<(), String> {
     Err(sql_state.to_owned())
 }
@@ -216,6 +224,96 @@ fn should_refuse_a_second_upsert_after_the_other_session_took_the_proposed_key()
     assert_eq!(refused.sql_state(), "40001");
     assert_eq!(race.finish(), Ok(()), "COMMIT ends the failed block");
     assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 1)]);
+}
+
+#[test]
+fn should_keep_the_highest_number_when_a_guarded_upsert_meets_the_committed_row() {
+    // Arrange
+    let race = Race::new(&[DAILY]);
+    race.own("BEGIN");
+    race.own(&raise(3));
+    race.elsewhere(&raise(5));
+
+    // Act
+    let returned = race.rows(&format!("{} RETURNING n", raise(4)));
+    let committed = race.finish();
+
+    // Assert
+    assert_eq!(returned, [] as [Vec<Value>; 0]);
+    assert_eq!(committed, Ok(()));
+    assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 5)]);
+}
+
+#[test]
+fn should_check_a_filter_again_that_was_false_for_the_committed_row() {
+    // Arrange
+    let race = Race::new(&[DAILY]);
+    race.own("BEGIN");
+    race.own(
+        "INSERT INTO daily VALUES (7, '2026-12-23', 3) \
+         ON CONFLICT (tenant, day) DO UPDATE SET n = excluded.n",
+    );
+    race.elsewhere("INSERT INTO daily VALUES (7, '2026-12-23', 5)");
+
+    // Act
+    let returned = race.rows(&format!("{} RETURNING n", raise(4)));
+    let committed = race.finish();
+
+    // Assert
+    assert_eq!(returned, [] as [Vec<Value>; 0]);
+    assert_eq!(committed, Ok(()));
+    assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 4)]);
+}
+
+#[test]
+fn should_refuse_an_upsert_that_moves_the_committed_row_away_from_the_proposed_key() {
+    for action in [
+        "day = '2026-12-24'",
+        "(day, n) = (SELECT DATE '2026-12-24', 9)",
+    ] {
+        // Arrange
+        let race = Race::new(&[DAILY]);
+        race.own("BEGIN");
+        race.own(COUNT);
+        race.elsewhere("INSERT INTO daily VALUES (7, '2026-12-23', 5)");
+
+        // Act
+        let refused = race.fixture.error(&format!(
+            "INSERT INTO daily VALUES (7, '2026-12-23', 1) \
+             ON CONFLICT (tenant, day) DO UPDATE SET {action}"
+        ));
+
+        // Assert
+        assert_eq!(refused.sql_state(), "40001", "{action}");
+        assert_eq!(race.finish(), Ok(()), "COMMIT ends the failed block");
+        assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 5)]);
+    }
+}
+
+#[test]
+fn should_move_a_committed_row_whose_key_the_transaction_did_not_propose() {
+    // Arrange
+    let race = Race::new(&[DAILY]);
+    race.own("BEGIN");
+    race.own(
+        "INSERT INTO daily VALUES (8, '2026-12-23', 1) \
+         ON CONFLICT (tenant, day) DO UPDATE SET n = daily.n + excluded.n",
+    );
+    race.elsewhere("INSERT INTO daily VALUES (7, '2026-12-23', 5)");
+
+    // Act
+    race.own(
+        "INSERT INTO daily VALUES (7, '2026-12-23', 1) \
+         ON CONFLICT (tenant, day) DO UPDATE SET day = '2026-12-24'",
+    );
+    let committed = race.finish();
+
+    // Assert
+    assert_eq!(committed, Ok(()));
+    assert_eq!(
+        race.rows(COUNTERS),
+        [counter(7, "2026-12-24", 5), counter(8, "2026-12-23", 1)]
+    );
 }
 
 #[test]
@@ -394,12 +492,6 @@ fn should_apply_an_update_action_after_a_do_nothing_proposal_of_the_same_row() {
 fn should_check_the_action_filter_against_the_committed_row() {
     // Arrange
     let race = Race::new(&[DAILY]);
-    let raise = |n: i64| {
-        format!(
-            "INSERT INTO daily VALUES (7, '2026-12-23', {n}) ON CONFLICT (tenant, day) \
-             DO UPDATE SET n = excluded.n WHERE daily.n < excluded.n"
-        )
-    };
 
     // Act
     let committed = race.commit(&[&raise(1)], &[&raise(5)]);

@@ -22,7 +22,7 @@ mod schema_defaults;
 mod schema_index_options;
 #[path = "schema_indexes.rs"]
 mod schema_indexes;
-pub(crate) use schema_indexes::existing_index_skip;
+pub(crate) use schema_indexes::{existing_index_skip, unique_index_without_keys, IndexDefinition};
 #[path = "schema_using.rs"]
 mod schema_using;
 use super::context::normalize_schema_name;

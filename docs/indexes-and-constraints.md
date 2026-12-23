@@ -234,6 +234,7 @@ Current guarantee:
 - Predicate metadata is persisted and hydrated.
 - Writes add entries only when the predicate matches.
 - Planner selects the index when the query predicate has the same normalized expression representation.
+- The predicate is evaluated from the same typed values as a query. See [Index expressions and conditions](#index-expressions-and-conditions).
 
 Current limitation:
 
@@ -256,11 +257,83 @@ Current guarantee:
 - `ON CONFLICT` resolves unique expression-index conflicts through committed reservation keys and the transaction's staged keys.
 - Projection fields that are not stored in the index are fetched from row blobs.
 - Non-equivalent or unsupported expressions fall back to non-expression paths.
+- A key is computed from the same typed values as a query. See [Index expressions and conditions](#index-expressions-and-conditions).
 
 Current limitation:
 
 - Full PostgreSQL expression equivalence, collation, and operator-class behavior is not guaranteed.
 - Expression range scans and expression ORDER BY proofs are not claimed.
+
+## Index Expressions And Conditions
+
+A key expression and an index condition have the value that a query computes for
+the row, for every column type. `(tags[1])`, `(abs(price))` and
+`WHERE paid < total` compare elements, numbers and dates, not their stored text.
+A write whose key or condition cannot be computed fails with the error of the
+expression, for example `22012` for `((1 / v))` with `v = 0`.
+
+An index belongs to every session, so neither may depend on `TimeZone`,
+`DateStyle` or `IntervalStyle`:
+
+- `CREATE INDEX` refuses a conversion that such a setting decides with `42P17`.
+  Examples are `at::date` and `at::text` for a `TIMESTAMPTZ`, `day::text` for a
+  `DATE`, `note::date` for a `TEXT`, and a comparison of a `TIMESTAMPTZ` with a
+  `DATE`. Conversions to and from `regclass` and the other `reg` types are
+  refused too, because the names can change.
+- A constant is fixed when the index is created. `WHERE at >= '2024-01-01'`,
+  created in the time zone `Europe/Berlin`, always means
+  `2023-12-31 23:00:00+00`. `'now'` and `'today'` are fixed the same way.
+- A query uses the index only if its own constant means the same instant in its
+  own session. Otherwise it reads the rows another way. `ON CONFLICT ... WHERE`
+  infers the index by the same rule, or fails with `42P10`.
+
+`ALTER TABLE ... ALTER COLUMN ... TYPE` checks each index that computes with the
+column before it changes a row. It fails with `42P17` if the index would depend
+on the session with the new type, with `0A000` if the expression would need
+other operators (drop the index, alter the column, and create the index again),
+and with the error of the expression if a new value has no key. PostgreSQL
+accepts some of the changes that fail with `0A000`.
+
+### Indexes of earlier versions
+
+Earlier versions computed these keys from stored text, treated a failed
+expression as NULL, and followed the session of each write. The keys can be
+wrong, and nothing in them shows it. The definition of a scalar index with an
+expression or a condition therefore has `definition_semantics_version` 2. A
+lower version marks the index as outdated. No layout marker changes. Earlier
+versions refuse to use a definition with version 2.
+
+An outdated index is never read, and no write maintains it. `pg_index` shows it
+as neither valid nor ready. Startup rebuilds each one from the stored rows
+before a client can connect. The rebuild
+
+- follows a column that was renamed while the expression kept the old name,
+- fixes constants in UTC, as earlier versions evaluated them,
+- writes the new keys under a new storage id and publishes the definition last.
+  An interrupted rebuild starts again at the next start. Keys that it left
+  behind are never read, but they take space.
+
+The server also starts if an index cannot be rebuilt: because the rows hold
+duplicates, because its expression is refused now, or because it names a column
+that no longer exists. The log names the index and the reason at each start.
+Then
+
+- a non-unique index stays unused,
+- a unique index cannot tell whether a new row repeats a key. `INSERT`,
+  `UPDATE`, upserts and `COPY` into its table fail with `55000`, and the error
+  names the index. `SELECT` and `DELETE` keep working.
+
+Remove the duplicates and run `REINDEX INDEX`, which reports `23505`, `42P17` or
+`42703` as long as the cause remains, or run `DROP INDEX`.
+
+`CREATE TABLE ... (LIKE ... INCLUDING INDEXES)` and the refresh of a materialized
+view give the copy a current definition, or fail with the same errors. A
+restored database keeps its outdated indexes, which the log names, until the
+next start rebuilds them.
+
+One case cannot be detected: an earlier version could change an expression to
+another existing column when a column with the same name in another case was
+renamed. Drop such an index and create it again.
 
 ## Full-Text Indexes
 

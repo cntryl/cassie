@@ -114,11 +114,14 @@ pub(crate) mod clauses;
 mod enum_literals;
 mod network_literals;
 mod rollup_statements;
+mod session_constants;
+mod session_dependence;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
     bind_drop_retention_policy_statement, bind_drop_rollup_statement, bind_refresh_rollup_statement,
 };
+pub(crate) use session_constants::{contains_session_constant, fix_session_constants};
 #[path = "binder/commands.rs"]
 mod commands;
 #[path = "binder/conditional_bindings.rs"]
@@ -214,11 +217,11 @@ use routines::{
     bind_call_procedure, bind_create_function, bind_create_procedure, bind_drop_function,
     bind_drop_procedure,
 };
-pub(crate) use schema::existing_index_skip;
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,
 };
+pub(crate) use schema::{existing_index_skip, unique_index_without_keys, IndexDefinition};
 pub(crate) use schema::{validate_and_rename_view_schema, validate_unique_output_column_names};
 use schema_sequences::{bind_create_sequence, bind_drop_sequence};
 use select::bind_select;

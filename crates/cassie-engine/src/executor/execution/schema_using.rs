@@ -170,6 +170,7 @@ impl Context<'_> {
                 }
             });
         }
+        self.check_index_keys(table, field, data_type, &writes)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
@@ -192,6 +193,32 @@ impl Context<'_> {
         drop(write_memory);
         drop(prepared_memory);
         refresh_table_cardinality_stats(self.cassie, table)
+    }
+}
+
+impl Context<'_> {
+    /// Fails for a new value that an index cannot compute its key from, while
+    /// the rows still have their old values.
+    fn check_index_keys(
+        &self,
+        table: &str,
+        field: &str,
+        data_type: &DataType,
+        rows: &[(Option<String>, serde_json::Value)],
+    ) -> Result<(), QueryError> {
+        for index in self.cassie.catalog.list_indexes(table) {
+            if !index.is_evaluated() || index.is_outdated() {
+                continue;
+            }
+            let keys = self
+                .cassie
+                .index_key_definition_with_type(table, &index, field, data_type)?;
+            for (_, payload) in rows {
+                self.controls.check_interruption()?;
+                keys.key_of(payload)?;
+            }
+        }
+        Ok(())
     }
 }
 

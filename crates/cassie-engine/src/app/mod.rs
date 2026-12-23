@@ -201,6 +201,7 @@ pub(crate) use transaction_unique_waits::{
     RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
 };
 mod index_scans;
+mod outdated_indexes;
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;

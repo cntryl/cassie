@@ -779,6 +779,7 @@ fn copy_table_like_indexes(
                 .into());
             }
             let name = table_like_index_name(target, &index, &mut reserved_names);
+            let index = cassie.current_index_definition(&index)?;
             copies.push(index.clone_for_relation(target, &name));
         }
     }

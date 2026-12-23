@@ -58,14 +58,17 @@ impl Midge {
                 .set_reservation_generation(generation)
                 .map_err(CassieError::Parse)?;
         }
-        if let Err(error) = self.publish_index_generation(&current, &rows, &row_schema) {
-            if let Err(cleanup) = self.delete_index_generation(&current) {
-                tracing::warn!(index = %index.name, error = %cleanup, "unused index keys were not deleted");
-            }
-            return Err(error);
+        let published = self.publish_index_generation(&current, &rows, &row_schema);
+        let unused = if published.is_ok() {
+            &outdated
+        } else {
+            &current
+        };
+        // Nothing reads these keys. They only take space if they stay.
+        if let Err(error) = self.delete_index_generation(unused) {
+            tracing::warn!(index = %index.name, %error, "unused index keys were not deleted");
         }
-        self.delete_index_generation(&outdated)?;
-        Ok(current)
+        published.map(|()| current)
     }
 
     fn publish_index_generation(

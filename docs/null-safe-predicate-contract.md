@@ -182,6 +182,8 @@ branch; executable acceptance remains deferred until its complete source and Jev
 review are frozen. Definition records for views, scalar indexes, constraints,
 materialized projections and rollups carry `definition_semantics_version`.
 Missing/zero retains legacy rejection; version 1 admits the selected operators;
+version 2, for scalar indexes with an expression or a condition only, also states
+that the keys come from typed values (see `indexes-and-constraints.md`);
 unknown future versions fail closed. Zero is omitted during serialization, so
 legacy record and AST goldens retain their encoding. Direct metadata callers
 explicitly select version 1. This does not promise downgrade support in binaries

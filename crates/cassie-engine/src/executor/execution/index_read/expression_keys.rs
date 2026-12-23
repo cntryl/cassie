@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use super::{
     expression_index_constraints, BoundForm, Cassie, ConcreteConstraint, DataType, Expr,
-    FieldBoundEncoding, IndexMeta, LogicalPlan, Value,
+    FieldBoundEncoding, IndexMeta, LogicalPlan, QueryExecutionControls, Value,
 };
+use crate::sql::binder::{contains_session_constant, fix_session_constants};
 use crate::types::extended::index_key;
 use crate::types::stored_text::stored_text_in_every_session;
 use crate::types::{FieldSchema, Schema};
@@ -60,6 +61,25 @@ pub(super) fn key_order_is_sort_order(
     let data_type =
         table_schema(cassie, collection).and_then(|schema| expression_type(expression, &schema));
     cassie_ddl::lifecycle::index_key_order::index_key_order_is_sort_order(data_type.as_ref())
+}
+
+/// `filter` as the definition of an index would hold it, with the value that
+/// each constant has in the session of the statement. `None` when that is
+/// `filter` itself.
+pub(super) fn with_session_constants(
+    cassie: &Cassie,
+    collection: &str,
+    filter: &Expr,
+    controls: &QueryExecutionControls,
+) -> Option<Expr> {
+    if !contains_session_constant(filter) {
+        return None;
+    }
+    let schema = table_schema(cassie, collection)?;
+    let session = crate::executor::filter::temporal::session_of(Some(controls));
+    fix_session_constants(filter, &session, &|expression| {
+        expression_type(expression, &schema)
+    })
 }
 
 fn table_schema(cassie: &Cassie, collection: &str) -> Option<Schema> {

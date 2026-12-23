@@ -1,5 +1,5 @@
 //! Bind USING cast provenance against the current per-operation schema.
-use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
 use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes};
 use crate::types::FieldSchema;
 use cassie_runtime::CassieError;
@@ -12,9 +12,20 @@ pub(super) fn bind(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let AlterTableOperation::AlterColumnType { using, .. } = operation else {
+    let AlterTableOperation::AlterColumnType {
+        field,
+        data_type,
+        using,
+    } = operation
+    else {
         return Ok(());
     };
+    for index in catalog.list_indexes(table) {
+        if index.is_evaluated() && !index.is_outdated() {
+            let column = (field.as_str(), &*data_type);
+            IndexDefinition::check_new_type(&index, column, schema, catalog, context)?;
+        }
+    }
     let local = super::local_name(table);
     let qualifiers: [&str; 3] = [source_table, table, &local];
     let mut fields = Vec::with_capacity(schema.fields.len() * 4);

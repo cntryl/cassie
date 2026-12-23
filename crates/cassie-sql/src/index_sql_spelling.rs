@@ -42,14 +42,17 @@ pub fn expression_in_sql(stored: &str) -> Cow<'_, str> {
     }
     serde_json::from_str::<Expr>(stored)
         .ok()
-        .and_then(|expression| serde_json::to_string(&with_reference_keys(&expression)).ok())
+        .and_then(|expression| serde_json::to_string(&columns_in_sql(&expression)).ok())
         .map_or(Cow::Borrowed(stored), Cow::Owned)
 }
 
-fn with_reference_keys(expression: &Expr) -> Expr {
+/// `expression`, which holds exact column names, with the reference key of every
+/// column.
+#[must_use]
+pub fn columns_in_sql<A: Clone>(expression: &Expr<A>) -> Expr<A> {
     match expression {
         Expr::Column(name) => Expr::Column(ColumnIdentifierPath::stored_field_key(name)),
-        _ => expression.map_children(with_reference_keys),
+        _ => expression.map_children(columns_in_sql),
     }
 }
 

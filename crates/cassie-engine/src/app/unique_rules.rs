@@ -21,6 +21,7 @@ use super::{
 use crate::catalog::{CatalogQueryIndexes, IndexKind, IndexMeta, UniqueNullPolicy};
 use crate::midge::adapter::PublicationControlScope;
 use crate::midge::scalar_expression;
+use crate::sql::binder::unique_index_without_keys;
 use crate::types::DataType;
 
 /// How a rule derives a row's key.
@@ -289,11 +290,23 @@ fn may_name_column(expression: &str, column: &str) -> bool {
 
 /// Every unique rule of one table, resolved once for the rows of a statement.
 #[derive(Debug, Default)]
-pub(crate) struct UniqueRules(Vec<UniqueRule>);
+pub(crate) struct UniqueRules {
+    rules: Vec<UniqueRule>,
+    /// A unique index that startup could not rebuild. It has no keys, so that
+    /// nothing tells whether a new row repeats one.
+    without_keys: Option<IndexMeta>,
+}
 
 impl UniqueRules {
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, UniqueRule> {
-        self.0.iter()
+        self.rules.iter()
+    }
+
+    /// Fails while the table has a unique index without keys.
+    fn check_keys(&self) -> Result<(), CassieError> {
+        self.without_keys
+            .as_ref()
+            .map_or(Ok(()), |index| Err(unique_index_without_keys(index)))
     }
 }
 
@@ -308,6 +321,26 @@ impl Cassie {
             source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
             row_schema: Arc::new(self.midge.row_schema(collection)?),
         }))
+    }
+
+    /// [`Self::index_key_definition`] once the column `field` is a `data_type`.
+    pub(crate) fn index_key_definition_with_type(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+        field: &str,
+        data_type: &DataType,
+    ) -> Result<KeyDefinition, CassieError> {
+        let mut row_schema = self.midge.row_schema(collection)?;
+        for stored in &mut row_schema.fields {
+            if !stored.retired && stored.name == field {
+                stored.data_type.clone_from(data_type);
+            }
+        }
+        Ok(KeyDefinition {
+            source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
+            row_schema: Arc::new(row_schema),
+        })
     }
 
     /// The rules that a write to `collection` has to keep.
@@ -329,6 +362,12 @@ impl Cassie {
         let constraints = self.catalog.get_constraints(collection);
         let mut indexes = self.catalog.list_indexes(collection);
         indexes.retain(|index| index.unique && index.kind == IndexKind::Scalar);
+        if let Some(at) = indexes.iter().position(IndexMeta::is_outdated) {
+            return Ok(UniqueRules {
+                rules: Vec::new(),
+                without_keys: Some(indexes.swap_remove(at)),
+            });
+        }
         let enforced = constraints
             .iter()
             .filter(|constraint| {
@@ -339,15 +378,10 @@ impl Cassie {
             return Ok(UniqueRules::default());
         }
         let stored = self.midge.load_constraints(collection)?;
-        let row_schema = Arc::new(self.midge.row_schema(collection)?);
-        // No row has a key in an index over a column that is gone.
-        indexes.retain(|index| {
-            !index.is_outdated() || scalar_expression::missing_column(index, &row_schema).is_none()
-        });
         let table = RuledTable {
             cassie: self,
             collection,
-            row_schema,
+            row_schema: Arc::new(self.midge.row_schema(collection)?),
             reserved_columns: stored
                 .iter()
                 .filter(|constraint| {
@@ -384,7 +418,10 @@ impl Cassie {
                 rules.push(rule);
             }
         }
-        Ok(UniqueRules(rules))
+        Ok(UniqueRules {
+            rules,
+            without_keys: None,
+        })
     }
 
     /// Fails when another row already holds one of `payload`'s keys.
@@ -395,7 +432,9 @@ impl Cassie {
         payload: &serde_json::Value,
         except: Option<&str>,
     ) -> Result<(), CassieError> {
-        for rule in self.unique_rules(session, collection)?.iter() {
+        let rules = self.unique_rules(session, collection)?;
+        rules.check_keys()?;
+        for rule in rules.iter() {
             let Some(key) = rule.key_of(payload)? else {
                 continue;
             };
@@ -538,16 +577,9 @@ impl RuledTable<'_> {
         let midge = &self.cassie.midge;
         let stored = midge.get_index(self.collection, &index.name)?;
         let has_jsonb_keys = self.cassie.catalog.index_has_jsonb_keys(index);
-        // Stored JSONB keys say which format they are in. An outdated index has
-        // none, so that its rows compare in the current one.
-        let exact = (has_jsonb_keys && index.is_outdated()).then(|| {
-            let mut exact = index.clone();
-            exact.use_exact_jsonb_keys();
-            exact
-        });
-        let index = match (&exact, &stored) {
-            (Some(exact), _) => exact,
-            (None, Some(stored)) if has_jsonb_keys => stored,
+        // Stored JSONB keys say which format they are in.
+        let index = match &stored {
+            Some(stored) if has_jsonb_keys => stored,
             _ => index,
         };
         if has_jsonb_keys && midge.legacy_jsonb_unique_index(index, &self.row_schema)? {
@@ -608,10 +640,8 @@ fn plain_column(index: &IndexMeta) -> Option<String> {
 }
 
 /// Whether the keys storage reserves for `stored` are the ones `index` defines.
-/// It reserves none for an outdated index, so only the rows can answer.
 fn reserves_keys_of(stored: &IndexMeta, index: &IndexMeta) -> bool {
     stored.unique
-        && !stored.is_outdated()
         && stored.kind == IndexKind::Scalar
         && stored.nulls_not_distinct() == index.nulls_not_distinct()
         && stored.normalized_fields() == index.normalized_fields()

@@ -146,28 +146,6 @@ fn evaluate_predicate(
     Ok(matched)
 }
 
-/// A column that `index` computes its keys from and that the table no longer
-/// has. A definition stored before renames followed expressions can name one.
-pub(crate) fn missing_column(index: &IndexMeta, row_schema: &RowSchema) -> Option<String> {
-    fn missing_in(expression: &Expr, row_schema: &RowSchema) -> Option<String> {
-        if let Expr::Column(name) = expression {
-            return row_schema
-                .active_field(name)
-                .is_none()
-                .then(|| name.clone());
-        }
-        expression
-            .try_visit_children(|child| missing_in(child, row_schema).map_or(Ok(()), Err))
-            .err()
-    }
-    index
-        .expressions
-        .iter()
-        .chain(&index.predicate)
-        .filter_map(|raw| serde_json::from_str::<Expr>(raw).ok())
-        .find_map(|expression| missing_in(&expression, row_schema))
-}
-
 /// The columns that `expression` reads, with the values and the types that a
 /// scan gives a query. A stored expression holds exact column names.
 fn typed_row(expression: &Expr, stored: StoredRow<'_>) -> Result<BatchRow, CassieError> {

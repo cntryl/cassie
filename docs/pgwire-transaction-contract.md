@@ -578,8 +578,10 @@ writes every other row as the transaction last left it:
   upsert: names in the subquery may stand for other columns by then.
 - A conflict on a key that no upsert of the row proposed, or that its
   `ON CONFLICT` clause does not name, returns `23505`.
-- An upsert that finds the committed row while the transaction still holds its
-  own proposal of that key returns `40001` at once.
+- An upsert can also find the committed row while the transaction still holds
+  its own proposal of that key. If its `WHERE` is false for the committed row,
+  it returns no row, and COMMIT runs it again after the earlier upserts of the
+  key. If it would update the committed row, it returns `40001` at once.
 
 Evidence is in
 [`upsert_commit_retry.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_commit_retry.rs).

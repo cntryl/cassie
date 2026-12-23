@@ -19,9 +19,9 @@ use cassie_runtime::accounted::json_arena::{
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::owned as owned_memory;
 use cassie_runtime::memory::retained::{add, mul};
 
+use super::shared_list::SharedList;
 use super::{
     rename_expression_column, rename_payload_field, rename_stored_column, replace_owned_name,
 };
@@ -240,24 +240,42 @@ fn settle_remap(memory: &mut QueryMemoryReservation, retained: usize) -> Result<
     Ok(())
 }
 
+/// One version of the list. The versions that savepoints and statements keep
+/// share all parts of `entries` that were full when they parted.
 #[derive(Debug)]
 struct IntentDirectory {
-    entries: Vec<Arc<OwnedConflictIntent>>,
+    entries: SharedList<Arc<OwnedConflictIntent>>,
     memory: QueryMemoryReservation,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ConflictIntents(Option<Arc<IntentDirectory>>);
-
-impl Deref for ConflictIntents {
-    type Target = [Arc<OwnedConflictIntent>];
-
-    fn deref(&self) -> &Self::Target {
-        self.0.as_deref().map_or(&[], |owner| &owner.entries)
+impl IntentDirectory {
+    /// What a version with this many intents keeps alive besides them.
+    const fn bytes(intents: usize) -> usize {
+        size_of::<Self>()
+            + 2 * size_of::<usize>()
+            + SharedList::<Arc<OwnedConflictIntent>>::pushed_bytes(intents)
     }
 }
 
+/// The upserts of proposed rows, in the order in which they ran.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConflictIntents(Option<Arc<IntentDirectory>>);
+
 impl ConflictIntents {
+    pub(crate) fn len(&self) -> usize {
+        self.0
+            .as_ref()
+            .map_or(0, |directory| directory.entries.len())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<OwnedConflictIntent>> + '_ {
+        self.0.iter().flat_map(|directory| directory.entries.iter())
+    }
+
     pub(super) fn clear(&mut self) {
         self.0 = None;
     }
@@ -279,7 +297,7 @@ impl ConflictIntents {
             catalog_version,
             controls,
         )?;
-        self.extend(std::slice::from_ref(&intent), Some(controls))
+        self.push(intent, Some(controls))
     }
 
     pub(super) fn published(
@@ -294,23 +312,22 @@ impl ConflictIntents {
         if working.same_directory(base) {
             return Ok(self.clone());
         }
-        let (Some(parent_prefix), Some(working_prefix)) =
-            (self.get(..base.len()), working.get(..base.len()))
-        else {
-            return Err(changed_intents());
-        };
-        if !base
-            .iter()
-            .zip(parent_prefix.iter().zip(working_prefix))
-            .all(|(original, (parent, staged))| {
-                Arc::ptr_eq(original, parent) && Arc::ptr_eq(original, staged)
-            })
-        {
+        if !base.is_prefix_of(self) || !base.is_prefix_of(&working) {
             return Err(changed_intents());
         }
         let mut merged = self.clone();
-        merged.extend(&working[base.len()..], controls)?;
+        for intent in working.iter().skip(base.len()) {
+            merged.push(Arc::clone(intent), controls)?;
+        }
         Ok(merged)
+    }
+
+    fn is_prefix_of(&self, longer: &Self) -> bool {
+        self.len() <= longer.len()
+            && self
+                .iter()
+                .zip(longer.iter())
+                .all(|(one, other)| Arc::ptr_eq(one, other))
     }
 
     fn same_directory(&self, other: &Self) -> bool {
@@ -321,40 +338,31 @@ impl ConflictIntents {
         }
     }
 
-    fn extend(
+    /// Adds an intent behind the others. If another version shares this list,
+    /// only its last part is copied.
+    fn push(
         &mut self,
-        suffix: &[Arc<OwnedConflictIntent>],
+        intent: Arc<OwnedConflictIntent>,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let Some(first) = suffix.first() else {
-            return Ok(());
-        };
+        let bytes = IntentDirectory::bytes(self.len() + 1);
         if let Some(owner) = self.0.as_mut().and_then(Arc::get_mut) {
-            owned_memory::grow_vec(&mut owner.entries, suffix.len(), &mut owner.memory)?;
-            owner.entries.extend(suffix.iter().cloned());
-        } else {
-            let mut directory =
-                Self::new_directory(add(self.len(), suffix.len())?, &first.memory, controls)?;
-            directory.entries.extend(self.iter().cloned());
-            directory.entries.extend(suffix.iter().cloned());
-            self.0 = Some(Arc::new(directory));
+            let added = bytes.saturating_sub(owner.memory.bytes());
+            owner.memory.try_grow(added)?;
+            owner.entries.push(intent);
+            return Ok(());
         }
-        Ok(())
-    }
-
-    fn new_directory(
-        capacity: usize,
-        admission: &QueryMemoryReservation,
-        controls: Option<&QueryExecutionControls>,
-    ) -> Result<IntentDirectory, CassieError> {
-        let header = size_of::<IntentDirectory>() + 2 * size_of::<usize>();
-        let mut memory = match controls {
-            Some(controls) => controls.reserve_query_memory(header)?,
-            None => admission.try_sibling(header)?,
+        let memory = match controls {
+            Some(controls) => controls.reserve_query_memory(bytes)?,
+            None => intent.memory.try_sibling(bytes)?,
         };
-        let (entries, buffer) = owned_memory::try_reserve_vec(capacity, &memory)?;
-        memory.absorb(buffer);
-        Ok(IntentDirectory { entries, memory })
+        let mut entries = self
+            .0
+            .as_ref()
+            .map_or_else(SharedList::default, |shared| shared.entries.clone());
+        entries.push(intent);
+        self.0 = Some(Arc::new(IntentDirectory { entries, memory }));
+        Ok(())
     }
 
     pub(super) fn without_collection(
@@ -375,14 +383,11 @@ impl ConflictIntents {
         if surviving == self.len() {
             return Ok(self.clone());
         }
-        if surviving == 0 {
-            return Ok(Self::default());
-        }
-        let mut filtered = Self::new_directory(surviving, &self[0].memory, controls)?;
+        let mut filtered = Self::default();
         for intent in self.iter().filter(|intent| keep(intent)) {
-            filtered.entries.push(Arc::clone(intent));
+            filtered.push(Arc::clone(intent), controls)?;
         }
-        Ok(Self(Some(Arc::new(filtered))))
+        Ok(filtered)
     }
 
     pub(super) fn rename_collection(
@@ -450,10 +455,10 @@ impl ConflictIntents {
         let matches = |intent: &OwnedConflictIntent| {
             crate::catalog::name_matches(&intent.source.schema.collection, collection)
         };
-        let Some(first) = self.iter().find(|intent| matches(intent)) else {
+        if !self.iter().any(|intent| matches(intent)) {
             return Ok(());
-        };
-        let mut remapped = Self::new_directory(self.len(), &first.memory, controls)?;
+        }
+        let mut remapped = Self::default();
         // The rows of one statement are neighbours and go on sharing one source.
         let mut latest: Option<(&Arc<SharedConflictSource>, Arc<SharedConflictSource>)> = None;
         for old in self.iter() {
@@ -473,9 +478,9 @@ impl ConflictIntents {
             } else {
                 Arc::clone(old)
             };
-            remapped.entries.push(entry);
+            remapped.push(entry, controls)?;
         }
-        self.0 = Some(Arc::new(remapped));
+        *self = remapped;
         Ok(())
     }
 }

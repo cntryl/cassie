@@ -4,19 +4,19 @@
 
 use std::collections::BTreeMap;
 use std::mem::size_of;
-use std::sync::Arc;
+use std::ops::Range;
 
 use super::conflict::{find_insert_conflict_row_id, is_arbiter, reserve_key_workspace};
 use super::conflict_update::execute_insert_conflict_update;
 use super::{Cassie, CassieSession, Expr, InsertExecutionContext, QueryError};
-use crate::app::{OwnedConflictIntent, TransactionRowChange, UniqueRule};
+use crate::app::{ConflictIntents, OwnedConflictIntent, TransactionRowChange, UniqueRule};
 use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
 
-/// Runs `DO UPDATE` on an existing row. If this transaction proposed that row,
-/// COMMIT may have to repeat the action on another one.
+/// Runs `DO UPDATE` on an existing row. COMMIT may have to repeat the action on
+/// another row if this transaction had proposed a row with the same key.
 pub(super) fn update_conflicting_row(
     context: &InsertExecutionContext<'_>,
     payload: &serde_json::Value,
@@ -25,64 +25,100 @@ pub(super) fn update_conflicting_row(
     conflict_filter: Option<&Expr>,
 ) -> Result<Option<String>, QueryError> {
     let table = &context.statement.table;
-    let version = |session: &CassieSession| session.proposal_version(table, conflict_id);
-    let before = context.session.map_or(0, version);
+    let resolvable = context.session.and_then(|session| {
+        let before = session.proposal_version(table, conflict_id)?;
+        Some((session, before))
+    });
     let updated =
         execute_insert_conflict_update(context, payload, conflict_id, assignments, conflict_filter);
-    let Some(session) = context.session else {
+    let Some((session, before)) = resolvable else {
         return updated;
+    };
+    let repeat_at_commit = |id: &str, versions: Range<u64>| -> Result<(), QueryError> {
+        let source = context.conflict_source()?;
+        Ok(session.stage_conflict_intent(source, id, payload, versions, context.controls)?)
     };
     if before > 0 {
         let updated = updated?;
-        session.stage_conflict_intent(
-            context.conflict_source()?,
-            conflict_id,
-            payload,
-            before..version(session),
-            context.controls,
-        )?;
+        let after = session.proposal_version(table, conflict_id).unwrap_or(0);
+        repeat_at_commit(conflict_id, before..after)?;
         return Ok(updated);
     }
-    let left_row_alone = matches!(
-        updated,
-        Ok(None) | Err(QueryError::Cassie(CassieError::UniqueViolation { .. }))
-    );
-    if left_row_alone && lost_proposed_key(context, session, payload, conflict_id)? {
-        return Err(concurrent_insert(table).into());
+    let may_miss_proposal = match &updated {
+        Ok(None) | Err(QueryError::Cassie(CassieError::UniqueViolation { .. })) => true,
+        // An update that leaves the key alone collides with the proposed row.
+        Ok(Some(_)) => may_change_key(context, session, assignments)?,
+        Err(_) => false,
+    };
+    if !may_miss_proposal {
+        return updated;
     }
-    updated
+    let Some((proposed, version)) = lost_proposal(context, session, payload, conflict_id)? else {
+        return updated;
+    };
+    if matches!(updated, Ok(None)) {
+        // The condition is false for the committed row as it is now. COMMIT
+        // tests it again after the earlier upserts have changed that row.
+        repeat_at_commit(&proposed, version..version)?;
+        return Ok(None);
+    }
+    Err(concurrent_insert(table).into())
 }
 
-/// Whether this transaction had proposed a row with the key of `payload` before
-/// another one committed `conflict_id` with it.
-fn lost_proposed_key(
+/// Whether the action assigns a column of the conflict target's key.
+fn may_change_key(
+    context: &InsertExecutionContext<'_>,
+    session: &CassieSession,
+    assignments: &[(String, Expr)],
+) -> Result<bool, QueryError> {
+    let Some(on_conflict) = context.statement.on_conflict.as_ref() else {
+        return Ok(false);
+    };
+    let from_subqueries = on_conflict
+        .update_row_subqueries
+        .iter()
+        .flat_map(|assignment| &assignment.columns);
+    let mut assigned = assignments
+        .iter()
+        .map(|(column, _)| column)
+        .chain(from_subqueries);
+    let rules = context
+        .cassie
+        .unique_rules(Some(session), &context.statement.table)?;
+    Ok(assigned.any(|column| {
+        rules
+            .iter()
+            .any(|rule| is_arbiter(on_conflict, rule) && rule.may_read_column(column))
+    }))
+}
+
+/// The row with the key of `payload` that this transaction had proposed before
+/// another one committed `conflict_id` with it, and that row's version.
+fn lost_proposal(
     context: &InsertExecutionContext<'_>,
     session: &CassieSession,
     payload: &serde_json::Value,
     conflict_id: &str,
-) -> Result<bool, QueryError> {
+) -> Result<Option<(String, u64)>, QueryError> {
     let table = &context.statement.table;
     let Some(on_conflict) = context.statement.on_conflict.as_ref() else {
-        return Ok(false);
+        return Ok(None);
     };
-    if session.transaction_conflict_intents().is_empty() {
-        return Ok(false);
-    }
     let staged = session.staged_write_snapshot(table);
+    let changes = staged.ordered_changes();
     let rules = context.cassie.unique_rules(Some(session), table)?;
     for rule in rules.iter().filter(|rule| is_arbiter(on_conflict, rule)) {
         let Some(key) = rule.key_of(payload)? else {
             continue;
         };
-        let own =
-            staged
-                .ordered_changes()
-                .row_with_key(rule.definition(), &key, Some(conflict_id))?;
-        if own.is_some_and(|id| session.proposal_version(table, &id) > 0) {
-            return Ok(true);
+        if let Some(id) = changes.row_with_key(rule.definition(), &key, Some(conflict_id))? {
+            let version = changes.proposal_version(&id);
+            if version > 0 {
+                return Ok(Some((id, version)));
+            }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Called after storage refused to commit the staged rows with `original`, and
@@ -174,16 +210,16 @@ impl ConflictResolution<'_> {
     /// changed later. COMMIT writes every other one as it was proposed.
     fn proposed_rows<'a>(
         &self,
-        intents: &'a [Arc<OwnedConflictIntent>],
+        intents: &'a ConflictIntents,
     ) -> Result<(ProposedRows<'a>, QueryMemoryReservation), QueryError> {
         let mut memory = self.controls.reserve_query_memory(0)?;
         let mut rows = ProposedRows::new();
-        for intent in intents {
+        for intent in intents.iter() {
             let key = row_of(intent);
             if intent.versions.start == 0 {
                 let row = ProposedRow {
                     is_duplicate: self.duplicate_key(intent)?.is_some(),
-                    version: self.session.proposal_version(key.0, key.1),
+                    version: self.session.proposal_version(key.0, key.1).unwrap_or(0),
                     upserted: Some(intent.versions.end),
                 };
                 if row.is_duplicate || !row.is_repeatable() {
@@ -250,11 +286,11 @@ impl ConflictResolution<'_> {
     /// must also still mean what it meant when it ran.
     fn refuse_unrepeatable_rows(
         &self,
-        intents: &[Arc<OwnedConflictIntent>],
+        intents: &ConflictIntents,
         rows: &ProposedRows<'_>,
     ) -> Result<(), QueryError> {
         let mut moved = None;
-        for intent in intents {
+        for intent in intents.iter() {
             let Some(row) = rows.get(&row_of(intent)) else {
                 continue;
             };

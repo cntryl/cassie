@@ -278,14 +278,18 @@ An index belongs to every session, so neither may depend on `TimeZone`,
 - `CREATE INDEX` refuses a conversion that such a setting decides with `42P17`.
   Examples are `at::date` and `at::text` for a `TIMESTAMPTZ`, `day::text` for a
   `DATE`, `note::date` for a `TEXT`, and a comparison of a `TIMESTAMPTZ` with a
-  `DATE`. Conversions to and from `regclass` and the other `reg` types are
-  refused too, because the names can change.
+  `DATE`. Conversions between text and `regclass`, the other `reg` types, enums
+  and composite types are refused too, because names, labels and fields can
+  change. `mood = 'happy'` compares the member and is accepted.
 - A constant is fixed when the index is created. `WHERE at >= '2024-01-01'`,
   created in the time zone `Europe/Berlin`, always means
   `2023-12-31 23:00:00+00`. `'now'` and `'today'` are fixed the same way.
 - A query uses the index only if its own constant means the same instant in its
   own session. Otherwise it reads the rows another way. `ON CONFLICT ... WHERE`
   infers the index by the same rule, or fails with `42P10`.
+- After `ALTER TYPE` changes an enum, no query uses an index whose expression or
+  condition has a constant of that enum, and `ON CONFLICT ... WHERE` does not
+  infer it. A unique index stays enforced. Create the index again.
 
 `ALTER TABLE ... ALTER COLUMN ... TYPE` gives each index that computes with the
 column the operators of the new type, in the same transaction as the type. `v + 1`

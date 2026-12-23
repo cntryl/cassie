@@ -1,8 +1,9 @@
-//! Whether an expression gives sessions different values for the same row.
+//! Whether an expression can get another value while its row stays the same.
 //!
 //! A time zone, a `DateStyle` and an `IntervalStyle` decide how dates and times
-//! are read, written and converted. PostgreSQL calls such a conversion stable
-//! and keeps it out of indexes, whose keys belong to every session.
+//! are read, written and converted. `ALTER TYPE` changes the label of an enum
+//! and the fields of a composite value. PostgreSQL calls such a conversion
+//! stable and keeps it out of indexes, whose keys belong to every session.
 
 use super::typed_constants::is_comparison;
 use super::{BinaryOp, DataType, Expr, FunctionCall};
@@ -96,14 +97,15 @@ fn is_dependent_call(function: &FunctionCall, type_of: TypeOf<'_>) -> bool {
 fn is_dependent_cast(operand: &Expr, target: &DataType, type_of: TypeOf<'_>) -> bool {
     match operand {
         Expr::Null => false,
-        // A constant date or time has been fixed. One inside a composite value,
-        // and the name of a table, have not.
+        // A constant date or time has been fixed, and a label stands for its
+        // member. One inside a composite value, and the name of a table, have
+        // not been fixed.
         Expr::StringLiteral(_) => {
             let mut element = target.flattened();
             while let DataType::Array(inner) = element {
                 element = inner.flattened();
             }
-            !follows_session(element) && is_read_by(element)
+            !follows_session(element) && is_constant_read_by(element)
         }
         _ => match type_of(operand) {
             Some(source) => is_converted(&source, target),
@@ -180,16 +182,15 @@ fn is_instant(data_type: &DataType) -> bool {
     )
 }
 
-/// Whether the text of a value of this type depends on the session. A time has
-/// one spelling. A `regclass` is written as the name that its table has now.
+/// Whether the text of a value of this type can change. A time has one
+/// spelling. A `regclass` is written as the name that its table has now, an
+/// enum as its label, and a composite value with the fields of its type.
 fn is_written_by(data_type: &DataType) -> bool {
     match data_type.flattened() {
         DataType::Array(element) => is_written_by(element),
-        DataType::Composite(composite) => composite
-            .fields
-            .iter()
-            .any(|field| is_written_by(&field.data_type)),
-        DataType::Date
+        DataType::Enum(_)
+        | DataType::Composite(_)
+        | DataType::Date
         | DataType::Timestamp
         | DataType::Extended(
             ExtendedType::Date
@@ -202,14 +203,23 @@ fn is_written_by(data_type: &DataType) -> bool {
     }
 }
 
-/// Whether the value that a text stands for depends on the session.
+/// Whether the value that a text stands for can change.
 fn is_read_by(data_type: &DataType) -> bool {
     match data_type.flattened() {
         DataType::Array(element) => is_read_by(element),
+        DataType::Enum(_) | DataType::Composite(_) => true,
+        data_type => is_constant_read_by(data_type),
+    }
+}
+
+/// Whether sessions can read a constant of this type differently.
+fn is_constant_read_by(data_type: &DataType) -> bool {
+    match data_type.flattened() {
+        DataType::Array(element) => is_constant_read_by(element),
         DataType::Composite(composite) => composite
             .fields
             .iter()
-            .any(|field| is_read_by(&field.data_type)),
+            .any(|field| is_constant_read_by(&field.data_type)),
         DataType::ObjectId(kind) => *kind != ObjectIdKind::Oid,
         data_type => follows_session(data_type),
     }

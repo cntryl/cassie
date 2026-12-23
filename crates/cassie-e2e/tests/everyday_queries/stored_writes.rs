@@ -1,7 +1,7 @@
 //! Writes to rows that local storage has already moved from memory to its files.
 
 use super::fixture::scalar;
-use super::support_sql_fixture::{local_sql_fixture_with_config, SqlFixture};
+use super::support_sql_fixture::{local_sql_fixture_with_config, sql_fixture, SqlFixture};
 
 /// Midge checks a commit against its files within 8 MiB, about 2,000 updated rows.
 const ROWS: i64 = 4_000;
@@ -72,4 +72,35 @@ fn should_replace_every_stored_row_in_one_transaction() {
         scalar(&fixture, "SELECT sum(amount)::bigint FROM items"),
         ROWS
     );
+}
+
+/// One transaction can hold 64 MiB in local storage, so what a row costs
+/// decides how many rows one statement can write.
+#[test]
+fn should_store_a_small_row_within_512_bytes() {
+    // Arrange
+    let stored = |rows: i64| {
+        let fixture = sql_fixture(
+            "stored-writes-row-size",
+            &[
+                "CREATE TABLE small (id BIGINT PRIMARY KEY, body TEXT NOT NULL)",
+                &format!("INSERT INTO small SELECT i, 'v' FROM generate_series(1, {rows}) AS s(i)"),
+            ],
+        );
+        let entries = fixture
+            .cassie
+            .midge
+            .raw_scan_prefix_database("postgres", b"")
+            .expect("stored entries");
+        entries
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>()
+    };
+
+    // Act
+    let bytes_per_row = (stored(200) - stored(100)) / 100;
+
+    // Assert
+    assert!(bytes_per_row <= 512, "{bytes_per_row} bytes per row");
 }

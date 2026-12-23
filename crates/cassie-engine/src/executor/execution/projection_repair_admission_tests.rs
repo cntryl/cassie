@@ -5,7 +5,7 @@ use std::time::Instant;
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{RowHashRecord, StorageFamily, StoredHashState};
+use cassie_storage::adapter::StoredHashState;
 
 struct Directory(PathBuf);
 
@@ -21,28 +21,13 @@ fn corrupt_first_row_hash(cassie: &Cassie, collection: &str) {
         .list_row_hashes(collection)
         .expect("row hashes")[0]
         .clone();
-    let key = cassie
-        .midge
-        .raw_scan_prefix(StorageFamily::Data, b"")
-        .expect("stored hash entries")
-        .into_iter()
-        .find_map(|(key, value)| {
-            let record = serde_json::from_slice::<RowHashRecord>(&value).ok()?;
-            (record.collection == collection && record.row_id == row_hash.row_id).then_some(key)
-        })
-        .expect("exact persisted row-hash key");
     row_hash.state = StoredHashState::Stale;
+    let (key, value) = row_hash.stored_entry().expect("row hash entry");
     let mut transaction = cassie
         .midge
         .data_tx(cassie_storage::native::TransactionMode::ReadWrite)
         .expect("corruption transaction");
-    transaction
-        .put(
-            key,
-            serde_json::to_vec(&row_hash).expect("row hash encoding"),
-            None,
-        )
-        .expect("write stale hash");
+    transaction.put(key, value, None).expect("write stale hash");
     transaction
         .commit(cassie.midge.write_options_buffered())
         .expect("durable stale hash");

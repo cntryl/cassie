@@ -176,7 +176,7 @@ fn should_reject_loaded_materialized_projection_repair_definition() {
         .get_materialized_projection("loaded_repair")
         .expect("definition");
     let version = metadata.versions.last().expect("built version").clone();
-    let expected = fixture
+    let mut hash = fixture
         .cassie
         .midge
         .list_row_hashes(&version.output_collection)
@@ -184,28 +184,12 @@ fn should_reject_loaded_materialized_projection_repair_definition() {
         .into_iter()
         .next()
         .expect("built row hash");
-    let (key, mut hash) = fixture
-        .cassie
-        .midge
-        .raw_scan_prefix(cassie_storage::adapter::StorageFamily::Data, &[])
-        .expect("actual data keys")
-        .into_iter()
-        .find_map(|(key, bytes)| {
-            let record =
-                serde_json::from_slice::<cassie_storage::adapter::RowHashRecord>(&bytes).ok()?;
-            (record.collection == expected.collection && record.row_id == expected.row_id)
-                .then_some((key, record))
-        })
-        .expect("exact authoritative version row-hash key");
     hash.state = cassie_storage::adapter::StoredHashState::Stale;
+    let (key, value) = hash.stored_entry().expect("row hash entry");
     fixture
         .cassie
         .midge
-        .raw_put(
-            cassie_storage::adapter::StorageFamily::Data,
-            &key,
-            &serde_json::to_vec(&hash).expect("record"),
-        )
+        .raw_put(cassie_storage::adapter::StorageFamily::Data, &key, &value)
         .expect("controlled stale hash");
     fixture
         .execute(&format!(

@@ -289,11 +289,10 @@ fn should_report_integrity_failure_for_corrupt_row_hash() {
             .unwrap();
         let collection = canonical_test_collection(&cassie, "projection_corrupt_docs");
         let mut row_hash = cassie.midge.list_row_hashes(&collection).unwrap()[0].clone();
-        let row_hash_key = row_hash_storage_key(&cassie, &collection, &row_hash.row_id);
         row_hash.digest = "00000000000000000000000000000000".to_string();
+        let (key, value) = row_hash.stored_entry().unwrap();
         let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
-        tx.put(row_hash_key, serde_json::to_vec(&row_hash).unwrap(), None)
-            .unwrap();
+        tx.put(key, value, None).unwrap();
         tx.commit(WriteOptions::sync()).unwrap();
 
         // Act
@@ -314,20 +313,6 @@ fn should_report_integrity_failure_for_corrupt_row_hash() {
 
         let _ = std::fs::remove_dir_all(path);
     });
-}
-
-fn row_hash_storage_key(cassie: &Cassie, collection: &str, row_id: &str) -> Vec<u8> {
-    let collection = canonical_test_collection(cassie, collection);
-    cassie
-        .midge
-        .raw_scan_prefix(StorageFamily::Data, b"")
-        .unwrap()
-        .into_iter()
-        .find_map(|(key, value)| {
-            let record = serde_json::from_slice::<RowHashRecord>(&value).ok()?;
-            (record.collection == collection && record.row_id == row_id).then_some(key)
-        })
-        .expect("row hash key should exist")
 }
 
 #[test]

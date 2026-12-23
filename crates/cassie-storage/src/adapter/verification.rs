@@ -14,6 +14,8 @@ mod hash_metadata;
 #[path = "verification/hash_rebuild.rs"]
 mod hash_rebuild;
 pub(super) use hash_rebuild::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
+#[path = "verification/row_record.rs"]
+mod row_record;
 #[path = "verification/snapshot.rs"]
 mod snapshot;
 pub use snapshot::ProjectionManifestSnapshot;
@@ -58,7 +60,7 @@ impl StoredHashState {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowHashRecord {
     pub projection_id: String,
     pub version_id: Option<String>,
@@ -151,9 +153,9 @@ impl Midge {
         else {
             return Ok(None);
         };
-        serde_json::from_slice(&raw)
+        row_record::decode(&collection, row_id, &raw)
             .map(Some)
-            .map_err(|error| CassieError::Parse(format!("invalid row hash metadata: {error}")))
+            .ok_or_else(|| CassieError::Parse("invalid row hash metadata".to_owned()))
     }
 
     /// # Errors
@@ -167,15 +169,13 @@ impl Midge {
             tx.scan(&Query::new().prefix(Self::row_hash_prefix(&collection).into()))
                 .map_err(CassieError::from)?,
         )?;
-        let mut out = Vec::with_capacity(entries.len());
-        for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice::<RowHashRecord>(&raw_value) else {
-                continue;
-            };
-            out.push(record);
-        }
-        out.sort_by_key(|record| record.row_id.clone());
-        Ok(out)
+        // Keys end in the row id, so the scan is already in row order.
+        Ok(entries
+            .iter()
+            .filter_map(|(key, value)| {
+                row_record::decode(&collection, row_record::row_id(&collection, key)?, value)
+            })
+            .collect())
     }
 
     /// # Errors

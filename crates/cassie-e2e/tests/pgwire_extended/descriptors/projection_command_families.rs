@@ -2,7 +2,6 @@
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
-use cassie_storage::adapter::{RowHashRecord, StorageFamily};
 
 use crate::support_pgwire as wire;
 use crate::support_sql::canonical_test_collection;
@@ -339,27 +338,14 @@ fn corrupt_first_row_hash(cassie: &Cassie, table: &str) {
         .into_iter()
         .next()
         .expect("inserted row hash");
-    let key = cassie
-        .midge
-        .raw_scan_prefix(StorageFamily::Data, b"")
-        .expect("scan data family")
-        .into_iter()
-        .find_map(|(key, value)| {
-            let record = serde_json::from_slice::<RowHashRecord>(&value).ok()?;
-            (record.collection == collection && record.row_id == row_hash.row_id).then_some(key)
-        })
-        .expect("row hash key");
     row_hash.state = cassie_storage::adapter::StoredHashState::Stale;
+    let (key, value) = row_hash.stored_entry().expect("row hash entry");
     let mut transaction = cassie
         .midge
         .data_tx(cntryl_midge::TransactionMode::ReadWrite)
         .expect("row hash transaction");
     transaction
-        .put(
-            key,
-            serde_json::to_vec(&row_hash).expect("serialize stale row hash"),
-            None,
-        )
+        .put(key, value, None)
         .expect("stage stale row hash");
     transaction
         .commit(cntryl_midge::WriteOptions::sync())

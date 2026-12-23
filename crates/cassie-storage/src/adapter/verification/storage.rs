@@ -44,11 +44,9 @@ pub(super) fn write_row_hash_record_to_tx(
     tx: &mut impl ProjectionPut,
     record: &RowHashRecord,
 ) -> Result<(), CassieError> {
-    tx.put_projection_value(
-        Midge::row_hash_key(&record.collection, &record.row_id),
-        serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?,
-    )
-    .map_err(CassieError::from)?;
+    let (key, value) = record.stored_entry()?;
+    tx.put_projection_value(key, value)
+        .map_err(CassieError::from)?;
     Ok(())
 }
 

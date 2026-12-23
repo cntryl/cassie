@@ -535,6 +535,8 @@ fn calls_routine_subquery(
         .iter()
         .chain(&plan.having)
         .chain(&plan.group_by)
+        .chain(plan.order.iter().map(|order| &order.expr))
+        .chain(&plan.distinct_on)
         .any(|expr| crate::executor::filter::expression_contains_routine_subquery(expr, functions))
         || crate::executor::execution::exists_projection::contains_routine_subquery(
             &plan.projection,

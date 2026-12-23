@@ -265,3 +265,6 @@ use cassie_test_support::support_unary_numeric;
 
 #[path = "pgwire_extended/mod.rs"]
 mod pgwire_extended;
+
+#[path = "pgwire_extended/joins/star_order.rs"]
+mod join_star_order;

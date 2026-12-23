@@ -356,3 +356,6 @@ mod lateral_outer_joins;
 
 #[path = "sql_queries/grammar/keyword_boundaries.rs"]
 mod keyword_boundaries;
+
+#[path = "sql_queries/joins/star_order.rs"]
+mod join_star_order;

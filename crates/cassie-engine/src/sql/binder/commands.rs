@@ -708,6 +708,11 @@ pub(super) fn validate_returning_items(
     )?;
     let mut functions = Vec::new();
     for item in returning {
+        if let SelectItem::Column { name, .. } = item {
+            if mutations::names_every_column(name, table) {
+                *item = SelectItem::Wildcard;
+            }
+        }
         result_types.item(item)?;
         match item {
             SelectItem::Wildcard => {}

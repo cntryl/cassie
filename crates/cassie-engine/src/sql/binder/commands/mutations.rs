@@ -488,25 +488,44 @@ pub(super) fn bind_returning(
     Ok(())
 }
 
-/// `RETURNING *` names every target column, then every source column.
+/// Whether `name` is the wildcard of `relation`, or a bare one whose qualifier
+/// has been removed already.
+pub(super) fn names_every_column(name: &str, relation: &str) -> bool {
+    name == "*"
+        || name.strip_suffix(".*").is_some_and(|written| {
+            let written = crate::catalog::qualifier_variants(written);
+            written.first().is_some_and(|written| {
+                crate::catalog::qualifier_variants(relation).contains(written)
+            })
+        })
+}
+
+/// `RETURNING *` names every target column, then every source column, and
+/// `RETURNING relation.*` those of one relation.
 fn expand_returning_wildcard(
     returning: &mut Vec<SelectItem>,
     (schema, qualifier): (&CollectionSchema, &str),
     source: Option<&MutationSource>,
 ) {
-    if !returning
-        .iter()
-        .any(|item| matches!(item, SelectItem::Wildcard))
-    {
-        return;
-    }
-    let mut expanded = Vec::with_capacity(returning.len() + schema.fields.len());
+    let source_fields = source.map_or(&[][..], |source| source.fields.as_slice());
+    let mut expanded = Vec::with_capacity(returning.len());
     for item in returning.drain(..) {
-        if !matches!(item, SelectItem::Wildcard) {
+        let (of_target, of_source) = match &item {
+            SelectItem::Wildcard => (true, source_fields.iter().collect::<Vec<_>>()),
+            SelectItem::Column { name, .. } if name.ends_with(".*") => (
+                names_every_column(name, qualifier),
+                source_fields
+                    .iter()
+                    .filter(|field| names_every_column(name, &field.qualifier))
+                    .collect(),
+            ),
+            _ => (false, Vec::new()),
+        };
+        if !of_target && of_source.is_empty() {
             expanded.push(item);
             continue;
         }
-        for field in &schema.fields {
+        for field in schema.fields.iter().filter(|_| of_target) {
             let column =
                 crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
             expanded.push(SelectItem::Column {
@@ -514,7 +533,7 @@ fn expand_returning_wildcard(
                 alias: Some(field.name.clone()),
             });
         }
-        for field in source.map_or(&[][..], |source| source.fields.as_slice()) {
+        for field in of_source {
             expanded.push(SelectItem::Column {
                 name: field.qualified_name(),
                 alias: Some(field.column.clone()),

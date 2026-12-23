@@ -238,9 +238,11 @@ fn relation(
         offset: None,
         set: None,
     };
+    // Binding leaves `*` where only the returned rows tell the column names.
+    let has_no_names = cte.aliases.iter().all(|alias| alias == "*");
     Ok(CommonTableExpression {
         name: cte.name.clone(),
-        aliases: if cte.aliases.is_empty() {
+        aliases: if has_no_names {
             columns
         } else {
             cte.aliases.clone()

@@ -6,6 +6,8 @@ use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
 use cassie_runtime::controls::QueryExecutionControls;
 
+/// Sorts by `eval.order` as it is, so that `evaluate` gets those expressions.
+/// The caller has replaced output names in them.
 pub(crate) fn sort_batches_resolving(
     batches: Vec<Batch>,
     eval: &EvalInput<'_>,
@@ -16,10 +18,9 @@ pub(crate) fn sort_batches_resolving(
         return Ok(batches);
     }
     let (rows, _flatten_memory) = super::typed::flatten(batches, controls)?;
-    let order = eval.resolved_order();
     let retention = SortRetentionContext::default();
     let rows = sort_rows_by_key(rows, controls, &retention, |row| {
-        eval.row_key_with_evaluator(row, &order, &retention, Some(controls), evaluate)
+        eval.row_key_with_evaluator(row, eval.order, &retention, Some(controls), evaluate)
     })?;
     let output = chunk_rows_controlled(rows.into_iter(), controls)?;
     crate::executor::typed_batch::relational_diagnostics::publish(

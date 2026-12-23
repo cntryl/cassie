@@ -1,6 +1,8 @@
 #[path = "nested_catalog_sources.rs"]
 mod nested_catalog_sources;
-pub(super) use nested_catalog_sources::resolve_nested_sources;
+pub(super) use nested_catalog_sources::{
+    resolve_nested_cte_sources, resolve_nested_source, resolve_nested_sources,
+};
 #[path = "null_safe_comparison.rs"]
 mod null_safe_comparison;
 #[path = "predicate_operands.rs"]

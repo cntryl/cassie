@@ -430,13 +430,15 @@ fn bind_query_source_with_lateral_fields(
             } else {
                 Cow::Borrowed(lateral_scope.enclosing)
             };
-            let select = bind_select_with_lateral_fields(
+            let mut select = bind_select_with_lateral_fields(
                 *select,
                 catalog,
                 scope,
                 &visible_lateral_fields,
                 context,
             )?;
+            // The enclosing query types its own expressions from this output.
+            super::subquery_types::annotate_source(&mut select, scope, catalog, context);
             Ok(QuerySource::Subquery {
                 alias,
                 select: Box::new(select),

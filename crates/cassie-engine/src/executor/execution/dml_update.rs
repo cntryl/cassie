@@ -7,6 +7,7 @@ use super::{
     inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
@@ -39,7 +40,8 @@ struct PrepareUpdateContext<'a> {
     user_functions: &'a HashMap<String, FunctionMeta>,
     schema: &'a CollectionSchema,
     controls: &'a QueryExecutionControls,
-    subqueries: &'a super::dml_subqueries::RowSubqueries<'a>,
+    /// The assignments with stored column names.
+    assignments: &'a [(String, Expr)],
 }
 
 pub(in crate::executor::execution) fn execute_update(
@@ -97,13 +99,8 @@ pub(in crate::executor::execution) fn execute_update(
         },
         admitted.map(|rows| &rows.ids),
     )?;
-    let mut folded = statement.clone();
-    for (_, expr) in &mut folded.assignments {
-        *expr = subqueries.fold(expr)?;
-    }
-
-    let statement = &folded;
     let mut returning_rows = Vec::new();
+    let assignments = stored_assignments(&schema, &statement.assignments);
     let prepare_context = PrepareUpdateContext {
         cassie,
         session,
@@ -112,7 +109,7 @@ pub(in crate::executor::execution) fn execute_update(
         user_functions,
         schema: &schema,
         controls,
-        subqueries: &subqueries,
+        assignments: &assignments,
     };
     let mut prepared_rows = Vec::with_capacity(matched_rows.len());
     for row in &matched_rows {
@@ -377,12 +374,11 @@ fn prepare_update_row(
             cassie: context.cassie,
             table: &context.statement.table,
             schema: context.schema,
-            subqueries: Some(context.subqueries),
-            joined_scope: None,
+            joined: None,
             array_targets: &context.statement.array_targets,
         },
         row,
-        &context.statement.assignments,
+        context.assignments,
         context.params,
         context.user_functions,
         context.session,
@@ -420,9 +416,25 @@ pub(super) struct AssignmentTarget<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) table: &'a str,
     pub(super) schema: &'a CollectionSchema,
-    pub(super) subqueries: Option<&'a super::dml_subqueries::RowSubqueries<'a>>,
-    pub(super) joined_scope: Option<&'a super::dml_joined::ExecutionScope<'a>>,
+    /// For a write that has subqueries, which only the joined path runs.
+    pub(super) joined: Option<(
+        &'a super::dml_joined::ExecutionScope<'a>,
+        &'a Subqueries<'a>,
+    )>,
     pub(super) array_targets: &'a [crate::sql::ast::UpdateTarget],
+}
+
+/// `assignments` with the names that rows of `schema` store columns under.
+pub(super) fn stored_assignments(
+    schema: &CollectionSchema,
+    assignments: &[(String, Expr)],
+) -> Vec<(String, Expr)> {
+    let declares_id = schema.declares_id();
+    let mut assignments = assignments.to_vec();
+    for (_, value) in &mut assignments {
+        crate::planner::logical::rewrite_expr_for_schema(value, declares_id);
+    }
+    assignments
 }
 
 pub(super) fn updated_payload_from_row(
@@ -439,7 +451,6 @@ pub(super) fn updated_payload_from_row(
         .as_object()
         .cloned()
         .ok_or_else(|| QueryError::General("stored row payload must be object".to_string()))?;
-    let schema_has_id = schema.declares_id();
     for (assignment_index, (field, expr)) in assignments.iter().enumerate() {
         if expr.is_default_assignment() {
             match target
@@ -452,22 +463,13 @@ pub(super) fn updated_payload_from_row(
             };
             continue;
         }
-        let mut expr = expr.clone();
-        crate::planner::logical::rewrite_expr_for_schema(&mut expr, schema_has_id);
-        let value = match (target.subqueries, target.joined_scope) {
-            (Some(subqueries), _) if expr.contains_subquery() => subqueries.evaluate(row, &expr)?,
-            (_, Some(scope)) if expr.contains_subquery() => {
-                super::dml_subqueries::evaluate_joined(scope, row, &expr)?
+        let value = match target.joined {
+            Some((scope, subqueries)) if expr.contains_subquery() => {
+                super::dml_subqueries::evaluate_joined(scope, subqueries, row, expr)?
             }
-            _ => filter::evaluate_expr_value(
-                row,
-                &expr,
-                params,
-                None,
-                user_functions,
-                session,
-                None,
-            )?,
+            _ => {
+                filter::evaluate_expr_value(row, expr, params, None, user_functions, session, None)?
+            }
         };
         if let Some(array_target) = target
             .array_targets

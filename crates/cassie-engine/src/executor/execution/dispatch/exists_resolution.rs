@@ -24,6 +24,7 @@ pub(in crate::executor::execution) fn resolve_statement_exists(
             parameter_type_oids: &[],
             controls,
             outer_row: None,
+            subqueries: None,
         },
         expr,
     )

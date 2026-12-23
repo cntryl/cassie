@@ -1,6 +1,7 @@
 //! Actual retained enclosing-row ownership at the EXISTS scope boundary.
 use super::super::Cassie;
 use super::*;
+use crate::planner::logical::LogicalPlan;
 use crate::types::DataType;
 use std::sync::Arc;
 use std::time::Instant;
@@ -69,8 +70,9 @@ fn should_retain_enclosing_row_owners_for_exists_scope() {
         parameter_type_oids: &[],
         controls: &controls,
         outer_row: Some(&row),
+        subqueries: None,
     };
-    let retained = scoped_outer_row(&context, &logical, &row).expect("admitted outer scope");
+    let retained = scoped_outer_row(&context, &logical.source, &row).expect("admitted outer scope");
     drop(row);
     drop(parent);
 
@@ -188,8 +190,9 @@ fn scoped(
         parameter_type_oids: &[],
         controls,
         outer_row: Some(row),
+        subqueries: None,
     };
-    scoped_outer_row(&context, logical, row)
+    scoped_outer_row(&context, &logical.source, row)
 }
 #[test]
 fn should_reject_scoped_copy_below_observed_admission_peak() {

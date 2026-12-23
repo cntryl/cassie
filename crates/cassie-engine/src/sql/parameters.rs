@@ -1,7 +1,8 @@
 //! Parameter counts and current scalar inference; private implementation modules.
 
-use crate::sql::{ast, ParsedStatement};
+use crate::sql::{ast, binder, ParsedStatement};
 use crate::types::DataType;
+use cassie_binder::BindingContext;
 
 mod admission;
 mod diagnostics;
@@ -114,17 +115,7 @@ impl ParameterInference<'_> {
         let Some(scope) = self.scope else {
             return catalog.get_schema(target);
         };
-        let path = crate::sql::binder::effective_search_path(
-            catalog,
-            scope.database,
-            scope.user,
-            scope.search_path,
-        );
-        let context = if scope.enforce_database_scope {
-            cassie_binder::BindingContext::scoped(scope.database, path)
-        } else {
-            cassie_binder::BindingContext::unscoped(scope.database, path)
-        };
+        let context = binding_context(catalog, scope);
         let table = crate::sql::binder::resolve_relation_path(target, catalog, &context).ok()?;
         catalog.get_schema(&table)
     }
@@ -350,6 +341,12 @@ fn checked_parameter_types_in_scope_with_wire_contract(
     if !uses_occurrence_fold(&statement.statement) {
         return checked_legacy_parameter_types(statement, input, count, catalog, controls, scope);
     }
+    let typed = binder::typed_before_binding(statement, catalog, || {
+        scope.map_or_else(BindingContext::default, |scope| {
+            binding_context(catalog, scope)
+        })
+    });
+    let statement = typed.as_ref().unwrap_or(statement);
     let result =
         fold::Fold::new(count, input, catalog, controls, scope, true)?.run(&statement.statement)?;
     let binding_required = result.binding_required;
@@ -367,6 +364,20 @@ fn checked_parameter_types_in_scope_with_wire_contract(
         AdmittedParameterTypes::new(slots.values, slots.reservation, controls)
             .with_binding_boundary(binding_required),
     )
+}
+
+fn binding_context(
+    catalog: &crate::catalog::Catalog,
+    scope: &crate::catalog::FunctionInputScope<'_>,
+) -> BindingContext {
+    let search_path =
+        binder::effective_search_path(catalog, scope.database, scope.user, scope.search_path);
+    let database = scope.database.to_owned();
+    if scope.enforce_database_scope {
+        BindingContext::scoped(database, search_path)
+    } else {
+        BindingContext::unscoped(database, search_path)
+    }
 }
 
 fn checked_legacy_parameter_types(

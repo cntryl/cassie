@@ -71,8 +71,9 @@ fn copy(
         parameter_type_oids: &[],
         controls,
         outer_row: None,
+        subqueries: None,
     };
-    qualified_outer_row(&context, source, row, None)
+    qualified_outer_row(&context, source, row, None, &mut OuterNames::default())
 }
 
 #[test]

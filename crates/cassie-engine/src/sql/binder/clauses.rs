@@ -7,7 +7,7 @@ use cassie_runtime::CassieError;
 /// Calls `visit` with the outermost expressions of `select` itself: its
 /// clauses, its window functions and the `ON` conditions of its joins. Queries
 /// inside its source are levels of their own.
-pub(super) fn try_visit(
+pub(crate) fn try_visit(
     select: &mut SelectStatement,
     visit: &mut impl FnMut(&mut Expr) -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {

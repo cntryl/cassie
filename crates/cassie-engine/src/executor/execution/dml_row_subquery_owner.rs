@@ -33,6 +33,13 @@ pub(super) fn retain_rows(
     retain_rows_observing(rows, width, controls, |_| {})
 }
 
+pub(super) fn more_than_one_row() -> QueryError {
+    cassie_runtime::CassieError::CardinalityViolation(
+        "more than one row returned by a subquery used as an expression".into(),
+    )
+    .into()
+}
+
 fn retain_rows_observing(
     rows: Vec<BatchRow>,
     width: usize,
@@ -42,11 +49,7 @@ fn retain_rows_observing(
     let mut rows = rows.into_iter();
     let first = rows.next();
     if rows.next().is_some() {
-        return Err(QueryError::Cassie(
-            cassie_runtime::CassieError::CardinalityViolation(
-                "more than one row returned by a subquery used as an expression".into(),
-            ),
-        ));
+        return Err(more_than_one_row());
     }
     let count = first.as_ref().map_or(width, |row| row.entries().len());
     let memory = controls.reserve_query_memory(cassie_runtime::memory::retained::mul(

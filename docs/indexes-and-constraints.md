@@ -134,6 +134,13 @@ rows in the same way.
   index of the other side when that has at least four times as many rows as
   there are keys. This holds for inner and outer joins, on one or several
   columns, for integer and text keys and for columns of the same type.
+- A subquery that mentions the row around it (`EXISTS`, `IN`, or a value such as
+  `(SELECT count(*) FROM orders o WHERE o.customer_id = c.id)`) is planned once.
+  For a few outer rows it looks up their keys in an index. For more of them, or
+  without an index, it reads its tables once and keeps the rows by key. This
+  needs an equality between a column of the subquery and the outer row, and also
+  holds for `UPDATE`, `DELETE` and `MERGE`. A subquery with a volatile function
+  runs for every row.
 - Conditions on several keys of an index that mixes columns and expressions do
   not use this path.
 

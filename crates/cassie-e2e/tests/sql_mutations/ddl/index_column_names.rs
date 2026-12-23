@@ -168,17 +168,20 @@ fn should_keep_indexes_over_an_uppercase_column_when_renaming_its_lowercase_twin
     let fixture = sql_fixture(
         "rename-case-twin",
         &[
-            "CREATE TABLE tw (id INT, k TEXT, \"K\" TEXT)",
-            "CREATE UNIQUE INDEX tw_e ON tw (lower(\"K\"))",
-            "CREATE UNIQUE INDEX tw_p ON tw (id) WHERE \"K\" = 'open'",
-            "INSERT INTO tw VALUES (1, 'x', 'open')",
+            "CREATE TABLE te (id INT, k TEXT, \"K\" TEXT)",
+            "CREATE TABLE tp (id INT, k TEXT, \"K\" TEXT)",
+            "CREATE UNIQUE INDEX te_u ON te (lower(\"K\"))",
+            "CREATE UNIQUE INDEX tp_u ON tp (id) WHERE \"K\" = 'open'",
+            "INSERT INTO te VALUES (1, 'x', 'open')",
+            "INSERT INTO tp VALUES (1, 'x', 'open')",
         ],
     );
 
     // Act
-    let _ = fixture.rows("ALTER TABLE tw RENAME COLUMN k TO other");
-    let expression = state(&fixture, "INSERT INTO tw VALUES (2, 'y', 'OPEN')");
-    let predicate = state(&fixture, "INSERT INTO tw VALUES (1, 'z', 'open')");
+    let _ = fixture.rows("ALTER TABLE te RENAME COLUMN k TO other");
+    let _ = fixture.rows("ALTER TABLE tp RENAME COLUMN k TO other");
+    let expression = state(&fixture, "INSERT INTO te VALUES (2, 'y', 'OPEN')");
+    let predicate = state(&fixture, "INSERT INTO tp VALUES (1, 'z', 'open')");
 
     // Assert
     assert_eq!(expression, "23505");
@@ -265,12 +268,13 @@ fn should_follow_a_rename_through_a_wildcard_view_with_case_twin_columns() {
     );
 
     // Act
-    let renamed = fixture.execute("ALTER TABLE tw RENAME COLUMN k TO m");
+    let renamed = fixture.execute("ALTER TABLE tw RENAME COLUMN \"K\" TO x");
 
     // Assert
     assert!(renamed.is_ok(), "{renamed:?}");
+    // The view keeps the column names it was created with.
     assert_eq!(
-        fixture.rows("SELECT m, \"K\" FROM tw_all"),
+        fixture.rows("SELECT k, \"K\" FROM tw_all"),
         vec![vec![
             Value::String("low".into()),
             Value::String("up".into())
@@ -375,5 +379,33 @@ fn should_replay_staged_excluded_references_after_renaming_to_quoted_columns() {
             Value::String("a".into()),
             Value::String("new".into())
         ]]
+    );
+}
+
+#[test]
+fn should_replay_a_staged_row_subquery_assignment_after_renaming_its_column() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rename-exact-row-subquery",
+        &[
+            "CREATE TABLE rs (id INT PRIMARY KEY, \"Mail\" TEXT UNIQUE, \"Note\" TEXT, tag TEXT)",
+            "INSERT INTO rs VALUES (1, 'a', 'original', 'old')",
+        ],
+    );
+    let _ = fixture.rows("BEGIN");
+    let _ = fixture.rows(
+        "INSERT INTO rs VALUES (2, 'a', 'new', 'new') ON CONFLICT (\"Mail\") \
+         DO UPDATE SET (\"Note\", tag) = (SELECT 'x', 'y')",
+    );
+    let _ = fixture.rows("ALTER TABLE rs RENAME COLUMN \"Note\" TO \"Memo\"");
+
+    // Act
+    let committed = fixture.execute("COMMIT");
+
+    // Assert
+    assert!(committed.is_ok(), "{committed:?}");
+    assert_eq!(
+        fixture.rows("SELECT \"Memo\", tag FROM rs"),
+        vec![vec![Value::String("x".into()), Value::String("y".into())]]
     );
 }

@@ -79,6 +79,9 @@ mod database_connect_network;
 #[path = "catalog_security/security/object_privilege_grants.rs"]
 mod object_privilege_grants;
 
+#[path = "catalog_security/security/quoted_sequence_columns.rs"]
+mod quoted_sequence_columns;
+
 #[path = "catalog_security/security/operator_view_privileges.rs"]
 mod operator_view_privileges;
 

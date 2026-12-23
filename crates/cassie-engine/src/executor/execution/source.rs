@@ -822,6 +822,7 @@ fn apply_filter_phase(
         search_context,
         user_functions,
         session,
+        controls,
     )?;
     settle_batches(controls, &mut batches)?;
     Ok(batches)

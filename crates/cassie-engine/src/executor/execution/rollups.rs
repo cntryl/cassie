@@ -762,7 +762,7 @@ fn read_rollup_source_batches(
         ))
     };
     if let Some(filter_expr) = &plan.filter {
-        let filtered = filter::filter_batches_with_controls(
+        let filtered = filter::filter_batches(
             batches,
             filter_expr,
             &[],

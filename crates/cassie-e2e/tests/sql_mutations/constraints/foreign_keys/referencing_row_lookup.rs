@@ -181,6 +181,47 @@ fn should_change_the_same_children_with_or_without_an_index() {
 }
 
 #[test]
+fn should_find_children_whose_key_is_written_differently() {
+    // Arrange
+    let keys = [
+        ("INTERVAL", "INTERVAL '1 day'", "INTERVAL '24 hours'"),
+        ("NUMERIC", "1.00", "1"),
+    ];
+
+    // Act
+    let mut remaining = Vec::new();
+    for (data_type, parent, child) in keys {
+        for index in [false, true] {
+            let fixture = sql_fixture(
+                "fk-lookup-equal-keys",
+                &[
+                    &format!("CREATE TABLE spans (k {data_type} PRIMARY KEY)"),
+                    &format!(
+                        "CREATE TABLE uses (id BIGINT PRIMARY KEY, k {data_type}, \
+                         FOREIGN KEY (k) REFERENCES spans(k) ON DELETE CASCADE)"
+                    ),
+                    &format!("INSERT INTO spans VALUES ({parent})"),
+                    &format!("INSERT INTO uses VALUES (1, {child}), (2, {parent}), (3, NULL)"),
+                ],
+            );
+            if index {
+                fixture
+                    .execute("CREATE INDEX uses_k ON uses (k)")
+                    .expect("index");
+            }
+            fixture.execute("DELETE FROM spans").expect("delete");
+            let rows = fixture.rows("SELECT id FROM uses ORDER BY id");
+            remaining.push((data_type, index, rows));
+        }
+    }
+
+    // Assert
+    for (data_type, index, rows) in remaining {
+        assert_eq!(rows, [[Value::Int64(3)]], "{data_type}, index: {index}");
+    }
+}
+
+#[test]
 fn should_change_the_same_children_for_many_parents_as_for_each_of_them() {
     // Arrange
     let parents = [2, 3, 5, 8, 13, 21, 34, 55];

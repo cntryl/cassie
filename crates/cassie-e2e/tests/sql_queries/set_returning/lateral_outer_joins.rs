@@ -129,3 +129,42 @@ fn should_preserve_nested_type_metadata_after_join_reordering() {
         ]
     );
 }
+
+#[test]
+fn should_run_a_lateral_subquery_only_for_rows_that_pass_the_filter() {
+    // Arrange
+    let fixture = sql_fixture(
+        "lateral-subquery-filter",
+        &[
+            "CREATE TABLE riders (id BIGINT PRIMARY KEY, home BIGINT)",
+            "CREATE TABLE trips (id BIGINT PRIMARY KEY, rider BIGINT, fare BIGINT)",
+            "INSERT INTO riders SELECT i, i % 5 FROM generate_series(1, 40) AS g(i)",
+            "INSERT INTO trips SELECT i, i % 20 + 1, i FROM generate_series(1, 200) AS g(i)",
+        ],
+    );
+    let read = |join: &str| {
+        let sql = format!(
+            "SELECT r.id, l.top FROM riders r {join} JOIN LATERAL \
+             (SELECT max(t.fare) AS top FROM trips t WHERE t.rider = r.id) l ON true \
+             WHERE r.id IN (7, 30) ORDER BY r.id"
+        );
+        let before = fixture.cassie.midge.query_scan_entries_for_diagnostics();
+        let rows = fixture.rows(&sql);
+        let after = fixture.cassie.midge.query_scan_entries_for_diagnostics();
+        (rows, after - before)
+    };
+
+    // Act
+    let answers = ["INNER", "LEFT"].map(|join| (join, read(join)));
+
+    // Assert
+    for (join, (rows, entries)) in answers {
+        let expected = [
+            [Value::Int64(7), Value::Int64(186)],
+            [Value::Int64(30), Value::Null],
+        ];
+        assert_eq!(rows, expected, "{join}");
+        // Two of the 40 riders pass, and each reads the 200 trips once.
+        assert!(entries < 1000, "{join}: {entries} entries");
+    }
+}

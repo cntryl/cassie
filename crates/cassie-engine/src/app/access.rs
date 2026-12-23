@@ -336,8 +336,7 @@ impl super::Cassie {
         let fields = self
             .catalog
             .get_schema(&resolved)
-            .map(|schema| schema.fields)
-            .unwrap_or_default();
+            .map_or_else(Default::default, |schema| schema.fields);
         if self
             .catalog
             .get_constraints(&resolved)

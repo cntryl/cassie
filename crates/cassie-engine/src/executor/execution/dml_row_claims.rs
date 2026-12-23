@@ -358,12 +358,14 @@ fn initial_delete_join(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<AdmittedJoin, QueryError> {
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls,
+        children: &children,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -402,12 +404,14 @@ pub(in crate::executor::execution) fn admit_merge_rows(
         user_functions,
         controls,
         |controls, _| {
+            let children = super::dml_referential_actions::ChildRows::default();
             let scope = ExecutionScope {
                 cassie,
                 session,
                 params,
                 user_functions,
                 controls,
+                children: &children,
             };
             let (schema, qualifier) =
                 joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;

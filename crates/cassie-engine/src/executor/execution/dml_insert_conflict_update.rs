@@ -137,12 +137,14 @@ fn apply_row_subqueries(
     if row_subqueries.is_empty() {
         return Ok(());
     }
+    let children = super::super::dml_referential_actions::ChildRows::default();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        children: &children,
     };
     for assignment in row_subqueries {
         let mut values =
@@ -183,12 +185,14 @@ fn resolved_conflict_payload(
     assignments: &[(String, Expr)],
     assignment_context: &ConflictAssignmentContext<'_>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
+    let children = super::super::dml_referential_actions::ChildRows::default();
     let scope = super::super::dml_joined::ExecutionScope {
         cassie: context.cassie,
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
         controls: context.controls,
+        children: &children,
     };
     let assignments = assignments
         .iter()
@@ -302,14 +306,14 @@ pub(super) fn execute_insert_conflict_update(
             Some(conflict_id),
         )
         .map_err(QueryError::from)?;
+    // Rows inserted since the last conflict can be children too.
+    let children = dml_referential_actions::ChildRows::default();
     dml_referential_actions::update_existing_row(
-        context.cassie,
-        context.session,
+        &context.referential(&children),
         &context.statement.table,
         conflict_id,
         &current.payload,
         prepared,
-        context.controls,
     )?;
     if let Some(images) = context.conflict_images {
         images

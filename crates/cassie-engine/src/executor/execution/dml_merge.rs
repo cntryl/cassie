@@ -68,12 +68,14 @@ pub(in crate::executor::execution) fn execute_merge(
         controls,
         admitted.and_then(|rows| rows.expression_read.as_deref()),
     )?;
+    let children = super::dml_referential_actions::ChildRows::default();
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
         controls: &statement_controls,
+        children: &children,
     };
     let captured_source;
     let join = admitted.map(|rows| rows.join.as_ref().expect("MERGE admission"));
@@ -480,6 +482,8 @@ impl<'a> MergeRun<'a> {
             self.scope.user_functions,
             self.scope.controls,
         )?;
+        // The new row can reference a target that a later source row deletes.
+        self.scope.children.forget();
         self.affected += 1;
         if !self.statement.returning.is_empty() {
             let stored = self

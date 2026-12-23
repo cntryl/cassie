@@ -109,6 +109,19 @@ pub(in crate::executor::execution) struct ExecutionScope<'a> {
     pub(in crate::executor::execution) params: &'a [Value],
     pub(in crate::executor::execution) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(in crate::executor::execution) controls: &'a QueryExecutionControls,
+    /// What the statement has found of the rows that reference its targets.
+    pub(in crate::executor::execution) children: &'a super::dml_referential_actions::ChildRows,
+}
+
+impl<'a> ExecutionScope<'a> {
+    pub(super) fn referential(&self) -> super::dml_referential_actions::ReferentialScope<'a> {
+        super::dml_referential_actions::ReferentialScope {
+            cassie: self.cassie,
+            session: self.session,
+            controls: self.controls,
+            children: self.children,
+        }
+    }
 }
 
 /// Reads every target row visible to the statement.

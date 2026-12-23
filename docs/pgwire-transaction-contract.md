@@ -117,6 +117,17 @@ uniqueness, preservation of earlier transaction keys, and failed multi-row
 atomicity in [`upsert_concurrency.rs`](../tests/compatibility/lifecycle/mutations/upsert_concurrency.rs).
 This evidence does not qualify the broader transaction contract.
 
+Every `INSERT ... ON CONFLICT DO UPDATE`, whatever its target, also claims an
+existing row before it reads that row, as `UPDATE` does, and every unique key of
+the rows it wrote before they are published. When another transaction owns one
+of them, the statement gives up its own key claims, waits outside the write
+gates and starts again from its evaluated rows. Upserts in opposite order
+therefore report `40P01` for one of them. A REPEATABLE READ transaction does not
+claim rows: it finds a changed row when it commits. A new row is not claimed for
+a plain `CREATE UNIQUE INDEX`, and an `UPDATE` to a key that another transaction
+owns reports `40001` instead of waiting. Evidence is in
+[`upsert_row_claims.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_row_claims.rs).
+
 The ownership registry is private and in-memory. This slice does not select
 REPEATABLE READ or SERIALIZABLE, and it does not qualify unique indexes,
 composite or expression constraints, or wait behavior for UPDATE, MERGE, COPY,

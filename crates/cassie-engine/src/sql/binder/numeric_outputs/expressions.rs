@@ -261,6 +261,26 @@ impl Analyzer<'_> {
         )))
     }
 
+    fn named_row_output(
+        &self,
+        function: &FunctionCall,
+        lookup: &[OutputField],
+    ) -> Result<OutputType, CassieError> {
+        let mut fields = Vec::with_capacity(function.args.len() / 2);
+        for [name, value] in function.args.as_chunks::<2>().0 {
+            let Expr::StringLiteral(name) = name else {
+                continue;
+            };
+            fields.push(crate::types::composite::CompositeField {
+                name: name.clone(),
+                data_type: self.expression(value, lookup)?.data_type,
+            });
+        }
+        Ok(OutputType::fixed(DataType::Composite(
+            crate::types::CompositeType::of_columns(fields).into(),
+        )))
+    }
+
     fn field_access_output(
         &self,
         function: &FunctionCall,
@@ -314,6 +334,9 @@ impl Analyzer<'_> {
         }
         if name == crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION {
             return self.row_constructor_output(function, lookup);
+        }
+        if name == crate::sql::ast::NAMED_ROW_FUNCTION {
+            return self.named_row_output(function, lookup);
         }
         if name == crate::sql::ast::FIELD_ACCESS_FUNCTION {
             return self.field_access_output(function, lookup);

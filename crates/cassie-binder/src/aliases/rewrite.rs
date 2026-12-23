@@ -1,5 +1,8 @@
-use super::{resolve_reference_with_outer, AliasResolutionError, Namespace};
-use cassie_sql::ast::{Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp};
+use super::{is_relation_row, resolve_reference_with_outer, AliasResolutionError, Namespace};
+use cassie_sql::ast::{
+    Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp, NAMED_ROW_FUNCTION,
+};
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
@@ -36,19 +39,9 @@ where
         rewrite_nested(&mut subquery.query, namespaces)?;
     }
     if let Expr::Column(name) = expr {
-        if let Some(fields) = relation_row_fields(
-            name,
-            namespaces,
-            single,
-            outer_fields,
-            is_projection_slot,
-            convert_error,
-        )? {
-            *expr = Expr::Function(Box::new(FunctionCall::<A> {
-                name: "row".into(),
-                args: fields,
-                ..FunctionCall::default()
-            }));
+        if is_relation_row(name, namespaces, outer_fields) {
+            *expr = named_row(name, namespaces, outer_fields, single, is_projection_slot)
+                .map_err(convert_error)?;
             return Ok(());
         }
         if is_projection_slot(name) {
@@ -80,25 +73,17 @@ where
         return Ok(());
     }
     if let Expr::Binary { left, op, right } = expr {
-        if let (Expr::Column(left_name), Expr::Column(right_name)) = (left.as_ref(), right.as_ref())
-        {
+        let rows = |side: &Expr<A>| match side {
+            Expr::Column(name) if is_relation_row(name, namespaces, outer_fields) => {
+                relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)
+                    .map(|fields| fields.map(values_of))
+            }
+            _ => Ok(None),
+        };
+        if RowComparisonOp::from_binary(op).is_some() {
             if let (Some(left_fields), Some(right_fields)) = (
-                relation_row_fields(
-                    left_name,
-                    namespaces,
-                    single,
-                    outer_fields,
-                    is_projection_slot,
-                    convert_error,
-                )?,
-                relation_row_fields(
-                    right_name,
-                    namespaces,
-                    single,
-                    outer_fields,
-                    is_projection_slot,
-                    convert_error,
-                )?,
+                rows(left).map_err(convert_error)?,
+                rows(right).map_err(convert_error)?,
             ) {
                 if let Some(op) = RowComparisonOp::from_binary(op) {
                     *expr = Expr::RowCompare(Box::new(RowComparison::<A> {
@@ -130,39 +115,96 @@ where
     failure.map_or(Ok(()), Err)
 }
 
-fn relation_row_fields<A, E, IsProjectionSlot, ConvertError>(
+/// The name and value of each column of a relation's row.
+type RowFields<A> = Vec<(String, Expr<A>)>;
+
+/// The columns of the relation `name` and their values.
+fn relation_row_fields<A>(
     name: &str,
     namespaces: &[Namespace],
     single: bool,
     outer_fields: &HashSet<String, impl BuildHasher>,
-    is_projection_slot: &IsProjectionSlot,
-    convert_error: &ConvertError,
-) -> Result<Option<Vec<Expr<A>>>, E>
-where
-    IsProjectionSlot: Fn(&str) -> bool,
-    ConvertError: Fn(AliasResolutionError) -> E,
-{
+    is_projection_slot: &impl Fn(&str) -> bool,
+) -> Result<Option<RowFields<A>>, AliasResolutionError> {
     let Some(namespace) = namespaces
         .iter()
-        .find(|namespace| namespace.name == name || namespace.qualifier == name)
+        .find(|namespace| namespace.is_called(name))
     else {
         return Ok(None);
     };
-    let fields = namespace
+    namespace
         .fields
         .iter()
+        // The identity of a table without an `id` is no column of its row.
+        .filter(|(_, physical)| !(namespace.reserved_identity && physical == "_id"))
         .map(|(visible, _)| {
             let qualified = format!("{}.{visible}", namespace.name);
             let field = if is_projection_slot(&qualified) {
                 qualified
             } else {
-                resolve_reference_with_outer(&qualified, namespaces, single, outer_fields)
-                    .map_err(convert_error)?
+                resolve_reference_with_outer(&qualified, namespaces, single, outer_fields)?
             };
-            Ok(Expr::Column(field))
+            Ok((visible.clone(), Expr::Column(field)))
         })
-        .collect::<Result<Vec<_>, E>>()?;
-    Ok(Some(fields))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn values_of<A>(fields: RowFields<A>) -> Vec<Expr<A>> {
+    fields.into_iter().map(|(_, value)| value).collect()
+}
+
+/// The row of the relation `name`, which is `NULL` where an outer join found
+/// no row of it.
+fn named_row<A>(
+    name: &str,
+    namespaces: &[Namespace],
+    outer_fields: &HashSet<String, impl BuildHasher>,
+    single: bool,
+    is_projection_slot: &impl Fn(&str) -> bool,
+) -> Result<Expr<A>, AliasResolutionError> {
+    let fields = relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)?
+        .unwrap_or_default();
+    let row = Expr::Function(Box::new(FunctionCall {
+        name: NAMED_ROW_FUNCTION.into(),
+        args: fields
+            .into_iter()
+            .flat_map(|(name, value)| {
+                let path = ColumnIdentifierPath::parse(&name);
+                let name = path.map_or(name, |path| path.declared_name());
+                [Expr::StringLiteral(name), value]
+            })
+            .collect(),
+        ..FunctionCall::default()
+    }));
+    let Some(namespace) = namespaces
+        .iter()
+        .find(|namespace| namespace.nullable && namespace.is_called(name))
+    else {
+        return Ok(row);
+    };
+    if !namespace.reserved_identity {
+        return Err(AliasResolutionError::Unsupported(format!(
+            "the whole row of '{name}' is not supported where an outer join may find no row of it"
+        )));
+    }
+    let identity = resolve_reference_with_outer(
+        &format!("{}._id", namespace.name),
+        namespaces,
+        single,
+        outer_fields,
+    )?;
+    Ok(Expr::Case {
+        operand: None,
+        branches: vec![(
+            Expr::IsNull {
+                expr: Box::new(Expr::Column(identity)),
+                negated: true,
+            },
+            row,
+        )],
+        else_expr: None,
+    })
 }
 
 fn expand_row_fields<A, E, IsProjectionSlot, RewriteNested, ConvertError>(
@@ -184,20 +226,19 @@ where
     for field in fields.drain(..) {
         if let Expr::Column(name) = &field {
             if let Some(relation) = name.strip_suffix(".*") {
-                let Some(row_fields) = relation_row_fields(
+                let row_fields = relation_row_fields(
                     relation,
                     namespaces,
                     single,
                     outer_fields,
                     is_projection_slot,
-                    convert_error,
-                )?
-                else {
+                );
+                let Some(row_fields) = row_fields.map_err(convert_error)? else {
                     return Err(convert_error(AliasResolutionError::Planner(format!(
                         "unknown relation qualifier '{relation}'"
                     ))));
                 };
-                expanded.extend(row_fields);
+                expanded.extend(values_of(row_fields));
                 continue;
             }
         }

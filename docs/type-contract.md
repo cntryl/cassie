@@ -500,10 +500,13 @@ The code and its regressions are authored; they have not been compiled or execut
   (`ROW(...)::t`, `'(1,x)'::t`) and a PREPARE parameter type. For a single-table `SELECT`,
   a bare table name or alias is the whole row (`SELECT t FROM t`), `(t).col` selects a
   field, `ROW(t.*)` expands to the columns and `(expr).*` expands a composite column, table
-  row or cast in the SELECT list (`0A000` for any other operand). Whole-row forms are not
-  rewritten inside subqueries, CTEs, DML or views. A CTE named like the table or alias
-  shadows it (no whole-row rewrite). A bare table name that is not a real column of that
-  table, used in a join, set operation, `GROUP BY`, `HAVING` or `DISTINCT ON`, is `0A000`
+  row or cast in the SELECT list (`0A000` for any other operand). The name of any other
+  relation is its row as well, in subqueries too: a joined table, a derived table, a CTE, or
+  `VALUES` with an alias. Such a row is a record that carries the names of its columns, so
+  `row_to_json(x)` and `json_agg(x)` use them as keys. A column of that name wins. A table
+  that an outer join may leave without a row gives NULL there; for another relation in that
+  place the row is `0A000`. A bare table name that is not a real column of that table, used
+  over a single table in a set operation, `GROUP BY`, `HAVING` or `DISTINCT ON`, is `0A000`
   (PostgreSQL accepts these; Cassie reports the limit instead of a missing column).
 - Table DDL keeps the row type in sync: `ADD COLUMN`, `RENAME COLUMN`, `RENAME TO` and
   `SET SCHEMA` re-embed the derived descriptor; stored values read the added column as
@@ -532,10 +535,9 @@ The code and its regressions are authored; they have not been compiled or execut
   - in `ORDER BY` and `GROUP BY` a bare name that matches an output alias is that output
     column, even when it is also the table's name; `DISTINCT ON` still reports `0A000`. A
     whole-row name inside a window's arguments, `PARTITION BY` or `ORDER BY` is `0A000`;
-  - the alias of a derived table is its row when every output column name is evident
-    (explicit names, aliases, or `*` over one table): `SELECT x FROM (SELECT a, b FROM t) x`
-    returns the anonymous record `(a,b)`. A derived column named like the alias wins. Other
-    shapes, and the alias of a table function, are not rewritten;
+  - the alias of a derived table is its row: `SELECT x FROM (SELECT a, b FROM t) x` returns
+    the record `(a,b)`, whose fields are `a` and `b`. A derived column named like the alias
+    wins;
   - a table cannot gain a column of its own row type, directly or through a composite type
     or another table's row type (`42P16`), for `ADD COLUMN` and `ALTER COLUMN ... TYPE`;
   - views keep their definition as SQL text and bind types and attributes by name, so

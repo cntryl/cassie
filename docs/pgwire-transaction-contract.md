@@ -557,7 +557,9 @@ writes every other row as the transaction last left it:
   changed the proposed row, the transaction deleted a proposed row or gave it
   another key while its first key was taken and another row has to be repeated,
   a child row refers to the proposed row's key that the committed row does not
-  have, or another open transaction owns the committed row.
+  have, or another open transaction owns the committed row. The same holds when
+  the action has a subquery and the transaction changed any schema after the
+  upsert: names in the subquery may stand for other columns by then.
 - A conflict on a key that no upsert of the row proposed, or that its
   `ON CONFLICT` clause does not name, returns `23505`.
 - An upsert that finds the committed row while the transaction still holds its

@@ -125,6 +125,9 @@ pub(crate) struct OwnedConflictIntent {
     /// How often the row had been staged before this upsert, and after it. A
     /// gap between two intents of a row is a change that no intent repeats.
     pub(crate) versions: std::ops::Range<u64>,
+    /// The version of the catalog that the transaction had changed for itself
+    /// before this upsert, if any.
+    pub(crate) catalog_version: Option<u64>,
     pub(crate) source: Arc<SharedConflictSource>,
     memory: QueryMemoryReservation,
 }
@@ -135,6 +138,7 @@ impl OwnedConflictIntent {
         provisional_id: &str,
         payload: &serde_json::Value,
         versions: std::ops::Range<u64>,
+        catalog_version: Option<u64>,
         controls: &QueryExecutionControls,
     ) -> Result<Arc<Self>, CassieError> {
         let memory =
@@ -143,6 +147,7 @@ impl OwnedConflictIntent {
             provisional_id: provisional_id.to_owned(),
             payload: payload_text(payload)?,
             versions,
+            catalog_version,
             source: Arc::clone(source),
             memory,
         }))
@@ -191,6 +196,7 @@ impl OwnedConflictIntent {
             provisional_id: self.provisional_id.clone(),
             payload,
             versions: self.versions.clone(),
+            catalog_version: self.catalog_version,
             source,
             memory,
         }))
@@ -262,9 +268,17 @@ impl ConflictIntents {
         provisional_id: &str,
         payload: &serde_json::Value,
         versions: std::ops::Range<u64>,
+        catalog_version: Option<u64>,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
-        let intent = OwnedConflictIntent::new(source, provisional_id, payload, versions, controls)?;
+        let intent = OwnedConflictIntent::new(
+            source,
+            provisional_id,
+            payload,
+            versions,
+            catalog_version,
+            controls,
+        )?;
         self.extend(std::slice::from_ref(&intent), Some(controls))
     }
 

@@ -776,9 +776,15 @@ impl CassieSession {
     ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        transaction
-            .conflict_intents
-            .stage(source, provisional_id, payload, versions, controls)
+        let catalog_version = transaction.catalog_overlay.as_ref().map(Catalog::version);
+        transaction.conflict_intents.stage(
+            source,
+            provisional_id,
+            payload,
+            versions,
+            catalog_version,
+            controls,
+        )
     }
 
     /// How often row `id` has been staged since this transaction proposed it,

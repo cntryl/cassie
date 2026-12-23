@@ -10,7 +10,7 @@ use super::conflict::{find_insert_conflict_row_id, is_arbiter, reserve_key_works
 use super::conflict_update::execute_insert_conflict_update;
 use super::{Cassie, CassieSession, Expr, InsertExecutionContext, QueryError};
 use crate::app::{OwnedConflictIntent, TransactionRowChange, UniqueRule};
-use crate::sql::ast::InsertConflictAction;
+use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
@@ -246,7 +246,8 @@ impl ConflictResolution<'_> {
     /// Repeating an upsert puts the whole transaction after the one that
     /// committed the row. No row may then need the opposite order: neither a
     /// duplicate that another statement changed, nor a row that the transaction
-    /// deleted or gave another key while its first key was taken.
+    /// deleted or gave another key while its first key was taken. The upsert
+    /// must also still mean what it meant when it ran.
     fn refuse_unrepeatable_rows(
         &self,
         intents: &[Arc<OwnedConflictIntent>],
@@ -257,10 +258,11 @@ impl ConflictResolution<'_> {
             let Some(row) = rows.get(&row_of(intent)) else {
                 continue;
             };
-            if row.is_duplicate && row.is_repeatable() {
+            let is_repeated = row.is_duplicate && row.is_repeatable();
+            if is_repeated && !self.subquery_may_have_changed(intent) {
                 continue;
             }
-            if self.meets_committed_row(intent)? {
+            if is_repeated || self.meets_committed_row(intent)? {
                 return Err(concurrent_insert(row_of(intent).0).into());
             }
             if row.is_duplicate && moved.is_none() {
@@ -274,6 +276,14 @@ impl ConflictResolution<'_> {
             None => None,
         };
         violation.map_or(Ok(()), |violation| Err(violation.into()))
+    }
+
+    /// Whether the transaction changed the catalog after an upsert whose action
+    /// has a subquery. A rename does not reach the names in the subquery, so
+    /// they can stand for other columns or tables by now.
+    fn subquery_may_have_changed(&self, intent: &OwnedConflictIntent) -> bool {
+        action_has_subquery(&intent.source.statement)
+            && intent.catalog_version != self.session.transaction_catalog_version()
     }
 
     /// Whether the upsert would find a committed row if it ran now.
@@ -367,6 +377,24 @@ impl ConflictResolution<'_> {
                 error => error,
             })
     }
+}
+
+fn action_has_subquery(statement: &InsertStatement) -> bool {
+    let Some(on_conflict) = statement.on_conflict.as_ref() else {
+        return false;
+    };
+    let InsertConflictAction::DoUpdate {
+        assignments,
+        filter,
+    } = &on_conflict.action
+    else {
+        return false;
+    };
+    !on_conflict.update_row_subqueries.is_empty()
+        || assignments
+            .iter()
+            .any(|(_, value)| value.contains_subquery())
+        || filter.as_ref().is_some_and(Expr::contains_subquery)
 }
 
 fn concurrent_insert(table: &str) -> CassieError {

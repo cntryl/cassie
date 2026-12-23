@@ -341,7 +341,7 @@ fn semantics(runner: &mut CassieStressRunner) {
             )
         },
         |(a, b)| compare_values(a, b),
-        |order| assert_eq!(order, Ordering::Equal),
+        |order| assert_eq!(order, Ordering::Greater),
     );
 }
 

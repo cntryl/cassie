@@ -160,7 +160,14 @@ pub(super) fn bind_mutation_source(
         on: Expr::BoolLiteral(true),
         using: Vec::new(),
     };
-    let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?;
+    // Binding renamed the source's relations; the statement still names them.
+    let named = fields.iter().map(|field| FieldSchema {
+        name: field.qualified_name(),
+        data_type: field.data_type.clone(),
+        nullable: true,
+    });
+    let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?
+        .with_extra_fields(named.collect());
     let ambiguous = catalog
         .get_schema(table)
         .map_or_else(HashSet::new, |schema| {
@@ -479,13 +486,14 @@ pub(super) fn bind_returning(
     source: Option<&MutationSource>,
     scope: &JoinedScope,
     catalog: &Catalog,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     super::ambiguity::check_returning(returning, &scope.ambiguous, catalog)?;
     expand_returning_wildcard(returning, target, source);
     for item in returning.iter() {
         scope.types.item(item)?;
     }
-    Ok(())
+    super::super::boolean_bindings::validate_items(returning, &scope.types, catalog, context)
 }
 
 /// Whether `name` is the wildcard of `relation`, or a bare one whose qualifier
@@ -628,6 +636,7 @@ pub(in crate::sql::binder) fn bind_merge(
         Some(&statement.source),
         &scope,
         catalog,
+        context,
     )?;
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
     statement.alias = Some(qualifier);

@@ -1,43 +1,15 @@
-use crate::sql::ast::{BinaryOp, Expr, SelectItem, SelectStatement};
+use crate::sql::ast::{BinaryOp, Expr, SelectStatement};
 use cassie_catalog::CollectionSchema;
+use cassie_runtime::CassieError;
 
-pub(super) fn rewrite_select(select: &mut SelectStatement, fields: &crate::sql::FieldTypeMap) {
-    for item in &mut select.projection {
-        match item {
-            SelectItem::Expr { expr, .. } => rewrite(expr, fields),
-            SelectItem::Function { function, .. } => {
-                for argument in function.expressions_mut() {
-                    rewrite(argument, fields);
-                }
-            }
-            SelectItem::WindowFunction { function, .. } => {
-                for expression in function
-                    .args
-                    .iter_mut()
-                    .chain(function.filter.as_deref_mut())
-                    .chain(&mut function.partition_by)
-                {
-                    rewrite(expression, fields);
-                }
-                for order in &mut function.order_by {
-                    rewrite(&mut order.expr, fields);
-                }
-            }
-            SelectItem::Wildcard | SelectItem::Column { .. } => {}
-        }
-    }
-    for expression in select
-        .filter
-        .iter_mut()
-        .chain(&mut select.having)
-        .chain(&mut select.group_by)
-        .chain(&mut select.distinct_on)
-    {
+pub(super) fn rewrite_select(
+    select: &mut SelectStatement,
+    fields: &crate::sql::FieldTypeMap,
+) -> Result<(), CassieError> {
+    super::clauses::try_visit(select, &mut |expression| {
         rewrite(expression, fields);
-    }
-    for order in &mut select.order {
-        rewrite(&mut order.expr, fields);
-    }
+        Ok(())
+    })
 }
 
 pub(super) fn rewrite_filter(filter: Option<&mut Expr>, schema: &CollectionSchema) {

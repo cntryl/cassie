@@ -197,19 +197,7 @@ pub(super) fn validate_select(
     context: &BindingContext,
     outer: &super::CteScope,
 ) -> Result<(), CassieError> {
-    let schemas = outer
-        .iter()
-        .map(|(name, binding)| {
-            (
-                name.clone(),
-                crate::types::Schema {
-                    fields: binding.row_fields.clone(),
-                },
-            )
-        })
-        .collect();
-    let types = ResultTypes::for_scope(&select.source, &select.ctes, catalog, context, &schemas)?
-        .with_controls(outer.controls());
+    let types = ResultTypes::for_cte_scope(&select.source, &select.ctes, catalog, context, outer)?;
     validate_select_with_types(select, &types, catalog, context)
 }
 
@@ -232,6 +220,7 @@ pub(super) fn validate_select_with_types(
         match item {
             SelectItem::Expr { expr, .. } => validate_expression(expr, types, catalog, context)?,
             SelectItem::Function { function, .. } => {
+                super::typed_constants::rewrite_arguments(function, types, catalog)?;
                 for argument in function.expressions_mut() {
                     validate_expression(argument, types, catalog, context)?;
                 }
@@ -496,6 +485,7 @@ fn validate_expression(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     super::function_casts::lower_expression(expr, types)?;
+    super::typed_constants::rewrite(expr, types, catalog)?;
     match expr {
         Expr::RowCompare(comparison) => {
             for field in comparison.left.iter_mut().chain(&mut comparison.right) {
@@ -609,7 +599,6 @@ fn validate_binary(
     ) {
         validate_collation_pair(left, right)?;
         null_safe_comparison::qualify(op, left, right, types)?;
-        super::unknown_literals::coerce_array_pair(left, right, types);
         catalog_oid_operands::bind_pair(left, right, types);
         enum_operands::qualify_pair(op, left, right, types)?;
         canonicalize_boolean_pair(left, right, types)?;

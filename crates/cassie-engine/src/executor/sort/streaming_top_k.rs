@@ -1,5 +1,4 @@
 //! Keep a bounded window of leased rows from a controlled source.
-use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
@@ -43,38 +42,6 @@ impl<'a> StreamingTopK<'a> {
     pub(crate) fn push(&mut self, row: BatchRow) -> Result<(), QueryError> {
         let candidate = self.admit_candidate(row)?;
         push_top_candidate(&mut self.candidates, self.max_candidates.get(), candidate);
-        Ok(())
-    }
-
-    // A source walking a different order needs to detect ties that could
-    // change the page. A discarded peer matters only while its key remains
-    // the cutoff: once that key is displaced, it can never enter the page.
-    pub(crate) fn push_reordered(
-        &mut self,
-        row: BatchRow,
-        cutoff_has_tie: &mut bool,
-    ) -> Result<(), QueryError> {
-        let candidate = self.admit_candidate(row)?;
-        if self.candidates.len() < self.max_candidates.get() {
-            self.candidates.push(candidate);
-            return Ok(());
-        }
-        let worst = self
-            .candidates
-            .peek()
-            .expect("a full top-k heap is nonempty");
-        match compare_top_candidates(&candidate, worst) {
-            Ordering::Less => {
-                let previous = self.candidates.pop().expect("the prior cutoff exists");
-                self.candidates.push(candidate);
-                *cutoff_has_tie = self
-                    .candidates
-                    .peek()
-                    .is_some_and(|cutoff| compare_top_candidates(&previous, cutoff).is_eq());
-            }
-            Ordering::Equal => *cutoff_has_tie = true,
-            Ordering::Greater => {}
-        }
         Ok(())
     }
 
@@ -128,24 +95,6 @@ impl<'a> StreamingTopK<'a> {
     ) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
         let ranked = self.rank()?;
         self.take_rows(ranked)
-    }
-
-    pub(crate) fn into_unambiguous_rows(
-        mut self,
-        cutoff_has_tie: bool,
-    ) -> Result<Option<(Vec<BatchRow>, QueryMemoryReservation)>, QueryError> {
-        self.controls.check_interruption()?;
-        if cutoff_has_tie {
-            return Ok(None);
-        }
-        let ranked = self.rank()?;
-        for pair in ranked.windows(2) {
-            self.controls.check_interruption()?;
-            if compare_top_candidates(&pair[0], &pair[1]).is_eq() {
-                return Ok(None);
-            }
-        }
-        self.take_rows(ranked).map(Some)
     }
 
     fn rank(&mut self) -> Result<Vec<TopCandidate>, QueryError> {

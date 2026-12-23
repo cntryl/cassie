@@ -190,7 +190,7 @@ B is the comparison point for additional changes.
 | Compare normalized text directly | At least 20% lower median time for short and long text comparisons, and 10% lower for 128- and 1,024-value extrema batches | Aim for 5% lower median latency in the embedded text aggregate |
 
 An empty lease keeps its tracker identity and can grow against the same
-limits. Text comparison keeps legacy and fixed-width timestamp ordering.
+limits. Text compares as text, also when it is shaped like a timestamp.
 Keep a candidate when at least five of six alternating pairs show an
 improvement on the affected workload and the paired median reduction is
 above 5% and twice the median absolute deviation of the paired changes.

@@ -123,7 +123,8 @@ rows in the same way.
   and tests of a boolean column use the index as well. Two indexes are combined
   when that leaves fewer rows to fetch.
 - `ORDER BY key LIMIT n` follows an index on the key and applies the other
-  conditions to each row it meets, until it has enough of them. This includes
+  conditions to each row it meets, until it has enough of them. The key can be
+  text, which sorts by its bytes. This includes
   pages that start with a row comparison, such as
   `WHERE (score, id) > ($1, $2) AND status = 'paid' ORDER BY score, id LIMIT 20`.
   When hardly any row passes, it stops looking and sorts the table instead.

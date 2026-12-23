@@ -128,21 +128,18 @@ mod tests {
     }
 
     #[test]
-    fn should_order_equivalent_timestamp_formats_by_instant() {
+    fn should_compare_timestamp_shaped_text_as_text() {
         // Arrange
-        let legacy_whole = Value::String("2024-01-01T12:00:00Z".to_string());
-        let fixed_whole = Value::String("2024-01-01T12:00:00.000000Z".to_string());
-        let fractional = Value::String("2024-01-01T12:00:00.500000Z".to_string());
+        let whole = Value::String("2024-01-01T12:00:00Z".to_string());
+        let zero_fraction = Value::String("2024-01-01T12:00:00.000000Z".to_string());
 
         // Act
-        let whole_before_fraction = compare_values(&legacy_whole, &fractional);
-        let fraction_after_whole = compare_values(&fractional, &legacy_whole);
-        let same_instant = SemanticKey::single(&legacy_whole) == SemanticKey::single(&fixed_whole);
+        let ordering = compare_values(&whole, &zero_fraction);
+        let same_key = SemanticKey::single(&whole) == SemanticKey::single(&zero_fraction);
 
         // Assert
-        assert_eq!(whole_before_fraction, Ordering::Less);
-        assert_eq!(fraction_after_whole, Ordering::Greater);
-        assert!(same_instant);
+        assert_eq!(ordering, Ordering::Greater);
+        assert!(!same_key);
     }
 
     #[test]

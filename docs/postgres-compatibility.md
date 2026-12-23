@@ -196,6 +196,10 @@ For example, `SELECT $1 AS flag WHERE $1` with OID 0/705 must fail Parse with
 `SELECT $1 AS value WHERE FALSE` with unknown input must describe TEXT output.
 A qualified declared/cast/metadata-known TEXT Boolean operand must fail with
 `42804`; a direct string literal still uses contextual Boolean literal coercion.
+A direct string literal compared with a value of a known type takes that type in
+every clause, join condition and write: `id = '7'`, or a UUID in capitals. A
+`NUMERIC(p, s)` column does not round the literal to its scale. Text is compared
+as text, also when it is shaped like a timestamp.
 The new diagnostics do not replace every existing planner `42601` category.
 
 Column types for this fold require an exact namespace match or a verified

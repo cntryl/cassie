@@ -5,7 +5,7 @@ use super::{
     validate_expression_in_scope, validate_expression_operand_families,
     validate_expression_references, validate_functions, validate_order_by_references,
     validate_projection_references, validate_select_operand_families, virtual_views,
-    BindingContext, Catalog, CteQuery, CteScope, DataType, Expr, FieldSchema, HashMap, HashSet,
+    BindingContext, Catalog, CteQuery, CteScope, DataType, FieldSchema, HashMap, HashSet,
     QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
@@ -76,10 +76,7 @@ pub(super) fn bind_select_with_lateral_fields(
 
     let field_types =
         crate::sql::source_field_type_map_with_ctes(&select.source, &select.ctes, catalog);
-    if let Some(filter) = select.filter.as_mut() {
-        canonicalize_typed_predicate_literals(filter, &field_types)?;
-    }
-    super::json_predicates::rewrite_select(&mut select, &field_types);
+    super::json_predicates::rewrite_select(&mut select, &field_types)?;
     super::enum_literals::rewrite_select(&mut select, &field_types)?;
     super::case_unify::unify_select_case_results(&mut select, &field_types);
     super::boolean_contexts::qualify_declared_boolean_functions(&mut select, catalog, context)?;
@@ -123,158 +120,6 @@ fn bind_set_operand(
     }));
     super::set_width::validate_set_operand_widths(select, catalog)?;
     super::set_width::validate_set_operand_types(select, catalog, context, scope)
-}
-
-pub(super) fn canonicalize_typed_predicate_literals(
-    expr: &mut Expr,
-    field_types: &crate::sql::FieldTypeMap,
-) -> Result<(), CassieError> {
-    super::unknown_literals::coerce(expr, field_types);
-    match expr {
-        Expr::RowCompare(comparison) => {
-            for field in comparison.left.iter_mut().chain(&mut comparison.right) {
-                canonicalize_typed_predicate_literals(field, field_types)?;
-            }
-            Ok(())
-        }
-        Expr::Case {
-            operand,
-            branches,
-            else_expr,
-        } => {
-            if let Some(operand) = operand {
-                canonicalize_typed_predicate_literals(operand, field_types)?;
-            }
-            for (when, then) in branches {
-                canonicalize_typed_predicate_literals(when, field_types)?;
-                canonicalize_typed_predicate_literals(then, field_types)?;
-            }
-            if let Some(else_expr) = else_expr {
-                canonicalize_typed_predicate_literals(else_expr, field_types)?;
-            }
-            Ok(())
-        }
-        Expr::Binary { left, right, .. } => {
-            canonicalize_column_literal_pair(left, right, field_types)?;
-            canonicalize_typed_predicate_literals(left, field_types)?;
-            canonicalize_typed_predicate_literals(right, field_types)
-        }
-        Expr::InList { expr, values, .. } => {
-            for value in values.iter_mut() {
-                canonicalize_column_literal_pair(expr, value, field_types)?;
-                canonicalize_typed_predicate_literals(value, field_types)?;
-            }
-            canonicalize_typed_predicate_literals(expr, field_types)
-        }
-        Expr::Between {
-            expr, low, high, ..
-        }
-        | Expr::Like {
-            expr,
-            pattern: low,
-            escape: high,
-            ..
-        } => {
-            canonicalize_column_literal_pair(expr, low, field_types)?;
-            canonicalize_column_literal_pair(expr, high, field_types)?;
-            canonicalize_typed_predicate_literals(expr, field_types)?;
-            canonicalize_typed_predicate_literals(low, field_types)?;
-            canonicalize_typed_predicate_literals(high, field_types)
-        }
-        Expr::ArraySubscript { array, subscripts } => {
-            canonicalize_typed_predicate_literals(array, field_types)?;
-            for subscript in subscripts {
-                match subscript {
-                    crate::sql::ast::ArraySubscript::Index(index) => {
-                        canonicalize_typed_predicate_literals(index, field_types)?;
-                    }
-                    crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
-                        for bound in lower.iter_mut().chain(upper) {
-                            canonicalize_typed_predicate_literals(bound, field_types)?;
-                        }
-                    }
-                }
-            }
-            Ok(())
-        }
-        Expr::IsNull { expr, .. }
-        | Expr::TruthTest { expr, .. }
-        | Expr::Not { expr }
-        | Expr::Cast { expr, .. }
-        | Expr::Collate { expr, .. }
-        | Expr::UnaryNumeric { expr, .. }
-        | Expr::IntegerNegate { expr, .. } => {
-            canonicalize_typed_predicate_literals(expr, field_types)
-        }
-        Expr::Function(function) => {
-            for argument in function.expressions_mut() {
-                canonicalize_typed_predicate_literals(argument, field_types)?;
-            }
-            Ok(())
-        }
-        Expr::Subquery(subquery) => {
-            for operand in subquery.operands_mut() {
-                canonicalize_typed_predicate_literals(operand, field_types)?;
-            }
-            Ok(())
-        }
-        Expr::Column(_)
-        | Expr::StringLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::IntegerLiteral(_)
-        | Expr::NumericLiteral(_)
-        | Expr::BoolLiteral(_)
-        | Expr::Null
-        | Expr::Param(_)
-        | Expr::Exists(_) => Ok(()),
-    }
-}
-
-fn canonicalize_column_literal_pair(
-    left: &mut Expr,
-    right: &mut Expr,
-    field_types: &crate::sql::FieldTypeMap,
-) -> Result<(), CassieError> {
-    let (
-        (Expr::Column(column), Expr::StringLiteral(literal))
-        | (Expr::StringLiteral(literal), Expr::Column(column)),
-    ) = ((left, right),)
-    else {
-        return Ok(());
-    };
-    match crate::sql::field_type_for_column(field_types, column) {
-        Some(DataType::Uuid) => {
-            *literal = uuid::Uuid::parse_str(literal)
-                .map_err(|_| CassieError::Planner(format!("invalid UUID literal '{literal}'")))?
-                .to_string();
-        }
-        Some(DataType::Bytea) => {
-            let digits = literal.strip_prefix("\\x").ok_or_else(|| {
-                CassieError::Planner(format!("invalid BYTEA literal '{literal}'"))
-            })?;
-            if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(CassieError::Planner(format!(
-                    "invalid BYTEA literal '{literal}'"
-                )));
-            }
-            *literal = format!("\\x{}", digits.to_ascii_lowercase());
-        }
-        Some(DataType::Date) => {
-            *literal = crate::types::temporal::canonical_date(literal)
-                .map_err(|_| CassieError::Planner(format!("invalid DATE literal '{literal}'")))?;
-        }
-        Some(DataType::Time) => {
-            *literal = crate::types::temporal::canonical_time(literal)
-                .map_err(|_| CassieError::Planner(format!("invalid TIME literal '{literal}'")))?;
-        }
-        Some(DataType::Timestamp) => {
-            *literal = crate::types::temporal::canonical_timestamp(literal).map_err(|_| {
-                CassieError::Planner(format!("invalid TIMESTAMP literal '{literal}'"))
-            })?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn validate_bound_select_references(
@@ -718,8 +563,8 @@ fn validate_join_source(
         )?;
     }
     let field_types = crate::sql::source_field_type_map(joined, catalog);
-    let types = super::coalesce_results::ResultTypes::for_source(joined, &[], catalog, context)?
-        .with_controls(scope.controls());
+    let types =
+        super::coalesce_results::ResultTypes::for_cte_scope(joined, &[], catalog, context, scope)?;
     if let QuerySource::Join { on, .. } = joined {
         super::boolean_contexts::validate_predicate(on, &types, "JOIN ON", catalog, context)?;
         validate_expression_operand_families(on, &field_types)?;
@@ -893,51 +738,4 @@ fn bind_collection_source(
     Ok(QuerySource::Collection(
         IdentifierPath::parse(&resolved).map_err(CassieError::Planner)?,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{canonicalize_column_literal_pair, DataType, Expr};
-
-    #[test]
-    fn should_canonicalize_temporal_string_predicate_literals() {
-        // Arrange
-        let field_types = crate::sql::FieldTypeMap::from([
-            ("d".to_string(), DataType::Date),
-            ("t".to_string(), DataType::Time),
-            ("ts".to_string(), DataType::Timestamp),
-        ]);
-        let mut date_column = Expr::Column("d".to_string());
-        let mut date_literal = Expr::StringLiteral("2024-1-1".to_string());
-        let mut time_column = Expr::Column("t".to_string());
-        let mut time_literal = Expr::StringLiteral("12:00:00.000".to_string());
-        let mut timestamp_column = Expr::Column("ts".to_string());
-        let mut timestamp_literal = Expr::StringLiteral("2024-01-01 12:00:00".to_string());
-
-        // Act
-        canonicalize_column_literal_pair(&mut date_column, &mut date_literal, &field_types)
-            .expect("canonicalize DATE literal");
-        canonicalize_column_literal_pair(&mut time_column, &mut time_literal, &field_types)
-            .expect("canonicalize TIME literal");
-        canonicalize_column_literal_pair(
-            &mut timestamp_column,
-            &mut timestamp_literal,
-            &field_types,
-        )
-        .expect("canonicalize TIMESTAMP literal");
-
-        // Assert
-        let Expr::StringLiteral(date_literal) = date_literal else {
-            panic!("DATE predicate literal should remain a string");
-        };
-        let Expr::StringLiteral(time_literal) = time_literal else {
-            panic!("TIME predicate literal should remain a string");
-        };
-        let Expr::StringLiteral(timestamp_literal) = timestamp_literal else {
-            panic!("TIMESTAMP predicate literal should remain a string");
-        };
-        assert_eq!(date_literal, "2024-01-01");
-        assert_eq!(time_literal, "12:00:00");
-        assert_eq!(timestamp_literal, "2024-01-01T12:00:00.000000Z");
-    }
 }

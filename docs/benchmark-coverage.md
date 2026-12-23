@@ -238,7 +238,7 @@ the benchmark counts, full paired outcomes and final optimization decision.
 | Value rendering bounds, `result/rendering` | `result::try_push_values`, server result framing | `runtime_native_{numeric,timestamp,real}_bound` | `runtime_{typed_numeric,typed_temporal,complex_result,typed_denied}` | Typed projection | Narrow and wide plain, native numeric, temporal and binary metadata. Expected text including timezone and failure before allocation | Measured | Formatting kernels under `TypedValue` belong to core. Runtime owns bounds and publication |
 | Result row ownership, cloning, metadata and growth, `result`, `column` | engine/executor/execution/result, app/transport/portal, runtime/execution_result_cache | `runtime_clone_result`, `runtime_column_{text,enum_array}` | `runtime_plain_{mixed,wide}`, `runtime_exposure_{shared,foreign}`, `runtime_{rebuild_result,complex_result}` | Generated LIMIT, retained projection, typed projection | Small and large sets, NULLs, wide rows, exact budgets, same tracker and cross-pool, retained peak and complete release | Measured | Actual portal scheduling and framing live outside runtime |
 | Parameter shape and value fingerprint, `cache/identity` | engine/app/query_cache_keys and plan lookup | `runtime_parameter_shape`, `runtime_hash_*`, `runtime_plan_key_hash` | Existing engine cache owner | — | Primitive values, long text, nested arrays and JSON, stable semantic keys, exact parameter shapes. Engine Tier 2 uses prebuilt keys | Measured | SQL fingerprints, authorization and search path policies belong to the engine |
-| Result residency, recency, eviction, invalidation and pressure, `cache/execution_result` | engine/runtime/execution_result_cache, execution-controls reclaim | `runtime_cache_{hit,miss,recent,oldest}` | `runtime_cache_{lru,reclaim,capacity}`, engine result-hit control | — | Different recency positions, reused payloads, staleness and separate structural ownership. Compare hit/miss counters, result answers, readiness and live charge | Verified recency optimization | Tier 3 keeps result caching disabled. Concurrent fills own same-key replacement because ordinary hits return before store. Engine plan-cache recency is tracked in #1873 |
+| Result residency, recency, eviction, invalidation and pressure, `cache/execution_result` | engine/runtime/execution_result_cache, execution-controls reclaim | `runtime_cache_{hit,miss,recent,oldest}` | `runtime_cache_{lru,reclaim,capacity}`, engine result-hit control | — | Different recency positions, reused payloads, staleness and separate structural ownership. Compare hit/miss counters, result answers, readiness and live charge | Verified recency optimization | Tier 3 keeps result caching disabled. Concurrent fills own same-key replacement because ordinary hits return before store. Engine plan-cache recency was fixed in #1964; the remaining plan-cache measurements are in #1871 |
 | Deduplicate result backing when reporting cache footprint, `cache/execution_result::retained_bytes` | engine/runtime/snapshot_metrics | — | Ownership oracle in cache cases | — | Shared and separately admitted backing, key memory and directory capacity | Excluded | Only the engine metrics snapshot calls it in production. The cache workloads check its totals outside timed lookup and store |
 | Cancellation, resource and deadline conversion, `controls/execution*`, `request/control_state`, `request/lane_checks` | engine/app/query_lifecycle, executor batch scans and pgwire delegates | `runtime_lane_*`, `runtime_rest_deadline`, `runtime_query_{reserve,refusal}` | `runtime_result_canceled`, `runtime_typed_denied` | Retained projection and typed projection | Ready, canceled, expired query and expired REST controls. Check exact errors and any partial bytes. Core owns timer retirement | Measured | Scheduling and notification latency belong to integration |
 | Statement-local proofs, counters, read binding and phase diagnostics, `statement`, `controls/statement*`, `request/{partial_explain,memory_observation,temporal_slot}` | engine source joins, ordered scans, query lifecycle and EXPLAIN | `runtime_statement_read`, `runtime_storage_counter` | `runtime_{statement_snapshot,explain_denied}`, engine statement pipeline | Checked EXPLAIN evidence | Ordered joins, read snapshots, memory refusal and temporal context. Compare independent counters and exact reporting | Measured | Snapshot creation depends on storage and engine. Timezone logic belongs to core |
@@ -394,8 +394,8 @@ acceleration path even when it reuses a parsed statement. Its exact aggregate
 and scan and fallback checks retain their existing owner.
 
 Keep parser, identifier and end-to-end operations distinct in the report.
-Issue [#1855](https://github.com/cntryl/cassie/issues/1855) owns repeated
-simple-wire parsing in the engine and protocol path.
+Issue [#1871](https://github.com/cntryl/cassie/issues/1871) owns the
+remaining repeated parsing in the engine and protocol path.
 
 ### SQL optimization targets
 
@@ -1289,10 +1289,10 @@ campaign covers primary column tables.
 | Retrieval sidecars and metadata, adapter::vector_indexes, fulltext_retrieval, time_series_indexes, graph_catalog_entries and cardinality_stats | Retrieval, ordered time-series scans, graph scans and statistics | Existing codec and retrieval kernels | Existing retrieval and catalog subsystems | Accepted search, vector, graph, time-series and maintenance workloads | Independent result and candidate checks, fallback and source generation | Associated | Algorithm, ranking and optimizer changes belong to their owning crates |
 | Lifecycle, layout and recovery, adapter::core, databases, storage_compatibility and verification | Open or retire families, cleanup, reopen and recovery | — | Native storage lifecycle tests | Replay durability and existing recovery profiles | Real persisted layout, reopen and exact committed state | Associated | Restart, cloud, corruption and writer handoff require their own environments and tests |
 
-Issues [#1862](https://github.com/cntryl/cassie/issues/1862),
-[#1863](https://github.com/cntryl/cassie/issues/1863) and
-[#1872](https://github.com/cntryl/cassie/issues/1872) cover separate
-read, executor and write orchestration work. The published parent
+[#1986](https://github.com/cntryl/cassie/pull/1986) made the rows of a cursor
+share one storage scan. Issues [#1867](https://github.com/cntryl/cassie/issues/1867) and
+[#1872](https://github.com/cntryl/cassie/issues/1872) cover the
+remaining read and write orchestration tests. The published parent
 lookup in [#1914](https://github.com/cntryl/cassie/pull/1914) stays fixed.
 
 ### Storage optimization targets
@@ -1392,11 +1392,9 @@ row_not_false. Its existing preflight runs against the timed fixture,
 so plans and lanes may already be warm. The separate embedded executor fixture verifies merge
 strategy and exact matched rows with 8,192 lower distinct keys and a
 512-row duplicate run at the match key. Its timed engine is fresh from
-seeding. Issues [#1674](https://github.com/cntryl/cassie/issues/1674),
-[#1602](https://github.com/cntryl/cassie/issues/1602),
-[#1862](https://github.com/cntryl/cassie/issues/1862) and
-[#1863](https://github.com/cntryl/cassie/issues/1863) concern separate
-feature or orchestration scopes.
+seeding. Issues [#1674](https://github.com/cntryl/cassie/issues/1674) and
+[#1602](https://github.com/cntryl/cassie/issues/1602) concern separate
+feature scopes.
 
 ### Executor optimization targets
 

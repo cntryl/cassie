@@ -541,6 +541,69 @@ fn should_refuse_commit_when_another_open_transaction_owns_the_committed_row() {
     assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 101)]);
 }
 
+const PAIRS: &str =
+    "CREATE TABLE pairs (tenant INT, day DATE, a INT, b INT, PRIMARY KEY (tenant, day))";
+const RATES: [&str; 2] = [
+    "CREATE TABLE rates (a INT, b INT)",
+    "INSERT INTO rates VALUES (100, 200)",
+];
+const PAIR_FROM_ITSELF: &str = "INSERT INTO pairs VALUES (7, '2026-12-23', 1, 2) \
+     ON CONFLICT (tenant, day) DO UPDATE SET (a, b) = (SELECT p.a + 1, p.b + 1 FROM pairs p)";
+const PAIR_FROM_RATES: &str = "INSERT INTO pairs VALUES (7, '2026-12-23', 1, 2) \
+     ON CONFLICT (tenant, day) DO UPDATE SET a = (SELECT r.a FROM rates r)";
+
+#[test]
+fn should_repeat_an_action_with_a_subquery_against_the_committed_row() {
+    for (upsert, a, b) in [(PAIR_FROM_ITSELF, 11, 21), (PAIR_FROM_RATES, 100, 20)] {
+        // Arrange
+        let race = Race::new(&[PAIRS, RATES[0], RATES[1]]);
+
+        // Act
+        let committed = race.commit(
+            &[upsert],
+            &["INSERT INTO pairs VALUES (7, '2026-12-23', 10, 20)"],
+        );
+
+        // Assert
+        assert_eq!(committed, Ok(()), "{upsert}");
+        assert_eq!(
+            race.rows("SELECT a, b FROM pairs"),
+            [vec![Value::Int64(a), Value::Int64(b)]],
+            "{upsert}"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_commit_when_the_columns_of_an_action_subquery_were_swapped_later() {
+    for (upsert, table) in [(PAIR_FROM_ITSELF, "pairs"), (PAIR_FROM_RATES, "rates")] {
+        // Arrange
+        let race = Race::new(&[PAIRS, RATES[0], RATES[1]]);
+        race.own("BEGIN");
+        race.own(upsert);
+        race.elsewhere("INSERT INTO pairs VALUES (7, '2026-12-23', 10, 20)");
+        for (from, to) in [("a", "c"), ("b", "a"), ("c", "b")] {
+            race.own(&format!("ALTER TABLE {table} RENAME COLUMN {from} TO {to}"));
+        }
+
+        // Act
+        let committed = race.finish();
+
+        // Assert
+        assert_eq!(committed, refused("40001"), "{upsert}");
+        assert_eq!(
+            race.rows("SELECT a, b FROM pairs"),
+            [vec![Value::Int64(10), Value::Int64(20)]],
+            "{upsert}"
+        );
+        assert_eq!(
+            race.rows("SELECT a, b FROM rates"),
+            [vec![Value::Int64(100), Value::Int64(200)]],
+            "{upsert}"
+        );
+    }
+}
+
 const CUSTOMERS: &str = "CREATE TABLE customers (id INT PRIMARY KEY, email TEXT)";
 const CUSTOMER_EMAIL: &str = "CREATE UNIQUE INDEX customers_email ON customers (email)";
 const INVOICES: &str = "CREATE TABLE invoices (id INT PRIMARY KEY, customer INT, \

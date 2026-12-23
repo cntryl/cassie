@@ -3,6 +3,7 @@
 
 pub mod builtin_identity;
 pub mod catalog;
+pub mod membership;
 pub mod object_identity;
 mod revisions;
 mod schemas;

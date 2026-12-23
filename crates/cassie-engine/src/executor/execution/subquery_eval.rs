@@ -16,8 +16,9 @@ use super::{
     plan_execution_env_with_parameter_oids, resolve_exists_expr, ExistsResolutionContext, Expr,
     LogicalPlan, QueryError,
 };
-use crate::sql::ast::{SubqueryExpr, SubqueryKind, SubqueryOutcome, SubqueryRows};
+use crate::sql::ast::{BinaryOp, SubqueryExpr, SubqueryKind, SubqueryOutcome, SubqueryRows};
 use crate::sql::SubqueryExprWidthError;
+use cassie_catalog::membership::MembershipIndex;
 use cassie_executor::join::subquery_cardinality::{
     single_row_limit, violates_single_row, LimitBound,
 };
@@ -131,7 +132,7 @@ fn retain_rows_observing(
     }
     // Declare the lease first so every partially retained directory drops first
     // on any error, including width and cancellation failures.
-    let memory = controls.reserve_query_memory(bytes)?;
+    let mut memory = controls.reserve_query_memory(bytes)?;
     let mut values = Vec::new();
     reserve_exact(&mut values, rows.len())?;
     for (row_index, row) in rows.into_iter().enumerate() {
@@ -151,10 +152,35 @@ fn retain_rows_observing(
         }
         values.push(fields);
     }
+    let index = membership(&values, subquery, controls, &mut memory)?;
     Ok(SubqueryRows {
         rows: values,
+        index,
         memory: Some(memory),
     })
+}
+
+/// Indexes the rows that every outer row is looked up in. Without memory for
+/// an index the rows are compared one by one.
+fn membership(
+    rows: &[Vec<crate::types::Value>],
+    subquery: &SubqueryExpr,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
+) -> Result<Option<MembershipIndex>, QueryError> {
+    let SubqueryKind::Quantified { op, all, .. } = &subquery.kind else {
+        return Ok(None);
+    };
+    let looks_up = matches!((op, all), (BinaryOp::Eq, false) | (BinaryOp::NotEq, true));
+    let width = subquery.required_width();
+    if !looks_up
+        || memory
+            .try_grow(MembershipIndex::bytes(rows, width)?)
+            .is_err()
+    {
+        return Ok(None);
+    }
+    Ok(MembershipIndex::build(rows, width, controls)?)
 }
 
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {

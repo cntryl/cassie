@@ -24,6 +24,8 @@ impl SubqueryOutcome {
 #[derive(Debug)]
 pub struct SubqueryRows {
     pub rows: Vec<Vec<Value>>,
+    /// Finds a row by its values, for the comparisons that ask for one.
+    pub index: Option<crate::membership::MembershipIndex>,
     pub memory: Option<QueryMemoryReservation>,
 }
 

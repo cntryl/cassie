@@ -7,6 +7,7 @@ use super::{
 use crate::sql::ast::{BinaryOp, Expr, RowComparisonOp, SubqueryExpr, SubqueryKind};
 use crate::sql::ast::{SubqueryOutcome, SubqueryRows};
 use crate::types::Value;
+use cassie_catalog::membership::Membership;
 
 /// The rich value of a sublink, keeping the subquery's own carrier.
 pub(super) fn value<R: RowAccess + ?Sized>(
@@ -57,7 +58,10 @@ pub(super) fn value<R: RowAccess + ?Sized>(
             ..
         } => {
             let left = operands(row, left, context)?;
-            let result = quantified(&left, op, *all, rows, context)?;
+            let result = match looked_up(&left, op, *all, &retained)? {
+                Some(result) => result,
+                None => quantified(&left, op, *all, rows, context)?,
+            };
             Ok(if *negated { result.not() } else { result }
                 .into_scalar()
                 .to_value())
@@ -108,6 +112,46 @@ fn operands<R: RowAccess + ?Sized>(
         .collect()
 }
 
+/// Answers `left = ANY (rows)` and `left <> ALL (rows)` from the index over
+/// the rows, or `None` when only comparing the rows can.
+fn looked_up(
+    left: &[ScalarValue],
+    op: &BinaryOp,
+    all: bool,
+    rows: &SubqueryRows,
+) -> Result<Option<PredicateResult>, QueryError> {
+    let Some(index) = &rows.index else {
+        return Ok(None);
+    };
+    // JSON becomes text as a value, and compares by rules of its own.
+    if left.iter().any(|left| matches!(left, ScalarValue::Json(_))) {
+        return Ok(None);
+    }
+    let values = left.iter().map(ScalarValue::to_value).collect::<Vec<_>>();
+    let found = match index.find(&values) {
+        None => return Ok(None),
+        Some(Membership::Found) => PredicateResult::True,
+        Some(Membership::Absent) => PredicateResult::False,
+        Some(Membership::Undecided) if left.len() == 1 => PredicateResult::Unknown,
+        Some(Membership::Undecided) => {
+            let mut result = PredicateResult::False;
+            for position in index.rows_with_null() {
+                let row = &rows.rows[*position];
+                if row_compare(left, RowComparisonOp::Eq, row)? == PredicateResult::Unknown {
+                    result = PredicateResult::Unknown;
+                    break;
+                }
+            }
+            result
+        }
+    };
+    match (op, all) {
+        (BinaryOp::Eq, false) => Ok(Some(found)),
+        (BinaryOp::NotEq, true) => Ok(Some(found.not())),
+        _ => Ok(None),
+    }
+}
+
 /// `left op ANY|ALL (rows)`: ANY is true when one row compares true, ALL is
 /// false when one row compares false, and an undecided NULL comparison
 /// otherwise leaves the result unknown. The empty set yields false for ANY
@@ -128,6 +172,8 @@ fn quantified(
         if let Some(controls) = context.controls {
             controls.check_interruption()?;
         }
+        #[cfg(test)]
+        tests::observe_comparison();
         let compared = if left.len() == 1 {
             let right = fields.first().map_or(ScalarValue::Null, scalar_from_value);
             binary_scalar(&left[0], op, &right)?.predicate_result()?
@@ -314,3 +360,7 @@ fn multiple_rows() -> QueryError {
 fn unresolved() -> QueryError {
     QueryError::General("subquery was not resolved before evaluation".into())
 }
+
+#[cfg(test)]
+#[path = "subquery_value_tests.rs"]
+mod tests;

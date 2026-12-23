@@ -13,23 +13,15 @@ pub(crate) fn write_ranges(
 }
 
 pub(super) fn retry_storage_write(
+    midge: &Midge,
     mut write: impl FnMut() -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {
     let mut attempts = 1_u32;
-    loop {
-        match write() {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let Some(delay) =
-                    super::super::documents::document_write_retry_delay(&error, attempts)
-                else {
-                    return Err(error);
-                };
-                attempts = attempts.saturating_add(1);
-                std::thread::sleep(delay);
-            }
-        }
+    while let Err(error) = write() {
+        std::thread::sleep(midge.document_write_retry(error, attempts)?);
+        attempts = attempts.saturating_add(1);
     }
+    Ok(())
 }
 
 pub(crate) fn should_flush_projection_output_batch(

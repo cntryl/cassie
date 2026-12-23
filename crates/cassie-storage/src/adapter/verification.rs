@@ -272,7 +272,7 @@ impl Midge {
         for (batch_index, range) in
             write_ranges(encoded_rows.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE).enumerate()
         {
-            retry_storage_write(|| {
+            retry_storage_write(self, || {
                 let mut tx = self.begin_data_rw_tx_for(&collection)?;
                 for index in range.clone() {
                     let (id, row_blob) = &encoded_rows[index];
@@ -310,7 +310,7 @@ impl Midge {
             &ranges,
         );
 
-        retry_storage_write(|| {
+        retry_storage_write(self, || {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
             for record in &ranges {
                 write_range_hash_record_to_tx(&mut tx, record)?;

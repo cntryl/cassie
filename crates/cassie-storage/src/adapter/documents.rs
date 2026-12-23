@@ -24,7 +24,6 @@ mod report;
 #[path = "documents/unique_reservations.rs"]
 mod unique_reservations;
 pub use super::projections::ReplayBatchCommit;
-pub(super) use commit::document_write_retry_delay;
 mod copy_retry;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 #[doc(hidden)]
@@ -405,12 +404,10 @@ impl Midge {
                 Err(error) if options.replay.is_some() => return Err(error),
                 Err(error) => {
                     copy_retry.record_failure(&error)?;
-                    let Some(delay) = commit::document_write_retry_delay(&error, attempts) else {
-                        return Err(error);
-                    };
-                    lost_a_race |=
-                        error.storage_retry_kind() == Some(StorageRetryKind::WriteConflict);
-                    if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
+                    let kind = error.storage_retry_kind();
+                    let delay = self.document_write_retry(error, attempts)?;
+                    lost_a_race |= kind == Some(StorageRetryKind::WriteConflict);
+                    if kind == Some(StorageRetryKind::WriteStall) {
                         let wait = std::time::Duration::from_millis(100).saturating_mul(attempts);
                         copy_retry.wait_for_write_stall(self, &database, wait)?;
                     }

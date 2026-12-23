@@ -192,10 +192,12 @@ configuration. Midge validates that the budget has room for two memtable
 generations and the transaction and compaction pools. Persistent modes also
 need SST read capacity. Cassie query and connection limits apply separately.
 
-Memory storage never flushes, so its memtables hold all of its data. Writes
-stall with `Memory budget exceeded` once the memtables of all families together
-reach twice the memtable size. The automatic size is at most 64 MiB however
-large the budget, so set `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold more.
+Memory storage never flushes, so its memtables hold all of its data: twice the
+memtable size for all families together. The automatic size is a third of the
+native budget, so memory storage can fill two thirds of it. Set
+`CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold less or more. A write that finds no
+room fails with `54000` and `memory storage is full` after a few seconds, in
+which readers may let go of superseded rows; reads continue.
 Midge frees superseded versions there only once writes reach that limit, and it keeps one
 entry for every distinct key a family has held until the family is dropped.
 `DROP DATABASE` drops the database's family, so its tables, rows and catalog

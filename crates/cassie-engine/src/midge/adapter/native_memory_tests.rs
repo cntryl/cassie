@@ -4,26 +4,26 @@ use cassie_storage::adapter::NativeMemoryConfiguration;
 use cntryl_midge::{MemoryBudget, OpenOptions};
 
 #[test]
-fn should_preserve_native_defaults_for_an_unconfigured_memory_instance() {
+fn should_let_memory_storage_fill_its_budget_with_rows() {
     // Arrange
-    let options = OpenOptions::in_memory().build().expect("native defaults");
-    let expected = NativeMemoryConfiguration {
-        mode: "memory",
-        total: options.memory_budget_bytes(),
-        memtable_limit: options.memtable_size_limit(),
-        flush_threshold: options.memtable_flush_threshold(),
-        transaction_pool: options.transaction_memory_pool_size(),
-        cloud_wal_recovery_budget_bytes: None,
+    const BUDGET: usize = 1024 * 1024 * 1024;
+    let config = CassieRuntimeConfig {
+        storage_memory_budget_bytes: Some(BUDGET),
+        ..CassieRuntimeConfig::default()
     };
 
     // Act
-    let cassie =
-        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory instance");
-    let actual = cassie.midge.native_memory_configuration();
+    let configured = Cassie::new_in_memory_with_config(config).expect("sized instance");
+    let automatic =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("instance");
 
     // Assert
-    assert_eq!(*actual, expected);
-    assert_eq!(actual.mode, "memory");
+    let configured = configured.midge.native_memory_configuration();
+    assert_eq!(configured.mode, "memory");
+    assert_eq!(configured.total, BUDGET);
+    assert_eq!(configured.memtable_limit, BUDGET / 3);
+    let automatic = automatic.midge.native_memory_configuration();
+    assert_eq!(automatic.memtable_limit, automatic.total / 3);
 }
 
 #[test]

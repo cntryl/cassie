@@ -18,6 +18,8 @@ mod fixture;
 mod default_limits;
 #[path = "everyday_queries/documents.rs"]
 mod documents;
+#[path = "everyday_queries/full_memory.rs"]
+mod full_memory;
 #[path = "everyday_queries/reads.rs"]
 mod reads;
 #[path = "everyday_queries/stored_writes.rs"]

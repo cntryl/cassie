@@ -78,8 +78,9 @@ pub(super) fn target_only_rows(
     }
 }
 
-/// Read only admitted identities from the current committed view under the write
-/// gates. Keep the command-start staged overlay for a modifying WITH statement.
+/// Read only admitted identities under the write gates: from the current committed
+/// view, or from the retained view of a REPEATABLE READ transaction, whose claims
+/// already excluded a row that changed while the statement waited.
 pub(super) fn current_target_rows(
     request: &DmlRowRequest<'_>,
     ids: &BTreeSet<String>,
@@ -88,8 +89,30 @@ pub(super) fn current_target_rows(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let cassie = request.cassie;
     let schema = target_schema(request)?;
+    let controls = if request
+        .session
+        .is_some_and(CassieSession::is_repeatable_read_write)
+    {
+        super::super::entrypoints::statement_read_controls(
+            request.cassie,
+            request.session,
+            controls,
+        )?
+    } else {
+        current_read_controls(request, controls)?
+    };
+    let (_read, _overlay) = super::super::entrypoints::enter_statement_read(&controls);
+    fetch_admitted_rows(request, &schema, ids, &controls)
+}
+
+/// Pin the current committed view. Keep the command-start staged overlay for a
+/// modifying WITH statement.
+fn current_read_controls(
+    request: &DmlRowRequest<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryExecutionControls, QueryError> {
+    let cassie = request.cassie;
     let database = request
         .session
         .and_then(|session| session.database.as_deref())
@@ -116,9 +139,7 @@ pub(super) fn current_target_rows(
     } else {
         crate::app::StatementDataRead::capture(&cassie.midge, database, controls)?
     };
-    let controls = controls.with_statement_read(Some(read));
-    let (_read, _overlay) = super::super::entrypoints::enter_statement_read(&controls);
-    fetch_admitted_rows(request, &schema, ids, &controls)
+    Ok(controls.with_statement_read(Some(read)))
 }
 
 fn target_schema(request: &DmlRowRequest<'_>) -> Result<CollectionSchema, QueryError> {

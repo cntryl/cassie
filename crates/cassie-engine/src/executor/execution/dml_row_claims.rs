@@ -1,12 +1,15 @@
-//! READ COMMITTED row ownership for `DELETE` and `MERGE`.
+//! Row ownership for `DELETE` and `MERGE`, and the owner wait that `UPDATE` shares.
 //!
 //! The row-update contract in `docs/pgwire-transaction-contract.md` applies to every
-//! statement that rewrites existing rows: an explicit READ COMMITTED statement claims the
+//! statement that rewrites existing rows: a statement of an explicit transaction claims the
 //! rows it matched before taking collection gates and waits for any other transaction that
-//! already owns one of them. After the wait the statement reads fresh committed data, so a
-//! concurrent update is observed (not overwritten) and a concurrent delete is honored.
-//! Claims are held until the owning transaction resolves. An autocommit statement waits for
-//! existing owners but retains nothing once it finishes.
+//! already owns one of them. Claims are held until the owning transaction resolves. An
+//! autocommit statement waits for existing owners but retains nothing once it finishes.
+//!
+//! The isolation level decides what follows a wait. READ COMMITTED reads fresh committed
+//! data, so a concurrent update is observed (not overwritten) and a concurrent delete is
+//! honored. REPEATABLE READ keeps its retained view: it fails with `40001` when the owner
+//! committed a change of the row, and goes on when the owner rolled back.
 
 use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
@@ -158,7 +161,7 @@ impl Drop for RowClaim {
 
 /// How a statement participates in row ownership.
 enum Participation {
-    /// Explicit READ COMMITTED transaction: claims are retained until it resolves.
+    /// Explicit transaction: claims are retained until it resolves.
     Transaction(Arc<TransactionUniqueWaits>, Uuid),
     /// Autocommit statement: waits for owners and holds a temporary claim.
     Statement(Arc<TransactionUniqueWaits>),
@@ -170,9 +173,6 @@ fn participation(
     identity: FailureAuthorityIdentity,
 ) -> Option<Participation> {
     if let Some(owner) = identity.transaction {
-        if session.is_repeatable_read_write() {
-            return None;
-        }
         session.attach_transaction_unique_waits(Arc::clone(&cassie.transaction_unique_waits));
         let waits = session.transaction_unique_waits()?;
         return Some(Participation::Transaction(waits, owner));
@@ -202,8 +202,10 @@ fn admit(
     let Some(participation) = participation(cassie, session, admission_owner) else {
         return Ok(None);
     };
+    // A target-only read is a fresh one, which REPEATABLE READ must not use.
     let target_only = matches!(mutation, RowMutation::Delete(statement)
         if controls.statement_read().is_none()
+            && !session.is_repeatable_read_write()
             && statement.ctes.is_empty()
             && !super::dml_joined_update::delete_is_joined(statement)
             && !mutation.has_deferred_bindings(functions));
@@ -251,7 +253,8 @@ fn admit(
 }
 
 /// Claim `ids` for `owner`, waiting for other owners first. A temporary claim is
-/// returned as a guard that releases it when dropped.
+/// returned as a guard that releases it when dropped. A REPEATABLE READ statement
+/// fails when the owner that it waited for committed a change of the row.
 pub(super) fn claim_with_wait(
     waits: Arc<TransactionUniqueWaits>,
     owner: Uuid,
@@ -282,6 +285,14 @@ pub(super) fn claim_with_wait(
                         waits.release_owner(owner);
                     }
                     return Err(error.into());
+                }
+                if context.session.is_repeatable_read_write() {
+                    context.cassie.check_repeatable_conflict_row(
+                        context.session,
+                        context.mutation.table(),
+                        &id,
+                        controls,
+                    )?;
                 }
             }
         }

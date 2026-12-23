@@ -69,7 +69,9 @@ same-statement mutation or constraint machinery.
 
 READ COMMITTED row admission retains the initial target identities. After
 admission, recheck only those identities against current committed target rows
-under the write gates. UPDATE FROM, DELETE USING and MERGE use the source
+under the write gates. REPEATABLE READ row admission reads those identities from
+its retained view instead, and fails with `40001` when it waited for a transaction
+that committed a change of the row. UPDATE FROM, DELETE USING and MERGE use the source
 tuples that originally paired with each target. Their subqueries and other
 source reads use the captured command view. Request memory reservations cover
 the joined source rows, target identities and pair indexes retained by row

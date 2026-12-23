@@ -124,9 +124,12 @@ of them, the statement gives up its own key claims, waits outside the write
 gates and starts again from its evaluated rows. Upserts in opposite order
 therefore report `40P01` for one of them. An open transaction keeps the row even
 when the action's `WHERE` is false, as PostgreSQL does. A REPEATABLE READ
-transaction does not claim rows: it finds a changed row when it commits. A new row is not claimed for
-a plain `CREATE UNIQUE INDEX`, and an `UPDATE` to a key that another transaction
-owns reports `40001` instead of waiting. Evidence is in
+transaction claims the existing row in the same way
+([mixed isolation levels](#mixed-isolation-levels-on-one-row-2013)). Of the unique
+keys it claims only the selected arbiter: it finds any other key that is taken when
+it commits. A new row is not claimed for a plain `CREATE UNIQUE INDEX`, and an
+`UPDATE` to a key that another transaction owns reports `40001` instead of waiting.
+Evidence is in
 [`upsert_row_claims.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_row_claims.rs).
 
 The ownership registry is private and in-memory. This slice does not select
@@ -162,8 +165,10 @@ An autocommit `UPDATE` waits for any transaction that already owns a target row
 and holds only a temporary claim for the statement. Its ownerless fast path
 rechecks the registry under the collection gates. If an owner has appeared,
 the statement releases the gates before entering row admission.
-REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
-first-committer-wins check and returns SQLSTATE `40001` with
+REPEATABLE READ waits for the same owners but does not reapply its statement to a
+newer row. [Mixed isolation levels](#mixed-isolation-levels-on-one-row-2013)
+describes what follows its wait. Its retained row fence remains the
+first-committer-wins check at `COMMIT` and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`.
 A row waiter releases its statement's shared catalog publication guard during
 the owner wait. This lets a mixed DDL and DML owner publish its catalog changes
@@ -212,6 +217,41 @@ Claims are retained until the transaction resolves. An autocommit DELETE or
 MERGE uses the same temporary claim and fast-path recheck as autocommit UPDATE.
 Focused regressions are in
 `crates/cassie-engine/src/app/query_transactions/row_claim_dml_tests.rs`.
+
+### Mixed isolation levels on one row (#2013)
+
+READ COMMITTED and REPEATABLE READ transactions, and autocommit statements, use one
+row ownership registry. `UPDATE`, `UPDATE ... FROM`, `DELETE`, `DELETE ... USING`,
+`MERGE` and `INSERT ... ON CONFLICT DO UPDATE` claim the rows they change at either
+level, and wait while another transaction owns one of them. None of these statements
+overwrites a change that another transaction committed, whichever transaction writes
+first and whichever commits first.
+
+| First writer, still open | Second writer | First writer commits a change of the row | First writer rolls back |
+| --- | --- | --- | --- |
+| READ COMMITTED or REPEATABLE READ | READ COMMITTED or autocommit | Reads the committed row again and applies its change to it | Applies its change |
+| READ COMMITTED or REPEATABLE READ | REPEATABLE READ | The waiting statement fails with `40001` | Applies its change to its retained view |
+
+"Reads the committed row again" includes that the row may be gone or may no longer
+match: the second writer then leaves it alone, and an upsert inserts its proposed row.
+
+The statement of a REPEATABLE READ transaction reads its retained view before and after
+the wait, so it never sees the other transaction's change. Its filter is evaluated once
+for a plain `UPDATE` or `DELETE`. After a wait only the awaited row is compared with the
+retained view. A row that another transaction changed and committed before the statement
+ran is not waited for: `INSERT ... ON CONFLICT` reports it with `40001` at once, and the
+other statements report it at `COMMIT`.
+
+Claims have the same life at both levels. They end with `COMMIT`, `ROLLBACK`,
+`ROLLBACK TO SAVEPOINT` for rows claimed after the savepoint, and a lost connection. A
+wait that is canceled or reaches `statement_timeout` returns `57014` and claims nothing.
+A wait cycle returns `40P01` to the statement that closes it, also when the two
+transactions use different isolation levels.
+
+A REPEATABLE READ `UPDATE`, `DELETE` or `MERGE` does not claim unique keys, and referential
+actions do not claim the child rows they change at either level.
+Focused regressions are in
+`crates/cassie-engine/src/app/query_transactions/mixed_isolation_tests.rs`.
 
 ## Projector concurrency boundary for v0.1.0
 

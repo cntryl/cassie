@@ -267,9 +267,9 @@ pub(super) fn expression_read_controls(
     crate::executor::execution::entrypoints::statement_read_controls(cassie, session, controls)
 }
 
-/// Admit explicit READ COMMITTED UPDATE row ownership before the DML gate.
+/// Admit UPDATE row ownership before the DML gate, at either isolation level.
 /// After a wait only the initially selected rows may be rechecked and updated.
-pub(in crate::executor::execution) fn admit_read_committed_update_rows(
+pub(in crate::executor::execution) fn admit_update_rows(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     statement: &crate::sql::ast::UpdateStatement,
@@ -280,9 +280,6 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     let Some(session) = session else {
         return Ok(None);
     };
-    if session.is_repeatable_read_write() {
-        return Ok(None);
-    }
     let admission_owner = session.with_row_admission_owner(None, controls, Ok)?;
     let temporary = admission_owner.transaction.is_none();
     let waits = if temporary {
@@ -416,10 +413,12 @@ pub(super) fn matched_dml_rows(
     };
     if let Some(ids) = admitted {
         let rows = super::dml_keyed_rows::current_target_rows(&request, ids, controls)?;
-        return if let Some(filter_expr) = filter_expr {
-            subqueries.filter(rows, filter_expr)
-        } else {
-            Ok(rows)
+        // The retained view of REPEATABLE READ still holds the rows that the filter
+        // selected, so a second evaluation could only repeat its side effects.
+        let retained = session.is_some_and(CassieSession::is_repeatable_read_write);
+        return match filter_expr {
+            Some(filter_expr) if !retained => subqueries.filter(rows, filter_expr),
+            _ => Ok(rows),
         };
     }
     let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(

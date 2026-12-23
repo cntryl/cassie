@@ -54,7 +54,7 @@ use dml_returning::ReturningRows;
 pub(super) use dml_row_claims::{admit_delete_rows, admit_merge_rows};
 pub(super) use dml_row_claims::{RowClaim, RowMutation, RowWaitContext};
 pub(super) use dml_truncate::execute_truncate;
-pub(super) use dml_update::admit_read_committed_update_rows;
+pub(super) use dml_update::admit_update_rows;
 pub(super) use dml_update::execute_update;
 
 const NON_FINITE_WRITE_VALUE_ERROR: &str = "stored float values must be finite";

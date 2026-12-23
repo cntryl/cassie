@@ -567,6 +567,30 @@ fn should_select_repeatable_targets_from_the_retained_view() {
 }
 
 #[test]
+fn should_evaluate_a_repeatable_filter_once_for_each_row() {
+    // Arrange
+    let fixture = fixture();
+    let rr = &fixture.rr;
+    for sql in [
+        "ROLLBACK",
+        "CREATE SEQUENCE evaluated",
+        "BEGIN ISOLATION LEVEL REPEATABLE READ",
+    ] {
+        fixture.run(rr, sql);
+    }
+
+    // Act
+    fixture.run(rr, "UPDATE t SET b = 20 WHERE nextval('evaluated') > 0");
+    fixture.run(rr, "COMMIT");
+    let next = fixture.run(rr, "SELECT nextval('evaluated')");
+
+    // Assert
+    assert_eq!(next.rows(), &[vec![Value::Int64(3)]]);
+    assert_eq!(fixture.row(1), image(1, 0, 20));
+    assert_eq!(fixture.row(2), image(2, 0, 20));
+}
+
+#[test]
 fn should_let_repeatable_writes_see_the_transactions_own_rows() {
     // Arrange
     let fixture = fixture();

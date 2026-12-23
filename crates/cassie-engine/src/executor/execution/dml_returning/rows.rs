@@ -80,10 +80,12 @@ impl<'a> ReturningRows<'a> {
             let replaced = rows.iter().try_fold(0_usize, |bytes, row| {
                 Ok::<_, QueryError>(bytes.saturating_add(row.unleased_body_bytes()?))
             })?;
-            let projected = self.project(rows)?;
-            self.projected.extend(projected);
+            // The projection charges the rows it replaces, so they must not
+            // be charged here as well.
             self.held_memory
                 .shrink_to(self.held_memory.bytes().saturating_sub(replaced));
+            let projected = self.project(rows)?;
+            self.projected.extend(projected);
         }
         Ok(())
     }

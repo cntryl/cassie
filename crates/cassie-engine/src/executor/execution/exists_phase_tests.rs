@@ -108,7 +108,7 @@ fn evaluate(
     super::exists_phase::evaluate(
         &env,
         &ctes,
-        &QuerySource::SingleRow,
+        &super::subquery_runs::Subqueries::of(&QuerySource::SingleRow, []),
         row,
         &expression(),
         None,

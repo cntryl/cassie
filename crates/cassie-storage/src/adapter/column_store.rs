@@ -241,7 +241,7 @@ impl Midge {
         initial: InitialCollectionContents<'_, A>,
     ) -> Result<Option<Vec<crate::catalog::IndexMeta>>, CassieError> {
         if let Some(constraints) = initial.constraints {
-            self.require_date_keys_of_constraints(row_schema, constraints)?;
+            self.require_typed_keys_of_constraints(row_schema, constraints)?;
         }
         let Some(indexes) = initial.indexes else {
             return Ok(None);
@@ -249,7 +249,7 @@ impl Midge {
         let mut prepared = indexes.to_vec();
         for index in &mut prepared {
             let columns = index.normalized_fields();
-            self.require_date_keys_of(row_schema, columns.iter().map(String::as_str))?;
+            self.require_typed_keys_of(row_schema, columns.iter().map(String::as_str))?;
             self.configure_jsonb_unique_index(index, row_schema)?;
             if index.jsonb_key_version() == Some("1") {
                 self.require_jsonb_index_key_layout()?;

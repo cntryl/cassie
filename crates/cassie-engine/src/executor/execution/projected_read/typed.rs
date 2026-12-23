@@ -17,8 +17,11 @@ use std::sync::Arc;
 pub(in crate::executor::execution) fn prune_stream(
     stream: &mut scan::TypedScanStream<'_>,
     filter: Option<&Expr>,
+    column_type: super::scan_filter::ColumnType<'_>,
 ) {
-    if let Some(filter) = filter.and_then(super::column_batch_scan_filter) {
+    if let Some(filter) =
+        filter.and_then(|filter| super::column_batch_scan_filter(filter, column_type))
+    {
         stream.set_column_pruning(&filter);
     }
 }
@@ -124,7 +127,9 @@ pub(super) fn try_execute(
     else {
         return Ok(None);
     };
-    prune_stream(&mut stream, plan.filter.as_ref());
+    prune_stream(&mut stream, plan.filter.as_ref(), &|field| {
+        cassie.catalog.field_type(collection, field)
+    });
     breakdown.scan += started.elapsed();
     if let Some(rows) = try_waves(
         cassie,

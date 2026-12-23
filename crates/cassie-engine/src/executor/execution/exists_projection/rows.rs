@@ -1,12 +1,15 @@
 //! Resolve deferred SELECT nodes with an admitted actual outer-row view.
 use std::mem::size_of;
 
+use crate::executor::filter::evaluation::ProjectionValueContext;
+use crate::executor::projection::{CompiledProjection, OutputRows};
 use crate::sql::QuerySource;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
 
 use super::super::projection_handoff::ProjectionOutputMemory;
 use super::super::source::SourceExecutionEnv;
+use super::super::subquery_runs::Subqueries;
 use super::super::{
     Batch, BatchRow, CteContext, ExistsResolutionContext, Expr, QueryError, SelectItem,
 };
@@ -22,6 +25,9 @@ pub(in crate::executor::execution) fn project(
     search: Option<&crate::executor::filter::SearchContext>,
     memory: &mut ProjectionOutputMemory,
 ) -> Result<Vec<Batch>, QueryError> {
+    let projection = CompiledProjection::of(projection);
+    let subqueries = Subqueries::of(source, projection.expressions());
+    let mut shared = OutputRows::default();
     let mut output = Vec::new();
     output
         .try_reserve_exact(batches.len())
@@ -45,6 +51,7 @@ pub(in crate::executor::execution) fn project(
                 parameter_type_oids: env.parameter_type_oids,
                 controls: env.controls,
                 outer_row: Some(&outer),
+                subqueries: Some(&subqueries),
             };
             let resolve = |expr: &Expr,
                            local_args: Option<
@@ -52,22 +59,18 @@ pub(in crate::executor::execution) fn project(
             >| {
                 super::super::resolve_exists_expr_with_local_args(&context, expr, local_args)
             };
+            let evaluation = ProjectionValueContext {
+                params: env.params,
+                search,
+                functions: env.user_functions,
+                session: env.session,
+                resolver: Some(&resolve),
+            };
             let result = memory.charge_values(|charge| {
-                crate::executor::projection::project_batches_charging(
-                    vec![vec![row]],
-                    projection,
-                    &crate::executor::filter::evaluation::ProjectionValueContext {
-                        params: env.params,
-                        search,
-                        functions: env.user_functions,
-                        session: env.session,
-                        resolver: Some(&resolve),
-                    },
-                    charge,
-                )
+                projection.project(&row, &evaluation, &mut shared, charge)
             })?;
-            memory.charge(before, rows_bytes(result.iter().flatten())?)?;
-            projected.extend(result.into_iter().flatten());
+            memory.charge(before, rows_bytes([&result])?)?;
+            projected.push(result);
         }
         output.push(projected);
     }

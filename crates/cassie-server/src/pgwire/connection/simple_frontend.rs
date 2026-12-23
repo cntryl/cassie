@@ -1,5 +1,6 @@
 //! Simple Query input admission and dispatch.
 use std::sync::Arc;
+use tracing::Instrument as _;
 
 use super::failure_event::FailureEvent;
 use super::trace_parent::leading_remote_parent;
@@ -118,7 +119,7 @@ pub(super) async fn handle_simple_query(
         runtime,
         state,
         &session,
-        &statements,
+        (&statements, &sql),
         (reader, admission),
         write_half,
     ))
@@ -149,14 +150,15 @@ async fn handle_simple_query_copy_candidate(
     runtime: &RuntimeState,
     state: &mut SessionState,
     session: &CassieSession,
-    statements: &[String],
+    (statements, frontend_sql): (&[String], &str),
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> Option<ConnectionStep> {
     if statements.len() != 1 {
         return None;
     }
-    match copy::handle_simple_copy_candidate(
+    let trace = copy::statement::span(&statements[0], frontend_sql);
+    let outcome = copy::handle_simple_copy_candidate(
         cassie,
         runtime,
         state,
@@ -165,8 +167,21 @@ async fn handle_simple_query_copy_candidate(
         (reader, admission.shutdown),
         write_half,
     )
-    .await
-    {
+    .instrument(trace.clone())
+    .await;
+    if matches!(outcome, copy::SimpleCopyOutcome::ConnectionClosed) {
+        trace.record("otel.status_code", "ERROR");
+    }
+    if session.is_implicit_transaction() {
+        // Refused beside pending extended work, whose commit is not its own.
+        crate::trace_context::finish_span(trace);
+    } else {
+        let handled = matches!(outcome, copy::SimpleCopyOutcome::Handled);
+        state
+            .commit_trace
+            .statement_finished(trace, session, handled);
+    }
+    match outcome {
         copy::SimpleCopyOutcome::Handled => Some(ConnectionStep::Continue(HandshakeState::Ready)),
         copy::SimpleCopyOutcome::ConnectionClosed => Some(ConnectionStep::Break),
         copy::SimpleCopyOutcome::NotCopy => None,

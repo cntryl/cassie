@@ -1,7 +1,9 @@
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
+mod export_configuration;
 mod prepared_trace;
+mod storage_trace;
 
 // Tracing caches first-use callsite interest across threads. Serialize the
 // transport fixtures that exercise these callsites with or without a subscriber.
@@ -108,8 +110,25 @@ const CLIENT_TRACE_ID: [u8; 16] = 0x0af7_6519_16cd_43dd_8448_eb21_1c80_319c_u128
 const CLIENT_SPAN_ID: [u8; 8] = 0xb7ad_6b71_6920_3331_u64.to_be_bytes();
 const IGNORED_TRACEPARENT: &str = "00-50731188d1d29b09c0ad2da22cbd55a8-00f067aa0ba902b7-01";
 
+/// Spans the current collector has received, readable while a run continues.
+static RECEIVED: Mutex<Vec<Span>> = Mutex::new(Vec::new());
+
+fn received_so_far() -> Vec<Span> {
+    RECEIVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn received_so_far_reset() {
+    RECEIVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
 #[derive(Clone)]
-struct Recorder(tokio::sync::mpsc::UnboundedSender<ExportTraceServiceRequest>);
+struct Recorder;
 
 #[tonic::async_trait]
 impl TraceService for Recorder {
@@ -117,9 +136,17 @@ impl TraceService for Recorder {
         &self,
         request: Request<ExportTraceServiceRequest>,
     ) -> Result<Response<ExportTraceServiceResponse>, Status> {
-        self.0
-            .send(request.into_inner())
-            .map_err(|_| Status::unavailable("collector test receiver closed"))?;
+        RECEIVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(
+                request
+                    .into_inner()
+                    .resource_spans
+                    .into_iter()
+                    .flat_map(|resource| resource.scope_spans)
+                    .flat_map(|scope| scope.spans),
+            );
         Ok(Response::new(ExportTraceServiceResponse::default()))
     }
 }
@@ -233,36 +260,62 @@ fn assert_pgwire_error_attributes(
         let failed =
             span.status.as_ref().map(|status| status.code) == Some(StatusCode::Error as i32);
         assert_eq!(failed, wire_code.is_some(), "{operation}");
-        let Some(wire_code) = wire_code else {
-            assert_eq!(span.attributes.len(), 0);
-            continue;
-        };
-        let [attribute] = span.attributes.as_slice() else {
-            panic!("{operation} failure must have exactly one attribute");
-        };
-        assert_eq!(attribute.key, "db.response.status_code");
-        assert_eq!(
-            attribute
-                .value
-                .as_ref()
-                .and_then(|value| value.value.as_ref()),
-            Some(&AttributeValue::StringValue(wire_code.to_owned())),
-        );
+        assert_statement_attributes(span, "SELECT", wire_code);
     }
 }
 
+fn text_attributes(span: &Span) -> Vec<(&str, &str)> {
+    let mut attributes = span
+        .attributes
+        .iter()
+        .map(|attribute| {
+            let value = attribute
+                .value
+                .as_ref()
+                .and_then(|value| value.value.as_ref());
+            let Some(AttributeValue::StringValue(value)) = value else {
+                panic!("{} attribute {} is not text", span.name, attribute.key);
+            };
+            (attribute.key.as_str(), value.as_str())
+        })
+        .collect::<Vec<_>>();
+    attributes.sort_unstable();
+    attributes
+}
+
+/// The complete attribute set of a statement span.
+fn assert_statement_attributes(span: &Span, operation: &str, sqlstate: Option<&str>) {
+    let mut expected = vec![("db.operation.name", operation)];
+    if let Some(sqlstate) = sqlstate {
+        expected.push(("db.response.status_code", sqlstate));
+    }
+    expected.push(("db.system.name", "cassie"));
+    assert_eq!(text_attributes(span), expected, "{}", span.name);
+}
+
+/// Exports the statement spans of `run`, with storage spans left out so that
+/// census assertions count statements only.
 async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -> (Vec<Span>, T) {
+    export_traces(1.0, false, run).await
+}
+
+async fn export_traces<T>(
+    sample_ratio: f64,
+    storage_spans: bool,
+    run: impl std::future::Future<Output = T>,
+) -> (Vec<Span>, T) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    received_so_far_reset();
     let collector = tokio::spawn(
         tonic::transport::Server::builder()
-            .add_service(TraceServiceServer::new(Recorder(sender)))
+            .add_service(TraceServiceServer::new(Recorder))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
     let provider = build_provider(&TraceConfig {
         endpoint,
-        sample_ratio: 1.0,
+        sample_ratio,
+        storage_spans,
     })
     .unwrap();
     let subscriber = tracing_subscriber::registry()
@@ -271,7 +324,7 @@ async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -
                 .with_writer(std::io::sink)
                 .with_filter(log_filter()),
         )
-        .with(trace_layer(provider.tracer("cassie-test")));
+        .with(trace_layer(provider.tracer("cassie-test"), storage_spans));
     // The current-thread runtime keeps the transport tasks under this subscriber.
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
@@ -281,15 +334,7 @@ async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -
         .unwrap()
         .unwrap();
     collector.abort();
-    let mut spans = Vec::new();
-    while let Ok(export) = receiver.try_recv() {
-        spans.extend(export.resource_spans.into_iter().flat_map(|resource| {
-            resource
-                .scope_spans
-                .into_iter()
-                .flat_map(|scope| scope.spans)
-        }));
-    }
+    let spans = received_so_far();
     (spans, receipt)
 }
 
@@ -433,6 +478,7 @@ fn should_bound_shutdown_when_the_collector_does_not_respond() {
         let provider = build_provider(&TraceConfig {
             endpoint,
             sample_ratio: 1.0,
+            storage_spans: true,
         })
         .unwrap();
         provider.tracer("cassie-test").start("pending").end();

@@ -25,11 +25,19 @@ impl StorageOverlay {
         !self.ranges.is_empty()
     }
 
+    /// Whether committing this overlay moves the data epoch of its family:
+    /// it deletes rows by range, or it rewrote rows when it was staged, as
+    /// `ALTER TABLE ... ADD COLUMN ... DEFAULT` does.
+    #[must_use]
+    pub fn advances_data_epoch(&self) -> bool {
+        self.deletes_ranges() || self.changes.contains_key(&Midge::data_epoch_key())
+    }
+
     /// Applies this overlay to the commit transaction: the values its keys
     /// must still have at commit, its range deletions, then its writes and
-    /// deletions. Rows deleted by range advance
-    /// the data epoch as rows deleted by key do; the caller holds the
-    /// family's epoch write lock.
+    /// deletions. The data epoch counts the writes of every table, so it
+    /// advances from its committed value and not from the one that was
+    /// staged; the caller holds the family's epoch write lock.
     ///
     /// # Errors
     /// Returns the native error from registering an assertion or staging a
@@ -38,7 +46,8 @@ impl StorageOverlay {
         &self,
         tx: &mut AdapterTransaction,
     ) -> Result<(), CassieError> {
-        for (key, change) in &self.changes {
+        let epoch = Midge::data_epoch_key();
+        for (key, change) in self.changes.iter().filter(|(key, _)| **key != epoch) {
             tx.assert_expected_value(key.clone(), &change.expected)
                 .map_err(CassieError::from)?;
         }
@@ -46,7 +55,7 @@ impl StorageOverlay {
             tx.delete_range(start.clone(), end.clone())
                 .map_err(CassieError::from)?;
         }
-        for (key, change) in &self.changes {
+        for (key, change) in self.changes.iter().filter(|(key, _)| **key != epoch) {
             if let Some(value) = &change.value {
                 tx.put(key.clone(), value.clone(), change.ttl_seconds)
                     .map_err(CassieError::from)?;
@@ -54,7 +63,7 @@ impl StorageOverlay {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
             }
         }
-        if self.deletes_ranges() {
+        if self.advances_data_epoch() {
             Midge::increment_data_epoch_in_tx(tx)?;
         }
         Ok(())

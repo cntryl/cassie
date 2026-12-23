@@ -139,6 +139,8 @@ pub struct Midge {
     pub(super) native_memory_configuration: NativeMemoryConfiguration,
     compatibility_gate: Mutex<Option<storage_compatibility::Compatibility>>,
     compatibility_is_memory: bool,
+    /// Keys of typed text that an earlier layout wrote are not rebuilt yet.
+    pub(super) typed_keys_outdated: std::sync::atomic::AtomicBool,
     bootstrap_gate: Mutex<()>,
     pub(super) storage_layout: OnceLock<StorageLayout>,
     pub(super) database_families: RwLock<BTreeMap<String, super::DatabaseFamily>>,
@@ -344,6 +346,7 @@ impl Midge {
             write_policy,
             compatibility_gate: Mutex::new(None),
             compatibility_is_memory,
+            typed_keys_outdated: std::sync::atomic::AtomicBool::new(false),
             bootstrap_gate: Mutex::new(()),
             storage_layout: OnceLock::new(),
             database_families: RwLock::new(BTreeMap::new()),

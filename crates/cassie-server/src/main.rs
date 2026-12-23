@@ -201,7 +201,7 @@ fn start_with_lease_authority(cassie: &Cassie, lease_lost: &Shutdown) -> Result<
     if lease_lost.is_requested() {
         return Err(ServerFailure::CloudWriterLeaseLost);
     }
-    let startup = cassie.startup();
+    let startup = observability::startup_recovery(|| cassie.startup());
     if lease_lost.is_requested() {
         return Err(ServerFailure::CloudWriterLeaseLost);
     }

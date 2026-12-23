@@ -8,7 +8,7 @@ use crate::types::{ColumnName, DataType, Value};
 /// Builds a projection's rows. Consecutive rows with equal types share one
 /// list of them, and wide rows with equal names share one lookup.
 #[derive(Default)]
-pub(super) struct OutputRows {
+pub(crate) struct OutputRows {
     types: Option<Arc<Vec<DataType>>>,
     shape: Option<(Vec<ColumnName>, SharedShape)>,
 }

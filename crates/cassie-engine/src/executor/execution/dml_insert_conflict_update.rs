@@ -148,7 +148,7 @@ fn apply_row_subqueries(
         let mut values =
             super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?;
         for (column, value) in assignment.columns.iter().zip(values.take_values()) {
-            apply_update_value(payload, column, &value, context.schema)?;
+            apply_update_value(payload, column, &value, context.schema, context.session)?;
         }
     }
     Ok(())
@@ -356,7 +356,13 @@ fn merged_conflict_payload(
             context.user_functions,
             context.session,
         )?;
-        apply_update_value(&mut merged_payload, field, &value, context.schema)?;
+        apply_update_value(
+            &mut merged_payload,
+            field,
+            &value,
+            context.schema,
+            context.session,
+        )?;
     }
     Ok(merged_payload)
 }

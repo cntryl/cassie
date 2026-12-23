@@ -53,7 +53,9 @@ pub(super) fn try_execute_column_batch_aggregate(
         .map(|field| crate::sql::ColumnIdentifierPath::reference_field_key(field))
         .collect::<Vec<_>>();
     let encoded_filter = if let Some(filter) = plan.filter.as_ref() {
-        let Some(encoded_filter) = projected_read::column_batch_scan_filter(filter) else {
+        let Some(encoded_filter) = projected_read::column_batch_scan_filter(filter, &|field| {
+            cassie.catalog.field_type(collection, field)
+        }) else {
             return Ok(None);
         };
         for predicate in &encoded_filter.predicates {

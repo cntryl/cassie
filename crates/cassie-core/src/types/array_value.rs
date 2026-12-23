@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+use super::stored_text::stored_element;
 use super::DataType;
 use super::Value;
 
@@ -68,7 +69,7 @@ impl SqlArray {
         }
         Ok(Self {
             dimensions,
-            elements,
+            elements: elements.into_iter().map(stored_element).collect(),
         })
     }
 
@@ -238,7 +239,7 @@ impl SqlArray {
                 Value::Json(json) => json.clone(),
                 other => return Err(format!("unexpected SQL array carrier {other:?}")),
             };
-            *element = scalar_from_json(&json, element_type)?;
+            *element = stored_element(scalar_from_json(&json, element_type)?);
         }
         Ok(array)
     }

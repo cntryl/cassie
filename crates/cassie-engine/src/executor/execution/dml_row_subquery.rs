@@ -10,7 +10,10 @@ use super::dml_joined::ExecutionScope;
 use super::{
     check_timeout, execute_plan, BatchRow, CteContext, Expr, QueryError, QuerySource, Value,
 };
-use crate::sql::ast::{QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement};
+use crate::executor::execution::subquery_runs::{Need, Subqueries};
+use crate::sql::ast::{
+    ParsedStatement, QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement,
+};
 
 #[path = "dml_row_subquery_owner.rs"]
 mod owner;
@@ -105,16 +108,69 @@ fn select_references_outer(
         .any(references)
 }
 
+/// The statements that are run for each target row.
+pub(super) fn statements(
+    prepared: &[PreparedRowSubquery],
+) -> impl Iterator<Item = &ParsedStatement> {
+    prepared.iter().filter_map(|prepared| match prepared {
+        PreparedRowSubquery::Correlated(assignment) => Some(&*assignment.query),
+        PreparedRowSubquery::Uncorrelated { .. } => None,
+    })
+}
+
 pub(super) fn evaluate_prepared_row_subquery(
     scope: &ExecutionScope<'_>,
+    subqueries: &Subqueries<'_>,
     prepared: &PreparedRowSubquery,
     outer: &BatchRow,
 ) -> Result<Vec<Value>, QueryError> {
     match prepared {
         PreparedRowSubquery::Correlated(assignment) => {
+            let known = known_values(scope, subqueries, assignment, outer)?;
+            if let Some(values) = known {
+                return Ok(values);
+            }
             evaluate_row_subquery(scope, assignment, outer).map(|mut values| values.take_values())
         }
         PreparedRowSubquery::Uncorrelated { values, .. } => Ok(values.clone()),
+    }
+}
+
+/// The values for `outer` when the subquery need not be planned for it.
+fn known_values(
+    scope: &ExecutionScope<'_>,
+    subqueries: &Subqueries<'_>,
+    assignment: &RowSubqueryAssignment,
+    outer: &BatchRow,
+) -> Result<Option<Vec<Value>>, QueryError> {
+    let (_read, _overlay) =
+        crate::executor::execution::entrypoints::enter_statement_read(scope.controls);
+    let ctes = CteContext::new();
+    let context = super::ExistsResolutionContext {
+        cassie: scope.cassie,
+        session: scope.session,
+        binding_context: None,
+        cte_context: &ctes,
+        user_functions: scope.user_functions,
+        params: scope.params,
+        parameter_type_oids: &[],
+        controls: scope.controls,
+        outer_row: Some(outer),
+        subqueries: Some(subqueries),
+    };
+    let width = assignment.columns.len();
+    let Some(known) = crate::executor::execution::subquery_runs::rows(
+        &context,
+        &assignment.query,
+        Need::Columns(width),
+    )?
+    else {
+        return Ok(None);
+    };
+    match known.rows.as_slice() {
+        [] => Ok(Some(vec![Value::Null; width])),
+        [values] => Ok(Some(values.clone())),
+        _ => Err(owner::more_than_one_row()),
     }
 }
 

@@ -187,7 +187,8 @@ fn should_detect_projected_scan_pushdown_for_literal_equality() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let pushdown = projected_read::projected_scan_pushdown_filter(filter);
+    let pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     let pushdown = pushdown.expect("pushdown filter");
@@ -202,12 +203,34 @@ fn should_keep_json_shaped_string_equality_on_typed_filter_path() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let projected_pushdown = projected_read::projected_scan_pushdown_filter(filter);
-    let column_batch_pushdown = projected_read::column_batch_scan_filter(filter);
+    let projected_pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
+    let column_batch_pushdown =
+        projected_read::column_batch_scan_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     assert!(projected_pushdown.is_none());
     assert!(column_batch_pushdown.is_none());
+}
+
+#[test]
+fn should_let_storage_compare_a_timestamptz_in_its_stored_form() {
+    // Arrange
+    let instant =
+        DataType::Extended(crate::types::extended::ExtendedType::TimestampTz { precision: None });
+    let filter = |constant: &str| {
+        let filter =
+            crate::sql::parser::parse_expression(&format!("at >= '{constant}'")).expect("filter");
+        projected_read::column_batch_scan_filter(&filter, &|_| Some(instant.clone()))
+    };
+
+    // Act
+    let stored = filter("2026-01-10 00:00:00+00");
+    let respelled = filter("2026-01-10T00:00Z");
+
+    // Assert
+    assert_eq!(stored.map(|filter| filter.predicates.len()), Some(1));
+    assert!(respelled.is_none());
 }
 
 #[test]
@@ -217,7 +240,8 @@ fn should_reject_projected_scan_pushdown_for_row_id_equality() {
     let filter = plan.filter.as_ref().expect("filter");
 
     // Act
-    let pushdown = projected_read::projected_scan_pushdown_filter(filter);
+    let pushdown =
+        projected_read::projected_scan_pushdown_filter(filter, &|_| Some(DataType::Text));
 
     // Assert
     assert!(pushdown.is_none());

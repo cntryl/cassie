@@ -1,4 +1,5 @@
 //! Blocking phases borrow the captured statement context and actual input rows.
+use super::super::subquery_runs::Subqueries;
 use super::{
     aggregate_exec, distinct_on_batches, filter, plan_uses_aggregate, settle_batches, sort,
     window_exec, Batch, BatchRow, CteContext, Expr, LogicalPlan, PhaseExecutionEnv, QueryError,
@@ -82,11 +83,19 @@ pub(super) fn sort(
             input,
             || {
                 let sorted = if sort::requires_resolver(&eval) {
+                    let order = eval.resolved_order();
+                    let eval = sort::EvalInput {
+                        order: &order,
+                        projection: &[],
+                        ..eval
+                    };
+                    let subqueries =
+                        Subqueries::of(&plan.source, order.iter().map(|order| &order.expr));
                     let evaluate = |row: &BatchRow, expr: &Expr| {
                         super::super::exists_phase::evaluate(
                             env,
                             ctes,
-                            &plan.source,
+                            &subqueries,
                             row,
                             expr,
                             search,
@@ -165,6 +174,14 @@ pub(super) fn prepare_subtotal(
     plan: &LogicalPlan,
     batches: &mut [Batch],
 ) -> Result<Option<aggregate_exec::subtotal::PreparedPlan>, QueryError> {
+    let subqueries = Subqueries::of(
+        &plan.source,
+        plan.group_by
+            .iter()
+            .chain(&plan.having)
+            .chain(plan.order.iter().map(|order| &order.expr)),
+    )
+    .and_items(&plan.projection);
     plan.grouping_subtotal
         .then(|| {
             aggregate_exec::subtotal::prepare_plan(
@@ -174,7 +191,7 @@ pub(super) fn prepare_subtotal(
                     super::super::exists_phase::evaluate_with_owner(
                         env,
                         ctes,
-                        &plan.source,
+                        &subqueries,
                         row,
                         expr,
                         phase.search_context,

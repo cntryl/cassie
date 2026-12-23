@@ -3,7 +3,7 @@
 pub use cassie_core::types::{
     array_bounds, array_value, boolean, builtin, bytea_input, char_text, composite, domain,
     enum_type, float_input, float_text, integer, integer_bytea, json, jsonb_format, name, numeric,
-    object_id, row, row_identity, schema, temporal, typed, uuid_text, value, vector,
+    object_id, row, row_identity, schema, stored_text, temporal, typed, uuid_text, value, vector,
     ArrayDimension, BooleanInputError, ByteaInputError, ColumnName, CompositeField, CompositeRef,
     CompositeType, DataType, DomainCheck, DomainDefault, DomainRef, DomainType, EnumInputError,
     EnumMember, EnumRef, EnumType, EnumValue, EnumValuePlacement, FieldSchema, FloatInputError,
@@ -14,6 +14,8 @@ pub use cassie_core::types::{
 
 #[doc(hidden)]
 pub mod array;
+#[doc(hidden)]
+pub mod session_text;
 pub use cassie_catalog::catalog::graph;
 pub(crate) use cassie_core::types::lanes;
 #[doc(hidden)]

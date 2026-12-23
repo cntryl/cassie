@@ -78,8 +78,9 @@ fn retained_parameter_bytes(value: &Value) -> Result<usize, cassie_runtime::Cass
     })
 }
 
-/// Temporal text parameters decode natively. The session-dependent fallback
-/// retains its text after the parser releases its scratch.
+/// Temporal text parameters decode natively, in the session that binds them.
+/// Without a session, text that needs one is retained after the parser
+/// releases its scratch.
 fn temporal_parameter(
     text: &str,
     kind: ExtendedType,
@@ -254,6 +255,12 @@ fn decode_array_or_text(
                 _ => {}
             }
             let memory = controls.reserve_query_memory(bytes)?;
+            let in_session = array_in_session(text, &element_type, controls);
+            let (text, unreadable) = match &in_session {
+                Ok(Some(stored)) => (stored.as_str(), None),
+                Ok(None) => (text, None),
+                Err(error) => (text, Some(error)),
+            };
             crate::types::array::parse_text_array_with_dimensions(text, &element_type)
                 .map_err(|error| match error {
                     crate::types::array::TextArrayError::Invalid(detail) => {
@@ -267,6 +274,9 @@ fn decode_array_or_text(
                     }
                 })
                 .and_then(|mut parsed| {
+                    if let Some(error) = unreadable {
+                        return Err(ExtendedQueryError::cassie(error));
+                    }
                     let json_elements =
                         matches!(element_type.as_ref(), DataType::Json | DataType::Jsonb);
                     // Bracket-form JSON array parameters use JSON null
@@ -332,6 +342,23 @@ pub(super) fn array_text_memory(text: &str) -> Result<usize, cassie_runtime::Cas
         )?,
         mul(8, text.len())?,
     )
+}
+
+/// An array of dates or times with its elements as the binding session reads
+/// them. `None` for other arrays and for text that is not an array.
+fn array_in_session(
+    text: &str,
+    element_type: &DataType,
+    controls: &QueryExecutionControls,
+) -> Result<Option<String>, cassie_runtime::CassieError> {
+    if !crate::types::session_text::is_read_by_session(element_type) {
+        return Ok(None);
+    }
+    let Some(session) = controls.temporal_session() else {
+        return Ok(None);
+    };
+    let data_type = DataType::Array(Box::new(element_type.clone()));
+    crate::types::session_text::text_in_session(text, &data_type, &session)
 }
 
 /// Array text that does not parse is invalid input (`22P02`), never a

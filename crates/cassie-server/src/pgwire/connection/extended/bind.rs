@@ -65,6 +65,9 @@ pub(super) async fn handle_bind(
     // so a malformed value outranks a relation dropped since Parse.
     let vector_oid = session_vector_oid(&cassie, session);
     let user_types = bind_parameters::UserParameters::new(&cassie, session);
+    if bind_parameters::need_session(&prepared.parameter_types) {
+        session.install_temporal_session(&state.portal_memory_controls)?;
+    }
     let decoded = bind_parameters::decode(
         (&parameters, &parameter_formats, &prepared.parameter_types),
         &state.portal_memory_controls,

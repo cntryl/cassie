@@ -91,6 +91,7 @@ mod outer_names;
 mod subquery_bounds;
 mod subquery_columns;
 mod subquery_eval;
+mod subquery_runs;
 mod subquery_values;
 pub(crate) use subquery_eval::MULTIPLE_ROWS as SUBQUERY_MULTIPLE_ROWS;
 mod result;

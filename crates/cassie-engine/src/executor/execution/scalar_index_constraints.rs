@@ -428,6 +428,9 @@ impl FieldBoundEncoding<'_> {
                 }
                 index_key::numeric_index_carrier(&value)
             }
+            Some(DataType::Extended(ExtendedType::Interval { .. })) => {
+                index_key::interval_index_carrier(&value)
+            }
             Some(DataType::Time) => crate::types::temporal::canonical_time(value.as_str()?)
                 .ok()
                 .map(serde_json::Value::String),

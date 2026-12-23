@@ -7,6 +7,7 @@ use super::{
     row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
     Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
 use cassie_mutations::write::referential_action::ForeignKeyAction;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -102,7 +103,8 @@ struct PrepareUpdateContext<'a> {
     user_functions: &'a HashMap<String, FunctionMeta>,
     schema: &'a CollectionSchema,
     controls: &'a QueryExecutionControls,
-    subqueries: &'a super::dml_subqueries::RowSubqueries<'a>,
+    /// The assignments with stored column names.
+    assignments: &'a [(String, Expr)],
 }
 
 pub(in crate::executor::execution) fn execute_update(
@@ -160,12 +162,7 @@ pub(in crate::executor::execution) fn execute_update(
         },
         admitted.map(|rows| &rows.ids),
     )?;
-    let mut folded = statement.clone();
-    for (_, expr) in &mut folded.assignments {
-        *expr = subqueries.fold(expr)?;
-    }
-
-    let statement = &folded;
+    let assignments = stored_assignments(&schema, &statement.assignments);
     let mut returning = ReturningRows::new(DmlResultContext {
         cassie,
         session,
@@ -186,7 +183,7 @@ pub(in crate::executor::execution) fn execute_update(
         user_functions,
         schema: &schema,
         controls,
-        subqueries: &subqueries,
+        assignments: &assignments,
     };
     update_matched_rows(&prepare_context, &matched_rows, &mut returning)?;
     let updated_count = if returning.is_wanted() {
@@ -449,12 +446,11 @@ fn prepare_update_row(
             cassie: context.cassie,
             table: &context.statement.table,
             schema: context.schema,
-            subqueries: Some(context.subqueries),
-            joined_scope: None,
+            joined: None,
             array_targets: &context.statement.array_targets,
         },
         row,
-        &context.statement.assignments,
+        context.assignments,
         context.params,
         context.user_functions,
         context.session,
@@ -492,9 +488,25 @@ pub(super) struct AssignmentTarget<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) table: &'a str,
     pub(super) schema: &'a CollectionSchema,
-    pub(super) subqueries: Option<&'a super::dml_subqueries::RowSubqueries<'a>>,
-    pub(super) joined_scope: Option<&'a super::dml_joined::ExecutionScope<'a>>,
+    /// For a write that has subqueries, which only the joined path runs.
+    pub(super) joined: Option<(
+        &'a super::dml_joined::ExecutionScope<'a>,
+        &'a Subqueries<'a>,
+    )>,
     pub(super) array_targets: &'a [crate::sql::ast::UpdateTarget],
+}
+
+/// `assignments` with the names that rows of `schema` store columns under.
+pub(super) fn stored_assignments(
+    schema: &CollectionSchema,
+    assignments: &[(String, Expr)],
+) -> Vec<(String, Expr)> {
+    let declares_id = schema.declares_id();
+    let mut assignments = assignments.to_vec();
+    for (_, value) in &mut assignments {
+        crate::planner::logical::rewrite_expr_for_schema(value, declares_id);
+    }
+    assignments
 }
 
 pub(super) fn updated_payload_from_row(
@@ -511,7 +523,6 @@ pub(super) fn updated_payload_from_row(
         .as_object()
         .cloned()
         .ok_or_else(|| QueryError::General("stored row payload must be object".to_string()))?;
-    let schema_has_id = schema.declares_id();
     for (assignment_index, (field, expr)) in assignments.iter().enumerate() {
         if expr.is_default_assignment() {
             match target
@@ -524,22 +535,13 @@ pub(super) fn updated_payload_from_row(
             };
             continue;
         }
-        let mut expr = expr.clone();
-        crate::planner::logical::rewrite_expr_for_schema(&mut expr, schema_has_id);
-        let value = match (target.subqueries, target.joined_scope) {
-            (Some(subqueries), _) if expr.contains_subquery() => subqueries.evaluate(row, &expr)?,
-            (_, Some(scope)) if expr.contains_subquery() => {
-                super::dml_subqueries::evaluate_joined(scope, row, &expr)?
+        let value = match target.joined {
+            Some((scope, subqueries)) if expr.contains_subquery() => {
+                super::dml_subqueries::evaluate_joined(scope, subqueries, row, expr)?
             }
-            _ => filter::evaluate_expr_value(
-                row,
-                &expr,
-                params,
-                None,
-                user_functions,
-                session,
-                None,
-            )?,
+            _ => {
+                filter::evaluate_expr_value(row, expr, params, None, user_functions, session, None)?
+            }
         };
         if let Some(array_target) = target
             .array_targets
@@ -558,11 +560,11 @@ pub(super) fn updated_payload_from_row(
         } else {
             let value = match schema.fields.iter().find(|column| column.name == *field) {
                 Some(column) if matches!(expr, Expr::StringLiteral(_)) => {
-                    super::unknown_literal_value(value, &column.data_type)?
+                    super::unknown_literal_value(value, &column.data_type, session)?
                 }
                 _ => value,
             };
-            apply_update_value(&mut payload, field, &value, schema)?;
+            apply_update_value(&mut payload, field, &value, schema, session)?;
         }
     }
     Ok(serde_json::Value::Object(payload))
@@ -617,7 +619,7 @@ fn apply_array_update_value(
         crate::sql::ast::ArraySubscript::Index(expression) => {
             let index = evaluate_array_bound(expression, row, params, user_functions, session)?;
             let assigned = if assigned_unknown_literal {
-                super::unknown_literal_value(assigned.clone(), element_type)?
+                super::unknown_literal_value(assigned.clone(), element_type, session)?
             } else {
                 assigned.clone()
             };
@@ -652,7 +654,7 @@ fn apply_array_update_value(
                 .transpose()?
                 .unwrap_or(default_upper);
             let assigned = if assigned_unknown_literal {
-                super::unknown_literal_value(assigned.clone(), &field_schema.data_type)?
+                super::unknown_literal_value(assigned.clone(), &field_schema.data_type, session)?
             } else {
                 assigned.clone()
             };

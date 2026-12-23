@@ -10,8 +10,7 @@
 use super::{
     batch, filter, Batch, BatchRow, ExistsResolutionContext, Expr, QueryError, QuerySource,
 };
-
-use super::LogicalPlan;
+use crate::types::ColumnName;
 
 /// Returns whether `expr` contains an `EXISTS` or other subquery.
 pub(super) fn contains_exists(expr: &Expr) -> bool {
@@ -38,19 +37,22 @@ pub(super) fn filter_rows_per_outer_row(
     batches: Vec<Batch>,
     search_context: Option<&filter::SearchContext>,
 ) -> Result<Vec<Batch>, QueryError> {
+    let subqueries = super::subquery_runs::Subqueries::of(source, [filter_expr]);
     let qualifier = outer_qualifier(source);
     let mut terms = Vec::new();
     crate::planner::lateral_filter::conjuncts(filter_expr, &mut terms);
     terms.retain(|term| !contains_exists_or_routine_subquery(term, context.user_functions));
     let mut kept = Vec::new();
+    let mut names = OuterNames::default();
     for row in batch::flatten_batches(batches) {
         super::check_timeout(context.controls)?;
         if rejected_without_subquery(context, &terms, &row, search_context) {
             continue;
         }
-        let outer = qualified_outer_row(context, source, &row, qualifier.as_deref())?;
+        let outer = qualified_outer_row(context, source, &row, qualifier.as_deref(), &mut names)?;
         let row_context = ExistsResolutionContext {
             outer_row: Some(&outer),
+            subqueries: Some(&subqueries),
             ..*context
         };
         let resolve = |expr: &Expr,
@@ -156,6 +158,7 @@ fn qualified_outer_row(
     source: &QuerySource,
     row: &BatchRow,
     qualifier: Option<&str>,
+    names: &mut OuterNames,
 ) -> Result<BatchRow, QueryError> {
     if row.has_outer_scope()
         || matches!(source, QuerySource::Join { .. })
@@ -179,20 +182,45 @@ fn qualified_outer_row(
     Ok(BatchRow::new(
         row.entries()
             .iter()
-            .map(|(name, value)| {
-                (
+            .enumerate()
+            .map(|(position, (name, value))| {
+                let outer = names.get(position, name, || {
                     super::outer_names::outer_field_name(
                         &context.cassie.catalog,
                         source,
                         Some(qualifier),
                         name,
                     )
-                    .into(),
-                    value.clone(),
-                )
+                    .into()
+                });
+                (outer, value.clone())
             })
             .collect(),
     ))
+}
+
+/// The outer names of the columns by their position in the last row. The rows
+/// of a source seldom differ in them.
+#[derive(Default)]
+struct OuterNames(Vec<(ColumnName, ColumnName)>);
+
+impl OuterNames {
+    fn get(
+        &mut self,
+        position: usize,
+        name: &ColumnName,
+        outer: impl FnOnce() -> ColumnName,
+    ) -> ColumnName {
+        if let Some((known, outer)) = self.0.get(position) {
+            if known == name {
+                return outer.clone();
+            }
+        }
+        let outer = outer();
+        self.0.truncate(position);
+        self.0.push((name.clone(), outer.clone()));
+        outer
+    }
 }
 
 /// Returns the qualified outer row with unqualified aliases for the columns
@@ -200,14 +228,14 @@ fn qualified_outer_row(
 /// resolves to the innermost scope first, as in PostgreSQL.
 pub(super) fn scoped_outer_row(
     context: &ExistsResolutionContext<'_>,
-    subquery: &LogicalPlan,
+    source: &QuerySource,
     row: &BatchRow,
 ) -> Result<BatchRow, QueryError> {
     use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
     use std::mem::size_of;
     super::check_timeout(context.controls)?;
     let mut inner_columns = cassie_runtime::accounted::AccountedVec::try_new(context.controls)?;
-    collect_source_columns(context, &subquery.source, &mut inner_columns)?;
+    collect_source_columns(context, source, &mut inner_columns)?;
     let mut names = 0_usize;
     let mut bytes = mul(
         row.entries().len(),

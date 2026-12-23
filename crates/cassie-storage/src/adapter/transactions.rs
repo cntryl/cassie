@@ -706,7 +706,12 @@ impl Midge {
 
 impl Midge {
     pub(super) fn database_names(&self) -> Vec<String> {
-        self.database_families.read().keys().cloned().collect()
+        let published = self.database_families.read();
+        published
+            .keys()
+            .cloned()
+            .chain(super::databases::staged_scope::staged_name())
+            .collect()
     }
 
     pub(super) fn scan_database_families(

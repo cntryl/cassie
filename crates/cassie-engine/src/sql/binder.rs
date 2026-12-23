@@ -110,7 +110,7 @@ pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_
 
 #[path = "binder/case_unify.rs"]
 mod case_unify;
-mod clauses;
+pub(crate) mod clauses;
 mod enum_literals;
 mod network_literals;
 mod rollup_statements;
@@ -180,6 +180,7 @@ mod set_width;
 mod source_schema;
 #[path = "binder/subquery_types.rs"]
 mod subquery_types;
+pub(crate) use subquery_types::typed_before_binding;
 #[path = "binder/validation.rs"]
 mod validation;
 #[path = "binder/wildcard.rs"]

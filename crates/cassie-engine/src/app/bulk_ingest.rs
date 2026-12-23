@@ -263,6 +263,7 @@ impl Cassie {
         check_copy_cancellation(cancellation)?;
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls()
             .ok_or_else(|| CassieError::Execution("COPY requires request controls".into()))?;
+        session.install_temporal_session(&controls)?;
         let publication = owner
             .map(|owner| owner.lock_catalog(&controls))
             .transpose()?;
@@ -589,9 +590,15 @@ fn copy_value_to_json(
     field: &FieldMeta,
     controls: &QueryExecutionControls,
 ) -> Result<(serde_json::Value, Option<QueryMemoryReservation>), CassieError> {
-    let Some(value) = value else {
+    let Some(mut value) = value else {
         return Ok((serde_json::Value::Null, None));
     };
+    if let Some(session) = controls.temporal_session() {
+        use crate::types::session_text::text_in_session;
+        if let Some(stored) = text_in_session(&value, &field.data_type, &session)? {
+            value = stored;
+        }
+    }
 
     if matches!(&field.data_type, DataType::Json | DataType::Jsonb) {
         let parsed = cassie_runtime::accounted::json_arena::parse_value(value.as_bytes(), controls)

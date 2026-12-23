@@ -526,6 +526,24 @@ unrelated table additions when the reference and its existing target definition
 stay unchanged. A new reference on either side, a change to a referenced
 definition or an unclassified default prevents this shared-schema exception.
 
+A committed row write is not a schema change. It moves the row count and the
+maintenance state of its table, and a pending schema change of other tables
+publishes over it, in autocommit and in an explicit transaction. This covers
+`CREATE TABLE` with `AS` or `LIKE`, `ALTER TABLE`, `ALTER INDEX`, `ALTER SCHEMA`,
+`CREATE INDEX`, type and domain changes and the matching `DROP` statements.
+Commit still returns `40001` when a table written since the change began:
+
+- is itself created, altered, indexed or dropped by the pending change;
+- is the target of a foreign key that the change adds;
+- references a key column whose type the change alters;
+- is written while the change alters an existing type or domain, or adds a
+  materialized view, a rollup or a retention policy.
+
+`TRUNCATE` and the refresh commands replace data that a concurrent write also
+maintains, so a transaction that ran one of them keeps the earlier rule.
+Evidence:
+[`ddl_beside_writes.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/ddl_beside_writes.rs).
+
 Other overlapping changes, including schema changes, comments and indexes on
 existing tables, retain the retryable `40001` behavior. The same applies to
 dependent objects, authorization changes and DDL with untracked dependencies.

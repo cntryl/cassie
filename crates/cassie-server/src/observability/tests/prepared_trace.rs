@@ -1,5 +1,6 @@
 use super::{
-    export_transport_traces, subscriber_test_lock, Arc, Duration, Shutdown, Span, TcpListener,
+    assert_statement_attributes, export_transport_traces, subscriber_test_lock, text_attributes,
+    Arc, Duration, Shutdown, Span, TcpListener,
 };
 use cassie::{Cassie, CassieRuntimeConfig};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufStream};
@@ -256,6 +257,20 @@ fn should_trace_only_the_statement_owned_terminal_writes() {
         .partition(|span| span.name == "pgwire.response.write");
     assert_eq!(responses.len(), 5);
     assert_eq!(statements.len(), 5);
+    assert_eq!(
+        statements
+            .iter()
+            .copied()
+            .map(operation_of)
+            .collect::<Vec<_>>(),
+        [
+            Some("SELECT"),
+            Some("SELECT"),
+            Some("SELECT"),
+            Some("SELECT"),
+            None
+        ]
+    );
     assert_eq!(statements[0].name, "pgwire.simple_query");
     assert_eq!(statements[0].trace_id, FIRST.trace.to_be_bytes());
     assert_eq!(statements[0].parent_span_id, FIRST.span.to_be_bytes());
@@ -337,21 +352,11 @@ fn assert_canceled_execute_trace(exports: &[Span]) {
         .status
         .as_ref()
         .is_some_and(|status| status.message.is_empty()));
-    let [attribute] = canceled.attributes.as_slice() else {
-        panic!("cancellation should only export SQLSTATE");
-    };
-    assert_eq!(attribute.key, "db.response.status_code");
-    assert_eq!(
-        attribute
-            .value
-            .as_ref()
-            .and_then(|value| value.value.as_ref()),
-        Some(&super::AttributeValue::StringValue("57014".into()))
-    );
+    assert_statement_attributes(canceled, "SELECT", Some("57014"));
     assert_eq!(recovered.name, "pgwire.execute");
     assert_ne!(recovered.trace_id, canceled.trace_id);
     assert_eq!(recovered.parent_span_id.len(), 0);
-    assert_eq!(recovered.attributes.len(), 0);
+    assert_statement_attributes(recovered, "SELECT", None);
     let [delivery] = responses.as_slice() else {
         panic!("only recovery should export a terminal write span");
     };
@@ -365,6 +370,12 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+fn operation_of(span: &Span) -> Option<&str> {
+    text_attributes(span)
+        .into_iter()
+        .find_map(|(key, value)| (key == "db.operation.name").then_some(value))
 }
 
 fn assert_parents(exports: &[Span], expected: &[Option<Parent>]) {
@@ -383,7 +394,11 @@ fn assert_parents(exports: &[Span], expected: &[Option<Parent>]) {
             assert_ne!(span.trace_id, SECOND.trace.to_be_bytes());
             assert_ne!(span.trace_id, UNUSED.trace.to_be_bytes());
         }
-        assert_eq!(span.attributes.len(), 0);
+        match operation_of(span) {
+            Some(_) => assert_statement_attributes(span, "SELECT", None),
+            // An empty statement has no operation to name.
+            None => assert_eq!(text_attributes(span), [("db.system.name", "cassie")]),
+        }
     }
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains(INPUT));
@@ -392,22 +407,36 @@ fn assert_parents(exports: &[Span], expected: &[Option<Parent>]) {
     }
 }
 
-struct Fixture {
-    cassie: Arc<Cassie>,
-    address: std::net::SocketAddr,
-    password: String,
+pub(super) struct Fixture {
+    pub(super) cassie: Arc<Cassie>,
+    pub(super) address: std::net::SocketAddr,
+    pub(super) password: String,
     shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), cassie::CassieError>>,
 }
 
 impl Fixture {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         let config = CassieRuntimeConfig {
             password: uuid::Uuid::new_v4().to_string(),
             ..CassieRuntimeConfig::default()
         };
+        let cassie = Cassie::new_in_memory_with_config(config.clone()).unwrap();
+        Self::serve(cassie, config).await
+    }
+
+    pub(super) async fn start_local(directory: &std::path::Path) -> Self {
+        let config = CassieRuntimeConfig {
+            password: uuid::Uuid::new_v4().to_string(),
+            ..CassieRuntimeConfig::default()
+        };
+        let cassie = Cassie::new_local_with_data_dir_and_config(directory, config.clone()).unwrap();
+        Self::serve(cassie, config).await
+    }
+
+    async fn serve(cassie: Cassie, config: CassieRuntimeConfig) -> Self {
         let password = config.password.clone();
-        let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+        let cassie = Arc::new(cassie);
         cassie.startup().unwrap();
         let shutdown = Arc::new(Shutdown::new());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -427,7 +456,7 @@ impl Fixture {
         }
     }
 
-    async fn connect(&self) -> Wire {
+    pub(super) async fn connect(&self) -> Wire {
         self.connect_with_backend_key().await.0
     }
 
@@ -471,7 +500,7 @@ impl Fixture {
         assert_eq!(count, 0);
     }
 
-    async fn stop(self) {
+    pub(super) async fn stop(self) {
         self.shutdown.request();
         self.server.await.unwrap().unwrap();
     }
@@ -479,17 +508,17 @@ impl Fixture {
 
 type Message = (u8, Vec<u8>);
 
-struct Wire(BufStream<TcpStream>);
+pub(super) struct Wire(BufStream<TcpStream>);
 
 impl Wire {
-    async fn write(&mut self, messages: &[Vec<u8>]) {
+    pub(super) async fn write(&mut self, messages: &[Vec<u8>]) {
         for message in messages {
             self.0.write_all(message).await.unwrap();
         }
         self.0.flush().await.unwrap();
     }
 
-    async fn read(&mut self) -> Message {
+    pub(super) async fn read(&mut self) -> Message {
         tokio::time::timeout(Duration::from_secs(5), async {
             let tag = self.0.read_u8().await.unwrap();
             let size = self.0.read_u32().await.unwrap() - 4;
@@ -501,12 +530,12 @@ impl Wire {
         .expect("pgwire response frame")
     }
 
-    async fn cycle(&mut self, messages: &[Vec<u8>]) -> Vec<Message> {
+    pub(super) async fn cycle(&mut self, messages: &[Vec<u8>]) -> Vec<Message> {
         self.write(messages).await;
         self.read_until_ready().await
     }
 
-    async fn read_until_ready(&mut self) -> Vec<Message> {
+    pub(super) async fn read_until_ready(&mut self) -> Vec<Message> {
         let mut frames = Vec::new();
         loop {
             let message = self.read().await;
@@ -544,7 +573,7 @@ impl Wire {
     }
 }
 
-fn tags(messages: &[Message]) -> Vec<u8> {
+pub(super) fn tags(messages: &[Message]) -> Vec<u8> {
     messages.iter().map(|(tag, _)| *tag).collect()
 }
 
@@ -565,17 +594,17 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
     encoded
 }
 
-fn frame(tag: u8, payload: &[u8]) -> Vec<u8> {
+pub(super) fn frame(tag: u8, payload: &[u8]) -> Vec<u8> {
     let mut encoded = vec![tag];
     encoded.extend(frame_body(payload));
     encoded
 }
 
-fn parse(name: &str, sql: &str) -> Vec<u8> {
+pub(super) fn parse(name: &str, sql: &str) -> Vec<u8> {
     frame(b'P', format!("{name}\0{sql}\0\0\0").as_bytes())
 }
 
-fn bind(portal: &str, statement: &str, parameter: Option<&str>) -> Vec<u8> {
+pub(super) fn bind(portal: &str, statement: &str, parameter: Option<&str>) -> Vec<u8> {
     let mut payload = format!("{portal}\0{statement}\0").into_bytes();
     payload.extend_from_slice(&0_i16.to_be_bytes());
     if let Some(parameter) = parameter {
@@ -589,12 +618,12 @@ fn bind(portal: &str, statement: &str, parameter: Option<&str>) -> Vec<u8> {
     frame(b'B', &payload)
 }
 
-fn execute(portal: &str, max_rows: i32) -> Vec<u8> {
+pub(super) fn execute(portal: &str, max_rows: i32) -> Vec<u8> {
     let mut payload = format!("{portal}\0").into_bytes();
     payload.extend_from_slice(&max_rows.to_be_bytes());
     frame(b'E', &payload)
 }
 
-fn sync() -> Vec<u8> {
+pub(super) fn sync() -> Vec<u8> {
     frame(b'S', &[])
 }

@@ -371,7 +371,7 @@ pub(crate) struct EvalInput<'a> {
 }
 
 impl EvalInput<'_> {
-    fn resolved_order(&self) -> Vec<OrderExpr> {
+    pub(crate) fn resolved_order(&self) -> Vec<OrderExpr> {
         self.order
             .iter()
             .map(|order| OrderExpr {

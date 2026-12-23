@@ -9,14 +9,17 @@
 use crate::types::ColumnName;
 use std::collections::{BTreeSet, HashMap as StdHashMap};
 use std::mem::size_of;
+use std::sync::Arc;
 
 use super::{
     batch, check_timeout, execute_plan, filter, scan, settle_batches, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, Expr, FieldMeta, FunctionMeta, HashMap,
     LogicalPlan, QueryError, QuerySource, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 
@@ -28,6 +31,36 @@ pub(super) struct JoinedTarget<'a> {
     pub(super) table: &'a str,
     pub(super) qualifier: &'a str,
     pub(super) schema: &'a CollectionSchema,
+    /// The types of a joined row without and with a target row.
+    types: [Arc<Vec<DataType>>; 2],
+}
+
+impl<'a> JoinedTarget<'a> {
+    pub(super) fn new(
+        table: &'a str,
+        qualifier: &'a str,
+        schema: &'a CollectionSchema,
+        source: Option<&MutationSource>,
+    ) -> Self {
+        let columns = schema.fields.iter().map(|field| &field.data_type);
+        let types = columns
+            .chain(
+                source
+                    .iter()
+                    .flat_map(|source| &source.fields)
+                    .map(|field| &field.data_type),
+            )
+            .cloned()
+            .collect::<Vec<_>>();
+        let identity = std::iter::once(DataType::Text);
+        let with_target = identity.chain(types.iter().cloned()).collect();
+        Self {
+            table,
+            qualifier,
+            schema,
+            types: [Arc::new(types), Arc::new(with_target)],
+        }
+    }
 }
 
 pub(super) struct SourceRows {
@@ -229,8 +262,13 @@ pub(super) fn combined_row(
         aliases.push((field.column.as_str().into(), entries.len()));
         entries.push((field.qualified_name().into(), value));
     }
+    let types = target
+        .types
+        .iter()
+        .find(|types| extras.is_empty() && types.len() == entries.len())
+        .map(Arc::clone);
     entries.extend(extras);
-    BatchRow::with_aliases(entries, aliases)
+    BatchRow::with_aliases(entries, aliases).with_optional_data_types(types)
 }
 
 /// The `OLD`/`NEW` row-image entries for `RETURNING`.
@@ -288,6 +326,7 @@ pub(super) fn match_rows(
     let candidates = condition
         .as_ref()
         .and_then(|condition| hashed_candidates(target, targets, source, condition));
+    let shared = PairCondition::of(scope, condition.as_ref());
     let mut matches = Vec::with_capacity(source.rows.len());
     let mut evaluated = 0usize;
     for (source_index, source_row) in source.rows.iter().enumerate() {
@@ -306,7 +345,7 @@ pub(super) fn match_rows(
                 target,
                 source,
                 (&targets[target_index], source_row),
-                condition.as_ref(),
+                &shared,
             )? {
                 hits.push(target_index);
             }
@@ -341,14 +380,57 @@ pub(super) fn join_condition(
         .transpose()
 }
 
+/// A condition with what evaluating it shares between the joined rows.
+pub(super) struct PairCondition<'a> {
+    condition: Option<&'a Expr>,
+    /// The conjuncts that rule a row out before a subquery is run for it.
+    plain: Vec<&'a Expr>,
+    subqueries: Subqueries<'a>,
+}
+
+impl<'a> PairCondition<'a> {
+    pub(super) fn of(scope: &ExecutionScope<'_>, condition: Option<&'a Expr>) -> Self {
+        let mut plain = Vec::new();
+        if let Some(condition) = condition.filter(|condition| condition.contains_subquery()) {
+            crate::planner::lateral_filter::conjuncts(condition, &mut plain);
+            plain.retain(|term| {
+                !crate::executor::execution::exists_correlated::contains_exists_or_routine_subquery(
+                    term,
+                    scope.user_functions,
+                )
+            });
+        }
+        Self {
+            condition,
+            plain,
+            subqueries: Subqueries::of_write(condition),
+        }
+    }
+
+    fn rejects_without_subquery(&self, scope: &ExecutionScope<'_>, row: &BatchRow) -> bool {
+        self.plain.iter().any(|term| {
+            let value = filter::evaluate_expr_value(
+                row,
+                term,
+                scope.params,
+                None,
+                scope.user_functions,
+                scope.session,
+                None,
+            );
+            matches!(value, Ok(Value::Bool(false) | Value::Null))
+        })
+    }
+}
+
 pub(super) fn pair_matches(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     source: &SourceRows,
     (target_row, source_row): (&BatchRow, &[Value]),
-    condition: Option<&Expr>,
+    shared: &PairCondition<'_>,
 ) -> Result<bool, QueryError> {
-    let Some(condition) = condition else {
+    let Some(condition) = shared.condition else {
         return Ok(true);
     };
     let row = combined_row(
@@ -359,7 +441,11 @@ pub(super) fn pair_matches(
         Vec::new(),
     );
     if condition.contains_subquery() {
-        return match super::dml_subqueries::evaluate_joined(scope, &row, condition)? {
+        if shared.rejects_without_subquery(scope, &row) {
+            return Ok(false);
+        }
+        let subqueries = &shared.subqueries;
+        return match super::dml_subqueries::evaluate_joined(scope, subqueries, &row, condition)? {
             Value::Bool(value) => Ok(value),
             Value::Null => Ok(false),
             _ => Err(QueryError::General(

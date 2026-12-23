@@ -226,6 +226,7 @@ pub(super) fn argument_value(
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
         outer_row: Some(row),
+        subqueries: None,
     };
     let resolver =
         |expr: &Expr,

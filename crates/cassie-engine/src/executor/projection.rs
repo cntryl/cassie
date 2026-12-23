@@ -26,6 +26,7 @@ mod json_object_keys_owner_tests;
 #[path = "projection/operator_memory_tests.rs"]
 mod operator_memory_tests;
 mod output_row;
+pub(crate) use output_row::OutputRows;
 #[cfg(test)]
 #[path = "projection/scalar_resource_owner_tests.rs"]
 mod scalar_resource_owner_tests;
@@ -90,25 +91,65 @@ fn project_rows_charging<R>(
 where
     R: RowAccess,
 {
-    let (params, user_functions, session) =
-        (evaluation.params, evaluation.functions, evaluation.session);
-    let ops = compile_projection_ops(projection);
-    let retain_evaluation_memory =
-        character_casts::required(&ops) || scalar_resources::requires_owner(&ops);
-    let retain_object_keys = json_object_keys::requires_owner(projection);
+    let compiled = CompiledProjection::of(projection);
+    // Collecting could keep the larger allocation of the input, which the
+    // memory reserved for the output does not cover.
     let mut out = Vec::with_capacity(rows.len());
-    let mut output = output_row::OutputRows::default();
+    let mut output = OutputRows::default();
     for row in rows {
-        let retain_deletion_memory = retain_object_keys
-            || character_casts::deletion_required(&ops, &row, params, user_functions);
+        out.push(compiled.project(&row, evaluation, &mut output, charge)?);
+    }
+    Ok(out)
+}
+
+/// A select list that is prepared once for all rows.
+pub(crate) struct CompiledProjection {
+    ops: Vec<ProjectionOp>,
+    retain_evaluation_memory: bool,
+    retain_object_keys: bool,
+}
+
+impl CompiledProjection {
+    pub(crate) fn of(projection: &[SelectItem]) -> Self {
+        let ops = compile_projection_ops(projection);
+        Self {
+            retain_evaluation_memory: character_casts::required(&ops)
+                || scalar_resources::requires_owner(&ops),
+            retain_object_keys: json_object_keys::requires_owner(projection),
+            ops,
+        }
+    }
+
+    /// The expressions that are evaluated for every row.
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expr> {
+        self.ops.iter().filter_map(|op| match op {
+            ProjectionOp::ScalarFunction { expr, .. } => Some(expr),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn project<R: RowAccess>(
+        &self,
+        row: &R,
+        evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+        output: &mut OutputRows,
+        charge: &mut ValueCharge<'_>,
+    ) -> Result<BatchRow, QueryError> {
+        let retain_deletion_memory = self.retain_object_keys
+            || character_casts::deletion_required(
+                &self.ops,
+                row,
+                evaluation.params,
+                evaluation.functions,
+            );
         let cast_memory = character_casts::Memory::new(
-            retain_evaluation_memory,
+            self.retain_evaluation_memory,
             retain_deletion_memory,
-            session,
+            evaluation.session,
         )?;
-        let data_types = super::projection_types::projected(&row, &ops, user_functions);
-        let mut projected = Vec::with_capacity(output_row::width(&ops, row.entries().len()));
-        for op in &ops {
+        let data_types = super::projection_types::projected(row, &self.ops, evaluation.functions);
+        let mut projected = Vec::with_capacity(output_row::width(&self.ops, row.entries().len()));
+        for op in &self.ops {
             match op {
                 ProjectionOp::Wildcard => {
                     // A row carries the internal identity only under `_id`
@@ -150,7 +191,7 @@ where
                     precomputed_key,
                 } => {
                     let value = scalar_projection_value(
-                        &row,
+                        row,
                         expr,
                         precomputed_key.as_deref(),
                         &cast_memory,
@@ -164,17 +205,13 @@ where
                 }
             }
         }
-        out.push(
-            cast_memory.retain(
-                output
-                    .row(projected, data_types)
-                    .with_query_memory(row.query_memory())
-                    .with_operator_memory(row.operator_memory()),
-            )?,
-        );
+        cast_memory.retain(
+            output
+                .row(projected, data_types)
+                .with_query_memory(row.query_memory())
+                .with_operator_memory(row.operator_memory()),
+        )
     }
-
-    Ok(out)
 }
 
 fn scalar_projection_value<R: RowAccess>(
@@ -363,18 +400,14 @@ fn owned_sources_are_distinct(ops: &[ProjectionOp]) -> bool {
 
 fn project_owned_batch(batch: Batch, ops: &[ProjectionOp]) -> Batch {
     let mut out = Vec::with_capacity(batch.len());
-    let mut output = output_row::OutputRows::default();
+    let mut output = OutputRows::default();
     for row in batch {
         out.push(project_owned_row(row, ops, &mut output));
     }
     out
 }
 
-fn project_owned_row(
-    row: BatchRow,
-    ops: &[ProjectionOp],
-    output: &mut output_row::OutputRows,
-) -> BatchRow {
+fn project_owned_row(row: BatchRow, ops: &[ProjectionOp], output: &mut OutputRows) -> BatchRow {
     let operator_memory = row.operator_memory();
     let query_memory = row.query_memory();
     let data_types =

@@ -124,6 +124,13 @@ pub(super) fn classify(
                     context, statement, fields,
                 ) {
                     Ok(_) => Ok(expr.clone()),
+                    // Next to an aggregate, a column of the outer row is only
+                    // valid as the constant that it is there.
+                    Err(_)
+                        if super::subquery_runs::binds_with_values(context, statement, fields) =>
+                    {
+                        Ok(expr.clone())
+                    }
                     Err(_) => Err(original),
                 };
             }

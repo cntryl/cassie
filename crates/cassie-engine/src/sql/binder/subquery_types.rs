@@ -4,13 +4,16 @@
 //! inferred here, with the enclosing scope's fields visible to a correlated
 //! body, and kept on the node. PostgreSQL rejects a sublink of the wrong
 //! width while analysing the statement (SQLSTATE 42601), before any row runs.
+use super::boolean_contexts::{
+    resolve_nested_cte_sources, resolve_nested_source, resolve_nested_sources,
+};
 use super::inference::{
-    append_source_qualifiers, infer_cte_schema, infer_select_schema_with_outer,
+    append_source_qualifiers, infer_cte_schema, infer_expr_type, infer_select_schema_with_outer,
     infer_source_schema_with_outer,
 };
 use super::{
-    BindingContext, Catalog, Expr, HashMap, ParsedStatement, QuerySource, QueryStatement, Schema,
-    SelectItem, SelectStatement,
+    BindingContext, Catalog, CteScope, DataType, Expr, HashMap, ParsedStatement, QuerySource,
+    QueryStatement, Schema, SelectItem, SelectStatement,
 };
 use crate::sql::ast::{CteQuery, SubqueryExpr, SubqueryKind};
 use crate::sql::SubqueryExprWidthError;
@@ -18,6 +21,7 @@ use cassie_runtime::CassieError;
 
 struct Scope<'a> {
     catalog: &'a Catalog,
+    context: &'a BindingContext,
     functions: HashMap<String, crate::catalog::FunctionMeta>,
     /// The bound pass checks widths; the earlier pass only supplies types to
     /// the binder's own typing of the enclosing expressions.
@@ -43,6 +47,52 @@ pub(super) fn annotate(
     annotate_with(statement, catalog, context, true)
 }
 
+/// Types the sublinks of a derived table, whose names are bound by now, so that
+/// the enclosing query sees the types of its columns.
+pub(super) fn annotate_source(
+    select: &mut SelectStatement,
+    ctes: &CteScope<'_>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) {
+    if has_sublink(select) {
+        let ctes = ctes
+            .iter()
+            .map(|(name, cte)| {
+                let fields = cte.row_fields.clone();
+                (name.clone(), Schema { fields })
+            })
+            .collect();
+        let _ = Scope::new(catalog, context, false).select(select, &ctes, None);
+    }
+}
+
+/// `statement` with typed sublinks, for a check that runs before binding and
+/// would take the column of a derived table for text. `None` when the text of
+/// the statement has too few `SELECT`s to select from a selected subquery.
+pub(crate) fn typed_before_binding(
+    statement: &ParsedStatement,
+    catalog: &Catalog,
+    context: impl FnOnce() -> BindingContext,
+) -> Option<ParsedStatement> {
+    let selects = statement
+        .raw_sql
+        .as_bytes()
+        .windows(6)
+        .filter(|word| word.eq_ignore_ascii_case(b"select"))
+        .count();
+    if selects < 3 || !statement_has_sublink(&statement.statement) {
+        return None;
+    }
+    let mut typed = statement.clone();
+    annotate_unbound(&mut typed, catalog, &context());
+    Some(typed)
+}
+
+fn unknown_schema() -> Schema {
+    Schema { fields: Vec::new() }
+}
+
 fn annotate_with(
     statement: &mut ParsedStatement,
     catalog: &Catalog,
@@ -52,17 +102,7 @@ fn annotate_with(
     if !statement_has_sublink(&statement.statement) {
         return Ok(());
     }
-    let scope = Scope {
-        bound,
-        catalog,
-        functions: crate::catalog::function_resolution::functions_for_scope(
-            &catalog.list_functions(),
-            &context.database,
-            &context.search_path,
-            context.scopes_database_objects(),
-        ),
-    };
-    scope.statement(&mut statement.statement, &HashMap::new(), None)
+    Scope::new(catalog, context, bound).statement(&mut statement.statement, &HashMap::new(), None)
 }
 
 /// Sublinks are rare; a serialized scan avoids walking every clause twice.
@@ -74,7 +114,21 @@ fn statement_has_sublink(statement: &QueryStatement) -> bool {
     has_sublink(statement)
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
+    fn new(catalog: &'a Catalog, context: &'a BindingContext, bound: bool) -> Self {
+        Self {
+            catalog,
+            context,
+            functions: crate::catalog::function_resolution::functions_for_scope(
+                &catalog.list_functions(),
+                &context.database,
+                &context.search_path,
+                context.scopes_database_objects(),
+            ),
+            bound,
+        }
+    }
+
     fn statement(
         &self,
         statement: &mut QueryStatement,
@@ -138,6 +192,13 @@ impl Scope<'_> {
         ctes: &HashMap<String, Schema>,
         outer: Option<&Schema>,
     ) -> Schema {
+        let mut resolved = source.clone();
+        let names = ctes.keys().cloned().collect();
+        let source = match resolve_nested_source(&mut resolved, &names, self.catalog, self.context)
+        {
+            Ok(()) => &resolved,
+            Err(_) => source,
+        };
         let mut schema = infer_source_schema_with_outer(
             source,
             self.catalog,
@@ -147,7 +208,7 @@ impl Scope<'_> {
             &[],
             outer,
         )
-        .unwrap_or(Schema { fields: Vec::new() });
+        .unwrap_or_else(|_| unknown_schema());
         let _ = append_source_qualifiers(source, self.catalog, ctes, &mut schema);
         let unqualified = infer_source_schema_with_outer(
             source,
@@ -158,7 +219,7 @@ impl Scope<'_> {
             &[],
             outer,
         )
-        .unwrap_or(Schema { fields: Vec::new() });
+        .unwrap_or_else(|_| unknown_schema());
         schema.fields.extend(unqualified.fields);
         if let Some(outer) = outer {
             schema.fields.extend(outer.fields.iter().cloned());
@@ -188,9 +249,16 @@ impl Scope<'_> {
                     self.statement(&mut recursive.statement, &ctes, None)?;
                 }
             }
-            if let Ok(schema) = infer_cte_schema(cte, self.catalog, &ctes, &self.functions) {
-                ctes.insert(cte.name.clone(), schema);
-            }
+            let mut resolved = cte.clone();
+            let names = ctes.keys().cloned().collect();
+            let known =
+                resolve_nested_cte_sources(&mut resolved, &names, self.catalog, self.context);
+            let cte = if known.is_ok() { &resolved } else { &*cte };
+            let schema = infer_cte_schema(cte, self.catalog, &ctes, &self.functions);
+            ctes.insert(
+                cte.name.clone(),
+                schema.unwrap_or_else(|_| unknown_schema()),
+            );
         }
         self.source(&mut select.source, &ctes, outer)?;
         let scope = self.source_scope(&select.source, &ctes, outer);
@@ -228,7 +296,7 @@ impl Scope<'_> {
                 ..
             } => {
                 self.source(source, ctes, outer)?;
-                let scope = outer.cloned().unwrap_or(Schema { fields: Vec::new() });
+                let scope = outer.cloned().unwrap_or_else(unknown_schema);
                 self.expr(rate, ctes, &scope)?;
                 if let Some(seed) = repeatable {
                     self.expr(seed, ctes, &scope)?;
@@ -250,14 +318,14 @@ impl Scope<'_> {
                 self.expr(on, ctes, &joined)
             }
             QuerySource::TableFunction { function, .. } => {
-                let scope = outer.cloned().unwrap_or(Schema { fields: Vec::new() });
+                let scope = outer.cloned().unwrap_or_else(unknown_schema);
                 for arg in function.expressions_mut() {
                     self.expr(arg, ctes, &scope)?;
                 }
                 Ok(())
             }
             QuerySource::Values { rows } => {
-                let scope = outer.cloned().unwrap_or(Schema { fields: Vec::new() });
+                let scope = outer.cloned().unwrap_or_else(unknown_schema);
                 for expr in rows.iter_mut().flatten() {
                     self.expr(expr, ctes, &scope)?;
                 }
@@ -326,6 +394,14 @@ impl Scope<'_> {
             return Ok(());
         };
         self.select(select, ctes, Some(scope))?;
+        // The body keeps its relation names as they are written until it runs.
+        let mut resolved = select.clone();
+        let names = ctes.keys().cloned().collect();
+        let select = match resolve_nested_sources(&mut resolved, &names, self.catalog, self.context)
+        {
+            Ok(()) => &resolved,
+            Err(_) => &*select,
+        };
         // Prefer the available outer scope: a correlated projection may look
         // valid without it but then fall back to TEXT during schema inference.
         // Inner fields remain first in the lookup, so this also preserves
@@ -341,6 +417,19 @@ impl Scope<'_> {
         }
         if matches!(subquery.kind, SubqueryKind::Scalar | SubqueryKind::Array) {
             subquery.data_type = schema.fields.first().map(|field| field.data_type.clone());
+        }
+        if let (SubqueryKind::Quantified { left, .. }, [field]) =
+            (&subquery.kind, schema.fields.as_slice())
+        {
+            if let [left] = left.as_slice() {
+                let left_type = infer_expr_type(left, scope, &self.functions, &[]);
+                subquery.data_type = super::character_comparison::ignores_blanks(
+                    left,
+                    left_type.as_ref(),
+                    &field.data_type,
+                )
+                .then_some(DataType::Char { length: None });
+            }
         }
         Ok(())
     }

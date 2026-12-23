@@ -473,7 +473,11 @@ pub(in crate::executor::execution) fn try_execute(
     else {
         return Ok(None);
     };
-    crate::executor::execution::projected_read::prune_stream(&mut stream, plan.filter.as_ref());
+    crate::executor::execution::projected_read::prune_stream(
+        &mut stream,
+        plan.filter.as_ref(),
+        &|field| crate::executor::scan::field_data_type(Some(&schema), field).cloned(),
+    );
     configure_cached_filter(cassie, plan, &prepared.specs, &mut stream);
     let diagnostic = workers::consume_stream(
         cassie,
@@ -490,26 +494,7 @@ pub(in crate::executor::execution) fn try_execute(
         )
         .into());
     }
-    let bytes = prepared.specs.iter().try_fold(
-        add(
-            add(
-                size_of::<BatchRow>(),
-                mul(prepared.specs.len(), size_of::<(ColumnName, Value)>())?,
-            )?,
-            add(
-                size_of::<cassie_runtime::controls::QueryMemoryReservation>(),
-                2 * size_of::<usize>(),
-            )?,
-        )?,
-        |bytes, spec| add(bytes, spec.name.capacity()),
-    )?;
-    let output_memory = Arc::new(controls.reserve_query_memory(bytes)?);
-    let mut values = Vec::with_capacity(prepared.specs.len());
-    for spec in prepared.specs {
-        values.push((spec.name.into(), spec.state.finish()?));
-    }
-    let output =
-        vec![BatchRow::from_projected_values(values).with_query_memory(Some(output_memory))];
+    let output = vec![finish_row(prepared.specs, controls)?];
     check_controls(controls)?;
     if diagnostic.workers > 1 {
         cassie.runtime.record_parallel_aggregation(
@@ -531,6 +516,29 @@ pub(in crate::executor::execution) fn try_execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+/// The one result row of an aggregate without groups.
+fn finish_row(specs: Vec<Spec>, controls: &QueryExecutionControls) -> Result<BatchRow, QueryError> {
+    let bytes = specs.iter().try_fold(
+        add(
+            add(
+                size_of::<BatchRow>(),
+                mul(specs.len(), size_of::<(ColumnName, Value)>())?,
+            )?,
+            add(
+                size_of::<cassie_runtime::controls::QueryMemoryReservation>(),
+                2 * size_of::<usize>(),
+            )?,
+        )?,
+        |bytes, spec| add(bytes, spec.name.capacity()),
+    )?;
+    let output_memory = Arc::new(controls.reserve_query_memory(bytes)?);
+    let mut values = Vec::with_capacity(specs.len());
+    for spec in specs {
+        values.push((spec.name.into(), spec.state.finish()?));
+    }
+    Ok(BatchRow::from_projected_values(values).with_query_memory(Some(output_memory)))
 }
 
 /// The rows of the plan's table that its filter can accept, by columns.

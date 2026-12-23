@@ -7,7 +7,7 @@ use opentelemetry_otlp::{MetricExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
 use url::Url;
 
-use super::{otlp_endpoint, resource, telemetry_enabled, EXPORT_TIMEOUT};
+use super::{identity::resource, otlp_endpoint, telemetry_enabled, EXPORT_TIMEOUT};
 
 #[cfg(test)]
 mod tests;

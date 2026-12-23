@@ -263,6 +263,29 @@ fn should_return_a_key_from_every_written_row() {
 }
 
 #[test]
+fn should_charge_a_returned_row_once_while_a_function_reads_it() {
+    // Arrange
+    let fixture = budgeted(
+        "returning_function_of_large_rows",
+        &[
+            "CREATE FUNCTION next_of(v BIGINT) RETURNS BIGINT AS 'SELECT v + 1' LANGUAGE sql",
+            "CREATE TABLE pages (id BIGINT PRIMARY KEY, n BIGINT, t TEXT)",
+            "INSERT INTO pages SELECT i, i, repeat('x', 100000) FROM generate_series(1, 35) AS g(i)",
+            "INSERT INTO pages SELECT i, i, repeat('x', 100000) FROM generate_series(36, 70) AS g(i)",
+        ],
+    );
+
+    // Act
+    let returned = fixture
+        .execute("DELETE FROM pages RETURNING next_of(n)")
+        .map(|result| result.rows().len())
+        .map_err(|error| error.to_string());
+
+    // Assert
+    assert_eq!(returned, Ok(70));
+}
+
+#[test]
 fn should_return_what_each_large_value_becomes() {
     // Arrange
     let statements = [

@@ -3,6 +3,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::super::subquery_runs::Subqueries;
 use super::filter::SearchContext;
 use super::plan_inspection::SearchFields;
 use super::{
@@ -223,6 +224,7 @@ impl<'a> Cursor<'a> {
                     parameter_type_oids: env.parameter_type_oids,
                     controls: env.controls,
                     outer_row: if *lateral { outer } else { None },
+                    subqueries: None,
                 },
                 &plan,
             )?;
@@ -499,7 +501,7 @@ impl<'a> JoinCursor<'a> {
                         super::super::exists_phase::evaluate(
                             env,
                             ctes,
-                            &self.source,
+                            &Subqueries::of(&self.source, []),
                             &joined,
                             on,
                             None

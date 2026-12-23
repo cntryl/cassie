@@ -19,7 +19,8 @@ pub(super) fn coerce_statement(
             coerce_statement(&mut explain.statement, catalog, context, ctes)?;
         }
         QueryStatement::Update(update) => {
-            let types = table_types(&update.table, catalog, context)?;
+            let target = (&update.table, update.alias.as_deref(), update.from.as_ref());
+            let types = super::boolean_bindings::mutation_types(target, catalog, context, &[])?;
             for (_, expr) in &mut update.assignments {
                 coerce_expression(expr, &types, catalog, context)?;
             }
@@ -29,7 +30,12 @@ pub(super) fn coerce_statement(
             coerce_items(&mut update.returning, &types, catalog, context)?;
         }
         QueryStatement::Delete(delete) => {
-            let types = table_types(&delete.table, catalog, context)?;
+            let target = (
+                &delete.table,
+                delete.alias.as_deref(),
+                delete.using.as_ref(),
+            );
+            let types = super::boolean_bindings::mutation_types(target, catalog, context, &[])?;
             if let Some(expr) = &mut delete.filter {
                 coerce_expression(expr, &types, catalog, context)?;
             }

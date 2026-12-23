@@ -26,7 +26,7 @@ impl Midge {
         self.require_constraint_definitions(constraints)?;
         let collection = self.canonical_collection_name(collection);
         self.with_collection_write_gates(std::slice::from_ref(&collection), || {
-            self.require_date_keys_of_constraints(&self.row_schema(&collection)?, constraints)?;
+            self.require_typed_keys_of_constraints(&self.row_schema(&collection)?, constraints)?;
             self.prepare_unique_constraint_publication(&collection, constraints)
         })
     }

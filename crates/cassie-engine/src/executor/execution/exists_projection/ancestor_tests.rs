@@ -40,6 +40,7 @@ fn inspect(
         parameter_type_oids: &[],
         controls,
         outer_row: None,
+        subqueries: None,
     };
     references(&context, statement, fields)
 }

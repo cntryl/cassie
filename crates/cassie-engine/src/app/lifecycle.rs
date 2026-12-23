@@ -314,6 +314,7 @@ impl Cassie {
             CassieError::StorageBootstrap(format!("bootstrap families: {error}"))
         })?;
         self.bootstrap_default_database_if_empty()?;
+        self.midge.check_typed_index_keys()?;
 
         let schema_epoch = self.midge.schema_epoch();
         self.runtime
@@ -351,6 +352,7 @@ impl Cassie {
             })?;
         self.midge.upgrade_domain_index_keys()?;
         self.midge.upgrade_date_index_keys()?;
+        self.midge.upgrade_typed_index_keys()?;
         self.midge
             .cleanup_vector_publication_staging()
             .map_err(|error| {

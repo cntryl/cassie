@@ -14,6 +14,22 @@ use std::borrow::Cow;
 
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
+/// The canonical form of a date written as `YYYY-MM-DD`, which every session
+/// reads the same way.
+pub(super) fn iso_date(value: &str) -> Option<String> {
+    parse_iso_date(value).ok().map(format_date)
+}
+
+/// The canonical form of a time written as `HH:MM:SS[.ffffff]`.
+pub(super) fn iso_time(value: &str) -> Option<String> {
+    parse_iso_time(value).ok().map(format_time)
+}
+
+/// The canonical form of a timestamp written year first.
+pub(super) fn iso_timestamp(value: &str) -> Option<String> {
+    parse_iso_timestamp(value).ok().map(format_timestamp)
+}
+
 /// Parses and re-serializes a DATE string into its canonical `YYYY-MM-DD` form.
 ///
 /// # Errors
@@ -252,6 +268,10 @@ fn parse_iso_time(value: &str) -> Result<Time, String> {
 /// Returns an error when `value` is not a valid RFC3339 or
 /// `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]` timestamp.
 pub fn parse_timestamp(value: &str) -> Result<PrimitiveDateTime, String> {
+    parse_iso_timestamp(value).or_else(|error| postgres_input::timestamp(value).ok_or(error))
+}
+
+fn parse_iso_timestamp(value: &str) -> Result<PrimitiveDateTime, String> {
     if let Ok(datetime) =
         OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
     {
@@ -260,16 +280,13 @@ pub fn parse_timestamp(value: &str) -> Result<PrimitiveDateTime, String> {
     }
 
     let normalized = value.replace(' ', "T");
-    let iso = normalized
+    let (date, time) = normalized
         .split_once('T')
-        .ok_or_else(|| invalid("timestamp"))
-        .and_then(|(date, time)| {
-            Ok(PrimitiveDateTime::new(
-                parse_iso_date(date)?,
-                parse_iso_time(time)?,
-            ))
-        });
-    iso.or_else(|error| postgres_input::timestamp(value).ok_or(error))
+        .ok_or_else(|| invalid("timestamp"))?;
+    Ok(PrimitiveDateTime::new(
+        parse_iso_date(date)?,
+        parse_iso_time(time)?,
+    ))
 }
 
 /// PostgreSQL's date/time input grammar for spellings the fixed-width ISO

@@ -37,6 +37,8 @@ mod output;
 mod payload_owner;
 #[path = "copy/request.rs"]
 mod request;
+#[path = "copy/statement.rs"]
+pub(super) mod statement;
 
 #[cfg(test)]
 #[path = "copy/binding_accounting_test_hooks.rs"]
@@ -533,6 +535,7 @@ async fn write_copy_error(
     session: &CassieSession,
     error: &PgWireError,
 ) -> SimpleCopyOutcome {
+    statement::record_failure(error.code);
     fail_copy_transaction(session).await;
     if write_error_response(write_half, error).await.is_err()
         || write_ready_for_query(write_half, session).await.is_err()

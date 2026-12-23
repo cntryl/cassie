@@ -27,6 +27,25 @@ impl Catalog {
             &super::SnapshotCaptureControls(controls),
         )
     }
+
+    /// Whether everything committed since `base` is row writes of tables the
+    /// staged change does not depend on. Such writes alter no definition that
+    /// the change could have read, so it needs no tracked dependencies.
+    pub fn can_rebase_over_row_writes(
+        &self,
+        base: &Self,
+        staged: &Self,
+        owner: &DatabaseMeta,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        capture::can_rebase_over_row_writes(
+            &self.state,
+            &base.state,
+            &staged.state,
+            owner,
+            &super::SnapshotCaptureControls(controls),
+        )
+    }
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::request::ExplainPhase;
 use std::sync::Arc;
 
+use super::super::subquery_runs::Subqueries;
 #[cfg(test)]
 use super::execute_query_source;
 
@@ -251,12 +252,13 @@ fn execute_materialized_join_source(
     )?;
 
     let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
+    let subqueries = Subqueries::of(spec.source, [spec.on]);
     let joined = execute_loaded_join(
         env,
         JoinRowsSpec {
             kind: spec.kind,
             predicate_context: Some(JoinPredicateContext {
-                source: spec.source,
+                subqueries: &subqueries,
                 ctes: cte_context,
                 outer_scope: outer_scope.as_ref(),
             }),
@@ -402,6 +404,7 @@ fn execute_lateral_join<'a>(
         outer_scope.clone()
     };
 
+    let subqueries = Subqueries::of(spec.source, [spec.on]);
     'left: for left_row in &left_rows {
         check_timeout(env.controls)?;
         if matches!(spec.kind, JoinKind::Inner | JoinKind::Left)
@@ -455,7 +458,7 @@ fn execute_lateral_join<'a>(
                 check_timeout(env.controls)?;
                 let mut combined = rows.combine(&[left_row, right_row]);
                 let context = Some(JoinPredicateContext {
-                    source: spec.source,
+                    subqueries: &subqueries,
                     ctes: cte_context,
                     outer_scope: outer_scope.as_ref(),
                 });
@@ -509,7 +512,7 @@ fn push_null_extended_row(
 
 #[derive(Clone, Copy)]
 struct JoinPredicateContext<'a> {
-    source: &'a QuerySource,
+    subqueries: &'a Subqueries<'a>,
     ctes: &'a CteContext,
     outer_scope: Option<&'a Arc<BatchRow>>,
 }
@@ -582,7 +585,7 @@ pub(super) fn left_terms_pass(
         let passes = evaluate_join_on(
             env,
             Some(JoinPredicateContext {
-                source: context.0,
+                subqueries: &Subqueries::of(context.0, []),
                 ctes: context.1,
                 outer_scope: None,
             }),
@@ -609,7 +612,7 @@ fn evaluate_join_on(
         return match super::super::exists_phase::evaluate(
             env,
             context.ctes,
-            context.source,
+            context.subqueries,
             row,
             on,
             None,

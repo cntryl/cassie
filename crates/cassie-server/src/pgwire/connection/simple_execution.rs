@@ -11,6 +11,7 @@ mod result_error_tests;
 use super::failure_event::FailureEvent;
 use super::failure_fingerprint::statement_shape;
 use super::state::SessionState;
+use super::statement_trace;
 use super::trace_parent;
 use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
 use super::{
@@ -78,18 +79,15 @@ pub(super) async fn run_batch(
                 break;
             }
         }
-        let trace = tracing::info_span!(
-            target: "cassie::otel",
-            "pgwire.simple_query",
-            otel.kind = "server",
-            otel.status_code = tracing::field::Empty,
-            db.response.status_code = tracing::field::Empty,
-        );
+        let trace = statement_trace::simple_statement_span(statement_trace::operation_name(
+            &parsed.statement,
+        ));
         if standalone && !trace.is_disabled() {
             if let Some(parent) = trace_parent::leading_remote_parent(&frontend_sql) {
                 let _ = trace.set_parent(parent);
             }
         }
+        state.commit_trace.link_commit(&trace, &parsed.statement);
         let result = execute_simple_statement(
             cassie.clone(),
             runtime,
@@ -108,9 +106,13 @@ pub(super) async fn run_batch(
         )
         .instrument(trace.clone())
         .await;
-        if !matches!(&result, Ok(StatementOutcome::Succeeded(_))) {
+        let succeeded = matches!(&result, Ok(StatementOutcome::Succeeded(_)));
+        if !succeeded {
             trace.record("otel.status_code", "ERROR");
         }
+        state
+            .commit_trace
+            .statement_finished(trace, session, succeeded);
         match result? {
             StatementOutcome::Succeeded(completion) => active = completion,
             StatementOutcome::Failed => {
@@ -332,6 +334,7 @@ async fn run_indexed_table_batch(
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
     let worker_session = operation.clone();
+    let trace = statement_trace::simple_statement_span("CREATE TABLE");
     let result = run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
         let _input_memory = input_memory;
         cassie.execute_pgwire_indexed_table_batch(
@@ -341,8 +344,14 @@ async fn run_indexed_table_batch(
             &cancellation_handle,
         )
     })
+    .instrument(trace.clone())
     .await;
     drop(cancellation);
+    if let Err(error) = &result {
+        trace.record("otel.status_code", "ERROR");
+        trace.record("db.response.status_code", cassie_pg_error(error).code);
+    }
+    crate::trace_context::finish_span(trace);
     match result {
         Ok(()) => {
             // Only these two command tags are admitted by the batch worker.

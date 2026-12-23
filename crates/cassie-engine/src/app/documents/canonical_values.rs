@@ -6,7 +6,8 @@ use cassie_catalog::FieldMeta;
 ///
 /// - `CHAR(n)` drops insignificant trailing blanks, which also lets a value
 ///   such as `'x  '` fit `CHAR(1)`, as PostgreSQL allows.
-/// - `DATE`, `TIME` and `TIMESTAMP` use the shared temporal canonical forms.
+/// - Dates, times, intervals, network addresses and bit strings use the one
+///   spelling of [`stored_text`](crate::types::stored_text::stored_text).
 /// - `UUID` becomes lowercase hyphenated text and `BYTEA` lowercase hex.
 /// - `NUMERIC` JSON values use their typmod-aware decimal text storage form.
 ///
@@ -17,7 +18,7 @@ pub(super) fn canonicalize_typed_values(fields: &[FieldMeta], payload: &mut serd
         return;
     };
     for field in fields {
-        if let DataType::Extended(kind @ ExtendedType::Numeric(_)) = field.data_type {
+        if let DataType::Extended(kind @ ExtendedType::Numeric(_)) = field.data_type.flattened() {
             let canonical_numeric = object
                 .get(&field.name)
                 .and_then(|value| kind.from_json(value).ok())
@@ -30,15 +31,10 @@ pub(super) fn canonicalize_typed_values(fields: &[FieldMeta], payload: &mut serd
         let Some(serde_json::Value::String(text)) = object.get_mut(&field.name) else {
             continue;
         };
-        match field.data_type {
+        match field.data_type.flattened() {
             DataType::Char { .. } => {
                 let canonical_len = crate::types::char_text::canonical_char_text(text).len();
                 text.truncate(canonical_len);
-            }
-            DataType::Date => replace_if_ok(text, crate::types::temporal::canonical_date(text)),
-            DataType::Time => replace_if_ok(text, crate::types::temporal::canonical_time(text)),
-            DataType::Timestamp => {
-                replace_if_ok(text, crate::types::temporal::canonical_timestamp(text));
             }
             DataType::Uuid => replace_if_ok(
                 text,
@@ -49,7 +45,10 @@ pub(super) fn canonicalize_typed_values(fields: &[FieldMeta], payload: &mut serd
             DataType::Bytea => {
                 replace_if_ok(text, crate::midge::row_blob::canonical_bytea_text(text));
             }
-            _ => {}
+            data_type => replace_if_ok(
+                text,
+                crate::types::stored_text::stored_text(text, data_type).ok_or(()),
+            ),
         }
     }
 }

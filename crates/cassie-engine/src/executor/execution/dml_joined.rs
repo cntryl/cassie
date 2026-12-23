@@ -103,12 +103,12 @@ impl SourceRows {
     }
 }
 
-pub(super) struct ExecutionScope<'a> {
-    pub(super) cassie: &'a Cassie,
-    pub(super) session: Option<&'a CassieSession>,
-    pub(super) params: &'a [Value],
-    pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
-    pub(super) controls: &'a QueryExecutionControls,
+pub(in crate::executor::execution) struct ExecutionScope<'a> {
+    pub(in crate::executor::execution) cassie: &'a Cassie,
+    pub(in crate::executor::execution) session: Option<&'a CassieSession>,
+    pub(in crate::executor::execution) params: &'a [Value],
+    pub(in crate::executor::execution) user_functions: &'a HashMap<String, FunctionMeta>,
+    pub(in crate::executor::execution) controls: &'a QueryExecutionControls,
 }
 
 /// Reads every target row visible to the statement.

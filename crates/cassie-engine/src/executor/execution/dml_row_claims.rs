@@ -32,7 +32,7 @@ use cassie_runtime::memory::retained::{add, mul};
 
 #[path = "dml_row_claims/publication.rs"]
 mod publication;
-pub(super) use publication::{RowMutation, RowWaitContext};
+pub(in crate::executor::execution) use publication::{RowMutation, RowWaitContext};
 
 #[cfg(test)]
 #[path = "dml_row_claim_memory_tests.rs"]
@@ -138,6 +138,16 @@ pub(super) fn reserve_target_ids(
         Ok::<_, QueryError>(add(bytes, id.capacity())?)
     })?;
     Ok(controls.reserve_query_memory(bytes)?)
+}
+
+impl RowClaim {
+    /// Releases everything `owner` claims when dropped.
+    pub(in crate::executor::execution) const fn new(
+        waits: Arc<TransactionUniqueWaits>,
+        owner: Uuid,
+    ) -> Self {
+        Self { waits, owner }
+    }
 }
 
 impl Drop for RowClaim {

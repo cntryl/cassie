@@ -200,6 +200,9 @@ mod integration_sql_upsert;
 // Formerly tests/integration_sql_upsert_concurrency.rs.
 #[path = "sql_mutations/conflicts/upsert_concurrency.rs"]
 mod integration_sql_upsert_concurrency;
+// Formerly tests/integration_sql_upsert_row_claims.rs.
+#[path = "sql_mutations/conflicts/upsert_row_claims.rs"]
+mod integration_sql_upsert_row_claims;
 
 // Formerly tests/migration_ddl_sequences.rs.
 #[path = "sql_mutations/ddl/migration_ddl_sequences.rs"]

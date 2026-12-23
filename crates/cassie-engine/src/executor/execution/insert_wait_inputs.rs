@@ -16,8 +16,7 @@ impl WaitingInsert {
     }
 }
 
-/// Candidate rows charged for what they hold. Each one's share is given back
-/// when it is handed to the writer, which charges it to the transaction.
+/// Candidate rows charged for what they hold until the statement is published.
 struct Payloads {
     rows: Vec<serde_json::Value>,
     memory: QueryMemoryReservation,
@@ -49,15 +48,6 @@ impl Payloads {
         self.memory.shrink_to(actual);
         self.rows.push(payload);
         Ok(())
-    }
-
-    fn into_iter(self) -> impl Iterator<Item = Result<serde_json::Value, QueryError>> {
-        let Self { rows, mut memory } = self;
-        rows.into_iter().map(move |payload| {
-            let left = memory.bytes().saturating_sub(retained_bytes(&payload)?);
-            memory.shrink_to(left);
-            Ok(payload)
-        })
     }
 }
 
@@ -162,33 +152,27 @@ fn value_bytes(
     }
 }
 
+/// Runs the insert with its evaluated rows, which stay available for another
+/// attempt after a wait.
 pub(in crate::executor::execution) fn execute_prepared_insert(
-    cassie: &Cassie,
-    session: &CassieSession,
+    scope: &super::super::dml_joined::ExecutionScope<'_>,
     statement: &crate::sql::ast::InsertStatement,
-    params: &[Value],
-    functions: &HashMap<String, FunctionMeta>,
-    controls: &QueryExecutionControls,
-    prepared: WaitingInsert,
+    prepared: &WaitingInsert,
+    claim_row: super::ClaimRow<'_>,
 ) -> Result<QueryResult, QueryError> {
-    let WaitingInsert {
-        schema,
-        has_exists_returning,
-        returning_read_controls,
-        payloads,
-    } = prepared;
     super::execute_insert_payloads(
-        cassie,
-        Some(session),
+        scope.cassie,
+        scope.session,
         statement,
-        params,
-        functions,
-        controls,
+        scope.params,
+        scope.user_functions,
+        scope.controls,
         super::InsertPayloads {
-            schema,
-            has_exists_returning,
-            returning_read_controls,
-            payloads: payloads.into_iter(),
+            claim_row: Some(claim_row),
+            schema: prepared.schema.clone(),
+            has_exists_returning: prepared.has_exists_returning,
+            returning_read_controls: prepared.returning_read_controls.clone(),
+            payloads: prepared.payloads().iter().cloned().map(Ok),
         },
     )
 }

@@ -700,7 +700,8 @@ fn execute_insert_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        let result = if let Some(arbiter) = super::dml_upsert_wait::arbiter(cassie, statement) {
+        let arbiter = super::dml_upsert_wait::arbiter(cassie, statement);
+        let result = if arbiter.is_some() || super::dml_upsert_wait::may_update(statement) {
             super::dml_upsert_wait::execute(super::dml_upsert_wait::UpsertRequest {
                 cassie,
                 session,
@@ -708,7 +709,7 @@ fn execute_insert_command(
                 params,
                 functions: user_functions,
                 controls,
-                arbiter: &arbiter,
+                arbiter: arbiter.as_deref(),
             })?
         } else {
             execute_atomic_dml(

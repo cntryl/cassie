@@ -202,6 +202,25 @@ fn resolved_conflict_payload(
     merged_conflict_payload(current, &assignments, assignment_context)
 }
 
+/// The conflicting row as it is once this statement owns it.
+fn claimed_row(
+    context: &InsertExecutionContext<'_>,
+    conflict_id: &str,
+) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
+    if let Some(claim_row) = context.claim_row {
+        claim_row(conflict_id)?;
+    }
+    context
+        .cassie
+        .get_document_for_session(context.session, &context.statement.table, conflict_id)?
+        .ok_or_else(|| {
+            QueryError::General(format!(
+                "conflicting row '{conflict_id}' was not found in '{}'",
+                context.statement.table
+            ))
+        })
+}
+
 pub(super) fn execute_insert_conflict_update(
     context: &InsertExecutionContext<'_>,
     payload: &serde_json::Value,
@@ -209,16 +228,7 @@ pub(super) fn execute_insert_conflict_update(
     assignments: &[(String, Expr)],
     conflict_filter: Option<&Expr>,
 ) -> Result<Option<String>, QueryError> {
-    let current = context
-        .cassie
-        .get_document_for_session(context.session, &context.statement.table, conflict_id)
-        .map_err(QueryError::from)?
-        .ok_or_else(|| {
-            QueryError::General(format!(
-                "conflicting row '{conflict_id}' was not found in '{}'",
-                context.statement.table
-            ))
-        })?;
+    let current = claimed_row(context, conflict_id)?;
     let existing_row = conflict_existing_row(
         conflict_id,
         context.schema,

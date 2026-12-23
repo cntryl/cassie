@@ -30,6 +30,7 @@ pub(crate) fn resolve_transaction_conflict_intents(
             apply_defaults: false,
             conflict_images: None,
             conflict_source: std::cell::OnceCell::new(),
+            claim_row: None,
         };
         let Some(conflict_id) = find_insert_conflict_row_id(
             cassie,

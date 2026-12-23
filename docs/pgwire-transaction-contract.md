@@ -679,6 +679,10 @@ COMMIT maintains the indexes, unique keys and foreign keys that exist when it
 publishes. A staged row that breaks a new unique index returns `23505`, and one
 that breaks a new foreign key returns `23503`.
 
+Claims on rows and unique keys are kept by table name. Until the open writer
+ends, another transaction that writes the same key to a table that has taken over
+the name waits for it, as it would have waited on the old table.
+
 A pgwire statement outside `BEGIN` is a transaction of its own. Its COMMIT runs
 after the statement has released the catalog, so an `ALTER TABLE` that was waiting
 can publish first. A single `INSERT`, `UPDATE` or `DELETE` in autocommit can

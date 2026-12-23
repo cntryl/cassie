@@ -212,13 +212,16 @@ fn should_refuse_a_new_upserted_row_after_another_session_changed_the_table() {
 fn should_refuse_a_commit_after_another_session_dropped_or_recreated_the_table() {
     // Arrange
     let recreate = format!("CREATE TABLE live ({KEYED})");
-    let changes: [&[&str]; 2] = [
+    // A row with key 1 comes with the renamed table: an INSERT of that key into
+    // the new table waits for the open writer, whose claim names only `live`.
+    let changes: [&[&str]; 3] = [
         &["DROP TABLE live"],
         &[
             "DROP TABLE live",
             &recreate,
-            "INSERT INTO live VALUES (1, 1000, 'new')",
+            "INSERT INTO live VALUES (3, 1000, 'new')",
         ],
+        &["DROP TABLE live", "ALTER TABLE stage RENAME TO live"],
     ];
 
     // Act

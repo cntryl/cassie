@@ -23,7 +23,8 @@ use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-type Condition<'a> = cassie_planner::physical::Condition<'a, crate::sql::ast::SubqueryOutcome>;
+pub(super) type Condition<'a> =
+    cassie_planner::physical::Condition<'a, crate::sql::ast::SubqueryOutcome>;
 
 /// What it takes the caller to fetch a row by its id, and how many it can use.
 #[derive(Debug, Clone, Copy)]
@@ -61,36 +62,13 @@ pub(in crate::executor::execution) fn candidates_for(
         filter,
         cost,
         controls,
-        |search, conditions| match search.rows_of_all(conditions, &[], search.most)? {
-            Answer::Rows(rows) => Ok(Some(rows)),
-            Answer::More | Answer::Unindexed => Ok(None),
-        },
-    )
-}
-
-/// The names of the indexes that [`candidates_for`] can read for `filter`.
-pub(in crate::executor::execution) fn candidate_indexes(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    table: &str,
-    filter: (&Expr, &[Value]),
-    cost: FetchCost,
-    controls: &QueryExecutionControls,
-) -> Result<Option<BTreeSet<String>>, QueryError> {
-    search(
-        cassie,
-        session,
-        table,
-        filter,
-        cost,
-        controls,
-        |search, conditions| search.indexes_for(conditions, &[]).map(Some),
+        |search, conditions| Ok(search.rows_of_all(conditions, &[], search.most)?.rows()),
     )
 }
 
 /// Runs `look` with a search for the rows that satisfy all of the conditions
 /// of a filter, when the table has indexes.
-fn search<T>(
+pub(super) fn search<T>(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     table: &str,
@@ -134,25 +112,28 @@ fn search<T>(
     look(&search, &conditions(&indexable.filter))
 }
 
-struct CandidateSearch<'a> {
-    cassie: &'a Cassie,
-    session: Option<&'a CassieSession>,
-    table: &'a str,
-    source: IdentifierPath,
-    params: &'a [Value],
-    controls: &'a QueryExecutionControls,
-    indexes: Vec<SearchedIndex<'a>>,
+pub(super) struct CandidateSearch<'a> {
+    pub(super) cassie: &'a Cassie,
+    pub(super) session: Option<&'a CassieSession>,
+    pub(super) table: &'a str,
+    pub(super) source: IdentifierPath,
+    pub(super) params: &'a [Value],
+    pub(super) controls: &'a QueryExecutionControls,
+    pub(super) indexes: Vec<SearchedIndex<'a>>,
     not_null_fields: &'a BTreeSet<String>,
     /// Scanning the table beats fetching more rows than this.
-    most: usize,
+    pub(super) most: usize,
     entries_per_fetch: usize,
 }
 
 /// An index of the table, opened when it is first read.
-struct SearchedIndex<'a> {
-    index: &'a IndexMeta,
-    open: OnceCell<(PreparedScalarIndexScan, Option<StagedIndexScan>)>,
+pub(super) struct SearchedIndex<'a> {
+    pub(super) index: &'a IndexMeta,
+    open: OnceCell<OpenIndex>,
 }
+
+/// An index and the rows in it that the transaction has staged.
+type OpenIndex = (PreparedScalarIndexScan, Option<StagedIndexScan>);
 
 impl<'a> SearchedIndex<'a> {
     fn new(index: &'a IndexMeta) -> Self {
@@ -175,7 +156,7 @@ struct IndexScan<'a> {
     requests: Vec<ScalarIndexScanRequest>,
 }
 
-enum Answer {
+pub(super) enum Answer {
     Rows(ControlledScalarCandidates),
     /// There are more rows than were asked for.
     More,
@@ -183,10 +164,19 @@ enum Answer {
     Unindexed,
 }
 
+impl Answer {
+    pub(super) fn rows(self) -> Option<ControlledScalarCandidates> {
+        match self {
+            Self::Rows(rows) => Some(rows),
+            Self::More | Self::Unindexed => None,
+        }
+    }
+}
+
 impl<'a> CandidateSearch<'a> {
     /// At most `most` rows for which all of `own` and `shared` can hold, by
     /// indexes that cover some of `own`.
-    fn rows_of_all(
+    pub(super) fn rows_of_all(
         &self,
         own: &[Condition<'_>],
         shared: &[Condition<'_>],
@@ -223,7 +213,7 @@ impl<'a> CandidateSearch<'a> {
     }
 
     /// The names of the indexes that can cover some of `own`.
-    fn indexes_for(
+    pub(super) fn indexes_for(
         &self,
         own: &[Condition<'_>],
         shared: &[Condition<'_>],
@@ -333,18 +323,7 @@ impl<'a> CandidateSearch<'a> {
         most: usize,
         found: &mut ControlledScalarCandidates,
     ) -> Result<bool, QueryError> {
-        let (prepared, staged) = if let Some(open) = searched.open.get() {
-            open
-        } else {
-            let open = (
-                self.cassie
-                    .midge
-                    .prepare_scalar_index_scan(searched.index)?,
-                self.cassie
-                    .staged_index_scan(self.session, self.table, searched.index)?,
-            );
-            searched.open.get_or_init(|| open)
-        };
+        let (prepared, staged) = self.open(searched)?;
         let mut memory = self.controls.reserve_query_memory(0)?;
         let mut hits = 0_usize;
         self.cassie
@@ -367,18 +346,44 @@ impl<'a> CandidateSearch<'a> {
         Ok(hits <= most)
     }
 
+    pub(super) fn open<'s>(
+        &self,
+        searched: &'s SearchedIndex<'_>,
+    ) -> Result<&'s OpenIndex, QueryError> {
+        if let Some(open) = searched.open.get() {
+            return Ok(open);
+        }
+        let open = (
+            self.cassie
+                .midge
+                .prepare_scalar_index_scan(searched.index)?,
+            self.cassie
+                .staged_index_scan(self.session, self.table, searched.index)?,
+        );
+        Ok(searched.open.get_or_init(|| open))
+    }
+
+    /// The columns that are not `NULL` in rows that satisfy `conditions`.
+    pub(super) fn not_null_fields_given(
+        &self,
+        conditions: &[Condition<'_>],
+    ) -> Cow<'_, BTreeSet<String>> {
+        let mut not_null_fields = Cow::Borrowed(self.not_null_fields);
+        for column in conditions.iter().filter_map(Condition::compared_column) {
+            if !not_null_fields.contains(column) {
+                not_null_fields.to_mut().insert(column.to_owned());
+            }
+        }
+        not_null_fields
+    }
+
     /// Scans of the indexes that cover some of `own`, the likely smallest first.
     fn index_scans(
         &'a self,
         own: &[Condition<'_>],
         all: &[Condition<'_>],
     ) -> Result<Vec<Source<'a>>, QueryError> {
-        let mut not_null_fields = Cow::Borrowed(self.not_null_fields);
-        for column in all.iter().filter_map(Condition::compared_column) {
-            if !not_null_fields.contains(column) {
-                not_null_fields.to_mut().insert(column.to_owned());
-            }
-        }
+        let not_null_fields = self.not_null_fields_given(all);
         let mut scans = Vec::new();
         for searched in &self.indexes {
             let index = searched.index;
@@ -426,7 +431,7 @@ impl<'a> CandidateSearch<'a> {
             not_null_fields,
             use_for: IndexUse::Candidates,
         };
-        let plan = rows_of(self.source.clone(), filter);
+        let plan = rows_of(self.source.clone(), Some(filter));
         let Some(spec) = selected_scalar_spec(self.cassie, every_row, &plan, self.params, choice)?
             .filter(|spec| spec.path != ScalarIndexPlanPath::SuffixRangeScan)
         else {
@@ -535,7 +540,7 @@ fn alternatives(condition: &Expr, most: usize) -> Option<Vec<Cow<'_, Expr>>> {
     Some(found)
 }
 
-fn conjunction(conditions: &[&Expr]) -> Option<Expr> {
+pub(super) fn conjunction(conditions: &[&Expr]) -> Option<Expr> {
     conditions
         .iter()
         .map(|condition| (*condition).clone())
@@ -546,7 +551,7 @@ fn conjunction(conditions: &[&Expr]) -> Option<Expr> {
         })
 }
 
-fn rows_of(table: IdentifierPath, filter: Expr) -> LogicalPlan {
+pub(super) fn rows_of(table: IdentifierPath, filter: Option<Expr>) -> LogicalPlan {
     LogicalPlan {
         command: None,
         collection: table.to_string(),
@@ -555,7 +560,7 @@ fn rows_of(table: IdentifierPath, filter: Expr) -> LogicalPlan {
         distinct: false,
         distinct_on: Vec::new(),
         projection: vec![SelectItem::Wildcard],
-        filter: Some(filter),
+        filter,
         group_by: Vec::new(),
         grouping_subtotal: false,
         having: None,

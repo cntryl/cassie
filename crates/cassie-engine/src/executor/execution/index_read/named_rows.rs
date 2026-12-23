@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use cassie_storage::adapter::{NamedRows, RowTraversal};
 
-use super::candidates::{candidate_indexes, candidates_for, FetchCost};
+use super::candidates::{search, FetchCost};
+use super::ordered_rows::FirstRows;
 use super::{Cassie, CassieSession, Expr, LogicalPlan, QueryError, QueryExecutionControls, Value};
 use crate::catalog::collections::CollectionStorageMode;
 
@@ -44,6 +45,10 @@ impl Reader {
 
 /// Reading `COLUMNS` of fewer rows than this takes less time than an index does.
 const LEAST_COLUMN_ROWS: u64 = 1024;
+
+/// So few rows are fetched and sorted without looking for the first ones in the
+/// order of an index.
+const FEW: usize = 64;
 
 /// The rows a reader should get.
 pub(in crate::executor::execution) struct RowSelection {
@@ -92,15 +97,31 @@ pub(in crate::executor::execution) fn rows_to_read(
     {
         return Ok(every_row);
     }
-    let Some(candidates) = candidates_for(
+    let candidates = search(
         cassie,
         session,
         table,
         (filter, params),
         reader.fetch_cost(),
         controls,
-    )?
-    else {
+        |search, conditions| {
+            if reader == Reader::Rows {
+                if let Some(query) = FirstRows::of(search, plan, filter, params) {
+                    let few = query.needed.saturating_mul(2).max(FEW).min(search.most);
+                    let rows = search.rows_of_all(conditions, &[], few)?.rows();
+                    if rows.is_some() {
+                        return Ok(rows);
+                    }
+                    let rows = search.first_rows(&query, conditions)?;
+                    if rows.is_some() {
+                        return Ok(rows);
+                    }
+                }
+            }
+            Ok(search.rows_of_all(conditions, &[], search.most)?.rows())
+        },
+    )?;
+    let Some(candidates) = candidates else {
         return Ok(every_row);
     };
     cassie
@@ -132,9 +153,22 @@ pub(crate) fn indexes_that_can_name_rows(
     let Some((table, filter)) = filtered_table(cassie, plan) else {
         return Ok(BTreeSet::new());
     };
-    let cost = Reader::Rows.fetch_cost();
-    candidate_indexes(cassie, session, table, (filter, params), cost, controls)
-        .map(Option::unwrap_or_default)
+    search(
+        cassie,
+        session,
+        table,
+        (filter, params),
+        Reader::Rows.fetch_cost(),
+        controls,
+        |search, conditions| {
+            let mut indexes = search.indexes_for(conditions, &[])?;
+            if let Some(query) = FirstRows::of(search, plan, filter, params) {
+                indexes.extend(search.ordered_index(&query, conditions)?);
+            }
+            Ok(Some(indexes))
+        },
+    )
+    .map(Option::unwrap_or_default)
 }
 
 /// The only table that `plan` reads, when its rows can be read by their ids,

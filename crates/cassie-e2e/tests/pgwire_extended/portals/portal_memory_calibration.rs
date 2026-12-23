@@ -87,7 +87,7 @@ fn should_enforce_retained_memory_budget_across_named_portal_lifecycle() {
     let runtime = runtime();
     runtime.block_on(async {
         let mut client = fixture.connect().await;
-        for portal in ["memory_portal_one", "memory_portal_two", "memory_portal_three"] {
+        for portal in ["memory_portal_one", "memory_portal_two"] {
             let frames = client.page(portal).await;
             assert_suspended_page(&frames);
             assert_eq!(fixture.query().peak_accounted_memory_bytes, u64::try_from(peak).expect("source peak fits u64"));
@@ -96,7 +96,7 @@ fn should_enforce_retained_memory_budget_across_named_portal_lifecycle() {
         let before = fixture.query();
 
         // Act
-        let overflow = client.page("memory_portal_four").await;
+        let overflow = client.page("memory_portal_three").await;
         let after = fixture.query();
 
         // Assert: successful source execution precedes the private retention denial.
@@ -105,7 +105,7 @@ fn should_enforce_retained_memory_budget_across_named_portal_lifecycle() {
         assert_eq!(after.errors_total, before.errors_total);
         assert_eq!(after.peak_accounted_memory_bytes, u64::try_from(peak).expect("source peak fits u64"));
         let requested = assert_retention_denial(&overflow, peak);
-        println!("portal scarce lifecycle: source_budget={peak} source_peak={} fourth_requested={requested} source_count_delta=1 source_rows_delta=64 source_errors_delta=0", after.peak_accounted_memory_bytes);
+        println!("portal scarce lifecycle: source_budget={peak} source_peak={} third_requested={requested} source_count_delta=1 source_rows_delta=64 source_errors_delta=0", after.peak_accounted_memory_bytes);
         client.control("ROLLBACK TO memory_probe", b'T').await;
         // Error recovery alone must not make space before the explicit Close.
         let before_close = fixture.query();
@@ -120,8 +120,8 @@ fn should_enforce_retained_memory_budget_across_named_portal_lifecycle() {
         client.control("ROLLBACK TO memory_probe", b'T').await;
         let after_close = client.cycle(vec![
             wire::close_portal_frame("memory_portal_one"),
-            wire::bind_frame("memory_portal_five", "memory_stmt", &[]),
-            wire::execute_limited_frame("memory_portal_five", 1),
+            wire::bind_frame("memory_portal_four", "memory_stmt", &[]),
+            wire::execute_limited_frame("memory_portal_four", 1),
             wire::sync_frame(),
         ]).await;
         assert_suspended_page(&after_close);

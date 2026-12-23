@@ -612,7 +612,7 @@ fn should_validate_an_unrestricted_join_source_despite_its_output_admission_cap(
     env.run("INSERT INTO anchors VALUES (1)");
     raw_put(
         &env,
-        &env.field_key(TABLE, NAME_FIELD, "unvisited"),
+        &env.field_key(TABLE, ID_FIELD, "unvisited"),
         &cassie_encoded_text("orphan"),
     );
 

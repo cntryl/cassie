@@ -164,20 +164,19 @@ fn should_admit_warmed_outer_scope_clone_capacity() {
     let mut values = Vec::with_capacity(9);
     for index in 0..5 {
         values.push((
-            format!("outer.a{index}"),
+            format!("outer.a{index}").into(),
             Value::Json(serde_json::json!(["x".repeat(257 + index), null])),
         ));
     }
     let mut aliases = Vec::with_capacity(13);
     for index in 0..9 {
-        aliases.push((format!("outer.wide{index}"), index % 5));
+        aliases.push((format!("outer.wide{index}").into(), index % 5));
     }
     let row = BatchRow::with_aliases(values, aliases).with_optional_data_types(Some(Arc::new(
         vec![DataType::Array(Box::new(DataType::Text)); 5],
     )));
     assert_eq!(row.entries().len(), 5);
     assert_eq!(row.aliases().len(), 9);
-    assert_eq!(row.alias_capacity(), 13);
     assert_eq!(row.get("outer.wide8"), row.get("outer.a3"));
     // This diagnostic clone observes actual backing capacities independently
     // of the source's admission estimate; it is retired before the attachment.

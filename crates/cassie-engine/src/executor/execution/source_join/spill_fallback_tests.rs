@@ -6,9 +6,10 @@ use crate::config::{CassieRuntimeConfig, OperatorSwitchingEnabled};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_loaded_join, reserve_join_rows, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec,
-    SourceExecutionEnv, Value,
+    execute_loaded_join, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec, SourceExecutionEnv,
+    Value,
 };
 
 #[test]

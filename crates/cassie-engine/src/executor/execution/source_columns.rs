@@ -12,6 +12,7 @@ use crate::sql::ast::{
     SelectItem, SelectStatement, WindowFunctionCall,
 };
 use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::is_row_identity_column;
 
 #[cfg(test)]
 #[path = "source_columns_tests.rs"]
@@ -26,6 +27,9 @@ pub(in crate::executor::execution) struct SourceColumns {
     later: Arc<HashSet<String>>,
     /// Mentioned by the current join's condition or by what reads its rows.
     joined: Arc<HashSet<String>>,
+    /// The query orders rows. Equal keys follow the text of the whole row,
+    /// which a stored row's identity starts.
+    ordered: bool,
 }
 
 impl SourceColumns {
@@ -38,15 +42,19 @@ impl SourceColumns {
         let mut references = References::default();
         let read = references.plan(plan);
         let later = Arc::new(references.names.clone());
-        let read = read.is_continue() && references.source(&plan.source).is_continue();
+        // Some joins run from the plan itself, without a set of their own.
+        let read = read.is_continue() && references.join_conditions(&plan.source).is_continue();
+        let joined = Arc::new(references.names.clone());
+        let read = read && references.source(&plan.source).is_continue();
         // A relation's own name reads its whole row.
         if !read || !references.relations.is_disjoint(&references.unqualified) {
             return None;
         }
         Some(Self {
             names: Arc::new(references.names),
-            joined: Arc::clone(&later),
+            joined,
             later,
+            ordered: references.ordered,
         })
     }
 
@@ -65,6 +73,7 @@ impl SourceColumns {
                 names: Arc::clone(&self.names),
                 later: Arc::clone(&self.names),
                 joined: Arc::clone(&self.names),
+                ordered: self.ordered,
             };
         }
         Self {
@@ -75,6 +84,7 @@ impl SourceColumns {
                 Arc::clone(&joined)
             },
             joined,
+            ordered: self.ordered,
         }
     }
 
@@ -85,7 +95,10 @@ impl SourceColumns {
     /// Whether a row of the current join keeps a column.
     pub(super) fn joined_rows(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
         let joined = Arc::clone(&self.joined);
-        move |stored_name| contains(&joined, stored_name)
+        let ordered = self.ordered;
+        move |stored_name| {
+            (ordered && is_row_identity_column(stored_name)) || contains(&joined, stored_name)
+        }
     }
 }
 
@@ -99,6 +112,7 @@ struct References {
     names: HashSet<String>,
     unqualified: HashSet<String>,
     relations: HashSet<String>,
+    ordered: bool,
 }
 
 /// Breaks at a reference that needs whole rows.
@@ -170,7 +184,7 @@ impl References {
                     self.expressions(row)?;
                 }
             }
-            QuerySource::Collection(name) => self.relation(&name.to_string()),
+            QuerySource::Collection(name) => self.relation(name.as_ref()),
             QuerySource::Cte(name) => self.relation(name),
             QuerySource::TableSample {
                 source,
@@ -226,13 +240,28 @@ impl References {
                 self.source(left)?;
                 self.source(right)?;
                 self.expression(on)?;
-                for name in using {
-                    self.column(name)?;
-                }
+                using.iter().try_for_each(|name| self.column(name))?;
             }
             QuerySource::SingleRow => {}
         }
         Read::Continue(())
+    }
+
+    fn join_conditions(&mut self, source: &QuerySource) -> Read {
+        let QuerySource::Join {
+            left,
+            right,
+            on,
+            using,
+            ..
+        } = source
+        else {
+            return Read::Continue(());
+        };
+        self.join_conditions(left)?;
+        self.join_conditions(right)?;
+        self.expression(on)?;
+        using.iter().try_for_each(|name| self.column(name))
     }
 
     fn relation(&mut self, name: &str) {
@@ -274,6 +303,7 @@ impl References {
     }
 
     fn order(&mut self, order: &[OrderExpr]) -> Read {
+        self.ordered |= !order.is_empty();
         self.expressions(order.iter().map(|order| &order.expr))
     }
 

@@ -126,7 +126,7 @@ fn should_preserve_typed_transport_identity_through_repeated_projection() {
     let schema = families
         .iter()
         .enumerate()
-        .map(|(index, (data_type, _))| (format!("c{index}"), data_type.clone()))
+        .map(|(index, (data_type, _))| (format!("c{index}").into(), data_type.clone()))
         .collect::<Vec<_>>();
     let values = families
         .iter()
@@ -137,7 +137,7 @@ fn should_preserve_typed_transport_identity_through_repeated_projection() {
     let projection = schema
         .iter()
         .map(|(name, _)| crate::sql::ast::SelectItem::Column {
-            name: name.clone(),
+            name: name.to_string(),
             alias: None,
         })
         .collect::<Vec<_>>();
@@ -201,7 +201,7 @@ fn should_emit_declared_label_for_qualified_typed_projection() {
         .expect("qualified projection");
 
     // Assert
-    assert_eq!(output.schema(), &[("x".to_owned(), DataType::BigInt)]);
+    assert_eq!(output.schema(), &[("x".into(), DataType::BigInt)]);
     assert_eq!(
         output.value(0, 0).expect("projected value"),
         Value::Int64(1)
@@ -233,7 +233,7 @@ fn should_preserve_bound_parameter_identity_in_computed_projection() {
         .expect("bound projection");
 
     // Assert
-    assert_eq!(output.schema(), &[("bound".to_owned(), DataType::Text)]);
+    assert_eq!(output.schema(), &[("bound".into(), DataType::Text)]);
     assert_eq!(output.value(0, 0).expect("bound value"), params[0]);
 }
 
@@ -341,7 +341,7 @@ fn should_admit_large_scalar_literals_before_evaluating_a_selected_lane() {
 fn should_preserve_selected_nullable_bigint_positions() {
     // Arrange
     let controls = controls();
-    let schema = vec![("n".to_owned(), DataType::BigInt)];
+    let schema = vec![("n".into(), DataType::BigInt)];
     let columns = vec![vec![
         Value::Int64(9_007_199_254_740_993),
         Value::Null,
@@ -443,7 +443,7 @@ fn should_preserve_source_lease_when_a_selection_map_exceeds_the_remaining_budge
 fn should_reject_a_short_base_column_even_when_emitted_lengths_match() {
     // Arrange
     let controls = controls();
-    let schema = vec![("n".to_owned(), DataType::BigInt)];
+    let schema = vec![("n".into(), DataType::BigInt)];
     let columns = vec![vec![Value::Int64(10), Value::Int64(20)]];
 
     // Act
@@ -636,8 +636,8 @@ fn should_apply_selection_once_through_filtered_projection() {
     assert_eq!(
         projected.schema(),
         &[
-            ("x".to_owned(), DataType::BigInt),
-            ("y".to_owned(), DataType::BigInt)
+            ("x".into(), DataType::BigInt),
+            ("y".into(), DataType::BigInt)
         ]
     );
     for column in 0..2 {
@@ -727,8 +727,8 @@ fn should_match_scalar_bag_across_selected_batch_boundaries() {
     use crate::sql::ast::{BinaryOp, Expr, SelectItem};
     let controls = controls();
     let schema = vec![
-        ("n".to_owned(), DataType::BigInt),
-        ("flag".to_owned(), DataType::Boolean),
+        ("n".into(), DataType::BigInt),
+        ("flag".into(), DataType::Boolean),
     ];
     let columns = [
         (0..1025)

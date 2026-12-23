@@ -64,11 +64,11 @@ fn accounted_input(controls: &QueryExecutionControls, payload: serde_json::Value
     InputBatch::Accounted(vec![accounted])
 }
 
-fn request<'a>(controls: &'a QueryExecutionControls, shape: Shape<'a>) -> Request<'a> {
+fn request<'a>(controls: &'a QueryExecutionControls, rows: &'a RowTemplate) -> Request<'a> {
     Request {
-        schema: None,
+        rows,
+        filter: None,
         controls,
-        shape,
         parallel: true,
         after_row: None,
     }
@@ -121,14 +121,22 @@ fn should_cancel_active_parallel_row_conversion_with_complete_cleanup() {
         ready.send(()).expect("accounted converted row");
         gate.wait();
     };
-    let mut request = request(&controls, Shape::Full);
+    let rows = RowTemplate::whole(None);
+    let mut request = request(&controls, &rows);
     request.after_row = Some(&observer);
     let before = fixture.cassie.metrics();
 
     // Act
     let result = std::thread::scope(|scope| {
         let release = ReleaseOnDrop(&gate);
-        let coordinator = scope.spawn(|| convert(&fixture.cassie, inputs, &request));
+        let coordinator = scope.spawn(|| {
+            convert(
+                &fixture.cassie,
+                inputs,
+                &request,
+                &mut ConversionReport::default(),
+            )
+        });
         for _ in 0..2 {
             activation
                 .recv_timeout(Duration::from_secs(5))
@@ -178,16 +186,15 @@ fn should_cancel_active_parallel_row_conversion_with_complete_cleanup() {
     assert_eq!(replacement.workers(), 2);
 }
 
-fn reject_before_conversion(shape: Shape<'_>) {
+fn reject_before_conversion(rows: &RowTemplate) {
     let fixture = Fixture::new();
     let payload = serde_json::json!({"payload": "x".repeat(1_024)});
     let ample = controls(1_048_576, QueryCancellationHandle::new());
     let calibration = vec![accounted_input(&ample, payload.clone())];
     let source_bytes = ample.current_query_memory_bytes();
-    let calibration_request = request(&ample, shape);
-    let conversion_bytes = accounting::identifier_scratch(&calibration, &calibration_request, 1)
-        .expect("identifier scratch")
-        + accounting::conversion_bytes(&calibration, &calibration_request, 1).expect("row size");
+    let calibration_request = request(&ample, rows);
+    let conversion_bytes =
+        accounting::conversion_bytes(&calibration, &calibration_request, 1).expect("row size");
     drop(calibration);
     assert_eq!(ample.current_query_memory_bytes(), 0);
     let controls = controls(
@@ -197,9 +204,14 @@ fn reject_before_conversion(shape: Shape<'_>) {
     let inputs = vec![accounted_input(&controls, payload)];
     let called = std::sync::atomic::AtomicBool::new(false);
     let observer = || called.store(true, std::sync::atomic::Ordering::Release);
-    let mut request = request(&controls, shape);
+    let mut request = request(&controls, rows);
     request.after_row = Some(&observer);
-    let result = convert(&fixture.cassie, inputs, &request);
+    let result = convert(
+        &fixture.cassie,
+        inputs,
+        &request,
+        &mut ConversionReport::default(),
+    );
     assert!(matches!(
         result,
         Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
@@ -211,10 +223,10 @@ fn reject_before_conversion(shape: Shape<'_>) {
 #[test]
 fn should_reserve_full_row_state_before_conversion_while_source_is_live() {
     // Arrange
-    let shape = Shape::Full;
+    let rows = RowTemplate::whole(None);
 
     // Act
-    reject_before_conversion(shape);
+    reject_before_conversion(&rows);
 
     // Assert
     // The helper verifies first-row nonactivation and complete release at the overlap bound.
@@ -224,13 +236,10 @@ fn should_reserve_full_row_state_before_conversion_while_source_is_live() {
 fn should_reserve_projected_row_state_before_conversion_while_source_is_live() {
     // Arrange
     let fields = ["payload".to_owned()];
-    let shape = Shape::Projected {
-        fields: &fields,
-        filter: None,
-    };
+    let rows = RowTemplate::projected(&fields, None);
 
     // Act
-    reject_before_conversion(shape);
+    reject_before_conversion(&rows);
 
     // Assert
     // The helper verifies first-row nonactivation and complete release at the overlap bound.
@@ -268,22 +277,25 @@ fn probe_serial_overlap(deny_permits: bool, projected: bool) {
         }
     };
     let fields = ["payload".to_owned()];
-    let shape = if projected {
-        Shape::Projected {
-            fields: &fields,
-            filter: None,
-        }
+    let rows = if projected {
+        RowTemplate::projected(&fields, None)
     } else {
-        Shape::Full
+        RowTemplate::whole(None)
     };
     let request = Request {
-        schema: None,
+        rows: &rows,
+        filter: None,
         controls: &controls,
-        shape,
         parallel: deny_permits,
         after_row: Some(&observer),
     };
-    let output = convert(&fixture.cassie, inputs, &request).expect("controlled serial conversion");
+    let output = convert(
+        &fixture.cassie,
+        inputs,
+        &request,
+        &mut ConversionReport::default(),
+    )
+    .expect("controlled serial conversion");
     assert_eq!(calls.load(std::sync::atomic::Ordering::Acquire), 2);
     assert_eq!(output.batches.len(), 2);
     assert_eq!(controls.current_query_memory_bytes(), output.memory.bytes());
@@ -349,16 +361,23 @@ fn should_account_missing_schema_fields_with_recursive_array_metadata() {
         ],
     };
     let inputs = vec![accounted_input(&controls, serde_json::json!({"extra": 7}))];
+    let rows = RowTemplate::whole(Some(&schema));
     let request = Request {
-        schema: Some(&schema),
+        rows: &rows,
+        filter: None,
         controls: &controls,
-        shape: Shape::Full,
         parallel: false,
         after_row: None,
     };
 
     // Act
-    let output = convert(&fixture.cassie, inputs, &request).expect("typed conversion");
+    let output = convert(
+        &fixture.cassie,
+        inputs,
+        &request,
+        &mut ConversionReport::default(),
+    )
+    .expect("typed conversion");
 
     // Assert
     let row = &output.batches[0][0];
@@ -389,19 +408,23 @@ fn should_bound_invalid_typed_vectors_by_their_json_fallback() {
     };
     let fields = ["embedding".to_owned()];
     let inputs = vec![accounted_input(&controls, payload)];
+    let rows = RowTemplate::projected(&fields, Some(&schema));
     let request = Request {
-        schema: Some(&schema),
+        rows: &rows,
+        filter: None,
         controls: &controls,
-        shape: Shape::Projected {
-            fields: &fields,
-            filter: None,
-        },
         parallel: false,
         after_row: None,
     };
 
     // Act
-    let output = convert(&fixture.cassie, inputs, &request).expect("JSON fallback conversion");
+    let output = convert(
+        &fixture.cassie,
+        inputs,
+        &request,
+        &mut ConversionReport::default(),
+    )
+    .expect("JSON fallback conversion");
 
     // Assert
     let Value::Json(value) = &output.batches[0][0].entries()[1].1 else {
@@ -424,13 +447,11 @@ fn should_cover_extreme_finite_vector_formatting_scratch_before_conversion() {
         fields: vec![field("embedding", DataType::Vector(Some(3)))],
     };
     let fields = ["embedding".to_owned()];
+    let rows = RowTemplate::projected(&fields, Some(&schema));
     let request = Request {
-        schema: Some(&schema),
+        rows: &rows,
+        filter: None,
         controls: &controls,
-        shape: Shape::Projected {
-            fields: &fields,
-            filter: None,
-        },
         parallel: false,
         after_row: None,
     };

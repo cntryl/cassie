@@ -34,10 +34,7 @@ fn should_retain_typed_distinct_output_state_across_every_input_split() {
             Some(("distinct", "native_primitive_keys"))
         );
         // Assert
-        assert!(output
-            .iter()
-            .flatten()
-            .all(|row| row.operator_memory().is_some()));
+        assert!(output.iter().flatten().all(BatchRow::has_lease));
         assert_eq!(
             output
                 .iter()
@@ -95,7 +92,7 @@ fn should_retain_selected_set_output_with_exact_cross_branch_equality() {
             crate::executor::typed_batch::relational_diagnostics::last_path(),
             Some(("set", "native_primitive_keys"))
         );
-        assert!(output.iter().all(|row| row.operator_memory().is_some()));
+        assert!(output.iter().all(BatchRow::has_lease));
         assert!(output.iter().all(|row| row.entries()[0].0 == "n"));
         assert!(controls.current_query_memory_bytes() > 0);
         drop(output);
@@ -121,10 +118,7 @@ fn should_keep_rich_distinct_adapter_state_admitted_until_output_drops() {
     // Assert
     assert_eq!(output[0].len(), 2);
     assert_eq!(output[0][1].entries()[0].1, values[1]);
-    assert!(output
-        .iter()
-        .flatten()
-        .all(|row| row.operator_memory().is_some()));
+    assert!(output.iter().flatten().all(BatchRow::has_lease));
     assert!(controls.current_query_memory_bytes() > 0);
     drop(output);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -178,7 +172,7 @@ fn should_admit_long_set_exported_names_before_rekeying_leased_rows() {
     let origin = std::sync::Arc::new(controls.reserve_query_memory(512).expect("source"));
     let right = vec![BatchRow::new(vec![("r".into(), Value::Int64(7))])
         .with_query_memory(Some(std::sync::Arc::clone(&origin)))];
-    let names = vec!["n".repeat(4096)];
+    let names = vec!["n".repeat(4096).into()];
     let statement = crate::sql::parse_statement("SELECT 1 UNION ALL SELECT 1").expect("set");
     let plan =
         crate::executor::execution::build_logical_plan(&crate::catalog::Catalog::new(), &statement)
@@ -414,7 +408,7 @@ fn should_admit_a_tracked_flatten_after_terminal_distinct_discharge() {
         crate::executor::typed_batch::relational_diagnostics::last_path(),
         Some(("distinct", "verified_terminal_order"))
     );
-    assert!(controls.current_query_memory_bytes() >= 1024 + rows.directory_bytes());
+    assert!(controls.current_query_memory_bytes() >= rows.directory_bytes());
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

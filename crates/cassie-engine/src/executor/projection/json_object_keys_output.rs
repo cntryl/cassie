@@ -75,11 +75,11 @@ pub(super) fn retain(
     ));
     for row in &mut pending.rows {
         let shared = Arc::clone(pending.shared.as_ref().expect("shared output"));
-        if row.query_memory().is_none() && row.operator_memory().is_none() {
+        if row.has_lease() {
+            row.attach_operator_memory(controls, shared)?;
+        } else {
             let value = std::mem::replace(row, BatchRow::from_projected_values(Vec::new()));
             *row = value.with_query_memory(Some(shared));
-        } else {
-            row.attach_operator_memory(controls, shared)?;
         }
         attached();
         controls.check_interruption()?;

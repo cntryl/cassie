@@ -49,9 +49,9 @@ fn controls(budget: usize) -> QueryExecutionControls {
 fn should_preserve_fresh_cte_alias_capacity_at_old_new_admission() {
     // Arrange
     for (old_len, new_len) in [(65_536, 1), (1, 65_536), (50, 60)] {
-        let rows = vec![vec![("o".repeat(old_len), Value::Int64(7))]];
+        let rows = vec![vec![("o".repeat(old_len).into(), Value::Int64(7))]];
         let aliases = ["n".repeat(new_len)];
-        let expected_capacity = aliases[0].clone().capacity();
+        let new_name = crate::types::ColumnName::text_bytes(new_len);
         let run = |budget| {
             let controls = controls(budget);
             let parent = controls.reserve_query_memory(128).expect("live origin");
@@ -66,13 +66,12 @@ fn should_preserve_fresh_cte_alias_capacity_at_old_new_admission() {
         let peak = successful.peak_query_memory_bytes();
         // Assert
         assert_eq!(output.rows[0][0].0, aliases[0]);
-        assert_eq!(output.rows[0][0].0.capacity(), expected_capacity);
         assert_eq!(output.rows[0][0].1, Value::Int64(7));
         assert_eq!(rows[0][0].0, "o".repeat(old_len));
-        assert_eq!(peak, before + new_len);
+        assert_eq!(peak, before + new_name);
         assert_eq!(
             output.memory.bytes(),
-            retention::rows_bytes(&output.rows).expect("actual replacement capacity")
+            retention::rows_bytes(&output.rows).expect("actual rows") + new_name
         );
         assert_eq!(
             successful.current_query_memory_bytes(),

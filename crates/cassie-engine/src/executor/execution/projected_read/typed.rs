@@ -591,8 +591,8 @@ mod tests {
         assert_eq!(
             rows[0].entries(),
             &[
-                ("x".to_owned(), Value::Int64(9_007_199_254_740_993)),
-                ("y".to_owned(), Value::Int64(9_007_199_254_740_993))
+                ("x".into(), Value::Int64(9_007_199_254_740_993)),
+                ("y".into(), Value::Int64(9_007_199_254_740_993))
             ]
         );
         assert_eq!(

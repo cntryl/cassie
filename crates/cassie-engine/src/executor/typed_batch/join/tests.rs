@@ -10,8 +10,8 @@ fn should_preserve_typed_join_row_semantics_in_capped_batches() {
     let limits = crate::config::CassieRuntimeLimits::default();
     let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
     let schema = [
-        ("key".to_owned(), DataType::BigInt),
-        ("payload".to_owned(), DataType::Text),
+        ("key".into(), DataType::BigInt),
+        ("payload".into(), DataType::Text),
     ];
     let left = TypedBatch::from_columns(
         &controls,
@@ -86,8 +86,8 @@ fn should_reuse_one_dimension_build_across_fact_probe_batches() {
     // Arrange
     let controls = controls();
     let dimension_schema = [
-        ("key".to_owned(), DataType::BigInt),
-        ("label".to_owned(), DataType::Text),
+        ("key".into(), DataType::BigInt),
+        ("label".into(), DataType::Text),
     ];
     let dimension = TypedBatch::from_columns(
         &controls,
@@ -105,8 +105,8 @@ fn should_reuse_one_dimension_build_across_fact_probe_batches() {
     )
     .expect("filtered dimension batch");
     let fact_schema = [
-        ("key".to_owned(), DataType::BigInt),
-        ("id".to_owned(), DataType::BigInt),
+        ("key".into(), DataType::BigInt),
+        ("id".into(), DataType::BigInt),
     ];
     let first_facts = TypedBatch::from_columns(
         &controls,
@@ -436,12 +436,12 @@ fn should_keep_every_typed_payload_family_alive_after_join_inputs_drop() {
     // Arrange
     let controls = controls();
     let families = payload_fixture::logical_families();
-    let mut schema = vec![("key".to_owned(), DataType::BigInt)];
+    let mut schema = vec![("key".into(), DataType::BigInt)];
     schema.extend(
         families
             .iter()
             .enumerate()
-            .map(|(index, (data_type, _))| (format!("payload_{index}"), data_type.clone())),
+            .map(|(index, (data_type, _))| (format!("payload_{index}").into(), data_type.clone())),
     );
     let mut values = vec![vec![Value::Int64(1); 3]];
     values.extend(families.iter().map(|(_, values)| values.clone()));
@@ -563,8 +563,8 @@ fn should_share_checked_match_positions_within_each_input_domain() {
     // Arrange
     let controls = controls();
     let schema = [
-        ("key".to_owned(), DataType::BigInt),
-        ("payload".to_owned(), DataType::BigInt),
+        ("key".into(), DataType::BigInt),
+        ("payload".into(), DataType::BigInt),
     ];
     let left = TypedBatch::from_columns(
         &controls,

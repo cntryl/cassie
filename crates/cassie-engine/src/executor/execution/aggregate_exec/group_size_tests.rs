@@ -22,7 +22,7 @@ fn should_match_serde_entry_size_for_scalar_values_with_escaping() {
             "a\"\\Ω".into(),
             Value::String(format!("{controls_text}λ😀")),
         ),
-        (String::new(), Value::Null),
+        ("".into(), Value::Null),
         ("b".into(), Value::Bool(false)),
         ("true".into(), Value::Bool(true)),
         ("min".into(), Value::Int64(i64::MIN)),
@@ -406,7 +406,7 @@ fn should_match_serde_for_all_fixed_width_typed_values_without_scratch() {
     let values = typed
         .into_iter()
         .enumerate()
-        .map(|(index, value)| (index.to_string(), Value::Typed(value)))
+        .map(|(index, value)| (index.to_string().into(), Value::Typed(value)))
         .collect::<Vec<_>>();
 
     // Act / Assert
@@ -538,7 +538,7 @@ fn should_match_serde_for_numeric_group_values_with_nested_arrays() {
     .enumerate()
     .map(|(index, value)| {
         (
-            index.to_string(),
+            index.to_string().into(),
             Value::Typed(TypedValue::Numeric(parse_text(value).expect("numeric"))),
         )
     })

@@ -151,7 +151,7 @@ fn combined_payload_bytes(rows: &[&BatchRow]) -> Result<usize, CassieError> {
     let mut names = 0;
     let mut bytes = add(
         mul(entries, size_of::<(ColumnName, Value)>())?,
-        mul(aliases, size_of::<(String, usize)>())?,
+        mul(aliases, size_of::<(ColumnName, usize)>())?,
     )?;
     for row in rows {
         bytes = add(bytes, entries_heap(row)?)?;
@@ -195,21 +195,6 @@ fn type_arc_bytes(capacity: usize) -> Result<usize, CassieError> {
     )
 }
 
-/// Join key selectors resolve exact entry/alias names before choosing these indexed paths.
-fn exact_key_value<'a>(row: &'a BatchRow, column: &str) -> Option<&'a Value> {
-    row.entries()
-        .iter()
-        .find(|(name, _)| name == column)
-        .map(|(_, value)| value)
-        .or_else(|| {
-            row.aliases()
-                .iter()
-                .find(|(name, _)| name == column)
-                .and_then(|(_, index)| row.entries().get(*index))
-                .map(|(_, value)| value)
-        })
-}
-
 pub(super) fn join_key_bytes(
     row: &BatchRow,
     column: &str,
@@ -224,7 +209,9 @@ pub(super) fn join_key_bytes_with_nulls(
     domain: NumericComparisonDomain,
     nulls_equal: bool,
 ) -> Result<usize, CassieError> {
-    let Some(value) = exact_key_value(row, column).filter(|value| nulls_equal || !value.is_null())
+    let Some(value) = row
+        .get(column)
+        .filter(|value| nulls_equal || !value.is_null())
     else {
         return Ok(0);
     };
@@ -279,7 +266,8 @@ pub(super) fn hash_build_capacity_with_nulls(
 ) -> usize {
     rows.iter()
         .filter(|row| {
-            exact_key_value(row, column).is_some_and(|value| nulls_equal || !value.is_null())
+            row.get(column)
+                .is_some_and(|value| nulls_equal || !value.is_null())
         })
         .count()
 }
@@ -349,7 +337,6 @@ pub(super) fn keyed_rows_bytes_with_nulls<T>(
 mod tests {
     use std::time::Instant;
 
-    use super::super::combine_rows;
     use super::*;
     use crate::config::CassieRuntimeLimits;
 
@@ -371,10 +358,16 @@ mod tests {
             let initial = BatchRow::new(vec![("label".into(), Value::String("a".to_owned()))]);
             let candidate =
                 BatchRow::new(vec![("label".into(), Value::String("longer".to_owned()))]);
-            let existing_payload =
-                4 * (combined_row_bytes(&left, &initial).expect("row size") - SLOT_BYTES);
-            let candidate_payload =
-                combined_row_bytes(&left, &candidate).expect("row size") - SLOT_BYTES;
+            // The rows have one layout, which is charged with the first of them.
+            let mut rows = RowCombiner::new();
+            let existing_payload = rows.layout_bytes(&[&left, &initial]).expect("layout size")
+                + 4 * rows.row_bytes(&[&left, &initial]).expect("row size");
+            let candidate_payload = rows.row_bytes(&[&left, &candidate]).expect("row size");
+            assert_eq!(
+                rows.layout_bytes(&[&left, &candidate])
+                    .expect("shared layout"),
+                0
+            );
             let overlap = (4 + 8) * SLOT_BYTES + existing_payload + candidate_payload;
             let controls = QueryExecutionControls::from_limits(
                 &CassieRuntimeLimits {
@@ -386,7 +379,9 @@ mod tests {
             let mut output = JoinRows::try_new(&controls).expect("join output");
             for _ in 0..4 {
                 assert!(output
-                    .try_push_combined(&left, &initial, || combine_rows(&left, &initial).map(Some))
+                    .try_push_combined(&left, &initial, |rows| Ok(Some(
+                        rows.combine(&[&left, &initial])
+                    )))
                     .expect("initial output fits"));
             }
             Self {
@@ -414,10 +409,10 @@ mod tests {
         } = GrowthFixture::new(1);
 
         // Act
-        let refused = output.try_push_combined(&left, &candidate, || {
-            combine_rows(&left, &candidate).map(Some)
+        let refused = output.try_push_combined(&left, &candidate, |rows| {
+            Ok(Some(rows.combine(&[&left, &candidate])))
         });
-        let filtered = output.try_push_combined(&left, &candidate, || Ok(None));
+        let filtered = output.try_push_combined(&left, &candidate, |_| Ok(None));
 
         // Assert
         assert!(matches!(
@@ -453,8 +448,8 @@ mod tests {
         } = GrowthFixture::new(0);
 
         // Act
-        let accepted = output.try_push_combined(&left, &candidate, || {
-            combine_rows(&left, &candidate).map(Some)
+        let accepted = output.try_push_combined(&left, &candidate, |rows| {
+            Ok(Some(rows.combine(&[&left, &candidate])))
         });
 
         // Assert

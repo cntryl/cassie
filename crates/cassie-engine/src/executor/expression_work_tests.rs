@@ -55,11 +55,11 @@ fn should_charge_an_operator_for_the_text_of_its_operands() {
 #[test]
 fn should_charge_a_function_for_the_trees_of_its_operands() {
     // Arrange
-    let expr = Expr::Function(FunctionCall {
+    let expr = Expr::Function(Box::new(FunctionCall {
         name: "jsonb_pretty".to_owned(),
         args: vec![column("a")],
         ..FunctionCall::default()
-    });
+    }));
 
     // Act
     let work = tree_work(&expr);

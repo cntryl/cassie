@@ -570,7 +570,7 @@ mod profile_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ColumnName, FieldSchema, Schema};
+    use crate::types::{FieldSchema, Schema};
 
     #[test]
     fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {
@@ -774,7 +774,7 @@ mod tests {
         let batch = stream.next_batch().expect("read").expect("batch");
 
         // Assert
-        assert_eq!(batch.schema(), &[("n".to_owned(), DataType::BigInt)]);
+        assert_eq!(batch.schema(), &[("n".into(), DataType::BigInt)]);
         assert_eq!(
             batch.value(0, 0).expect("exact integer"),
             Value::Int64(9_007_199_254_740_993)

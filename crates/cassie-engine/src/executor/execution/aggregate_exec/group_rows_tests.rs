@@ -25,14 +25,19 @@ fn row(id: i64) -> BatchRow {
 fn should_reserve_flattened_group_input_with_all_source_directories_live() {
     for shortfall in [0, 1] {
         // Arrange
-        let source = vec![vec![row(1)], vec![row(2), row(3)]];
-        let old = source.capacity() * size_of::<Batch>()
-            + source
-                .iter()
-                .map(|rows| rows.capacity() * size_of::<BatchRow>())
-                .sum::<usize>();
+        let source = || vec![vec![row(1)], vec![row(2), row(3)]];
+        let held = |controls: &QueryExecutionControls| {
+            let mut source = source();
+            crate::executor::batch::settle(controls, &mut source, None).expect("source lease");
+            source
+        };
+        let ample = controls(64 * 1024);
+        let measured = held(&ample);
+        let old = ample.current_query_memory_bytes();
+        drop(measured);
         let new = 3 * size_of::<BatchRow>();
         let controls = controls(old + new - shortfall);
+        let source = held(&controls);
 
         // Act
         let result = AggregateInput::from_batches(source, &controls);
@@ -44,7 +49,7 @@ fn should_reserve_flattened_group_input_with_all_source_directories_live() {
             assert_eq!(input.rows[0].get("id"), Some(&Value::Int64(1)));
             assert_eq!(input.rows[2].get("id"), Some(&Value::Int64(3)));
             assert_eq!(controls.peak_query_memory_bytes(), old + new);
-            assert_eq!(controls.current_query_memory_bytes(), new);
+            assert_eq!(controls.current_query_memory_bytes(), old + new);
             drop(input);
         } else {
             assert!(matches!(
@@ -60,7 +65,7 @@ fn should_reserve_flattened_group_input_with_all_source_directories_live() {
 fn should_require_overlapping_group_slots_before_growing_a_single_group() {
     for shortfall in [0, 1] {
         // Arrange
-        let bytes = group_memory::serial_row_bytes(&row(1), &controls(64 * 1024)).expect("payload");
+        let bytes = row(1).unleased_body_bytes().expect("payload");
         let boundary = (4 + 8) * size_of::<BatchRow>() + 5 * bytes;
         let controls = controls(boundary - shortfall);
         let mut group = GroupRows::new(&controls).expect("empty group");

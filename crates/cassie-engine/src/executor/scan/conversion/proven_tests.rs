@@ -77,20 +77,21 @@ fn should_build_the_full_document_row_with_its_reservation() {
         ),
     ];
     let layout = resolve_layout(&names, &schema).expect("plain layout");
+    let template = RowTemplate::whole(Some(&schema));
     for (values, payload) in rows {
         let document = DocumentRef {
             id: "row-17".to_owned(),
             payload,
         };
         let (expected_memory, expected) =
-            super::super::own_full_document(&document, Some(&schema), &controls)
-                .expect("document row");
+            super::super::own_document(&document, &template, &controls).expect("document row");
         let expected_bytes = expected_memory.bytes();
         drop(expected_memory);
 
         // Act
         let (memory, row) =
-            own_proven_document("row-17", values, &layout, &schema, &controls).expect("proven row");
+            own_proven_document("row-17", values, &layout, (&schema, &template), &controls)
+                .expect("proven row");
 
         // Assert
         assert_eq!(row.entries(), expected.entries());

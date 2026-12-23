@@ -179,7 +179,7 @@ fn execute_insert_payloads(
     let mut affected_row_ids = std::collections::HashSet::new();
     for payload in payloads {
         check_timeout(controls)?;
-        let Some(row_id) = execute_insert_payload(&insert_context, payload?, &affected_row_ids)?
+        let Some(row_id) = execute_insert_payload(&insert_context, &payload?, &affected_row_ids)?
         else {
             continue;
         };
@@ -501,19 +501,19 @@ fn execute_insert_source_row(
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
     let payload = serde_json::Value::Object(payload_from_insert_row(target_fields, source_row)?);
-    execute_insert_payload(context, payload, affected_row_ids)
+    execute_insert_payload(context, &payload, affected_row_ids)
 }
 
 fn execute_insert_payload(
     context: &InsertExecutionContext<'_>,
-    payload: serde_json::Value,
+    payload: &serde_json::Value,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<Option<String>, QueryError> {
     let maybe_conflict_id = find_insert_conflict_row_id(
         context.cassie,
         context.session,
         context.statement,
-        &payload,
+        payload,
         context.schema,
         context.controls,
     )?;
@@ -534,7 +534,7 @@ fn execute_insert_payload(
                     context.session,
                     &context.statement.table,
                     context.schema,
-                    &payload,
+                    payload,
                     None,
                 )?;
                 Ok(None)
@@ -550,13 +550,13 @@ fn execute_insert_payload(
                     context.session,
                     &context.statement.table,
                     context.schema,
-                    &payload,
+                    payload,
                     None,
                 )?;
                 reject_second_conflict_update(&conflict_id, affected_row_ids)?;
                 execute_insert_conflict_update(
                     context,
-                    &payload,
+                    payload,
                     &conflict_id,
                     assignments,
                     filter.as_ref(),
@@ -583,7 +583,7 @@ fn execute_insert_payload(
                         session.stage_conflict_intent(
                             context.conflict_source()?,
                             &row_id,
-                            &payload,
+                            payload,
                             context.controls,
                         )?;
                     }
@@ -596,7 +596,7 @@ fn execute_insert_payload(
                         .session
                         .is_some_and(CassieSession::is_transaction_active) =>
             {
-                resolve_autocommit_insert_conflict(context, &payload, error, affected_row_ids)
+                resolve_autocommit_insert_conflict(context, payload, error, affected_row_ids)
             }
             Err(error) => Err(QueryError::from(error)),
         },

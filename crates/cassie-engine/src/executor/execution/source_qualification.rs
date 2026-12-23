@@ -17,8 +17,7 @@ pub(super) fn qualify_owned(
     mut batches: Vec<Batch>,
     qualifier: &str,
 ) -> Result<Vec<Batch>, QueryError> {
-    let owned = |row: &BatchRow| row.query_memory().is_some() || row.operator_memory().is_some();
-    if !batches.iter().flatten().any(owned) {
+    if !batches.iter().flatten().any(BatchRow::has_lease) {
         return Ok(qualify_batches(batches, qualifier));
     }
     check_timeout(env.controls)?;
@@ -26,7 +25,7 @@ pub(super) fn qualify_owned(
         size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
         source_collection::rows_qualification_bytes(
             qualifier,
-            batches.iter().flatten().filter(|row| owned(row)),
+            batches.iter().flatten().filter(|row| row.has_lease()),
         )?,
     )?;
     let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
@@ -35,7 +34,7 @@ pub(super) fn qualify_owned(
     let mut attacher = LeaseAttacher::new(env.controls, memory);
     for row in batches.iter_mut().flatten() {
         check_timeout(env.controls)?;
-        let retain = owned(row);
+        let retain = row.has_lease();
         let previous = std::mem::replace(row, BatchRow::from_projected_values(Vec::new()));
         *row = qualifier.qualify(previous);
         if retain {

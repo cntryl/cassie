@@ -38,7 +38,10 @@ fn input(
             ("a.b".into(), Value::Int64(10)),
             ("A.B".into(), Value::Int64(20)),
         ],
-        vec![(format!("{left}.a.b"), 0), (format!("{right}.A.B"), 1)],
+        vec![
+            (format!("{left}.a.b").into(), 0),
+            (format!("{right}.A.B").into(), 1),
+        ],
     )
     .with_optional_data_types(Some(Arc::new(vec![DataType::BigInt, DataType::BigInt])));
     let parent = Arc::new(

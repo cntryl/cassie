@@ -247,8 +247,8 @@ fn should_retain_long_positional_prefix_output_backing_until_drop() {
         );
         drop(context);
         assert!(
-            controls.current_query_memory_bytes() >= 2 * prefix.len(),
-            "entry names and eager lookup need owned output backing"
+            controls.current_query_memory_bytes() >= prefix.len(),
+            "the output's name needs owned backing"
         );
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);

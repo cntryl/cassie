@@ -505,17 +505,14 @@ pub fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
 }
 
 #[must_use]
-pub fn flatten_batches(batches: Vec<Batch>) -> Vec<BatchRow> {
-    batches.into_iter().flatten().collect()
-}
-
-/// Flattens batches through a default in-memory stream.
-///
-/// # Errors
-/// Returns a query error if stream consumption fails.
-pub fn try_flatten_batches(batches: Vec<Batch>) -> Result<Vec<BatchRow>, crate::error::QueryError> {
-    let mut stream = VecBatchStream::new(batches);
-    collect_batch_stream(&mut stream)
+pub fn flatten_batches(mut batches: Vec<Batch>) -> Vec<BatchRow> {
+    if batches.len() == 1 {
+        return batches.pop().unwrap_or_default();
+    }
+    // Growing the list instead would leave slots that no row's lease covers.
+    let mut rows = Vec::with_capacity(batches.iter().map(Vec::len).sum());
+    rows.extend(batches.into_iter().flatten());
+    rows
 }
 
 /// Collects all rows from a batch stream.

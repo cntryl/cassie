@@ -1,9 +1,9 @@
-//! COPY compiler classification and preserved scalar source-retention policy.
+//! What projected rows are charged for copied and computed values.
 use super::*;
 use std::sync::Arc;
 use std::time::Instant;
 
-fn run_projection(select: &str, input_name: &str, expected: &str, scalar: bool) {
+fn run_projection(select: &str, input_name: &str, expected: &str) {
     let path =
         std::env::temp_dir().join(format!("cassie-projection-scope-{}", uuid::Uuid::new_v4()));
     let cassie = Cassie::new_with_data_dir(&path).expect("fixture");
@@ -31,14 +31,6 @@ fn run_projection(select: &str, input_name: &str, expected: &str, scalar: bool) 
         .retain_operator_memory(&controls, Arc::clone(&origin))
         .expect("prior root");
     let before = controls.current_query_memory_bytes();
-    let expected_guard = reserve_projection_output_before_building(
-        &controls,
-        &[vec![row.clone()]],
-        &plan.projection,
-    )
-    .expect("legacy bound");
-    let legacy_bytes = expected_guard.bytes();
-    drop(expected_guard);
     let mut output = apply_projection_phase(
         vec![vec![row]],
         &plan,
@@ -50,16 +42,9 @@ fn run_projection(select: &str, input_name: &str, expected: &str, scalar: bool) 
     )
     .expect("source projection");
     assert_eq!(output[0][0].get("x"), Some(&Value::String(expected.into())));
-    assert!(output[0][0].operator_memory().is_some());
-    if scalar {
-        assert!(
-            controls.current_query_memory_bytes() - before >= legacy_bytes,
-            "source scalar boundary must preserve its old broad output owner"
-        );
-    } else {
-        let actual = output[0][0].owned_body_bytes().expect("actual copied body");
-        assert!(controls.current_query_memory_bytes() - before >= actual);
-    }
+    assert!(output[0][0].has_lease());
+    let actual = output[0][0].owned_body_bytes().expect("actual copied body");
+    assert!(controls.current_query_memory_bytes() - before >= actual);
     drop(origin);
     let row = output.batches_mut()[0].pop().expect("copied row");
     assert_eq!(row.get("x"), Some(&Value::String(expected.into())));
@@ -76,7 +61,7 @@ fn should_retain_precomputed_aggregate_alias_copy_backing() {
     let select = "min(n) AS x";
     // Act
     // Assert
-    run_projection(select, "x", &"s".repeat(65536), false);
+    run_projection(select, "x", &"s".repeat(65536));
 }
 
 #[test]
@@ -89,19 +74,18 @@ fn should_retain_precomputed_window_alias_copy_backing() {
         select,
         &crate::executor::projection::window_value_key(0),
         &"s".repeat(65536),
-        false,
     );
 }
 
 #[test]
-fn should_preserve_legacy_scalar_source_projection_contract() {
+fn should_charge_a_scalar_result_for_what_it_holds() {
     // Arrange
     let literal = "t".repeat(524_288);
     let select = format!("concat(n, '{literal}') AS x");
     let expected = format!("{}{literal}", "s".repeat(65536));
     // Act
     // Assert
-    run_projection(&select, "n", &expected, true);
+    run_projection(&select, "n", &expected);
 }
 
 #[test]
@@ -183,7 +167,7 @@ fn should_admit_mixed_direct_copy_capacity_growth() {
             entries.len(),
             entries.capacity()
         );
-        assert_eq!(entries.capacity(), 62);
+        assert_eq!(entries.capacity(), 32);
         drop(entries);
         drop(query);
         drop(operator);

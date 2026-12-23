@@ -130,12 +130,32 @@ fn should_release_expansion_memory_given_a_wrong_shape_error_after_admission() {
 }
 
 #[test]
-fn should_reject_a_large_single_string_before_decode_given_a_small_retained_row() {
-    // Gate proven: decode admission. The retained row is about 30 KB, far below the 4 MiB
-    // budget, but the decode bound (192 x 30,000 bytes) exceeds it, so the reservation made
-    // before parsing must fail.
+fn should_expand_a_large_single_string_given_a_budget_of_a_few_times_its_length() {
     // Arrange
-    let cassie = configured_cassie(MEMORY_BUDGET_BYTES, usize::MAX);
+    let cassie = configured_cassie(512 * 1024, usize::MAX);
+    let session = cassie.create_session("tester", None);
+    let text = "x".repeat(30_000);
+    // Act
+    let results = ["jsonb_array_elements", "json_array_elements"].map(|function| {
+        let sql = format!("SELECT value FROM {function}('[\"{text}\"]')");
+        cassie.execute_sql(&session, &sql, vec![])
+    });
+    // Assert
+    for result in results {
+        assert_eq!(result.expect("the document fits").rows().len(), 1);
+    }
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"],
+        0
+    );
+}
+
+#[test]
+fn should_reject_a_large_single_string_before_decode_given_a_small_retained_row() {
+    // Gate proven: decode admission. The retained row is about 30 KB, but the text, its parsed
+    // form and the row together exceed 128 KiB, so the reservation made before parsing must fail.
+    // Arrange
+    let cassie = configured_cassie(128 * 1024, usize::MAX);
     let session = cassie.create_session("tester", None);
     let binary_sql = format!(
         "SELECT value FROM jsonb_array_elements('[\"{}\"]')",

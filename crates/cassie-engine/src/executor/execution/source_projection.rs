@@ -68,13 +68,9 @@ fn apply(
         session,
     )?;
     let mut expanded = projection::expand_json_object_keys(batches, projection, controls)?;
-    let owns_projection = output_memory.settle(controls, expanded.batches_mut())?;
+    output_memory.settle(controls, expanded.batches_mut())?;
     if plan.distinct {
-        apply_projected_distinct(
-            &mut expanded,
-            controls,
-            terminal_key.filter(|_| owns_projection),
-        )?;
+        apply_projected_distinct(&mut expanded, controls, terminal_key)?;
     }
     Ok(expanded)
 }

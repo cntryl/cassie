@@ -197,6 +197,7 @@ mod tests {
             cassie: &cassie,
             session: Some(&session),
             binding_context: None,
+            columns: None,
             user_functions: &functions,
             params: &[],
             parameter_type_oids: &[],

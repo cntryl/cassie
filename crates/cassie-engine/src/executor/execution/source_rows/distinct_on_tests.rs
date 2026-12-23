@@ -57,10 +57,7 @@ fn should_select_direct_distinct_on_second_column_across_every_split() {
                 .collect::<Vec<_>>(),
             vec![Value::Int64(0), Value::Int64(1), Value::Int64(4)]
         );
-        assert!(output
-            .iter()
-            .flatten()
-            .all(|row| row.operator_memory().is_some()));
+        assert!(output.iter().flatten().all(BatchRow::has_lease));
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -189,7 +186,7 @@ fn should_retain_huge_distinct_on_owner_chain_until_winner_drops() {
     assert_eq!(output[0].len(), 1);
     drop(source);
     drop(prior);
-    assert!(controls.current_query_memory_bytes() >= 70_128);
+    assert!(controls.current_query_memory_bytes() >= 65_500);
     drop(output);
     assert_eq!(controls.current_query_memory_bytes(), 0);
     let limits = CassieRuntimeLimits {

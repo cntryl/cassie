@@ -169,7 +169,7 @@ fn should_preserve_ordinary_text_search_key_spelling() {
 fn should_reject_misaligned_private_search_type_directories_without_leaking_memory() {
     // Arrange
     let controls = controls(1_048_576);
-    let row=BatchRow::new(vec![(format!("{PREFIX}walk"),Value::String(r#"{"search_path":[[{"String":"1"},{"String":"2"}]],"search_column":"sequence","search_order":"breadth_first","search_key_types":["jsonb"]}"#.into()))]);
+    let row=BatchRow::new(vec![(format!("{PREFIX}walk").into(),Value::String(r#"{"search_path":[[{"String":"1"},{"String":"2"}]],"search_column":"sequence","search_order":"breadth_first","search_key_types":["jsonb"]}"#.into()))]);
     // Act
     let result = extract(&row, &Expr::Column("sequence".into()), Some(&controls));
     // Assert
@@ -186,7 +186,7 @@ fn should_retain_mixed_numeric_jsonb_record_keys_after_source_parents_drop() {
             crate::types::extended::numeric::parse_text(number).expect("numeric"),
         ));
         let json=serde_json::json!({"search_path":[[numeric,Value::String(jsonb.into())]],"search_column":"sequence","search_order":"breadth_first","search_key_types":["ordinary","jsonb"]}).to_string();
-        BatchRow::new(vec![(format!("{PREFIX}walk"), Value::String(json))])
+        BatchRow::new(vec![(format!("{PREFIX}walk").into(), Value::String(json))])
     };
     // Act
     let first = extract(
@@ -229,7 +229,7 @@ fn should_preserve_sql_array_bounds_in_owned_jsonb_search_records() {
             .expect("array"),
         );
         let json=serde_json::json!({"search_path":[[value]],"search_column":"sequence","search_order":"breadth_first","search_key_types":["jsonb_array"]}).to_string();
-        BatchRow::new(vec![(format!("{PREFIX}walk"), Value::String(json))])
+        BatchRow::new(vec![(format!("{PREFIX}walk").into(), Value::String(json))])
     };
     // Act
     let first = extract(

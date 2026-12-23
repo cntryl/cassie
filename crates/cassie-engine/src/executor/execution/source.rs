@@ -314,10 +314,7 @@ fn qualify_alias_source(
     batches: Vec<Batch>,
     alias: &str,
 ) -> Result<Vec<Batch>, QueryError> {
-    let owned = batches
-        .iter()
-        .flatten()
-        .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
+    let owned = batches.iter().flatten().any(BatchRow::has_lease);
     if owned {
         let (qualifier, _scratch) = source_qualification::alias_qualifier(env, alias)?;
         source_qualification::qualify_owned(env, batches, &qualifier)

@@ -233,7 +233,7 @@ mod review_tests {
         let admitted = super::controlled_input(input, IntegerWidth::I32, Some(&exact));
         let rejected = super::controlled_input(input, IntegerWidth::I32, Some(&below));
         let row = vec![(
-            "payload".to_owned(),
+            crate::types::ColumnName::from("payload"),
             super::super::Value::String(input.into()),
         )];
         let expression = super::super::Expr::Cast {

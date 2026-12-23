@@ -96,7 +96,11 @@ impl BatchRow {
         Ok(bytes)
     }
 
-    /// Admission for an existing body that arrived without any retained source/operator owner.
+    /// Whether a reservation covers what this row holds.
+    pub fn has_lease(&self) -> bool {
+        self.query_memory.is_some() || self.operator_memory.is_some()
+    }
+
     /// Whether an operator, rather than a scan, produced this row.
     pub fn is_operator_row(&self) -> bool {
         self.operator_memory.is_some()
@@ -107,7 +111,7 @@ impl BatchRow {
     /// # Errors
     /// Returns retained-memory accounting overflow.
     pub fn unleased_body_bytes(&self) -> Result<usize, CassieError> {
-        if self.query_memory.is_some() || self.operator_memory.is_some() {
+        if self.has_lease() {
             return Ok(0);
         }
         let mut bytes = self.owned_body_bytes()?;

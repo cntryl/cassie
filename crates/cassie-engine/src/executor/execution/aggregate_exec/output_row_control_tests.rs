@@ -129,8 +129,8 @@ fn should_keep_duplicate_names_with_enforce_output_budget_boundary() {
             assert_eq!(
                 output.values,
                 vec![
-                    ("alias".to_owned(), value.clone()),
-                    ("alias".to_owned(), value.clone())
+                    ("alias".into(), value.clone()),
+                    ("alias".into(), value.clone())
                 ]
             );
         }

@@ -124,7 +124,7 @@ fn should_complete_multi_row_composite_key_do_nothing_within_default_budget() {
 fn should_admit_waiting_json_upserts_before_building_rows() {
     // Arrange
     let mut config = cassie::config::CassieRuntimeConfig::default();
-    config.limits.query_memory_budget_bytes = 256 * 1_024;
+    config.limits.query_memory_budget_bytes = 32 * 1_024;
     let fixture = cassie_test_support::support_sql_fixture::sql_fixture_with_config(
         "json-waiting-upsert-memory",
         &["CREATE TABLE json_waiting_upsert (id INT PRIMARY KEY, doc JSONB)"],

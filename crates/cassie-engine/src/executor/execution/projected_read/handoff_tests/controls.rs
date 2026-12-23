@@ -81,9 +81,10 @@ fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
             assert_output(&output, &controls, empty, array, &kind);
             drop(output);
         }
-        Err(error) if cancel => assert!(
-            matches!(error, QueryError::General(ref message) if message == "query canceled")
-        ),
+        Err(error) if cancel => assert!(matches!(
+            cassie_runtime::CassieError::from(error),
+            cassie_runtime::CassieError::QueryCanceled
+        )),
         Err(error) => assert!(
             matches!(
                 error,
@@ -115,7 +116,7 @@ fn assert_output(
         );
     } else {
         assert_eq!(output.len(), 6);
-        assert_eq!(output.capacity(), 10, "5+1 flatten growth witness");
+        assert_eq!(output.capacity(), 6, "a lease covers every slot");
         for (index, row) in output.iter().enumerate() {
             assert_eq!(
                 row.get("n"),
@@ -129,11 +130,7 @@ fn assert_output(
                 assert_eq!(row.data_types(), std::slice::from_ref(kind));
             }
         }
-        let actual = output
-            .iter()
-            .map(|row| row.owned_body_bytes().expect("warmed body"))
-            .sum::<usize>()
-            + output.capacity() * std::mem::size_of::<BatchRow>();
+        let actual = batch::rows_bytes(output).expect("warmed rows");
         assert!(
             controls.current_query_memory_bytes() >= actual,
             "retained charge must cover actual output capacity and warmed lazy lookups"
@@ -225,12 +222,10 @@ fn should_release_fresh_borrowed_projection_buffers_before_canceled_guard_drops(
             alias: Some(format!("x{index}")),
         })
         .collect::<Vec<_>>();
-    let (memory, scratch) = super::super::super::projection_handoff::ProjectionOutputMemory::admit(
+    let memory = super::super::super::projection_handoff::ProjectionOutputMemory::admit(
         &controls,
         &input,
         &projection,
-        true,
-        false,
     )
     .expect("preadmission");
     let mut projected =
@@ -238,7 +233,7 @@ fn should_release_fresh_borrowed_projection_buffers_before_canceled_guard_drops(
             .expect("fresh copies");
     cancellation.cancel();
     // Act
-    let result = memory.retain(&controls, &mut projected);
+    let result = memory.settle(&controls, &mut projected);
     let body = projected
         .iter()
         .map(|batch| {
@@ -256,7 +251,6 @@ fn should_release_fresh_borrowed_projection_buffers_before_canceled_guard_drops(
     let released = projected.is_empty() && projected.capacity() == 0;
     println!("late_cancel current={current} still_live_body={body} outer_capacity={} released={released}", projected.capacity());
     drop(result);
-    drop(scratch);
     drop(projected);
     drop(parent);
     assert_eq!(controls.current_query_memory_bytes(), 0);

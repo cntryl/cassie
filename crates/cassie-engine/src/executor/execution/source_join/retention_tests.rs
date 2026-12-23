@@ -7,10 +7,10 @@ use crate::config::CassieRuntimeConfig;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_loaded_join_with_context, reserve_join_rows, BatchRow, BinaryOp, Expr, JoinKind,
-    JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRowsSpec, QueryError,
-    SourceExecutionEnv, Value,
+    execute_loaded_join_with_context, BatchRow, BinaryOp, Expr, JoinKind, JoinResult,
+    JoinRetentionContext, JoinRetentionPhase, JoinRowsSpec, QueryError, SourceExecutionEnv, Value,
 };
 
 #[test]
@@ -50,7 +50,7 @@ fn should_admit_hash_output_before_constructing_payload_copies() {
 }
 
 #[test]
-fn should_admit_merge_keyed_state_before_cloning_a_retained_row() {
+fn should_admit_merge_keys_before_constructing_a_retained_text_key() {
     // Arrange
     let phase = JoinRetentionPhase::MergeKeyed;
 
@@ -67,9 +67,12 @@ fn loaded_join_side(text_key: bool, side: &str) -> [BatchRow; 1] {
     } else {
         Value::Int64(1)
     };
-    let mut entries = vec![(format!("{side}.key"), key)];
+    let mut entries = vec![(format!("{side}.key").into(), key)];
     if !text_key {
-        entries.push((format!("{side}.payload"), Value::String("p".repeat(8192))));
+        entries.push((
+            format!("{side}.payload").into(),
+            Value::String("p".repeat(8192)),
+        ));
     }
     [BatchRow::new(entries)]
 }
@@ -97,7 +100,10 @@ fn probe_loaded_phase(phase: JoinRetentionPhase) -> Result<JoinResult, CassieErr
         controls: &controls,
         columns: None,
     };
-    let text_key = phase == JoinRetentionPhase::HashBuild;
+    let text_key = matches!(
+        phase,
+        JoinRetentionPhase::HashBuild | JoinRetentionPhase::MergeKeyed
+    );
     let left = loaded_join_side(text_key, "left");
     let right = loaded_join_side(text_key, "right");
     let left_template = BatchRow::new(vec![("left.key".into(), Value::Null)]);

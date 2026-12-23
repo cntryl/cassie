@@ -4,6 +4,8 @@ use super::BatchRow;
 #[cfg(test)]
 use super::{super::AggregateSpec, mul, CollectionAggregate, Value};
 use super::{add, OutputRow, QueryError};
+#[cfg(test)]
+use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -91,7 +93,7 @@ fn row_memory(
         bytes = add(
             bytes,
             add(
-                name.capacity(),
+                ColumnName::text_bytes(name.len()),
                 cassie_runtime::memory::retained::value_clone_bytes(value)?,
             )?,
         )?;

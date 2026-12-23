@@ -87,7 +87,7 @@ fn finish_projected(
     if batches.iter().map(Vec::len).sum::<usize>() < projected_rows {
         settle_batches(finalization.controls, &mut batches)?;
     }
-    let rows = batch::try_flatten_batches(batches)?;
+    let rows = batch::flatten_batches(batches);
     drop(directory);
     if let (Some(breakdown), Some(started)) = (breakdown, started) {
         breakdown.result_build += started.elapsed();

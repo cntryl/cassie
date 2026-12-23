@@ -26,7 +26,7 @@ impl ScalarExpressionEvaluator for Evaluator {
 fn should_apply_null_uniqueness_to_typed_expression_values() {
     // Arrange
     let expressions = ["integer".to_owned(), "null".to_owned()];
-    let row = [("n".to_owned(), Value::Int64(7))];
+    let row = [("n".into(), Value::Int64(7))];
 
     // Act
     let distinct = evaluate_expression_index_values(&expressions, &row, true, &Evaluator);
@@ -44,7 +44,7 @@ fn should_apply_null_uniqueness_to_typed_expression_values() {
 fn should_preserve_typed_expression_evaluator_errors() {
     // Arrange
     let expressions = ["failure".to_owned()];
-    let row = [("n".to_owned(), Value::Int64(7))];
+    let row = [("n".into(), Value::Int64(7))];
 
     // Act
     let result = evaluate_expression_index_values(&expressions, &row, true, &Evaluator);

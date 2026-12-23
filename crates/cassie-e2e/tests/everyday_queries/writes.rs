@@ -6,7 +6,7 @@ fn should_copy_a_table_with_insert_select() {
     let fixture = small_write_budget_fixture("everyday-copy-a-table-with-insert-select");
 
     // Act
-    fixture.rows("INSERT INTO sink SELECT id, body, amount FROM items");
+    let _ = fixture.rows("INSERT INTO sink SELECT id, body, amount FROM items");
 
     // Assert
     assert_eq!(scalar(&fixture, "SELECT count(*) FROM sink"), 1_000);
@@ -18,7 +18,7 @@ fn should_insert_a_generated_series() {
     let fixture = small_write_budget_fixture("everyday-insert-a-generated-series");
 
     // Act
-    fixture.rows(
+    let _ = fixture.rows(
         "INSERT INTO sink SELECT i, 'b' || CAST(i AS TEXT), i FROM generate_series(1, 1000) AS g(i)",
     );
 
@@ -32,7 +32,7 @@ fn should_upsert_from_another_table() {
     let fixture = small_write_budget_fixture("everyday-upsert-from-another-table");
 
     // Act
-    fixture.rows(
+    let _ = fixture.rows(
         "INSERT INTO sink SELECT id, body, amount FROM items ON CONFLICT (id) DO UPDATE SET amount = excluded.amount",
     );
 
@@ -46,7 +46,7 @@ fn should_create_a_table_from_a_query() {
     let fixture = small_write_budget_fixture("everyday-create-a-table-from-a-query");
 
     // Act
-    fixture.rows("CREATE TABLE copied AS SELECT * FROM items");
+    let _ = fixture.rows("CREATE TABLE copied AS SELECT * FROM items");
 
     // Assert
     assert_eq!(scalar(&fixture, "SELECT count(*) FROM copied"), 1_000);
@@ -58,7 +58,7 @@ fn should_update_every_row() {
     let fixture = small_write_budget_fixture("everyday-update-every-row");
 
     // Act
-    fixture.rows("UPDATE items SET amount = -1");
+    let _ = fixture.rows("UPDATE items SET amount = -1");
 
     // Assert
     assert_eq!(
@@ -73,7 +73,7 @@ fn should_update_rows_found_by_an_unindexed_filter() {
     let fixture = small_budget_fixture("everyday-update-rows-found-by-an-unindexed-filter");
 
     // Act
-    fixture.rows("UPDATE items SET amount = -1 WHERE grp = 3");
+    let _ = fixture.rows("UPDATE items SET amount = -1 WHERE grp = 3");
 
     // Assert
     assert_eq!(
@@ -88,7 +88,7 @@ fn should_delete_every_row() {
     let fixture = small_budget_fixture("everyday-delete-every-row");
 
     // Act
-    fixture.rows("DELETE FROM items");
+    let _ = fixture.rows("DELETE FROM items");
 
     // Assert
     assert_eq!(scalar(&fixture, "SELECT count(*) FROM items"), 0);
@@ -100,7 +100,7 @@ fn should_delete_rows_found_by_an_unindexed_filter() {
     let fixture = small_budget_fixture("everyday-delete-rows-found-by-an-unindexed-filter");
 
     // Act
-    fixture.rows("DELETE FROM items WHERE grp = 3");
+    let _ = fixture.rows("DELETE FROM items WHERE grp = 3");
 
     // Assert
     assert_eq!(scalar(&fixture, "SELECT count(*) FROM items"), 900);
@@ -112,7 +112,7 @@ fn should_merge_one_table_into_another() {
     let fixture = small_write_budget_fixture("everyday-merge-one-table-into-another");
 
     // Act
-    fixture.rows(
+    let _ = fixture.rows(
         "MERGE INTO sink AS s USING items AS i ON s.id = i.id WHEN MATCHED THEN UPDATE SET amount = i.amount WHEN NOT MATCHED THEN INSERT (id, amount) VALUES (i.id, i.amount)",
     );
 

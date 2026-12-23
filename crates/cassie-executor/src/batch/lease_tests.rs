@@ -82,6 +82,20 @@ fn should_give_back_the_memory_of_rows_an_operator_dropped() {
 }
 
 #[test]
+fn should_give_back_the_slots_of_rows_an_operator_dropped() {
+    // Arrange
+    let controls = controls(100_000);
+    let mut batches = leased(&controls, 100, 90_000);
+    batches[0].truncate(1);
+
+    // Act
+    settle(&controls, &mut batches, None).expect("settle");
+
+    // Assert
+    assert_eq!(batches[0].capacity(), 1, "the lease covers one slot");
+}
+
+#[test]
 fn should_charge_the_rows_for_what_they_hold_beyond_their_lease() {
     // Arrange
     let controls = controls(100_000);

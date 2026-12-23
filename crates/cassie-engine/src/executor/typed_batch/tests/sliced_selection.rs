@@ -12,9 +12,9 @@ fn should_preserve_sliced_selection_through_native_filter_projection() {
     // Arrange
     let controls = super::controls();
     let schema = [
-        ("n".to_owned(), DataType::BigInt),
-        ("flag".to_owned(), DataType::Boolean),
-        ("payload".to_owned(), DataType::Text),
+        ("n".into(), DataType::BigInt),
+        ("flag".into(), DataType::Boolean),
+        ("payload".into(), DataType::Text),
     ];
     let columns = source_columns();
     let predicate = Expr::Binary {
@@ -34,10 +34,10 @@ fn should_preserve_sliced_selection_through_native_filter_projection() {
             }
         });
     let expected_schema = [
-        ("x".to_owned(), DataType::BigInt),
-        ("y".to_owned(), DataType::BigInt),
-        ("p".to_owned(), DataType::Text),
-        ("q".to_owned(), DataType::Text),
+        ("x".into(), DataType::BigInt),
+        ("y".into(), DataType::BigInt),
+        ("p".into(), DataType::Text),
+        ("q".into(), DataType::Text),
     ];
     let expected_rows = vec![
         vec![
@@ -205,7 +205,7 @@ fn rows(batch: &TypedBatch) -> Vec<Vec<Value>> {
 fn should_retain_the_original_logical_selection_for_a_full_slice() {
     // Arrange
     let controls = super::controls();
-    let schema = [("n".to_owned(), DataType::BigInt)];
+    let schema = [("n".into(), DataType::BigInt)];
     let values = [vec![Value::Int64(10), Value::Null, Value::Int64(30)]];
     let positions = [2, 0, 2, 1];
     let batch = TypedBatch::from_columns(&controls, &schema, &values, 3, Some(&positions))
@@ -245,7 +245,7 @@ fn should_retain_the_original_logical_selection_for_a_full_slice() {
 fn should_slice_a_full_plain_batch_without_additional_admission() {
     // Arrange
     let controls = super::controls();
-    let schema = [("n".to_owned(), DataType::BigInt)];
+    let schema = [("n".into(), DataType::BigInt)];
     let values = [vec![Value::Int64(10), Value::Null]];
     let batch =
         TypedBatch::from_columns(&controls, &schema, &values, 2, None).expect("plain batch");
@@ -279,7 +279,7 @@ fn should_check_full_slice_cancellation_after_validating_bounds() {
         std::time::Instant::now(),
         cancellation.clone(),
     );
-    let schema = [("n".to_owned(), DataType::BigInt)];
+    let schema = [("n".into(), DataType::BigInt)];
     let batch = TypedBatch::from_columns(&controls, &schema, &[vec![Value::Null]], 1, None)
         .expect("plain batch");
 

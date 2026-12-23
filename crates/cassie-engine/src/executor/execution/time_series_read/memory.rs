@@ -17,7 +17,7 @@ pub(super) fn finalize_batches(
 ) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
     super::check_timeout(controls)?;
     let _directory = directory(&batches, controls)?;
-    crate::executor::batch::try_flatten_batches(batches)
+    Ok(crate::executor::batch::flatten_batches(batches))
 }
 
 /// Admits the row directory an operator builds beside the one it drains.

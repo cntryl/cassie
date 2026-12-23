@@ -74,9 +74,9 @@ fn should_preserve_bound_conditional_float_values_through_typed_scalar_projectio
     assert_eq!(
         rows[0].entries(),
         &[
-            ("a".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
-            ("b".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
-            ("c".to_owned(), Value::Float64(9_007_199_254_740_992.0)),
+            ("a".into(), Value::Float64(9_007_199_254_740_992.0)),
+            ("b".into(), Value::Float64(9_007_199_254_740_992.0)),
+            ("c".into(), Value::Float64(9_007_199_254_740_992.0)),
         ]
     );
     assert_eq!(

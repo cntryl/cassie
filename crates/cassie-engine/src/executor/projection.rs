@@ -520,8 +520,8 @@ mod tests {
     fn should_project_column_aliases() {
         // Arrange
         let rows = vec![vec![
-            ("id".to_string(), Value::String("doc-1".to_string())),
-            ("title".to_string(), Value::String("alpha".to_string())),
+            ("id".into(), Value::String("doc-1".to_string())),
+            ("title".into(), Value::String("alpha".to_string())),
         ]];
         let projection = vec![SelectItem::Column {
             name: "title".to_string(),
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn should_evaluate_expression_when_alias_matches_source_column() {
         // Arrange
-        let rows = vec![vec![("n".to_string(), Value::Int64(1))]];
+        let rows = vec![vec![("n".into(), Value::Int64(1))]];
         let projection = vec![SelectItem::Expr {
             expr: Expr::Binary {
                 left: Box::new(Expr::Column("n".to_string())),

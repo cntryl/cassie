@@ -38,14 +38,14 @@ impl ProjectionOutputMemory {
     }
 
     /// Charges the projected rows for what they hold and releases the rows they
-    /// were made from. Reports whether an operator's rows were projected.
+    /// were made from.
     ///
     /// On error the rows are dropped before their memory is released.
     pub(super) fn settle(
         self,
         controls: &QueryExecutionControls,
         batches: &mut Vec<batch::Batch>,
-    ) -> Result<bool, QueryError> {
+    ) -> Result<(), QueryError> {
         if let Err(error) = check_timeout(controls) {
             *batches = Vec::new();
             return Err(error);
@@ -60,7 +60,7 @@ impl ProjectionOutputMemory {
                 "scalar_expression_projection",
             );
         }
-        Ok(self.operator_input && batches.iter().any(|batch| !batch.is_empty()))
+        Ok(())
     }
 }
 

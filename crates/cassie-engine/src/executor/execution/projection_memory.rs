@@ -44,7 +44,8 @@ pub(super) fn output_bytes(
         let held = row_bytes(row)?;
         let mut output = mul(width.max(projection.len()), SLOT_BYTES)?;
         let mut evaluation = 0;
-        if copies_values {
+        // A value from an outer row is copied, whatever the projection moves.
+        if copies_values || row.has_outer_scope() {
             let values = values_work(row, projection)?;
             output = add(output, values.result)?;
             evaluation = values.operands;

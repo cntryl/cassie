@@ -154,13 +154,13 @@ fn should_release_numeric_aggregate_stream_owners() {
     assert_eq!(
         output[0].entries(),
         &[
-            ("rows".to_owned(), Value::Int64(3)),
-            ("nonnull".to_owned(), Value::Int64(2)),
-            ("total".to_owned(), Value::Int64(1)),
+            ("rows".into(), Value::Int64(3)),
+            ("nonnull".into(), Value::Int64(2)),
+            ("total".into(), Value::Int64(1)),
             // avg(bigint) is an exact numeric quotient in PostgreSQL 18.6.
-            ("mean".to_owned(), exact_numeric("0.50000000000000000000")),
-            ("low".to_owned(), Value::Int64(-9_007_199_254_740_992)),
-            ("high".to_owned(), Value::Int64(9_007_199_254_740_993))
+            ("mean".into(), exact_numeric("0.50000000000000000000")),
+            ("low".into(), Value::Int64(-9_007_199_254_740_992)),
+            ("high".into(), Value::Int64(9_007_199_254_740_993))
         ]
     );
     assert!(controls.current_query_memory_bytes() > 0);
@@ -551,7 +551,7 @@ fn should_release_typed_worker_owners_after_exact_prefixes_beyond_int64() {
     // Assert
     assert_eq!(
         output[0].entries(),
-        &[("total".to_owned(), Value::Int64(i64::MAX))]
+        &[("total".into(), Value::Int64(i64::MAX))]
     );
     assert_eq!(after["runtime"]["active_operator_workers"], 0);
     drop(output);

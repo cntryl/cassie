@@ -52,6 +52,10 @@ mod retention;
 use retention::{JoinResult, JoinRetentionContext, JoinRetentionPhase, PendingJoinDiagnostic};
 
 #[cfg(test)]
+#[path = "source_join/test_support.rs"]
+mod test_support;
+
+#[cfg(test)]
 #[path = "source_join/active_controls_tests.rs"]
 mod active_controls_tests;
 
@@ -775,18 +779,19 @@ fn flatten_join_rows(
 
     check_timeout(env.controls)?;
     let mut batches = batches;
-    let mut row_count = 0;
-    let mut old_buffers = mul(batches.capacity(), size_of::<Batch>())?;
-    for batch in &batches {
-        row_count = add(row_count, batch.len())?;
-        old_buffers = add(old_buffers, mul(batch.capacity(), size_of::<BatchRow>())?)?;
-    }
-    // The rows carry their own lease from here on, for exactly what they hold.
+    // From here on the rows' own lease covers exactly what they hold, with a
+    // slot for each of them.
     super::super::settle_batches(env.controls, &mut batches)?;
-    let slots = mul(row_count, size_of::<BatchRow>())?;
+    if batches.len() <= 1 {
+        let memory = env.controls.reserve_query_memory(0)?;
+        return Ok((batches.pop().unwrap_or_default(), memory));
+    }
+    let row_count = batches
+        .iter()
+        .try_fold(0, |rows, batch| add(rows, batch.len()))?;
     let mut memory = env
         .controls
-        .reserve_query_memory(add(old_buffers, slots)?)?;
+        .reserve_query_memory(mul(row_count, size_of::<BatchRow>())?)?;
     let mut rows = Vec::new();
     rows.try_reserve_exact(row_count).map_err(|error| {
         cassie_runtime::CassieError::ResourceLimit(format!(
@@ -799,8 +804,8 @@ fn flatten_join_rows(
             rows.push(row);
         }
     }
-    // The old batches are freed. The new directory survives them.
-    memory.shrink_to(slots);
+    // The new list has replaced the slots that the lease covers.
+    memory.shrink_to(0);
     check_timeout(env.controls)?;
     Ok((rows, memory))
 }

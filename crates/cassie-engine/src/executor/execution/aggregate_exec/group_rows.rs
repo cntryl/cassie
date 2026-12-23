@@ -5,6 +5,8 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::owned::grow_vec;
 use cassie_runtime::memory::owned::try_reserve_vec;
 use cassie_runtime::memory::retained::add;
+#[cfg(test)]
+use cassie_runtime::memory::retained::mul;
 
 #[cfg(test)]
 #[path = "group_rows_tests.rs"]
@@ -54,8 +56,8 @@ impl AggregateInput {
         rows: Vec<BatchRow>,
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
-        let directory =
-            controls.reserve_query_memory(mul(rows.capacity(), size_of::<BatchRow>())?)?;
+        let directory = controls
+            .reserve_query_memory(mul(rows.capacity(), std::mem::size_of::<BatchRow>())?)?;
         Ok(Self { rows, directory })
     }
 }

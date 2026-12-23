@@ -169,6 +169,8 @@ fn try_settle(
     batches: &mut [Batch],
     held: Option<QueryMemoryReservation>,
 ) -> Result<(), CassieError> {
+    // The lease covers one slot for each row, so the slots of dropped rows go.
+    batches.iter_mut().for_each(Vec::shrink_to_fit);
     if batches.iter().all(Vec::is_empty) {
         return Ok(());
     }

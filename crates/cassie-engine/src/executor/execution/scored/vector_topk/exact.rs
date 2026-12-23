@@ -322,21 +322,7 @@ fn stream_exact_vector_candidates(
                     .as_ref()
                     .or_else(|| document.payload.get(request.stored_vector_field))
                     .filter(|value| !value.is_null());
-                let vector = match value {
-                    None => None,
-                    Some(value) => {
-                        let Some(vector) = vector_from_json(value) else {
-                            if mode == StreamMode::Candidates {
-                                return Ok(StreamOutcome::Declined);
-                            }
-                            return Err(QueryError::General(
-                                "exact vector candidate is invalid".to_string(),
-                            ));
-                        };
-                        Some(vector)
-                    }
-                };
-                if !ranker.rank(request.controls, &document.id, vector)? {
+                if !ranker.rank_stored(request.controls, &document.id, value)? {
                     return Ok(StreamOutcome::Declined);
                 }
             }
@@ -367,6 +353,25 @@ impl<'a> Ranker<'a> {
             candidate_count: 0,
             unscored_count: 0,
         })
+    }
+
+    /// [`Self::rank`] for a vector as its document stores it.
+    fn rank_stored(
+        &mut self,
+        controls: &QueryExecutionControls,
+        id: &str,
+        value: Option<&serde_json::Value>,
+    ) -> Result<bool, QueryError> {
+        let vector = value.map(vector_from_json);
+        if vector.as_ref().is_some_and(Option::is_none) {
+            if self.mode == StreamMode::Candidates {
+                return Ok(false);
+            }
+            return Err(QueryError::General(
+                "exact vector candidate is invalid".to_string(),
+            ));
+        }
+        self.rank(controls, id, vector.flatten())
     }
 
     /// Ranks one row. `false` means the generic executor must answer instead.

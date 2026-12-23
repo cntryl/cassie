@@ -231,7 +231,7 @@ fn should_leave_a_constant_logical_operand_to_scalar_constant_pruning() {
     // Arrange
     use IntegerOperation::Div;
     use IntegerWidth::I32;
-    let schema = [("i".to_owned(), DataType::Int)];
+    let schema = [("i".into(), DataType::Int)];
     let divides = || {
         binary(
             integer(Div, I32, Expr::IntegerLiteral(1), column("i")),

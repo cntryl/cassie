@@ -8,9 +8,10 @@ use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+use super::test_support::reserve_join_rows;
 use super::{
-    execute_loaded_join_with_replacement_probe, reserve_join_rows, BatchRow, BinaryOp, Expr,
-    JoinKind, JoinRowsSpec, SourceExecutionEnv, Value, VECTOR_TO_MERGE_SWITCH_PAIR,
+    execute_loaded_join_with_replacement_probe, BatchRow, BinaryOp, Expr, JoinKind, JoinRowsSpec,
+    SourceExecutionEnv, Value, VECTOR_TO_MERGE_SWITCH_PAIR,
 };
 
 #[test]

@@ -2,6 +2,7 @@ use super::{
     combine_rows, qualify_row, BatchRow, CteContext, QueryError, QuerySource, SourceExecutionEnv,
     Value,
 };
+use crate::types::row_identity::is_row_identity_column;
 
 fn source_fields(
     env: &SourceExecutionEnv<'_>,
@@ -129,8 +130,9 @@ pub(super) fn null_row(
     let mut fields = source_fields(env, source, &namespace)
         .map_err(|error| QueryError::General(error.to_string()))?;
     if let (QuerySource::Collection(_), Some(columns)) = (unaliased(source), env.columns) {
-        // The template has the slots of the rows it stands for.
-        fields.retain(|field| columns.reads(&field.name));
+        // The template has the slots of the rows it stands for. Those start
+        // with the row's identity.
+        fields.retain(|field| is_row_identity_column(&field.name) || columns.reads(&field.name));
     }
     if let (QuerySource::Cte(name), Some(memory)) = (unaliased(source), inferred_copy) {
         return aliased_cte_template(env, source, fields, memory, name);
@@ -236,10 +238,7 @@ pub(super) fn attach_types(
     }) {
         return Ok(());
     }
-    let retained = batches
-        .iter()
-        .flatten()
-        .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
+    let retained = batches.iter().flatten().any(BatchRow::has_lease);
     let memory = if retained {
         use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
         use std::mem::size_of;
@@ -273,7 +272,7 @@ pub(super) fn attach_types(
     }
     let types = std::sync::Arc::new(types);
     for row in batches.iter_mut().flatten() {
-        if row.query_memory().is_some() || row.operator_memory().is_some() {
+        if row.has_lease() {
             if let Some(memory) = &memory {
                 row.attach_operator_memory(env.controls, std::sync::Arc::clone(memory))?;
             }

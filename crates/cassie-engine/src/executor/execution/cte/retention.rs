@@ -49,6 +49,8 @@ pub(super) fn fields_bytes(fields: &Vec<FieldSchema>) -> Result<usize, QueryErro
 pub(super) struct RetainedRows {
     pub(super) rows: CteRows,
     pub(super) memory: QueryMemoryReservation,
+    /// The column names that [`Self::rename`] made, which the rows share.
+    name_bytes: usize,
 }
 
 impl Deref for RetainedRows {
@@ -79,7 +81,11 @@ impl RetainedRows {
         }
         check_timeout(controls)?;
         let (rows, memory) = retained.into_parts();
-        Ok(Self { rows, memory })
+        Ok(Self {
+            rows,
+            memory,
+            name_bytes: 0,
+        })
     }
 
     pub(super) fn copy(
@@ -102,6 +108,7 @@ impl RetainedRows {
         Ok(Self {
             rows: copied,
             memory,
+            name_bytes: 0,
         })
     }
 
@@ -127,8 +134,7 @@ impl RetainedRows {
             #[cfg(test)]
             retention_tests::after_copy_row();
         }
-        self.memory.shrink_to(rows_bytes(&self.rows)?);
-        Ok(())
+        self.release_spare()
     }
 
     pub(super) fn rename(
@@ -139,6 +145,11 @@ impl RetainedRows {
         if aliases.is_empty() || aliases.iter().any(|alias| alias == "*") {
             return Ok(self);
         }
+        let name_bytes = aliases.iter().try_fold(0, |bytes, alias| {
+            add(bytes, ColumnName::text_bytes(alias.len()))
+        })?;
+        self.memory.try_grow(name_bytes)?;
+        self.name_bytes = name_bytes;
         let names = aliases.iter().map(ColumnName::from).collect::<Vec<_>>();
         for row in &mut self.rows {
             check_timeout(controls)?;
@@ -146,8 +157,14 @@ impl RetainedRows {
                 name.clone_from(alias);
             }
         }
-        self.memory.shrink_to(rows_bytes(&self.rows)?);
+        self.release_spare()?;
         Ok(self)
+    }
+
+    fn release_spare(&mut self) -> Result<(), QueryError> {
+        self.memory
+            .shrink_to(add(rows_bytes(&self.rows)?, self.name_bytes)?);
+        Ok(())
     }
 }
 

@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use super::{BindingContext, Catalog};
-use crate::sql::ast::{CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement};
+use crate::sql::ast::{
+    CommonTableExpression, CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
+};
 use cassie_runtime::CassieError;
 
 pub(in crate::sql::binder) fn resolve_nested_sources(
@@ -12,19 +14,7 @@ pub(in crate::sql::binder) fn resolve_nested_sources(
 ) -> Result<(), CassieError> {
     let mut names = outer.clone();
     for cte in &mut select.ctes {
-        match &mut cte.query {
-            CteQuery::Simple(statement) => {
-                resolve_nested_statement_sources(statement, &names, catalog, context)?;
-            }
-            CteQuery::Recursive {
-                base, recursive, ..
-            } => {
-                resolve_nested_statement_sources(base, &names, catalog, context)?;
-                let mut recursive_names = names.clone();
-                recursive_names.insert(cte.name.clone());
-                resolve_nested_statement_sources(recursive, &recursive_names, catalog, context)?;
-            }
-        }
+        resolve_nested_cte_sources(cte, &names, catalog, context)?;
         names.insert(cte.name.clone());
     }
     resolve_nested_source(&mut select.source, &names, catalog, context)?;
@@ -32,6 +22,27 @@ pub(in crate::sql::binder) fn resolve_nested_sources(
         resolve_nested_sources(&mut set.right, &names, catalog, context)?;
     }
     Ok(())
+}
+
+pub(in crate::sql::binder) fn resolve_nested_cte_sources(
+    cte: &mut CommonTableExpression,
+    names: &HashSet<String>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    match &mut cte.query {
+        CteQuery::Simple(statement) => {
+            resolve_nested_statement_sources(statement, names, catalog, context)
+        }
+        CteQuery::Recursive {
+            base, recursive, ..
+        } => {
+            resolve_nested_statement_sources(base, names, catalog, context)?;
+            let mut recursive_names = names.clone();
+            recursive_names.insert(cte.name.clone());
+            resolve_nested_statement_sources(recursive, &recursive_names, catalog, context)
+        }
+    }
 }
 
 fn resolve_nested_statement_sources(
@@ -46,7 +57,7 @@ fn resolve_nested_statement_sources(
     Ok(())
 }
 
-fn resolve_nested_source(
+pub(in crate::sql::binder) fn resolve_nested_source(
     source: &mut QuerySource,
     names: &HashSet<String>,
     catalog: &Catalog,

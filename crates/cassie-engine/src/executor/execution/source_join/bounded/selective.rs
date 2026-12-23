@@ -393,6 +393,7 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
         outer_row: None,
+        subqueries: None,
     };
     let _predicate_memory = exists_projection::reserve_clone(selected.predicate, &context)?;
     let predicate = super::super::super::resolve_exists_expr(&context, selected.predicate)?;

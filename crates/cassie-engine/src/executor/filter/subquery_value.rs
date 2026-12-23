@@ -5,8 +5,8 @@ use super::{
     QueryError, RowAccess, ScalarValue,
 };
 use crate::sql::ast::{BinaryOp, Expr, RowComparisonOp, SubqueryExpr, SubqueryKind};
-use crate::sql::ast::{SubqueryOutcome, SubqueryRows};
-use crate::types::Value;
+use crate::sql::ast::{Contained, SubqueryOutcome, SubqueryRows};
+use crate::types::{DataType, Value};
 
 /// The rich value of a sublink, keeping the subquery's own carrier.
 pub(super) fn value<R: RowAccess + ?Sized>(
@@ -56,8 +56,17 @@ pub(super) fn value<R: RowAccess + ?Sized>(
             negated,
             ..
         } => {
-            let left = operands(row, left, context)?;
-            let result = quantified(&left, op, *all, rows, context)?;
+            let mut left = operands(row, left, context)?;
+            let result = if matches!(subquery.data_type, Some(DataType::Char { .. })) {
+                left.iter_mut().for_each(without_blanks);
+                quantified(&left, op, *all, rows, without_blanks, context)?
+            } else {
+                match (left.as_slice(), op, all) {
+                    ([value], BinaryOp::Eq, false) => found(value, &retained),
+                    _ => None,
+                }
+                .map_or_else(|| quantified(&left, op, *all, rows, |_| {}, context), Ok)?
+            };
             Ok(if *negated { result.not() } else { result }
                 .into_scalar()
                 .to_value())
@@ -108,6 +117,25 @@ fn operands<R: RowAccess + ?Sized>(
         .collect()
 }
 
+/// `value = ANY (rows)`, when the rows can be searched.
+fn found(value: &ScalarValue, rows: &SubqueryRows) -> Option<PredicateResult> {
+    if matches!(value, ScalarValue::Json(_) | ScalarValue::Array(_)) {
+        return None;
+    }
+    Some(match rows.contains(&value.to_value())? {
+        Contained::Yes => PredicateResult::True,
+        Contained::No => PredicateResult::False,
+        Contained::Unknown => PredicateResult::Unknown,
+    })
+}
+
+/// `CHAR` values are equal when they differ only in trailing blanks.
+fn without_blanks(value: &mut ScalarValue) {
+    if let ScalarValue::Str(text) = value {
+        text.truncate(text.trim_end_matches(' ').len());
+    }
+}
+
 /// `left op ANY|ALL (rows)`: ANY is true when one row compares true, ALL is
 /// false when one row compares false, and an undecided NULL comparison
 /// otherwise leaves the result unknown. The empty set yields false for ANY
@@ -117,6 +145,7 @@ fn quantified(
     op: &BinaryOp,
     all: bool,
     rows: &[Vec<Value>],
+    adjust: impl Fn(&mut ScalarValue),
     context: EvalContext<'_>,
 ) -> Result<PredicateResult, QueryError> {
     let mut result = if all {
@@ -129,7 +158,8 @@ fn quantified(
             controls.check_interruption()?;
         }
         let compared = if left.len() == 1 {
-            let right = fields.first().map_or(ScalarValue::Null, scalar_from_value);
+            let mut right = fields.first().map_or(ScalarValue::Null, scalar_from_value);
+            adjust(&mut right);
             binary_scalar(&left[0], op, &right)?.predicate_result()?
         } else {
             let op = RowComparisonOp::from_binary(op).ok_or_else(|| {

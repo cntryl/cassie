@@ -20,11 +20,15 @@ pub(super) fn payload(
             let value = match kind {
                 cassie_mutations::InsertValueKind::Typed => value,
                 cassie_mutations::InsertValueKind::UnknownLiteral => {
-                    literal = super::super::unknown_literal_value(value.clone(), &field.data_type)?;
+                    literal = super::super::unknown_literal_value(
+                        value.clone(),
+                        &field.data_type,
+                        session,
+                    )?;
                     &literal
                 }
             };
-            super::value_to_json_for_field(&field.name, value, &field.data_type)
+            super::value_to_json_for_field(&field.name, value, &field.data_type, session)
         },
         |payload, explicit_json_nulls| {
             Ok(cassie.apply_insert_defaults(table, payload, explicit_json_nulls, session)?)

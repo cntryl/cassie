@@ -763,6 +763,7 @@ fn resolve_filter_or_correlate(
             parameter_type_oids: env.parameter_type_oids,
             controls: env.controls,
             outer_row: None,
+            subqueries: None,
         },
         &plan.source,
         filter_expr,
@@ -789,6 +790,7 @@ fn resolve_plan_filter(
                 parameter_type_oids: env.parameter_type_oids,
                 controls: env.controls,
                 outer_row: None,
+                subqueries: None,
             },
             filter_expr,
         )

@@ -373,15 +373,11 @@ impl DatabaseRestoreSession {
         let publication = self.cassie.publish_database_restore(
             &staged,
             &header.source_database,
+            &header.storage_layout_version,
             std::mem::take(&mut self.catalog_entries),
         );
         self.phase = RestorePhase::Closed;
-        publication?;
-        // The image may predate the key forms that this store already uses.
-        self.cassie
-            .midge
-            .upgrade_restored_index_keys(&staged.metadata.name, &header.storage_layout_version)?;
-        Ok(())
+        publication
     }
 
     /// Remove staged data and journal state without exposing the target.

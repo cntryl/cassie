@@ -74,6 +74,8 @@ pub(super) struct ExistsResolutionContext<'a> {
     pub(super) controls: &'a QueryExecutionControls,
     /// The enclosing row a correlated subquery is evaluated against.
     pub(super) outer_row: Option<&'a BatchRow>,
+    /// The subqueries that are evaluated for many outer rows.
+    pub(super) subqueries: Option<&'a super::subquery_runs::Subqueries<'a>>,
 }
 
 const ACCESS_PATH_EXECUTORS: &[AccessPathExecutor] = &[
@@ -308,6 +310,7 @@ fn execute_plan_with_physical(
                 parameter_type_oids: env.parameter_type_oids,
                 controls: env.controls,
                 outer_row,
+                subqueries: None,
             },
             plan,
         )?;

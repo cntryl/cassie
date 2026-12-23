@@ -1,20 +1,21 @@
 //! Borrow the actual phase row while evaluating reached correlated scalar nodes.
 use super::source::SourceExecutionEnv;
+use super::subquery_runs::Subqueries;
 use super::{
     check_timeout, ensure_query_memory_budget, filter, Batch, BatchRow, CteContext,
-    ExistsResolutionContext, Expr, LogicalPlan, QueryError, QuerySource, Value,
+    ExistsResolutionContext, Expr, LogicalPlan, QueryError, Value,
 };
 
 pub(super) fn evaluate(
     env: &SourceExecutionEnv<'_>,
     ctes: &CteContext,
-    source: &QuerySource,
+    subqueries: &Subqueries<'_>,
     row: &BatchRow,
     expr: &Expr,
     search: Option<&filter::SearchContext>,
 ) -> Result<Value, QueryError> {
     check_timeout(env.controls)?;
-    let outer = super::exists_projection::outer_row(env, source, row)?;
+    let outer = super::exists_projection::outer_row(env, subqueries.source(), row)?;
     let context = ExistsResolutionContext {
         cassie: env.cassie,
         session: env.session,
@@ -25,6 +26,7 @@ pub(super) fn evaluate(
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
         outer_row: Some(&outer),
+        subqueries: Some(subqueries),
     };
     let resolve =
         |expr: &Expr,
@@ -47,7 +49,7 @@ pub(super) fn evaluate(
 pub(super) fn evaluate_with_owner(
     env: &SourceExecutionEnv<'_>,
     ctes: &CteContext,
-    source: &QuerySource,
+    subqueries: &Subqueries<'_>,
     row: &BatchRow,
     expr: &Expr,
     search: Option<&filter::SearchContext>,
@@ -71,7 +73,7 @@ pub(super) fn evaluate_with_owner(
         );
     }
     check_timeout(env.controls)?;
-    let outer = super::exists_projection::outer_row(env, source, row)?;
+    let outer = super::exists_projection::outer_row(env, subqueries.source(), row)?;
     let context = ExistsResolutionContext {
         cassie: env.cassie,
         session: env.session,
@@ -82,6 +84,7 @@ pub(super) fn evaluate_with_owner(
         parameter_type_oids: env.parameter_type_oids,
         controls: env.controls,
         outer_row: Some(&outer),
+        subqueries: Some(subqueries),
     };
     let resolve =
         |expr: &Expr,
@@ -116,13 +119,14 @@ pub(super) fn having(
     let having = super::aggregate_exec::rewrite_aggregate_expr(having, &plan.group_by);
     let _output_memory = ensure_query_memory_budget(env.controls, &batches)?;
     if super::exists_correlated::contains_exists_or_routine_subquery(&having, env.user_functions) {
+        let subqueries = Subqueries::of(&plan.source, [&having]);
         for batch in &mut batches {
             let mut failure = None;
             batch.retain(|row| {
                 if failure.is_some() {
                     return false;
                 }
-                match evaluate(env, ctes, &plan.source, row, &having, search) {
+                match evaluate(env, ctes, &subqueries, row, &having, search) {
                     Ok(Value::Bool(value)) => value,
                     Ok(Value::Null) => false,
                     Ok(_) => {

@@ -86,10 +86,7 @@ pub(crate) fn project_rows_resolving_exists<R>(
 where
     R: RowAccess,
 {
-    let ops = compile_projection_ops(projection);
-    let retain_evaluation_memory =
-        character_casts::required(&ops) || scalar_resources::requires_owner(&ops);
-    let retain_object_keys = json_object_keys::requires_owner(projection);
+    let compiled = CompiledProjection::of(projection);
     let evaluation = filter::evaluation::ProjectionValueContext {
         params,
         search: search_context,
@@ -97,18 +94,61 @@ where
         session,
         resolver,
     };
+    // Collecting could keep the larger allocation of the input, which the
+    // memory reserved for the output does not cover.
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let retain_deletion_memory = retain_object_keys
-            || character_casts::deletion_required(&ops, &row, params, user_functions);
+        out.push(compiled.project(&row, &evaluation)?);
+    }
+    Ok(out)
+}
+
+/// A select list that is prepared once for all rows.
+pub(crate) struct CompiledProjection {
+    ops: Vec<ProjectionOp>,
+    retain_evaluation_memory: bool,
+    retain_object_keys: bool,
+}
+
+impl CompiledProjection {
+    pub(crate) fn of(projection: &[SelectItem]) -> Self {
+        let ops = compile_projection_ops(projection);
+        Self {
+            retain_evaluation_memory: character_casts::required(&ops)
+                || scalar_resources::requires_owner(&ops),
+            retain_object_keys: json_object_keys::requires_owner(projection),
+            ops,
+        }
+    }
+
+    /// The expressions that are evaluated for every row.
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expr> {
+        self.ops.iter().filter_map(|op| match op {
+            ProjectionOp::ScalarFunction { expr, .. } => Some(expr),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn project<R: RowAccess>(
+        &self,
+        row: &R,
+        evaluation: &filter::evaluation::ProjectionValueContext<'_>,
+    ) -> Result<BatchRow, QueryError> {
+        let retain_deletion_memory = self.retain_object_keys
+            || character_casts::deletion_required(
+                &self.ops,
+                row,
+                evaluation.params,
+                evaluation.functions,
+            );
         let cast_memory = character_casts::Memory::new(
-            retain_evaluation_memory,
+            self.retain_evaluation_memory,
             retain_deletion_memory,
-            session,
+            evaluation.session,
         )?;
-        let data_types = super::projection_types::projected(&row, &ops, user_functions);
-        let mut projected = Vec::with_capacity(ops.len());
-        for op in &ops {
+        let data_types = super::projection_types::projected(row, &self.ops, evaluation.functions);
+        let mut projected = Vec::with_capacity(self.ops.len());
+        for op in &self.ops {
             match op {
                 ProjectionOp::Wildcard => {
                     // A row carries the internal identity only under `_id`
@@ -150,11 +190,11 @@ where
                     precomputed_key,
                 } => {
                     let value = scalar_projection_value(
-                        &row,
+                        row,
                         expr,
                         precomputed_key.as_deref(),
                         &cast_memory,
-                        &evaluation,
+                        evaluation,
                     )?;
                     projected.push((key.clone(), value));
                 }
@@ -163,17 +203,13 @@ where
                 }
             }
         }
-        out.push(
-            cast_memory.retain(
-                BatchRow::from_projected_values(projected)
-                    .with_optional_data_types(data_types)
-                    .with_query_memory(row.query_memory())
-                    .with_operator_memory(row.operator_memory()),
-            )?,
-        );
+        cast_memory.retain(
+            BatchRow::from_projected_values(projected)
+                .with_optional_data_types(data_types)
+                .with_query_memory(row.query_memory())
+                .with_operator_memory(row.operator_memory()),
+        )
     }
-
-    Ok(out)
 }
 
 fn scalar_projection_value<R: RowAccess>(
@@ -329,32 +365,6 @@ pub(crate) fn expand_json_object_keys(
     controls: &cassie_runtime::controls::QueryExecutionControls,
 ) -> Result<OwnedExpanded, QueryError> {
     json_object_keys::expand(batches, projection, controls)
-}
-
-pub(crate) fn project_batches_resolving_exists(
-    batches: Vec<Batch>,
-    projection: &[SelectItem],
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &std::collections::HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    resolver: &filter::ExistsResolver<'_>,
-) -> Result<Vec<Batch>, QueryError> {
-    check_projection_build_failure_point()?;
-    batches
-        .into_iter()
-        .map(|batch| {
-            project_rows_resolving_exists(
-                batch,
-                projection,
-                params,
-                search_context,
-                user_functions,
-                session,
-                Some(resolver),
-            )
-        })
-        .collect()
 }
 
 /// Moving values out of a row is only sound when no entry is read twice. A

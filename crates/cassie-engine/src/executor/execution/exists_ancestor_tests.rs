@@ -1,8 +1,9 @@
 //! Ancestor references retain existing Arc backing at each copied scalar scope.
 use super::super::{Cassie, CteContext};
-use super::{qualified_outer_row, scoped_outer_row};
-use super::{BatchRow, ExistsResolutionContext, LogicalPlan, QueryError};
+use super::{qualified_outer_row, scoped_outer_row, OuterNames};
+use super::{BatchRow, ExistsResolutionContext, QueryError};
 use crate::executor::batch::RowAccess;
+use crate::planner::logical::LogicalPlan;
 use crate::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -88,11 +89,18 @@ fn copy(
         parameter_type_oids: &[],
         controls,
         outer_row: Some(row),
+        subqueries: None,
     };
     if where_copy {
-        qualified_outer_row(&context, &crate::sql::QuerySource::SingleRow, row, None)
+        qualified_outer_row(
+            &context,
+            &crate::sql::QuerySource::SingleRow,
+            row,
+            None,
+            &mut OuterNames::default(),
+        )
     } else {
-        scoped_outer_row(&context, plan, row)
+        scoped_outer_row(&context, &plan.source, row)
     }
 }
 #[test]

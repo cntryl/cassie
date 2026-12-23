@@ -4,15 +4,18 @@
 use super::dml_joined::{
     combined_row, current_target_rows, join_condition, joined_returning_schema, match_rows,
     pair_matches, payload_row, row_image_entries, source_rows, target_rows, ExecutionScope,
-    JoinedTarget, SourceRows,
+    JoinedTarget, PairCondition, SourceRows,
 };
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
-use super::dml_update::{updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget};
+use super::dml_update::{
+    stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
+};
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, row_id_from_batch_row,
     update_assignment_to_json, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
     Expr, FunctionMeta, HashMap, QueryError, Value,
 };
+use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{DeleteStatement, UpdateStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
@@ -56,18 +59,32 @@ pub(super) struct UpdatedRow {
     pub(super) after: serde_json::Value,
 }
 
-/// Applies `assignments` and `row_subqueries`, evaluated against `row`, to the
+/// What an update stores in each target row.
+pub(super) struct RowChange<'a> {
+    /// The assignments with stored column names.
+    pub(super) assignments: &'a [(String, Expr)],
+    pub(super) array_targets: &'a [crate::sql::ast::UpdateTarget],
+    pub(super) row_subqueries: &'a [super::dml_row_subquery::PreparedRowSubquery],
+    /// The subqueries of both.
+    pub(super) subqueries: &'a Subqueries<'a>,
+}
+
+/// Applies the values of `change`, evaluated against `row`, to the
 /// stored target row `row_id`; `None` when the row is no longer visible.
 pub(super) fn update_target_row(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     row_id: &str,
     row: &BatchRow,
-    assignments: &[(String, Expr)],
-    array_targets: &[crate::sql::ast::UpdateTarget],
-    row_subqueries: &[super::dml_row_subquery::PreparedRowSubquery],
+    change: &RowChange<'_>,
 ) -> Result<Option<UpdatedRow>, QueryError> {
     check_timeout(scope.controls)?;
+    let RowChange {
+        assignments,
+        array_targets,
+        row_subqueries,
+        subqueries,
+    } = *change;
     let Some(current) = scope
         .cassie
         .get_document_for_session(scope.session, target.table, row_id)
@@ -75,11 +92,6 @@ pub(super) fn update_target_row(
     else {
         return Ok(None);
     };
-    let assignments = assignments
-        .iter()
-        .map(|(column, value)| (column.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    let assignments = assignments.as_slice();
     let mut payload = {
         // Assignment subqueries read the data as it was when the statement began.
         let (_read, _overlay) =
@@ -89,8 +101,7 @@ pub(super) fn update_target_row(
                 cassie: scope.cassie,
                 table: target.table,
                 schema: target.schema,
-                subqueries: None,
-                joined_scope: Some(scope),
+                joined: Some((scope, subqueries)),
                 array_targets,
             },
             row,
@@ -102,8 +113,9 @@ pub(super) fn update_target_row(
         )?
     };
     for assignment in row_subqueries {
-        let values =
-            super::dml_row_subquery::evaluate_prepared_row_subquery(scope, assignment, row)?;
+        let values = super::dml_row_subquery::evaluate_prepared_row_subquery(
+            scope, subqueries, assignment, row,
+        )?;
         let columns = match assignment {
             super::dml_row_subquery::PreparedRowSubquery::Correlated(assignment) => {
                 assignment.columns.as_slice()
@@ -118,7 +130,7 @@ pub(super) fn update_target_row(
         for (column, value) in columns.iter().zip(values) {
             object.insert(
                 column.clone(),
-                update_assignment_to_json(column, &value, target.schema)?,
+                update_assignment_to_json(column, &value, target.schema, scope.session)?,
             );
         }
     }
@@ -210,11 +222,12 @@ pub(super) fn initial_update_join(
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
-    let target = JoinedTarget {
-        table: &statement.table,
-        qualifier: &qualifier,
-        schema: &schema,
-    };
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        statement.from.as_ref(),
+    );
     let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.from.as_ref())?;
     let matches = match_rows(
@@ -242,11 +255,12 @@ pub(super) fn execute_joined_update(
     )?;
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
-    let target = JoinedTarget {
-        table: &statement.table,
-        qualifier: &qualifier,
-        schema: &schema,
-    };
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        statement.from.as_ref(),
+    );
     let scope = ExecutionScope {
         cassie,
         session,
@@ -322,6 +336,15 @@ fn apply_joined_update(
 ) -> Result<(usize, Vec<BatchRow>), QueryError> {
     let (assignments, row_subqueries) =
         prepare_joined_assignments(scope, statement, source, target.qualifier)?;
+    let assignments = stored_assignments(target.schema, &assignments);
+    let subqueries = Subqueries::of_write(assignments.iter().map(|(_, value)| value))
+        .and_statements(super::dml_row_subquery::statements(&row_subqueries));
+    let change = RowChange {
+        assignments: &assignments,
+        array_targets: &statement.array_targets,
+        row_subqueries: &row_subqueries,
+        subqueries: &subqueries,
+    };
     let mut updated = 0usize;
     let mut returning_rows = Vec::new();
     for (target_index, source_index) in first_matches(matches, targets.len())
@@ -340,16 +363,7 @@ fn apply_joined_update(
             Vec::new(),
         );
         let row_id = row_id_from_batch_row(&targets[target_index])?;
-        let Some(change) = update_target_row(
-            scope,
-            target,
-            &row_id,
-            &row,
-            &assignments,
-            &statement.array_targets,
-            &row_subqueries,
-        )?
-        else {
+        let Some(updated_row) = update_target_row(scope, target, &row_id, &row, &change)? else {
             continue;
         };
         updated += 1;
@@ -357,12 +371,12 @@ fn apply_joined_update(
             let images = row_image_entries(
                 target.schema,
                 statement.returning_aliases.as_ref(),
-                Some(&change.before),
-                Some(&change.after),
+                Some(&updated_row.before),
+                Some(&updated_row.after),
             );
             returning_rows.push(combined_row(
                 target,
-                Some(&payload_row(&row_id, target.schema, &change.after)),
+                Some(&payload_row(&row_id, target.schema, &updated_row.after)),
                 source,
                 Some(source_row),
                 images,
@@ -446,11 +460,12 @@ pub(super) fn execute_joined_delete(
         .alias
         .clone()
         .unwrap_or_else(|| crate::catalog::local_name(&statement.table));
-    let target = JoinedTarget {
-        table: &statement.table,
-        qualifier: &qualifier,
-        schema: &schema,
-    };
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        statement.using.as_ref(),
+    );
     let scope = ExecutionScope {
         cassie,
         session,
@@ -558,6 +573,7 @@ fn recheck_join_pairs(
 ) -> Result<Vec<Vec<usize>>, QueryError> {
     let indexes = join.current_indexes(targets, scope.controls)?;
     let condition = join_condition(scope, target, &join.source, condition)?;
+    let shared = PairCondition::of(scope, condition.as_ref());
     join.matches
         .iter()
         .zip(&join.source.rows)
@@ -573,7 +589,7 @@ fn recheck_join_pairs(
                     target,
                     &join.source,
                     (&targets[current], source_row),
-                    condition.as_ref(),
+                    &shared,
                 )? {
                     retained.push(current);
                 }

@@ -44,7 +44,9 @@ pub fn cast_from_with_controls(
     kind.cast_from_in(value, session).map_err(CassieError::from)
 }
 
-/// Decodes a temporal bind parameter while charging query scratch memory.
+/// Decodes a temporal bind parameter while charging query scratch memory. It
+/// is read as the session installed in `controls` reads it. Without one, text
+/// that needs a session stays text (`None`).
 ///
 /// # Errors
 /// Returns a type-input result or a query control/resource error.
@@ -55,6 +57,9 @@ pub fn parameter_from_text_with_controls(
 ) -> Result<Option<Result<TypedValue, TypeInputError>>, CassieError> {
     if !is_temporal(kind) {
         return Ok(None);
+    }
+    if let Some(session) = controls.temporal_session() {
+        return parse_controlled(kind, text, &session, controls).map(Some);
     }
     let utc = temporal::default_session();
     let parsed = parse_controlled(kind, text, utc, controls)?;

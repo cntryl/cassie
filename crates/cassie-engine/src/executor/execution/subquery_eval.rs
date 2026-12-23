@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use super::dispatch::build_exists_logical_plan;
+use super::subquery_runs::Need;
 use super::{
     execute_plan_with_outer_row, plan_execution_env_with_binding_context,
     plan_execution_env_with_parameter_oids, resolve_exists_expr, ExistsResolutionContext, Expr,
@@ -46,6 +47,13 @@ fn execute(
     context: &ExistsResolutionContext<'_>,
     subquery: &SubqueryExpr,
 ) -> Result<SubqueryOutcome, QueryError> {
+    let need = Need::Columns(subquery.required_width());
+    match super::subquery_runs::rows(context, &subquery.query, need) {
+        Ok(Some(rows)) => return Ok(SubqueryOutcome::Rows(rows)),
+        Ok(None) => {}
+        Err(error) if is_interruption(&error) => return Err(error),
+        Err(error) => return Ok(SubqueryOutcome::failed(error.into())),
+    }
     let controls = context.controls.for_uncapped_input();
     let logical = build_exists_logical_plan(context, &subquery.query)?;
     let (logical, _bound_memory) =
@@ -59,11 +67,18 @@ fn execute(
     let logical = bounded(logical, &subquery.kind);
     let outer_row = context
         .outer_row
-        .map(|row| super::exists_correlated::scoped_outer_row(context, &logical, row))
+        .map(|row| super::exists_correlated::scoped_outer_row(context, &logical.source, row))
         .transpose()?;
     match run(context, &logical, outer_row.as_ref(), subquery, &controls) {
         Ok(rows) => Ok(SubqueryOutcome::Rows(Arc::new(rows))),
         Err(error) if is_interruption(&error) => Err(error),
+        // Like a binding error, this makes the caller retry for each row.
+        Err(error)
+            if context.outer_row.is_none()
+                && super::subquery_runs::mentions_outer_row(context, &subquery.query) =>
+        {
+            Err(error)
+        }
         Err(error) => Ok(SubqueryOutcome::failed(error.into())),
     }
 }
@@ -122,7 +137,13 @@ fn retain_rows_observing(
     // evaluates it. Admit both directories and the Arc header as well as the
     // existing retained-value estimate before consuming their source owners.
     let mut bytes = add(size_of::<SubqueryRows>(), 2 * size_of::<usize>())?;
-    bytes = add(bytes, mul(rows.len(), size_of::<Vec<Value>>())?)?;
+    bytes = add(
+        bytes,
+        mul(
+            rows.len(),
+            size_of::<Vec<Value>>() + SubqueryRows::SEARCH_BYTES_PER_ROW,
+        )?,
+    )?;
     for row in &rows {
         bytes = add(bytes, mul(row.entries().len(), size_of::<Value>())?)?;
         for (_, value) in row.entries() {
@@ -151,10 +172,7 @@ fn retain_rows_observing(
         }
         values.push(fields);
     }
-    Ok(SubqueryRows {
-        rows: values,
-        memory: Some(memory),
-    })
+    Ok(SubqueryRows::new(values, Some(memory)))
 }
 
 fn reserve_exact<T>(values: &mut Vec<T>, count: usize) -> Result<(), QueryError> {

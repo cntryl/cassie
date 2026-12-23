@@ -137,12 +137,13 @@ pub(super) fn excluded_local_args(
         |field| &field.data_type,
         |value, declared| match declared {
             // A composite column keeps its typed record, so `EXCLUDED.c`
-            // assigns and `(EXCLUDED.c).field` selects like the stored row.
+            // assigns and `(EXCLUDED.c).field` selects like the stored row. A
+            // date or time keeps its type, so it converts like the stored one.
             Some(data_type)
                 if matches!(
                     data_type.flattened(),
                     crate::types::DataType::Composite(_) | crate::types::DataType::Array(_)
-                ) =>
+                ) || crate::types::stored_text::follows_session(data_type) =>
             {
                 crate::executor::scan::json_to_typed_value(value, data_type.flattened())
             }

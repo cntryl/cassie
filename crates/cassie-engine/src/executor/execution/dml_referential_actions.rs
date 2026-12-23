@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use cassie_mutations::write::referential_action::{referenced_row_message, ForeignKeyAction};
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
+use crate::app::foreign_key_checks::{column_value_key, equal_values_differ_in_text};
 use cassie_runtime::controls::QueryExecutionControls;
 
 fn stored_value_is_sql_null(
@@ -432,6 +433,16 @@ fn assert_referenced_values_can_change(
         if stored_value_is_sql_null(cassie, table, reference_field, old_value) {
             continue;
         }
+        if matches!(
+            ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
+            ForeignKeyAction::NoAction
+        ) && new_value.is_some_and(|new_value| {
+            let schema = cassie.catalog.get_schema(table);
+            column_value_key(schema.as_ref(), reference_field, new_value)
+                == column_value_key(schema.as_ref(), reference_field, old_value)
+        }) {
+            continue;
+        }
         let child_rows = referencing_child_rows(
             cassie,
             session,
@@ -620,12 +631,22 @@ fn referencing_child_rows(
     let batches = cassie
         .scan_documents_batched_for_session(session, child_table, 1024)
         .map_err(QueryError::from)?;
+    let schema = cassie.catalog.get_schema(child_table);
+    let key = |value: &serde_json::Value| column_value_key(schema.as_ref(), child_field, value);
+    let parent_key =
+        equal_values_differ_in_text(schema.as_ref(), child_field).then(|| key(parent_value));
     let mut rows = Vec::new();
     for batch in batches {
         check_timeout(controls)?;
         for document in batch {
             check_timeout(controls)?;
-            if document.payload.get(child_field) == Some(parent_value) {
+            let refers_to_parent = document.payload.get(child_field).is_some_and(|value| {
+                value == parent_value
+                    || parent_key
+                        .as_ref()
+                        .is_some_and(|parent_key| key(value) == *parent_key)
+            });
+            if refers_to_parent {
                 rows.push(document);
             }
         }

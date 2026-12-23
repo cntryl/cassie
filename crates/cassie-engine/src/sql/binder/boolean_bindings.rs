@@ -5,7 +5,8 @@ use super::{
     boolean_contexts, BindingContext, Catalog, Expr, ParsedStatement, QuerySource, QueryStatement,
     SelectItem,
 };
-use crate::sql::ast::InsertConflictAction;
+use crate::sql::ast::{IdentifierPath, InsertConflictAction, InsertStatement, MutationSource};
+use crate::types::FieldSchema;
 use cassie_runtime::CassieError;
 
 pub(crate) fn bind_boolean_parameters(
@@ -27,48 +28,16 @@ pub(crate) fn bind_boolean_parameters(
             boolean_contexts::validate_select_with_types(select, &types, catalog, context)?;
         }
         QueryStatement::Insert(insert) => {
-            super::commands::bind_insert_boolean_parameters(
-                insert,
+            bind_insert(insert, catalog, context, parameter_types)?;
+        }
+        QueryStatement::Update(update) => {
+            let types = mutation_types(
+                (&update.table, update.alias.as_deref(), update.from.as_ref()),
                 catalog,
                 context,
                 parameter_types,
-            )?;
-            let types = table_types(&insert.table, catalog, context, parameter_types)?;
-            if let Some(conflict) = &mut insert.on_conflict {
-                if let InsertConflictAction::DoUpdate {
-                    assignments,
-                    filter,
-                    ..
-                } = &mut conflict.action
-                {
-                    let schema = catalog
-                        .get_schema(&insert.table)
-                        .ok_or_else(|| CassieError::CollectionNotFound(insert.table.to_string()))?;
-                    let conflict_types =
-                        table_types(&insert.table, catalog, context, parameter_types)?
-                            .with_excluded_fields(&schema);
-                    validate_assignments(
-                        assignments,
-                        &insert.table,
-                        &conflict_types,
-                        catalog,
-                        context,
-                    )?;
-                    if let Some(filter) = filter {
-                        boolean_contexts::validate_predicate(
-                            filter,
-                            &conflict_types,
-                            "ON CONFLICT WHERE",
-                            catalog,
-                            context,
-                        )?;
-                    }
-                }
-            }
-            validate_items(&mut insert.returning, &types, catalog, context)?;
-        }
-        QueryStatement::Update(update) => {
-            let types = table_types(&update.table, catalog, context, parameter_types)?;
+            )?
+            .with_resolved_coalesce_domains(true);
             validate_assignments(
                 &mut update.assignments,
                 &update.table,
@@ -88,7 +57,17 @@ pub(crate) fn bind_boolean_parameters(
             validate_items(&mut update.returning, &types, catalog, context)?;
         }
         QueryStatement::Delete(delete) => {
-            let types = table_types(&delete.table, catalog, context, parameter_types)?;
+            let types = mutation_types(
+                (
+                    &delete.table,
+                    delete.alias.as_deref(),
+                    delete.using.as_ref(),
+                ),
+                catalog,
+                context,
+                parameter_types,
+            )?
+            .with_resolved_coalesce_domains(true);
             if let Some(filter) = &mut delete.filter {
                 boolean_contexts::validate_predicate(
                     filter,
@@ -106,6 +85,79 @@ pub(crate) fn bind_boolean_parameters(
         _ => {}
     }
     Ok(())
+}
+
+fn bind_insert(
+    insert: &mut InsertStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+    parameter_types: &[i32],
+) -> Result<(), CassieError> {
+    super::commands::bind_insert_boolean_parameters(insert, catalog, context, parameter_types)?;
+    let types = table_types(&insert.table, catalog, context, parameter_types)?;
+    if let Some(conflict) = &mut insert.on_conflict {
+        if let InsertConflictAction::DoUpdate {
+            assignments,
+            filter,
+            ..
+        } = &mut conflict.action
+        {
+            let schema = catalog
+                .get_schema(&insert.table)
+                .ok_or_else(|| CassieError::CollectionNotFound(insert.table.to_string()))?;
+            let conflict_types = table_types(&insert.table, catalog, context, parameter_types)?
+                .with_excluded_fields(&schema);
+            validate_assignments(
+                assignments,
+                &insert.table,
+                &conflict_types,
+                catalog,
+                context,
+            )?;
+            if let Some(filter) = filter {
+                boolean_contexts::validate_predicate(
+                    filter,
+                    &conflict_types,
+                    "ON CONFLICT WHERE",
+                    catalog,
+                    context,
+                )?;
+            }
+        }
+    }
+    validate_items(&mut insert.returning, &types, catalog, context)?;
+    Ok(())
+}
+
+/// The types of the columns that an `UPDATE` or `DELETE` of a table can name,
+/// by the alias of the table and with the columns of its joined source.
+pub(super) fn mutation_types(
+    (table, alias, source): (&IdentifierPath, Option<&str>, Option<&MutationSource>),
+    catalog: &Catalog,
+    context: &BindingContext,
+    parameter_types: &[i32],
+) -> Result<ResultTypes, CassieError> {
+    let mut target = QuerySource::Collection(table.clone());
+    let name = crate::catalog::local_name(table);
+    if let Some(alias) = alias.filter(|alias| !alias.eq_ignore_ascii_case(&name)) {
+        target = QuerySource::Aliased {
+            source: Box::new(target),
+            alias: alias.to_string(),
+            column_aliases: Vec::new(),
+        };
+    }
+    let types =
+        ResultTypes::for_source_with_parameters(&target, &[], catalog, context, parameter_types)?;
+    let fields = source.into_iter().flat_map(|source| &source.fields);
+    Ok(types.with_extra_fields(
+        fields
+            .map(|field| FieldSchema {
+                name: field.qualified_name(),
+                data_type: field.data_type.clone(),
+                nullable: true,
+            })
+            .collect(),
+    ))
 }
 
 fn table_types(

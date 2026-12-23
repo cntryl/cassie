@@ -189,20 +189,10 @@ fn should_resolve_outer_boolean_predicates_in_supported_correlated_scope() {
 
     // Assert
     for (qualifier, result) in qualifiers.into_iter().zip(results) {
-        if qualifier == "bool_scope_outer" {
-            assert_eq!(
-                result.expect("local qualified outer BOOLEAN"),
-                vec![vec![Value::Int64(1)]]
-            );
-        } else {
-            // The existing correlated executor exposes only local relation aliases.
-            // Wider execution scope remains owned by #761; Boolean validation must
-            // preserve the type rather than misclassifying this as the inner INT.
-            assert!(
-                matches!(result, Err(CassieError::Execution(ref error)) if error.contains("unresolvable column reference")),
-                "existing qualifier boundary: {qualifier}: {result:?}"
-            );
-        }
+        assert_eq!(
+            result.unwrap_or_else(|error| panic!("outer BOOLEAN as {qualifier}: {error}")),
+            vec![vec![Value::Int64(1)]]
+        );
     }
     assert_eq!(
         aliased_outer.expect("aliased outer BOOLEAN"),

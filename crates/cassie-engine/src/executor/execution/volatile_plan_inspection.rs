@@ -135,6 +135,9 @@ fn clock_function(name: &str, argument_count: usize) -> bool {
 
 fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
     use crate::types::{extended::ExtendedType, DataType};
+    if let DataType::Array(element) = data_type {
+        return is_temporal_type(element);
+    }
     matches!(
         data_type,
         DataType::Date
@@ -152,7 +155,9 @@ fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
 
 fn contains_clock_input(expression: &Expr) -> bool {
     if let Expr::StringLiteral(value) = expression {
-        if crate::sql::functions::is_clock_input(value) {
+        // An array such as `{now,infinity}` reads the clock for its elements.
+        let mut elements = value.split(['{', '}', ',', '"']);
+        if elements.any(crate::sql::functions::is_clock_input) {
             return true;
         }
     }
@@ -183,6 +188,29 @@ pub(crate) fn plan_dependence_including_views(
     .into_iter()
     .find(|(dependency, _)| probe_plan(plan, catalog, &mut { *dependency }))
     .map(|(_, reason)| reason)
+}
+
+/// Whether `plan` evaluates something that can differ on every call.
+pub(super) fn evaluates_volatile(plan: &LogicalPlan, catalog: &crate::catalog::Catalog) -> bool {
+    probe_plan(plan, catalog, &mut VolatileCalls { catalog })
+}
+
+struct VolatileCalls<'a> {
+    catalog: &'a crate::catalog::Catalog,
+}
+
+impl PlanProbe for VolatileCalls<'_> {
+    fn function(&mut self, function: &FunctionCall) -> bool {
+        ResultCacheBypassDependency::Volatile.matches_function(function)
+            || matches!(
+                self.catalog.function_volatility(&function.name),
+                Some(crate::catalog::Volatility::Volatile)
+            )
+    }
+
+    fn unseeded_sample(&mut self) -> bool {
+        true
+    }
 }
 
 /// Whether `probe` stops a walk over `plan` and the views it reads.

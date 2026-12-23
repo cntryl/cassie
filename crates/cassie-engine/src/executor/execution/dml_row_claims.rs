@@ -357,11 +357,12 @@ fn initial_delete_join(
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
-    let target = JoinedTarget {
-        table: &statement.table,
-        qualifier: &qualifier,
-        schema: &schema,
-    };
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        statement.using.as_ref(),
+    );
     let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.using.as_ref())?;
     let matches = match_rows(
@@ -401,11 +402,12 @@ pub(in crate::executor::execution) fn admit_merge_rows(
             let (schema, qualifier) =
                 joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
             let source = source_rows(&scope, &statement.source)?;
-            let target = JoinedTarget {
-                table: &statement.table,
-                qualifier: &qualifier,
-                schema: &schema,
-            };
+            let target = JoinedTarget::new(
+                &statement.table,
+                &qualifier,
+                &schema,
+                Some(&statement.source),
+            );
             let targets = target_rows(&scope, &statement.table)?;
             let reaches_unmatched = statement
                 .clauses

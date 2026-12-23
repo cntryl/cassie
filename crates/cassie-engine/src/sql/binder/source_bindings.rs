@@ -48,13 +48,9 @@ fn statement_with_outer(
             outer,
         ),
         QueryStatement::Update(update) => {
-            let types = ResultTypes::for_source_with_parameters(
-                &QuerySource::Collection(update.table.clone()),
-                &[],
-                catalog,
-                context,
-                parameters,
-            )?;
+            let target = (&update.table, update.alias.as_deref(), update.from.as_ref());
+            let types =
+                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
             for (_, expr) in &mut update.assignments {
                 expression(expr, &types, catalog, context, parameters)?;
             }
@@ -64,13 +60,13 @@ fn statement_with_outer(
             items(&mut update.returning, &types, catalog, context, parameters)
         }
         QueryStatement::Delete(delete) => {
-            let types = ResultTypes::for_source_with_parameters(
-                &QuerySource::Collection(delete.table.clone()),
-                &[],
-                catalog,
-                context,
-                parameters,
-            )?;
+            let target = (
+                &delete.table,
+                delete.alias.as_deref(),
+                delete.using.as_ref(),
+            );
+            let types =
+                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
             if let Some(expr) = &mut delete.filter {
                 expression(expr, &types, catalog, context, parameters)?;
             }

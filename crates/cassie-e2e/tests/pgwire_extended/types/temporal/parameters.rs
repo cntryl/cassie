@@ -238,3 +238,51 @@ fn should_bind_pg_catalog_qualified_temporal_casts_with_native_metadata() {
         ]]
     );
 }
+
+#[test]
+fn should_read_text_temporal_parameters_as_the_session_does() {
+    // Arrange
+    let sql = "SELECT $1 AS d, $2 AS ts, $3 AS tz, $4 AS ad, $5 AS atz";
+    let steps = vec![
+        Step::ThroughReady(vec![wire::simple_query_frame("SET DateStyle = 'ISO, DMY'")]),
+        Step::ThroughReady(vec![wire::simple_query_frame("SET TimeZone = 'America/New_York'")]),
+        Step::ParseFlush(wire::parse_frame_with_types(
+            "session_dates",
+            sql,
+            &[1082, 1114, 1184, 1182, 1185],
+        )),
+        Step::ThroughReady(vec![
+            wire::bind_frame(
+                "session_dates_portal",
+                "session_dates",
+                &[
+                    "28/02/2026",
+                    "05/01/2026 10:00",
+                    "05/01/2026 10:00",
+                    "{05/01/2026}",
+                    "{2026-01-05 10:00}",
+                ],
+            ),
+            wire::execute_frame("session_dates_portal"),
+            wire::sync_frame(),
+        ]),
+    ];
+
+    // Act
+    let batches = run_script("session-temporal-text-parameters", steps);
+
+    // Assert
+    let result = batches.last().expect("bound result");
+    assert_eq!(wire::error_code(result), None);
+    let expected = [
+        "2026-02-28",
+        "2026-01-05 10:00:00",
+        "2026-01-05 10:00:00-05",
+        "{2026-01-05}",
+        "{\"2026-01-05 10:00:00-05\"}",
+    ];
+    assert_eq!(
+        wire::data_rows(result),
+        vec![expected.map(|text| Some(text.to_owned())).to_vec()]
+    );
+}

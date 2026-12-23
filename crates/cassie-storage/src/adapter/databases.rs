@@ -19,6 +19,7 @@ use super::{
 mod cloud_lifecycle_tests;
 mod lifecycle_recovery;
 mod restore;
+pub(super) mod staged_scope;
 pub use restore::{RestoredCollection, RestoredDatabaseCatalog};
 #[cfg(test)]
 mod native_writer_create_tests;
@@ -168,6 +169,9 @@ impl Midge {
     /// missing from the Midge manifest.
     pub fn database_family(&self, database: &str) -> Result<ColumnFamilyHandle, CassieError> {
         self.ensure_families_ready()?;
+        if let Some(staged) = staged_scope::staged_family(database) {
+            return Ok(staged);
+        }
         self.database_families
             .read()
             .get(&database.to_ascii_lowercase())

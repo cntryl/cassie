@@ -57,6 +57,7 @@ fn should_release_denied_joined_qualifier_name_cross_product_scope() {
         parameter_type_oids: &[],
         controls: &broad,
         outer_row: None,
+        subqueries: None,
     };
     let admitted = Scope::new(&context, &source).expect("long joined qualifier scope");
     let peak = broad.peak_query_memory_bytes();

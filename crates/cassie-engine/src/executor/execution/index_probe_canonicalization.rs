@@ -56,6 +56,13 @@ pub(super) fn canonicalize_typed_index_probe(
                 *value = key;
             }
         }
+        crate::types::DataType::Extended(crate::types::extended::ExtendedType::Interval {
+            ..
+        }) => {
+            if let Some(key) = index_key::interval_index_carrier(value) {
+                *value = key;
+            }
+        }
         crate::types::DataType::Char { .. } => {
             canonicalize_char_text(value);
         }

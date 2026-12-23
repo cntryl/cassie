@@ -1,25 +1,30 @@
 use std::time::Duration;
 
-use opentelemetry::{trace::TracerProvider, KeyValue};
+use cassie::trace_context::{finish_span, TRACE_TARGET};
+use opentelemetry::trace::TracerProvider;
 use opentelemetry_otlp::{SpanExporter, WithExportConfig, WithTonicConfig};
-use opentelemetry_sdk::{trace, Resource};
+use opentelemetry_sdk::trace;
 use tracing_subscriber::{
-    filter::{filter_fn, LevelFilter, Targets},
+    filter::{filter_fn, FilterExt as _, LevelFilter, Targets},
+    layer::Filter,
     prelude::*,
+    registry::LookupSpan,
 };
 use url::Url;
 
+mod identity;
 pub(super) mod metrics;
+mod storage_spans;
 #[cfg(test)]
 mod tests;
 
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const TRACE_TARGET: &str = "cassie::otel";
 
 struct TraceConfig {
     endpoint: Url,
     sample_ratio: f64,
+    storage_spans: bool,
 }
 
 impl TraceConfig {
@@ -37,9 +42,15 @@ impl TraceConfig {
             .ok()
             .filter(|ratio| (0.0..=1.0).contains(ratio))
             .ok_or("CASSIE_OTEL_SAMPLE_RATIO must be between 0 and 1")?;
+        let storage_spans = match reader("CASSIE_OTEL_STORAGE_SPANS").as_deref() {
+            None | Some("true") => true,
+            Some("false") => false,
+            Some(_) => return Err("CASSIE_OTEL_STORAGE_SPANS must be true or false"),
+        };
         Ok(Some(Self {
             endpoint,
             sample_ratio,
+            storage_spans,
         }))
     }
 }
@@ -74,33 +85,106 @@ fn otlp_endpoint(
     Ok(endpoint)
 }
 
-pub(super) fn init() -> Option<trace::SdkTracerProvider> {
-    let configured = TraceConfig::from_env_reader(|key| std::env::var(key).ok())
-        .and_then(|config| config.map(|config| build_provider(&config)).transpose());
+/// Why export is on or off, as reported once at startup.
+struct ExportStatus {
+    enabled: bool,
+    reason: &'static str,
+    /// An OTLP endpoint is configured, but nothing will be sent to it.
+    endpoint_ignored: bool,
+}
 
-    let logs = tracing_subscriber::fmt::layer().with_filter(log_filter());
-    match configured {
-        Ok(Some(provider)) => {
-            tracing_subscriber::registry()
-                .with(logs)
-                .with(trace_layer(provider.tracer("cassie")))
-                .init();
-            Some(provider)
+impl ExportStatus {
+    fn new(
+        reader: impl Fn(&str) -> Option<String>,
+        configured: Result<bool, &'static str>,
+    ) -> Self {
+        let (enabled, reason) = match configured {
+            Ok(true) => (true, "OTEL_ENABLED is true"),
+            Ok(false) if reader("OTEL_ENABLED").is_some() => (false, "OTEL_ENABLED is false"),
+            Ok(false) => (false, "OTEL_ENABLED is not set"),
+            Err(reason) => (false, reason),
+        };
+        let has_endpoint = [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+        ]
+        .into_iter()
+        .any(|name| reader(name).is_some_and(|value| !value.is_empty()));
+        Self {
+            enabled,
+            reason,
+            endpoint_ignored: !enabled && has_endpoint,
         }
-        fallback => {
-            tracing_subscriber::registry().with(logs).init();
-            if let Err(reason) = fallback {
-                tracing::warn!(reason, "OTLP trace export disabled");
-            }
-            None
+    }
+
+    fn report(&self) {
+        let export = if self.enabled { "enabled" } else { "disabled" };
+        tracing::info!(export, reason = self.reason, "OTLP export state");
+        if self.endpoint_ignored {
+            tracing::warn!(
+                reason = self.reason,
+                "An OTLP endpoint is set but export is disabled; set OTEL_ENABLED=true to export"
+            );
         }
     }
 }
 
-fn log_filter() -> Targets {
+pub(super) fn init() -> Option<trace::SdkTracerProvider> {
+    let read = |key: &str| std::env::var(key).ok();
+    let configured = TraceConfig::from_env_reader(read).and_then(|config| {
+        config
+            .map(|config| Ok((build_provider(&config)?, config.storage_spans)))
+            .transpose()
+    });
+    let status = ExportStatus::new(
+        read,
+        configured
+            .as_ref()
+            .map(Option::is_some)
+            .map_err(|reason| *reason),
+    );
+
+    let logs = tracing_subscriber::fmt::layer().with_filter(log_filter());
+    let provider = if let Ok(Some((provider, storage_spans))) = configured {
+        tracing_subscriber::registry()
+            .with(logs)
+            .with(trace_layer(provider.tracer("cassie"), storage_spans))
+            .init();
+        Some(provider)
+    } else {
+        tracing_subscriber::registry().with(logs).init();
+        None
+    };
+    status.report();
+    provider
+}
+
+fn log_filter<S>() -> impl Filter<S>
+where
+    S: tracing::Subscriber + for<'span> LookupSpan<'span>,
+{
     Targets::new()
         .with_default(LevelFilter::INFO)
         .with_target(TRACE_TARGET, LevelFilter::OFF)
+        .and(filter_fn(|metadata| !storage_spans::is_storage(metadata)))
+}
+
+/// Runs background work under its own root span.
+pub(super) fn startup_recovery<T, E>(work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let span = tracing::info_span!(
+        target: "cassie::otel",
+        parent: None,
+        "cassie.startup_recovery",
+        otel.kind = "internal",
+        otel.status_code = tracing::field::Empty,
+    );
+    let result = span.in_scope(work);
+    if result.is_err() {
+        span.record("otel.status_code", "ERROR");
+    }
+    finish_span(span);
+    result
 }
 
 fn build_provider(config: &TraceConfig) -> Result<trace::SdkTracerProvider, &'static str> {
@@ -125,34 +209,31 @@ fn build_provider(config: &TraceConfig) -> Result<trace::SdkTracerProvider, &'st
         )
         .build();
     Ok(trace::SdkTracerProvider::builder()
-        .with_resource(resource())
-        .with_sampler(trace::Sampler::TraceIdRatioBased(config.sample_ratio))
+        .with_resource(identity::resource())
+        .with_sampler(trace::Sampler::ParentBased(Box::new(
+            trace::Sampler::TraceIdRatioBased(config.sample_ratio),
+        )))
         .with_span_processor(batch)
         .build())
 }
 
-fn resource() -> Resource {
-    Resource::builder_empty()
-        .with_attributes([
-            KeyValue::new("service.name", "cassie"),
-            KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
-        ])
-        .build()
-}
-
-fn trace_layer<S>(tracer: trace::SdkTracer) -> impl tracing_subscriber::Layer<S>
+fn trace_layer<S>(tracer: trace::SdkTracer, storage: bool) -> impl tracing_subscriber::Layer<S>
 where
-    S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
+    S: tracing::Subscriber + for<'span> LookupSpan<'span>,
 {
-    tracing_opentelemetry::layer()
+    let export = tracing_opentelemetry::layer()
         .with_tracer(tracer)
         .with_location(false)
         .with_target(false)
         .with_threads(false)
         .with_tracked_inactivity(false)
-        .with_error_events_to_status(false)
-        .with_filter(filter_fn(|metadata| {
-            metadata.is_span() && metadata.target() == TRACE_TARGET
+        .with_error_events_to_status(false);
+    storage_spans::EndStorageSpans
+        .and_then(export)
+        .with_filter(filter_fn(move |metadata| {
+            metadata.is_span()
+                && (metadata.target() == TRACE_TARGET
+                    || (storage && storage_spans::is_storage(metadata)))
         }))
 }
 

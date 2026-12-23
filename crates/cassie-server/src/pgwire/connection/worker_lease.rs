@@ -103,6 +103,7 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
         .ok()
         .flatten();
     let auth = AUTH_LEASE.try_with(Arc::clone).ok();
+    let operation = crate::trace_context::in_current_span(operation);
     tokio::task::spawn_blocking(move || {
         let output = operation();
         drop(lease);

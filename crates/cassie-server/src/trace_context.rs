@@ -1,0 +1,41 @@
+//! Keeps a traced operation's span current across worker threads and ends it
+//! when the operation does.
+
+use opentelemetry::trace::TraceContextExt as _;
+use tracing::Span;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+/// Target of the spans this server creates for export.
+pub const TRACE_TARGET: &str = "cassie::otel";
+
+/// Runs `operation` under the span that is current here, on whichever thread
+/// eventually calls it, so the storage work it performs becomes a child.
+pub(crate) fn in_current_span<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let span = Span::current();
+    let traced = span
+        .metadata()
+        .is_some_and(|metadata| metadata.target() == TRACE_TARGET);
+    move || {
+        let dispatch = traced
+            .then(|| span.with_subscriber(|(_, dispatch)| dispatch.clone()))
+            .flatten();
+        match dispatch {
+            Some(dispatch) => {
+                tracing::dispatcher::with_default(&dispatch, || span.in_scope(operation))
+            }
+            None => operation(),
+        }
+    }
+}
+
+/// Ends and exports `span` now.
+///
+/// Midge keeps the last commit's span open until the next write to the same
+/// family, so that a later flush can link to it. That reference also holds the
+/// parent open, which would otherwise delay the statement's export.
+pub fn finish_span(span: Span) {
+    if !span.is_disabled() {
+        span.context().span().end();
+    }
+    drop(span);
+}

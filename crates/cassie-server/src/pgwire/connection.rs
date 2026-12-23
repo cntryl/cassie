@@ -76,6 +76,7 @@ mod sorted_portal;
 mod startup_params;
 #[path = "connection/state.rs"]
 mod state;
+mod statement_trace;
 #[cfg(test)]
 #[path = "connection/tests.rs"]
 mod tests;

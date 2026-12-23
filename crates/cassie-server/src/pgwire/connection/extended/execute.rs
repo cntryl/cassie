@@ -1,6 +1,7 @@
 //! Execute admission before cached, suspended, or fresh portal output.
 
 use super::super::failure_event::FailureEvent;
+use super::super::statement_trace;
 use super::{
     current_catalog_version, describe_prepared, execute_prepared_portal,
     execute_streaming_portal_page, missing_portal_error, prepared_for_portal,
@@ -28,13 +29,8 @@ pub(super) async fn handle_execute(
     portal_name: String,
     max_rows: i32,
 ) -> Result<(), ExtendedQueryError> {
-    let trace = tracing::info_span!(
-        target: "cassie::otel",
-        "pgwire.execute",
-        otel.kind = "server",
-        otel.status_code = tracing::field::Empty,
-        db.response.status_code = tracing::field::Empty,
-    );
+    let trace = statement_trace::execute_statement_span();
+    record_operation(state, &portal_name, &trace);
     let mut failure = FailureEvent::start(
         runtime,
         || super::frontend::portal_shape(state, &portal_name),
@@ -79,7 +75,31 @@ pub(super) async fn handle_execute(
         trace.record("otel.status_code", "ERROR");
         trace.record("db.response.status_code", error.pg_error.code);
     }
+    state
+        .commit_trace
+        .statement_finished(trace, session, result.is_ok());
     result
+}
+
+/// Names the portal's operation on its span, and links an explicit `COMMIT` to
+/// the statements it publishes.
+fn record_operation(state: &mut SessionState, portal_name: &str, trace: &tracing::Span) {
+    if trace.is_disabled() {
+        return;
+    }
+    let Some(parsed) = state
+        .portals
+        .get(portal_name)
+        .and_then(|portal| state.statement_for_portal(portal))
+        .and_then(|prepared| prepared.parsed.clone())
+    else {
+        return;
+    };
+    trace.record(
+        "db.operation.name",
+        statement_trace::operation_name(&parsed.statement),
+    );
+    state.commit_trace.link_commit(trace, &parsed.statement);
 }
 
 async fn trace_owner_matches(session: &CassieSession, expected: FailureAuthorityIdentity) -> bool {

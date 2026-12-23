@@ -18,6 +18,7 @@ use cassie_runtime::CassieError;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::AsyncWrite;
+use tracing::Instrument as _;
 
 /// Protocol-local failures capture contemporaneously on a blocking worker.
 pub(super) async fn capture_protocol_owner(session: &CassieSession) {
@@ -141,6 +142,21 @@ pub(super) async fn commit_implicit_sync(
     result
 }
 
+/// Ends the statement span an implicit commit ran under.
+pub(super) fn finish_commit_trace(trace: Option<tracing::Span>, error: Option<&CassieError>) {
+    let Some(trace) = trace else {
+        return;
+    };
+    if let Some(error) = error {
+        trace.record("otel.status_code", "ERROR");
+        trace.record(
+            "db.response.status_code",
+            super::cassie_pg_error(error).code,
+        );
+    }
+    crate::trace_context::finish_span(trace);
+}
+
 pub(super) async fn finish_query(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -149,23 +165,33 @@ pub(super) async fn finish_query(
     session: &CassieSession,
     active: Option<ActiveQuery>,
 ) -> Result<(), std::io::Error> {
+    let trace = state.commit_trace.take_for_commit();
+    let mut failed = None;
     if !session.operation_was_rejected() && session.is_implicit_transaction() {
-        let result = if let Some(ActiveQuery {
-            registration,
-            controls,
-        }) = active
-        {
-            let result =
-                commit_implicit_query(cassie, session, "pgwire_implicit_commit", controls).await;
-            drop(registration);
-            result
-        } else {
-            commit_implicit_sync(cassie, state.backend_registration.as_ref(), session).await
+        let commit = async {
+            if let Some(ActiveQuery {
+                registration,
+                controls,
+            }) = active
+            {
+                let result =
+                    commit_implicit_query(cassie, session, "pgwire_implicit_commit", controls)
+                        .await;
+                drop(registration);
+                result
+            } else {
+                commit_implicit_sync(cassie, state.backend_registration.as_ref(), session).await
+            }
         };
-        if let Err(error) = result {
-            fail_owned_transaction(session).await;
-            super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
-        }
+        let result = commit
+            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .await;
+        failed = result.err();
+    }
+    finish_commit_trace(trace, failed.as_ref());
+    if let Some(error) = failed {
+        fail_owned_transaction(session).await;
+        super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
     }
     clear_owned_idle_portals(runtime, state, session);
     super::writers::write_changed_parameter_statuses(

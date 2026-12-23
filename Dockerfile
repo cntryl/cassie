@@ -29,6 +29,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 COPY . .
 
+# Full commit hash of the source, reported as part of service.version.
+ARG CASSIE_BUILD_REVISION=""
+ENV CASSIE_BUILD_REVISION=$CASSIE_BUILD_REVISION
+
 # cargo-chef primes the target dir with a placeholder binary for dependency caching.
 # Remove that stub so the final image always contains a binary built from the real sources.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

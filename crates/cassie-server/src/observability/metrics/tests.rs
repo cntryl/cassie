@@ -199,7 +199,10 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
         .map(|attribute| attribute.key.as_str())
         .collect::<Vec<_>>();
     keys.sort_unstable();
-    assert_eq!(keys, ["service.name", "service.version"]);
+    assert_eq!(
+        keys,
+        ["service.instance.id", "service.name", "service.version"]
+    );
     let mut values = BTreeMap::new();
     let mut has_admission_sum = false;
     for metric in resource_metrics

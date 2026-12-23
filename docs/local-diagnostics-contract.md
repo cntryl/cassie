@@ -130,9 +130,15 @@ definition source. [OpenTelemetry Collector configuration](https://opentelemetry
 For metrics authentication, use `OTEL_EXPORTER_OTLP_METRICS_HEADERS` or the
 shared `OTEL_EXPORTER_OTLP_HEADERS`.
 
-Sampling defaults to 1 and accepts ratios from 0 through 1. REST spans include
-the HTTP method and response status only. Pgwire spans report simple statements
-and prepared execution using fixed operation names and error status. When a
+Sampling defaults to 1 and accepts ratios from 0 through 1. The sampler is
+parent-based: a caller's sampled or unsampled decision wins, and the ratio
+applies only to spans without a parent. REST spans include the HTTP method and
+response status only. Pgwire spans report simple statements, including `COPY`,
+`BACKUP` and `RESTORE`, and prepared execution using fixed span names and error
+status. Each statement span carries `db.system.name` (`cassie`) and
+`db.operation.name`, a keyword from a closed set such as `SELECT`, `UPDATE`,
+`CREATE TABLE` or `COMMIT`. It never carries object names or SQL text. An
+Execute of an empty statement or a missing portal omits the operation. When a
 Simple Query statement or an extended Execute selects a pgwire ErrorResponse
 within its existing span, `db.response.status_code` contains the ErrorResponse
 SQLSTATE. Successful statements omit this attribute. Trace attributes omit
@@ -141,6 +147,36 @@ peer addresses, table and role names, and row data. Existing tracing events stay
 in local logs. The exporter works asynchronously, drops spans when its bounded
 queue fills, and gives buffered spans up to three seconds to flush at shutdown.
 A missing or unreachable collector leaves the database available.
+
+At startup the server logs one line with the export state and the reason. If an
+OTLP endpoint is set while export is disabled, it also logs a warning that names
+`OTEL_ENABLED`.
+
+### Storage spans
+
+The storage engine's spans are exported with the server's own:
+`midge.commit`, `midge.flush`, `midge.compaction`, `midge.recovery`,
+`midge.checkpoint`, `midge.write.stall` and `midge.cloud.upload`. Set
+`CASSIE_OTEL_STORAGE_SPANS=false` to leave them out. Their attributes are
+limited to numeric sizes and identifiers, a durability or object kind, a stall
+reason and an error type. Storage events are not exported or logged.
+
+A commit is a child of the statement that ran it. When an implicit transaction
+commits after its statement, at the end of a Simple Query or at Sync, the last
+statement's span stays open until the commit finishes and parents it. A commit
+that serves several statements sits under the last of them, or under `COMMIT`
+for an explicit transaction, and that span links to the others, up to 128.
+
+Flushes and compactions start their own traces and link to the commit that
+triggered them. Cloud uploads start their own traces too. The published engine
+does not yet link an upload to the statement that wrote the data
+([cntryl/midge#1278](https://github.com/cntryl/midge/issues/1278)), so an upload
+that finishes after a response cannot be reached from that statement's trace.
+Storage work that no statement caused, such as the periodic operator feedback
+write, has no parent. Startup recovery runs under its own
+`cassie.startup_recovery` root. Index publication has no background task: it
+runs inside `CREATE INDEX` or is replayed during startup recovery, and its
+commits appear under that span.
 
 A standalone pgwire Simple Query can join a caller's trace. Put one canonical
 W3C version `00` parent comment immediately before the statement:
@@ -152,7 +188,8 @@ W3C version `00` parent comment immediately before the statement:
 Leading ASCII whitespace is allowed. The comment uses lowercase hexadecimal
 with nonzero trace and parent span IDs. Missing, malformed, misplaced or
 multiple leading comments leave the statement independently traced. Batches
-of multiple statements do not consume the comment. The server's statement span
+of multiple statements do not consume the comment. `COPY`, `BEGIN`, `COMMIT`
+and `ROLLBACK` accept it like any other standalone statement. The server's statement span
 uses the caller's trace ID and parent span ID within the existing sampling policy.
 Cassie does not retain the context for later requests or export the comment as an
 attribute.
@@ -191,8 +228,24 @@ Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.
 
 The OTLP metrics reader observes four series from the live runtime every
-60 seconds. These points have no attributes. The resource reports Cassie's
-service name and version.
+60 seconds. These points have no attributes.
+
+Traces and metrics share one resource:
+
+| Attribute | Value |
+| --- | --- |
+| `service.name` | `cassie` |
+| `service.version` | The package version, followed by `+<revision>` when the build passed `CASSIE_BUILD_REVISION` |
+| `service.instance.id` | A random UUID for each server process |
+| `deployment.environment.name` | Absent unless configured |
+
+`OTEL_RESOURCE_ATTRIBUTES` can set `service.version`, `service.instance.id` and
+`deployment.environment.name`. Cassie ignores every other key in it. The
+container image takes the revision as a build argument:
+
+```sh
+docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
+```
 
 | Metric | Kind | Source |
 | --- | --- | --- |

@@ -335,8 +335,7 @@ fn should_release_waiting_upsert_candidates_given_cancellation_when_the_owner_st
 }
 
 #[test]
-fn should_release_unused_upsert_claims_given_a_false_action_filter_when_the_transaction_stays_open()
-{
+fn should_keep_the_row_of_a_filtered_upsert_until_its_transaction_ends() {
     // Arrange
     current_thread_runtime().block_on(async {
         let server = CompatibilityServer::start("upsert_filtered_claim").await;
@@ -351,12 +350,17 @@ fn should_release_unused_upsert_claims_given_a_false_action_filter_when_the_tran
         wait_for_upsert_boundary(&server, &pending).await;
         // Act
         owner.batch_execute("COMMIT").await.expect("resolve owner");
-        let (waiter, result) = tokio::time::timeout(Duration::from_secs(5),pending).await.expect("filtered action completes").expect("waiter task");
-        let following = tokio::time::timeout(Duration::from_secs(5),owner.query_one("INSERT INTO compat_upsert_wait_rows VALUES (1,'next',0) ON CONFLICT(id) DO UPDATE SET update_count=compat_upsert_wait_rows.update_count+1 RETURNING update_count", &[])).await.expect("unused claim must not block next writer").expect("following writer");
-        // Assert
-        assert!(result.expect("filtered action succeeds").is_empty());
-        assert_eq!(following.get::<_,i32>(0),1);
+        let (waiter, filtered) = tokio::time::timeout(Duration::from_secs(5), pending).await.expect("filtered action completes").expect("waiter task");
+        let following = tokio::spawn(async move {
+            let row = owner.query_one("INSERT INTO compat_upsert_wait_rows VALUES (1,'next',0) ON CONFLICT(id) DO UPDATE SET update_count=compat_upsert_wait_rows.update_count+1 RETURNING update_count", &[]).await;
+            (owner, row)
+        });
+        wait_for_upsert_boundary(&server, &following).await;
         waiter.batch_execute("ROLLBACK").await.expect("finish waiter");
+        let (owner, following) = tokio::time::timeout(Duration::from_secs(5), following).await.expect("the row is free after the rollback").expect("following task");
+        // Assert
+        assert!(filtered.expect("filtered action succeeds").is_empty());
+        assert_eq!(following.expect("following writer").get::<_,i32>(0),1);
         drop((owner,waiter));
         server.shutdown(owner_connection).await;
         waiter_connection.abort();

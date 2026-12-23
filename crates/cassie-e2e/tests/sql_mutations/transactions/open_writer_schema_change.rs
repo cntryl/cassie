@@ -16,6 +16,11 @@ const UPDATE: &str = "UPDATE live SET qty = 50 WHERE id = 1";
 const DELETE: &str = "DELETE FROM live WHERE id = 1";
 const UPSERT: &str = "INSERT INTO live (id, qty) VALUES (1, 50) \
      ON CONFLICT (id) DO UPDATE SET qty = EXCLUDED.qty";
+/// Upserts of a key that no committed row has, so they stage a proposed row.
+const NEW_ROW_UPSERTS: [&str; 2] = [
+    "INSERT INTO live (id, qty) VALUES (9, 5) ON CONFLICT (id) DO UPDATE SET qty = EXCLUDED.qty",
+    "INSERT INTO live (id, qty) VALUES (9, 5) ON CONFLICT (id) DO NOTHING",
+];
 const WRITES: [&str; 3] = [INSERT, UPDATE, DELETE];
 
 const REPEATABLE_READ: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ";
@@ -181,6 +186,23 @@ fn should_refuse_a_commit_after_another_session_truncated_the_table() {
 
     // Act
     let wrong = not_refused(&[KEYED, KEYLESS], &WRITES, &changes);
+
+    // Assert
+    assert_eq!(wrong, none());
+}
+
+#[test]
+fn should_refuse_a_new_upserted_row_after_another_session_changed_the_table() {
+    // Arrange
+    let changes: [&[&str]; 4] = [
+        &[RENAME_COLUMN],
+        &SWAP,
+        &["ALTER TABLE live ADD COLUMN extra INT DEFAULT 7"],
+        &["TRUNCATE TABLE live"],
+    ];
+
+    // Act
+    let wrong = not_refused(&[KEYED], &NEW_ROW_UPSERTS, &changes);
 
     // Assert
     assert_eq!(wrong, none());
@@ -476,6 +498,18 @@ fn should_enforce_a_unique_index_another_session_added_before_commit() {
 
     // Assert
     assert_eq!(outcome, ("23505", true));
+}
+
+#[test]
+fn should_enforce_a_foreign_key_another_session_added_before_commit() {
+    // Arrange
+    let change = "ALTER TABLE live ADD CONSTRAINT staged FOREIGN KEY (id) REFERENCES stage (id)";
+
+    // Act
+    let outcome = commit_after(KEYED, &["BEGIN", INSERT], &[change]);
+
+    // Assert
+    assert_eq!(outcome, ("23503", true));
 }
 
 #[test]

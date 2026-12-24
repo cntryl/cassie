@@ -184,7 +184,13 @@ materialized projections and rollups carry `definition_semantics_version`.
 Missing/zero retains legacy rejection; version 1 admits the selected operators;
 version 2, for scalar indexes with an expression or a condition only, also states
 that the keys come from typed values (see `indexes-and-constraints.md`);
-unknown future versions fail closed. Zero is omitted during serialization, so
+version 3, for views, materialized projections and views, functions and
+procedures, states that their column alias lists name the declared columns alone
+(see `feature-support.md`) and admits the same operators as version 1, where a
+function or procedure body admits none as before; an older one of them whose list
+passes over the internal row identity of a table is refused with `0A000`;
+unknown future versions fail closed. A release that predates version 3 cannot
+read a record that carries it. Zero is omitted during serialization, so
 legacy record and AST goldens retain their encoding. Direct metadata callers
 explicitly select version 1. This does not promise downgrade support in binaries
 that predate the versioned contract.

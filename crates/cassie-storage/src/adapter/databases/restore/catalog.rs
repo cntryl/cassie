@@ -273,7 +273,7 @@ impl RestoredDatabaseCatalog {
     fn validate_definitions(&self) -> Result<(), CassieError> {
         for projection in &self.projections {
             if let Some(definition) = &projection.materialized {
-                definition_guard::version(definition.definition_semantics_version)?;
+                definition_guard::text_version(definition.definition_semantics_version)?;
             }
         }
         for index in &self.indexes {
@@ -284,7 +284,7 @@ impl RestoredDatabaseCatalog {
             )?;
         }
         for view in &self.views {
-            definition_guard::version(view.definition_semantics_version)?;
+            definition_guard::text_version(view.definition_semantics_version)?;
         }
         for rollup in &self.rollups {
             definition_guard::version(rollup.definition_semantics_version)?;

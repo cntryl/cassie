@@ -408,6 +408,7 @@ fn refresh_materialized_projection_gated(
         .ok_or_else(|| {
             QueryError::General(format!("materialized projection '{name}' does not exist"))
         })?;
+    refuse_older_definition(cassie, &metadata)?;
     set_projection_building(cassie, &mut metadata)?;
 
     match build_active_version(cassie, &mut metadata, user_functions, controls) {
@@ -875,6 +876,20 @@ fn activate_built_version(metadata: &mut catalog::ProjectionMeta, version_id: &s
         }
     }
     metadata.active_version = Some(version_id.to_string());
+}
+
+/// Refuses to compute the rows of a definition of an earlier version whose
+/// column alias lists read other columns now.
+pub(super) fn refuse_older_definition(
+    cassie: &Cassie,
+    metadata: &catalog::ProjectionMeta,
+) -> Result<(), QueryError> {
+    let Some(definition) = &metadata.materialized else {
+        return Ok(());
+    };
+    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
+    crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
+        .map_err(QueryError::Cassie)
 }
 
 fn set_projection_building(

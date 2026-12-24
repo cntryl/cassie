@@ -150,7 +150,7 @@ fn should_preserve_versioned_definition_behavior_after_restart() {
         .get_view("persisted_view")
         .expect("view metadata")
         .expect("view");
-    assert_eq!(view.definition_semantics_version, 1);
+    assert_eq!(view.definition_semantics_version, 3);
     let projection = restored
         .catalog
         .get_materialized_projection("persisted_projection")
@@ -160,7 +160,7 @@ fn should_preserve_versioned_definition_behavior_after_restart() {
             .materialized
             .expect("definition")
             .definition_semantics_version,
-        1
+        3
     );
     assert_eq!(
         restored

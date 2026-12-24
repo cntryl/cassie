@@ -189,6 +189,20 @@ fn infer_signature_inputs(
         Some(FunctionInputSignature::HypotheticalSetArguments) => {
             infer_hypothetical_set_inputs(function, field_types, catalog, inference)?
         }
+        None if function_id == functions::FunctionId::StringAgg => {
+            // The value and the delimiter have one type: `bytea` when either
+            // is known to be one, else `text`.
+            let mut data_type = DataType::Text;
+            for argument in &function.args {
+                if matches!(
+                    argument_type(argument, field_types, catalog, inference)?,
+                    ArgumentType::Known(DataType::Bytea)
+                ) {
+                    data_type = DataType::Bytea;
+                }
+            }
+            Some(data_type)
+        }
         Some(FunctionInputSignature::OrderedSetOrderKey) | None => None,
     };
     Ok(data_type)

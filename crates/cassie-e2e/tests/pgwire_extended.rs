@@ -39,6 +39,9 @@ mod with_query_parameters;
 #[path = "pgwire_extended/parameters/write_parameters.rs"]
 mod write_parameters;
 
+#[path = "pgwire_extended/parameters/derived_parameters.rs"]
+mod derived_parameters;
+
 #[path = "pgwire_extended/parameters/column_type_parameters.rs"]
 mod column_type_parameters;
 
@@ -47,6 +50,9 @@ mod quoted_source_aliases;
 
 #[path = "pgwire_extended/mutations/write_table_functions.rs"]
 mod write_table_functions;
+
+#[path = "pgwire_extended/parameters/case_twin_parameters.rs"]
+mod case_twin_parameters;
 
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;

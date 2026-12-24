@@ -158,6 +158,7 @@ fn should_round_trip_program_catalog_metadata() {
     cassie
         .midge
         .put_function(&FunctionMeta {
+            definition_semantics_version: 0,
             name: canonical_relation_name("analytics", "public", "marker_function"),
             args: vec![FunctionArgMeta {
                 name: "x".to_string(),
@@ -172,6 +173,7 @@ fn should_round_trip_program_catalog_metadata() {
     cassie
         .midge
         .put_procedure(&ProcedureMeta {
+            definition_semantics_version: 0,
             name: canonical_relation_name("analytics", "public", "marker_procedure"),
             args: vec![],
             body: "SELECT 1".to_string(),
@@ -209,6 +211,7 @@ fn should_round_trip_program_catalog_metadata() {
     assert_eq!(
         restored_function,
         Some(FunctionMeta {
+            definition_semantics_version: 0,
             name: canonical_relation_name("restored", "public", "marker_function"),
             args: vec![FunctionArgMeta {
                 name: "x".to_string(),
@@ -223,6 +226,7 @@ fn should_round_trip_program_catalog_metadata() {
     assert_eq!(
         restored_procedure,
         Some(ProcedureMeta {
+            definition_semantics_version: 0,
             name: canonical_relation_name("restored", "public", "marker_procedure"),
             args: vec![],
             body: "SELECT 1".to_string(),

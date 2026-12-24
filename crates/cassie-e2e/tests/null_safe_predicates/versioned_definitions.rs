@@ -20,7 +20,7 @@ fn should_publish_null_safe_views_with_selected_definition_semantics() {
         .expect("view");
     // Assert
     assert_eq!(rows, vec![vec![Value::Bool(true)]]);
-    assert_eq!(view.definition_semantics_version, 1);
+    assert_eq!(view.definition_semantics_version, 3);
 }
 
 #[test]

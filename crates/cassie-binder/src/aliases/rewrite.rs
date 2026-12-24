@@ -166,16 +166,23 @@ fn relation_row_fields<A>(
             !(held_as_identity || passed_on)
         })
         .map(|(index, (visible, physical))| {
-            // A name that repeats in a derived table finds only one of its
-            // columns, so each of them goes by its position.
-            if named(physical, fields.len()) > 1 {
-                let column = if single {
+            let column = || {
+                if single {
                     physical.clone()
                 } else {
                     format!("{}.{physical}", namespace.qualifier)
-                };
-                let slot = projection_slot::encode(&column, named(physical, index));
+                }
+            };
+            // A name that repeats in a derived table finds only one of its
+            // columns, so each of them goes by its position.
+            if named(physical, fields.len()) > 1 {
+                let slot = projection_slot::encode(&column(), named(physical, index));
                 return Ok((visible.clone(), Expr::Column(slot)));
+            }
+            // A visible name that repeats, as unlisted columns beside a list
+            // may, finds no single column, so each is read where it is held.
+            if fields.iter().filter(|(other, _)| other == visible).count() > 1 {
+                return Ok((visible.clone(), Expr::Column(column())));
             }
             let qualified = format!("{}.{visible}", namespace.name);
             let field = if is_projection_slot(&qualified) {

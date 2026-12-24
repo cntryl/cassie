@@ -92,6 +92,9 @@ mod using_conversions;
 #[path = "sql_mutations/transactions/repeatable_waits.rs"]
 mod repeatable_waits;
 
+#[path = "sql_mutations/transactions/row_wait_workers.rs"]
+mod row_wait_workers;
+
 #[path = "sql_mutations/mutations/statement_atomicity.rs"]
 mod postgresql18_mutation_inventory_wave4;
 

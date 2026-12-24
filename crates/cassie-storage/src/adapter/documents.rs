@@ -495,7 +495,7 @@ impl Midge {
             context,
             &prepared_collection.rows,
         )?;
-        for prepared in prepared_collection.rows {
+        for (write, prepared) in prepared_collection.rows.into_iter().enumerate() {
             Self::apply_prepared_document_write(
                 tx,
                 collection,
@@ -504,7 +504,8 @@ impl Midge {
                 normalized_vector_collection,
                 &options.rollup_change_fields,
                 &mut report,
-            )?;
+            )
+            .map_err(|error| options.name_replayed_event(write, error))?;
         }
         Ok((report, vector_work))
     }

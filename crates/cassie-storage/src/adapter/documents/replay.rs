@@ -5,6 +5,32 @@ use super::{
 
 pub type CollectionTruncateRange = (Vec<u8>, Vec<u8>);
 
+impl DocumentWriteBatchOptions {
+    /// Names the event whose row repeats a unique key, as a refused replay
+    /// batch does. A replay has one write for each new event, in their order.
+    pub(super) fn name_replayed_event(&self, write: usize, error: CassieError) -> CassieError {
+        let event = self
+            .replay
+            .as_ref()
+            .and_then(|replay| replay.new_event_ids.get(write));
+        match (event, error) {
+            (
+                Some(event),
+                CassieError::UniqueViolation {
+                    column, constraint, ..
+                },
+            ) => CassieError::diagnostic(
+                "23505",
+                format!(
+                    "event '{event}': unique constraint failed for '{column}' \
+                     (duplicate key value violates unique constraint '{constraint}')"
+                ),
+            ),
+            (_, error) => error,
+        }
+    }
+}
+
 impl Midge {
     /// Returns the bounded key ranges owned by a collection.
     ///

@@ -11,13 +11,23 @@ use cassie_runtime::DiagnosticError;
 /// A statement that changes a column type and adds a foreign key follows
 /// PostgreSQL's passes (drops, type changes, other actions, other constraints,
 /// foreign keys), so that the key is checked, and built, on the types and values
-/// that the statement leaves behind. Other statements keep their order.
+/// that the statement leaves behind. Other statements keep their order, and so
+/// does one that renames, which PostgreSQL takes only alone.
 pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
     let mut ordered = operations.to_vec();
     let changes_type = |operation: &AlterTableOperation| {
         matches!(operation, AlterTableOperation::AlterColumnType { .. })
     };
-    if ordered.iter().any(changes_type) && ordered.iter().any(adds_foreign_key) {
+    let renames = |operation: &AlterTableOperation| {
+        matches!(
+            operation,
+            AlterTableOperation::RenameColumn { .. } | AlterTableOperation::RenameTo { .. }
+        )
+    };
+    if !ordered.iter().any(renames)
+        && ordered.iter().any(changes_type)
+        && ordered.iter().any(adds_foreign_key)
+    {
         ordered.sort_by_key(|operation| match operation {
             AlterTableOperation::DropColumn { .. } | AlterTableOperation::DropConstraint { .. } => {
                 0

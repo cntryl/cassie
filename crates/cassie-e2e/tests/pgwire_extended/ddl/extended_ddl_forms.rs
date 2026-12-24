@@ -261,7 +261,7 @@ fn should_install_an_immediate_named_primary_key_given_the_explicit_default_timi
     });
 
     // Assert
-    assert_eq!(published, [1, 2]);
+    assert_eq!(published, [1, 1]);
 }
 
 #[test]

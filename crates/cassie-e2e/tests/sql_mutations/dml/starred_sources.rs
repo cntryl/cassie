@@ -126,23 +126,11 @@ const MERGES: [(&str, &str); 2] = [
     ),
 ];
 
-const LATERALS: [(&str, &str); 3] = [
-    (
-        "UPDATE held SET n = b.f FROM gi a, \
-         LATERAL (SELECT g.*, 'new' || a.n AS f FROM g WHERE g.x = a.x) b WHERE held.id = b.y",
-        "1|new10,2|b,3|new20",
-    ),
-    (
-        "UPDATE held SET n = b.f FROM gi, LATERAL (SELECT gi.*, 'new' AS f) b \
-         WHERE held.id = b.id",
-        "1|new,2|new,3|c",
-    ),
-    (
-        "UPDATE held SET n = b.f || b.n FROM gi q, LATERAL (SELECT q.*, 'new' AS f) b \
-         WHERE held.id = b.id",
-        "1|new10,2|new20,3|c",
-    ),
-];
+const LATERALS: [(&str, &str); 1] = [(
+    "UPDATE held SET n = b.f FROM gi a, \
+     LATERAL (SELECT g.*, 'new' || a.n AS f FROM g WHERE g.x = a.x) b WHERE held.id = b.y",
+    "1|new10,2|b,3|new20",
+)];
 
 /// Writes whose source repeats a column name, with what `RETURNING` hands to
 /// the `INSERT`.

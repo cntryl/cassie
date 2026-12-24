@@ -335,18 +335,18 @@ fn key(name: &str) -> String {
     }
 }
 
-/// The qualifiers of a stored table that no alias hides. A name with capitals
-/// is known only as it is spelled.
+/// The qualifiers of a stored table that no alias hides: its name, alone and
+/// after its schema and database, each part as it is spelled.
 fn table_names(table: &str) -> Vec<String> {
-    let local = crate::catalog::local_name(table);
-    let mut names = vec![key(&local)];
-    if !local
-        .chars()
-        .any(|character| character.is_ascii_uppercase())
-    {
-        names.extend(crate::catalog::qualifier_variants(table));
-    }
-    names
+    let parts = crate::catalog::split_identifier_path(table)
+        .unwrap_or_else(|_| vec![table.to_string()])
+        .iter()
+        .map(|part| crate::catalog::canonical_identifier_component(part))
+        .collect::<Vec<_>>();
+    (0..parts.len())
+        .rev()
+        .map(|start| parts[start..].join("."))
+        .collect()
 }
 
 /// The qualifiers that the `FROM` items of a subquery define.

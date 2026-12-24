@@ -7,11 +7,14 @@
 //! exactly that name, so a relation that an inner one could be taken for gets a
 //! private name.
 
+#[path = "outer_refs/aggregates.rs"]
+mod aggregates;
 #[path = "outer_refs/columns.rs"]
 mod columns;
 #[path = "outer_refs/twins.rs"]
 mod twins;
 
+use super::stored_definitions::refuse_other_reading;
 use crate::catalog::Catalog;
 use crate::sql::ast::{
     ArraySubscript, CastIdentity, CommonTableExpression, CteQuery, DeleteStatement, Expr,
@@ -22,10 +25,14 @@ use crate::sql::ast::{
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::LEGACY_ID_COLUMN;
 use crate::types::DataType;
+use aggregates::{Clause, Reading};
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
-use columns::{label, Relation, Sources};
+use columns::{joins_by_key, label, Relation, Sources};
 use twins::Renames;
+
+/// The clause of a `FROM` item that sees the ones before it.
+const FROM_CLAUSE: &str = "FROM clause of their own query level";
 
 /// Writes each such reference of `statement` with the relation it means.
 pub(super) fn qualify(
@@ -59,6 +66,24 @@ struct Level {
     /// `ON CONFLICT DO UPDATE`, where the target's `id` is also the one of
     /// `excluded`.
     shared: bool,
+    /// What the clause being walked does with an aggregate of this level.
+    clause: Clause,
+    /// A `SELECT` that reads one row without conditions.
+    single: bool,
+}
+
+impl Level {
+    fn in_clause(&self, clause: Clause) -> Self {
+        Self {
+            clause,
+            ..self.clone()
+        }
+    }
+
+    /// This level in a clause that takes no aggregate of it.
+    fn without(&self, clause: &'static str) -> Self {
+        self.in_clause(Clause::Without(clause))
+    }
 }
 
 /// A declared `id` column.
@@ -98,6 +123,8 @@ struct Walk<'a> {
     /// The names that the relations walked so far answer to.
     seen: Vec<String>,
     renames: Renames,
+    /// The aggregates whose arguments are being walked.
+    readings: Vec<Reading>,
     changed: bool,
 }
 
@@ -111,6 +138,7 @@ impl<'a> Walk<'a> {
             ctes: Vec::new(),
             seen: Vec::new(),
             renames: Renames::default(),
+            readings: Vec::new(),
             changed: false,
         }
     }
@@ -134,10 +162,15 @@ impl<'a> Walk<'a> {
     /// Walks a `WITH` list and puts its queries in view.
     fn with_list(&mut self, list: &mut [CommonTableExpression]) -> Result<(), CassieError> {
         for cte in list {
-            let definition = cte.clone();
+            let mut definition = cte.clone();
             match &mut cte.query {
                 CteQuery::Simple(body) => {
                     self.statement(&mut body.statement)?;
+                    if let QueryStatement::Select(select) = &mut body.statement {
+                        if self.list_starred_columns(select)? {
+                            definition = cte.clone();
+                        }
+                    }
                     self.ctes.push(definition);
                 }
                 CteQuery::Recursive {
@@ -157,7 +190,13 @@ impl<'a> Walk<'a> {
             sources,
             ctes: self.ctes.len(),
             shared: false,
+            clause: Clause::With(Vec::new()),
+            single: false,
         }
+    }
+
+    fn preceding_level(&self, preceding: &[QuerySource]) -> Level {
+        self.level(preceding.to_vec()).without(FROM_CLAUSE)
     }
 
     /// Walks the clauses of a level, and once more where a relation of it had
@@ -193,24 +232,35 @@ impl<'a> Walk<'a> {
     /// Walks the clauses of a `SELECT` whose `WITH` list is in view.
     fn query(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
         self.source(&mut select.source, &mut Vec::new())?;
-        let local = self.level(vec![select.source.clone()]);
+        let local = Level {
+            single: aggregates::reads_one_row(select),
+            ..self.level(vec![select.source.clone()])
+        };
+        let listed = local.in_clause(Clause::With(aggregates::grouping_keys(select)));
         // A bare `id` sort or group key names the output column of that label,
         // unless that column is the bare `id` itself.
         let relabelled = select.projection.iter().any(relabels_id);
+        let names_output =
+            |expr: &Expr| relabelled && matches!(expr, Expr::Column(name) if is_bare_id(name));
         for item in &mut select.projection {
-            self.item(item, &local)?;
+            self.item(item, &listed)?;
         }
-        for expr in select.filter.iter_mut().chain(&mut select.having) {
-            self.expr(expr, &local)?;
+        if let Some(filter) = &mut select.filter {
+            self.expr(filter, &local.without("WHERE"))?;
         }
-        let keys = select
-            .group_by
-            .iter_mut()
-            .chain(&mut select.distinct_on)
-            .chain(select.order.iter_mut().map(|order| &mut order.expr));
-        for expr in keys {
-            if !(relabelled && matches!(expr, Expr::Column(name) if is_bare_id(name))) {
-                self.expr(expr, &local)?;
+        if let Some(having) = &mut select.having {
+            self.expr(having, &listed)?;
+        }
+        let grouped = local.without("GROUP BY");
+        for expr in &mut select.group_by {
+            if !names_output(expr) {
+                self.expr(expr, &grouped)?;
+            }
+        }
+        let sorted = select.order.iter_mut().map(|order| &mut order.expr);
+        for expr in select.distinct_on.iter_mut().chain(sorted) {
+            if !names_output(expr) {
+                self.expr(expr, &listed)?;
             }
         }
         if let Some(set) = &mut select.set {
@@ -230,7 +280,7 @@ impl<'a> Walk<'a> {
             QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
             QuerySource::Aliased { source, .. } => self.source(source, preceding),
             QuerySource::Values { rows } => {
-                let level = self.level(preceding.clone());
+                let level = self.preceding_level(preceding);
                 rows.iter_mut()
                     .flatten()
                     .try_for_each(|expr| self.expr(expr, &level))
@@ -242,13 +292,13 @@ impl<'a> Walk<'a> {
                 ..
             } => {
                 self.source(source, preceding)?;
-                let level = self.level(preceding.clone());
+                let level = self.preceding_level(preceding);
                 std::iter::once(rate)
                     .chain(repeatable)
                     .try_for_each(|expr| self.expr(expr, &level))
             }
             QuerySource::TableFunction { function, .. } => {
-                let level = self.level(preceding.clone());
+                let level = self.preceding_level(preceding);
                 function
                     .expressions_mut()
                     .try_for_each(|expr| self.expr(expr, &level))
@@ -256,14 +306,16 @@ impl<'a> Walk<'a> {
             QuerySource::Subquery {
                 select, lateral, ..
             } => {
-                if !*lateral {
-                    return self.select(select);
+                if *lateral {
+                    let level = self.preceding_level(preceding);
+                    self.enclosing.push(level);
+                    let walked = self.select(select);
+                    self.enclosing.pop();
+                    walked?;
+                } else {
+                    self.select(select)?;
                 }
-                let level = self.level(preceding.clone());
-                self.enclosing.push(level);
-                let walked = self.select(select);
-                self.enclosing.pop();
-                walked
+                self.list_starred_columns(select).map(drop)
             }
             QuerySource::Join {
                 left, right, on, ..
@@ -274,7 +326,7 @@ impl<'a> Walk<'a> {
                 preceding.pop();
                 walked?;
                 let level = self.level(vec![left.as_ref().clone(), right.as_ref().clone()]);
-                self.expr(on, &level)
+                self.expr(on, &level.without("JOIN conditions"))
             }
         }
     }
@@ -285,8 +337,10 @@ impl<'a> Walk<'a> {
             SelectItem::Column { name, alias } => {
                 let found = self.resolve(name, local)?.map(|found| found.name());
                 let current = found.as_deref().unwrap_or(name);
-                let renamed = self.renamed(current, local).map(|(_, name)| name);
-                if let Some(written) = renamed.or(found) {
+                let renamed = self.renamed(current, local)?.map(|(_, name)| name);
+                let written = renamed.or(found);
+                self.note(written.as_deref().unwrap_or(name), local);
+                if let Some(written) = written {
                     if alias.is_none() && !ColumnIdentifierPath::is_qualified_wildcard(name) {
                         *alias = ColumnIdentifierPath::parse(name)
                             .ok()
@@ -297,9 +351,7 @@ impl<'a> Walk<'a> {
                 Ok(())
             }
             SelectItem::Expr { expr, .. } => self.expr(expr, local),
-            SelectItem::Function { function, .. } => function
-                .expressions_mut()
-                .try_for_each(|expr| self.expr(expr, local)),
+            SelectItem::Function { function, .. } => self.call(function, local),
             SelectItem::WindowFunction { function, .. } => function
                 .args
                 .iter_mut()
@@ -315,8 +367,18 @@ impl<'a> Walk<'a> {
             if let Some(found) = self.resolve(name, local)? {
                 *expr = column(found.name(), found.data_type.filter(|_| self.typed));
             }
-            self.rename_reference(expr, local);
+            self.rename_reference(expr, local)?;
+            let written: &Expr = match &*expr {
+                Expr::Cast { expr, .. } => expr,
+                expr => expr,
+            };
+            if let Expr::Column(name) = written {
+                self.note(name, local);
+            }
             return Ok(());
+        }
+        if let Expr::Function(function) = expr {
+            return self.call(function, local);
         }
         if let Some(statement) = expr.subquery_statement_mut() {
             self.nested(&mut statement.statement, local)?;
@@ -331,11 +393,15 @@ impl<'a> Walk<'a> {
         walked
     }
 
-    /// The column of an enclosing query that `name` reads when it is a bare
-    /// `id` that no relation of `local` declares.
+    /// The declared column that `name` reads in a subquery when it is a bare
+    /// `id` that would otherwise mean a row identity.
     fn resolve(&mut self, name: &str, local: &Level) -> Result<Option<Reference>, CassieError> {
-        if self.enclosing.is_empty() || !is_bare_id(name) || !self.declared(local).is_empty() {
+        if self.enclosing.is_empty() || !is_bare_id(name) {
             return Ok(None);
+        }
+        let declared = self.declared(local);
+        if !declared.is_empty() {
+            return self.beside_identity(declared, local);
         }
         let nearest = self
             .enclosing
@@ -351,27 +417,81 @@ impl<'a> Walk<'a> {
             return Err(CassieError::AmbiguousColumn(name.to_owned()));
         }
         let reference = found.remove(0);
-        let hidden = self.enclosing[depth + 1..]
+        let between = self.enclosing[depth + 1..]
             .iter()
             .chain(std::iter::once(local))
             .flat_map(|level| self.relations(level))
-            .any(|relation| relation.qualifier == reference.qualifier);
-        if hidden {
+            .collect::<Vec<_>>();
+        if between
+            .iter()
+            .any(|relation| relation.qualifier == reference.qualifier)
+        {
             return Err(CassieError::Unsupported(format!(
                 "column \"{LEGACY_ID_COLUMN}\" of \"{}\" cannot be read where another relation has that name; give that relation another alias",
                 reference.qualifier
             )));
         }
+        // An older version read the row identity of a relation in between, or
+        // took a column of another case for `id`.
+        let read_before = between.iter().any(|relation| {
+            relation.hidden
+                || relation
+                    .columns
+                    .iter()
+                    .any(|column| column.is_spelled_like(LEGACY_ID_COLUMN))
+        });
+        if read_before {
+            refuse_other_reading(self.context)?;
+        }
         self.changed = true;
         Ok(Some(reference))
     }
 
-    fn relations(&self, level: &Level) -> Vec<Relation> {
-        let sources = Sources {
+    /// The one `id` that `local` declares, written with its relation where a
+    /// function or `VALUES` list makes it beside a relation with a row
+    /// identity, which binding would read instead.
+    fn beside_identity(
+        &mut self,
+        declared: Vec<Reference>,
+        local: &Level,
+    ) -> Result<Option<Reference>, CassieError> {
+        let relations = self.relations(local);
+        let produced = declared.len() == 1
+            && relations
+                .iter()
+                .any(|relation| relation.produced && relation.qualifier == declared[0].qualifier);
+        if !produced
+            || declared[0].qualifier.is_empty()
+            || !relations.iter().any(|relation| relation.hidden)
+            || local.sources.iter().any(joins_by_key)
+        {
+            return Ok(None);
+        }
+        refuse_other_reading(self.context)?;
+        self.changed = true;
+        Ok(declared.into_iter().next())
+    }
+
+    /// Spells out the `*` of a derived table or `WITH` query that lists `id`.
+    fn list_starred_columns(&mut self, select: &mut SelectStatement) -> Result<bool, CassieError> {
+        if !self.sources(self.ctes.len()).list_starred_columns(select) {
+            return Ok(false);
+        }
+        refuse_other_reading(self.context)?;
+        self.changed = true;
+        Ok(true)
+    }
+
+    fn sources(&self, ctes: usize) -> Sources<'_> {
+        Sources {
             catalog: self.catalog,
             context: self.context,
-            ctes: &self.ctes[..level.ctes],
-        };
+            ctes: &self.ctes[..ctes],
+        }
+    }
+
+    fn relations(&self, level: &Level) -> Vec<Relation> {
+        let sources = self.sources(level.ctes);
         let mut found = Vec::new();
         for source in &level.sources {
             sources.relations(source, &mut found);
@@ -427,8 +547,9 @@ impl<'a> Walk<'a> {
             sources.push(from.source.clone());
         }
         let level = self.level(sources);
+        let assigned = level.without("UPDATE");
         for (_, expr) in &mut update.assignments {
-            self.expr(expr, &level)?;
+            self.expr(expr, &assigned)?;
         }
         for subscript in update
             .array_targets
@@ -436,22 +557,23 @@ impl<'a> Walk<'a> {
             .flat_map(|target| &mut target.subscripts)
         {
             match subscript {
-                ArraySubscript::Index(index) => self.expr(index, &level)?,
+                ArraySubscript::Index(index) => self.expr(index, &assigned)?,
                 ArraySubscript::Slice { lower, upper } => {
                     for bound in lower.iter_mut().chain(upper) {
-                        self.expr(bound, &level)?;
+                        self.expr(bound, &assigned)?;
                     }
                 }
             }
         }
         for row in &mut update.row_subqueries {
-            self.nested(&mut row.query.statement, &level)?;
+            self.nested(&mut row.query.statement, &assigned)?;
         }
         if let Some(filter) = &mut update.filter {
-            self.expr(filter, &level)?;
+            self.expr(filter, &level.without("WHERE"))?;
         }
+        let returned = level.without("RETURNING");
         for item in &mut update.returning {
-            self.item(item, &level)?;
+            self.item(item, &returned)?;
         }
         Ok(())
     }
@@ -489,10 +611,11 @@ impl<'a> Walk<'a> {
         }
         let level = self.level(sources);
         if let Some(filter) = &mut delete.filter {
-            self.expr(filter, &level)?;
+            self.expr(filter, &level.without("WHERE"))?;
         }
+        let returned = level.without("RETURNING");
         for item in &mut delete.returning {
-            self.item(item, &level)?;
+            self.item(item, &returned)?;
         }
         Ok(())
     }
@@ -502,7 +625,7 @@ impl<'a> Walk<'a> {
         self.with_list(&mut insert.ctes)?;
         match &mut insert.source {
             InsertSource::Values(rows) => {
-                let level = self.level(Vec::new());
+                let level = self.level(Vec::new()).without("VALUES");
                 for expr in rows.iter_mut().flatten() {
                     self.expr(expr, &level)?;
                 }
@@ -513,7 +636,7 @@ impl<'a> Walk<'a> {
         if let Some(conflict) = &mut insert.on_conflict {
             let level = Level {
                 shared: true,
-                ..self.level(vec![target.clone()])
+                ..self.level(vec![target.clone()]).without("UPDATE")
             };
             if let InsertConflictAction::DoUpdate {
                 assignments,
@@ -529,7 +652,7 @@ impl<'a> Walk<'a> {
                 self.nested(&mut row.query.statement, &level)?;
             }
         }
-        let level = self.level(vec![target]);
+        let level = self.level(vec![target]).without("RETURNING");
         for item in &mut insert.returning {
             self.item(item, &level)?;
         }
@@ -565,7 +688,7 @@ impl<'a> Walk<'a> {
         let both = self.level(vec![target.clone(), source.clone()]);
         let source_only = self.level(vec![source]);
         let target_only = self.level(vec![target]);
-        self.expr(&mut merge.on, &both)?;
+        self.expr(&mut merge.on, &both.without("JOIN conditions"))?;
         for clause in &mut merge.clauses {
             let level = match clause.kind {
                 MergeMatch::Matched => &both,
@@ -573,30 +696,33 @@ impl<'a> Walk<'a> {
                 MergeMatch::NotMatchedBySource => &target_only,
             };
             if let Some(condition) = &mut clause.condition {
-                self.expr(condition, level)?;
+                self.expr(condition, &level.without("MERGE WHEN conditions"))?;
             }
+            let assigned = level.without("UPDATE");
             match &mut clause.action {
                 MergeAction::Update {
                     assignments,
                     row_subqueries,
                 } => {
                     for (_, expr) in assignments {
-                        self.expr(expr, level)?;
+                        self.expr(expr, &assigned)?;
                     }
                     for row in row_subqueries {
-                        self.nested(&mut row.query.statement, level)?;
+                        self.nested(&mut row.query.statement, &assigned)?;
                     }
                 }
                 MergeAction::Insert { values, .. } => {
+                    let inserted = level.without("VALUES");
                     for expr in values.iter_mut().flatten() {
-                        self.expr(expr, level)?;
+                        self.expr(expr, &inserted)?;
                     }
                 }
                 MergeAction::Delete | MergeAction::DoNothing => {}
             }
         }
+        let returned = both.without("RETURNING");
         for item in &mut merge.returning {
-            self.item(item, &both)?;
+            self.item(item, &returned)?;
         }
         Ok(())
     }

@@ -3,12 +3,14 @@
 //! only in case, or needs quotes. Such a relation gets a private name, which
 //! the references to it are written with.
 
+use super::super::stored_definitions::refuse_other_reading;
 use super::columns::{alias_name, table_qualifier};
 use super::{column, Level, Walk};
 use crate::catalog::canonical_identifier_component;
 use crate::sql::ast::{Expr, IdentifierPath, QuerySource};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 /// The relations that stand under a private name, each in its level and below.
 #[derive(Default)]
@@ -42,6 +44,14 @@ impl Renames {
             private: private.clone(),
         });
         private
+    }
+
+    /// The name a relation had before it got `private`, else `private`.
+    fn original<'a>(&'a self, private: &'a str) -> &'a str {
+        self.entries
+            .iter()
+            .find(|rename| rename.private == private)
+            .map_or(private, |rename| rename.name.as_str())
     }
 
     /// The newest entry wins: a derived table is walked at the depth of the
@@ -173,32 +183,45 @@ pub(super) fn rename_target(
 impl Walk<'_> {
     /// Writes a reference to a renamed relation with its private name, cast to
     /// the column's type where parameter typing needs it.
-    pub(super) fn rename_reference(&self, expr: &mut Expr, local: &Level) {
+    pub(super) fn rename_reference(
+        &self,
+        expr: &mut Expr,
+        local: &Level,
+    ) -> Result<(), CassieError> {
         match expr {
             Expr::Cast { expr, .. } => self.rename_reference(expr, local),
             Expr::Column(name) => {
-                let Some((depth, private)) = self.renamed(name, local) else {
-                    return;
+                let Some((depth, private)) = self.renamed(name, local)? else {
+                    return Ok(());
                 };
                 let data_type = (self.typed && depth < self.enclosing.len())
                     .then(|| self.column_type(&self.enclosing[depth], &private))
                     .flatten();
                 *expr = column(private, data_type);
+                Ok(())
             }
-            _ => {}
+            _ => Ok(()),
         }
     }
 
     /// The private name for a reference to a renamed relation, and the level of
     /// that relation. A qualifier means the relation of exactly its name in the
     /// innermost level that has one.
-    pub(super) fn renamed(&self, name: &str, local: &Level) -> Option<(usize, String)> {
+    pub(super) fn renamed(
+        &self,
+        name: &str,
+        local: &Level,
+    ) -> Result<Option<(usize, String)>, CassieError> {
         if self.renames.entries.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let path = ColumnIdentifierPath::parse(name).ok()?;
+        let Ok(path) = ColumnIdentifierPath::parse(name) else {
+            return Ok(None);
+        };
         let (qualifier, field) = if path.is_qualified() {
-            let qualifier = path.namespace_prefix_keys().pop()?;
+            let Some(qualifier) = path.namespace_prefix_keys().pop() else {
+                return Ok(None);
+            };
             (qualifier, Some(path.field_lookup_key()))
         } else {
             // A relation named alone is its whole row.
@@ -215,15 +238,40 @@ impl Walk<'_> {
                             .any(|column| column.is_named(&qualifier))
             });
             if shadowed {
-                return None;
+                return Ok(None);
             }
             if let Some(private) = self.renames.find(depth, &qualifier) {
+                if self.taken_below(depth, &qualifier, field.is_none(), local) {
+                    refuse_other_reading(self.context)?;
+                }
                 let written =
                     field.map_or_else(|| private.to_owned(), |field| format!("{private}.{field}"));
-                return Some((depth, written));
+                return Ok(Some((depth, written)));
             }
         }
-        None
+        Ok(None)
+    }
+
+    /// Whether an older version could have read `name` from a level below
+    /// `depth`: it took a name in any case for any relation, or for a column
+    /// where the reference is a `whole_row`.
+    fn taken_below(&self, depth: usize, name: &str, whole_row: bool, local: &Level) -> bool {
+        let folded = name.trim_matches('"');
+        (depth + 1..=self.enclosing.len()).any(|inner| {
+            self.relations(self.enclosing.get(inner).unwrap_or(local))
+                .iter()
+                .any(|relation| {
+                    self.renames
+                        .original(&relation.qualifier)
+                        .trim_matches('"')
+                        .eq_ignore_ascii_case(folded)
+                        || whole_row
+                            && relation
+                                .columns
+                                .iter()
+                                .any(|column| column.is_spelled_like(folded))
+                })
+        })
     }
 
     fn column_type(&self, level: &Level, reference: &str) -> Option<DataType> {

@@ -115,6 +115,31 @@ fn should_accept_a_foreign_key_between_comparable_types() {
 }
 
 #[test]
+fn should_refuse_a_key_between_two_enum_types() {
+    // Arrange
+    let fixture = sql_fixture(
+        "incomparable-keys-enum",
+        &[
+            "CREATE TYPE ea AS ENUM ('x', 'y')",
+            "CREATE TYPE eb AS ENUM ('x', 'y')",
+            "CREATE TABLE pe (k ea PRIMARY KEY)",
+        ],
+    );
+
+    // Act
+    let results = [
+        "CREATE TABLE ce (k eb REFERENCES pe)",
+        "CREATE TABLE cok (k ea REFERENCES pe)",
+        "ALTER TYPE ea ADD VALUE 'z'",
+        "CREATE TABLE cok2 (k ea REFERENCES pe)",
+    ]
+    .map(|sql| outcome(&fixture, sql));
+
+    // Assert
+    assert_eq!(results, ["42804", "ok", "ok", "ok"]);
+}
+
+#[test]
 fn should_open_a_data_directory_that_holds_a_key_between_incomparable_types() {
     // Arrange
     support::use_local_storage();

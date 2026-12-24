@@ -223,6 +223,9 @@ fn persist_initial_indexes(
     cassie: &Cassie,
     indexes: &mut [catalog::IndexMeta],
 ) -> Result<(), QueryError> {
+    // The table exists by now. Its indexes are built to the end, so that no
+    // deadline or cancel request leaves a unique constraint without one.
+    let _completion = crate::midge::adapter::PublicationControlScope::terminal_completion();
     for index in indexes {
         let recovered = cassie
             .midge

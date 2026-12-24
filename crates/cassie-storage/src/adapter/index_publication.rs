@@ -1,10 +1,19 @@
 use serde::{Deserialize, Serialize};
 
-use super::{collect_scan, CassieError, IndexKind, IndexMeta, Midge, Query};
+use super::{collect_scan, key_encoding, CassieError, IndexKind, IndexMeta, Midge, Query};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) enum IndexPublicationState {
     Prepared,
+}
+
+/// Who waits for a publication, which decides what a failed attempt keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PublicationCaller {
+    /// A statement, which keeps nothing of an index it failed to build.
+    Statement,
+    /// Recovery, which removes only what no later attempt can publish.
+    Recovery,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -301,35 +310,76 @@ impl Midge {
             self.discard_prepared_index_publication(&index.collection, &index.name)?;
             return Ok(false);
         }
-        self.publish_prepared_index_locked(publication)?;
+        self.publish_prepared_index_locked(publication, PublicationCaller::Recovery)?;
         Ok(true)
     }
 
     /// Publishes a prepared index; the caller owns the collection's write gate.
     ///
-    /// A deterministic failure (the rows violate the new unique index, a row has
-    /// no key, or the table no longer exists) cannot succeed on a later attempt,
-    /// so the entries that the attempt stored and then the journal record are
-    /// removed before the error is returned.
-    /// Crashes and storage errors keep the record for restart recovery.
+    /// A failed attempt removes what it stored and then the journal record
+    /// before the error is returned: always for a statement, whose deadline may
+    /// have passed, which may be canceled or out of memory, or whose rows may
+    /// not fit the index. Recovery does so only for a failure that cannot
+    /// succeed later (the rows violate the new unique index, a row has no key,
+    /// or the table no longer exists) and otherwise keeps the record for the
+    /// next start, as a crash does.
     pub(super) fn publish_prepared_index_locked(
         &self,
         publication: PendingIndexPublication,
+        caller: PublicationCaller,
     ) -> Result<(), CassieError> {
         let index = publication.index.clone();
         match self.publish_prepared_index_attempt(publication) {
-            Err(error) if is_deterministic_publication_failure(index.kind, &error) => {
-                if !matches!(error, CassieError::CollectionNotFound(_)) {
-                    self.delete_unpublished_scalar_index_data(&index)?;
-                }
-                self.discard_prepared_index_publication(&index.collection, &index.name)?;
+            Err(error)
+                if caller == PublicationCaller::Statement
+                    || is_deterministic_publication_failure(index.kind, &error) =>
+            {
+                self.discard_failed_publication(&index, &error)?;
                 Err(error)
             }
             other => other,
         }
     }
 
-    fn discard_prepared_index_publication(
+    /// Neither the deadline nor the cancel request of the request that failed
+    /// stops this.
+    fn discard_failed_publication(
+        &self,
+        index: &IndexMeta,
+        error: &CassieError,
+    ) -> Result<(), CassieError> {
+        let _cleanup = super::NativePublicationControlScope::terminal_completion();
+        let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
+        if !matches!(error, CassieError::CollectionNotFound(_)) {
+            self.delete_unpublished_index_data(index)?;
+        }
+        self.discard_prepared_index_publication(&index.collection, &index.name)
+    }
+
+    /// Removes what an attempt to build `index` stored. An index that was already
+    /// published keeps its data. A vector index has its own publication.
+    fn delete_unpublished_index_data(&self, index: &IndexMeta) -> Result<(), CassieError> {
+        if index.kind == IndexKind::Scalar {
+            return self.delete_unpublished_scalar_index_data(index);
+        }
+        let (Some(relation_id), Some(index_id)) = (index.relation_id(), index.storage_id()) else {
+            return Ok(());
+        };
+        let prefix = match index.kind {
+            IndexKind::Column => Self::column_batch_index_prefix(relation_id, index_id),
+            IndexKind::FullText => Self::fulltext_index_artifact_prefix(relation_id, index_id),
+            IndexKind::TimeSeries => {
+                key_encoding::time_series_index_artifact_prefix(relation_id, index_id)
+            }
+            IndexKind::Scalar | IndexKind::Vector | IndexKind::Hybrid => return Ok(()),
+        };
+        if self.get_index(&index.collection, &index.name)?.is_some() {
+            return Ok(());
+        }
+        self.delete_data_keys_with_prefix_in_batches(&index.collection, &prefix)
+    }
+
+    pub(super) fn discard_prepared_index_publication(
         &self,
         collection: &str,
         name: &str,

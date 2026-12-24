@@ -1,4 +1,4 @@
-use super::super::index_publication::PendingIndexPublication;
+use super::super::index_publication::{PendingIndexPublication, PublicationCaller};
 use super::super::{check_index_publication_failure_point, CassieError, IndexMeta, Midge};
 
 impl Midge {
@@ -86,7 +86,7 @@ impl Midge {
             #[cfg(test)]
             isolation_tests::after_index_prepared();
             check_index_publication_failure_point()?;
-            self.publish_prepared_index_locked(publication)?;
+            self.publish_prepared_index_locked(publication, PublicationCaller::Statement)?;
         }
         Ok(())
     }
@@ -189,7 +189,7 @@ impl Midge {
         }
         let publication = self.prepare_index_for_publication(metadata)?;
         check_index_publication_failure_point()?;
-        self.publish_prepared_index_locked(publication)
+        self.publish_prepared_index_locked(publication, PublicationCaller::Statement)
     }
 
     fn prepare_index_for_publication(

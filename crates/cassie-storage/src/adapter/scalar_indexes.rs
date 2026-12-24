@@ -438,6 +438,14 @@ impl Midge {
         {
             return Ok(());
         }
+        if index.unique {
+            let identity = index
+                .reservation_identity_details()
+                .map_err(CassieError::Parse)?;
+            let reservations =
+                key_encoding::unique_index_reservation_prefix_for(&index.collection, identity);
+            self.delete_data_keys_with_prefix_in_batches(&index.collection, &reservations)?;
+        }
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
         let prefix = Self::scalar_index_data_prefix(relation_id, index_id);
         self.delete_prepared_scalar_index_data_in_batches(&index.collection, &prefix)

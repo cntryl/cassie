@@ -4,6 +4,7 @@ use std::mem::discriminant;
 
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
+use cassie_runtime::DiagnosticError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Family {
@@ -150,6 +151,10 @@ pub(crate) fn foreign_key_comparable(referencing: &DataType, referenced: &DataTy
     if let (DataType::Array(from), DataType::Array(to)) = (from, to) {
         return discriminant(from.flattened()) == discriminant(to.flattened());
     }
+    // A column keeps the descriptor of its enum as it was when declared.
+    if let (DataType::Enum(from), DataType::Enum(to)) = (from, to) {
+        return from.oid == to.oid;
+    }
     let float = |data_type: &DataType| {
         matches!(
             data_type,
@@ -169,4 +174,30 @@ pub(crate) fn foreign_key_comparable(referencing: &DataType, referenced: &DataTy
         (None, None) => discriminant(from) == discriminant(to),
         _ => false,
     }
+}
+
+/// The refusal of a foreign key that `foreign_key_comparable` does not allow,
+/// between the column and the referenced column with their types.
+pub(crate) fn incomparable_foreign_key(
+    name: &str,
+    (column, referencing): (&str, &DataType),
+    (key, referenced): (&str, &DataType),
+) -> DiagnosticError {
+    let type_name = |data_type: &DataType| match data_type {
+        DataType::Char { .. } => "character".to_owned(),
+        DataType::Varchar { .. } => "character varying".to_owned(),
+        DataType::Time => "time without time zone".to_owned(),
+        DataType::Timestamp => "timestamp without time zone".to_owned(),
+        other => super::values::pg_name(other),
+    };
+    DiagnosticError::new(
+        "42804",
+        format!("foreign key constraint \"{name}\" cannot be implemented"),
+    )
+    .with_detail(format!(
+        "Key columns \"{column}\" of the referencing table and \"{key}\" of the referenced table \
+         are of incompatible types: {} and {}.",
+        type_name(referencing),
+        type_name(referenced)
+    ))
 }

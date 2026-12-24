@@ -177,10 +177,55 @@ impl Midge {
         #[cfg(test)]
         super::index_publication::replay_tests::after_vector_journal();
         super::check_index_publication_failure_point()
-            .and_then(|()| self.publish_pending_vector_index(&publication))
-            .map_err(|error| {
-            CassieError::Storage(format!("recoverable vector index publication for '{}': {error}; preserve the journal and restart before further writes", publication.index.collection))
-        })
+            .map_err(|error| recoverable_publication(&publication, &error))?;
+        self.publish_pending_vector_index(&publication)
+            .map_err(|error| self.end_failed_vector_publication(&publication, error))
+    }
+
+    /// The error of a statement that could not publish its vector index. It
+    /// keeps nothing while its rows are not written. Once they are, only the
+    /// journal can still finish the index.
+    fn end_failed_vector_publication(
+        &self,
+        publication: &PendingIndexPublication,
+        error: CassieError,
+    ) -> CassieError {
+        match self.discard_unapplied_vector_publication(publication) {
+            Ok(true) => error,
+            Ok(false) => recoverable_publication(publication, &error),
+            Err(cleanup) => recoverable_publication(publication, &cleanup),
+        }
+    }
+
+    /// Removes a publication whose rows were not written, and returns whether it
+    /// was one. Neither the deadline nor the cancel request of the statement
+    /// stops this.
+    fn discard_unapplied_vector_publication(
+        &self,
+        publication: &PendingIndexPublication,
+    ) -> Result<bool, CassieError> {
+        let _cleanup = super::NativePublicationControlScope::terminal_completion();
+        let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
+        let Some(pending) = publication.vector_backfill.as_ref() else {
+            return Ok(false);
+        };
+        let collection = &pending.vector_index.collection;
+        let field = &pending.vector_index.field;
+        let marker = key_encoding::vector_backfill_applied_key(&pending.publication_id);
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        if tx.get(&marker).map_err(CassieError::from)?.is_some() {
+            return Ok(false);
+        }
+        drop(tx);
+        if self.get_vector_index(collection, field)?.is_none() {
+            self.delete_vector_sidecars(collection, field)?;
+        }
+        self.discard_vector_backfill_staging(collection, pending)?;
+        self.discard_prepared_index_publication(
+            &publication.index.collection,
+            &publication.index.name,
+        )?;
+        Ok(true)
     }
 
     /// Commits one staging transaction, rebuilt on each write-stall retry.
@@ -287,7 +332,13 @@ impl Midge {
                 &options,
             )?;
         }
+        // Once the rows hold their embeddings, nothing that ends the statement
+        // may keep the index from them.
+        let _committed =
+            (pending.row_count > 0).then(super::NativePublicationControlScope::terminal_completion);
         let index = self.prepare_vector_index_sidecars(pending.vector_index.clone())?;
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        super::index_publication::build_observation::after_build()?;
         self.commit_vector_publication_metadata(publication, &index)?;
         let _ = self
             .delete_vector_backfill_rows(&pending.vector_index.collection, &pending.publication_id);
@@ -498,6 +549,16 @@ impl Midge {
         }
         Ok(())
     }
+}
+
+fn recoverable_publication(
+    publication: &PendingIndexPublication,
+    error: &CassieError,
+) -> CassieError {
+    CassieError::Storage(format!(
+        "recoverable vector index publication for '{}': {error}; preserve the journal and restart before further writes",
+        publication.index.collection
+    ))
 }
 
 fn parse_error(error: impl std::fmt::Display) -> CassieError {

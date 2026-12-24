@@ -262,13 +262,23 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn delete_vector_index(&self, collection: &str, field: &str) -> Result<(), CassieError> {
-        let (relation_id, field_id) = self.vector_storage_ids(collection, field)?;
+        // Refuse an unknown field before anything is deleted.
+        self.vector_storage_ids(collection, field)?;
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::vector_index_key(collection, field))
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        self.delete_vector_sidecars(collection, field)
+    }
 
+    /// Removes what a vector index of `field` stored beside its record.
+    pub(super) fn delete_vector_sidecars(
+        &self,
+        collection: &str,
+        field: &str,
+    ) -> Result<(), CassieError> {
+        let (relation_id, field_id) = self.vector_storage_ids(collection, field)?;
         let prefixes = [
             Self::normalized_vector_prefix(relation_id, field_id),
             key_encoding::hnsw_graph_node_prefix(relation_id, field_id),

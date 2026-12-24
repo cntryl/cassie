@@ -245,6 +245,8 @@ mod foreign_key_ddl_lifecycle;
 
 #[path = "sql_mutations/constraints/foreign_keys/foreign_key_integrity.rs"]
 mod foreign_key_integrity;
+#[path = "sql_mutations/constraints/foreign_keys/incomparable_types.rs"]
+mod incomparable_key_types;
 
 #[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
 mod referencing_row_lookup;
@@ -315,6 +317,9 @@ mod sequence_owner_renames;
 #[path = "sql_mutations/ddl/sequence_detach.rs"]
 mod sequence_detach;
 
+#[path = "sql_mutations/ddl/sequence_owner_columns.rs"]
+mod sequence_owner_columns;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 
@@ -346,6 +351,8 @@ mod column_case_twins;
 mod graph_column_names;
 #[path = "sql_mutations/ddl/index_column_names.rs"]
 mod index_column_names;
+#[path = "sql_mutations/ddl/interrupted_index_build.rs"]
+mod interrupted_index_build;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
 #[path = "sql_mutations/ddl/staged_drop_columns.rs"]

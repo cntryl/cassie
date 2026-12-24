@@ -98,10 +98,12 @@ fn name_own_primary_key(
     Ok(())
 }
 
+/// The PRIMARY KEY and UNIQUE columns of the table being created, with their
+/// types.
 fn own_unique_fields(
     fields: &[crate::sql::ast::FieldDefinition],
     own_constraints: &[crate::catalog::FieldConstraint],
-) -> Vec<String> {
+) -> Vec<(String, DataType)> {
     fields
         .iter()
         .filter(|field| {
@@ -109,7 +111,7 @@ fn own_unique_fields(
                 crate::catalog::enforces_single_column_uniqueness(constraint, own_constraints)
             })
         })
-        .map(|field| field.name.trim().to_string())
+        .map(|field| (field.name.trim().to_string(), field.data_type.clone()))
         .collect()
 }
 
@@ -118,7 +120,7 @@ fn validate_and_bind_table_fields(
     name: &str,
     catalog: &Catalog,
     context: &BindingContext,
-    own_unique_fields: &[String],
+    own_unique_fields: &[(String, DataType)],
 ) -> Result<(), CassieError> {
     let mut seen = HashSet::new();
     let mut primary_key_field: Option<String> = None;
@@ -152,7 +154,10 @@ fn validate_and_bind_table_fields(
                 )
                 .into());
             }
-            if own_unique_fields.iter().any(|unique| unique == field_name) {
+            if own_unique_fields
+                .iter()
+                .any(|(unique, _)| unique == field_name)
+            {
                 return Err(CassieError::Unsupported(format!(
                     "composite column \"{field_name}\" cannot be PRIMARY KEY or UNIQUE in this version"
                 )));
@@ -172,7 +177,7 @@ fn validate_and_bind_table_fields(
             )));
         }
 
-        for constraint in &mut field.constraints {
+        for constraint in &field.constraints {
             if constraint.primary_key {
                 let ordinal = constraint.primary_key_ordinal;
                 if let Some(previous) = &primary_key_field {
@@ -188,18 +193,14 @@ fn validate_and_bind_table_fields(
                 }
                 primary_key_field.get_or_insert_with(|| field_name.to_string());
             }
-            if !bind_self_foreign_key_reference(
-                constraint,
-                field_name,
-                name,
-                own_unique_fields,
-                context,
-            )? {
-                schema_alter_constraints::bind_foreign_key_reference(
-                    constraint, field_name, catalog, context,
-                )?;
-            }
         }
+        bind_field_references(
+            &mut field.constraints,
+            (field_name, &field.data_type),
+            (name, own_unique_fields),
+            catalog,
+            context,
+        )?;
 
         field.name = field_name.to_string();
     }
@@ -215,6 +216,34 @@ fn validate_and_bind_table_fields(
     Ok(())
 }
 
+/// Binds the FOREIGN KEY constraints of one column of the table `table` being
+/// created.
+fn bind_field_references(
+    constraints: &mut [crate::catalog::FieldConstraint],
+    (field_name, data_type): (&str, &DataType),
+    (table, own_unique_fields): (&str, &[(String, DataType)]),
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for constraint in constraints {
+        if !bind_self_foreign_key_reference(
+            constraint,
+            (field_name, data_type),
+            (table, own_unique_fields),
+            context,
+        )? {
+            schema_alter_constraints::bind_foreign_key_reference(
+                constraint,
+                field_name,
+                (table, Some(data_type)),
+                catalog,
+                context,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub fn canonical_relation_path(name: &str) -> Result<IdentifierPath, CassieError> {
     IdentifierPath::parse(name).map_err(CassieError::Planner)
 }
@@ -224,9 +253,8 @@ pub fn canonical_relation_path(name: &str) -> Result<IdentifierPath, CassieError
 /// columns. Returns `false` when the reference names another table.
 fn bind_self_foreign_key_reference(
     constraint: &mut crate::catalog::FieldConstraint,
-    field_label: &str,
-    table: &str,
-    own_unique_fields: &[String],
+    (field_label, referencing): (&str, &DataType),
+    (table, own_unique_fields): (&str, &[(String, DataType)]),
     context: &BindingContext,
 ) -> Result<bool, CassieError> {
     let (Some(referenced_table), Some(referenced_field)) = (
@@ -238,13 +266,15 @@ fn bind_self_foreign_key_reference(
     if !normalize_relation_name(referenced_table.trim(), context)?.eq_ignore_ascii_case(table) {
         return Ok(false);
     }
-    let Some(declared) = own_unique_fields.iter().find(|field| {
+    let Some((declared, referenced)) = own_unique_fields.iter().find(|(field, _)| {
         crate::sql::ColumnIdentifierPath::reference_matches_stored(referenced_field, field)
     }) else {
         return Err(CassieError::Planner(format!(
             "foreign key on '{field_label}' must reference a primary or unique key on '{table}.{referenced_field}'"
         )));
     };
+    let key = (declared.as_str(), referenced);
+    schema_alter_constraints::require_comparable_key(constraint, table, referencing, key)?;
     constraint.references_field = Some(declared.clone());
     constraint.references_table = Some(table.to_string());
     Ok(true)

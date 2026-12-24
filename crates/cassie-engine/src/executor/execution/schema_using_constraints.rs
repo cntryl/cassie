@@ -7,10 +7,11 @@ use crate::app::Cassie;
 use crate::catalog::FieldConstraint;
 use crate::executor::QueryError;
 use crate::sql::ast::AlterTableOperation;
-use crate::sql::binder::{assignment_casts::foreign_key_comparable, retype_check_bounds};
+use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
+use crate::sql::binder::retype_check_bounds;
 use crate::types::{DataType, FieldSchema};
 use cassie_catalog::CollectionSchema;
-use cassie_runtime::{CassieError, DiagnosticError};
+use cassie_runtime::CassieError;
 
 /// The table as the type change leaves it.
 pub(super) struct Retyped {
@@ -143,17 +144,11 @@ pub(in super::super) fn comparable_foreign_keys(
                 continue;
             };
             if !foreign_key_comparable(&referencing, &referenced) {
-                let name = constraint.foreign_key_constraint_name(&child);
-                let diagnostic = DiagnosticError::new(
-                    "42804",
-                    format!("foreign key constraint \"{name}\" cannot be implemented"),
-                )
-                .with_detail(format!(
-                    "Key columns \"{}\" and \"{key}\" are of incompatible types: {} and {}.",
-                    constraint.field,
-                    referencing.type_name(),
-                    referenced.type_name()
-                ));
+                let diagnostic = incomparable_foreign_key(
+                    &constraint.foreign_key_constraint_name(&child),
+                    (constraint.field.as_str(), &referencing),
+                    (key, &referenced),
+                );
                 return Err(QueryError::Cassie(diagnostic.into()));
             }
         }

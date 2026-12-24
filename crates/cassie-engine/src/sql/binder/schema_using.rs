@@ -24,8 +24,15 @@ pub(super) fn bind(
     else {
         return Ok(());
     };
-    let local = super::local_name(table);
-    let types = column_types(&[source_table, table, &local], schema, catalog, context)?;
+    let mut qualifiers = vec![source_table.to_owned()];
+    qualifiers.extend(crate::catalog::qualifier_variants(
+        &super::canonical_relation_name(
+            &context.database,
+            &crate::catalog::relation_schema_name(table),
+            &super::local_name(table),
+        ),
+    ));
+    let types = column_types(&qualifiers, schema, catalog, context)?;
     assign(field, data_type, using, &types, catalog, context)?;
     let mut altered = schema.clone();
     super::apply_bound_alter_to_schema(&mut altered, operation);
@@ -50,7 +57,7 @@ pub(crate) fn assigned_column(
 
 /// The types of the columns of `schema`, also behind each of the `qualifiers`.
 fn column_types(
-    qualifiers: &[&str],
+    qualifiers: &[String],
     schema: &CollectionSchema,
     catalog: &Catalog,
     context: &BindingContext,
@@ -155,22 +162,25 @@ fn coerce_to_column(
 
 fn refused(field: &str, data_type: &DataType, using: &Expr) -> CassieError {
     let name = data_type.type_name();
-    let diagnostic = if matches!(using, Expr::Column(column) if column == field) {
-        DiagnosticError::new(
-            "42804",
-            format!("column \"{field}\" cannot be cast automatically to type {name}"),
-        )
-        .with_hint(format!(
-            "You might need to specify \"USING {field}::{name}\"."
-        ))
-    } else {
-        DiagnosticError::new(
+    let diagnostic = match using {
+        Expr::Column(column)
+            if crate::sql::ColumnIdentifierPath::matches_stored_field(column, field) =>
+        {
+            DiagnosticError::new(
+                "42804",
+                format!("column \"{field}\" cannot be cast automatically to type {name}"),
+            )
+            .with_hint(format!(
+                "You might need to specify \"USING {column}::{name}\"."
+            ))
+        }
+        _ => DiagnosticError::new(
             "42804",
             format!(
                 "result of USING clause for column \"{field}\" cannot be cast automatically to type {name}"
             ),
         )
-        .with_hint("You might need to add an explicit cast.".to_string())
+        .with_hint("You might need to add an explicit cast.".to_string()),
     };
     diagnostic.into()
 }

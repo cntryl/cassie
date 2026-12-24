@@ -368,3 +368,6 @@ mod join_star_order;
 
 #[path = "sql_queries/types/temporal/session_zone_forms.rs"]
 mod session_zone_forms;
+
+#[path = "sql_queries/types/temporal/session_zone_defaults.rs"]
+mod session_zone_defaults;

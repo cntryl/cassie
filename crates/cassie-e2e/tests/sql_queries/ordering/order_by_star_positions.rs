@@ -166,6 +166,7 @@ fn should_sort_by_the_column_at_a_position_over_any_source() {
         "SELECT w, v AS w FROM nid JOIN (SELECT 1 AS one) s ON true ORDER BY 1 DESC",
         "SELECT a.w, a.v AS w FROM nid a JOIN nid b ON a.v = b.v ORDER BY 1 DESC",
         "SELECT DISTINCT w, v AS w FROM nid ORDER BY 1 DESC",
+        "SELECT nid.w, v AS w FROM nid ORDER BY 1 DESC",
     ];
 
     // Act

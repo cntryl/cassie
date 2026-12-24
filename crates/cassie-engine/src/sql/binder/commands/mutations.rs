@@ -151,12 +151,14 @@ pub(super) fn bind_mutation_source(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<JoinedScope, CassieError> {
-    let discovered = bind_select(
-        select_over(source.source.clone(), ctes.clone()),
-        catalog,
-        &CteScope::default(),
-        context,
-    )?;
+    // The columns take their types from the source and the `WITH` queries, so
+    // the sublinks there are typed first.
+    let mut typed = select_over(source.source.clone(), ctes);
+    let outer = CteScope::default();
+    super::super::subquery_types::annotate_source(&mut typed, &outer, catalog, context);
+    source.source = typed.source.clone();
+    let ctes = typed.ctes.clone();
+    let discovered = bind_select(typed, catalog, &outer, context)?;
     let mut fields = Vec::new();
     source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
     refuse_repeated_target(&fields, table, qualifier)?;

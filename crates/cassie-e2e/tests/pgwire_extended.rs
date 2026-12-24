@@ -24,6 +24,9 @@ mod extended_ddl_forms;
 #[path = "pgwire_extended/ddl/quoted_schema_names.rs"]
 mod quoted_schema_names;
 
+#[path = "pgwire_extended/ddl/inline_references.rs"]
+mod inline_references;
+
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 

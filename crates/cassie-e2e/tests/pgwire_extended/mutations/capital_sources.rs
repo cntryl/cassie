@@ -37,6 +37,25 @@ const BESIDE: [Case; 9] = [
     ("DELETE FROM held USING \"Cap\", other WHERE held.id = \"Cap\".id AND other.id = held.id AND \"Cap\".n > 150", "1:1 3:3"),
 ];
 
+/// One table with capitals whose columns are named by schema or in quotes. Row 3
+/// has no match, so a name that reads the target instead changes it too.
+const SPELLED: [Case; 14] = [
+    ("DELETE FROM held USING public.\"Cap\" WHERE held.id = public.\"Cap\".id", "3:3"),
+    ("DELETE FROM \"public\".\"held\" USING \"public\".\"Cap\" WHERE \"public\".\"held\".\"id\" = \"public\".\"Cap\".\"id\"", "3:3"),
+    ("DELETE FROM held USING \"Cap\" WHERE \"held\".\"id\" = \"Cap\".\"id\" AND 1 = 1", "3:3"),
+    ("DELETE FROM held USING app.\"Up\" WHERE app.\"Up\".id = held.id", "3:3"),
+    ("DELETE FROM held USING public.\"View\" WHERE held.id = public.\"View\".id", "3:3"),
+    ("UPDATE held SET n = 0 FROM public.\"Cap\" WHERE public.\"Cap\".id = held.id", "1:0 2:0 3:3"),
+    ("UPDATE held SET n = public.\"Cap\".n FROM public.\"Cap\" WHERE held.id = public.\"Cap\".id", CHANGED),
+    ("UPDATE held SET n = \"Cap\".\"n\" FROM \"Cap\" WHERE held.id = \"Cap\".\"id\"", CHANGED),
+    ("MERGE INTO held USING public.\"Cap\" ON held.id = public.\"Cap\".id WHEN MATCHED THEN UPDATE SET n = public.\"Cap\".n", CHANGED),
+    ("UPDATE held SET n = (SELECT max(o.n) FROM other o WHERE o.id = public.\"Cap\".id) FROM public.\"Cap\" WHERE held.id = public.\"Cap\".id", "1:10 2:20 3:3"),
+    ("UPDATE held SET n = (SELECT max(\"Up\".n) + 1 FROM app.\"Up\" WHERE app.\"Up\".id = public.\"Cap\".id) FROM public.\"Cap\" WHERE held.id = public.\"Cap\".id", "1:101 2:201 3:3"),
+    ("DELETE FROM held USING public.\"Cap\", public.cap WHERE held.id = public.\"Cap\".id AND public.cap.id = 3", "3:3"),
+    ("UPDATE held SET n = public.cap.n FROM public.\"Cap\", public.cap WHERE held.id = public.\"Cap\".id AND public.cap.id = 3", "1:-3 2:-3 3:3"),
+    ("UPDATE held SET n = public.\"Cap\".n FROM cap, public.\"Cap\" WHERE held.id = public.\"Cap\".id AND cap.id = 3", CHANGED),
+];
+
 /// Two tables whose names differ only in case.
 const TWINS: [Case; 8] = [
     ("UPDATE held SET n = \"Cap\".n FROM \"Cap\", cap WHERE held.id = \"Cap\".id AND cap.id = held.id", CHANGED),
@@ -92,6 +111,18 @@ fn should_read_a_source_with_capitals_beside_another_source() {
 }
 
 #[test]
+fn should_read_a_source_with_capitals_by_every_spelling_of_its_columns() {
+    // Arrange
+    let writes = SPELLED.map(|(write, _)| write);
+
+    // Act
+    let found = after(&writes, "SELECT id, n FROM held ORDER BY id");
+
+    // Assert
+    assert_held(&SPELLED, found);
+}
+
+#[test]
 fn should_tell_sources_apart_by_the_case_of_their_names() {
     // Arrange
     let writes = TWINS.map(|(write, _)| write);
@@ -112,8 +143,18 @@ fn should_write_a_table_whose_name_differs_in_case_from_its_source() {
         "MERGE INTO \"Cap\" USING cap ON \"Cap\".id = cap.id \
          WHEN MATCHED THEN UPDATE SET n = \"Cap\".n + cap.n \
          WHEN NOT MATCHED THEN INSERT (id, n) VALUES (cap.id, cap.n)",
+        "UPDATE \"Cap\" SET n = public.cap.n FROM public.cap \
+         WHERE public.\"Cap\".id = public.cap.id - 1",
+        "DELETE FROM \"Cap\" USING cap WHERE public.\"Cap\".id = public.cap.id + 1",
     ];
-    let expected = ["1:-1 2:-2", "2:200", "1:99 2:198 3:-3"].map(rows);
+    let expected = [
+        "1:-1 2:-2",
+        "2:200",
+        "1:99 2:198 3:-3",
+        "1:-2 2:-3",
+        "1:100",
+    ]
+    .map(rows);
 
     // Act
     let found = after(&writes, "SELECT id, n FROM \"Cap\" ORDER BY id");

@@ -505,7 +505,10 @@ The code and its regressions are authored; they have not been compiled or execut
   `VALUES` with an alias. Such a row is a record that carries the names of its columns, so
   `row_to_json(x)` and `json_agg(x)` use them as keys. A column of that name wins. A table
   that an outer join may leave without a row gives NULL there; for another relation in that
-  place the row is `0A000`. A bare table name that is not a real column of that table, used
+  place the row is `0A000`. Two of these rows compare as records, in which a NULL field equals
+  a NULL field, in join conditions as in the other clauses; where one of them belongs to a
+  relation other than a table that an outer join may leave without a row, they compare column
+  by column, so a NULL field there gives NULL. A bare table name that is not a real column of that table, used
   over a single table in a set operation, `GROUP BY`, `HAVING` or `DISTINCT ON`, is `0A000`
   (PostgreSQL accepts these; Cassie reports the limit instead of a missing column).
 - Table DDL keeps the row type in sync: `ADD COLUMN`, `RENAME COLUMN`, `RENAME TO` and

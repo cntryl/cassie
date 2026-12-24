@@ -81,7 +81,16 @@ where
             }
             _ => Ok(None),
         };
-        if RowComparisonOp::from_binary(op).is_some() {
+        // Whole rows compare as values, in which a NULL field equals a NULL
+        // one. A derived row that an outer join may not find has no such
+        // value, so it compares column by column.
+        let has_no_value = |side: &Expr<A>| {
+            matches!(side, Expr::Column(name) if namespaces.iter().any(|namespace| {
+                namespace.nullable && !namespace.reserved_identity && namespace.is_called(name)
+            }))
+        };
+        if RowComparisonOp::from_binary(op).is_some() && (has_no_value(left) || has_no_value(right))
+        {
             if let (Some(left_fields), Some(right_fields)) = (
                 rows(left).map_err(convert_error)?,
                 rows(right).map_err(convert_error)?,

@@ -67,6 +67,7 @@ pub(super) fn allocate(
         column_names(&select.source, catalog, scope, &mut scalar_names);
     }
     rename_source(&mut select.source, &allocated);
+    rename_condition_rows(&mut select.source, &allocated, &scalar_names);
     rename_alias_references(select, &allocated, &scalar_names);
     // The fresh carriers no longer shadow original names at this scope; inner
     // scopes still shadow them according to the existing qualified-name laws.
@@ -240,6 +241,41 @@ fn scope_names(
             visible.extend(crate::catalog::qualifier_variants(name));
         }
         QuerySource::Values { .. } | QuerySource::SingleRow => {}
+    }
+}
+
+/// A bare alias in a join condition is the row of the renamed relation.
+fn rename_condition_rows(
+    source: &mut QuerySource,
+    aliases: &HashMap<String, String>,
+    scalar_names: &HashSet<String>,
+) {
+    fn visit(
+        expr: &Expr,
+        aliases: &HashMap<String, String>,
+        scalar_names: &HashSet<String>,
+    ) -> Expr {
+        if let Expr::Column(name) = expr {
+            if !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name)) {
+                if let Some(carrier) = aliases.get(name) {
+                    return Expr::Column(carrier.clone());
+                }
+            }
+        }
+        expr.map_children(|child| visit(child, aliases, scalar_names))
+    }
+    match source {
+        QuerySource::TableSample { source, .. } => {
+            rename_condition_rows(source, aliases, scalar_names);
+        }
+        QuerySource::Join {
+            left, right, on, ..
+        } => {
+            rename_condition_rows(left, aliases, scalar_names);
+            rename_condition_rows(right, aliases, scalar_names);
+            *on = visit(on, aliases, scalar_names);
+        }
+        _ => {}
     }
 }
 

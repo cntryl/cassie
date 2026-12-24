@@ -340,8 +340,9 @@ fn common(
     right: &TypedValue,
     session: &TemporalSession,
 ) -> Option<(TypedValue, TypedValue)> {
-    use TypedValue::{Date, Timestamp as Ts, TimestampTz as Tstz};
+    use TypedValue::{Date, Interval as Span, Time, Timestamp as Ts, TimestampTz as Tstz};
     let as_timestamp = |date: i32| date_to_timestamp(date).ok();
+    let since_midnight = |time: i64| Span(Interval::new(0, 0, time));
     let zoned = |local: i64| {
         if is_infinite_timestamp(local) {
             local
@@ -356,6 +357,8 @@ fn common(
         (Tstz(_), Date(date)) => (left.clone(), Tstz(zoned(as_timestamp(*date)?))),
         (Ts(local), Tstz(_)) => (Tstz(zoned(*local)), right.clone()),
         (Tstz(_), Ts(local)) => (left.clone(), Tstz(zoned(*local))),
+        (Time(time), Span(_)) => (since_midnight(*time), right.clone()),
+        (Span(_), Time(time)) => (left.clone(), since_midnight(*time)),
         _ if left.kind().is_some() && left.kind() == right.kind() => (left.clone(), right.clone()),
         _ => return None,
     })

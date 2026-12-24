@@ -100,6 +100,10 @@ OIDs and typmods. The pgwire
 regression `should_bind_temporal_zone_columns_with_native_metadata` exercises
 create, insert and readback for all four temporal families.
 
+As in PostgreSQL, a `time` compares with an `interval` as the interval since
+midnight, in conditions, lists, subqueries and joins:
+`time '10:00' = interval '10 hours'`. Such a comparison uses no index.
+
 Each statement installs a `TemporalSession` into its
 `QueryExecutionControls` (`CassieSession::with_statement_text`): input without
 an explicit zone, `timestamptz` output, calendar arithmetic and `now()` use

@@ -134,6 +134,7 @@ mod rollup_statements;
 mod session_constants;
 mod session_dependence;
 mod temporal_arrays;
+mod temporal_comparison;
 mod text_assignment;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;

@@ -644,6 +644,7 @@ fn validate_binary(
     }
     resolve_integer_operator(left, op, right, types)?;
     super::character_comparison::qualify(op, left, right, types);
+    super::temporal_comparison::qualify(op, left, right, types);
     Ok(())
 }
 

@@ -380,3 +380,6 @@ mod array_empty_null_scale;
 
 #[path = "sql_queries/types/temporal/text_clock_defaults.rs"]
 mod text_clock_defaults;
+
+#[path = "sql_queries/functions/string/pattern_extraction.rs"]
+mod pattern_extraction;

@@ -563,13 +563,13 @@ impl super::Cassie {
     ) -> Result<(), CassieError> {
         match item {
             SelectItem::Function { function, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 for expression in function.expressions() {
                     self.authorize_expression(session, context, expression)?;
                 }
             }
             SelectItem::WindowFunction { function, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 for expression in function
                     .args
                     .iter()
@@ -648,7 +648,7 @@ impl super::Cassie {
             }
             QuerySource::Subquery { select, .. } => self.authorize_select(session, context, select),
             QuerySource::TableFunction { function, form, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 if let Some(TableFunctionForm::GraphTable(table)) = form.as_deref() {
                     return self.authorize_graph_table(session, context, table);
                 }
@@ -683,7 +683,7 @@ impl super::Cassie {
         expression: &Expr,
     ) -> Result<(), CassieError> {
         if let Expr::Function(function) = expression {
-            self.authorize_function_call(session, context, &function.name)?;
+            self.authorize_function_call(session, &function.name)?;
         }
         if let Some(statement) = expression.subquery_statement() {
             self.authorize_non_admin_statement(session, context, &statement.statement)?;

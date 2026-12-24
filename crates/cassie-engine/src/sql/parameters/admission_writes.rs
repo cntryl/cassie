@@ -44,14 +44,14 @@ pub(super) fn delete_child(delete: &ast::DeleteStatement, index: usize) -> Optio
     }
 }
 
-pub(super) fn merge_child(merge: &ast::MergeStatement, index: usize) -> Option<Node<'_>> {
-    Some(match index {
+pub(super) fn merge_child(merge: &ast::MergeStatement, index: usize) -> Node<'_> {
+    match index {
         0 => Node::Ctes(&merge.ctes),
         1 => Node::Source(&merge.source.source),
         2 => Node::Expr(&merge.on),
         3 => Node::MergeClauses(&merge.clauses),
         _ => Node::Items(&merge.returning),
-    })
+    }
 }
 
 pub(super) fn merge_clause_child(clause: &ast::MergeClause, index: usize) -> Option<Node<'_>> {

@@ -473,7 +473,6 @@ impl Node<'_> {
                 ast::CteQuery::Recursive { .. } => 2,
             },
             Self::Expr(expr) => expr_children(expr),
-            Self::Function(_) => 3,
             Self::Graph(table) => table.expression_slots(),
             Self::Expressions(values) => values.len(),
             Self::Items(values) => values.len(),
@@ -492,7 +491,7 @@ impl Node<'_> {
             Self::ArrayTargets(values) => values.len(),
             Self::Subscripts(values) => subscript_count(values),
             Self::MergeClauses(values) => values.len(),
-            Self::MergeClause(_) => 3,
+            Self::Function(_) | Self::MergeClause(_) => 3,
         }
     }
 
@@ -630,7 +629,7 @@ fn query_child(query: &QueryStatement, index: usize) -> Option<Node<'_>> {
         QueryStatement::Insert(insert) => writes::insert_child(insert, index),
         QueryStatement::Update(update) => writes::update_child(update, index),
         QueryStatement::Delete(delete) => writes::delete_child(delete, index),
-        QueryStatement::Merge(merge) => writes::merge_child(merge, index),
+        QueryStatement::Merge(merge) => Some(writes::merge_child(merge, index)),
         // Preserve current count.rs ignored-DDL semantics exhaustively.
         QueryStatement::Show(_)
         | QueryStatement::Set(_)

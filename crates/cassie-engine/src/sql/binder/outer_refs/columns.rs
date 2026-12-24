@@ -263,6 +263,14 @@ impl Sources<'_> {
     /// own column `id` as the declared columns, so that no row identity is
     /// passed on beside that column. Returns whether it did.
     pub(super) fn list_starred_columns(&self, select: &mut SelectStatement) -> bool {
+        // Most lists name no `id`, which needs no look at the catalog.
+        if !select
+            .projection
+            .iter()
+            .any(|item| label(item) == LEGACY_ID_COLUMN)
+        {
+            return false;
+        }
         let relations = self.selected(select);
         if !select
             .projection

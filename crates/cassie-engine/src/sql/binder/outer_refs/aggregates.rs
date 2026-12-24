@@ -107,7 +107,8 @@ impl Walk<'_> {
         call: &mut FunctionCall,
         local: &Level,
     ) -> Result<(), CassieError> {
-        if !is_aggregate_function(&call.name) {
+        // At the top level there is no enclosing query it could belong to.
+        if self.enclosing.is_empty() || !is_aggregate_function(&call.name) {
             return call
                 .expressions_mut()
                 .try_for_each(|expr| self.expr(expr, local));

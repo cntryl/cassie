@@ -47,11 +47,7 @@ impl Drop for Directory {
 
 /// Rewrites the record of the view `name` as an earlier version wrote it.
 fn age_view(cassie: &Cassie, name: &str) {
-    let mut view = cassie
-        .midge
-        .get_view(name)
-        .expect("view metadata")
-        .expect("view");
+    let mut view = cassie.catalog.get_view(name).expect("view");
     view.definition_semantics_version = EARLIER_VERSION;
     cassie.midge.put_view(&view).expect("store an earlier view");
     cassie.catalog.register_view(view);
@@ -85,11 +81,7 @@ fn without_version(record: &impl serde::Serialize) -> serde_json::Value {
 }
 
 fn age_function(cassie: &Cassie, name: &str) {
-    let function = cassie
-        .midge
-        .get_function(name)
-        .expect("function metadata")
-        .expect("function");
+    let function = cassie.catalog.get_function(name).expect("function");
     let function: cassie::catalog::FunctionMeta =
         serde_json::from_value(without_version(&function)).expect("earlier function");
     cassie
@@ -100,11 +92,7 @@ fn age_function(cassie: &Cassie, name: &str) {
 }
 
 fn age_procedure(cassie: &Cassie, name: &str) {
-    let procedure = cassie
-        .midge
-        .get_procedure(name)
-        .expect("procedure metadata")
-        .expect("procedure");
+    let procedure = cassie.catalog.get_procedure(name).expect("procedure");
     let procedure: cassie::catalog::ProcedureMeta =
         serde_json::from_value(without_version(&procedure)).expect("earlier procedure");
     cassie

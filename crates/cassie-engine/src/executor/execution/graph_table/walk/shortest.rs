@@ -6,6 +6,8 @@
 //! the first `k` are extended. A later one is longer or sorts later, and every ending it
 //! could have is also an ending of the `k` before it, so no selector would keep it.
 //!
+//! An edge is thus followed at most `k` times for each hop number up to the lower bound.
+//!
 //! [`limit`] names the patterns for which this holds. All others keep the full search.
 
 use std::collections::HashMap;
@@ -123,7 +125,9 @@ impl Walk<'_> {
                 let bytes = hops.capacity() * size_of::<Hop>();
                 grow_vec(&mut arrivals, hops.len(), &mut memory)?;
                 for hop in hops {
-                    if self.mode_allows_after(&levels.nodes, next, &hop) {
+                    // The place of a vertex that is already on the path is taken, so a
+                    // mode needs no other check than for an end at the start.
+                    if self.mode != GraphPathMode::Acyclic || hop.to != self.vertices[0] {
                         arrivals.push(Arrival { from: next, hop });
                     }
                 }
@@ -139,6 +143,7 @@ impl Walk<'_> {
             });
             let mut last = None;
             for Arrival { from, hop } in arrivals {
+                self.env.controls.check_interruption()?;
                 if last != Some((hop.edge, hop.direction)) {
                     last = Some((hop.edge, hop.direction));
                     paths += 1;
@@ -187,35 +192,6 @@ impl Walk<'_> {
                 hops: 0,
                 ..node
             };
-        }
-    }
-
-    /// Whether the mode allows `hop` after the path of `nodes[from]`.
-    fn mode_allows_after(&self, nodes: &[Node], from: usize, hop: &Hop) -> bool {
-        if self.mode == GraphPathMode::Walk {
-            return true;
-        }
-        let start = self.vertices[0];
-        if self.mode == GraphPathMode::Simple
-            && nodes[from].taken.is_some()
-            && nodes[from].vertex == start
-        {
-            return false;
-        }
-        let mut node = &nodes[from];
-        loop {
-            let Some((before, edge, _)) = node.taken else {
-                return self.mode != GraphPathMode::Acyclic || hop.to != start;
-            };
-            let repeats = if self.mode == GraphPathMode::Trail {
-                edge == hop.edge
-            } else {
-                node.vertex == hop.to
-            };
-            if repeats {
-                return false;
-            }
-            node = &nodes[before];
         }
     }
 

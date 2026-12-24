@@ -382,11 +382,13 @@ The selected semantics are:
   `ANY SHORTEST` returns one per pair, before the graph-pattern `WHERE` filters
   them. `ORDER BY` is still needed to order result rows.
 * A shortest selector is searched level by level, by hop count (#2062). Of the paths that
-  reach one vertex at one point of the pattern, only the first k are followed further. An
-  edge is followed at most k times for each start vertex and point of the pattern, so
-  `ANY SHORTEST` over one quantified edge follows each edge about once. The result is that
-  of the full search. The full search, whose cost grows with the number of paths, is kept
-  for these shapes:
+  reach one vertex at one point of the pattern, only the first k are followed further. A
+  point is an edge pattern together with the number of hops taken in it, counted up to its
+  lower bound. For each start vertex, an edge pattern with the lower bound m thus follows
+  one edge at most `k * (m + 1)` times, and twice that when it is undirected. The number of
+  paths does not matter. The search keeps the paths that it follows, so a very large k can
+  need more memory than the full search. The result is that of the full search. The full
+  search, whose cost grows with the number of paths, is kept for these shapes:
   * two or more edges of variable length in one path pattern;
   * an inline predicate that reads another pattern variable;
   * a repeated edge variable, or a repeated vertex variable other than the start vertex;
@@ -787,8 +789,9 @@ model, fallback rules and read bounds are specified in `docs/performance-contrac
   neighbourhood expansion; depth `n` over a path costs `n` expansions and `n` admitted
   edges; unreachable edges cost nothing; a hub is paid for once when the traversal reaches
   it and not at all when it is not reached. A weighted search over integer weights expands
-  no vertex whose path costs more than `max_cost`: with unit weights and `max_cost => 1`,
-  a source with `f` neighbours costs `1 + f` expansions, whatever `max_hops` allows.
+  no vertex whose path costs more than `max_cost`: with unit weights, `max_cost => 1` and
+  direction `out`, a source with `f` neighbours other than the target costs `1 + f`
+  expansions for every `max_hops` of 2 or more.
   Evidence: `tests/graph_table/cost_curves.rs`
   and `tests/graph_weighted/cost_curves.rs`. Timing criteria stay open: the machine is never
   quiet, so no p95 is recorded or claimed.

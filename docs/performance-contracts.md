@@ -378,6 +378,26 @@ under #769 CON-05.
 
 Inner-join planning selects the exact minimum-cost relation order through eight relations and uses deterministic greedy expansion above eight. For five through eight relations with no usable distinct-count selectivity, the planner orders positive row counts directly. It preserves lexical and input-order ties, including when all costs saturate. The other exact cases continue to enumerate candidate orders. The `exhaustive` EXPLAIN label continues to describe exact order selection. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
 
+### Ordered pages from scalar indexes
+
+For a query ordered by `created_at DESC, id DESC`, the predicate
+`created_at < t OR (created_at = t AND id < n)` implies `created_at <= t`.
+When the index has both keys after its equality prefix, Cassie reads the
+matching part of the tie first (`created_at = t AND id < n`), then continues
+at `created_at < t` only if needed. Ascending pages use the opposite bounds.
+The same rule applies to supported two-field row comparisons with strict
+inequality. Both reads use the statement snapshot and the original SQL
+filter. A partial index still needs its predicate proved by the query.
+
+This shortcut requires matching directions and exact integer or timestamp
+keys with an integer second key. The date key layout orders BC dates and
+expanded years by time. If the bounds, key order or null coverage cannot be
+proved, the ordinary candidate or table read applies. Sparse filters can
+also cause an ordered walk to stop and use that fallback.
+
+`EXPLAIN ANALYZE` reports the actual read path, fallback reason and number
+of index entries visited for the ordered page, including abandoned probes.
+
 ### Ordered partial-index reads with unique dimension joins
 
 A covering scalar btree can supply a tenant equality prefix and a requested

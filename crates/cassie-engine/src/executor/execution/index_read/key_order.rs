@@ -6,12 +6,14 @@ use cassie_planner::physical::ScalarIndexPlanShape;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::ScalarIndexScanHit;
 
-/// Integer, boolean and text keys have exact order encodings. Unconstrained timestamp order keys
-/// require an additional read proof because BC and expanded years also have legal stored text.
+/// Startup and restore rekey older layouts before catalog publication, and
+/// new indexes require the date-key layout. Direct ordered pages can use that
+/// order for BC and expanded years. Ordered joins retain their prefix proof.
 pub(super) fn timestamp_fields(
     cassie: &Cassie,
     index: &IndexMeta,
     shape: &ScalarIndexPlanShape,
+    ordered_join: bool,
 ) -> Option<Vec<String>> {
     if !index.expressions.is_empty() {
         return None;
@@ -39,7 +41,9 @@ pub(super) fn timestamp_fields(
                 if position >= shape.equality_prefix_len
                     && shape.range_field_index != Some(position) =>
             {
-                timestamps.push(field);
+                if ordered_join {
+                    timestamps.push(field);
+                }
             }
             _ => return None,
         }

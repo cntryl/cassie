@@ -296,7 +296,8 @@ fn should_not_write_the_document_of_a_rollup_row_as_text() {
     };
     let query =
         "SELECT time_bucket('1 hour', at), g ->> 'f1', g -> 'f2' ->> 'v', COUNT(*) AS total \
-                 FROM events GROUP BY time_bucket('1 hour', at), g";
+                 FROM events GROUP BY time_bucket('1 hour', at), g \
+                 ORDER BY g ->> 'f3'";
     run("CREATE TABLE events (id BIGINT PRIMARY KEY, at TIMESTAMP, g JSONB)");
     run(&format!(
         "INSERT INTO events VALUES (1, '2026-01-01T00:10:00', '{}')",

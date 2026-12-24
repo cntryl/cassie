@@ -409,7 +409,7 @@ pub(super) fn try_execute_rollup_query(
             params,
             user_functions,
             search_context: None,
-            session: None,
+            session,
         };
         batches = sort::sort_batches_with_controls(batches, &eval, controls)?;
     }

@@ -1,5 +1,24 @@
 use super::*;
 
+/// The rows that `sql` returns, as the server writes them.
+async fn text_rows(client: &tokio_postgres::Client, sql: &str) -> Vec<String> {
+    match client.simple_query(sql).await {
+        Ok(messages) => messages
+            .iter()
+            .filter_map(|message| match message {
+                tokio_postgres::SimpleQueryMessage::Row(row) => Some(
+                    (0..row.len())
+                        .map(|index| row.get(index).unwrap_or("NULL"))
+                        .collect::<Vec<_>>()
+                        .join("|"),
+                ),
+                _ => None,
+            })
+            .collect(),
+        Err(error) => vec![error.to_string()],
+    }
+}
+
 #[test]
 fn should_create_table_as_an_existing_table_with_column_names() {
     // Arrange
@@ -238,5 +257,135 @@ fn should_reject_unsupported_ctas_access_methods_without_creating_a_table() {
         server.shutdown(connection).await;
         assert_eq!(sqlstate, Some("0A000"));
         assert_eq!(relation_count.get::<_, i64>(0), 0);
+    });
+}
+
+#[test]
+fn should_create_table_as_from_a_with_query() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("ctas_with_query").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_with_source (k INT PRIMARY KEY)",
+                "INSERT INTO compat_ctas_with_source VALUES (1), (2)",
+            ],
+        )
+        .await
+        .expect("create and seed a CTAS source");
+
+        // Act
+        let created = execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_with AS \
+                 WITH c AS (SELECT k FROM compat_ctas_with_source) SELECT k FROM c",
+                "CREATE TABLE IF NOT EXISTS compat_ctas_with AS \
+                 WITH c AS (SELECT k FROM compat_ctas_with_source) SELECT k FROM c",
+                "CREATE TABLE compat_ctas_recursive (x) AS \
+                 WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 4) \
+                 SELECT n FROM c",
+                "CREATE TABLE compat_ctas_with_empty AS \
+                 WITH c AS (SELECT k FROM compat_ctas_with_source) SELECT k FROM c \
+                 WITH NO DATA",
+            ],
+        )
+        .await;
+        let copied = text_rows(&client, "SELECT k FROM compat_ctas_with ORDER BY k").await;
+        let recursive = text_rows(&client, "SELECT x FROM compat_ctas_recursive ORDER BY x").await;
+        let empty = text_rows(&client, "SELECT count(*) FROM compat_ctas_with_empty").await;
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(created.is_ok(), "{created:?}");
+        assert_eq!(copied, ["1", "2"]);
+        assert_eq!(recursive, ["1", "2", "3", "4"]);
+        assert_eq!(empty, ["0"]);
+    });
+}
+
+#[test]
+fn should_create_table_as_from_a_parenthesized_query() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("ctas_parenthesized_query").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_paren_source (k INT PRIMARY KEY)",
+                "INSERT INTO compat_ctas_paren_source VALUES (1), (2)",
+            ],
+        )
+        .await
+        .expect("create and seed a CTAS source");
+
+        // Act
+        let created = execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_paren AS (SELECT k FROM compat_ctas_paren_source)",
+                "CREATE TABLE compat_ctas_nested AS ((SELECT k FROM compat_ctas_paren_source))",
+                "CREATE TABLE compat_ctas_union AS \
+                 (SELECT k FROM compat_ctas_paren_source) UNION ALL \
+                 (SELECT k + 10 FROM compat_ctas_paren_source) WITH DATA",
+            ],
+        )
+        .await;
+        let single = text_rows(&client, "SELECT k FROM compat_ctas_paren ORDER BY k").await;
+        let nested = text_rows(&client, "SELECT k FROM compat_ctas_nested ORDER BY k").await;
+        let union = text_rows(&client, "SELECT count(*), sum(k) FROM compat_ctas_union").await;
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(created.is_ok(), "{created:?}");
+        assert_eq!(single, ["1", "2"]);
+        assert_eq!(nested, ["1", "2"]);
+        assert_eq!(union, ["4|26"]);
+    });
+}
+
+#[test]
+fn should_report_the_query_error_of_create_table_as() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("ctas_query_error").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &["CREATE TABLE compat_ctas_error_source (k INT PRIMARY KEY)"],
+        )
+        .await
+        .expect("create a CTAS source");
+
+        // Act
+        let mut failures = Vec::new();
+        for query in [
+            "WITH c AS (SELECT k FROM compat_ctas_error_source) SELECT missing FROM c",
+            "(SELECT missing FROM compat_ctas_error_source)",
+        ] {
+            let failed = client
+                .batch_execute(&format!("CREATE TABLE compat_ctas_error AS {query}"))
+                .await
+                .expect_err("the query names a column that does not exist");
+            let error = db_error(&failed);
+            failures.push((error.code().code().to_owned(), error.message().to_owned()));
+        }
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        for (sqlstate, message) in failures {
+            assert_eq!(sqlstate, "42703", "{message}");
+            assert!(message.contains("missing"), "{message}");
+            assert!(!message.contains("INSERT"), "{message}");
+        }
     });
 }

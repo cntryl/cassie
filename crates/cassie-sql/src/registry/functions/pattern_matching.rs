@@ -75,6 +75,42 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         FunctionArity::Range { min: 3, max: 6 },
         FunctionReturnType::Text,
     ),
+    scalar(
+        FunctionId::RegexpMatch,
+        "regexp_match",
+        FunctionArity::Range { min: 2, max: 3 },
+        FunctionReturnType::TextArray,
+    ),
+    scalar(
+        FunctionId::RegexpMatch,
+        "pg_catalog.regexp_match",
+        FunctionArity::Range { min: 2, max: 3 },
+        FunctionReturnType::TextArray,
+    ),
+    scalar(
+        FunctionId::RegexpSplitToArray,
+        "regexp_split_to_array",
+        FunctionArity::Range { min: 2, max: 3 },
+        FunctionReturnType::TextArray,
+    ),
+    scalar(
+        FunctionId::RegexpSplitToArray,
+        "pg_catalog.regexp_split_to_array",
+        FunctionArity::Range { min: 2, max: 3 },
+        FunctionReturnType::TextArray,
+    ),
+    scalar(
+        FunctionId::RegexpSubstr,
+        "regexp_substr",
+        FunctionArity::Range { min: 2, max: 6 },
+        FunctionReturnType::Text,
+    ),
+    scalar(
+        FunctionId::RegexpSubstr,
+        "pg_catalog.regexp_substr",
+        FunctionArity::Range { min: 2, max: 6 },
+        FunctionReturnType::Text,
+    ),
 ];
 
 #[cfg(test)]

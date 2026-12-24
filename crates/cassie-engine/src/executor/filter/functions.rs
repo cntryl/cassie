@@ -159,6 +159,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                     )
                 })
                 .or_else(|| catalog_sizes::evaluate(local, args))
+                .or_else(|| regex_functions::evaluate_substring(local, args, controls))
                 .or_else(|| text_selection::evaluate(local, args))
                 .or_else(|| {
                     crate::sql::functions::function(name)

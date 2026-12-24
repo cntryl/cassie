@@ -70,6 +70,14 @@ impl Regex {
         }
     }
 
+    /// The number of parenthesized subexpressions.
+    pub fn capture_groups(&self) -> usize {
+        match self {
+            Self::Native(regex) => regex.regex.capture_groups(),
+            Self::Constraint(regex) => regex.capture_groups(),
+        }
+    }
+
     pub fn search_captures(
         &self,
         input: &Input<'_>,

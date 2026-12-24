@@ -62,12 +62,6 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
     };
     Some((|| {
         require_arg_count_range(name, args, range)?;
-        if name == "substring" && matches!(args.get(1), Some(Value::String(_))) {
-            return Err(CassieError::Unsupported(
-                "regexp SUBSTRING remains pending under #803".into(),
-            )
-            .into());
-        }
         // These PostgreSQL builtins are strict, including error-producing inputs.
         if args.iter().any(|value| matches!(value, Value::Null)) {
             return Ok(Value::Null);

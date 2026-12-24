@@ -22,6 +22,9 @@ pub(super) fn evaluate_expression<R: crate::executor::batch::RowAccess + ?Sized>
         FunctionId::RegexpLike
             | FunctionId::RegexpCount
             | FunctionId::RegexpReplace
+            | FunctionId::RegexpMatch
+            | FunctionId::RegexpSplitToArray
+            | FunctionId::RegexpSubstr
             | FunctionId::SimilarToEscape
             | FunctionId::QuantifiedPattern
     ) {
@@ -46,4 +49,29 @@ pub(super) fn evaluate(
 ) -> Option<Result<Value, QueryError>> {
     cassie_expressions::regex::evaluate(function, arguments, controls)
         .map(|result| result.map_err(QueryError::from))
+}
+
+/// `substring(string FROM pattern)`, which a text second argument selects.
+pub(super) fn evaluate_substring(
+    name: &str,
+    arguments: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Option<Result<Value, QueryError>> {
+    if name != "substring" {
+        return None;
+    }
+    match arguments {
+        [Value::Null, Value::String(_), ..] | [_, Value::String(_), Value::Null] => {
+            Some(Ok(Value::Null))
+        }
+        [Value::String(input), Value::String(pattern)] => Some(
+            cassie_expressions::regex::substring_by_pattern(input, pattern, controls)
+                .map_err(QueryError::from),
+        ),
+        [_, Value::String(_), _] => Some(Err(cassie_runtime::CassieError::Unsupported(
+            "substring with a SIMILAR pattern and an escape character is not supported".into(),
+        )
+        .into())),
+        _ => None,
+    }
 }

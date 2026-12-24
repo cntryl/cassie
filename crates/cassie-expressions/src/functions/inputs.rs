@@ -236,6 +236,12 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::RegexpLike => Some(FunctionInputSignature::Positional(&[25, 25, 25])),
         FunctionId::RegexpCount => Some(FunctionInputSignature::Positional(&[25, 25, 23, 25])),
         FunctionId::RegexpReplace => Some(FunctionInputSignature::RegexpReplace),
+        FunctionId::RegexpMatch | FunctionId::RegexpSplitToArray => {
+            Some(FunctionInputSignature::Positional(&[25, 25, 25]))
+        }
+        FunctionId::RegexpSubstr => Some(FunctionInputSignature::Positional(&[
+            25, 25, 23, 23, 25, 23,
+        ])),
         _ => None,
     }
 }

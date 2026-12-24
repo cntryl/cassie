@@ -147,6 +147,12 @@ mod sql_nested_outer_references;
 #[path = "sql_queries/relations/outer_id_references.rs"]
 mod outer_id_references;
 
+#[path = "sql_queries/relations/outer_aggregate_references.rs"]
+mod outer_aggregate_references;
+
+#[path = "sql_queries/relations/declared_id_sources.rs"]
+mod declared_id_sources;
+
 #[path = "sql_queries/relations/case_twin_outer_references.rs"]
 mod case_twin_outer_references;
 
@@ -293,6 +299,9 @@ mod column_list_rows;
 
 #[path = "sql_queries/relations/older_definitions.rs"]
 mod older_definitions;
+
+#[path = "sql_queries/relations/older_subquery_definitions.rs"]
+mod older_subquery_definitions;
 
 #[path = "sql_queries/joins/qualified_names.rs"]
 mod qualified_join_names;

@@ -206,6 +206,10 @@ impl SearchTermStats {
         &self.term_counts
     }
 
+    pub(crate) fn doc_length(&self) -> usize {
+        self.doc_length
+    }
+
     pub(crate) fn from_persisted(
         doc_length: usize,
         term_counts: &std::collections::BTreeMap<String, usize>,

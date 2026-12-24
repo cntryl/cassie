@@ -66,6 +66,7 @@ Recorded in `vector_filtered.fallback_reasons` and, for the attempted ANN index,
 | `ann-candidate-cap` | The window reached `adaptive_max` without enough eligible rows. |
 | `ann-<index reason>` | The index declined (`missing-graph`, `stale-graph`, `missing-training`, ...). |
 | `concurrent-source-change` | The collection generation moved, or a candidate row vanished. |
+| `candidate-budget` | Hybrid only: the postings do not fit in the query memory budget. The row scan answers. |
 | `transaction-overlay` / `transaction-overlay-exact` | The session has uncommitted changes to the collection. Hybrid and vector use their existing exact paths. |
 | `missing-text-index`, `invalid-text-artifact`, `missing-candidate-row` | Hybrid only: the existing bounded or exact path runs. |
 
@@ -87,10 +88,17 @@ The candidate count is capped by `adaptive_max`. The rows are fetched and scored
 and only the best ids are kept, so the query memory budget is charged for the postings of the
 matches and for the row being scored, not for every match. A statement reads every text match,
 also when the vector part is the selective one, so its time grows with the number of matches and
-a vector index does not shorten it. Beyond the cap, and for the other fallback reasons above, the exact row scan
-answers; `EXPLAIN ANALYZE` reports it as `hybrid_fallback=<reason>` (`candidate-budget`,
+a vector index does not shorten it. Beyond the cap, when the postings do not fit in the query
+memory budget, and for the other fallback reasons above, the exact row scan answers;
+`EXPLAIN ANALYZE` reports it as `hybrid_fallback=<reason>` (`candidate-budget`,
 `unsupported-filter`, `missing-text-index`, `invalid-text-artifact`, `missing-candidate-row`,
 `transaction-overlay`).
+
+The row scan returns the same rows in the same order. It reads every row of the table but holds
+one at a time and the best ids, so its memory grows with `OFFSET + LIMIT` and not with the
+matches. For `candidate-budget` it scores with the statistics of the text index; otherwise it
+reads the text column once more beforehand to count them. An `unsupported-filter` statement takes
+the ordinary query path instead, which holds the rows.
 
 ## Result and safety invariants
 

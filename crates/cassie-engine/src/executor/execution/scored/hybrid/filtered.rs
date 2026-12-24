@@ -17,7 +17,7 @@ use super::super::fulltext_filtered_topk::{conjuncts, intersect_scalar_conjuncts
 use super::super::{search_predicate_args_with_params, HybridTopKSpec};
 use super::{
     filter, is_query_control_error, persisted_search_context, rank_hybrid_candidate_rows,
-    BoundedHybridContext, Cassie, CassieSession, HybridCandidateFetch, HybridSelection,
+    BoundedHybridContext, Cassie, CassieSession, HybridRequest, HybridSelection,
     HybridSelectionDiagnostics, QueryError, Value,
 };
 use crate::runtime::FilteredVectorWork;
@@ -142,6 +142,9 @@ pub(super) fn filtered_hybrid_rows(
         controls,
     ) {
         Ok(candidates) => candidates,
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => {
+            return Ok(decline(cassie, "candidate-budget"));
+        }
         Err(error) if is_query_control_error(&error) => return Err(QueryError::from(error)),
         Err(_) => return Ok(decline(cassie, "invalid-text-artifact")),
     };
@@ -155,15 +158,15 @@ pub(super) fn filtered_hybrid_rows(
     let mut residual_spec = spec.clone();
     residual_spec.filter = Some(residual_filter);
     let selection = rank_hybrid_candidate_rows(
-        &HybridCandidateFetch {
+        HybridRequest {
             cassie,
             session,
             spec: &residual_spec,
             context,
-            posting_reads: text_candidates.posting_block_reads,
             controls,
         },
         stats.keys(),
+        text_candidates.posting_block_reads,
         search_context,
         diagnostics,
     )?;

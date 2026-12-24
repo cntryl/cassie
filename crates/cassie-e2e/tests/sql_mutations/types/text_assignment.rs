@@ -328,3 +328,70 @@ fn should_assign_a_plain_literal_in_a_conflict_update() {
     // Assert
     assert_eq!(rows, vec![vec![Value::Int64(7), text("{1,2}")]]);
 }
+
+fn documents(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE src (j JSONB)",
+            "INSERT INTO src VALUES ('{\"a\": {\"k\": 1}, \"s\": \"x\"}')",
+            "CREATE TABLE out (k INT PRIMARY KEY, n TEXT)",
+            "INSERT INTO out VALUES (1, 'o')",
+        ],
+    )
+}
+
+#[test]
+fn should_store_a_computed_document_as_its_text() {
+    // Arrange
+    let fixture = documents("text-assignment-document");
+    let writes = [
+        "UPDATE out SET n = coalesce(src.j -> 'a', '{}'::jsonb) FROM src",
+        "UPDATE out SET n = (SELECT j -> 'a' FROM src)",
+        "UPDATE out SET n = (SELECT j -> 's' FROM src)",
+        "UPDATE out SET n = CASE WHEN k = 1 THEN '[1,2]'::jsonb END",
+        "INSERT INTO out VALUES (1, 'x') ON CONFLICT (k) DO UPDATE \
+         SET n = (SELECT j - 's' FROM src)",
+        "UPDATE out SET n = src.j -> 's' FROM src",
+        "UPDATE out SET n = to_jsonb('5'::text)",
+    ];
+
+    // Act
+    let found = writes.map(|sql| {
+        run(&fixture, &[sql]);
+        fixture.rows("SELECT n FROM out")
+    });
+
+    // Assert
+    let expected = [
+        "{\"k\": 1}",
+        "{\"k\": 1}",
+        "\"x\"",
+        "[1, 2]",
+        "{\"a\": {\"k\": 1}}",
+        "\"x\"",
+        "\"5\"",
+    ]
+    .map(|value| vec![vec![text(value)]]);
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_cast_a_computed_document_to_its_text() {
+    // Arrange
+    let fixture = documents("text-assignment-document-cast");
+    let queries = [
+        "SELECT coalesce(j -> 'a', '{}'::jsonb)::text FROM src",
+        "SELECT (SELECT j -> 's' FROM src)::text",
+        "SELECT coalesce(NULL::jsonb, 'null'::jsonb)::text",
+        "SELECT (j -> 'a')::text FROM src",
+    ];
+
+    // Act
+    let found = queries.map(|sql| fixture.rows(sql));
+
+    // Assert
+    let expected =
+        ["{\"k\": 1}", "\"x\"", "null", "{\"k\": 1}"].map(|value| vec![vec![text(value)]]);
+    assert_eq!(found, expected);
+}

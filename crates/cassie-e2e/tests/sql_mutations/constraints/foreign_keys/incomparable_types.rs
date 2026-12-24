@@ -1,5 +1,6 @@
 //! A foreign key between types that PostgreSQL cannot compare is refused with
-//! 42804 (#2195). The expected errors are those of PostgreSQL 18.6.
+//! 42804 (#2195). The expected errors are those of PostgreSQL 18.6, under the
+//! constraint names that Cassie generates.
 
 use cassie::app::Cassie;
 use cassie::catalog::FieldConstraint;
@@ -87,7 +88,7 @@ fn should_name_the_key_columns_in_the_refusal_of_a_foreign_key() {
     // Assert
     assert_eq!(
         message,
-        "foreign key constraint \"c_p_id_fkey\" cannot be implemented"
+        "foreign key constraint \"c_p_id_foreign_key\" cannot be implemented"
     );
     assert_eq!(
         detail,

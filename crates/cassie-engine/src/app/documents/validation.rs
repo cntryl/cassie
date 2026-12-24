@@ -437,17 +437,28 @@ impl Cassie {
         payload: &serde_json::Value,
         constraints: &[FieldConstraint],
     ) -> Result<(), CassieError> {
+        let schema = self.catalog.get_schema(collection);
+        Self::validate_row_constraints_in(schema.as_ref(), collection, payload, constraints)
+    }
+
+    /// The NOT NULL and CHECK constraints of one row whose columns have the
+    /// types of `schema`.
+    pub(crate) fn validate_row_constraints_in(
+        schema: Option<&crate::catalog::CollectionSchema>,
+        collection: &str,
+        payload: &serde_json::Value,
+        constraints: &[FieldConstraint],
+    ) -> Result<(), CassieError> {
         let object = payload
             .as_object()
             .ok_or_else(|| Self::type_input_error("document", payload))?;
-        let schema = self.catalog.get_schema(collection);
 
         crate::sql::definition_guard::constraints(constraints)?;
         for constraint in constraints {
             let existing = object.get(&constraint.field);
 
             if (constraint.not_null || constraint.primary_key)
-                && crate::app::field_value_is_sql_null(existing, schema.as_ref(), &constraint.field)
+                && crate::app::field_value_is_sql_null(existing, schema, &constraint.field)
             {
                 let constraint_name = if constraint.primary_key {
                     Some(crate::catalog::generated_constraint_name(
@@ -472,7 +483,7 @@ impl Cassie {
             }
 
             if let Some(check) = &constraint.check {
-                if !Self::satisfies_column_check(schema.as_ref(), existing, check)? {
+                if !Self::satisfies_column_check(schema, existing, check)? {
                     return Err(CassieError::CheckViolation {
                         table: collection.to_string(),
                         column: check.field.clone(),

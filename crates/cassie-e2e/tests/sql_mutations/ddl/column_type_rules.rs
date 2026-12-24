@@ -156,7 +156,7 @@ fn should_refuse_a_foreign_key_between_types_that_do_not_compare() {
             "type-rules-keys",
             &[
                 &format!("CREATE TABLE parent (id {key} PRIMARY KEY)"),
-                &format!("CREATE TABLE child (p {key} REFERENCES parent (id))"),
+                &format!("CREATE TABLE child (p {key} REFERENCES parent(id))"),
             ],
         );
 
@@ -182,7 +182,7 @@ fn should_keep_a_foreign_key_between_types_that_compare() {
             "type-rules-keys",
             &[
                 &format!("CREATE TABLE parent (id {key} PRIMARY KEY)"),
-                &format!("CREATE TABLE child (p {key} REFERENCES parent (id))"),
+                &format!("CREATE TABLE child (p {key} REFERENCES parent(id))"),
             ],
         );
 
@@ -199,7 +199,7 @@ fn should_refuse_a_type_that_a_self_referencing_key_cannot_compare() {
     // Arrange
     let fixture = sql_fixture(
         "type-rules-self",
-        &["CREATE TABLE staff (id INT PRIMARY KEY, boss INT REFERENCES staff (id))"],
+        &["CREATE TABLE staff (id INT PRIMARY KEY, boss INT REFERENCES staff(id))"],
     );
 
     // Act

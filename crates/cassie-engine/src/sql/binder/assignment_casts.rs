@@ -129,3 +129,44 @@ pub(crate) fn timestamp_array(data_type: &DataType) -> bool {
         DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. })
     ))
 }
+
+/// Whether the type, or the domain's base, holds characters.
+pub(crate) fn character_type(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    )
+}
+
+/// Whether a foreign key of type `referencing` can compare with a key of type
+/// `referenced`: PostgreSQL needs an equality operator of the key's family, at
+/// most after an implicit cast of the referencing value.
+pub(crate) fn foreign_key_comparable(referencing: &DataType, referenced: &DataType) -> bool {
+    use Family::{Date, Integer, Interval, Numeric, Time, TimeTz, Timestamp, TimestampTz};
+    let (from, to) = (referencing.flattened(), referenced.flattened());
+    if from == to || (character_type(from) && character_type(to)) {
+        return true;
+    }
+    if let (DataType::Array(from), DataType::Array(to)) = (from, to) {
+        return discriminant(from.flattened()) == discriminant(to.flattened());
+    }
+    let float = |data_type: &DataType| {
+        matches!(
+            data_type,
+            DataType::Float | DataType::Extended(ExtendedType::Real)
+        )
+    };
+    match (family(from), family(to)) {
+        (Some(Integer), Some(Numeric | Family::ObjectId))
+        | (Some(Date | Timestamp | TimestampTz), Some(Date | Timestamp | TimestampTz))
+        | (Some(Time), Some(TimeTz | Interval)) => true,
+        // A float has no implicit cast to numeric.
+        (Some(Numeric), Some(Numeric)) => float(to) || !float(from),
+        (Some(Family::MacAddress), Some(Family::MacAddress)) => {
+            matches!(to, DataType::Extended(ExtendedType::Macaddr8))
+        }
+        (Some(left), Some(right)) => left == right,
+        (None, None) => discriminant(from) == discriminant(to),
+        _ => false,
+    }
+}

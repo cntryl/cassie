@@ -3,7 +3,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
-use crate::app::{Cassie, CassieSession};
+use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::IndexMeta;
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::{scan, QueryError};
@@ -12,13 +12,33 @@ use crate::sql::binder::{assignment_casts, IndexDefinition};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::accounted::{json, AccountedVec};
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, RowDecode};
 
+#[path = "schema_using_constraints.rs"]
+mod constraints;
 #[path = "schema_using_default.rs"]
 mod default_change;
+
+pub(super) use constraints::comparable_foreign_keys;
+
+/// Rows with their ids, converted and ready to be stored.
+type Prepared = AccountedVec<(String, serde_json::Value)>;
+
+/// What every row of one rewrite is converted and checked with.
+struct Rewrite<'a> {
+    table: &'a str,
+    field: &'a str,
+    data_type: &'a DataType,
+    expression: &'a Expr,
+    schema: CollectionSchema,
+    rows: scan::RowTemplate,
+    retyped: constraints::Retyped,
+    _schema_memory: Option<QueryMemoryReservation>,
+    _rows_memory: QueryMemoryReservation,
+}
 
 pub(super) struct Context<'a> {
     pub(super) cassie: &'a Cassie,
@@ -51,99 +71,57 @@ impl Context<'_> {
         field: &str,
         data_type: &DataType,
         expression: &Expr,
-    ) -> Result<AccountedVec<(String, serde_json::Value)>, QueryError> {
+    ) -> Result<Prepared, QueryError> {
+        self.stored_rows(&self.rewrite(table, field, data_type, expression)?)
+    }
+
+    fn rewrite<'a>(
+        &self,
+        table: &'a str,
+        field: &'a str,
+        data_type: &'a DataType,
+        expression: &'a Expr,
+    ) -> Result<Rewrite<'a>, QueryError> {
         self.controls.check_interruption()?;
-        let (schema, _schema_memory) = self
+        let (schema, schema_memory) = self
             .cassie
             .catalog
             .clone_schema_with_controls(table, self.controls)?;
         let schema = schema.ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
-        let functions = std::collections::HashMap::new();
-        let mut prepared = AccountedVec::try_new(self.controls)?;
         let rows = scan::RowTemplate::whole(Some(&schema));
-        let _rows_memory = self.controls.reserve_query_memory(rows.shared_bytes()?)?;
-        self.cassie.midge.scan_rows_until_with_traversal(
+        let rows_memory = self.controls.reserve_query_memory(rows.shared_bytes()?)?;
+        let retyped = self.retyped(table, &schema, field, data_type)?;
+        Ok(Rewrite {
             table,
+            field,
+            data_type,
+            expression,
+            schema,
+            rows,
+            retyped,
+            _schema_memory: schema_memory,
+            _rows_memory: rows_memory,
+        })
+    }
+
+    /// The stored rows of the table with their new values.
+    fn stored_rows(&self, rewrite: &Rewrite<'_>) -> Result<Prepared, QueryError> {
+        let staged = self
+            .session
+            .map(|session| session.staged_write_snapshot(rewrite.table));
+        let mut prepared = AccountedVec::try_new(self.controls)?;
+        self.cassie.midge.scan_rows_until_with_traversal(
+            rewrite.table,
             RowDecode::Full,
             cassie_storage::adapter::RowTraversal::CompleteSource,
             &self.controls.storage_request(),
             |document| {
-                let _row_memory = self
-                    .controls
-                    .reserve_query_memory(row_bytes(&document, &schema)?)?;
-                let row = rows.document_row(&document);
-                let row = scan::hydrate_character_arrays(row, self.controls)?;
-                let _expression_memory = self.controls.reserve_query_memory(
-                    crate::executor::execution::source::source_set_function::argument_scratch(
-                        expression,
-                        &[],
-                        &row,
-                    )?,
-                )?;
-                let memory = EvaluationMemory::new(self.controls)?;
-                let value = filter::evaluate_source_argument(
-                    &row,
-                    expression,
-                    &[],
-                    &functions,
-                    self.session,
-                    self.controls,
-                    &memory,
-                )?;
-                let bytes = mul(
-                    add(
-                        add(
-                            json::retained_bytes(&document.payload)?,
-                            json_value_bytes(&value, self.controls)?,
-                        )?,
-                        add(document.id.capacity(), add(field.len(), 1024)?)?,
-                    )?,
-                    4,
-                )?;
-                prepared.try_push_with_result(bytes, || {
-                    // Store through the same column assignment INSERT uses, so a
-                    // JSON/JSONB text result becomes a document, not a string.
-                    // SQL NULL in a JSON column is an absent member, never JSON null.
-                    let sql_null_json = matches!(data_type, DataType::Json | DataType::Jsonb)
-                        && matches!(value, Value::Null);
-                    // A character array takes its lengths as an assignment
-                    // applies them: trailing spaces may go, nothing else.
-                    let value = match value {
-                        value @ Value::Array(_) if assignment_casts::character_array(data_type) => {
-                            filter::cast_value_in(&value, data_type, Some(self.controls))
-                                .map_err(CassieError::from)?
-                        }
-                        value => value,
-                    };
-                    let value = match value {
-                        Value::Array(array) => array.to_storage_json(),
-                        value => crate::executor::execution::dml::value_to_json_for_field(
-                            field,
-                            &value,
-                            data_type,
-                            self.session,
-                        )
-                        .map_err(CassieError::from)?,
-                    };
-                    // Reject a result the target column cannot store before the
-                    // rewrite deletes or retypes anything.
-                    if assignment_casts::has_modifier(data_type) {
-                        Cassie::validate_value_against_data_type(field, data_type, &value)?;
-                    }
-                    crate::midge::row_blob::encode_compact_value(data_type, &value)?;
-                    let mut payload = document.payload;
-                    let object = payload.as_object_mut().ok_or_else(|| {
-                        CassieError::from(QueryError::General(format!(
-                            "row in '{table}' is not an object"
-                        )))
-                    })?;
-                    if sql_null_json {
-                        object.remove(field);
-                    } else {
-                        object.insert(field.to_owned(), value);
-                    }
-                    Ok((document.id, payload))
-                })?;
+                // A row that the transaction has replaced or deleted holds no
+                // value that still has to keep to the constraints.
+                let current = !staged
+                    .as_ref()
+                    .is_some_and(|rows| rows.ordered_changes().contains_key(&document.id));
+                self.convert(rewrite, document, current, &mut prepared)?;
                 #[cfg(test)]
                 AFTER_PREPARED.with(|slot| {
                     if let Some(cancellation) = slot.borrow_mut().take() {
@@ -157,6 +135,152 @@ impl Context<'_> {
         Ok(prepared)
     }
 
+    /// The rows that the transaction has staged for the table, converted in the
+    /// same way, under the name each was staged with.
+    fn staged_rows(&self, rewrite: &Rewrite<'_>) -> Result<Vec<(String, Prepared)>, QueryError> {
+        let mut converted = Vec::new();
+        let Some(session) = self.session else {
+            return Ok(converted);
+        };
+        for collection in session.transaction_write_collections() {
+            if !crate::catalog::name_matches(&collection, rewrite.table) {
+                continue;
+            }
+            let mut prepared = AccountedVec::try_new(self.controls)?;
+            let staged = session.staged_write_snapshot(&collection);
+            for (id, change) in staged.ordered_changes().iter() {
+                let TransactionRowChange::Upsert(payload) = change else {
+                    continue;
+                };
+                let document = DocumentRef {
+                    id: id.clone(),
+                    payload: payload.clone(),
+                };
+                self.convert(rewrite, document, true, &mut prepared)?;
+            }
+            converted.push((collection, prepared));
+        }
+        Ok(converted)
+    }
+
+    /// Adds `document` with its new value to `prepared`. The constraints apply
+    /// to a `current` row.
+    fn convert(
+        &self,
+        rewrite: &Rewrite<'_>,
+        document: DocumentRef,
+        current: bool,
+        prepared: &mut Prepared,
+    ) -> Result<(), QueryError> {
+        let _row_memory = self
+            .controls
+            .reserve_query_memory(row_bytes(&document, &rewrite.schema)?)?;
+        let row = rewrite.rows.document_row(&document);
+        let row = scan::hydrate_character_arrays(row, self.controls)?;
+        let _expression_memory = self.controls.reserve_query_memory(
+            crate::executor::execution::source::source_set_function::argument_scratch(
+                rewrite.expression,
+                &[],
+                &row,
+            )?,
+        )?;
+        let memory = EvaluationMemory::new(self.controls)?;
+        let functions = std::collections::HashMap::new();
+        let value = filter::evaluate_source_argument(
+            &row,
+            rewrite.expression,
+            &[],
+            &functions,
+            self.session,
+            self.controls,
+            &memory,
+        )?;
+        let bytes = mul(
+            add(
+                add(
+                    json::retained_bytes(&document.payload)?,
+                    json_value_bytes(&value, self.controls)?,
+                )?,
+                add(document.id.capacity(), add(rewrite.field.len(), 1024)?)?,
+            )?,
+            4,
+        )?;
+        prepared.try_push_with_result(bytes, || {
+            let payload = self.row_with_value(rewrite, document.payload, value)?;
+            if current {
+                rewrite.retyped.verify(rewrite.table, &payload)?;
+            }
+            Ok((document.id, payload))
+        })?;
+        Ok(())
+    }
+
+    /// `payload` with `value` in the column, stored through the same column
+    /// assignment INSERT uses, so a JSON/JSONB text result becomes a document,
+    /// not a string.
+    fn row_with_value(
+        &self,
+        rewrite: &Rewrite<'_>,
+        mut payload: serde_json::Value,
+        value: Value,
+    ) -> Result<serde_json::Value, CassieError> {
+        let (field, data_type) = (rewrite.field, rewrite.data_type);
+        // SQL NULL in a JSON column is an absent member, never JSON null.
+        let sql_null_json =
+            matches!(data_type, DataType::Json | DataType::Jsonb) && matches!(value, Value::Null);
+        // A character array takes its lengths as an assignment applies them:
+        // trailing spaces may go, nothing else.
+        let value = match value {
+            value @ Value::Array(_) if assignment_casts::character_array(data_type) => {
+                filter::cast_value_in(&value, data_type, Some(self.controls))
+                    .map_err(CassieError::from)?
+            }
+            value => value,
+        };
+        let value = match value {
+            Value::Array(array) => array.to_storage_json(),
+            value => crate::executor::execution::dml::value_to_json_for_field(
+                field,
+                &value,
+                data_type,
+                self.session,
+            )
+            .map_err(CassieError::from)?,
+        };
+        // Reject a result the target column cannot store before the rewrite
+        // deletes or retypes anything.
+        if assignment_casts::has_modifier(data_type) {
+            Cassie::validate_value_against_data_type(field, data_type, &value)?;
+        }
+        crate::midge::row_blob::encode_compact_value(data_type, &value)?;
+        let object = payload.as_object_mut().ok_or_else(|| {
+            CassieError::from(QueryError::General(format!(
+                "row in '{}' is not an object",
+                rewrite.table
+            )))
+        })?;
+        if sql_null_json {
+            object.remove(field);
+        } else {
+            object.insert(field.to_owned(), value);
+        }
+        Ok(payload)
+    }
+
+    /// Stages the converted rows in place of the ones they were made from.
+    fn stage_again(&self, staged: Vec<(String, Prepared)>) -> Result<(), QueryError> {
+        let Some(session) = self.session else {
+            return Ok(());
+        };
+        for (collection, rows) in staged {
+            let (rows, _memory) = rows.into_parts();
+            for (id, payload) in rows {
+                session.stage_document_write(&collection, id, payload)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn apply(
         &self,
         table: &str,
@@ -165,7 +289,9 @@ impl Context<'_> {
         using: &Expr,
     ) -> Result<(), QueryError> {
         let default_change = self.default_change(table, field, data_type)?;
-        let prepared = self.evaluate(table, field, data_type, using)?;
+        let rewrite = self.rewrite(table, field, data_type, using)?;
+        let prepared = self.stored_rows(&rewrite)?;
+        let staged = self.staged_rows(&rewrite)?;
         let (prepared, prepared_memory) = prepared.into_parts();
         let mut writes = AccountedVec::try_new(self.controls)?;
         for (id, payload) in prepared {
@@ -188,7 +314,12 @@ impl Context<'_> {
                 }
             });
         }
-        let indexes = self.indexes_with_type(table, field, data_type, &writes)?;
+        let payloads = writes.iter().map(|(_, payload)| payload).chain(
+            staged
+                .iter()
+                .flat_map(|(_, rows)| rows.as_slice().iter().map(|(_, payload)| payload)),
+        );
+        let indexes = self.indexes_with_type(table, field, data_type, payloads)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
@@ -211,6 +342,7 @@ impl Context<'_> {
         self.cassie
             .catalog
             .clear_collection_field_domain(table, field);
+        self.publish_checks(table, field, &rewrite.retyped)?;
         self.publish_default(table, field, default_change)?;
         for index in indexes {
             self.cassie.catalog.register_index(index);
@@ -218,6 +350,7 @@ impl Context<'_> {
         // PostgreSQL resets the strategy to the new type's default and clears
         // the compression method whenever the column type is replaced.
         super::super::column_storage_command::reset_column_storage(self.cassie, table, field)?;
+        self.stage_again(staged)?;
         self.cassie.bump_schema_epoch_and_invalidate_query_cache()?;
         drop(write_memory);
         drop(prepared_memory);
@@ -229,12 +362,12 @@ impl Context<'_> {
     /// The evaluated indexes of `table` as they compute their keys from the new
     /// type of `field`. Fails, while the rows still have their old values, for a
     /// type that an index refuses and for a new value without a key.
-    fn indexes_with_type(
+    fn indexes_with_type<'a>(
         &self,
         table: &str,
         field: &str,
         data_type: &DataType,
-        rows: &[(Option<String>, serde_json::Value)],
+        payloads: impl Iterator<Item = &'a serde_json::Value> + Clone,
     ) -> Result<Vec<IndexMeta>, QueryError> {
         let catalog = &self.cassie.catalog;
         let mut indexes = catalog.list_indexes(table);
@@ -257,7 +390,7 @@ impl Context<'_> {
             let keys = self
                 .cassie
                 .index_key_definition_with_type(table, index, field, data_type)?;
-            for (_, payload) in rows {
+            for payload in payloads.clone() {
                 self.controls.check_interruption()?;
                 keys.key_of(payload)?;
             }

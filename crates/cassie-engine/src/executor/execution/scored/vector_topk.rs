@@ -255,19 +255,9 @@ pub(crate) fn vector_top_k_shape(plan: &LogicalPlan) -> Option<VectorTopKShape> 
     })
 }
 
-const ANN_CANDIDATE_OVERSAMPLE: usize = 64;
-
 pub(super) struct AdaptiveCandidateDecision {
     initial_budget: usize,
     feedback_budget: Option<usize>,
-}
-
-impl AdaptiveCandidateDecision {
-    pub(super) fn ann_candidate_budget(&self, max_budget: usize) -> usize {
-        self.initial_budget
-            .saturating_mul(ANN_CANDIDATE_OVERSAMPLE)
-            .min(max_budget.max(1))
-    }
 }
 
 pub(super) fn adaptive_candidate_decision(

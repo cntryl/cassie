@@ -309,6 +309,11 @@ pub(crate) fn append_explain_analyze(
             report.vector.row_documents_built,
         ))
     })?;
+    if let Some(reason) = controls.hybrid_fallback() {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(" hybrid_fallback={reason}"))
+        })?;
+    }
     if let Some((entries, proof)) = controls.order_proof() {
         plan.try_append(controls, |allocation| {
             allocation.format(format_args!(

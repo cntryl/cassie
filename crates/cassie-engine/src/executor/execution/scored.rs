@@ -359,8 +359,6 @@ fn execute_hybrid_top_k(
             schema: &schema,
             analyzer: &analyzer,
             search_index_options: &search_index_options,
-            candidate_limit: adaptive
-                .ann_candidate_budget(cassie.runtime.limits().adaptive_candidate_max),
         },
         controls,
     )?
@@ -369,15 +367,10 @@ fn execute_hybrid_top_k(
     };
     let rows = selected.rows;
     let posting_reads = selected.posting_reads;
-    let ann_reads = selected.ann_reads;
-    let ann_candidates = selected.ann_candidates;
     let candidate_row_fetches = selected.candidate_row_fetches;
     let retrieval_memory = selected.retrieval_memory;
     let selection_diagnostics = selected.diagnostics;
     let search_context = selected.search_context;
-    if rows.is_empty() {
-        return Ok(None);
-    }
     let _candidate_memory = if retrieval_memory.is_empty() {
         vec![controls
             .reserve_query_memory(rows.iter().map(memory::batch_row_bytes).sum::<usize>())?]
@@ -417,8 +410,6 @@ fn execute_hybrid_top_k(
         started_at,
         HybridMetricCounts {
             posting_reads,
-            ann_reads,
-            ann_candidates,
             candidate_row_fetches,
             text_candidates: text_candidate_count,
             candidates: candidate_ids.len(),
@@ -427,16 +418,13 @@ fn execute_hybrid_top_k(
         },
     );
     selection_diagnostics.publish_path_decisions(cassie);
-    let adaptive_candidates = ann_candidates.max(text_candidate_count);
-    record_adaptive_candidate_decision(cassie, &adaptive, adaptive_candidates, rows.len());
+    record_adaptive_candidate_decision(cassie, &adaptive, text_candidate_count, rows.len());
     Ok(Some(rows))
 }
 
 #[derive(Clone, Copy)]
 struct HybridMetricCounts {
     posting_reads: usize,
-    ann_reads: usize,
-    ann_candidates: usize,
     candidate_row_fetches: usize,
     text_candidates: usize,
     candidates: usize,
@@ -453,8 +441,6 @@ fn record_hybrid_metrics(
     hybrid::record_hybrid_diagnostics(
         cassie,
         counts.posting_reads,
-        counts.ann_reads,
-        counts.ann_candidates,
         counts.candidate_row_fetches,
         counts.text_candidates,
         counts.generation_rejections,

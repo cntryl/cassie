@@ -153,3 +153,6 @@ mod filtered_vector_snapshots;
 
 #[path = "vector_embeddings/hybrid/tenant_hybrid_candidates.rs"]
 mod tenant_hybrid_candidates;
+
+#[path = "vector_embeddings/hybrid/hybrid_every_text_match.rs"]
+mod hybrid_every_text_match;

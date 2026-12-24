@@ -14,6 +14,11 @@ use std::borrow::Cow;
 
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
+use crate::types::extended::temporal as extended_temporal;
+use crate::types::extended::temporal::calendar::{
+    TIMESTAMP_NOBEGIN, TIMESTAMP_NOEND, UNIX_TO_POSTGRES_SECS, USECS_PER_SEC,
+};
+
 /// The canonical form of a date written as `YYYY-MM-DD`, which every session
 /// reads the same way.
 pub(super) fn iso_date(value: &str) -> Option<String> {
@@ -355,6 +360,32 @@ pub fn parse_timestamp_utc(value: &str) -> Result<OffsetDateTime, String> {
     parse_timestamp(value).map(PrimitiveDateTime::assume_utc)
 }
 
+/// The instant a stored TIMESTAMP or TIMESTAMPTZ names, as seconds and
+/// nanoseconds since the Unix epoch. Every value a column can hold has one:
+/// `-infinity` and `infinity` take the ends of the range.
+#[must_use]
+pub fn timestamp_instant(value: &str) -> Option<(i64, u32)> {
+    if let Ok(parsed) = parse_timestamp_utc(value) {
+        return Some((parsed.unix_timestamp(), parsed.nanosecond()));
+    }
+    extended_temporal::parse_timestamptz(value, extended_temporal::default_session(), None)
+        .ok()
+        .map(postgres_instant)
+}
+
+/// [`timestamp_instant`] for PostgreSQL's microseconds since 2000-01-01.
+#[must_use]
+pub fn postgres_instant(micros: i64) -> (i64, u32) {
+    match micros {
+        TIMESTAMP_NOBEGIN => (i64::MIN, 0),
+        TIMESTAMP_NOEND => (i64::MAX, 0),
+        finite => (
+            finite.div_euclid(USECS_PER_SEC) + UNIX_TO_POSTGRES_SECS,
+            u32::try_from(finite.rem_euclid(USECS_PER_SEC) * 1_000).unwrap_or_default(),
+        ),
+    }
+}
+
 /// PostgreSQL's text of a date, with ` BC` after a year before the year 1.
 #[must_use]
 pub fn format_date(date: Date) -> String {
@@ -401,8 +432,37 @@ mod tests {
 
     use super::{
         canonical_date, canonical_time, canonical_timestamp, parse_timestamp_utc,
-        timestamp_order_text, timestamp_text,
+        timestamp_instant, timestamp_order_text, timestamp_text,
     };
+
+    #[test]
+    fn should_order_the_instant_of_every_stored_timestamp() {
+        // Arrange
+        let ascending = [
+            "-infinity",
+            "4713-01-01 00:00:00 BC",
+            "0044-03-15 12:00:00 BC",
+            "0044-03-15 12:00:00.000001 BC",
+            "0001-12-31 23:59:59 BC",
+            "0001-01-01T00:00:00.000000Z",
+            "1969-12-31T23:59:59.999999Z",
+            "1970-01-01T00:00:00.000000Z",
+            "9999-12-31T23:59:59.999999Z",
+            "10000-01-01 00:00:00",
+            "294276-12-31 23:59:59+00",
+            "infinity",
+        ];
+
+        // Act
+        let instants = ascending.map(|text| timestamp_instant(text).expect(text));
+
+        // Assert
+        assert!(
+            instants.windows(2).all(|pair| pair[0] < pair[1]),
+            "{instants:?}"
+        );
+        assert_eq!(instants[7], (0, 0));
+    }
 
     #[test]
     fn should_read_back_the_canonical_text_of_dates_before_the_year_one() {

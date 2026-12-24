@@ -57,6 +57,18 @@ fn residual_conjuncts<'a>(
     parts
 }
 
+/// `spec` without the filter's copy of the scored `search` predicate.
+pub(super) fn without_scored_search(spec: &HybridTopKSpec, params: &[Value]) -> HybridTopKSpec {
+    let filter = spec
+        .filter
+        .as_ref()
+        .and_then(|filter_expr| and_all(&residual_conjuncts(filter_expr, spec, params)));
+    HybridTopKSpec {
+        filter,
+        ..spec.clone()
+    }
+}
+
 fn and_all(parts: &[&Expr]) -> Option<Expr> {
     parts
         .iter()
@@ -150,10 +162,7 @@ pub(super) fn filtered_hybrid_rows(
             session,
             spec: &residual_spec,
             context,
-            vector_ids: &subset_ids,
             posting_reads: text_candidates.posting_block_reads,
-            ann_reads: 0,
-            ann_candidates: 0,
             controls,
         },
         stats.keys(),

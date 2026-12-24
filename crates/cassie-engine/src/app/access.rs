@@ -53,7 +53,9 @@ impl super::Cassie {
             return Ok(());
         }
         let context = self.binding_context_for_session(Some(session));
-        self.authorize_non_admin_statement(session, &context, statement, &WithNames::default())
+        // Check the statement with the `WITH` names the binder gives its parts.
+        let statement = crate::sql::binder::with_queries_given(statement, &self.catalog)?;
+        self.authorize_non_admin_statement(session, &context, &statement, &WithNames::default())
     }
 
     /// A row waiter can cross permission publication while its read guard is
@@ -161,7 +163,7 @@ impl super::Cassie {
         insert: &crate::sql::ast::InsertStatement,
         outer: &WithNames<'_>,
     ) -> Result<(), CassieError> {
-        let names = self.authorize_ctes(session, context, &insert.ctes, outer)?;
+        let names = self.authorize_write_ctes(session, context, &insert.ctes, outer)?;
         let target = insert.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -279,7 +281,9 @@ impl super::Cassie {
         update: &crate::sql::ast::UpdateStatement,
         outer: &WithNames<'_>,
     ) -> Result<(), CassieError> {
-        let names = self.authorize_ctes(session, context, &update.ctes, outer)?;
+        let listed = self.authorize_ctes(session, context, &update.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = update.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -310,7 +314,7 @@ impl super::Cassie {
             self.require_table_privilege(session, context, &target, RoleObjectPrivilege::Select)?;
         }
         if let Some(source) = &update.from {
-            self.authorize_mutation_source(session, context, source, &names)?;
+            self.authorize_mutation_source(session, context, source, &listed)?;
         }
         for expression in expressions {
             self.authorize_expression(session, context, expression, &names)?;
@@ -422,7 +426,9 @@ impl super::Cassie {
         delete: &crate::sql::ast::DeleteStatement,
         outer: &WithNames<'_>,
     ) -> Result<(), CassieError> {
-        let names = self.authorize_ctes(session, context, &delete.ctes, outer)?;
+        let listed = self.authorize_ctes(session, context, &delete.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = delete.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -444,7 +450,7 @@ impl super::Cassie {
             self.require_table_privilege(session, context, &target, RoleObjectPrivilege::Select)?;
         }
         if let Some(source) = &delete.using {
-            self.authorize_mutation_source(session, context, source, &names)?;
+            self.authorize_mutation_source(session, context, source, &listed)?;
         }
         for expression in expressions {
             self.authorize_expression(session, context, expression, &names)?;
@@ -471,7 +477,9 @@ impl super::Cassie {
         merge: &crate::sql::ast::MergeStatement,
         outer: &WithNames<'_>,
     ) -> Result<(), CassieError> {
-        let names = self.authorize_ctes(session, context, &merge.ctes, outer)?;
+        let listed = self.authorize_ctes(session, context, &merge.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = merge.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -480,7 +488,7 @@ impl super::Cassie {
             merge.returning_aliases.as_ref(),
             &[],
         )?;
-        self.authorize_mutation_source(session, context, &merge.source, &names)?;
+        self.authorize_mutation_source(session, context, &merge.source, &listed)?;
         self.authorize_expression(session, context, &merge.on, &names)?;
         let mut target_select_required = target_read.expression_reads_target(&merge.on, true)
             || target_read.mutation_source_reads_target(&merge.source)

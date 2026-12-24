@@ -61,6 +61,7 @@ fn parse_cte(raw: &str, recursive: bool) -> Result<(CommonTableExpression, &str)
             materialization,
             search,
             cycle,
+            inherited: false,
         },
         remaining,
     ))

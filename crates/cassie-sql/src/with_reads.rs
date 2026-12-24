@@ -1,63 +1,55 @@
 //! Where a statement reads the names of a `WITH` list, and how a nested query
 //! receives the definitions.
+//!
+//! A name is read where no inner list declares it, and a later name wins over
+//! an earlier one that is spelled the same. The copies of definitions that a
+//! nested query inherited are not walked: they are not reads of their own.
 
-use std::fmt::Debug;
 use std::ops::ControlFlow;
 
 use crate::ast::{
     ArraySubscript, CommonTableExpression, CteQuery, Expr, IdentifierPath, InsertConflictAction,
-    InsertSource, InsertStatement, MergeAction, MergeStatement, MutationSource, ParsedStatement,
-    QuerySource, QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement,
-    UpdateStatement,
+    InsertSource, InsertStatement, MergeAction, MergeStatement, ParsedStatement, QuerySource,
+    QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement, UpdateStatement,
 };
 
-/// One place that reads a name of the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WithRead {
-    /// Position of the query in the list.
-    pub index: usize,
-    /// A copy of the definition is in scope there, so the name resolves to it.
-    pub backed: bool,
-    /// The read is in the `FROM` or `USING` source of the walked write.
-    pub in_source: bool,
-}
-
-/// The reads of `list` in a statement. Copies of the list's definitions are
-/// not walked, and an inner `WITH` query of the same name shadows the list.
+/// The positions in `names` that a query reads, one for each place.
 #[must_use]
-pub fn statement_reads<A: Debug>(
-    statement: &QueryStatement<A>,
-    list: &[CommonTableExpression<A>],
-) -> Vec<WithRead> {
-    let mut walker = Walker::new(list);
-    walker.statement(statement);
-    walker.found
-}
-
-/// [`statement_reads`] for one query.
-#[must_use]
-pub fn query_reads<A: Debug>(
-    query: &SelectStatement<A>,
-    list: &[CommonTableExpression<A>],
-) -> Vec<WithRead> {
-    let mut walker = Walker::new(list);
+pub fn query_reads<A>(query: &SelectStatement<A>, names: &[&str]) -> Vec<usize> {
+    let mut walker = Walker::new(names);
     walker.select(query);
     walker.found
 }
 
-/// The reads of `list` in the body of one definition.
+/// [`query_reads`] for the body of one definition. A recursive definition
+/// reads its own name and not an earlier one that is spelled the same.
 #[must_use]
-pub fn definition_reads<A: Debug>(
-    definition: &CommonTableExpression<A>,
-    list: &[CommonTableExpression<A>],
-) -> Vec<WithRead> {
-    let mut walker = Walker::new(list);
+pub fn definition_reads<A>(definition: &CommonTableExpression<A>, names: &[&str]) -> Vec<usize> {
+    let mut walker = Walker::new(names);
+    walker.own_name(definition);
     walker.definition(definition);
     walker.found
 }
 
-/// Puts `definitions` before the query's own. An inner definition of the same
-/// name shadows the outer one.
+/// [`query_reads`] for the source that a write joins.
+#[must_use]
+pub fn source_reads<A>(source: &QuerySource<A>, names: &[&str]) -> Vec<usize> {
+    let mut walker = Walker::new(names);
+    walker.source(source);
+    walker.found
+}
+
+/// The first name that a definition of a `WITH RECURSIVE` list nested in the
+/// statement reads before the list declares it.
+#[must_use]
+pub fn forward_reference<A>(statement: &QueryStatement<A>) -> Option<String> {
+    let mut walker = Walker::new(&[]);
+    walker.statement(statement);
+    walker.forward
+}
+
+/// Puts `definitions` before the query's own, marked as inherited. An inner
+/// definition of the same name shadows the outer one.
 pub fn inherit_definitions<A: Clone>(
     query: &mut SelectStatement<A>,
     definitions: &[CommonTableExpression<A>],
@@ -66,6 +58,10 @@ pub fn inherit_definitions<A: Clone>(
         .iter()
         .filter(|cte| !query.ctes.iter().any(|inner| inner.name == cte.name))
         .cloned()
+        .map(|mut cte| {
+            cte.inherited = true;
+            cte
+        })
         .collect::<Vec<_>>();
     query.recursive |= inherited
         .iter()
@@ -73,81 +69,112 @@ pub fn inherit_definitions<A: Clone>(
     query.ctes.splice(0..0, inherited);
 }
 
+/// Where in a write a nested query stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nesting {
+    /// The source query of `INSERT ... SELECT`, which runs once.
+    Source,
+    /// A cell of `VALUES`, which runs once.
+    Cell,
+    /// `SET`, `WHERE` or `RETURNING` of an `INSERT`, `UPDATE` or `DELETE`,
+    /// which may run once for each row.
+    Clause,
+    /// `ON CONFLICT`, an array subscript, a window function or a part of
+    /// `MERGE`, which may run once for each row.
+    Other,
+}
+
 /// Visits the outermost queries a write nests in its clauses. The source of
 /// `UPDATE ... FROM`, `DELETE ... USING` and `MERGE ... USING` is not one.
 pub fn for_each_write_query_mut<A>(
     statement: &mut QueryStatement<A>,
-    visit: &mut dyn FnMut(&mut SelectStatement<A>),
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
 ) {
     match statement {
         QueryStatement::Insert(insert) => insert_mut(insert, visit),
         QueryStatement::Update(update) => update_mut(update, visit),
         QueryStatement::Delete(delete) => {
             if let Some(expr) = &mut delete.filter {
-                expression_mut(expr, visit);
+                expression_mut(expr, Nesting::Clause, visit);
             }
-            items_mut(&mut delete.returning, visit);
+            items_mut(&mut delete.returning, Nesting::Clause, visit);
         }
         QueryStatement::Merge(merge) => merge_mut(merge, visit),
         _ => {}
     }
 }
 
-fn insert_mut<A>(insert: &mut InsertStatement<A>, visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
+fn insert_mut<A>(
+    insert: &mut InsertStatement<A>,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
     match &mut insert.source {
-        InsertSource::Select(select) => visit(select),
+        InsertSource::Select(select) => visit(Nesting::Source, select),
         InsertSource::Values(rows) => {
             for expr in rows.iter_mut().flatten() {
-                expression_mut(expr, visit);
+                expression_mut(expr, Nesting::Cell, visit);
             }
         }
     }
     if let Some(conflict) = &mut insert.on_conflict {
+        for expr in conflict
+            .target_expressions
+            .iter_mut()
+            .chain(&mut conflict.target_predicate)
+        {
+            expression_mut(expr, Nesting::Other, visit);
+        }
         if let InsertConflictAction::DoUpdate {
             assignments,
             filter,
         } = &mut conflict.action
         {
             for (_, expr) in assignments {
-                expression_mut(expr, visit);
+                expression_mut(expr, Nesting::Other, visit);
             }
             if let Some(expr) = filter {
-                expression_mut(expr, visit);
+                expression_mut(expr, Nesting::Other, visit);
             }
         }
-        row_queries_mut(&mut conflict.update_row_subqueries, visit);
+        row_queries_mut(&mut conflict.update_row_subqueries, Nesting::Other, visit);
     }
-    items_mut(&mut insert.returning, visit);
+    items_mut(&mut insert.returning, Nesting::Clause, visit);
 }
 
-fn update_mut<A>(update: &mut UpdateStatement<A>, visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
+fn update_mut<A>(
+    update: &mut UpdateStatement<A>,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
     for (_, expr) in &mut update.assignments {
-        expression_mut(expr, visit);
+        expression_mut(expr, Nesting::Clause, visit);
     }
     for target in &mut update.array_targets {
         for subscript in &mut target.subscripts {
             match subscript {
-                ArraySubscript::Index(expr) => expression_mut(expr, visit),
+                ArraySubscript::Index(expr) => expression_mut(expr, Nesting::Other, visit),
                 ArraySubscript::Slice { lower, upper } => {
                     for expr in lower.iter_mut().chain(upper) {
-                        expression_mut(expr, visit);
+                        expression_mut(expr, Nesting::Other, visit);
                     }
                 }
             }
         }
     }
     if let Some(expr) = &mut update.filter {
-        expression_mut(expr, visit);
+        expression_mut(expr, Nesting::Clause, visit);
     }
-    row_queries_mut(&mut update.row_subqueries, visit);
-    items_mut(&mut update.returning, visit);
+    row_queries_mut(&mut update.row_subqueries, Nesting::Clause, visit);
+    items_mut(&mut update.returning, Nesting::Clause, visit);
 }
 
-fn merge_mut<A>(merge: &mut MergeStatement<A>, visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
-    expression_mut(&mut merge.on, visit);
+fn merge_mut<A>(
+    merge: &mut MergeStatement<A>,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
+    expression_mut(&mut merge.on, Nesting::Other, visit);
     for clause in &mut merge.clauses {
         if let Some(expr) = &mut clause.condition {
-            expression_mut(expr, visit);
+            expression_mut(expr, Nesting::Other, visit);
         }
         match &mut clause.action {
             MergeAction::Update {
@@ -155,98 +182,108 @@ fn merge_mut<A>(merge: &mut MergeStatement<A>, visit: &mut dyn FnMut(&mut Select
                 row_subqueries,
             } => {
                 for (_, expr) in assignments {
-                    expression_mut(expr, visit);
+                    expression_mut(expr, Nesting::Other, visit);
                 }
-                row_queries_mut(row_subqueries, visit);
+                row_queries_mut(row_subqueries, Nesting::Other, visit);
             }
             MergeAction::Insert { values, .. } => {
                 for expr in values.iter_mut().flatten() {
-                    expression_mut(expr, visit);
+                    expression_mut(expr, Nesting::Other, visit);
                 }
             }
             MergeAction::Delete | MergeAction::DoNothing => {}
         }
     }
-    items_mut(&mut merge.returning, visit);
+    items_mut(&mut merge.returning, Nesting::Other, visit);
 }
 
 fn row_queries_mut<A>(
     assignments: &mut [RowSubqueryAssignment<A>],
-    visit: &mut dyn FnMut(&mut SelectStatement<A>),
+    nesting: Nesting,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
 ) {
     for assignment in assignments {
-        parsed_mut(&mut assignment.query, visit);
+        parsed_mut(&mut assignment.query, nesting, visit);
     }
 }
 
-fn items_mut<A>(items: &mut [SelectItem<A>], visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
+fn items_mut<A>(
+    items: &mut [SelectItem<A>],
+    nesting: Nesting,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
     for item in items {
         match item {
-            SelectItem::Expr { expr, .. } => expression_mut(expr, visit),
+            SelectItem::Expr { expr, .. } => expression_mut(expr, nesting, visit),
             SelectItem::Function { function, .. } => {
                 for expr in function.expressions_mut() {
-                    expression_mut(expr, visit);
+                    expression_mut(expr, nesting, visit);
                 }
             }
-            SelectItem::Wildcard
-            | SelectItem::Column { .. }
-            | SelectItem::WindowFunction { .. } => {}
+            SelectItem::WindowFunction { function, .. } => {
+                for expr in function
+                    .args
+                    .iter_mut()
+                    .chain(function.filter.as_deref_mut())
+                    .chain(&mut function.partition_by)
+                    .chain(function.order_by.iter_mut().map(|order| &mut order.expr))
+                {
+                    expression_mut(expr, Nesting::Other, visit);
+                }
+            }
+            SelectItem::Wildcard | SelectItem::Column { .. } => {}
         }
     }
 }
 
-fn expression_mut<A>(expr: &mut Expr<A>, visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
+fn expression_mut<A>(
+    expr: &mut Expr<A>,
+    nesting: Nesting,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
     if let Some(query) = expr.subquery_statement_mut() {
-        parsed_mut(query, visit);
+        parsed_mut(query, nesting, visit);
     }
     let _ = expr.try_visit_children_mut(|child| {
-        expression_mut(child, visit);
+        expression_mut(child, nesting, visit);
         Ok::<_, ()>(())
     });
 }
 
-fn parsed_mut<A>(query: &mut ParsedStatement<A>, visit: &mut dyn FnMut(&mut SelectStatement<A>)) {
+fn parsed_mut<A>(
+    query: &mut ParsedStatement<A>,
+    nesting: Nesting,
+    visit: &mut dyn FnMut(Nesting, &mut SelectStatement<A>),
+) {
     if let QueryStatement::Select(select) = &mut query.statement {
-        visit(select);
+        visit(nesting, select);
     }
 }
 
-struct Walker<'a, A> {
-    list: &'a [CommonTableExpression<A>],
-    /// Names defined where the walk stands, and whether each is a copy.
-    defined: Vec<(String, bool)>,
-    in_source: bool,
-    found: Vec<WithRead>,
+struct Walker<'n> {
+    names: &'n [&'n str],
+    /// The names that inner lists declare where the walk stands.
+    declared: Vec<String>,
+    found: Vec<usize>,
+    forward: Option<String>,
 }
 
-impl<'a, A: Debug> Walker<'a, A> {
-    fn new(list: &'a [CommonTableExpression<A>]) -> Self {
+impl<'n> Walker<'n> {
+    fn new(names: &'n [&'n str]) -> Self {
         Self {
-            list,
-            defined: Vec::new(),
-            in_source: false,
+            names,
+            declared: Vec::new(),
             found: Vec::new(),
+            forward: None,
         }
-    }
-
-    fn is_copy(&self, cte: &CommonTableExpression<A>) -> bool {
-        self.list
-            .iter()
-            .any(|outer| outer.name == cte.name && format!("{outer:?}") == format!("{cte:?}"))
     }
 
     fn name(&mut self, name: &str) {
-        let local = self.defined.iter().rev().find(|(local, _)| local == name);
-        if matches!(local, Some((_, false))) {
+        if self.declared.iter().any(|declared| declared == name) {
             return;
         }
-        let backed = local.is_some();
-        if let Some(index) = self.list.iter().position(|cte| cte.name == name) {
-            self.found.push(WithRead {
-                index,
-                backed,
-                in_source: self.in_source,
-            });
+        if let Some(index) = self.names.iter().rposition(|known| *known == name) {
+            self.found.push(index);
         }
     }
 
@@ -257,7 +294,13 @@ impl<'a, A: Debug> Walker<'a, A> {
         }
     }
 
-    fn definition(&mut self, cte: &CommonTableExpression<A>) {
+    fn own_name<A>(&mut self, cte: &CommonTableExpression<A>) {
+        if matches!(cte.query, CteQuery::Recursive { .. }) {
+            self.declared.push(cte.name.clone());
+        }
+    }
+
+    fn definition<A>(&mut self, cte: &CommonTableExpression<A>) {
         match &cte.query {
             CteQuery::Simple(query) => self.statement(&query.statement),
             CteQuery::Recursive {
@@ -269,47 +312,42 @@ impl<'a, A: Debug> Walker<'a, A> {
         }
     }
 
-    /// The `WITH` list of a walked query or write, and the source it backs.
-    fn definitions(&mut self, ctes: &[CommonTableExpression<A>]) {
-        for cte in ctes {
-            let copy = self.is_copy(cte);
-            if !copy {
-                if matches!(cte.query, CteQuery::Recursive { .. }) {
-                    self.defined.push((cte.name.clone(), false));
-                }
-                self.definition(cte);
+    /// The `WITH` list of a walked query or write. Its names stay declared
+    /// until the query or write ends.
+    fn definitions<A>(&mut self, ctes: &[CommonTableExpression<A>]) {
+        for cte in ctes.iter().filter(|cte| !cte.inherited) {
+            self.own_name(cte);
+            self.definition(cte);
+            self.declared.push(cte.name.clone());
+        }
+    }
+
+    fn note_forward_reference<A>(&mut self, ctes: &[CommonTableExpression<A>]) {
+        for (position, cte) in ctes.iter().enumerate() {
+            if cte.inherited {
+                continue;
             }
-            self.defined.push((cte.name.clone(), copy));
+            let later = ctes[position + 1..]
+                .iter()
+                .map(|cte| cte.name.as_str())
+                .collect::<Vec<_>>();
+            if let Some(index) = definition_reads(cte, &later).into_iter().next() {
+                self.forward.get_or_insert_with(|| later[index].to_owned());
+            }
         }
     }
 
-    /// The `WITH` list of a write. Its copies back only the write's source;
-    /// every other query of the write needs copies of its own.
-    fn write_source(
-        &mut self,
-        ctes: &[CommonTableExpression<A>],
-        source: Option<&MutationSource<A>>,
-    ) {
-        let depth = self.defined.len();
-        self.definitions(ctes);
-        if let Some(source) = source {
-            self.in_source = true;
-            self.source(&source.source);
-            self.in_source = false;
-        }
-        let local = self.defined.split_off(depth);
-        self.defined
-            .extend(local.into_iter().filter(|(_, copy)| !copy));
-    }
-
-    fn statement(&mut self, statement: &QueryStatement<A>) {
-        let depth = self.defined.len();
+    fn statement<A>(&mut self, statement: &QueryStatement<A>) {
+        let depth = self.declared.len();
         match statement {
             QueryStatement::Select(select) => self.select(select),
             QueryStatement::Insert(insert) => self.insert(insert),
             QueryStatement::Update(update) => self.update(update),
             QueryStatement::Delete(delete) => {
-                self.write_source(&delete.ctes, delete.using.as_ref());
+                self.definitions(&delete.ctes);
+                if let Some(using) = &delete.using {
+                    self.source(&using.source);
+                }
                 if let Some(expr) = &delete.filter {
                     self.expression(expr);
                 }
@@ -318,11 +356,11 @@ impl<'a, A: Debug> Walker<'a, A> {
             QueryStatement::Merge(merge) => self.merge(merge),
             _ => {}
         }
-        self.defined.truncate(depth);
+        self.declared.truncate(depth);
     }
 
-    fn insert(&mut self, insert: &InsertStatement<A>) {
-        self.write_source(&insert.ctes, None);
+    fn insert<A>(&mut self, insert: &InsertStatement<A>) {
+        self.definitions(&insert.ctes);
         match &insert.source {
             InsertSource::Select(select) => self.select(select),
             InsertSource::Values(rows) => {
@@ -332,6 +370,13 @@ impl<'a, A: Debug> Walker<'a, A> {
             }
         }
         if let Some(conflict) = &insert.on_conflict {
+            for expr in conflict
+                .target_expressions
+                .iter()
+                .chain(&conflict.target_predicate)
+            {
+                self.expression(expr);
+            }
             if let InsertConflictAction::DoUpdate {
                 assignments,
                 filter,
@@ -349,8 +394,11 @@ impl<'a, A: Debug> Walker<'a, A> {
         self.items(&insert.returning);
     }
 
-    fn update(&mut self, update: &UpdateStatement<A>) {
-        self.write_source(&update.ctes, update.from.as_ref());
+    fn update<A>(&mut self, update: &UpdateStatement<A>) {
+        self.definitions(&update.ctes);
+        if let Some(from) = &update.from {
+            self.source(&from.source);
+        }
         for (_, expr) in &update.assignments {
             self.expression(expr);
         }
@@ -373,8 +421,9 @@ impl<'a, A: Debug> Walker<'a, A> {
         self.items(&update.returning);
     }
 
-    fn merge(&mut self, merge: &MergeStatement<A>) {
-        self.write_source(&merge.ctes, Some(&merge.source));
+    fn merge<A>(&mut self, merge: &MergeStatement<A>) {
+        self.definitions(&merge.ctes);
+        self.source(&merge.source.source);
         self.expression(&merge.on);
         for clause in &merge.clauses {
             if let Some(expr) = &clause.condition {
@@ -401,14 +450,17 @@ impl<'a, A: Debug> Walker<'a, A> {
         self.items(&merge.returning);
     }
 
-    fn row_queries(&mut self, assignments: &[RowSubqueryAssignment<A>]) {
+    fn row_queries<A>(&mut self, assignments: &[RowSubqueryAssignment<A>]) {
         for assignment in assignments {
             self.statement(&assignment.query.statement);
         }
     }
 
-    fn select(&mut self, select: &SelectStatement<A>) {
-        let depth = self.defined.len();
+    fn select<A>(&mut self, select: &SelectStatement<A>) {
+        let depth = self.declared.len();
+        if select.recursive {
+            self.note_forward_reference(&select.ctes);
+        }
         self.definitions(&select.ctes);
         self.source(&select.source);
         self.items(&select.projection);
@@ -429,10 +481,10 @@ impl<'a, A: Debug> Walker<'a, A> {
         if let Some(set) = &select.set {
             self.select(&set.right);
         }
-        self.defined.truncate(depth);
+        self.declared.truncate(depth);
     }
 
-    fn source(&mut self, source: &QuerySource<A>) {
+    fn source<A>(&mut self, source: &QuerySource<A>) {
         match source {
             QuerySource::Collection(path) => self.relation(path),
             QuerySource::Cte(name) => self.name(name),
@@ -474,7 +526,7 @@ impl<'a, A: Debug> Walker<'a, A> {
         }
     }
 
-    fn items(&mut self, items: &[SelectItem<A>]) {
+    fn items<A>(&mut self, items: &[SelectItem<A>]) {
         for item in items {
             match item {
                 SelectItem::Expr { expr, .. } => self.expression(expr),
@@ -499,7 +551,7 @@ impl<'a, A: Debug> Walker<'a, A> {
         }
     }
 
-    fn expression(&mut self, expr: &Expr<A>) {
+    fn expression<A>(&mut self, expr: &Expr<A>) {
         if let Some(query) = expr.subquery_statement() {
             self.statement(&query.statement);
         }
@@ -514,7 +566,7 @@ impl<'a, A: Debug> Walker<'a, A> {
 /// the list, or a data-modifying one itself. That is not supported, and a
 /// table of the same name must not be read instead; returns the name.
 #[must_use]
-pub fn unsupported_recursive_read<A: Debug>(
+pub fn unsupported_recursive_read<A>(
     list: &[CommonTableExpression<A>],
     writes: bool,
 ) -> Option<&str> {
@@ -530,10 +582,11 @@ pub fn unsupported_recursive_read<A: Debug>(
     if !writes && !list.iter().any(modifies) {
         return None;
     }
+    let names = list.iter().map(|cte| cte.name.as_str()).collect::<Vec<_>>();
     list.iter().enumerate().find_map(|(position, cte)| {
-        definition_reads(cte, list)
+        definition_reads(cte, &names)
             .into_iter()
-            .find(|read| read.index > position || (read.index == position && modifies(cte)))
-            .map(|read| list[read.index].name.as_str())
+            .find(|index| *index > position || (*index == position && modifies(cte)))
+            .map(|index| list[index].name.as_str())
     })
 }

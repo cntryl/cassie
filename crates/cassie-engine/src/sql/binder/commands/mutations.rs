@@ -5,6 +5,7 @@
 //! source column under its qualified `relation.column` name; its expressions are
 //! validated against the target joined to that source.
 
+use super::super::boolean_bindings::row_image_fields;
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
@@ -190,14 +191,17 @@ pub(super) fn bind_mutation_source(
         on: Expr::BoolLiteral(true),
         using: Vec::new(),
     };
+    let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?;
+    if wildcard::source_consumes_outer_fields(&source.source) {
+        type_lateral_fields(&mut fields, &types);
+    }
     // Binding renamed the source's relations; the statement still names them.
     let named = fields.iter().map(|field| FieldSchema {
         name: field.qualified_name(),
         data_type: field.data_type.clone(),
         nullable: true,
     });
-    let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?
-        .with_extra_fields(named.collect());
+    let types = types.with_extra_fields(named.collect());
     // Later typing reads the written source; have it read the same tables.
     let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
     retain_resolved_relations(&mut source.source, &found);
@@ -208,6 +212,16 @@ pub(super) fn bind_mutation_source(
         ambiguous,
         sources,
     })
+}
+
+/// Gives the columns of a `LATERAL` query the types that they have beside the other
+/// relations. Alone, a query cannot tell the type of a column of another relation.
+fn type_lateral_fields(fields: &mut [MutationSourceField], types: &ResultTypes) {
+    for field in fields.iter_mut().filter(|field| !field.hidden) {
+        if let Some(data_type) = types.expression_type(&Expr::Column(field.qualified_name())) {
+            field.data_type = data_type;
+        }
+    }
 }
 
 /// `source` with each table under the name that the search path finds.
@@ -386,37 +400,6 @@ fn leaf_columns(
             (column, field.data_type)
         })
         .collect())
-}
-
-/// Fields a mutation row carries beyond its relations.
-pub(super) fn row_image_fields(
-    schema: &CollectionSchema,
-    aliases: Option<&ReturningAliases>,
-    merge: bool,
-) -> Vec<FieldSchema> {
-    let mut fields = Vec::new();
-    if merge {
-        fields.push(FieldSchema {
-            name: MERGE_ACTION_COLUMN.to_string(),
-            data_type: DataType::Text,
-            nullable: false,
-        });
-    }
-    let default_aliases = ReturningAliases::default();
-    let aliases = aliases.unwrap_or(&default_aliases);
-    for qualifier in [&aliases.old, &aliases.new] {
-        for field in &schema.fields {
-            fields.push(FieldSchema {
-                name: format!(
-                    "{qualifier}.{}",
-                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key()
-                ),
-                data_type: field.data_type.clone(),
-                nullable: true,
-            });
-        }
-    }
-    fields
 }
 
 /// Replaces `merge_action()` with the row entry that carries it and names the

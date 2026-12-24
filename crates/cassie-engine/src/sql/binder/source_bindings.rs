@@ -5,11 +5,14 @@ use super::{
     SelectStatement,
 };
 use crate::sql::{
-    ast::{CastIdentity, CteQuery, FunctionCall, ParsedStatement},
+    ast::{CastIdentity, CommonTableExpression, CteQuery, FunctionCall, ParsedStatement},
     table_sources,
 };
-use crate::types::{DataType, Schema};
+use crate::types::{extended::ExtendedType, DataType, Schema};
 use cassie_runtime::CassieError;
+
+#[path = "source_bindings_writes.rs"]
+mod writes;
 
 pub(crate) fn coerce_statement(
     statement: &mut ParsedStatement,
@@ -47,78 +50,14 @@ fn statement_with_outer(
             ctes,
             outer,
         ),
-        QueryStatement::Update(update) => {
-            let target = (&update.table, update.alias.as_deref(), update.from.as_ref());
-            let types =
-                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
-            for (_, expr) in &mut update.assignments {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            if let Some(expr) = &mut update.filter {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            items(&mut update.returning, &types, catalog, context, parameters)
+        write => writes::Scope {
+            catalog,
+            context,
+            parameters,
+            ctes,
+            outer,
         }
-        QueryStatement::Delete(delete) => {
-            let target = (
-                &delete.table,
-                delete.alias.as_deref(),
-                delete.using.as_ref(),
-            );
-            let types =
-                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
-            if let Some(expr) = &mut delete.filter {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            items(&mut delete.returning, &types, catalog, context, parameters)
-        }
-        QueryStatement::Insert(insert) => {
-            let types = ResultTypes::for_source_with_parameters(
-                &QuerySource::Collection(insert.table.clone()),
-                &[],
-                catalog,
-                context,
-                parameters,
-            )?;
-            match &mut insert.source {
-                super::InsertSource::Values(rows) => {
-                    for expr in rows.iter_mut().flatten() {
-                        expression(expr, &types, catalog, context, parameters)?;
-                    }
-                }
-                super::InsertSource::Select(select) => {
-                    select_inputs(select, catalog, context, parameters, ctes, outer)?;
-                }
-            }
-            if let Some(conflict) = &mut insert.on_conflict {
-                if let crate::sql::ast::InsertConflictAction::DoUpdate {
-                    assignments,
-                    filter,
-                    ..
-                } = &mut conflict.action
-                {
-                    let schema = catalog
-                        .get_schema(&insert.table)
-                        .ok_or_else(|| CassieError::CollectionNotFound(insert.table.to_string()))?;
-                    let conflict_types = ResultTypes::for_source_with_parameters(
-                        &QuerySource::Collection(insert.table.clone()),
-                        &[],
-                        catalog,
-                        context,
-                        parameters,
-                    )?
-                    .with_excluded_fields(&schema);
-                    for (_, expr) in assignments {
-                        expression(expr, &conflict_types, catalog, context, parameters)?;
-                    }
-                    if let Some(expr) = filter {
-                        expression(expr, &conflict_types, catalog, context, parameters)?;
-                    }
-                }
-            }
-            items(&mut insert.returning, &types, catalog, context, parameters)
-        }
-        _ => Ok(()),
+        .bind(write),
     }
 }
 
@@ -476,12 +415,31 @@ fn typed_function_arguments(
 /// The type that `ARRAY[...]` gives elements of the types `left` and `right`.
 fn common_element(left: DataType, right: DataType) -> Option<DataType> {
     match (left, right) {
-        (DataType::Array(left), DataType::Array(right)) => {
-            common_element(*left, *right).map(|element| DataType::Array(Box::new(element)))
-        }
+        (DataType::Array(left), DataType::Array(right)) => time_and_interval(&left, &right)
+            .or_else(|| common_element(*left, *right))
+            .map(|element| DataType::Array(Box::new(element))),
         (left, right) => crate::executor::filter::temporal::arrays::common_type(&left, &right)
             .or_else(|| cassie_binder::conditional::common_case_type(left, right)),
     }
+}
+
+/// `interval` when one type is that and the other is `time`. Arrays of them have
+/// this common type, although a `time` beside an `interval` has none.
+fn time_and_interval(left: &DataType, right: &DataType) -> Option<DataType> {
+    let is_interval = |data_type: &&DataType| {
+        matches!(
+            data_type.flattened(),
+            DataType::Extended(ExtendedType::Interval { .. })
+        )
+    };
+    let is_time = |data_type: &DataType| {
+        matches!(
+            crate::executor::filter::temporal::arrays::kind(data_type),
+            Some(ExtendedType::Time { .. })
+        )
+    };
+    let interval = [left, right].into_iter().find(is_interval)?;
+    (is_time(left) || is_time(right)).then(|| interval.clone())
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {
@@ -509,35 +467,41 @@ fn statement_needed(statement: &ParsedStatement) -> bool {
     match &statement.statement {
         QueryStatement::Select(select) => needed(select),
         QueryStatement::Explain(explain) => statement_needed(&explain.statement),
+        write => writes::needed(write),
+    }
+}
+fn cte_needed(cte: &CommonTableExpression) -> bool {
+    match &cte.query {
+        CteQuery::Simple(statement) => statement_needed(statement),
+        CteQuery::Recursive {
+            base, recursive, ..
+        } => statement_needed(base) || statement_needed(recursive),
+    }
+}
+fn item_needed(item: &SelectItem) -> bool {
+    match item {
+        SelectItem::Expr { expr, .. } => expression_needed(expr),
+        SelectItem::Function { function, .. } => {
+            function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION)
+                || function.expressions().any(expression_needed)
+        }
+        SelectItem::WindowFunction { function, .. } => function
+            .args
+            .iter()
+            .chain(function.filter.as_deref())
+            .chain(&function.partition_by)
+            .chain(function.order_by.iter().map(|order| &order.expr))
+            .any(expression_needed),
         _ => false,
     }
 }
 fn needed(select: &SelectStatement) -> bool {
     source_needed(&select.source)
-        || select.ctes.iter().any(|cte| match &cte.query {
-            CteQuery::Simple(statement) => statement_needed(statement),
-            CteQuery::Recursive {
-                base, recursive, ..
-            } => statement_needed(base) || statement_needed(recursive),
-        })
+        || select.ctes.iter().any(cte_needed)
         || select.set.as_ref().is_some_and(|set| needed(&set.right))
-        || select.projection.iter().any(|item| match item {
-            SelectItem::Expr { expr, .. } => expression_needed(expr),
-            SelectItem::Function { function, .. } => {
-                function
-                    .name
-                    .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION)
-                    || function.expressions().any(expression_needed)
-            }
-            SelectItem::WindowFunction { function, .. } => function
-                .args
-                .iter()
-                .chain(function.filter.as_deref())
-                .chain(&function.partition_by)
-                .chain(function.order_by.iter().map(|order| &order.expr))
-                .any(expression_needed),
-            _ => false,
-        })
+        || select.projection.iter().any(item_needed)
         || select
             .filter
             .iter()

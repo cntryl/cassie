@@ -34,8 +34,8 @@ fn read(fixture: &SqlFixture, sql: &str) -> Result<Vec<Vec<Value>>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn one(value: Value) -> Result<Vec<Vec<Value>>, String> {
-    Ok(vec![vec![value]])
+fn one(value: Value) -> Vec<Vec<Value>> {
+    vec![vec![value]]
 }
 
 const KIDS: (&str, &str, &str) = (
@@ -100,10 +100,10 @@ fn should_read_the_outer_id_column_in_a_function_body() {
 
     // Assert
     for ((sql, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result, one(expected), "{sql}");
+        assert_eq!(result, Ok(one(expected)), "{sql}");
     }
     assert_eq!(written, Ok(()));
-    assert_eq!(updated, one(Value::Int64(2)));
+    assert_eq!(updated, Ok(one(Value::Int64(2))));
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn should_read_an_argument_named_id_where_no_column_has_the_name() {
 
     // Assert
     for ((sql, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result, one(expected), "{sql}");
+        assert_eq!(result, Ok(one(expected)), "{sql}");
     }
 }
 
@@ -189,6 +189,6 @@ fn should_prefer_a_column_over_an_argument_named_id() {
 
     // Assert
     for ((sql, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result, one(expected), "{sql}");
+        assert_eq!(result, Ok(one(expected)), "{sql}");
     }
 }

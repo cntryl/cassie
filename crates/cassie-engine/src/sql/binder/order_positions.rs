@@ -2,8 +2,12 @@
 //! after a `*`, and those whose column another item's alias hides. A position
 //! counts the columns that PostgreSQL shows, so it passes over the row identity
 //! that a table without an `id` column adds to `*`.
+//!
+//! A position stands for one output column, while a bare name in `ORDER BY`
+//! stands for the output of that name. So where another output takes the name of
+//! the column at a position, the position reads it behind a relation of the source.
 
-use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, HashSet, QuerySource, SelectItem, SelectStatement};
 use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
@@ -93,13 +97,14 @@ fn star_columns(
 }
 
 impl Outputs {
-    /// Replaces each position of `select`, whose names are bound now, by what it
-    /// counts to. A set operation keeps positions, counted over every column
-    /// that it returns.
+    /// Replaces each position of `select`, whose names are bound now over a
+    /// source that has the columns `fields`, by what it counts to. A set
+    /// operation keeps positions, counted over every column that it returns.
     pub(super) fn resolve(
         &self,
         select: &mut SelectStatement,
         set: bool,
+        fields: &HashSet<String>,
     ) -> Result<(), CassieError> {
         let shown = self
             .0
@@ -121,7 +126,7 @@ impl Outputs {
             item.expr = if set {
                 Expr::IntegerLiteral(i64::try_from(index + 1).unwrap_or(i64::MAX))
             } else {
-                self.expression(index, select)?
+                self.expression(index, select, fields)?
             };
         }
         select.order = order;
@@ -129,24 +134,27 @@ impl Outputs {
     }
 
     /// The expression that orders by the output column `index`.
-    fn expression(&self, index: usize, select: &mut SelectStatement) -> Result<Expr, CassieError> {
+    fn expression(
+        &self,
+        index: usize,
+        select: &mut SelectStatement,
+        fields: &HashSet<String>,
+    ) -> Result<Expr, CassieError> {
         let output = &self.0[index];
         // Lowering either spells out every `*` or leaves the list as written.
         let spelled_out =
             select.projection.len() == self.0.len() && !select.projection.iter().any(is_star);
         if let (false, Some(name)) = (spelled_out, &output.starred) {
-            return Ok(Expr::Column(plain_name(
-                name,
-                &select.source,
-                &select.projection,
-            )));
+            let items = &select.projection;
+            let name = plain_name(name, &select.source, items);
+            return source_column(&name, items, items.len(), fields);
         }
         let at = if spelled_out { index } else { output.item };
         if let Some(SelectItem::WindowFunction { function, alias }) = select.projection.get_mut(at)
         {
             alias.get_or_insert_with(|| function.name.clone());
         }
-        item_expression(at, &select.projection, &select.source)
+        item_expression(at, &select.projection, fields)
     }
 }
 
@@ -154,7 +162,7 @@ impl Outputs {
 fn item_expression(
     at: usize,
     items: &[SelectItem],
-    source: &QuerySource,
+    fields: &HashSet<String>,
 ) -> Result<Expr, CassieError> {
     let item = items.get(at).ok_or_else(hidden_column)?;
     // The alias of the item, when no other item has it too.
@@ -162,25 +170,50 @@ fn item_expression(
         .map(ColumnIdentifierPath::stored_field_key)
         .filter(|key| !has_alias(items, at, key));
     match item {
-        SelectItem::Column { name, .. } => {
-            if !has_alias(items, at, &ColumnIdentifierPath::reference_field_key(name))
-                || is_qualified(name)
-            {
-                return Ok(Expr::Column(name.clone()));
-            }
-            let name = match own_alias {
-                Some(alias) => alias,
-                None => format!("{}.{name}", relation(source).ok_or_else(hidden_column)?),
-            };
-            Ok(Expr::Column(name))
-        }
+        SelectItem::Column { name, .. }
+        | SelectItem::Expr {
+            expr: Expr::Column(name),
+            ..
+        } => match own_alias.filter(|_| is_taken(name, items, at)) {
+            Some(alias) => Ok(Expr::Column(alias)),
+            None => source_column(name, items, at, fields),
+        },
         SelectItem::Function { function, .. } => {
             Ok(own_alias.map_or_else(|| Expr::Function(Box::new(function.clone())), Expr::Column))
         }
         SelectItem::Expr { expr, .. } => Ok(own_alias.map_or_else(|| expr.clone(), Expr::Column)),
-        SelectItem::WindowFunction { .. } => own_alias.map(Expr::Column).ok_or_else(hidden_column),
+        // The sort reads a window result by its place in the list.
+        SelectItem::WindowFunction { .. } => Ok(own_alias.map_or_else(
+            || Expr::IntegerLiteral(i64::try_from(at + 1).unwrap_or(i64::MAX)),
+            Expr::Column,
+        )),
         SelectItem::Wildcard => Err(hidden_column()),
     }
+}
+
+/// Whether an alias of an item other than the one at `own` takes the bare name
+/// `name` from the column that it names.
+fn is_taken(name: &str, items: &[SelectItem], own: usize) -> bool {
+    !is_qualified(name) && has_alias(items, own, &ColumnIdentifierPath::reference_field_key(name))
+}
+
+/// The column `name` as `ORDER BY` reads it for the item at `own`.
+fn source_column(
+    name: &str,
+    items: &[SelectItem],
+    own: usize,
+    fields: &HashSet<String>,
+) -> Result<Expr, CassieError> {
+    if !is_taken(name, items, own) {
+        return Ok(Expr::Column(name.to_owned()));
+    }
+    let suffix = format!(".{name}");
+    fields
+        .iter()
+        .filter(|field| field.ends_with(&suffix) && !field.starts_with("__cassie_"))
+        .min_by(|left, right| left.len().cmp(&right.len()).then_with(|| left.cmp(right)))
+        .map(|field| Expr::Column(field.clone()))
+        .ok_or_else(hidden_column)
 }
 
 /// `name` without the single table or `WITH` query that qualifies it, as the

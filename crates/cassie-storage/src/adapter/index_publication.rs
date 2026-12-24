@@ -382,6 +382,8 @@ impl Midge {
                 }
                 _ => {}
             }
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            build_observation::after_build()?;
             if self.collection_generation(&publication.index.collection)?
                 != publication.target_generation
             {
@@ -431,6 +433,49 @@ fn is_deterministic_publication_failure(kind: IndexKind, error: &CassieError) ->
             matches!(kind, IndexKind::Scalar)
         }
         _ => false,
+    }
+}
+
+#[cfg(any(test, feature = "storage-test-hooks"))]
+pub(super) mod build_observation {
+    use super::CassieError;
+
+    type Observer = Box<dyn FnOnce() -> Result<(), CassieError>>;
+
+    thread_local! {
+        static NEXT: std::cell::RefCell<Option<Observer>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
+
+    #[cfg(feature = "storage-test-hooks")]
+    pub(super) fn observe(observer: Observer) {
+        NEXT.with(|slot| {
+            assert!(
+                slot.borrow_mut().replace(observer).is_none(),
+                "index build observers must not nest"
+            );
+        });
+    }
+
+    pub(in crate::adapter) fn after_build() -> Result<(), CassieError> {
+        NEXT.with(|slot| slot.borrow_mut().take())
+            .map_or(Ok(()), |observer| observer())
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+impl Midge {
+    /// Runs `observer` on this thread when its next index build has stored its
+    /// data and not yet published the index. An error fails the build there.
+    ///
+    /// # Panics
+    /// Panics when another observer is armed on this thread.
+    #[doc(hidden)]
+    pub fn observe_next_index_build_for_test(
+        observer: impl FnOnce() -> Result<(), CassieError> + 'static,
+    ) {
+        build_observation::observe(Box::new(observer));
     }
 }
 

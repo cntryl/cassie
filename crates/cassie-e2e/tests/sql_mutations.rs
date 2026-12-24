@@ -346,6 +346,8 @@ mod column_case_twins;
 mod graph_column_names;
 #[path = "sql_mutations/ddl/index_column_names.rs"]
 mod index_column_names;
+#[path = "sql_mutations/ddl/interrupted_index_build.rs"]
+mod interrupted_index_build;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
 #[path = "sql_mutations/ddl/staged_drop_columns.rs"]

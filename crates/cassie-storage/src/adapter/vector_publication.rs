@@ -288,6 +288,8 @@ impl Midge {
             )?;
         }
         let index = self.prepare_vector_index_sidecars(pending.vector_index.clone())?;
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        super::index_publication::build_observation::after_build()?;
         self.commit_vector_publication_metadata(publication, &index)?;
         let _ = self
             .delete_vector_backfill_rows(&pending.vector_index.collection, &pending.publication_id);

@@ -18,6 +18,8 @@ mod insert_boolean;
 mod joined;
 #[path = "commands/mutations.rs"]
 mod mutations;
+#[path = "commands/star_columns.rs"]
+mod star_columns;
 #[path = "commands/write_names.rs"]
 mod write_names;
 use mutations::infer_row_image_aliases;

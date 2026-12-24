@@ -1,6 +1,6 @@
 //! Shared transaction unique-key arbitration for atomic DML commands.
 
-use super::super::dml::{AdmittedRows, RowClaim, RowMutation, RowWaitContext};
+use super::super::dml::{RowClaim, RowMutation, RowWaitContext, TemporaryOwner};
 use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
 use crate::sql::ast::InsertStatement;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -47,17 +47,17 @@ pub(super) fn execute_atomic_insert(
     .expect("this DML does not retry row admission"))
 }
 
-pub(super) fn execute_atomic_row_dml(
+pub(super) fn execute_atomic_row_dml<A: TemporaryOwner>(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     (mutation, functions): (RowMutation<'_>, &HashMap<String, FunctionMeta>),
     controls: &QueryExecutionControls,
-    admit: impl Fn(&CassieSession) -> Result<Option<AdmittedRows>, QueryError>,
+    admit: impl Fn(&CassieSession) -> Result<Option<A>, QueryError>,
     mut execute: impl FnMut(
         &Cassie,
         &CassieSession,
         &QueryExecutionControls,
-        Option<&AdmittedRows>,
+        Option<&A>,
     ) -> Result<QueryResult, QueryError>,
 ) -> Result<QueryResult, QueryError> {
     let fallback = session
@@ -79,7 +79,7 @@ pub(super) fn execute_atomic_row_dml(
                 cascade: Some(CascadeClaims::new(
                     mutation,
                     functions,
-                    admitted.as_ref().and_then(AdmittedRows::temporary_owner),
+                    admitted.as_ref().and_then(A::temporary_owner),
                 )),
             },
             |cassie, working, controls| execute(cassie, working, controls, admitted.as_ref()),

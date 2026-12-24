@@ -235,8 +235,11 @@ impl AdapterTransaction {
         self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key)
             || super::key_encoding::range_may_hold_scalar_index_entries(&start_key, &end_key);
         if self.stage_writes {
+            // COMMIT applies ranges before writes: drop those older than this one.
+            self.local_changes
+                .retain(|key, _| *key < start_key || *key >= end_key);
             if let Some(overlay) = &self.overlay {
-                overlay.lock().ranges.insert((start_key, end_key));
+                overlay.lock().stage_ranges([(start_key, end_key)]);
             }
         }
         Ok(())

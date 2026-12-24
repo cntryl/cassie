@@ -107,6 +107,8 @@ mod scope;
 use scope::CteScope;
 #[path = "binder/cte_field_types.rs"]
 mod cte_field_types;
+#[path = "binder/quoted_relations.rs"]
+mod quoted_relations;
 #[path = "binder/identity_origin.rs"]
 mod identity_origin;
 #[path = "binder/initial.rs"]

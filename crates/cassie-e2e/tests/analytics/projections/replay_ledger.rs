@@ -262,6 +262,62 @@ fn should_let_each_table_keep_its_events_after_a_swap_in_one_transaction() {
 }
 
 #[test]
+fn should_start_a_table_empty_after_a_renamed_table_is_dropped_in_one_transaction() {
+    // Arrange
+    with_cassie(|cassie, session| {
+        create_table(cassie, session, "renamed_orders");
+        replay(cassie, "renamed_orders", &[1, 2]);
+        execute(
+            cassie,
+            session,
+            &[
+                "BEGIN",
+                "ALTER TABLE renamed_orders RENAME TO held_orders",
+                "DROP TABLE held_orders",
+                "CREATE TABLE held_orders (title TEXT)",
+                "COMMIT",
+            ],
+        );
+
+        // Act
+        let replayed = replay(cassie, "held_orders", &[1, 2]);
+
+        // Assert
+        assert_eq!(replayed, (2, 0));
+    });
+}
+
+#[test]
+fn should_drop_the_events_of_the_old_table_of_a_swap_in_one_transaction() {
+    // Arrange
+    with_cassie(|cassie, session| {
+        create_table(cassie, session, "served_orders");
+        create_table(cassie, session, "rebuilt_orders");
+        replay(cassie, "served_orders", &[1, 2]);
+        replay(cassie, "rebuilt_orders", &[3]);
+        execute(
+            cassie,
+            session,
+            &[
+                "BEGIN",
+                "ALTER TABLE served_orders RENAME TO retired_orders",
+                "ALTER TABLE rebuilt_orders RENAME TO served_orders",
+                "DROP TABLE retired_orders",
+                "CREATE TABLE retired_orders (title TEXT)",
+                "COMMIT",
+            ],
+        );
+
+        // Act
+        let retired = replay(cassie, "retired_orders", &[1, 2]);
+        let served = replay(cassie, "served_orders", &[3]);
+
+        // Assert
+        assert_eq!((retired, served), ((2, 0), (0, 1)));
+    });
+}
+
+#[test]
 fn should_keep_the_events_of_a_table_whose_schema_is_renamed() {
     // Arrange
     with_cassie(|cassie, session| {

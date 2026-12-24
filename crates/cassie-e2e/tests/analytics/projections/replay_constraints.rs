@@ -186,6 +186,124 @@ fn should_refuse_a_replayed_row_without_its_referenced_row() {
 }
 
 #[test]
+fn should_name_the_event_that_repeats_a_primary_key() {
+    // Arrange
+    let bad = serde_json::json!({"id": 1, "qty": 1, "customer": 1});
+
+    // Act
+    let refusal = replay_after_a_good_order(bad);
+
+    // Assert
+    assert_nothing_published(&refusal, "violates unique constraint");
+}
+
+#[test]
+fn should_name_the_event_that_repeats_a_stored_unique_index_key() {
+    // Arrange
+    with_tables(
+        &[
+            "CREATE TABLE coupons (id INT PRIMARY KEY, code TEXT)",
+            "CREATE UNIQUE INDEX coupons_code ON coupons (code)",
+            "INSERT INTO coupons VALUES (1, 'spring')",
+        ],
+        |cassie, session| {
+            let repeated = serde_json::json!({"id": 2, "code": "spring"});
+
+            // Act
+            let result = replay(
+                cassie,
+                "coupons",
+                vec![event("bad", "coupon-2", Some(repeated))],
+            );
+
+            // Assert
+            let message = message(result);
+            assert!(message.contains("event 'bad'"), "{message}");
+            assert!(message.contains("violates unique constraint"), "{message}");
+            assert_eq!(
+                rows(cassie, session, "SELECT count(*) FROM coupons"),
+                vec![vec![Value::Int64(1)]]
+            );
+            assert!(!seen(cassie, "coupons", "bad"));
+        },
+    );
+}
+
+/// The payload spells arrays as nested JSON and enum members as labels, as an
+/// event handler does. `INSERT` of the same values is the oracle.
+#[test]
+fn should_replay_the_nested_arrays_that_insert_accepts() {
+    // Arrange
+    with_tables(
+        &[
+            "CREATE TYPE color AS ENUM ('red', 'blue')",
+            "CREATE TYPE grid AS (cells INT[])",
+            "CREATE DOMAIN matrix AS INT[]",
+            "CREATE TABLE shapes (id INT PRIMARY KEY, n INT[], c color[], m matrix, g grid)",
+            "INSERT INTO shapes VALUES (1, '{{1,2},{3,4}}', '{{red},{blue}}', \
+             '{{5,6},{7,8}}', '(\"{{1,2},{3,4}}\")')",
+        ],
+        |cassie, session| {
+            let grid = rows(
+                cassie,
+                session,
+                "SELECT oid FROM pg_catalog.pg_type WHERE typname = 'grid'",
+            );
+            let Value::Int64(grid) = grid[0][0] else {
+                panic!("type oid: {grid:?}");
+            };
+            let payload = serde_json::json!({
+                "id": 2,
+                "n": [[1, 2], [3, 4]],
+                "c": [["red"], ["blue"]],
+                "m": [[5, 6], [7, 8]],
+                "g": {"$cassie_record_v1": {"oid": grid, "fields": [[[1, 2], [3, 4]]]}},
+            });
+
+            // Act
+            let result = replay(
+                cassie,
+                "shapes",
+                vec![event("shape", "shape-2", Some(payload))],
+            );
+
+            // Assert
+            assert_eq!(result.expect("replay"), 1);
+            let shape = |id: i64| {
+                let sql = format!("SELECT n, c, m, g FROM shapes WHERE id = {id}");
+                rows(cassie, session, &sql)
+            };
+            assert_eq!(shape(2), shape(1));
+        },
+    );
+}
+
+#[test]
+fn should_refuse_a_non_finite_element_of_a_replayed_float_array() {
+    // Arrange
+    with_tables(
+        &["CREATE TABLE readings (id INT PRIMARY KEY, samples FLOAT[])"],
+        |cassie, session| {
+            let reading = serde_json::json!({"id": 1, "samples": [["NaN"], [1.5]]});
+
+            // Act
+            let result = replay(
+                cassie,
+                "readings",
+                vec![event("bad", "reading-1", Some(reading))],
+            );
+
+            // Assert
+            assert!(message(result).contains("event 'bad'"));
+            assert_eq!(
+                rows(cassie, session, "SELECT count(*) FROM readings"),
+                vec![vec![Value::Int64(0)]]
+            );
+        },
+    );
+}
+
+#[test]
 fn should_refuse_a_replayed_field_the_table_does_not_have() {
     // Arrange
     let bad = serde_json::json!({"id": 2, "qty": 1, "nmae": "x"});

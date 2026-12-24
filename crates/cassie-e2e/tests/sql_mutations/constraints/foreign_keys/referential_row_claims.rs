@@ -513,6 +513,41 @@ fn should_report_a_deadlock_to_a_cascade_that_closes_the_cycle() {
 }
 
 #[test]
+fn should_report_a_deadlock_with_an_autocommit_update_that_cascades() {
+    // Arrange
+    let tables = Tables::order_lines("ON UPDATE CASCADE");
+    tables.run(&tables.first, "BEGIN");
+    tables.run(&tables.first, BUMP);
+
+    // Act
+    let (parent, cascade) = std::thread::scope(|scope| {
+        let cascade = tables.start(
+            scope,
+            &tables.second,
+            "UPDATE products SET id = 7 WHERE id = 1",
+        );
+        let parent = tables.start(
+            scope,
+            &tables.first,
+            "UPDATE products SET code = 101 WHERE id = 1",
+        );
+        let parent = parent.join().expect("parent update");
+        tables.run(&tables.first, "ROLLBACK");
+        (parent, cascade.join().expect("cascading update"))
+    });
+
+    // Assert
+    assert_eq!(
+        (
+            parent.map_err(|error| error.contains("deadlock")),
+            cascade,
+            tables.rows(LINES)
+        ),
+        (Err(true), Ok(()), vec![vec![int(1), int(7)]])
+    );
+}
+
+#[test]
 fn should_release_the_child_claims_taken_after_a_savepoint() {
     // Arrange
     let tables = Tables::order_lines("ON DELETE SET NULL");

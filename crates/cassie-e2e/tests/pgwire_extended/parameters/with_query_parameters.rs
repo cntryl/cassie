@@ -165,3 +165,57 @@ fn should_type_a_parameter_inside_a_data_modifying_with_query() {
     // Assert
     assert_eq!(actual, statements.map(|(sql, _, value)| (sql, row(value))));
 }
+
+#[test]
+fn should_type_a_parameter_by_a_column_of_the_source_of_a_write() {
+    // Arrange
+    let setup = &[
+        "CREATE TABLE note (id TEXT PRIMARY KEY, source_id INT, body TEXT)",
+        "INSERT INTO note VALUES ('n1', 1, 'a'), ('n3', 3, 'b')",
+    ];
+    let statements: [(&'static str, &'static [&'static str], &'static str); 6] = [
+        (
+            "UPDATE source SET v = 7 FROM note \
+             WHERE note.source_id = source.id AND note.body = $1 RETURNING v",
+            &["b"],
+            "7",
+        ),
+        (
+            "UPDATE source SET v = $1 FROM note n \
+             WHERE n.source_id = source.id AND n.id = $2 RETURNING v",
+            &["8", "n3"],
+            "8",
+        ),
+        (
+            "DELETE FROM source USING note \
+             WHERE note.source_id = source.id AND body = $1 RETURNING v",
+            &["b"],
+            "300",
+        ),
+        (
+            "WITH s AS (SELECT source_id, body FROM note) DELETE FROM source USING s \
+             WHERE s.source_id = source.id AND s.body = $1 RETURNING v",
+            &["b"],
+            "300",
+        ),
+        (
+            "WITH s AS (SELECT source_id, body FROM note), \
+             u AS (UPDATE source SET v = 9 FROM s \
+             WHERE s.source_id = source.id AND s.body = $1 RETURNING v) SELECT v FROM u",
+            &["b"],
+            "9",
+        ),
+        (
+            "UPDATE source SET v = 6 FROM note JOIN source o ON o.id = note.source_id \
+             WHERE o.id = source.id AND note.id = $1 AND source.id = $2 RETURNING source.v",
+            &["n3", "3"],
+            "6",
+        ),
+    ];
+
+    // Act
+    let actual = statements.map(|(sql, parameters, _)| (sql, run(setup, sql, parameters)));
+
+    // Assert
+    assert_eq!(actual, statements.map(|(sql, _, value)| (sql, row(value))));
+}

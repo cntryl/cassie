@@ -470,8 +470,8 @@ fn take_further_check<A>(
 }
 
 /// Takes the foreign key out of `addition` when its column has one already, as
-/// a record of its own. A key that the column holds with the same target and
-/// actions, under the same name or with none given, is dropped instead.
+/// a record of its own. A key that the column holds with the same name, target
+/// and actions is dropped instead.
 fn take_further_foreign_key<A>(
     existing: &[FieldConstraint<A>],
     addition: &mut FieldConstraint<A>,
@@ -592,15 +592,16 @@ fn name_new_foreign_keys<A>(
     Ok(())
 }
 
-/// Whether `entry` already is the foreign key that `addition` declares.
+/// Whether `entry` already is the foreign key that `addition` declares. One
+/// without a name is always a key of its own, as in `PostgreSQL`.
 fn declares_key<A>(entry: &FieldConstraint<A>, addition: &FieldConstraint<A>) -> bool {
     same_column(entry, addition)
         && entry.references_table == addition.references_table
         && entry.references_field == addition.references_field
         && entry.foreign_key_on_delete == addition.foreign_key_on_delete
         && entry.foreign_key_on_update == addition.foreign_key_on_update
-        && (addition.foreign_key_name.is_none()
-            || addition.foreign_key_name == entry.foreign_key_name)
+        && addition.foreign_key_name.is_some()
+        && addition.foreign_key_name == entry.foreign_key_name
 }
 
 fn same_column<A>(left: &FieldConstraint<A>, right: &FieldConstraint<A>) -> bool {

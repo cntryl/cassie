@@ -135,14 +135,14 @@ impl AdmittedJoin {
         let condition = join_condition(scope, target, &source, condition)?;
         let matches = matching_pairs(scope, target, targets, &source, condition.as_ref())?;
         let mut admitted = Self::new(source, targets, matches, scope.controls)?;
-        let mut matched = vec![false; targets.len()];
+        let mut chosen = vec![false; targets.len()];
         for index in admitted.matches.iter().flatten() {
-            matched[*index] = true;
+            chosen[*index] = true;
         }
-        let rows = targets.iter().zip(matched);
+        let rows = targets.iter().zip(chosen);
         admitted.selected = SelectedRows::of(
             condition.as_ref(),
-            rows.filter_map(|(row, matched)| matched.then_some(row)),
+            rows.filter_map(|(row, chosen)| chosen.then_some(row)),
             &scope.cassie.catalog,
             scope.controls,
         )?;

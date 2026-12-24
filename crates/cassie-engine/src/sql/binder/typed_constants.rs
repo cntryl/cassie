@@ -129,12 +129,12 @@ fn type_elements(
     if let (Expr::StringLiteral(text), Some(DataType::Array(element))) =
         (&*value, types.expression_type(elements))
     {
-        let typed = match element.flattened() {
+        let literal = match element.flattened() {
             DataType::Boolean => Some(boolean_literal(text)?),
             element => typed_literal(text, element)?,
         };
-        if let Some(typed) = typed {
-            *value = typed;
+        if let Some(literal) = literal {
+            *value = literal;
         }
         return Ok(());
     }

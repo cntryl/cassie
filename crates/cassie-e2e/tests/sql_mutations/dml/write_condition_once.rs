@@ -321,6 +321,56 @@ fn should_run_a_volatile_correlated_subquery_once_for_each_row() {
 }
 
 #[test]
+fn should_call_a_volatile_function_beside_a_subquery_once_for_each_row() {
+    // Arrange
+    let writes = [
+        "DELETE FROM held WHERE id IN (SELECT id FROM other) AND nextval('q') <= 4",
+        "DELETE FROM held WHERE nextval('q') <= 4 \
+         AND EXISTS (SELECT 1 FROM other o WHERE o.id = held.id)",
+        "DELETE FROM held WHERE id <= (SELECT max(id) FROM other) AND nextval('q') <= 4",
+        "DELETE FROM held USING other o WHERE o.id = held.id \
+         AND held.id IN (SELECT id FROM other) AND nextval('q') <= 4",
+        "UPDATE held SET v = 1 WHERE id IN (SELECT id FROM other) \
+         AND CASE WHEN id > 0 THEN nextval('q') ELSE 0 END <= 4",
+        "UPDATE held SET v = 1 FROM other o WHERE o.id = held.id \
+         AND EXISTS (SELECT 1 FROM other x WHERE x.id = held.id) AND nextval('q') <= 4",
+        "MERGE INTO held USING other o ON o.id = held.id \
+         AND EXISTS (SELECT 1 FROM other x WHERE x.id = held.id) AND nextval('q') <= 4 \
+         WHEN MATCHED THEN UPDATE SET v = 1",
+    ];
+
+    for (index, write) in writes.into_iter().enumerate() {
+        let fixture = held(&format!("once-beside-{index}"));
+
+        // Act
+        let changed = fixture.execute(write).expect(write);
+
+        // Assert
+        assert!(changed.command().ends_with(" 4"), "{write}");
+        assert_eq!(next_value(&fixture), ints(&[5]), "{write}");
+    }
+}
+
+#[test]
+fn should_leave_out_a_row_before_a_volatile_function_beside_a_subquery_is_called() {
+    // Arrange
+    let fixture = held("once-beside-plain");
+
+    // Act
+    let deleted = fixture
+        .execute(
+            "DELETE FROM held WHERE id <= 2 AND id IN (SELECT id FROM other) \
+             AND nextval('q') <= 4",
+        )
+        .expect("delete");
+
+    // Assert
+    assert_eq!(deleted.command(), "DELETE 2");
+    assert_eq!(ids(&fixture), ints(&[3, 4]));
+    assert_eq!(next_value(&fixture), ints(&[3]));
+}
+
+#[test]
 fn should_delete_about_half_of_the_rows_that_a_random_condition_names() {
     // Arrange
     let fixture = held("once-half");

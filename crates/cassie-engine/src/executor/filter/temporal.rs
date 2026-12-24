@@ -243,10 +243,15 @@ fn comparison(
     Some(ScalarValue::Bool(result))
 }
 
-/// Orders two scalars when either is temporal (for `IN`, `BETWEEN`, `CASE`).
-pub(super) fn compare_scalars(left: &ScalarValue, right: &ScalarValue) -> Option<Ordering> {
-    let session = crate::types::extended::temporal::default_session();
+/// Orders two scalars when either is temporal (for `IN`, `BETWEEN`, `CASE` and
+/// the comparisons below the temporal operators), in the statement's session.
+pub(super) fn compare_scalars(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<Ordering> {
     let partner = temporal(left).or_else(|| temporal(right))?;
+    let session = &*session_of(controls);
     let resolve = |value: &ScalarValue| match value {
         ScalarValue::Typed(typed) => Some(typed.clone()),
         ScalarValue::Str(text) => partner.kind()?.parse_text_in(text, session).ok(),

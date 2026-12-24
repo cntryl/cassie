@@ -1,6 +1,7 @@
 //! Shared scalar CASE evaluation retains branch order and lazy results.
 use super::{
-    eq_value, eval_scalar_with_context, EvalContext, Expr, QueryError, RowAccess, ScalarValue,
+    binary_expr, eq_value, eval_scalar_with_context, EvalContext, Expr, QueryError, RowAccess,
+    ScalarValue,
 };
 pub(super) fn evaluate<R: RowAccess + ?Sized>(
     row: &R,
@@ -22,7 +23,8 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
             ));
         }
         let selected = if let Some(operand_value) = &operand_value {
-            eq_value(operand_value, &when_value) == Some(true)
+            let controls = binary_expr::execution_controls(context);
+            eq_value(operand_value, &when_value, controls) == Some(true)
         } else {
             matches!(when_value, ScalarValue::Bool(true))
         };

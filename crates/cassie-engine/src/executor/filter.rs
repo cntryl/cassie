@@ -809,9 +809,10 @@ fn checked_math_result(
 fn ordered_cmp(
     left: &ScalarValue,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     cmp: impl Fn(std::cmp::Ordering) -> bool,
 ) -> Option<bool> {
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(cmp(ordering));
     }
     if let Some(ordering) = extended_ops::compare(left, right) {
@@ -842,11 +843,15 @@ fn binary_math(
         .map(|(left, right)| op(left, right))
 }
 
-fn eq_value(left: &ScalarValue, right: &ScalarValue) -> Option<bool> {
+fn eq_value(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<bool> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return None;
     }
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(ordering.is_eq());
     }
     if let Some(ordering) = numeric_ops::compare(left, right) {

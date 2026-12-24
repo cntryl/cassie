@@ -66,13 +66,16 @@ pub(super) fn binary_scalar_with_resources(
             }
         }
     }
-    binary_scalar(left, op, right)
+    binary_scalar(left, op, right, controls)
 }
 
+/// The scalar kernels. `controls` give a comparison of dates and times the
+/// statement's session.
 pub(super) fn binary_scalar(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     if let Some(result) = super::array_operators::evaluate(left, op, right) {
         return result;
@@ -89,9 +92,12 @@ pub(super) fn binary_scalar(
     if let Some(result) = super::numeric_ops::arithmetic(left, op, right) {
         return result;
     }
+    let ordered = |test: fn(std::cmp::Ordering) -> bool| {
+        comparison_result(ordered_cmp(left, right, controls, test))
+    };
     let result = match op {
         BinaryOp::Quantified { comparison, all } => {
-            super::quantified_array::evaluate(left, comparison, *all, right, None)?
+            super::quantified_array::evaluate(left, comparison, *all, right, controls)?
         }
         BinaryOp::JsonbCompare { comparison } => return super::json_order::evaluate(left, *comparison, right),
         BinaryOp::Typed { .. } => {
@@ -126,13 +132,15 @@ pub(super) fn binary_scalar(
             .predicate_result()?
             .or(right.predicate_result()?)
             .into_scalar(),
-        BinaryOp::Eq => comparison_result(eq_value(left, right)),
-        BinaryOp::IsDistinctFrom | BinaryOp::IsNotDistinctFrom => null_safe_comparison(left, op, right)?,
-        BinaryOp::NotEq => comparison_result(eq_value(left, right).map(|value| !value)),
-        BinaryOp::Lt => comparison_result(ordered_cmp(left, right, std::cmp::Ordering::is_lt)),
-        BinaryOp::Lte => comparison_result(ordered_cmp(left, right, |ordering| !ordering.is_gt())),
-        BinaryOp::Gt => comparison_result(ordered_cmp(left, right, std::cmp::Ordering::is_gt)),
-        BinaryOp::Gte => comparison_result(ordered_cmp(left, right, |ordering| !ordering.is_lt())),
+        BinaryOp::Eq => comparison_result(eq_value(left, right, controls)),
+        BinaryOp::IsDistinctFrom | BinaryOp::IsNotDistinctFrom => {
+            null_safe_comparison(left, op, right, controls)?
+        }
+        BinaryOp::NotEq => comparison_result(eq_value(left, right, controls).map(|equal| !equal)),
+        BinaryOp::Lt => ordered(std::cmp::Ordering::is_lt),
+        BinaryOp::Lte => ordered(std::cmp::Ordering::is_le),
+        BinaryOp::Gt => ordered(std::cmp::Ordering::is_gt),
+        BinaryOp::Gte => ordered(std::cmp::Ordering::is_ge),
         BinaryOp::Like => comparison_result(like_match(left.as_str(), right.as_str())?),
         BinaryOp::Integer { operation, width } => {
             integers::arithmetic(left, *operation, *width, right)?
@@ -148,14 +156,7 @@ pub(super) fn binary_scalar(
         }
         BinaryOp::Bitwise { .. } => return Err(cassie_runtime::CassieError::Unsupported("bitwise operator requires resolved existing integer operands".into()).into()),
         BinaryOp::Modulo => return Err(cassie_runtime::CassieError::Unsupported("remainder requires selected existing integer operands; NUMERIC remains pending under #793/#812".into()).into()),
-        BinaryOp::Div => {
-            if right.to_f64().is_some_and(|value| value == 0.0) && left.to_f64().is_some() {
-                return Err(QueryError::General("division by zero".to_string()));
-            }
-            // Integer operands divide with truncation toward zero, as in
-            // PostgreSQL; `i64::MIN / -1` is the one overflowing quotient.
-            checked_math_result(left, right, i64::checked_div, |a, b| a / b)?
-        }
+        BinaryOp::Div => divide(left, right)?,
         BinaryOp::PgvectorCosine | BinaryOp::PgvectorL2 | BinaryOp::PgvectorDot => {
             if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
                 ScalarValue::Null
@@ -167,15 +168,25 @@ pub(super) fn binary_scalar(
     Ok(result)
 }
 
+/// Integer operands divide with truncation toward zero, as in PostgreSQL;
+/// `i64::MIN / -1` is the one overflowing quotient.
+fn divide(left: &ScalarValue, right: &ScalarValue) -> Result<ScalarValue, QueryError> {
+    if right.to_f64().is_some_and(|value| value == 0.0) && left.to_f64().is_some() {
+        return Err(QueryError::General("division by zero".to_string()));
+    }
+    checked_math_result(left, right, i64::checked_div, |a, b| a / b)
+}
+
 fn null_safe_comparison(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let equal = match (left, right) {
         (ScalarValue::Null, ScalarValue::Null) => true,
         (ScalarValue::Null, _) | (_, ScalarValue::Null) => false,
-        _ => eq_value(left, right).ok_or_else(|| {
+        _ => eq_value(left, right, controls).ok_or_else(|| {
             QueryError::General("incompatible null-safe comparison operands".to_string())
         })?,
     };

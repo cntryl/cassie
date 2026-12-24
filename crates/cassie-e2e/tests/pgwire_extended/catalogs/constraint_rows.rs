@@ -12,32 +12,36 @@ const SETUP: &[&str] = &[
     "CREATE TABLE pair (a INT, b INT, c INT, d INT, PRIMARY KEY (b, a), UNIQUE (d, c))",
 ];
 
-fn assert_rows(query: &str, expected: &[&[Option<&str>]]) {
+/// The rows of `query` after the statements of `SETUP`.
+fn answer(query: &'static str) -> Rows {
     with_wire_fixture(|fixture| async move {
-        // Arrange
         let mut admin = fixture.connect().await;
         for statement in SETUP {
             admin.rows(statement).await;
         }
+        admin.rows(query).await
+    })
+}
 
-        // Act
-        let rows = admin.rows(query).await;
-
-        // Assert
-        let expected: Rows = expected
-            .iter()
-            .map(|row| row.iter().map(|cell| cell.map(str::to_string)).collect())
-            .collect();
-        assert_eq!(rows, expected, "{query}");
-    });
+fn cells(rows: &[&[Option<&str>]]) -> Rows {
+    rows.iter()
+        .map(|row| row.iter().map(|cell| cell.map(str::to_string)).collect())
+        .collect()
 }
 
 #[test]
 fn should_print_the_actions_of_a_foreign_key() {
-    assert_rows(
-        "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
-         WHERE conrelid = 'linked'::regclass AND contype = 'f' ORDER BY 1",
-        &[
+    // Arrange
+    let query = "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
+         WHERE conrelid = 'linked'::regclass AND contype = 'f' ORDER BY 1";
+
+    // Act
+    let rows = answer(query);
+
+    // Assert
+    assert_eq!(
+        rows,
+        cells(&[
             &[
                 Some("linked_id"),
                 Some(
@@ -52,16 +56,24 @@ fn should_print_the_actions_of_a_foreign_key() {
                      ON DELETE SET NULL",
                 ),
             ],
-        ],
+        ])
     );
 }
 
 #[test]
 fn should_list_a_key_over_several_columns_once() {
-    assert_rows(
+    // Arrange
+    let query =
         "SELECT conname, contype, conkey::text, pg_get_constraintdef(oid) FROM pg_constraint \
-         WHERE conrelid = 'pair'::regclass AND contype IN ('p', 'u') ORDER BY 1",
-        &[
+         WHERE conrelid = 'pair'::regclass AND contype IN ('p', 'u') ORDER BY 1";
+
+    // Act
+    let rows = answer(query);
+
+    // Assert
+    assert_eq!(
+        rows,
+        cells(&[
             &[
                 Some("pair_d_c_key"),
                 Some("u"),
@@ -74,6 +86,6 @@ fn should_list_a_key_over_several_columns_once() {
                 Some("{2,1}"),
                 Some("PRIMARY KEY (b, a)"),
             ],
-        ],
+        ])
     );
 }

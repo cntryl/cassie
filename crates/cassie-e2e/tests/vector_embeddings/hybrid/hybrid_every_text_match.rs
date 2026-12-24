@@ -190,7 +190,7 @@ fn should_return_the_match_of_each_ivfflat_list() {
 }
 
 #[test]
-fn should_rank_the_same_rows_with_and_without_a_vector_index() {
+fn should_rank_the_same_rows_as_without_a_vector_index() {
     // Arrange
     let (cassie, session) = open(&corpus(), 8);
 

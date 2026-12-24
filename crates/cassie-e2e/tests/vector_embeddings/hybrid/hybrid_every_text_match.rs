@@ -3,6 +3,7 @@
 //! comes from the same rows in a table without any index.
 
 use cassie::app::{Cassie, CassieSession};
+use cassie::catalog::{IndexKind, IndexMeta};
 use cassie::types::Value;
 use serde_json::json;
 
@@ -271,4 +272,81 @@ fn should_show_the_exact_fallback_over_the_candidate_cap() {
     assert_same_page(&actual, &expected, "over the cap");
     assert!(plan.contains("hybrid_fallback=candidate-budget"), "{plan}");
     assert!(hybrid_counter(&cassie, "candidate_budget_rejections_total") > rejections);
+}
+
+/// Matching rows whose vectors together outgrow `WIDE_BUDGET`.
+const WIDE_ROWS: u16 = 96;
+const WIDE_DIMENSIONS: usize = 256;
+const WIDE_BUDGET: usize = 512 * 1024;
+
+/// A table of rows that all match `alpha`, farther from the query vector the
+/// higher their number. Every second row is kept.
+fn create_wide_table(cassie: &Cassie, session: &CassieSession) {
+    run(
+        cassie,
+        session,
+        &format!("CREATE TABLE wide (body TEXT, embedding VECTOR({WIDE_DIMENSIONS}), status TEXT)"),
+    );
+    let collection = support_sql::canonical_test_collection(cassie, "wide");
+    let documents = (1..=WIDE_ROWS)
+        .map(|number| {
+            let mut embedding = vec![0.0_f32; WIDE_DIMENSIONS];
+            embedding[0] = 1.0;
+            embedding[1] = f32::from(number) * 0.01;
+            let status = if number % 2 == 0 { "keep" } else { "skip" };
+            (
+                Some(format!("w{number:03}")),
+                json!({"body": "alpha word", "embedding": embedding, "status": status}),
+            )
+        })
+        .collect();
+    cassie
+        .midge
+        .put_fresh_documents(&collection, documents)
+        .expect("seed rows");
+    // The index is built below the statement budget.
+    let fulltext = IndexMeta {
+        definition_semantics_version: 0,
+        collection,
+        name: "wide_body".to_owned(),
+        field: "body".to_owned(),
+        fields: vec!["body".to_owned()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::FullText,
+        unique: false,
+        options: std::collections::BTreeMap::new(),
+    };
+    cassie.midge.put_index(&fulltext).expect("full-text index");
+    cassie.catalog.register_index(fulltext);
+}
+
+#[test]
+fn should_rank_matches_whose_rows_outgrow_the_query_memory_budget() {
+    // Arrange
+    let mut config = uncached_config();
+    config.limits.query_memory_budget_bytes = WIDE_BUDGET;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+    support_sql::install_vector_extension(&cassie);
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    create_wide_table(&cassie, &session);
+    let mut query = vec!["0"; WIDE_DIMENSIONS];
+    query[0] = "1";
+    let every_row = format!(
+        "SELECT _id, hybrid_score(search_score(body, 'alpha'), \
+         vector_score(embedding, '[{}]')) AS score FROM wide ORDER BY score DESC LIMIT 3",
+        query.join(",")
+    );
+    let kept_rows = every_row.replace("FROM wide", "FROM wide WHERE status = 'keep'");
+
+    // Act
+    let all = page(&cassie, &session, &every_row);
+    let kept = page(&cassie, &session, &kept_rows);
+
+    // Assert
+    assert_eq!(ids(&all), ["w001", "w002", "w003"]);
+    assert_eq!(ids(&kept), ["w002", "w004", "w006"]);
+    assert_eq!(hybrid_counter(&cassie, "row_scan_fallback_total"), 0);
 }

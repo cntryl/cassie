@@ -241,6 +241,9 @@ mod qualified_order_names;
 #[path = "sql_queries/ordering/parenthesized_query_clauses.rs"]
 mod parenthesized_query_clauses;
 
+#[path = "sql_queries/ordering/order_by_expression_names.rs"]
+mod order_by_expression_names;
+
 #[path = "sql_queries/grammar/identifiers/case_resolution.rs"]
 mod identifier_case_resolution;
 

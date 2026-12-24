@@ -1,4 +1,5 @@
-//! Indexes with an expression or a condition that an earlier version built.
+//! Indexes with an expression or a condition that an earlier version built, or
+//! whose values this version computes otherwise.
 //!
 //! Their keys can differ from the values that a query computes, so nothing
 //! reads or writes them. Startup rebuilds each one before a client connects.
@@ -66,6 +67,13 @@ impl Cassie {
         let mut current = index.clone();
         if index.is_outdated() {
             crate::sql::definition_guard::index(index)?;
+            // The rules of this version have bound it, and only the values that
+            // it computes have changed. Binding it again would add casts, and a
+            // statement would no longer find its expressions in the index.
+            if index.definition_semantics_version >= IndexMeta::EVALUATED_VERSION {
+                current.definition_semantics_version = index.current_definition_version();
+                return Ok(current);
+            }
             let schema = self
                 .catalog
                 .get_schema(&index.collection)

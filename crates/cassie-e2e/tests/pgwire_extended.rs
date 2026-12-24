@@ -182,6 +182,8 @@ mod pgwire_result_framing;
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;
 
+#[path = "pgwire_extended/portals/cursor_page_statement.rs"]
+mod cursor_page_statement;
 #[path = "pgwire_extended/portals/materialized_portal.rs"]
 mod pgwire_materialized_portal;
 

@@ -93,6 +93,14 @@ impl Drop for QueuedStatement<'_> {
 }
 
 impl RuntimeState {
+    /// New statements that wait for a query worker right now.
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn queued_statement_count(&self) -> usize {
+        self.worker_returns.state.lock().queued_statements
+    }
+
     /// Starts a statement that runs on this thread, if a worker is free.
     pub(crate) fn try_begin_running_statement(self: &Arc<Self>) -> Option<ThreadStatement> {
         self.try_begin_running_query()

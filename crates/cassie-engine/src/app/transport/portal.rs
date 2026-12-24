@@ -159,6 +159,8 @@ pub fn fetch_portal_page(
     requested_rows: usize,
     controls: &QueryExecutionControls,
 ) -> Result<(RetainedPortal, QueryResult, bool, usize), CassieError> {
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    test_hooks::before_cursor_page(cassie, controls);
     let documents = page.cursor.next_accounted_page(
         &cassie.midge,
         requested_rows,

@@ -253,3 +253,23 @@ fn should_read_the_row_identity_of_the_source_a_write_joins() {
     assert_eq!(sorted(by_alias), sorted(identities.clone()));
     assert_eq!(sorted(by_name), sorted(identities));
 }
+
+#[test]
+fn should_read_the_identity_of_a_target_without_an_id_column() {
+    // Arrange
+    let fixture = sql_fixture("joined-target-identity", &SETUP);
+
+    // Act
+    let returned = fixture.rows(
+        "UPDATE plain SET w = 0 FROM nov y WHERE plain.k = y.id \
+         RETURNING plain.id = plain._id",
+    );
+    let deleted = fixture.rows(
+        "DELETE FROM plain USING generate_series(1, 3) AS g \
+         WHERE plain.k = g AND plain.id IS NULL RETURNING k",
+    );
+
+    // Assert
+    assert_eq!(returned, vec![vec![Value::Bool(true)]]);
+    assert!(deleted.is_empty(), "deleted rows: {deleted:?}");
+}

@@ -158,7 +158,7 @@ pub(super) fn prepare(
             return Err(definitions.refuse(*index, UNREADABLE));
         }
         if let CteQuery::Simple(body) = &cte.query {
-            check_own_volatile(&body.statement, catalog)?;
+            check_own_list(&body.statement, catalog)?;
         }
         copied.extend(definitions.closure(reads.iter().copied()));
     }
@@ -178,9 +178,10 @@ pub(super) fn prepare(
     Ok(())
 }
 
-/// A data-modifying body does not run a query of its own `WITH` list once per
-/// statement either, so a volatile one may have only one reader.
-fn check_own_volatile(body: &QueryStatement, catalog: &Catalog) -> Result<(), CassieError> {
+/// Checks the `WITH` list of a data-modifying body. A data-modifying query in
+/// it would not run. A query of it is not run once per statement either, so a
+/// volatile one may have only one reader.
+fn check_own_list(body: &QueryStatement, catalog: &Catalog) -> Result<(), CassieError> {
     let own = match body {
         QueryStatement::Insert(insert) => &insert.ctes,
         QueryStatement::Update(update) => &update.ctes,
@@ -190,6 +191,11 @@ fn check_own_volatile(body: &QueryStatement, catalog: &Catalog) -> Result<(), Ca
     };
     if own.is_empty() {
         return Ok(());
+    }
+    if own.iter().any(cte_is_modifying) {
+        return Err(CassieError::Unsupported(
+            "WITH clause containing a data-modifying statement must be at the top level".into(),
+        ));
     }
     let definitions = Definitions::new(own.clone());
     let reads = statement_reads(body, &definitions.list);

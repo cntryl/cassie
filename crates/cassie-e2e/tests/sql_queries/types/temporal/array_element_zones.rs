@@ -372,3 +372,47 @@ fn should_store_the_text_elements_of_an_array_in_the_session_zone() {
     // Assert
     assert_eq!(stored, [MIDNIGHT, MIDNIGHT]);
 }
+
+#[test]
+fn should_return_the_written_instants_of_an_array_in_the_session_zone() {
+    // Arrange
+    let fixture = new_york("issue-2229-returning");
+    let instant = "TIMESTAMPTZ '2026-01-01 05:00:00+00'";
+    let returned = "RETURNING CAST(a AS TEXT), CAST(a[1] AS TEXT)";
+    let one = [MIDNIGHT, "2026-01-01 00:00:00-05"];
+    let writes = [
+        format!("INSERT INTO zoned (id, a) VALUES (1, ARRAY[{instant}]) {returned}"),
+        format!("INSERT INTO zoned (id, a) VALUES (2, '{{2026-01-01 05:00:00+00}}') {returned}"),
+        format!("INSERT INTO zoned (id, a) VALUES (3, ARRAY[DATE '2026-01-01']) {returned}"),
+        format!("UPDATE zoned SET a = ARRAY[{instant}] WHERE id = 1 {returned}"),
+        format!("UPDATE zoned SET a[1] = {instant} WHERE id = 2 {returned}"),
+        format!(
+            "INSERT INTO zoned (id, a) VALUES (3, ARRAY[{instant}]) \
+             ON CONFLICT (id) DO UPDATE SET a = EXCLUDED.a {returned}"
+        ),
+        format!("DELETE FROM zoned WHERE id = 3 {returned}"),
+    ];
+
+    // Act
+    let results = writes.each_ref().map(|sql| texts(&fixture, sql));
+    let copied = texts(
+        &fixture,
+        "WITH w AS (UPDATE zoned SET a = a || TIMESTAMPTZ '2026-07-01 04:00:00+00' \
+         WHERE id = 1 RETURNING a) SELECT CAST(a AS TEXT) FROM w",
+    );
+    let clock = texts(
+        &fixture,
+        "INSERT INTO local_only VALUES (40, ARRAY[TIMESTAMP '2026-01-01 05:00:00']) \
+         RETURNING CAST(a AS TEXT)",
+    );
+
+    // Assert
+    for (sql, result) in writes.iter().zip(&results) {
+        assert_eq!(result, &one, "{sql}");
+    }
+    assert_eq!(
+        copied,
+        [r#"{"2026-01-01 00:00:00-05","2026-07-01 00:00:00-04"}"#]
+    );
+    assert_eq!(clock, [r#"{"2026-01-01 05:00:00"}"#]);
+}

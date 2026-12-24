@@ -381,6 +381,20 @@ The selected semantics are:
   each bound endpoint pair. `SHORTEST k` returns up to k individual paths and
   `ANY SHORTEST` returns one per pair, before the graph-pattern `WHERE` filters
   them. `ORDER BY` is still needed to order result rows.
+* A shortest selector is searched level by level, by hop count (#2062). Of the paths that
+  reach one vertex at one point of the pattern, only the first k are followed further. A
+  point is an edge pattern together with the number of hops taken in it, counted up to its
+  lower bound. For each start vertex, an edge pattern with the lower bound m thus follows
+  one edge at most `k * (m + 1)` times, and twice that when it is undirected. The number of
+  paths does not matter. The search keeps the paths that it follows, so a very large k can
+  need more memory than the full search. The result is that of the full search. The full
+  search, whose cost grows with the number of paths, is kept for these shapes:
+  * two or more edges of variable length in one path pattern;
+  * an inline predicate that reads another pattern variable;
+  * a repeated edge variable, or a repeated vertex variable other than the start vertex;
+  * `TRAIL`, `ACYCLIC` or `SIMPLE` with `SHORTEST k` for k above 1, with more than one
+    edge pattern, or with a lower bound of 2 or more;
+  * an undirected `TRAIL` with a lower bound of 1.
 * Ties must use a documented total order on stable typed vertex and edge
   identities, not storage iteration order. Compare paths lexicographically by
   the interleaved sequence `V0, E0, direction0, V1, E1, direction1, V2, ...`:
@@ -720,8 +734,11 @@ prefix tie rule. This is an oracle requirement, not current implementation.
 When all selected weights have signed integer types, a distinct target is a
 terminal search vertex. Each permissible sum fits in NUMERIC because every
 edge is at most `i64::MAX` and the path has at most `i32::MAX` edges. Leaving
-the target could only reach it again by repeating a vertex. Graph-wide weight
-validation still precedes search, including weights beyond the target.
+the target could only reach it again by repeating a vertex. A path also ends once
+it costs more than `max_cost`, or more than the last of k known results: no weight
+is negative, so it cannot become cheaper (#2063). Paths of equal cost are followed,
+and the path order decides between them. Graph-wide weight validation still precedes
+search, including weights beyond the target and beyond the cost limit.
 Mappings with exact NUMERIC weights retain exhaustive exploration and its
 intermediate overflow behavior.
 
@@ -771,7 +788,11 @@ model, fallback rules and read bounds are specified in `docs/performance-contrac
   degree `d` costs `1 + 2d` index entries and row fetches, `d` edges admitted and one
   neighbourhood expansion; depth `n` over a path costs `n` expansions and `n` admitted
   edges; unreachable edges cost nothing; a hub is paid for once when the traversal reaches
-  it and not at all when it is not reached. Evidence: `tests/graph_table/cost_curves.rs`
+  it and not at all when it is not reached. A weighted search over integer weights expands
+  no vertex whose path costs more than `max_cost`: with unit weights, `max_cost => 1`,
+  direction `out`, one edge mapping and a target other than the source, a source with `f`
+  neighbours besides the target costs `1 + f` expansions for every `max_hops` of 2 or more.
+  Evidence: `tests/graph_table/cost_curves.rs`
   and `tests/graph_weighted/cost_curves.rs`. Timing criteria stay open: the machine is never
   quiet, so no p95 is recorded or claimed.
 - Read counts are tested by varying total graph size independently of selected degree and by

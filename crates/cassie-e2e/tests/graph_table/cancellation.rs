@@ -35,21 +35,17 @@ fn state(error: &CassieError) -> String {
     error.sql_state().to_owned()
 }
 
-#[test]
-fn should_cancel_a_traversal_paused_inside_the_search_loop() {
-    // Arrange
-    let (nodes, links) = complete(4);
-    let world = World::simple(&nodes, &links);
+/// The outcome of `sql` when it is canceled at the first iteration of its search loop.
+fn canceled_in_the_search_loop(world: &World, sql: &str) -> String {
     let mut cancellation = QueryCancellationHandle::new();
     let (selected, resume) =
         cancellation.pause_after_scored_candidate(QueryScoringTestBoundary::GraphTraversal);
 
-    // Act
     let outcome = std::thread::scope(|scope| {
         let worker = scope.spawn(|| {
             world.fixture.cassie.execute_sql_with_cancellation(
                 &world.fixture.session,
-                TRAVERSAL,
+                sql,
                 vec![],
                 &cancellation,
             )
@@ -62,11 +58,37 @@ fn should_cancel_a_traversal_paused_inside_the_search_loop() {
         worker.join().expect("worker finishes")
     });
 
-    // Assert
-    let state = match outcome {
+    match outcome {
         Ok(_) => panic!("a canceled traversal returns no rows"),
         Err(error) => state(&error),
-    };
+    }
+}
+
+#[test]
+fn should_cancel_a_traversal_paused_inside_the_search_loop() {
+    // Arrange
+    let (nodes, links) = complete(4);
+    let world = World::simple(&nodes, &links);
+
+    // Act
+    let state = canceled_in_the_search_loop(&world, TRAVERSAL);
+
+    // Assert
+    assert_eq!(state, "57014");
+    assert_eq!(live_reservations(&world), 0);
+}
+
+#[test]
+fn should_cancel_a_shortest_search_paused_inside_its_loop() {
+    // Arrange
+    let (nodes, links) = complete(4);
+    let world = World::simple(&nodes, &links);
+    let shortest = TRAVERSAL.replace("COLUMNS", "KEEP ANY SHORTEST PATH COLUMNS");
+
+    // Act
+    let state = canceled_in_the_search_loop(&world, &shortest);
+
+    // Assert
     assert_eq!(state, "57014");
     assert_eq!(live_reservations(&world), 0);
 }
@@ -92,6 +114,27 @@ fn should_release_query_memory_after_a_budget_failure() {
         Err(error) => state(&error),
     };
     assert_eq!(state, "54000");
+    assert_eq!(live_reservations(&world), 0);
+}
+
+#[test]
+fn should_release_query_memory_after_a_shortest_search_exceeds_its_budget() {
+    // Arrange
+    let world = crate::resources::limited(12, 512 * 1024);
+    let shortest = |most: u32| {
+        format!(
+            "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) -[IS link]->{{1,9}} \
+             (t IS node WHERE t.num < 0) KEEP SHORTEST {most} PATHS COLUMNS (s.num AS s)) AS t"
+        )
+    };
+
+    // Act
+    let few = world.fixture.rows(&shortest(1));
+    let many = crate::resources::failure(&world, &shortest(100_000));
+
+    // Assert: no path is a result, so only the search itself holds memory.
+    assert_eq!(few.len(), 0);
+    assert_eq!(state(&many), "54000");
     assert_eq!(live_reservations(&world), 0);
 }
 

@@ -710,6 +710,13 @@ timing.
   table.
 - **Whole traversal:** O(sum of d over visited vertices), where a vertex is visited once per
   statement because neighborhoods and vertices are cached for the statement.
+- **Shortest selectors:** for each start vertex, an edge pattern with the lower bound m
+  follows one reachable edge at most `k * (m + 1)` times, and twice that when it is
+  undirected, independent of the number of paths. `ANY SHORTEST` has k = 1. The
+  [graph contract](graph-v060-contract.md#path-modes-and-selectors) names the shapes that
+  still enumerate every path.
+- **Weighted search:** with integer weights, a path is not extended once it costs more than
+  `max_cost` or the k-th best result. NUMERIC weights are searched in full.
 - **Start set:** anchored: O(|keys|) lookups; otherwise O(rows of the start mapping), read
   exactly. A pattern whose start is not anchored is not claimed O(degree).
 - **Fallback mapping:** O(rows of the edge mapping) once per statement, stated separately

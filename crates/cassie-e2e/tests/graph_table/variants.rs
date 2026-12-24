@@ -40,6 +40,15 @@ fn matrix_tests() -> Vec<(&'static str, fn())> {
             crate::matrix::should_agree_with_the_oracle_for_unbounded_quantifiers_under_finite_modes
                 as fn(),
         ),
+        (
+            "should_choose_the_oracle_paths_for_one_quantified_edge",
+            crate::shortest_search::should_choose_the_oracle_paths_for_one_quantified_edge as fn(),
+        ),
+        (
+            "should_choose_the_oracle_paths_for_edge_chains_with_repeated_variables",
+            crate::shortest_search::should_choose_the_oracle_paths_for_edge_chains_with_repeated_variables
+                as fn(),
+        ),
     ]
 }
 

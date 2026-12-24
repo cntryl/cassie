@@ -1,4 +1,4 @@
-//! Exhaustive search for the `k` cheapest SIMPLE paths of `graph_weighted_paths` (#1258).
+//! Search for the `k` cheapest SIMPLE paths of `graph_weighted_paths` (#1258).
 //!
 //! Over the lazy store a vertex's incident edges are fetched when the search first leaves
 //! it, and each edge's weight is read from its row as the edge becomes known, so the search
@@ -10,6 +10,10 @@
 //! order. A SIMPLE path repeats no vertex, except that it may end on its own start.
 //! Such a closing path is never extended. Integer paths also end at a distinct target:
 //! no continuation can reach that target again, and their cost cannot overflow NUMERIC.
+//! For the same reason they end where they cost more than `max_cost` or the worst of `k`
+//! known results: no weight is negative, so no continuation costs less (#2063). A path of
+//! equal cost goes on, because the path order can still prefer it. NUMERIC paths are all
+//! followed, since any of them can overflow and must then fail the statement.
 //! The stack, the retained
 //! candidates and the per-edge state are accounted against the query budget, and
 //! cancellation is checked on every step.
@@ -108,7 +112,7 @@ pub(super) struct Query<'a> {
     pub(super) k: usize,
     /// All selected weights are signed integers. Even `i32::MAX` edges at `i64::MAX`
     /// have a representable NUMERIC sum.
-    pub(super) stop_at_target: bool,
+    pub(super) integer_weights: bool,
     /// The weight column of each edge mapping, by mapping index; `None` when not selected.
     pub(super) columns: &'a [Option<String>],
     pub(super) graph: &'a PropertyGraphMeta,
@@ -309,23 +313,22 @@ impl<'a, 'e> Search<'a, 'e> {
         None
     }
 
+    /// Whether the `k` best paths are known.
+    fn is_full(&self) -> bool {
+        self.best.len() >= self.query.k
+    }
+
+    /// Whether `cost` alone keeps a path from being among the `k` best.
+    fn costs_too_much(&self, cost: &Numeric) -> bool {
+        let exceeds = |limit: &Numeric| cost.compare(limit) == Ordering::Greater;
+        self.query.max_cost.is_some_and(exceeds)
+            || self.is_full() && self.best.peek().is_some_and(|worst| exceeds(&worst.cost))
+    }
+
     /// Keeps the path ending with `hop` (or the zero-hop path) when it can be among the `k`
     /// best.
     fn offer(&mut self, cost: &Numeric, hop: Option<&Hop>) -> Result<(), QueryError> {
-        if self
-            .query
-            .max_cost
-            .is_some_and(|limit| cost.compare(limit) == Ordering::Greater)
-        {
-            return Ok(());
-        }
-        let full = self.best.len() >= self.query.k;
-        if full
-            && self
-                .best
-                .peek()
-                .is_some_and(|worst| cost.compare(&worst.cost) == Ordering::Greater)
-        {
+        if self.costs_too_much(cost) {
             return Ok(());
         }
         let mut vertices = self
@@ -359,7 +362,7 @@ impl<'a, 'e> Search<'a, 'e> {
             },
             edge_costs,
         };
-        if full && self.best.peek().is_some_and(|worst| candidate >= *worst) {
+        if self.is_full() && self.best.peek().is_some_and(|worst| candidate >= *worst) {
             return Ok(());
         }
         let bytes = candidate.bytes()?;
@@ -428,9 +431,12 @@ impl<'a, 'e> Search<'a, 'e> {
                 continue;
             }
             let cost = self.add_cost(hop.edge)?;
+            if self.query.integer_weights && self.costs_too_much(&cost) {
+                continue;
+            }
             if hop.to == self.query.target {
                 self.offer(&cost, Some(&hop))?;
-                if self.query.stop_at_target {
+                if self.query.integer_weights {
                     continue;
                 }
             }

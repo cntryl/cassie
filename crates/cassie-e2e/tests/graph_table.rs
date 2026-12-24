@@ -54,6 +54,9 @@ mod fast_reads;
 #[path = "graph_table/cost_curves.rs"]
 mod cost_curves;
 
+#[path = "graph_table/shortest_search.rs"]
+mod shortest_search;
+
 #[path = "graph_table/cancellation.rs"]
 mod cancellation;
 

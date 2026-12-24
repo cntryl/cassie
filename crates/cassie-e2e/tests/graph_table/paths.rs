@@ -105,7 +105,7 @@ fn path_of(value: &Value) -> Path {
 }
 
 /// The paths projected by `pattern`, in result order.
-fn project(world: &World, pattern: &str) -> Vec<Path> {
+pub(crate) fn project(world: &World, pattern: &str) -> Vec<Path> {
     let sql = format!(
         "SELECT cassie_graph.path_to_jsonb(g.path) \
          FROM GRAPH_TABLE (g MATCH {pattern} COLUMNS (p AS path)) AS g"
@@ -126,7 +126,7 @@ fn number(part: &KeyPart) -> i64 {
 
 /// Vertex numbers, edge numbers and direction values of a projected path, for a world whose
 /// vertices and edges are keyed by `num` (the last key part of composite keys).
-fn shape(path: &Path) -> Vec<i64> {
+pub(crate) fn shape(path: &Path) -> Vec<i64> {
     let last = |element: &ElementRef| element.key.last().map(number).expect("key");
     let mut row = path.vertices.iter().map(last).collect::<Vec<_>>();
     row.extend(path.edges.iter().map(last));
@@ -134,7 +134,7 @@ fn shape(path: &Path) -> Vec<i64> {
     row
 }
 
-fn oracle_shape(world: &World, path: &OraclePath) -> Vec<i64> {
+pub(crate) fn oracle_shape(world: &World, path: &OraclePath) -> Vec<i64> {
     let mut row = crate::world::vertices_and_edges(world, path);
     row.extend(path.directions.iter().map(|d| i64::from(*d)));
     row

@@ -34,7 +34,7 @@ impl Relation {
     fn declares(&self, column: &ColumnIdentifierPath) -> bool {
         self.columns
             .iter()
-            .any(|name| column.matches_field_name(name.trim_matches('"')))
+            .any(|name| column.matches_field_name(name))
     }
 
     /// Whether `column` is the hidden row identity of a stored table.
@@ -725,4 +725,22 @@ pub(super) fn check_target_only(
     let target = target(&resolved, alias.as_deref(), &schema);
     let relations = relations(target, &[], aliases.as_ref());
     walk(write, &mut |reference| relations.admit(reference))
+}
+
+/// Refuses a name in `expression` that does not mean a column of `table`, as
+/// `schema` describes it. `table` is named with its database and schema.
+pub(in crate::sql::binder) fn check_table_expression(
+    expression: &mut Expr,
+    table: &str,
+    schema: &CollectionSchema,
+) -> Result<(), CassieError> {
+    let relations = relations(target(table, None, schema), &[], None);
+    let mut admit = |reference: &mut Reference<'_>| relations.admit(reference);
+    let mut walker = Walker {
+        reach: Reach::Target,
+        inner: Vec::new(),
+        depth: 0,
+        visit: &mut admit,
+    };
+    walker.expr(expression)
 }

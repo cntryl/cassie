@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
+use crate::executor::execution::sequence_default_dependents::same_relation;
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
 use cassie_mutations::write::truncate::expand_truncated_tables;
@@ -175,7 +176,7 @@ fn owned_sequences(cassie: &Cassie, tables: &[String]) -> Vec<String> {
         if sequence.owned_by.as_ref().is_some_and(|owner| {
             tables
                 .iter()
-                .any(|table| canonical_name(cassie, &owner.table).eq_ignore_ascii_case(table))
+                .any(|table| same_relation(cassie, &owner.table, table))
         }) {
             sequences.insert(sequence.name);
         }

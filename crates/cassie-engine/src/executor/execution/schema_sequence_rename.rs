@@ -388,8 +388,18 @@ pub(super) fn rename_schema_sequences(
     next_schema: &str,
     relation_renames: &RelationRenames,
 ) -> Result<(), QueryError> {
+    // An owner is stored under its full name, also where relations are not.
+    let owner_renames = relation_renames
+        .iter()
+        .map(|(current, next)| {
+            (
+                cassie.midge.canonical_collection_name(current),
+                cassie.midge.canonical_collection_name(next),
+            )
+        })
+        .collect::<RelationRenames>();
     follow_sequence_owners(cassie, |owner| {
-        let renamed = relation_renames.get(&owner.table);
+        let renamed = owner_renames.get(&cassie.midge.canonical_collection_name(&owner.table));
         if let Some(next) = renamed {
             owner.table.clone_from(next);
         }

@@ -522,3 +522,47 @@ fn should_store_a_selected_array_of_times_as_its_text() {
     .map(|value| vec![text(value)]);
     assert_eq!(rows, expected);
 }
+
+/// A `regtype` value is a number, and only its type tells the name to store.
+#[test]
+fn should_store_the_name_of_an_object_on_each_path() {
+    // Arrange
+    let fixture = arrays("text-assignment-objects");
+    let names = [
+        ("'integer'::regtype", "integer"),
+        ("'src'::regclass", "src"),
+        ("'public'::regnamespace", "public"),
+    ];
+    let paths = [
+        "INSERT INTO out (k, n) SELECT 2, {v}",
+        "UPDATE out SET (n) = (SELECT {v})",
+        "MERGE INTO out USING src ON out.k = 1 \
+         WHEN MATCHED THEN UPDATE SET (n) = (SELECT {v})",
+    ];
+
+    // Act
+    let found = paths.map(|path| {
+        names.map(|(value, _)| {
+            run(
+                &fixture,
+                &["DELETE FROM out", "INSERT INTO out (k, n) VALUES (1, 'o')"],
+            );
+            run(&fixture, &[&path.replace("{v}", value)]);
+            fixture.rows("SELECT n FROM out ORDER BY k DESC LIMIT 1")
+        })
+    });
+    let refused = [
+        "INSERT INTO out (k, n) SELECT 3, ARRAY['integer'::regtype]",
+        "UPDATE out SET (n) = (SELECT ARRAY['src'::regclass])",
+        "UPDATE out SET n = ARRAY['integer'::regtype]",
+        "INSERT INTO out (k, n) VALUES (3, ARRAY['integer'::regtype])",
+    ]
+    .map(|sql| (sql, fixture.error(sql)));
+
+    // Assert
+    let expected = paths.map(|_| names.map(|(_, name)| vec![vec![text(name)]]));
+    assert_eq!(found, expected);
+    for (sql, error) in &refused {
+        assert_eq!(error.sql_state(), "22P02", "{sql}: {error}");
+    }
+}

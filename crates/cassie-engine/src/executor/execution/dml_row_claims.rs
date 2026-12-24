@@ -166,7 +166,7 @@ impl RowClaim {
         Self { waits, owner }
     }
 
-    pub(super) const fn owner(&self) -> Uuid {
+    pub(in crate::executor::execution) const fn owner(&self) -> Uuid {
         self.owner
     }
 }

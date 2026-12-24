@@ -445,6 +445,36 @@ fn should_fail_a_repeatable_read_cascade_that_waited_for_a_child_update() {
 }
 
 #[test]
+fn should_fail_the_commit_of_a_repeatable_read_upsert_that_waited_for_a_child_update() {
+    // Arrange
+    let tables = Tables::new(&[
+        PRODUCTS,
+        "CREATE TABLE order_lines (order_id INT, line_no INT, qty INT, product_code INT, \
+         PRIMARY KEY (order_id, line_no), \
+         FOREIGN KEY (product_code) REFERENCES products (code) ON UPDATE CASCADE)",
+        SEED_PRODUCTS,
+        "INSERT INTO order_lines VALUES (1, 1, 1, 100)",
+    ]);
+    tables.run(&tables.first, "BEGIN");
+    tables.run(&tables.first, BUMP);
+    tables.run(&tables.second, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+
+    // Act
+    let (waited, upsert) = tables.beside(
+        &tables.first,
+        &tables.second,
+        "INSERT INTO products VALUES (1, 100) ON CONFLICT (id) DO UPDATE SET code = 101",
+        "COMMIT",
+    );
+    let commit = tables
+        .outcome(&tables.second, "COMMIT")
+        .map_err(|error| error.contains("could not serialize access"));
+
+    // Assert
+    assert_eq!((waited, upsert, commit), (true, Ok(()), Err(true)));
+}
+
+#[test]
 fn should_report_a_deadlock_to_the_child_owner_that_then_wants_the_parent() {
     // Arrange
     let tables = Tables::order_lines("ON DELETE SET NULL");

@@ -20,7 +20,7 @@ pub(super) struct CascadeClaims<'a> {
     /// matched rows, so that a wait cycle through them is found.
     owner: Option<Uuid>,
     /// Releases what an owner without matched rows claimed.
-    release: Option<RowClaim>,
+    _release: Option<RowClaim>,
 }
 
 /// A row that an action changes and another transaction owns.
@@ -42,7 +42,7 @@ impl<'a> CascadeClaims<'a> {
             mutation,
             functions,
             owner,
-            release: None,
+            _release: None,
         }
     }
 
@@ -95,7 +95,7 @@ impl<'a> CascadeClaims<'a> {
         }
         let owner = Uuid::new_v4();
         self.owner = Some(owner);
-        self.release = Some(RowClaim::new(
+        self._release = Some(RowClaim::new(
             Arc::clone(&cassie.transaction_unique_waits),
             owner,
         ));

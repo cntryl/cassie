@@ -9,7 +9,8 @@ use crate::app::domain_enforcement::constant_default_json;
 use crate::app::foreign_key_checks::ForeignKeyReferences;
 use crate::app::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
-use crate::types::DataType;
+use crate::types::composite::RECORD_STORAGE_KEY;
+use crate::types::{DataType, SqlArray};
 
 /// The write that fails a replay batch and what `INSERT` says about its row.
 pub(crate) struct RefusedWrite {
@@ -74,6 +75,11 @@ impl Cassie {
             self.fill_constant_defaults(table, object);
         }
         canonical_values::canonicalize_typed_values(&schema.fields, payload);
+        for field in &schema.fields {
+            if let Some(value) = payload.get_mut(&field.name) {
+                write_arrays_as_insert_does(&field.data_type, value);
+            }
+        }
         Self::validate_payload_schema(name, schema, payload)
             .map_err(|error| with_vector_length(error, &schema.fields, payload))?;
         self.validate_domain_columns(None, name, schema, payload, None)?;
@@ -190,6 +196,48 @@ impl Cassie {
             }
         }
         refused(writes.len().saturating_sub(1), error)
+    }
+}
+
+/// Rewrites arrays that a payload spells as nested JSON, with enum members as
+/// labels, to the form `INSERT` hands to its checks and to storage. The row
+/// encoder stores both forms alike. An array that it cannot read stays as it
+/// is, and the checks refuse it.
+fn write_arrays_as_insert_does(data_type: &DataType, value: &mut serde_json::Value) {
+    match data_type {
+        DataType::Array(inner) => {
+            // Records hold arrays of their own.
+            if matches!(**inner, DataType::Composite(_)) {
+                for element in value.as_array_mut().into_iter().flatten() {
+                    write_arrays_as_insert_does(inner, element);
+                }
+            }
+            if value.is_array() {
+                if let Ok(array) = SqlArray::from_nested_json_typed(value, inner) {
+                    *value = array.to_storage_json();
+                }
+            }
+        }
+        DataType::Domain(domain) => write_arrays_as_insert_does(&domain.base, value),
+        DataType::Composite(descriptor) => {
+            let slots = value
+                .get_mut(RECORD_STORAGE_KEY)
+                .and_then(|record| record.get_mut("fields"))
+                .and_then(serde_json::Value::as_array_mut);
+            let Some(slots) = slots else {
+                return;
+            };
+            for (field, slot) in descriptor
+                .fields
+                .iter()
+                .zip(descriptor.physical_positions())
+            {
+                if let Some(value) = slots.get_mut(slot) {
+                    write_arrays_as_insert_does(&field.data_type, value);
+                }
+            }
+        }
+        _ => {}
     }
 }
 

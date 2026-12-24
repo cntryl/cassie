@@ -131,16 +131,20 @@ statement-snapshot implementation and remaining limitations are described below
 A replayed row passes the checks an `INSERT` of it makes: column names and
 types, domains, `NOT NULL`, `CHECK`, unique keys and foreign keys (#2031). One
 refused event fails the whole batch. No row, ledger entry or checkpoint is
-published, and `last_error` names the event.
+published, and `last_error` names the event. Two refusals come from building
+the index and vector entries and do not name it: an index expression that fails
+for the row, such as a division by zero, and a vector element outside the range
+of a 32-bit float.
 
 - A field the table does not have is an error.
 - An array may be nested JSON with enum members as labels. It is stored as
   `INSERT` stores it.
 - `NaN` and `Infinity` elements of a `FLOAT[]` are refused, as `INSERT` refuses
   them. Earlier versions stored them as NULL.
-- A composite value needs as many fields as its type has now. One built before
-  `ALTER TYPE ... ADD ATTRIBUTE` is refused, as `INSERT` refuses a record with
-  too few columns; send NULL for the new attribute.
+- A composite value needs a field for every attribute its type has ever had, as
+  the stored form does. One built before `ALTER TYPE ... ADD ATTRIBUTE` is
+  refused, as `INSERT` refuses a record with too few columns; send NULL for the
+  new attribute, and NULL in the place of a dropped one.
 - A column the payload lacks takes its constant `DEFAULT`, or that of its
   domain. A sequence, identity or clock default (`nextval`, `now()`,
   `gen_random_uuid()`) is never evaluated, because a repeated event would store

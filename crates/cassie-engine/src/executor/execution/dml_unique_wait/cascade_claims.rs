@@ -16,11 +16,26 @@ use uuid::Uuid;
 pub(super) struct CascadeClaims<'a> {
     mutation: RowMutation<'a>,
     functions: &'a HashMap<String, FunctionMeta>,
-    /// The owner of an autocommit statement's claims: the one that holds its
-    /// matched rows, so that a wait cycle through them is found.
-    owner: Option<Uuid>,
-    /// Releases what an owner without matched rows claimed.
-    _release: Option<RowClaim>,
+    /// The owner of an autocommit statement's claims, once there is one.
+    owner: Option<StatementOwner>,
+}
+
+/// Who holds the claims of an autocommit statement.
+enum StatementOwner {
+    /// The owner of the rows that the statement matched, so that a wait cycle
+    /// through them is found.
+    MatchedRows(Uuid),
+    /// An owner made for the actions alone. Dropping the claim releases it.
+    Actions(RowClaim),
+}
+
+impl StatementOwner {
+    const fn id(&self) -> Uuid {
+        match self {
+            Self::MatchedRows(owner) => *owner,
+            Self::Actions(claim) => claim.owner(),
+        }
+    }
 }
 
 /// A row that an action changes and another transaction owns.
@@ -33,7 +48,7 @@ pub(super) struct CascadedRow {
 }
 
 impl<'a> CascadeClaims<'a> {
-    pub(super) const fn new(
+    pub(super) fn new(
         mutation: RowMutation<'a>,
         functions: &'a HashMap<String, FunctionMeta>,
         owner: Option<Uuid>,
@@ -41,8 +56,7 @@ impl<'a> CascadeClaims<'a> {
         Self {
             mutation,
             functions,
-            owner,
-            _release: None,
+            owner: owner.map(StatementOwner::MatchedRows),
         }
     }
 
@@ -90,16 +104,14 @@ impl<'a> CascadeClaims<'a> {
     }
 
     fn statement_owner(&mut self, cassie: &Cassie) -> Uuid {
-        if let Some(owner) = self.owner {
-            return owner;
-        }
-        let owner = Uuid::new_v4();
-        self.owner = Some(owner);
-        self._release = Some(RowClaim::new(
-            Arc::clone(&cassie.transaction_unique_waits),
-            owner,
-        ));
-        owner
+        self.owner
+            .get_or_insert_with(|| {
+                StatementOwner::Actions(RowClaim::new(
+                    Arc::clone(&cassie.transaction_unique_waits),
+                    Uuid::new_v4(),
+                ))
+            })
+            .id()
     }
 
     /// Waits for the owner of `row` without the write gates, which the owner

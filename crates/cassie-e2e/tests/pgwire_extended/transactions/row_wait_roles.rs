@@ -322,7 +322,7 @@ fn should_finish_the_write_of_a_role_that_may_not_read_the_target() {
 #[test]
 fn should_check_the_tables_of_a_called_function_after_the_wait() {
     // Arrange
-    let write = "UPDATE held SET v = held.v + s.top \
+    let write = "UPDATE held SET v = s.top \
                  FROM (SELECT top_source() AS top) s WHERE held.id = 1";
     let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
 
@@ -345,7 +345,7 @@ fn should_check_the_tables_of_a_called_function_after_the_wait() {
     assert_eq!(
         outcomes,
         (
-            (None, stored(Some("10"))),
+            (None, stored(Some("9"))),
             (Some("42501".to_owned()), stored(Some("1")))
         )
     );

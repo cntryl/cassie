@@ -160,6 +160,77 @@ fn should_read_the_outer_row_in_a_sample_argument() {
 }
 
 #[test]
+fn should_read_the_outer_row_in_a_sample_argument_of_every_clause() {
+    // Arrange
+    let fixture = clause_fixture("sample_rate_every_clause");
+    let sample = "TABLESAMPLE BERNOULLI ((SELECT m.r FROM o m WHERE m.id = o.id))";
+    let exists = |id: i64, found: bool| vec![Value::Int64(id), Value::Bool(found)];
+    // The writes come last, as they change what the queries read.
+    let cases = [
+        (
+            format!("SELECT id FROM o WHERE id IN (SELECT src.id FROM src {sample})"),
+            integers(&[&[3]]),
+        ),
+        (
+            format!("SELECT id FROM o WHERE EXISTS (SELECT 1 FROM src {sample})"),
+            integers(&[&[3]]),
+        ),
+        (
+            format!("SELECT id FROM o GROUP BY id HAVING (SELECT count(*) FROM src {sample}) > 0"),
+            integers(&[&[3]]),
+        ),
+        (
+            format!("SELECT id FROM o ORDER BY (SELECT count(*) FROM src {sample}) DESC, id"),
+            integers(&[&[3], &[1]]),
+        ),
+        (
+            format!("SELECT id, EXISTS (SELECT 1 FROM src {sample}) FROM o ORDER BY id"),
+            vec![exists(1, false), exists(3, true)],
+        ),
+        (
+            format!(
+                "SELECT o.id, s.id FROM o JOIN src s \
+                 ON s.id = (SELECT count(*) FROM src {sample}) ORDER BY 1, 2"
+            ),
+            integers(&[&[3, 3]]),
+        ),
+        (
+            format!(
+                "SELECT id FROM o WHERE (SELECT count(*) FROM src c \
+                 WHERE c.id IN (SELECT src.id FROM src {sample})) > 0"
+            ),
+            integers(&[&[3]]),
+        ),
+        (
+            "SELECT id FROM o WHERE (SELECT count(*) FROM src TABLESAMPLE BERNOULLI (100) \
+             REPEATABLE ((SELECT m.r FROM o m WHERE m.id = o.id))) > 0 ORDER BY id"
+                .to_owned(),
+            integers(&[&[1], &[3]]),
+        ),
+        (
+            format!(
+                "UPDATE o SET r = (SELECT count(*) FROM src {sample}) WHERE id = 1 RETURNING r"
+            ),
+            integers(&[&[0]]),
+        ),
+        (
+            format!("DELETE FROM o WHERE (SELECT count(*) FROM src {sample}) > 0 RETURNING id"),
+            integers(&[&[3]]),
+        ),
+    ];
+
+    // Act
+    let answers = cases
+        .iter()
+        .map(|(sql, _)| rows_of(&fixture, sql, Vec::new()))
+        .collect::<Vec<_>>();
+
+    // Assert
+    let expected = cases.map(|(_, rows)| Ok::<_, String>(rows));
+    assert_eq!(answers, expected);
+}
+
+#[test]
 fn should_refuse_a_sampled_column_in_its_sample_argument() {
     // Arrange
     let fixture = clause_fixture("sample_rate_own_column");

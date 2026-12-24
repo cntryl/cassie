@@ -1,14 +1,17 @@
 //! An undeclared parameter compared with a calculation, or that is an operand of
-//! date, time or interval arithmetic, takes its type (#2268). The expected types
-//! and rows are those of `PostgreSQL` 18.6.
+//! date, time or interval arithmetic, takes its type (#2268). One that is used
+//! again takes the type of its first use. The expected types and rows are those
+//! of `PostgreSQL` 18.6.
 
 use crate::support_wire_sessions::{with_wire_fixture, Rows, WireSession};
 
+const INT2: i32 = 21;
 const INT4: i32 = 23;
 const INT8: i32 = 20;
 const FLOAT8: i32 = 701;
 const NUMERIC: i32 = 1700;
 const DATE: i32 = 1082;
+const TIME: i32 = 1083;
 const TIMESTAMP: i32 = 1114;
 const TIMESTAMPTZ: i32 = 1184;
 const INTERVAL: i32 = 1186;
@@ -26,12 +29,14 @@ type Outcome = (&'static str, Vec<i32>, String);
 async fn seed(session: &mut WireSession) {
     for statement in [
         "CREATE TABLE h (id INT PRIMARY KEY, v INT, n NUMERIC, f FLOAT, d DATE, ts TIMESTAMP, \
-         tz TIMESTAMPTZ, iv INTERVAL)",
+         tz TIMESTAMPTZ, iv INTERVAL, b BIGINT, s SMALLINT, tm TIME)",
         "INSERT INTO h VALUES \
-         (1, 1, 1, 1, '2026-01-02', '2026-01-02 00:00:00', '2026-01-02 00:00:00+00', '1 day'), \
-         (2, 2, 2.5, 2.5, '2026-03-04', '2026-03-04 05:00:00', '2026-03-04 05:00:00+00', '2 days'), \
+         (1, 1, 1, 1, '2026-01-02', '2026-01-02 00:00:00', '2026-01-02 00:00:00+00', '1 day', \
+          1, 1, '01:00:00'), \
+         (2, 2, 2.5, 2.5, '2026-03-04', '2026-03-04 05:00:00', '2026-03-04 05:00:00+00', '2 days', \
+          5000000000, 2, '02:30:00'), \
          (3, -3, -3.5, -3.5, '2025-12-31', '2025-12-31 23:00:00', '2025-12-31 23:00:00+00', \
-          '-1 day')",
+          '-1 day', -3, -3, '23:00:00')",
     ] {
         session.rows(statement).await;
     }
@@ -317,6 +322,149 @@ const WRITES: [Case; 6] = [
     ),
 ];
 
+/// `BETWEEN` compares with its first bound before it reads the second one.
+const REUSED_BOUNDS: [Case; 10] = [
+    (
+        "SELECT id FROM h WHERE d BETWEEN $1 AND $1 + interval '7 days' ORDER BY id",
+        &["2026-01-01"],
+        &[DATE],
+        "1",
+    ),
+    (
+        "SELECT id FROM h WHERE b BETWEEN $1 AND $1 + abs(s) ORDER BY id",
+        &["4999999999"],
+        &[INT8],
+        "2",
+    ),
+    (
+        "SELECT id FROM h WHERE tm BETWEEN $1 AND $1 + interval '1 day' ORDER BY id",
+        &["01:00:00"],
+        &[TIME],
+        "1",
+    ),
+    (
+        "SELECT id FROM h WHERE s BETWEEN $1 AND $1 + 1 ORDER BY id",
+        &["1"],
+        &[INT2],
+        "1|2",
+    ),
+    (
+        "SELECT id FROM h WHERE ts NOT BETWEEN $1 AND $1 + interval '7 days' ORDER BY id",
+        &["2026-01-01 00:00:00"],
+        &[TIMESTAMP],
+        "2|3",
+    ),
+    (
+        "SELECT id FROM h WHERE tz BETWEEN SYMMETRIC $1 AND $1 - interval '7 days' ORDER BY id",
+        &["2026-01-03 00:00:00+00"],
+        &[TIMESTAMPTZ],
+        "1|3",
+    ),
+    (
+        "SELECT id FROM h WHERE $1 BETWEEN d AND $1 + interval '7 days' ORDER BY id",
+        &["2026-01-02"],
+        &[DATE],
+        "1|3",
+    ),
+    (
+        "SELECT id FROM h WHERE b BETWEEN $1 AND $1 + (SELECT max(s) FROM h) ORDER BY id",
+        &["4999999999"],
+        &[INT8],
+        "2",
+    ),
+    (
+        "SELECT v FROM h GROUP BY v HAVING max(d) BETWEEN $1 AND $1 + interval '7 days' ORDER BY v",
+        &["2026-01-01"],
+        &[DATE],
+        "1",
+    ),
+    (
+        "SELECT x.id FROM h x JOIN h y ON x.id = y.id AND y.b BETWEEN $1 AND $1 + y.s ORDER BY x.id",
+        &["4999999999"],
+        &[INT8],
+        "2",
+    ),
+];
+
+/// `CASE` compares its operand with each `WHEN` before it reads the next one.
+const REUSED_BRANCHES: [Case; 3] = [
+    (
+        "SELECT id FROM h WHERE CASE d WHEN $1 THEN 1 WHEN $1 + interval '61 days' THEN 2 \
+         ELSE 0 END > 0 ORDER BY id",
+        &["2026-01-02"],
+        &[DATE],
+        "1|2",
+    ),
+    (
+        "SELECT CASE b WHEN $1 THEN 'same' WHEN $1 + s THEN 'more' ELSE 'other' END FROM h \
+         ORDER BY id",
+        &["4999999998"],
+        &[INT8],
+        "other|more|other",
+    ),
+    (
+        "SELECT CASE b WHEN $1 THEN abs(s) + $1 ELSE 0 END FROM h ORDER BY id",
+        &["5000000000"],
+        &[INT8],
+        "0|5000000002|0",
+    ),
+];
+
+/// A list types its calculations first, and separate conditions are read in order.
+const REUSED_ELSEWHERE: [Case; 6] = [
+    (
+        "SELECT id FROM h WHERE d >= $1 AND d < $1 + interval '7 days' ORDER BY id",
+        &["2026-01-01"],
+        &[DATE],
+        "1",
+    ),
+    (
+        "SELECT id FROM h WHERE b = $1 OR b = $1 + abs(s) ORDER BY id",
+        &["4999999998"],
+        &[INT8],
+        "2",
+    ),
+    (
+        "SELECT id FROM h WHERE s IN ($1, $1 + s) ORDER BY id",
+        &["1"],
+        &[INT2],
+        "1",
+    ),
+    (
+        "SELECT id FROM h WHERE $1 + v = $1 * 2 ORDER BY id",
+        &["2"],
+        &[INT4],
+        "2",
+    ),
+    (
+        "SELECT id FROM h WHERE iv BETWEEN $1 - interval '1 day' AND $1 ORDER BY id",
+        &["1 day"],
+        &[INTERVAL],
+        "1",
+    ),
+    (
+        "SELECT id FROM h WHERE v BETWEEN $1 + 1 AND $1 * 2 ORDER BY id",
+        &["1"],
+        &[INT4],
+        "2",
+    ),
+];
+
+const REUSED_WRITES: [Case; 2] = [
+    (
+        "DELETE FROM h WHERE d BETWEEN $1 AND $1 + interval '7 days'",
+        &["2026-01-01"],
+        &[DATE],
+        "2,2|3,-3",
+    ),
+    (
+        "UPDATE h SET v = 100 WHERE b BETWEEN $1 AND $1 + abs(s)",
+        &["4999999999"],
+        &[INT8],
+        "1,1|2,100|3,-3",
+    ),
+];
+
 #[test]
 fn should_type_a_parameter_compared_with_a_calculation() {
     // Arrange
@@ -390,4 +538,55 @@ fn should_keep_a_declared_parameter_type_beside_a_calculation() {
 
     // Assert
     assert_eq!(outcome, (sql, vec![FLOAT8], "1,1|2,100|3,-3".to_owned()));
+}
+
+#[test]
+fn should_keep_the_type_that_the_first_bound_gives_a_parameter() {
+    // Arrange
+    let cases: &'static [Case] = &REUSED_BOUNDS;
+
+    // Act
+    let outcomes = read(cases);
+
+    // Assert
+    assert_eq!(outcomes, expected(cases));
+}
+
+#[test]
+fn should_keep_the_type_that_an_earlier_branch_gives_a_parameter() {
+    // Arrange
+    let cases: &'static [Case] = &REUSED_BRANCHES;
+
+    // Act
+    let outcomes = read(cases);
+
+    // Assert
+    assert_eq!(outcomes, expected(cases));
+}
+
+#[test]
+fn should_type_a_parameter_used_again_in_a_list_or_another_condition() {
+    // Arrange
+    let cases: &'static [Case] = &REUSED_ELSEWHERE;
+
+    // Act
+    let outcomes = read(cases);
+
+    // Assert
+    assert_eq!(outcomes, expected(cases));
+}
+
+#[test]
+fn should_type_a_parameter_that_a_write_uses_again() {
+    // Arrange
+    let cases: &'static [Case] = &REUSED_WRITES;
+
+    // Act
+    let outcomes = cases
+        .iter()
+        .map(|&(sql, parameters, ..)| write(sql, &[], parameters))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(outcomes, expected(cases));
 }

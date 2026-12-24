@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 #[path = "ivfflat/restart.rs"]
 mod restart;
+pub(super) use restart::visit_source_vectors;
 
 impl Midge {
     /// Audits every persisted `IVFFlat` sidecar and rebuilds latest-only state from source rows.

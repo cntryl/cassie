@@ -323,7 +323,7 @@ fn centroid_order(seed: u64, id: &str) -> (u64, &str) {
     (ivfflat_training_order(seed, id), id)
 }
 
-pub(super) fn visit_source_vectors(
+pub(in crate::adapter) fn visit_source_vectors(
     midge: &Midge,
     index: &VectorIndexRecord,
     controls: &StorageRequestContext<'_>,

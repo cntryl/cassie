@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     collect_scan, decode_row_with_hooks, key_encoding, CassieError, IndexMeta, Midge, Query,
-    RowSchema,
+    RawStorageEntry, RowSchema,
 };
 use cassie_search::analyzer::AnalyzerConfig;
 
@@ -473,7 +473,7 @@ impl Midge {
         tx: &crate::adapter::AdapterTransaction,
         index: &IndexMeta,
         (previous, next): (u64, u64),
-    ) -> Result<Option<(Vec<u8>, Vec<u8>)>, CassieError> {
+    ) -> Result<Option<RawStorageEntry>, CassieError> {
         let Ok((relation_id, index_id)) = Self::fulltext_storage_ids(index) else {
             return Ok(None);
         };

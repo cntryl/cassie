@@ -26,7 +26,7 @@ use crate::adapter::schema_write_control::{
     pause_before_schema_write_commit, SchemaWritePausePoint,
 };
 
-const SIDECAR_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
+pub(super) const SIDECAR_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
 const OP_OVERHEAD_BYTES: usize = 512;
 
 /// Whether a publication also rewrites the persisted source summary.

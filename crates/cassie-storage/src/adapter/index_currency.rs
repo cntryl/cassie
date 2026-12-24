@@ -1,7 +1,7 @@
 //! Which indexes are current: a generation bump that touches no indexed value
 //! stamps them with it, and startup names those it could not repair.
 
-use super::{collect_scan, AdapterTransaction, CassieError, Midge, Query};
+use super::{collect_scan, AdapterTransaction, CassieError, Midge, Query, RawStorageEntry};
 use crate::catalog::IndexKind;
 
 /// An index that startup could not repair within the query memory budget.
@@ -65,7 +65,7 @@ impl Midge {
         tx: &AdapterTransaction,
         collection: &str,
         generations: (u64, u64),
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, CassieError> {
+    ) -> Result<Vec<RawStorageEntry>, CassieError> {
         let definitions = collect_scan(
             tx.scan(&Query::new().prefix(Self::index_collection_prefix(collection).into()))
                 .map_err(CassieError::from)?,

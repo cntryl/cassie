@@ -279,8 +279,10 @@ labelled fallback instead of failing the query.
    time of function-shaped (`vector_distance`) statements answered exactly for an
    indexed field; operator-shaped (`<->`) statements fall through to the generic
    scan and are timed by query latency.
-2. Rebuild: run the index repair statement for the collection, or restart
-   (startup reconciles IVFFlat and rewrites normalized vectors). Progress is
+2. Rebuild: run the index repair statement for the collection, or restart.
+   Startup reconciles IVFFlat, and publishes the normalized vectors of an index
+   that has no finished publication or no vector left. It reads no row of a
+   published index and rewrites none of its vectors. Progress is
    visible in `vector.index_rebuilds_total`, `index_sidecar_transactions_total`
    and `index_sidecar_bytes_written_total`; when it finishes,
    `index_last_rebuild_micros`, `index_last_rebuild_bytes_written` and

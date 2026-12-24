@@ -347,3 +347,37 @@ fn should_start_with_indexes_left_unused_when_their_repair_does_not_fit() {
     drop(repaired);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_leave_an_index_unused_when_it_cannot_be_checked() {
+    // Arrange
+    let path = support::data_dir("unchecked-index-restart");
+    let (cassie, session) = open(&path, None);
+    seed(&cassie, &session);
+    // The check holds one key at a time, and this key outgrows the small budget.
+    let _ = run(
+        &cassie,
+        &session,
+        "INSERT INTO readings (id, tenant, event_at) \
+         VALUES (999, repeat('x', 40000), '2026-01-01T01:00:00Z')",
+    );
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let (cassie, session) = open(&path, Some(SMALL_BUDGET));
+    let reported = run(
+        &cassie,
+        &session,
+        "SELECT artifact FROM pg_catalog.pg_maintenance_debt ORDER BY artifact",
+    );
+    let used = time_series_is_current(&cassie);
+
+    // Assert
+    let reported = format!("{reported:?}");
+    assert!(reported.contains("readings_ts"), "{reported}");
+    assert!(!used, "an unchecked index must not answer queries");
+    drop(session);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}

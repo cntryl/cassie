@@ -3,7 +3,7 @@
 use super::codec::{decode_vector_index_state, encode_vector_index_state};
 use super::incremental::HnswMaintenanceSummary;
 use super::{vector_field_id, CassieError, Midge};
-use crate::adapter::{key_encoding, AdapterTransaction};
+use crate::adapter::{key_encoding, AdapterTransaction, RawStorageEntry};
 
 impl Midge {
     /// The writes that move the state and source summary of each vector index
@@ -13,7 +13,7 @@ impl Midge {
         tx: &AdapterTransaction,
         collection: &str,
         (previous, next): (u64, u64),
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, CassieError> {
+    ) -> Result<Vec<RawStorageEntry>, CassieError> {
         let indexes = Self::collection_vector_index_definitions_in_tx(tx, collection)?;
         if indexes.is_empty() {
             return Ok(Vec::new());

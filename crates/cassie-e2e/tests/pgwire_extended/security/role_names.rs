@@ -70,8 +70,8 @@ fn flags(values: &[&str]) -> Rows {
         .collect()]
 }
 
-fn name(value: &str) -> Option<String> {
-    Some(value.to_owned())
+fn name(value: &str) -> String {
+    value.to_owned()
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn should_log_in_a_quoted_role_under_its_name() {
     });
 
     // Assert
-    assert_eq!(user, vec![vec![name("MixedRole")]]);
+    assert_eq!(user, vec![vec![Some(name("MixedRole"))]]);
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
             Vec::new(),
             flags(&["t"]),
             flags(&["f"]),
-            (None, name("MixedRole")),
+            (None, Some(name("MixedRole"))),
             vec!["root".to_owned()],
         )
     );
@@ -198,8 +198,8 @@ fn should_keep_roles_that_differ_in_case_apart() {
         outcome,
         (
             (None, flags(&["t", "f"])),
-            name("Reader"),
-            name("reader"),
+            Some(name("Reader")),
+            Some(name("reader")),
             None
         )
     );
@@ -218,7 +218,10 @@ fn should_let_the_owner_of_a_role_stored_with_quotes_log_in() {
     });
 
     // Assert
-    assert_eq!(logins, [name(stored), name(stored), name(stored)]);
+    assert_eq!(
+        logins,
+        [Some(name(stored)), Some(name(stored)), Some(name(stored))]
+    );
 }
 
 #[test]
@@ -294,9 +297,9 @@ fn should_keep_a_role_stored_with_quotes_apart_from_its_namesake() {
         outcome,
         (
             (None, flags(&["t", "f"])),
-            name("lower"),
+            Some(name("lower")),
             None,
-            name(stored),
+            Some(name(stored)),
             None
         )
     );
@@ -353,9 +356,14 @@ fn should_give_no_rights_to_a_role_named_like_the_administrator() {
     });
 
     // Assert
-    let denied = name("42501");
+    let denied = Some(name("42501"));
     assert_eq!(
         outcome,
-        ((None, denied.clone()), denied.clone(), denied, name("root"))
+        (
+            (None, denied.clone()),
+            denied.clone(),
+            denied,
+            Some(name("root"))
+        )
     );
 }

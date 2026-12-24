@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use cassie_storage::adapter::Midge;
+use cassie_storage::row_blob::RowSchema;
 
 use crate::catalog::{relation_belongs_to_database, Catalog};
 
@@ -32,23 +33,31 @@ impl<'a> ColumnNumbers<'a> {
             {
                 continue;
             }
-            let row_schema = match midge
+            let current = match midge
                 .row_schema(&collection.name)
                 .map_err(cassie_runtime::CassieError::from)
             {
-                Ok(row_schema) => row_schema,
+                Ok(row_schema) => Some(numbered(row_schema)),
                 // The statement's catalog still lists a table that another
-                // session dropped: number its columns by position.
-                Err(cassie_runtime::CassieError::CollectionNotFound(_)) => continue,
+                // session dropped.
+                Err(cassie_runtime::CassieError::CollectionNotFound(_)) => None,
                 Err(error) => return Err(error),
             };
-            let columns = row_schema
-                .fields
-                .into_iter()
-                .filter(|field| !field.retired)
-                .map(|field| (field.name, i64::from(field.field_id)))
-                .collect::<Vec<_>>();
-            tables.insert(collection.name, columns);
+            // A REPEATABLE READ view lists the columns from before a change
+            // that another session has made since.
+            let columns = match midge.retained_row_schema(&collection.name)? {
+                Some(retained)
+                    if !current
+                        .as_ref()
+                        .is_some_and(|columns| lists(catalog, &collection.name, columns)) =>
+                {
+                    Some(numbered(retained))
+                }
+                _ => current,
+            };
+            if let Some(columns) = columns {
+                tables.insert(collection.name, columns);
+            }
         }
         Ok(Self { catalog, tables })
     }
@@ -63,11 +72,10 @@ impl<'a> ColumnNumbers<'a> {
             .catalog
             .get_collection(relation)
             .and_then(|collection| self.tables.get(&collection.name));
-        if let Some(columns) = table {
-            return columns
-                .iter()
-                .find(|(name, _)| matches(name))
-                .map(|(_, number)| *number);
+        if let Some((_, number)) =
+            table.and_then(|columns| columns.iter().find(|(name, _)| matches(name)))
+        {
+            return Some(*number);
         }
         let schema = self.catalog.get_schema(relation)?;
         let position = schema
@@ -76,4 +84,25 @@ impl<'a> ColumnNumbers<'a> {
             .position(|field| matches(&field.name))?;
         i64::try_from(position + 1).ok()
     }
+}
+
+/// The columns of a table with their numbers.
+fn numbered(row_schema: RowSchema) -> Vec<(String, i64)> {
+    row_schema
+        .fields
+        .into_iter()
+        .filter(|field| !field.retired)
+        .map(|field| (field.name, i64::from(field.field_id)))
+        .collect()
+}
+
+/// Whether the catalog lists exactly `columns` for `relation`.
+fn lists(catalog: &Catalog, relation: &str, columns: &[(String, i64)]) -> bool {
+    catalog.get_schema(relation).is_some_and(|schema| {
+        schema
+            .fields
+            .iter()
+            .map(|field| &field.name)
+            .eq(columns.iter().map(|(name, _)| name))
+    })
 }

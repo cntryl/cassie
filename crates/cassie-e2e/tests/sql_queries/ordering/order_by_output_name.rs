@@ -115,6 +115,51 @@ fn should_pick_the_first_rows_by_a_renamed_key_or_a_column_called_id() {
 }
 
 #[test]
+fn should_sort_by_an_output_called_id_over_a_table_without_that_column() {
+    // Arrange
+    let cases: [Case; 8] = [
+        (
+            "SELECT w AS id FROM loose ORDER BY id",
+            &[&[10], &[20], &[40]],
+        ),
+        (
+            "SELECT -w AS id FROM loose ORDER BY id LIMIT 2",
+            &[&[-40], &[-20]],
+        ),
+        (
+            "SELECT DISTINCT w AS id FROM loose ORDER BY id DESC",
+            &[&[40], &[20], &[10]],
+        ),
+        (
+            "SELECT DISTINCT ON (id) w / 40 AS id, k FROM loose ORDER BY id, k DESC",
+            &[&[0, 3], &[1, 2]],
+        ),
+        (
+            "SELECT k, row_number() OVER (ORDER BY w) AS id FROM loose ORDER BY id DESC LIMIT 1",
+            &[&[2, 3]],
+        ),
+        (
+            "SELECT w AS id FROM loose UNION SELECT k FROM loose ORDER BY id LIMIT 4",
+            &[&[1], &[2], &[3], &[10]],
+        ),
+        (
+            "SELECT a.w AS id, b.k FROM loose a JOIN loose b ON a.k = b.k ORDER BY id DESC LIMIT 1",
+            &[&[40, 2]],
+        ),
+        (
+            "SELECT w AS id FROM (SELECT * FROM loose) l ORDER BY id DESC LIMIT 1",
+            &[&[40]],
+        ),
+    ];
+
+    // Act
+    let actual = answers(&cases);
+
+    // Assert
+    assert_eq!(actual, expected(&cases));
+}
+
+#[test]
 fn should_sort_a_nested_query_by_a_renamed_column_before_its_limit() {
     // Arrange
     let cases: [Case; 4] = [

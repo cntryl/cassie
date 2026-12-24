@@ -3,21 +3,24 @@
 1. Correctness: the SQL corpus and the 14 workload queries must match.
 2. Performance: with 2 vCPU and 4 GiB each, Cassie must match or beat
    PostgreSQL at p50 and p95 for every workload query.
+3. Writes: the write cases are timed against PostgreSQL with
+   synchronous_commit off and on, and reported. They do not decide parity.
 
-Exits 0 only when both pass. Writes everything to report.json.
+Exits 0 only when 1 and 2 pass. Writes everything to report.json.
 """
 
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
 
-from . import corpus, perf
+from . import corpus, perf, writes
 from .docker import POSTGRES, Limits, architecture, build_cassie, docker, git, start
+from .write_cases import CASES
 
 # The one baseline: 2 vCPU and 4 GiB per server; Cassie's per-query budget is 256 MiB.
 PROFILE = Limits("cpu2-mem4096", "2", 4096, 256)
@@ -58,6 +61,16 @@ def performance(image: str, trials: int, pairs: int) -> dict:
     return {PROFILE.name: {"queries": perf.assess(runs), "samples": runs}}
 
 
+def write_comparison(image: str, cases, trials: int, pairs: int) -> dict:
+    @contextmanager
+    def serve(order):
+        with ExitStack() as stack:
+            live, _ = servers(stack, image, PROFILE, order)
+            yield {engine: server.conninfo() for engine, server in live.items()}
+
+    return writes.run(serve, cases, trials, pairs, log)
+
+
 def table(report: dict) -> None:
     print(f"\n{'profile':16} {'query':28} {'postgres p50/p95':>18} {'cassie p50/p95':>18}  result")
     for profile, data in report["performance"].items():
@@ -75,16 +88,32 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true",
                         help="one trial and 20 pairs, for iterating; never a parity result")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
+    parser.add_argument("--writes-only", action="store_true",
+                        help="only time the write cases, into writes.json; never a parity result")
+    parser.add_argument("--write-case", action="append", metavar="NAME", choices=[case.name for case in CASES],
+                        help="with --writes-only, run this case only (repeatable): %(choices)s")
     args = parser.parse_args()
+    if args.write_case and not args.writes_only:
+        parser.error("--write-case needs --writes-only")
+    trials, pairs = (1, 20) if args.quick else (3, 100)
 
     image = args.cassie_image or build_cassie()
     docker("pull", POSTGRES, timeout=600)
     if architecture(image) != architecture(POSTGRES):
         raise SystemExit("Cassie and PostgreSQL images must have the same architecture")
     args.output.mkdir(parents=True, exist_ok=True)
-    path = args.output / "report.json"
+    path = args.output / ("writes.json" if args.writes_only else "report.json")
     report = {"cassie_image": image, "revision": git("rev-parse", "HEAD"), "postgres_image": POSTGRES,
               "architecture": architecture(image), "quick": args.quick}
+
+    if args.writes_only:
+        cases = [case for case in CASES if not args.write_case or case.name in args.write_case]
+        report["writes"] = write_comparison(image, cases, trials, pairs)
+        path.write_text(json.dumps(report, indent=2) + "\n")
+        print(writes.table(report["writes"]))
+        log("report", path)
+        failed = any(result["problems"] for result in report["writes"].values())
+        return 0 if not failed and writes.passes(report["writes"]) else 1
 
     report["correctness"] = correctness(image)
     path.write_text(json.dumps(report, indent=2) + "\n")
@@ -95,11 +124,17 @@ def main() -> int:
         return 1
     log("correctness PASS:", report["correctness"]["corpus"]["cells"], "corpus cells and 14 workload queries")
 
-    report["performance"] = performance(image, 1 if args.quick else 3, 20 if args.quick else 100)
+    report["performance"] = performance(image, trials, pairs)
     passed = all(row["pass"] for data in report["performance"].values() for row in data["queries"].values())
+    report["parity"] = passed and not args.quick
+    path.write_text(json.dumps(report, indent=2) + "\n")  # The read result is kept whatever the writes do.
+
+    report["writes"] = write_comparison(image, CASES, trials, pairs)
+    passed = passed and writes.passes(report["writes"])
     report["parity"] = passed and not args.quick
     path.write_text(json.dumps(report, indent=2) + "\n")
     table(report)
+    print(writes.table(report["writes"]))
     log("report", path)
     return 0 if passed else 1
 

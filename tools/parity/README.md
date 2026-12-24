@@ -11,13 +11,15 @@ python3.12 -m venv target/parity-venv
 target/parity-venv/bin/pip install -r tools/parity/requirements.txt
 target/parity-venv/bin/python -m tools.parity            # full run: the ship bar
 target/parity-venv/bin/python -m tools.parity --quick    # one profile, one trial: for iterating
+target/parity-venv/bin/python -m tools.parity --writes-only                              # only the write cases
+target/parity-venv/bin/python -m tools.parity --writes-only --write-case update_by_key   # one case; repeatable
 ```
 
 The run builds `cassie-parity:<HEAD>` from a clean checkout; pass
 `--cassie-image` to reuse an image. It needs Python 3.12 and a Docker daemon
 with CPU, memory and swap limits and room for two 2-CPU, 4-GiB servers. Use an
 idle machine for a full run. The report goes to `target/parity/report.json`, and
-the exit code is 0 only when everything passes.
+the exit code is 0 only when correctness and performance pass.
 
 ## 1. Correctness
 
@@ -46,6 +48,68 @@ A query passes when Cassie matches or beats PostgreSQL at both p50 and
 nearest-rank p95, pooled over all trials and within at least two of the trials.
 **Parity means every query passes.** There is no noise allowance. A `--quick`
 run uses 1 trial and 20 pairs, and never counts as parity.
+
+## 3. Writes
+
+The write cases are timed after the read queries, on the same profile. Each one
+reports p50, nearest-rank p95 and the ratio of Cassie to PostgreSQL at both.
+
+**Write cases are reported and do not decide parity.** This is a decision
+(#2067) and it has one place to change: `WRITES_DECIDE_PARITY` in `writes.py`.
+With `True`, parity also needs every write case to leave the right rows and
+Cassie to match or beat PostgreSQL at `synchronous_commit = off` by the rule of
+the read queries.
+
+Cassie answers `COMMIT` before the data is synced, by design. Each case is
+therefore timed on three arms, and every PostgreSQL number carries its setting:
+
+| Arm | Commit |
+| --- | --- |
+| Cassie | buffered: answered before the sync |
+| PostgreSQL, `synchronous_commit = off` | the same promise |
+| PostgreSQL, `synchronous_commit = on` | its default: answered after the sync |
+
+Every case writes `sales_line` from the `sales` workload, with its primary key,
+three foreign keys and `(region_id, day_id)` index. Each arm loads its own copy
+of the workload in its own schema, so it starts from the same 12,000 lines. The
+two PostgreSQL arms share one server and take separate turns.
+
+| Case | One timed sample |
+| --- | --- |
+| `event_1_connection` | five exchanges: `BEGIN`, `SET LOCAL`, one inserted row, one checkpoint update, `COMMIT` (#1630) |
+| `insert_1_row`, `update_by_key`, `delete_by_key` | one autocommit statement |
+| `upsert_1_row` | `ON CONFLICT DO UPDATE` of a loaded row |
+| `upsert_100_rows` | the same for 50 loaded and 50 new rows |
+| `insert_100_rows`, `insert_1000_rows` | one multi-row `INSERT` |
+| `copy_10000_rows` | `COPY ... FROM STDIN` in CSV into the loaded table |
+| `update_from_100_keys` | `UPDATE ... FROM (VALUES ...)` with 100 keys |
+| `event_{4,8}_connections_one_table` | the event from each connection, into one table, each with its own checkpoint row |
+| `event_{4,8}_connections_separate_tables` | the same, but each connection has its own schema and tables |
+
+How the cases are kept comparable:
+
+- **Fresh servers for every case and trial**, so that no case inherits another's
+  data, dead rows or background work. Server start order alternates.
+- **One client and one protocol.** psycopg prepares each statement that has
+  parameters, with typed `int4` and `int8` values. `BEGIN`, `SET LOCAL` and
+  `COMMIT` use the simple protocol. The read queries are different: they bind
+  on the client and use the simple protocol only.
+- **Back to back.** Each arm sends its requests as one block, so that a server's
+  own work after a commit is part of what its next request sees. The arm that
+  goes first rotates, and over three trials each arm takes every turn once.
+- **Warm-up and samples.** Each connection sends 5 untimed requests, then 100
+  timed ones in each of 3 trials. `insert_1000_rows` takes 50 and
+  `copy_10000_rows` 20. A `--quick` run takes 20 everywhere, in 1 trial.
+- **Several connections** each run in their own process, so the client does not
+  take turns between them, and they start timing together.
+- **Rows.** Every response must report the expected row count. After the case,
+  `sales_line` and the checkpoint table of each arm are compared row for row
+  with the rows worked out from the requests, so the servers hold the same data.
+
+A case that a server refuses or answers differently shows `FAILED` with the
+reason, gets no numbers for that arm and does not stop the other cases. A
+`--writes-only` run writes `target/parity/writes.json` and exits 1 on any such
+case; in a full run the report is under `writes` in `report.json`.
 
 ## Tests and fixtures
 

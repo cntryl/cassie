@@ -30,7 +30,7 @@ fn held_after(writes: &'static [(&'static str, i32, &'static str)]) -> Rows {
 #[test]
 fn should_convert_the_elements_of_an_array_parameter_to_the_type_of_the_column() {
     // Arrange
-    const WRITES: [(&str, i32, &str); 4] = [
+    const WRITES: [(&str, i32, &str); 6] = [
         (
             "INSERT INTO zoned (id, a) VALUES (1, $1)",
             TIMESTAMP_ARRAY,
@@ -51,6 +51,16 @@ fn should_convert_the_elements_of_an_array_parameter_to_the_type_of_the_column()
             TIMESTAMP,
             "2026-01-09 00:00:00",
         ),
+        (
+            "UPDATE zoned SET a = a || $1 WHERE id = 3",
+            TIMESTAMP,
+            "2026-01-10 00:00:00",
+        ),
+        (
+            "INSERT INTO zoned (id, a) VALUES (4, ARRAY[$1])",
+            TIMESTAMP,
+            "2026-01-01 00:00:00",
+        ),
     ];
 
     // Act
@@ -64,9 +74,12 @@ fn should_convert_the_elements_of_an_array_parameter_to_the_type_of_the_column()
             vec![text(r#"{"2026-01-01 00:00:00-05"}"#), None],
             vec![None, text(r#"{"2025-12-31 22:00:00"}"#)],
             vec![
-                text(r#"{"2026-01-01 00:00:00-05","2026-01-09 00:00:00-05"}"#),
+                text(
+                    r#"{"2026-01-01 00:00:00-05","2026-01-09 00:00:00-05","2026-01-10 00:00:00-05"}"#
+                ),
                 None
             ],
+            vec![text(r#"{"2026-01-01 00:00:00-05"}"#), None],
         ]
     );
 }

@@ -56,11 +56,36 @@ pub fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<
         .collect()
 }
 
+/// The extensions of the built-in profile: name, version and description.
+const AVAILABLE: [(&str, &str, &str); 2] = [
+    ("pgcrypto", "1.4", "cryptographic functions"),
+    (
+        "vector",
+        "0.8.7",
+        "vector data type and ivfflat and hnsw access methods",
+    ),
+];
+
+/// The rows of the function `pg_available_extensions()`.
+#[must_use]
+pub fn available_function_rows() -> Vec<VirtualRow> {
+    AVAILABLE
+        .into_iter()
+        .map(|(name, version, comment)| {
+            vec![
+                ("name".into(), Value::String(name.to_owned())),
+                ("default_version".into(), Value::String(version.to_owned())),
+                ("comment".into(), Value::String(comment.to_owned())),
+            ]
+        })
+        .collect()
+}
+
 #[must_use]
 pub fn available_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
-    [("pgcrypto", "1.4"), ("vector", "0.8.7")]
+    AVAILABLE
         .into_iter()
-        .map(|(name, version)| {
+        .map(|(name, version, _)| {
             let installed_version = current_database
                 .and_then(|database| catalog.get_extension(database, name))
                 .map_or(Value::Null, |extension| Value::String(extension.version));

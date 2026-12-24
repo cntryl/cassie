@@ -31,16 +31,22 @@ mod fulltext_retrieval_corruption;
 #[path = "search/retrieval/fulltext_query.rs"]
 mod integration_sql_fulltext_query;
 
+#[path = "search/retrieval/fulltext_aggregates.rs"]
+mod fulltext_aggregates;
 #[path = "search/retrieval/fulltext_analyzer_publication.rs"]
 mod fulltext_analyzer_publication;
 #[path = "search/retrieval/fulltext_boost_match.rs"]
 mod fulltext_boost_match;
+#[path = "search/retrieval/fulltext_joined_settings.rs"]
+mod fulltext_joined_settings;
 #[path = "search/retrieval/fulltext_query_paths.rs"]
 mod fulltext_query_paths;
 #[path = "search/retrieval/fulltext_query_support.rs"]
 mod fulltext_query_support;
 #[path = "search/retrieval/fulltext_query_syntax.rs"]
 mod fulltext_query_syntax;
+#[path = "search/retrieval/fulltext_quoted_names.rs"]
+mod fulltext_quoted_names;
 #[path = "search/retrieval/fulltext_score_bounds.rs"]
 mod fulltext_score_bounds;
 #[path = "search/retrieval/fulltext_stemming.rs"]
@@ -49,6 +55,8 @@ mod fulltext_stemming;
 mod fulltext_stop_word_defaults;
 #[path = "search/retrieval/fulltext_synonyms.rs"]
 mod fulltext_synonyms;
+#[path = "search/retrieval/fulltext_write_settings.rs"]
+mod fulltext_write_settings;
 
 // Formerly tests/search_vector.rs.
 #[path = "search/retrieval/vector.rs"]

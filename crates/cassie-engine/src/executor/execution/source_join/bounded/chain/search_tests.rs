@@ -51,6 +51,12 @@ fn should_preserve_join_scores_for_overlapping_fields_across_corpus_updates() {
         run("INSERT INTO scored_facts VALUES (3, 20, 'alpha')");
         let changed = run(&query);
         let changed_corpus = run(&ordinary);
+        let facts_alone =
+            run("SELECT search_score(body, 'alpha') FROM scored_facts ORDER BY id LIMIT 1");
+        run("INSERT INTO scored_dims VALUES (30, 'delta')");
+        let grown_dims = run(&query);
+        let dims_alone =
+            run("SELECT search_score(body, 'omega') FROM scored_dims ORDER BY lookup_id LIMIT 1");
 
         // Assert
         assert_eq!(initial_corpus.rows().len(), 2);
@@ -60,7 +66,12 @@ fn should_preserve_join_scores_for_overlapping_fields_across_corpus_updates() {
         assert_ne!(indexed_join.last_strategy, "indexed_join_chain");
         assert_eq!(changed.rows(), &changed_corpus.rows()[..1], "{layout}");
         assert_ne!(changed.rows()[0][1], indexed.rows()[0][1], "{layout}");
-        assert_ne!(changed.rows()[0][2], indexed.rows()[0][2], "{layout}");
+        // Each side scores against its own table: a new fact leaves the corpus
+        // of the dimensions as it was, also when it repeats one of its rows.
+        assert_eq!(changed.rows()[0][1], facts_alone.rows()[0][0], "{layout}");
+        assert_eq!(changed.rows()[0][2], indexed.rows()[0][2], "{layout}");
+        assert_ne!(grown_dims.rows()[0][2], changed.rows()[0][2], "{layout}");
+        assert_eq!(grown_dims.rows()[0][2], dims_alone.rows()[0][0], "{layout}");
     }
 }
 

@@ -77,6 +77,14 @@ pub(super) fn execute(
         // Native plugin loading is absent from the current Cassie profile.
         return finalize_source_batches(env, Vec::new(), Vec::new(), qualify, name);
     }
+    if crate::sql::functions::is_available_extensions(&function.name) {
+        let rows = cassie_catalog::virtual_views::extensions::available_function_rows()
+            .into_iter()
+            .map(BatchRow::new)
+            .collect();
+        let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
+        return finalize_source_batches(env, batches, Vec::new(), qualify, name);
+    }
     if crate::sql::functions::is_identify_object(&function.name) {
         return super::source_identify_object::execute(env, name, function, outer, qualify, ctes);
     }
@@ -97,6 +105,16 @@ pub(super) fn execute(
     ) {
         return execute_settings(env, name, qualify);
     }
+    execute_jsonpath(env, name, function, outer, qualify)
+}
+
+fn execute_jsonpath(
+    env: &SourceExecutionEnv<'_>,
+    name: &str,
+    function: &crate::sql::ast::FunctionCall,
+    outer: Option<&BatchRow>,
+    qualify: bool,
+) -> SourceExecution {
     if !(function.name.eq_ignore_ascii_case("jsonb_path_query")
         || function.name.eq_ignore_ascii_case("jsonb_path_query_tz"))
     {

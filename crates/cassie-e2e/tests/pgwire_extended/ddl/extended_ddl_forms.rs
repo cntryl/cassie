@@ -180,10 +180,7 @@ fn assert_immediate_primary_key_metadata(
     assert_eq!(wire::error_code(metadata), None);
     assert_eq!(wire::error_code(columns), None);
     let expected_row = ["timing_pk", "p", "f", "f"].map(|value| Some(value.to_owned()));
-    assert_eq!(
-        wire::data_rows(metadata),
-        vec![expected_row.to_vec(); expected_columns.len()]
-    );
+    assert_eq!(wire::data_rows(metadata), vec![expected_row.to_vec()]);
     let expected_columns = expected_columns
         .iter()
         .map(|column| vec![Some((*column).to_owned())])
@@ -264,7 +261,7 @@ fn should_install_an_immediate_named_primary_key_given_the_explicit_default_timi
     });
 
     // Assert
-    assert_eq!(published, [1, 2]);
+    assert_eq!(published, [1, 1]);
 }
 
 #[test]

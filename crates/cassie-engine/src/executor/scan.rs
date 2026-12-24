@@ -1,9 +1,7 @@
 use crate::app::{Cassie, CassieSession, SessionRowCursor};
-use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
 use crate::runtime::column_batch_metrics::ColumnBatchScanMetrics;
-use crate::types::row_identity::is_row_identity_column;
 use crate::types::{ColumnName, DataType, Value, Vector};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -15,11 +13,11 @@ use cassie_storage::adapter::{
     ColumnBatchScanDecision, ColumnBatchScanFilter, ControlledColumnBatchScanRequest, DocumentRef,
     RowDecode,
 };
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cassie_executor::scan::character_arrays;
+mod column_index;
 #[doc(hidden)]
 pub mod composite_arrays;
 mod controlled_source;
@@ -27,6 +25,7 @@ use cassie_executor::scan::enum_values;
 pub(crate) use character_arrays::{
     hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
 };
+pub(crate) use column_index::{column_index_use, has_covering_column_index, ColumnIndexUse};
 pub(crate) use composite_arrays::element_descriptor as composite_array_descriptor;
 #[doc(hidden)]
 pub use composite_arrays::from_text as composite_array_from_text;
@@ -572,34 +571,6 @@ pub(crate) fn record_streamed_column_batch_fallback(
             .runtime
             .record_column_batch_row_blob_fallback(rows, "session-changes");
     }
-}
-
-pub(crate) fn has_covering_column_index(
-    cassie: &Cassie,
-    collection: &str,
-    fields: &[String],
-) -> bool {
-    let wanted = fields
-        .iter()
-        .filter(|field| !is_row_identity_column(field))
-        .filter_map(|field| crate::sql::ColumnIdentifierPath::parse(field).ok())
-        .map(|field| field.field_lookup_key())
-        .collect::<HashSet<_>>();
-    !wanted.is_empty()
-        && cassie
-            .catalog
-            .list_indexes(collection)
-            .into_iter()
-            .any(|index| {
-                index.kind == IndexKind::Column
-                    && wanted.iter().all(|field| {
-                        index.normalized_fields().iter().any(|candidate| {
-                            crate::sql::ColumnIdentifierPath::from_field_name(candidate)
-                                .lookup_key()
-                                == *field
-                        })
-                    })
-            })
 }
 
 fn row_filter_from_projected_filter(filter: &ProjectedDocumentFilter) -> Option<RowFilter> {

@@ -68,7 +68,8 @@ impl AuthRateLimiter {
         ip: IpAddr,
         now_millis: u64,
     ) -> Result<AuthAttempt, CassieError> {
-        let user = normalize_role_name(user);
+        // Spellings that may reach one role share a bucket.
+        let user = normalize_role_name(user).to_ascii_lowercase();
         let mut state = self
             .state
             .lock()

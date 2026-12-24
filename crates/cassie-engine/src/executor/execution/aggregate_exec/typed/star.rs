@@ -15,9 +15,11 @@ use super::{
     predicate, QueryError, Spec, State,
 };
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::execution::source::SelectedRows;
-use crate::executor::execution::source::SourceExecutionEnv;
+use crate::executor::execution::source::{stored_table_context, SourceExecutionEnv};
 use crate::executor::execution::{aggregate_signature, statement_snapshot};
+use crate::executor::filter::SearchContext;
 use crate::executor::projection::expands_json_object_keys;
 use crate::executor::scan::{self, TypedScanStream};
 use crate::executor::typed_batch::join::HashJoinBuild;
@@ -89,6 +91,8 @@ pub(super) struct StarJoin<'p> {
     relations: Vec<Relation<'p>>,
     edges: Vec<Edge>,
     joined_filter: Vec<Expr>,
+    /// The settings of each searched column, by its canonical name.
+    search: Option<SearchContext>,
 }
 
 struct Star<'p> {
@@ -118,12 +122,13 @@ pub(in crate::executor::execution) fn try_execute(
     {
         return Ok(None);
     }
-    let Some(star) = Star::plan(env, plan)? else {
+    let Some(mut star) = Star::plan(env, plan)? else {
         return Ok(None);
     };
     if !star.join.reads_statement_snapshot(env)? {
         return Ok(None);
     }
+    star.join.search = star.search_settings(env)?;
     check_controls(env.controls)?;
     let selected = crate::executor::execution::source::selective_first_relation_rows(env, plan)?;
     star.execute(env, selected.as_ref())
@@ -141,6 +146,7 @@ impl<'p> StarJoin<'p> {
             relations,
             edges: Vec::new(),
             joined_filter: Vec::new(),
+            search: None,
         };
         for (dimension, on) in ons.into_iter().enumerate() {
             let edge = join.edge(dimension + 1, on)?;
@@ -298,7 +304,7 @@ impl<'p> StarJoin<'p> {
         };
         let mut dimensions = Vec::with_capacity(self.edges.len());
         for (relation, mut stream) in self.relations[1..].iter().zip(streams) {
-            dimensions.push(load(env, &mut stream, relation)?);
+            dimensions.push(load(env, &mut stream, relation, self.search.as_ref())?);
         }
         // The same deterministic barrier the row join offers once its first source is read.
         #[cfg(test)]
@@ -320,12 +326,13 @@ impl<'p> StarJoin<'p> {
                 env,
                 qualify(env, batch, fact_relation)?,
                 fact_filter.as_ref(),
+                self.search.as_ref(),
             )?;
             fold(
                 env,
                 &batch,
                 &builds,
-                joined_filter.as_ref(),
+                (joined_filter.as_ref(), self.search.as_ref()),
                 probe_rows,
                 leaf,
             )
@@ -407,6 +414,41 @@ impl<'p> Star<'p> {
             }
         }
         Ok(Some(star))
+    }
+
+    /// The settings of the columns that the filters and the aggregates search:
+    /// each takes those of its own table.
+    fn search_settings(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+    ) -> Result<Option<SearchContext>, QueryError> {
+        let mut searched = SearchFields::default();
+        let filters = self.join.relations.iter().flat_map(|side| &side.filter);
+        for expr in filters.chain(&self.join.joined_filter).chain(
+            self.specs
+                .iter()
+                .flat_map(|spec| spec.filter.iter().chain(&spec.expression)),
+        ) {
+            searched.expression(expr, env.params);
+        }
+        let mut settings = HashMap::new();
+        for relation in &self.join.relations {
+            let names = relation
+                .fields
+                .iter()
+                .map(|field| relation.canonical(field))
+                .filter(|name| searched.references.contains(name))
+                .collect::<Vec<_>>();
+            if names.is_empty() {
+                continue;
+            }
+            let references = names.iter().collect::<Vec<_>>();
+            let statistics = searched.needs_statistics();
+            let context = stored_table_context(env, relation.collection, &references, statistics)?;
+            let context = Arc::new(context);
+            settings.extend(names.into_iter().map(|name| (name, Arc::clone(&context))));
+        }
+        Ok((!settings.is_empty()).then(|| SearchContext::default().with_relations(settings)))
     }
 
     fn output(
@@ -541,6 +583,7 @@ impl<'p> Star<'p> {
             params: env.params,
             session: env.session,
             functions: env.user_functions,
+            search: self.join.search.as_ref(),
         };
         let served = self.join.run(env, selected, false, &mut |batch| {
             for spec in specs.iter_mut() {
@@ -677,13 +720,15 @@ fn load(
     env: &SourceExecutionEnv<'_>,
     stream: &mut TypedScanStream<'_>,
     relation: &Relation<'_>,
+    search: Option<&SearchContext>,
 ) -> Result<TypedBatch, QueryError> {
     let predicate = conjunction(&relation.filter);
     let mut parts = Vec::new();
     let mut rows = 0;
     while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
         rows += batch.len();
-        let batch = filter(env, qualify(env, &batch, relation)?, predicate.as_ref())?;
+        let batch = qualify(env, &batch, relation)?;
+        let batch = filter(env, batch, predicate.as_ref(), search)?;
         if batch.len() > 0 {
             parts.push(batch);
         }
@@ -735,11 +780,12 @@ fn concat(
 }
 
 /// Folds one batch through the remaining dimension probes into `leaf`.
+/// `joined_filter` is the filter of the joined rows and what it searches with.
 fn fold(
     env: &SourceExecutionEnv<'_>,
     batch: &TypedBatch,
     builds: &[(HashJoinBuild<'_>, &str)],
-    joined_filter: Option<&Expr>,
+    joined_filter: (Option<&Expr>, Option<&SearchContext>),
     probe_rows: usize,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
@@ -747,7 +793,7 @@ fn fold(
         return Ok(());
     }
     let Some(((build, key), rest)) = builds.split_first() else {
-        let batch = filter(env, batch.clone(), joined_filter)?;
+        let batch = filter(env, batch.clone(), joined_filter.0, joined_filter.1)?;
         if batch.len() == 0 {
             return Ok(());
         }
@@ -778,14 +824,16 @@ fn filter(
     env: &SourceExecutionEnv<'_>,
     batch: TypedBatch,
     predicate: Option<&Expr>,
+    search: Option<&SearchContext>,
 ) -> Result<TypedBatch, QueryError> {
     match predicate {
-        Some(predicate) if batch.len() > 0 => batch.filter(
+        Some(predicate) if batch.len() > 0 => batch.filter_searching(
             env.controls,
             predicate,
             env.params,
             env.user_functions,
             env.session,
+            search,
         ),
         _ => Ok(batch),
     }

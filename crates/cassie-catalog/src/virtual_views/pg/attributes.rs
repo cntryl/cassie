@@ -3,7 +3,7 @@ use super::{collation, constraint_has_default, is_not_null, relation_oid};
 use crate::catalog::{Catalog, FieldConstraint};
 use crate::virtual_views::row::{bool_value, int_value, string};
 use crate::virtual_views::VirtualRow;
-use cassie_core::types::DataType;
+use cassie_core::types::{DataType, Value};
 
 /// One `pg_attribute` column described independently of its owning relation.
 pub struct AttributeSpec<'a> {
@@ -88,5 +88,8 @@ pub fn attribute_row(
             compression.map_or("", crate::catalog::ColumnCompression::code),
         ),
         int_value("attcollation", collation::type_oid(data_type)),
+        // The default statistics target and no column privileges.
+        int_value("attstattarget", -1),
+        ("attacl".into(), Value::Null),
     ]
 }

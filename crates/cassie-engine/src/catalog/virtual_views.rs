@@ -1,10 +1,11 @@
 use crate::app::CassieSession;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_database_name, relation_schema_name,
-    schema_belongs_to_database, Catalog, DatabaseMeta, FieldConstraint,
+    schema_belongs_to_database, Catalog, FieldConstraint,
 };
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
+use virtual_views_pg::column_numbers::ColumnNumbers;
 
 pub use cassie_catalog::virtual_views::VirtualRow;
 
@@ -159,8 +160,10 @@ fn rows_for_database(
     {
         return Some(Ok(rows));
     }
-    let rows = information_schema_rows_for(catalog, name.as_str(), current_database, session)
-        .map(Ok)
+    let rows = numbered_rows(catalog, midge, name.as_str(), current_database, session)
+        .or_else(|| {
+            information_schema_rows_for(catalog, name.as_str(), current_database, session).map(Ok)
+        })
         .or_else(|| pg_catalog_rows_for(catalog, midge, name.as_str(), current_database));
     let restricted =
         session.is_some_and(|session| crate::app::session_is_unprivileged(catalog, session));
@@ -255,6 +258,43 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
         .collect()
 }
 
+/// The views that refer to a column by its number.
+fn numbered_rows(
+    catalog: &Catalog,
+    midge: &Midge,
+    name: &str,
+    current_database: Option<&str>,
+    session: Option<&CassieSession>,
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
+    if !matches!(
+        name,
+        "information_schema.columns"
+            | "pg_catalog.pg_attrdef"
+            | "pg_catalog.pg_constraint"
+            | "pg_catalog.pg_depend"
+            | "pg_catalog.pg_index"
+    ) {
+        return None;
+    }
+    let numbers = ColumnNumbers::load(catalog, midge, current_database);
+    Some(numbers.map(|numbers| {
+        let rows = match name {
+            "information_schema.columns" => {
+                return information_schema_columns(&numbers, current_database, session);
+            }
+            "pg_catalog.pg_attrdef" => virtual_views_pg::pg_attrdef(&numbers, current_database),
+            "pg_catalog.pg_constraint" => {
+                virtual_views_constraints::pg_constraint(&numbers, current_database)
+            }
+            "pg_catalog.pg_index" => virtual_views_pg::pg_index(&numbers, current_database),
+            _ => virtual_views_dependencies::rows(catalog, current_database, &|table, column| {
+                numbers.find(table, |candidate| candidate == column)
+            }),
+        };
+        filter_pg_catalog_rows(catalog, name, current_database, rows)
+    }))
+}
+
 fn information_schema_rows_for(
     catalog: &Catalog,
     name: &str,
@@ -263,11 +303,6 @@ fn information_schema_rows_for(
 ) -> Option<Vec<VirtualRow>> {
     match name {
         "information_schema.tables" => Some(information_schema_tables(
-            catalog,
-            current_database,
-            session,
-        )),
-        "information_schema.columns" => Some(information_schema_columns(
             catalog,
             current_database,
             session,
@@ -424,7 +459,9 @@ fn pg_catalog_core_rows(
     current_database: Option<&str>,
 ) -> Option<Vec<VirtualRow>> {
     match name {
-        "pg_catalog.pg_database" => Some(pg_database_rows(catalog)),
+        "pg_catalog.pg_database" => {
+            Some(virtual_views_pg::account_catalogs::database_rows(catalog))
+        }
         "pg_catalog.pg_extension" => Some(virtual_views_extensions::installed_rows(
             catalog,
             current_database,
@@ -465,18 +502,11 @@ fn pg_catalog_core_rows(
             current_database,
         )),
         "pg_catalog.pg_indexes" => Some(virtual_views_pg::pg_indexes(catalog, current_database)),
-        "pg_catalog.pg_index" => Some(virtual_views_pg::pg_index(catalog, current_database)),
-        "pg_catalog.pg_attrdef" => Some(virtual_views_pg::pg_attrdef(catalog, current_database)),
         "pg_catalog.pg_table_storage" => {
             Some(virtual_views_storage::rows(catalog, current_database))
         }
-        "pg_catalog.pg_constraint" => Some(virtual_views_constraints::pg_constraint(
-            catalog,
-            current_database,
-        )),
-        "pg_catalog.pg_depend" => Some(virtual_views_dependencies::rows(catalog, current_database)),
         "pg_catalog.pg_shdepend" => Some(virtual_views_shared_dependencies::rows(catalog)),
-        "pg_catalog.pg_roles" => Some(pg_roles_rows(catalog)),
+        "pg_catalog.pg_roles" => Some(virtual_views_pg::account_catalogs::role_rows(catalog)),
         "pg_catalog.pg_rollups" => Some(pg_rollups_rows(catalog)),
         "pg_catalog.pg_maintenance_debt" => Some(pg_maintenance_debt_rows(catalog)),
         "pg_catalog.pg_type" => Some(virtual_views_pg::pg_type(catalog, current_database)),
@@ -496,25 +526,6 @@ fn pg_catalog_runtime_rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualR
         "pg_catalog.pg_retention_policies" => Some(pg_retention_policies_rows(catalog)),
         _ => None,
     }
-}
-
-fn pg_roles_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_roles()
-        .into_iter()
-        .map(|role| {
-            let oid = crate::catalog::object_identity::catalog_role_oid(&role);
-            vec![
-                string("rolname", role.name),
-                bool_value("rolcanlogin", role.can_login),
-                bool_value("rolsuper", role.is_admin),
-                (
-                    "oid".into(),
-                    oid.map_or(Value::Null, |oid| Value::Int64(i64::from(oid))),
-                ),
-            ]
-        })
-        .collect()
 }
 
 fn pg_rollups_rows(catalog: &Catalog) -> Vec<VirtualRow> {
@@ -611,27 +622,6 @@ fn pg_retention_policies_rows(catalog: &Catalog) -> Vec<VirtualRow> {
 
 fn normalize_name(name: &str) -> String {
     name.trim().to_ascii_lowercase()
-}
-
-fn pg_database_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    let mut rows = catalog
-        .list_databases()
-        .into_iter()
-        .map(database_row)
-        .collect::<Vec<_>>();
-    rows.sort_by_key(row_sort_key);
-    rows
-}
-
-fn database_row(database: DatabaseMeta) -> VirtualRow {
-    vec![
-        int_value("oid", virtual_views_pg::database_oid(&database.name)),
-        string("datname", database.name),
-        int_value("datdba", virtual_views_pg::postgres_role_oid()),
-        string("encoding", "UTF8"),
-        string("datcollate", "C"),
-        string("datctype", "C"),
-    ]
 }
 
 fn information_schema_tables(
@@ -744,10 +734,11 @@ fn information_schema_schemata(
 }
 
 fn information_schema_columns(
-    catalog: &Catalog,
+    numbers: &ColumnNumbers<'_>,
     current_database: Option<&str>,
     session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
+    let catalog = numbers.catalog();
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
         if current_database
@@ -769,12 +760,15 @@ fn information_schema_columns(
             continue;
         };
         let constraints = catalog.get_constraints(&collection.name);
-        for (index, field) in schema.fields.iter().enumerate() {
+        for field in &schema.fields {
+            let Some(ordinal) = numbers.find(&collection.name, |name| name == field.name) else {
+                continue;
+            };
             rows.push(information_schema_column_row(
                 &schema.collection,
                 &field.name,
                 &field.data_type,
-                index,
+                ordinal,
                 constraint_for_field(&constraints, &field.name),
                 current_database,
             ));
@@ -796,12 +790,12 @@ fn information_schema_columns(
         }) {
             continue;
         }
-        for (index, field) in view.schema.fields.iter().enumerate() {
+        for (ordinal, field) in (1..).zip(&view.schema.fields) {
             rows.push(information_schema_column_row(
                 &view.name,
                 &field.name,
                 &field.data_type,
-                index,
+                ordinal,
                 None,
                 current_database,
             ));
@@ -815,7 +809,7 @@ fn information_schema_column_row(
     relation: &str,
     field_name: &str,
     data_type: &DataType,
-    index: usize,
+    ordinal: i64,
     constraint: Option<&FieldConstraint>,
     current_database: Option<&str>,
 ) -> VirtualRow {
@@ -825,7 +819,7 @@ fn information_schema_column_row(
         string("table_name", local_name(relation)),
         string("column_name", field_name),
         string("data_type", data_type_name(data_type)),
-        int_value("ordinal_position", index + 1),
+        int_value("ordinal_position", ordinal),
         string(
             "is_nullable",
             if is_not_nullable(constraint) {

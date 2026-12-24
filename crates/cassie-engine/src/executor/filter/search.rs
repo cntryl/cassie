@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use cassie_runtime::controls::QueryMemoryReservation;
+
 use super::{AnalyzerConfig, Deserialize, HashMap, HashSet, Serialize, Value};
 use crate::executor::batch::RowAccess;
 use crate::types::numeric::usize_to_f64;
@@ -15,6 +19,98 @@ pub(crate) struct SearchContext {
     /// clones so a statement resolves each query once; never serialized.
     #[serde(skip)]
     pub(super) prepared_queries: super::search_prepared::PreparedQueryCache,
+    /// Joined columns that search their own relation, keyed by the column as written.
+    /// The columns of one relation share its context. Never serialized: only the
+    /// statistics of a single table are cached.
+    #[serde(skip)]
+    relations: HashMap<String, Arc<SearchContext>>,
+    /// The reserved bytes of the counted words, kept as long as the words are.
+    #[serde(skip)]
+    memory: Option<Arc<QueryMemoryReservation>>,
+}
+
+/// The bytes that a term of the vocabulary takes besides its text.
+const TERM_SLOT_BYTES: usize = 2 * std::mem::size_of::<(String, usize)>();
+
+/// The statistics of the searched columns, counted one row at a time.
+pub(crate) struct SearchStatistics {
+    context: SearchContext,
+    text_fields: HashSet<String>,
+    term_occurrence: HashMap<String, usize>,
+    text_length: HashMap<String, usize>,
+}
+
+impl SearchStatistics {
+    pub(crate) fn new(
+        text_fields: &[String],
+        field_boost: &HashMap<String, f64>,
+        field_k1: &HashMap<String, f64>,
+        field_b: &HashMap<String, f64>,
+        field_analyzer: &HashMap<String, AnalyzerConfig>,
+    ) -> Self {
+        Self {
+            context: SearchContext {
+                doc_boost: field_boost.clone(),
+                field_k1: field_k1.clone(),
+                field_b: field_b.clone(),
+                field_analyzer: field_analyzer.clone(),
+                ..Default::default()
+            },
+            text_fields: text_fields
+                .iter()
+                .map(|field| crate::sql::ColumnIdentifierPath::stored_row_field_key(field))
+                .collect(),
+            term_occurrence: HashMap::new(),
+            text_length: HashMap::new(),
+        }
+    }
+
+    /// Counts the searched columns of `row`, and returns the bytes that its new
+    /// terms add to the vocabulary.
+    pub(crate) fn add<R: RowAccess>(&mut self, row: &R) -> usize {
+        let mut added = 0;
+        self.context.total_documents += 1;
+        for (name, value) in row.entries() {
+            let field = crate::sql::ColumnIdentifierPath::stored_row_lookup_key(name);
+            let field_name = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
+            if !self.text_fields.is_empty() && !self.text_fields.contains(&field_name) {
+                continue;
+            }
+
+            let Value::String(text) = value else {
+                continue;
+            };
+            let analyzer = self.context.analyzer_for_field(&field);
+            let term_stats = SearchTermStats::from_text_with_analyzer(Some(text), &analyzer);
+            self.text_length
+                .entry(field.clone())
+                .and_modify(|value| *value += term_stats.doc_length)
+                .or_insert(term_stats.doc_length);
+            *self.term_occurrence.entry(field.clone()).or_insert(0) += 1;
+            for term in term_stats.term_counts.keys() {
+                let frequencies = self.context.doc_frequency.entry(field.clone()).or_default();
+                if let Some(count) = frequencies.get_mut(term) {
+                    *count += 1;
+                } else {
+                    added += term.len() + TERM_SLOT_BYTES;
+                    frequencies.insert(term.clone(), 1);
+                }
+            }
+        }
+        added
+    }
+
+    pub(crate) fn finish(mut self) -> SearchContext {
+        for (name, length_sum) in self.text_length {
+            let docs_with_field = usize_to_f64(*self.term_occurrence.get(&name).unwrap_or(&1));
+            if docs_with_field > 0.0 {
+                self.context
+                    .avg_doc_length
+                    .insert(name, usize_to_f64(length_sum) / docs_with_field);
+            }
+        }
+        self.context
+    }
 }
 
 pub(crate) struct PersistedFieldStatistics<'a> {
@@ -117,6 +213,10 @@ impl SearchTermStats {
 
     pub(crate) fn term_counts(&self) -> &HashMap<String, usize> {
         &self.term_counts
+    }
+
+    pub(crate) fn doc_length(&self) -> usize {
+        self.doc_length
     }
 
     pub(crate) fn from_persisted(
@@ -288,7 +388,26 @@ impl SearchContext {
             field_b: statistics.field_b.clone(),
             field_analyzer: statistics.field_analyzer.clone(),
             prepared_queries: super::search_prepared::PreparedQueryCache::default(),
+            relations: HashMap::new(),
+            memory: None,
         }
+    }
+
+    /// `self`, with the columns of `relations` searching their own context.
+    pub(crate) fn with_relations(mut self, relations: HashMap<String, Arc<SearchContext>>) -> Self {
+        self.relations = relations;
+        self
+    }
+
+    /// Keeps `memory`, which was reserved for the counted words, with them.
+    pub(crate) fn with_memory(mut self, memory: QueryMemoryReservation) -> Self {
+        self.memory = Some(Arc::new(memory));
+        self
+    }
+
+    /// The context that `field` searches with.
+    pub(crate) fn of_field(&self, field: &str) -> &Self {
+        self.relations.get(field).map_or(self, Arc::as_ref)
     }
 
     pub(crate) fn from_rows<'a, I, R>(
@@ -303,62 +422,12 @@ impl SearchContext {
         I: IntoIterator<Item = &'a R>,
         R: RowAccess + 'a,
     {
-        let mut context = Self {
-            doc_boost: field_boost.clone(),
-            field_k1: field_k1.clone(),
-            field_b: field_b.clone(),
-            field_analyzer: field_analyzer.clone(),
-            ..Default::default()
-        };
-
-        let text_fields = text_fields
-            .iter()
-            .map(|field| crate::sql::ColumnIdentifierPath::stored_row_field_key(field))
-            .collect::<HashSet<_>>();
-        let mut term_occurrence = HashMap::<String, usize>::new();
-        let mut text_length = HashMap::<String, usize>::new();
-
+        let mut statistics =
+            SearchStatistics::new(text_fields, field_boost, field_k1, field_b, field_analyzer);
         for row in rows {
-            context.total_documents += 1;
-            for (name, value) in row.entries() {
-                let field = crate::sql::ColumnIdentifierPath::stored_row_lookup_key(name);
-                let field_name = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
-                if !text_fields.is_empty() && !text_fields.contains(&field_name) {
-                    continue;
-                }
-
-                let Value::String(text) = value else {
-                    continue;
-                };
-                let analyzer = context.analyzer_for_field(&field);
-                let term_stats = SearchTermStats::from_text_with_analyzer(Some(text), &analyzer);
-                text_length
-                    .entry(field.clone())
-                    .and_modify(|value| *value += term_stats.doc_length)
-                    .or_insert(term_stats.doc_length);
-                *term_occurrence.entry(field.clone()).or_insert(0) += 1;
-                for term in term_stats.term_counts.keys() {
-                    context
-                        .doc_frequency
-                        .entry(field.clone())
-                        .or_default()
-                        .entry(term.clone())
-                        .and_modify(|count| *count += 1)
-                        .or_insert(1);
-                }
-            }
+            statistics.add(row);
         }
-
-        for (name, length_sum) in text_length {
-            let docs_with_field = usize_to_f64(*term_occurrence.get(&name).unwrap_or(&1));
-            if docs_with_field > 0.0 {
-                context
-                    .avg_doc_length
-                    .insert(name, usize_to_f64(length_sum) / docs_with_field);
-            }
-        }
-
-        context
+        statistics.finish()
     }
 
     pub(crate) fn total_documents(&self) -> usize {
@@ -478,7 +547,8 @@ impl SearchContext {
     }
 
     pub(crate) fn analyzer_for_field(&self, field: &str) -> AnalyzerConfig {
-        self.field_analyzer
+        self.of_field(field)
+            .field_analyzer
             .get(&crate::sql::ColumnIdentifierPath::reference_field_key(
                 field,
             ))
@@ -494,6 +564,9 @@ impl SearchContext {
     ) -> f64 {
         if query_terms.is_empty() || !source_stats.has_text || source_stats.doc_length == 0 {
             return 0.0;
+        }
+        if let Some(relation) = field.and_then(|field| self.relations.get(field)) {
+            return relation.score_term_stats(field, source_stats, query_terms);
         }
         let dl = usize_to_f64(source_stats.doc_length);
         let docs = usize_to_f64(self.total_documents.max(1));

@@ -304,12 +304,22 @@ impl Cassie {
             .ok_or_else(|| CassieError::CollectionNotFound(batch.projection.clone()))?;
         let metadata =
             self.ensure_replay_source_identity(metadata, stored_metadata.as_ref(), &batch)?;
-        let prepared =
+        let mut prepared =
             self.prepare_projection_replay(&metadata, stored_metadata.as_ref(), &batch)?;
         let is_put = |write: &DocumentWriteOp| matches!(write, DocumentWriteOp::Put { .. });
         if prepared.write_ops.iter().any(is_put) {
             // Nothing is recorded, so that the batch can be repeated.
             self.check_unique_index_keys(&batch.projection)?;
+        }
+        if let Some(refused) =
+            self.check_replayed_rows(&batch.projection, &mut prepared.write_ops)?
+        {
+            let event = &prepared.replay_event_ids[refused.index];
+            let message = format!(
+                "projection replay failed to apply events: event '{event}': {}",
+                refused.error
+            );
+            return self.fail_replay_metadata(metadata, stored_metadata.as_ref(), &batch, message);
         }
         pause_projection_replay_after_prepare(&batch.batch_id);
         PublicationControlScope::check_current()?;

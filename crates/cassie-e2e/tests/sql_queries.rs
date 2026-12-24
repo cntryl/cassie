@@ -396,6 +396,8 @@ mod bytea_concat;
 #[path = "sql_queries/expressions/operators/bytea_functions.rs"]
 mod bytea_functions;
 
+#[path = "sql_queries/ordering/date_order.rs"]
+mod date_order;
 #[path = "sql_queries/ordering/index_type_equivalence.rs"]
 mod index_type_equivalence;
 #[path = "sql_queries/ordering/jsonb_semantic_keys.rs"]

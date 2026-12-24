@@ -48,6 +48,13 @@ pub(super) fn type_rows(catalog: &Catalog, current_database: Option<&str>) -> Ve
             "typtypmod",
             int_value("typtypmod", i64::from(metadata.base.atttypmod())),
         );
+        if let Some(default) = &metadata.default {
+            replace(
+                &mut row,
+                "typdefault",
+                string("typdefault", default.sql.clone()),
+            );
+        }
         replace(&mut row, "typarray", int_value("typarray", array_oid));
         replace(&mut row, "typelem", int_value("typelem", 0));
         rows.push(row);

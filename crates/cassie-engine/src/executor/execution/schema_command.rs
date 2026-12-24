@@ -405,6 +405,7 @@ pub(super) fn alter_table(
         .get_collection(&statement.table)
         .map(|collection| collection.storage_id);
     super::type_alter::reject_drop_column_in_use(cassie, &statement.table, &statement.operation)?;
+    using::comparable_foreign_keys(cassie, &statement.table, &statement.operation)?;
     // Without a transaction the change reaches storage before the catalog.
     // Keep a COMMIT that compares its rows with the catalog out of that gap.
     let _alteration = if session.is_some_and(CassieSession::is_transaction_active) {
@@ -413,6 +414,9 @@ pub(super) fn alter_table(
         Some(cassie.table_alteration.alter(controls)?)
     };
     execute_alter_table_operation(cassie, session, statement, controls)?;
+    // The change has taken effect, so nothing that follows may report it as
+    // canceled or timed out.
+    let _completion = crate::midge::adapter::PublicationControlScope::terminal_completion();
     if let Some(storage_id) = row_type_identity {
         super::type_alter::refresh_relation_row_type(cassie, storage_id)?;
     }
@@ -496,8 +500,8 @@ fn execute_alter_table_operation(
         AlterTableOperation::DropConstraint { name, if_exists } => {
             alter_table_drop_constraint(cassie, &statement.table, name, *if_exists)
         }
-        AlterTableOperation::DropColumn { field, cascade } => {
-            alter_table_drop_column(cassie, &statement.table, field, *cascade)
+        operation @ AlterTableOperation::DropColumn { .. } => {
+            alter_table_drop_column(cassie, &statement.table, operation)
         }
         AlterTableOperation::RenameColumn { from, to } => {
             alter_table_rename_column(cassie, &statement.table, from, to)
@@ -692,11 +696,12 @@ fn alter_table_add_constraint(
                 cassie.catalog.unregister_index(table, &source_index_name);
                 cassie.catalog.register_index(adopted_index);
             } else {
-                build_indexes_with_held_gate(cassie, &mut unique_indexes)?;
-                cassie
-                    .midge
-                    .save_constraints_with_unique_reservations(table, merged.as_slice())
-                    .map_err(|error| QueryError::General(error.to_string()))?;
+                schema_constraint_helpers::publish_constraints(
+                    cassie,
+                    table,
+                    merged.as_slice(),
+                    &mut unique_indexes,
+                )?;
             }
             cassie.catalog.register_constraints(table, merged);
             for index in unique_indexes {
@@ -740,6 +745,13 @@ fn build_indexes_with_held_gate(
     Ok(())
 }
 
+fn has_column(cassie: &Cassie, table: &str, field: &str) -> bool {
+    cassie
+        .catalog
+        .get_schema(table)
+        .is_some_and(|schema| schema.fields.iter().any(|stored| stored.name == field))
+}
+
 fn alter_table_drop_constraint(
     cassie: &Cassie,
     table: &str,
@@ -752,9 +764,20 @@ fn alter_table_drop_constraint(
 fn alter_table_drop_column(
     cassie: &Cassie,
     table: &str,
-    field: &str,
-    cascade: bool,
+    operation: &AlterTableOperation,
 ) -> Result<(), QueryError> {
+    let AlterTableOperation::DropColumn {
+        field,
+        cascade,
+        if_exists,
+    } = operation
+    else {
+        return Err(QueryError::General("not a DROP COLUMN action".into()));
+    };
+    let (field, cascade) = (field.as_str(), *cascade);
+    if *if_exists && !has_column(cassie, table, field) {
+        return Ok(());
+    }
     super::property_graph_dependents::reject_column_change(cassie, table, field, cascade)?;
     if !cascade {
         schema_foreign_keys::reject_referenced_column_drop(cassie, table, field)?;

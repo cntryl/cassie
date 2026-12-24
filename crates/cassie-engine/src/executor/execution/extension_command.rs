@@ -30,7 +30,7 @@ pub(super) fn execute(
     statement: &ExtensionStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    if session.is_some_and(|session| !session.user.eq_ignore_ascii_case("root")) {
+    if session.is_some_and(|session| session.user != "root") {
         return Err(CassieError::from(DiagnosticError::new(
             "42501",
             "must be root to manage installed extensions",

@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
+use crate::executor::execution::sequence_default_dependents::same_relation;
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
 use cassie_mutations::write::truncate::expand_truncated_tables;
@@ -135,16 +136,21 @@ fn delete_every_row(
     // point: rows committed before it are visible and deleted, and COMMIT
     // rejects a pending truncate once a later write advanced it (#1921).
     let collection = cassie.midge.canonical_collection_name(table);
+    let overlay = working
+        .transaction_storage_overlay()
+        .map_err(QueryError::from)?;
     let generation = {
         let _fresh = crate::app::StatementReadScope::enter(None);
+        // The checkpoint of the replayed events goes with the rows (#2030).
+        cassie
+            .midge
+            .stage_replay_state_reset(&overlay, &collection)
+            .map_err(QueryError::from)?;
         cassie
             .midge
             .collection_generation(&collection)
             .map_err(QueryError::from)?
     };
-    let overlay = working
-        .transaction_storage_overlay()
-        .map_err(QueryError::from)?;
     let mut overlay = overlay.lock();
     overlay.stage_ranges(ranges);
     overlay.record_truncate_generation(&collection, generation);
@@ -170,7 +176,7 @@ fn owned_sequences(cassie: &Cassie, tables: &[String]) -> Vec<String> {
         if sequence.owned_by.as_ref().is_some_and(|owner| {
             tables
                 .iter()
-                .any(|table| canonical_name(cassie, &owner.table).eq_ignore_ascii_case(table))
+                .any(|table| same_relation(cassie, &owner.table, table))
         }) {
             sequences.insert(sequence.name);
         }

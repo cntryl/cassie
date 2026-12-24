@@ -47,12 +47,26 @@ pub(in crate::executor::execution) struct RowClaim {
     owner: Uuid,
 }
 
+/// The admitted rows of a statement, which an autocommit statement claims for
+/// as long as it runs.
+pub(in crate::executor::execution) trait TemporaryOwner {
+    /// Who holds those claims. Rows that the statement's referential actions
+    /// change go to the same owner, so that a wait cycle through both is found.
+    fn temporary_owner(&self) -> Option<Uuid>;
+}
+
 pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) expression_read: Option<Arc<crate::app::StatementDataRead>>,
     pub(super) join: Option<AdmittedJoin>,
-    _claim: Option<RowClaim>,
+    claim: Option<RowClaim>,
     _target_memory: QueryMemoryReservation,
+}
+
+impl TemporaryOwner for AdmittedRows {
+    fn temporary_owner(&self) -> Option<Uuid> {
+        self.claim.as_ref().map(RowClaim::owner)
+    }
 }
 
 /// Source rows and their statement-start target pairs. A target can occur in
@@ -151,6 +165,10 @@ impl RowClaim {
     ) -> Self {
         Self { waits, owner }
     }
+
+    pub(in crate::executor::execution) const fn owner(&self) -> Uuid {
+        self.owner
+    }
 }
 
 impl Drop for RowClaim {
@@ -247,7 +265,7 @@ fn admit(
         ids,
         expression_read,
         join,
-        _claim: claim,
+        claim,
         _target_memory: target_memory,
     }))
 }

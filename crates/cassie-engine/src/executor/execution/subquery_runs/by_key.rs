@@ -182,7 +182,7 @@ impl ByKey {
                         tested,
                         test,
                         params,
-                        None,
+                        self.keyed.search.as_ref(),
                         context.user_functions,
                         context.session,
                         None,

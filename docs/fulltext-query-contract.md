@@ -156,6 +156,34 @@ normalization uses the corpus average directly.
 
 `search(..., 'query')` is true when the expression is satisfied.
 
+A column of a view, derived table or CTE that passes a table's columns through
+unrenamed searches with that table's full-text index options. In a join each
+searched column uses the options of its own table, and its statistics are those
+of its own relation, not of the joined rows: a score is the one a query of that
+relation alone returns, however often the join repeats the row. A join condition
+searches with the same options, except that a CTE's columns use the default
+settings there.
+
+`count`, `sum`, `avg`, `min` and `max` over a search use the same options, also
+over an inner join. They read a table in batches, so the query memory they need
+does not grow with the number of rows, except for the terms of the column when
+the query asks for a score, a prefix or a typo.
+
+A correlated subquery that compares its own columns with the outer row runs
+once for all outer rows, also when another of its conditions searches for a
+value of the outer row. A condition that needs statistics, such as
+`search_score` or a `'query'` search whose text comes from the outer row, runs
+the subquery once for each outer row instead, which is slow for large tables.
+
+`INSERT`, `UPDATE`, `DELETE` and `MERGE` search each column of their conditions,
+assignments and `RETURNING` items with the same options and statistics, those of
+the target or of the joined relation that has the column. The statistics are
+those of the table as the statement finds it, before it writes. To count them, a
+write reads the searched columns of the whole table, one row at a time, also when
+it changes one row. A query inside a write, such as a subquery or the `SELECT` of
+`INSERT ... SELECT`, searches its own columns as it does on its own, also when
+they have the same names.
+
 ## Snippets
 
 `snippet(body, q)` and `snippet(body, q, 'terms')` mark source tokens that

@@ -264,6 +264,15 @@ impl QueryExecutionControls {
         self.request.statement().order_proof()
     }
 
+    pub fn record_hybrid_fallback(&self, reason: &'static str) {
+        self.request.statement().record_hybrid_fallback(reason);
+    }
+
+    #[must_use]
+    pub fn hybrid_fallback(&self) -> Option<&'static str> {
+        self.request.statement().hybrid_fallback()
+    }
+
     pub fn begin_ordered_page(&self) {
         self.request.statement().begin_ordered_page();
     }

@@ -28,6 +28,7 @@ fn should_keep_the_rows_of_each_input_batch_that_satisfy_the_parameterized_predi
         params: &params,
         session: None,
         functions: &functions,
+        search: None,
     };
     let mut filter = WhereFilter::new(source, Some(&predicate), scope, &controls);
 
@@ -54,6 +55,7 @@ fn should_pass_the_consumer_demand_to_its_input() {
         params: &[],
         session: None,
         functions: &functions,
+        search: None,
     };
     let mut filter = WhereFilter::new(source, None, scope, &controls);
 

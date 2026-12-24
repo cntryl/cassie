@@ -6,6 +6,9 @@ use super::QueryError;
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::execution::plan_inspection::SearchFields;
+use crate::executor::execution::source::{stored_table_context, SourceExecutionEnv};
+use crate::executor::filter::SearchContext;
 use crate::executor::scan;
 use crate::executor::typed_batch::{
     check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
@@ -261,7 +264,7 @@ fn consume_spec(
     }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
-        projected = input.project(
+        projected = input.project_searching(
             controls,
             &[SelectItem::Expr {
                 expr: expression.clone(),
@@ -270,6 +273,7 @@ fn consume_spec(
             params,
             scope.functions,
             scope.session,
+            scope.search,
         )?;
         (&projected, Some(0))
     } else {
@@ -427,22 +431,22 @@ pub(in crate::executor::execution) fn explain_shape(
     Ok(PlanShape::Fields(std::mem::take(&mut prepared.fields)))
 }
 
-pub(in crate::executor::execution) fn try_execute(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
+/// Folds an aggregate over one stored table from typed batches, or declines.
+pub(in crate::executor::execution) fn try_execute_table(
+    env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
-    params: &[Value],
-    functions: &std::collections::HashMap<String, FunctionMeta>,
-    controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let SourceExecutionEnv {
+        cassie,
+        session,
+        params,
+        user_functions: functions,
+        controls,
+        ..
+    } = *env;
     if !eligible(plan) || calls_routine_subquery(plan, functions) {
         return Ok(None);
     }
-    let scope = predicate::Scope {
-        params,
-        session,
-        functions,
-    };
     check_controls(controls)?;
     let floor = mul(DEFAULT_BATCH_SIZE, size_of::<Value>())?;
     if controls
@@ -466,6 +470,13 @@ pub(in crate::executor::execution) fn try_execute(
         .clone_schema_with_controls(collection, controls)?;
     let Some(schema) = schema else {
         return Ok(None);
+    };
+    let search = table_search(env, plan, collection, &schema)?;
+    let scope = predicate::Scope {
+        params,
+        session,
+        functions,
+        search: search.as_ref(),
     };
     if !plan.group_by.is_empty() {
         return grouped::execute(cassie, plan, &schema, scope, controls);
@@ -504,6 +515,18 @@ pub(in crate::executor::execution) fn try_execute(
     }
     let output = vec![finish_row(prepared.specs, controls)?];
     check_controls(controls)?;
+    record_workers(cassie, &diagnostic);
+    // Operator completion is separate from the enclosing SQL result publication.
+    tracing::trace!(target: "cassie::typed_profile", event = "typed_aggregate_complete",
+        selected_input_rows = diagnostic.rows, workers = diagnostic.workers,
+        aggregate_fields = output.first().map_or(0, |row| row.entries().len()),
+        current_admitted_query_bytes = controls.current_query_memory_bytes(),
+        peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
+    );
+    Ok(Some(output))
+}
+
+fn record_workers(cassie: &Cassie, diagnostic: &workers::Diagnostics) {
     if diagnostic.workers > 1 {
         cassie.runtime.record_parallel_aggregation(
             diagnostic.workers,
@@ -516,14 +539,27 @@ pub(in crate::executor::execution) fn try_execute(
             .runtime
             .record_parallel_aggregation_fallback(diagnostic.fallback);
     }
-    // Operator completion is separate from the enclosing SQL result publication.
-    tracing::trace!(target: "cassie::typed_profile", event = "typed_aggregate_complete",
-        selected_input_rows = diagnostic.rows, workers = diagnostic.workers,
-        aggregate_fields = output.first().map_or(0, |row| row.entries().len()),
-        current_admitted_query_bytes = controls.current_query_memory_bytes(),
-        peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
-    );
-    Ok(Some(output))
+}
+
+/// The settings of the columns of `collection` that the plan searches. Reads no
+/// statistics for a plan that this path declines.
+fn table_search(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    collection: &str,
+    schema: &cassie_catalog::CollectionSchema,
+) -> Result<Option<SearchContext>, QueryError> {
+    let searched = SearchFields::for_plan(plan, env.params);
+    if searched.references.is_empty()
+        || !matches!(
+            explain_shape(plan, schema, env.params, env.controls)?,
+            PlanShape::Fields(_)
+        )
+    {
+        return Ok(None);
+    }
+    let references = searched.references.iter().collect::<Vec<_>>();
+    stored_table_context(env, collection, &references, searched.needs_statistics()).map(Some)
 }
 
 /// A routine that reads a subquery needs the row path's resolver.
@@ -916,6 +952,8 @@ fn fold_sum(batch: &TypedBatch, controls: &QueryExecutionControls) -> Result<Val
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use tests::try_execute;
 
 #[cfg(test)]
 mod boolean_tests;

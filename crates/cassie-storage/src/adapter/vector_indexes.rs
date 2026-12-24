@@ -10,6 +10,8 @@ use bounded_write::SummaryPolicy;
 pub(super) use stall_retry::retry_bulk_write_stall;
 #[path = "vector_indexes/build.rs"]
 mod build;
+#[path = "vector_indexes/carry.rs"]
+mod carry;
 #[path = "vector_indexes/codec.rs"]
 pub(super) mod codec;
 #[path = "vector_indexes/controlled_normalized.rs"]
@@ -26,6 +28,8 @@ mod ivfflat;
 mod math;
 #[path = "vector_indexes/metrics.rs"]
 mod metrics;
+#[path = "vector_indexes/reload.rs"]
+mod reload;
 pub(super) use metrics::VectorIndexMaintenanceMetrics;
 #[path = "vector_retrieval.rs"]
 mod vector_retrieval;

@@ -30,21 +30,21 @@ fn payload_value(field: &FieldMeta, json: Option<&serde_json::Value>) -> Value {
         })
 }
 
-fn default_json(domain: &DomainType, session: Option<&CassieSession>) -> Option<serde_json::Value> {
+/// The domain's DEFAULT when it is a constant.
+pub(super) fn constant_default_json(domain: &DomainType) -> Option<serde_json::Value> {
     let default = domain.default.as_ref()?;
-    default
-        .value
-        .clone()
-        .filter(|value| !value.is_null())
-        .or_else(|| {
-            default.expression.as_deref().and_then(|expression| {
-                crate::catalog::evaluate_volatile_default(
-                    expression,
-                    &domain.base,
-                    &Cassie::statement_clock(session),
-                )
-            })
-        })
+    default.value.clone().filter(|value| !value.is_null())
+}
+
+fn default_json(domain: &DomainType, session: Option<&CassieSession>) -> Option<serde_json::Value> {
+    constant_default_json(domain).or_else(|| {
+        let expression = domain.default.as_ref()?.expression.as_deref()?;
+        crate::catalog::evaluate_volatile_default(
+            expression,
+            &domain.base,
+            &Cassie::statement_clock(session),
+        )
+    })
 }
 
 /// The controls of the running statement, whose temporal session a CHECK reads.
@@ -85,18 +85,25 @@ impl Cassie {
             CassieError::InvalidVector("document payload must be a JSON object".to_string())
         })?;
         for field in &schema.fields {
-            if object.contains_key(&field.name) {
-                continue;
-            }
-            let Some(default) = self
-                .live_domain(field)
-                .and_then(|domain| default_json(&domain, session))
-            else {
-                continue;
-            };
-            object.insert(field.name.clone(), default);
+            self.fill_domain_default(field, object, |domain| default_json(domain, session));
         }
         Ok(())
+    }
+
+    /// Fills `field` from its domain when `object` lacks it and `default`
+    /// yields a value.
+    pub(super) fn fill_domain_default(
+        &self,
+        field: &FieldMeta,
+        object: &mut serde_json::Map<String, serde_json::Value>,
+        default: impl FnOnce(&DomainType) -> Option<serde_json::Value>,
+    ) {
+        if object.contains_key(&field.name) {
+            return;
+        }
+        if let Some(value) = self.live_domain(field).and_then(|domain| default(&domain)) {
+            object.insert(field.name.clone(), value);
+        }
     }
 
     /// The domain default of `field`, for `column = DEFAULT`.

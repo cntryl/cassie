@@ -100,13 +100,12 @@ an absent capability or documented divergence, not a regression. Details are in
 the linked entries.
 
 - Fields beyond the finite selection above, including `extconfig`,
-  `extcondition` and the available-extension `comment`
-  ([#843 field set](#843-extension-catalog-field-set--2026-11-11)); broad
-  `pg_proc` (user routine rows, `proargtypes`) and `pg_stat_activity`.
-- Owners and ACLs: `nspowner`/`relowner` describe `root`; `nspacl`/`relacl` are
-  empty; routine owner checks are not enforced.
-- `pg_class.reltype` is 0 for views (PostgreSQL gives a row type), and domain
-  rows carry no `typdefault` or `pg_constraint` rows.
+  `extcondition` and the `comment` of the `pg_available_extensions` view
+  ([#843 field set](#843-extension-catalog-field-set--2026-11-11));
+  `pg_proc.proargtypes` and `pg_stat_activity`.
+- Owners and ACLs: `nspowner`/`relowner` describe `root`; `nspacl`/`relacl`
+  report direct grants only; routine owner checks are not enforced.
+- `pg_class.reltype` is 0 for views (PostgreSQL gives a row type).
 - `relhasindex` stays true after the last index is dropped (no VACUUM); see
   `pg_class.relhasindex` below.
 - Cassie Column, TimeSeries and legacy `USING vector` indexes are not
@@ -127,11 +126,11 @@ In the current source, [`virtual_views_pg.rs`](../src/catalog/virtual_views_pg.r
 declares and builds the selected base `pg_namespace`, `pg_class`, `pg_type`,
 and `pg_attribute` rows. Their existence does not complete the dependent
 workflows: user object resolution still belongs to #818, selected
-domain and composite type rows are covered by executed #828 regressions; domain rows carry no
-`typdefault` and no `pg_constraint` rows, and extension catalog rows
+domain and composite type rows are covered by executed #828 regressions,
+and extension catalog rows
 remain empty until #843. `nspowner` and
-`relowner` currently describe the bootstrap `root`; `nspacl` and `relacl` are
-empty. Role-aware schema/table grant reporting remains with #831.
+`relowner` currently describe the bootstrap `root`; `nspacl` and `relacl`
+report direct grants (#831).
 
 The `pg_class.relam` identity follows PostgreSQL 18.6 for every published
 relation kind: heap tables and SQL materialized views report OID 2, scalar
@@ -280,6 +279,44 @@ type (OID 18). Cassie exposes the absent `relpartbound` as nullable `text`
 (OID 25); PostgreSQL uses `pg_node_tree` (OID 194). The psql client receives
 the replica identity code and a SQL NULL partition bound for a plain table.
 
+### psql 18 list commands (#2135)
+
+`\df`, `\du`, `\l`, `\d+ table`, `\dt+`, `\dp`, `\dT`, `\dx`, `\dD` and `\dc`
+run against these additions:
+
+- `pg_proc` has `prokind` and lists the user-defined functions (`f`) and
+  procedures (`p`) of the database. `pg_get_function_arguments`,
+  `pg_get_function_identity_arguments` and `pg_get_function_result` describe
+  them; `pg_function_is_visible` follows the search path.
+- `pg_roles` has `rolinherit`, `rolcreaterole`, `rolcreatedb`, `rolconnlimit`,
+  `rolvaliduntil`, `rolreplication` and `rolbypassrls`. Only the administrator
+  creates roles and databases.
+- `pg_database` has `datlocprovider`, `daticulocale`, `daticurules` and
+  `datacl`, and `encoding` is the PostgreSQL encoding number (6, `UTF8`).
+- `pg_attribute` has `attstattarget` (-1) and `attacl` (NULL); `pg_constraint`
+  has `contypid`, `connoinherit`, `conislocal` and `coninhcount`, lists domain
+  CHECK constraints, and types `conkey` and `confkey` as `smallint[]`.
+- `pg_type.typdefault` holds a domain's default, and `pg_type_is_visible`
+  follows the search path.
+- `pg_conversion` is empty. `pg_available_extensions()` returns name, default
+  version and comment.
+- `pg_table_size` returns NULL: relation sizes are not tracked.
+
+### One column number (#2083)
+
+`pg_attribute.attnum`, `pg_attrdef.adnum`, `pg_index.indkey`,
+`pg_constraint.conkey` and `confkey`, `pg_depend.refobjsubid` and
+`information_schema.columns.ordinal_position` use one number for a column. A
+table column keeps it when an earlier column is dropped, as in PostgreSQL.
+
+### Constraint rows (#2084)
+
+`pg_constraint` has one row for each constraint; `conkey` of a primary key or
+unique constraint over several columns lists them in key order, which
+`pg_get_constraintdef` follows. A foreign key definition prints `ON UPDATE`
+and `ON DELETE` actions other than `NO ACTION`. Foreign keys over several
+columns are not supported.
+
 ## Retained client evidence
 
 | Client | Source revision | Workflow run | Certified catalog workflow |
@@ -340,11 +377,8 @@ stored. `pg_constraint.conenforced` is true for the constraints Cassie stores;
 generated primary-key and NOT NULL names follow PostgreSQL's catalog naming
 convention, while explicit names are preserved. The rest of its catalog columns retain their current logical
 carriers. `pg_proc` exposes the pinned built-in routine name, OID, and result
-type rows used by the selected introspection helpers; it does not advertise
-user-defined SQL routine identities. Built-in `pg_get_function_arguments`,
-`pg_get_function_identity_arguments`, and `pg_get_function_result` resolve the
-pinned built-in `pg_proc` identity table; user-defined routine signatures are
-not implied by this helper. `pg_my_temp_schema()` returns OID 0 and
+type rows used by the selected introspection helpers, and the user-defined
+routines of the database (#2135). `pg_my_temp_schema()` returns OID 0 and
 `pg_is_other_temp_schema(oid)` returns false because Cassie does not create
 temporary schemas.
 
@@ -408,9 +442,8 @@ and #843 workflows. The selected fields, in descriptor order, are:
 - `pg_extension`: `oid`, `extname`, `extowner`, `extnamespace`,
   `extrelocatable`, `extversion`; `pg_available_extensions`: `name`,
   `default_version`, `installed_version`.
-- `pg_proc`: `oid`, `proname`, `prorettype`, `pronamespace` only for the
-  installed pgcrypto SHA-256 digest shim. `proargtypes` and general routine
-  introspection are not selected.
+- `pg_proc`: `oid`, `proname`, `prorettype`, `pronamespace`, `prokind`.
+  `proargtypes` is not selected.
 
 The PostgreSQL-facing `pg_class`, `pg_index`, and `pg_indexes` surfaces omit
 Cassie's `Column` and `TimeSeries` derived-index kinds and its legacy `USING

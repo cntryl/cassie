@@ -479,6 +479,7 @@ impl Midge {
                 CassieError::Unsupported("transaction-owned sequence disappeared".into())
             })?;
         let (mut metadata, _scratch) = decode(raw, &controls)?;
+        overlay.adopt_sequence_owner(&key, &mut metadata);
         if metadata.object_id != expected_identity
             || overlay.sequence_epoch(expected_identity) != expected_epoch
         {
@@ -974,6 +975,7 @@ impl StorageOverlay {
                     ));
                 }
                 metadata.set_cursor(*cursor);
+                self.adopt_sequence_owner(key, &mut metadata);
                 prepared.push((metadata, scratch));
             }
         }

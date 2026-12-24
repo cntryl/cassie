@@ -1,13 +1,16 @@
 use super::auth::hash_password;
 use super::{normalize_role_name, Cassie, CassieSession, NetworkRole, RoleMeta};
-use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
+use crate::catalog::RoleGrantTarget;
+use cassie_core::catalog::quoted_legacy_role_name;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 #[cfg(test)]
 #[path = "roles/connect_concurrency_tests.rs"]
 mod connect_concurrency_tests;
+#[path = "roles/object_grants.rs"]
+mod object_grants;
 
 impl Cassie {
     /// Creates a database-scoped REST session after applying the authenticated role snapshot.
@@ -153,6 +156,24 @@ impl Cassie {
             .map_err(|error| CassieError::Storage(format!("load role '{normalized}': {error}")))
     }
 
+    /// The role that a name in SQL stands for: the role of exactly that name,
+    /// or one that an older version stored under the quoted form of it.
+    pub(crate) fn find_role(&self, name: &str) -> Result<Option<RoleMeta>, CassieError> {
+        if let Some(role) = self.lookup_role(name)? {
+            return Ok(Some(role));
+        }
+        self.lookup_role(&quoted_legacy_role_name(&normalize_role_name(name)))
+    }
+
+    /// The role that a client names when it logs in. A client may type
+    /// capitals for a name in lower case, as before; an exact name wins.
+    pub(super) fn find_login_role(&self, name: &str) -> Result<Option<RoleMeta>, CassieError> {
+        if let Some(role) = self.lookup_role(name)? {
+            return Ok(Some(role));
+        }
+        self.find_role(&name.to_ascii_lowercase())
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
@@ -238,7 +259,7 @@ impl Cassie {
                 "the pgwire workload startup selector is reserved".into(),
             ));
         }
-        if self.lookup_role(&normalized)?.is_some() {
+        if self.find_role(&normalized)?.is_some() {
             if if_not_exists {
                 return Ok(None);
             }
@@ -311,7 +332,7 @@ impl Cassie {
         password: Option<String>,
     ) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -394,111 +415,6 @@ impl Cassie {
         self.update_role_database_access(actor, role_name, database, false)
     }
 
-    /// Grants or revokes the selected direct schema/table privileges.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the actor is not an administrator, a role or
-    /// target does not exist, or the grant cannot be committed.
-    pub(crate) fn update_role_object_access(
-        &self,
-        actor: &CassieSession,
-        role_name: &str,
-        target: &crate::sql::ast::ObjectPrivilegeTarget,
-        privileges: &[RoleObjectPrivilege],
-        enabled: bool,
-    ) -> Result<(), CassieError> {
-        if actor.is_transaction_active() {
-            return Err(CassieError::Transaction {
-                kind: cassie_runtime::error::TransactionErrorKind::ActiveTransaction,
-                message: "GRANT and REVOKE object privileges are not supported inside an explicit transaction".to_owned(),
-            });
-        }
-        if !self
-            .lookup_role(&actor.user)?
-            .is_some_and(|role| role.is_admin)
-        {
-            return Err(CassieError::InsufficientPrivilege);
-        }
-        let normalized = normalize_role_name(role_name);
-        let Some(role) = self.lookup_role(&normalized)? else {
-            return Err(CassieError::CatalogObjectNotFound {
-                kind: CatalogObjectKind::Role,
-                name: normalized,
-            });
-        };
-        if role.is_admin {
-            return Err(CassieError::Unsupported(
-                "bootstrap administrators always have all object privileges".to_owned(),
-            ));
-        }
-        let database = actor
-            .current_database()
-            .unwrap_or(self.default_database.as_str());
-        self.ensure_database_exists(database)?;
-        let database_meta = self.catalog.get_database(database).ok_or_else(|| {
-            CassieError::CatalogObjectNotFound {
-                kind: CatalogObjectKind::Database,
-                name: database.to_owned(),
-            }
-        })?;
-        let grant_target = match target {
-            crate::sql::ast::ObjectPrivilegeTarget::Schema(name) => {
-                if crate::catalog::is_system_schema(name) {
-                    return Err(CassieError::InsufficientPrivilege);
-                }
-                let canonical = crate::catalog::canonical_schema_name(database, name);
-                let Some(schema) = self.catalog.get_namespace(&canonical) else {
-                    return Err(CassieError::CatalogObjectNotFound {
-                        kind: CatalogObjectKind::Schema,
-                        name: name.clone(),
-                    });
-                };
-                RoleGrantTarget::Schema(schema.object_id)
-            }
-            crate::sql::ast::ObjectPrivilegeTarget::Table(name) => {
-                let context = self.binding_context_for_session(Some(actor));
-                let resolved =
-                    crate::sql::binder::resolve_relation_name(name, &self.catalog, &context)?;
-                let Some(table) = self.catalog.get_collection(&resolved) else {
-                    return Err(CassieError::CatalogObjectNotFound {
-                        kind: CatalogObjectKind::Relation,
-                        name: name.clone(),
-                    });
-                };
-                if table.storage_id == 0 {
-                    return Err(CassieError::Unsupported(
-                        "object privileges require a persisted table identity".to_owned(),
-                    ));
-                }
-                RoleGrantTarget::Table(table.storage_id)
-            }
-        };
-        if privileges.is_empty() {
-            return Err(CassieError::Planner(
-                "object privilege statement requires at least one privilege".to_owned(),
-            ));
-        }
-        let grant = RoleObjectGrantMeta {
-            database_family: database_meta.physical_family,
-            role_id: role.object_id,
-            target: grant_target,
-            privileges: BTreeSet::default(),
-        };
-        let updated = self
-            .midge
-            .update_role_object_grant(&grant, privileges, enabled)
-            .map_err(|error| {
-                CassieError::Storage(format!("update role object privileges: {error}"))
-            })?;
-        if let Some(updated) = updated {
-            self.catalog.register_role_object_grant(updated);
-        } else {
-            self.catalog.unregister_role_object_grant(&grant);
-        }
-        self.bump_schema_epoch_and_invalidate_query_cache()
-    }
-
     pub(crate) fn cleanup_role_object_grants_for_target(
         &self,
         database_family: &str,
@@ -573,7 +489,7 @@ impl Cassie {
         }
         self.ensure_database_exists(database)?;
         let normalized = normalize_role_name(role_name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -607,7 +523,7 @@ impl Cassie {
     /// Returns an error when validation, storage, or execution fails.
     pub fn drop_role(&self, name: &str, if_exists: bool) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             if if_exists {
                 return Ok(());
             }
@@ -624,11 +540,11 @@ impl Cassie {
                 ));
             }
             self.midge
-                .delete_role(&normalized)
+                .delete_role(&role.name)
                 .map_err(|error| CassieError::Storage(format!("delete role '{name}': {error}")))?;
             self.catalog
                 .unregister_role_object_grants_for_role(role.object_id);
-            self.catalog.unregister_role(&normalized);
+            self.catalog.unregister_role(&role.name);
             Ok(())
         });
         if if_exists

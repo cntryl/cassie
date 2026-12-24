@@ -12,6 +12,7 @@ mod canonical_values;
 pub(crate) mod commit_window_pause;
 mod controlled;
 mod payload_keys;
+mod replay_rows;
 #[path = "documents/validation.rs"]
 mod validation;
 

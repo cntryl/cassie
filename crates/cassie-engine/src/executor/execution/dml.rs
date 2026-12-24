@@ -55,7 +55,7 @@ pub(crate) use dml_joined_update::{delete_is_joined, update_is_joined};
 pub(super) use dml_merge::execute_merge;
 use dml_returning::ReturningRows;
 pub(super) use dml_row_claims::{admit_delete_rows, admit_merge_rows};
-pub(super) use dml_row_claims::{RowClaim, RowMutation, RowWaitContext};
+pub(super) use dml_row_claims::{RowClaim, RowMutation, RowWaitContext, TemporaryOwner};
 pub(super) use dml_truncate::execute_truncate;
 pub(super) use dml_update::admit_update_rows;
 pub(super) use dml_update::execute_update;

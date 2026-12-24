@@ -576,9 +576,10 @@ fn should_bound_hybrid_reads_to_persisted_text_candidates() {
         after["hybrid"]["posting_reads_total"].as_u64().unwrap()
             > before["hybrid"]["posting_reads_total"].as_u64().unwrap()
     );
-    assert!(
-        after["hybrid"]["ann_reads_total"].as_u64().unwrap()
-            > before["hybrid"]["ann_reads_total"].as_u64().unwrap()
+    // The text matches are the candidates, so no vector window is read.
+    assert_eq!(
+        after["hybrid"]["ann_reads_total"],
+        before["hybrid"]["ann_reads_total"]
     );
     assert!(
         after["hybrid"]["exact_reranks_total"].as_u64().unwrap()
@@ -661,7 +662,7 @@ fn should_fallback_when_hybrid_text_artifact_is_corrupt() {
 }
 
 #[test]
-fn should_fallback_when_hybrid_vector_artifact_is_corrupt() {
+fn should_rank_hybrid_matches_despite_a_corrupt_vector_artifact() {
     // Arrange
     let (cassie, path, collection) = bounded_hybrid_fixture();
     corrupt_matching_data_value(&cassie, |value| {
@@ -684,22 +685,17 @@ fn should_fallback_when_hybrid_vector_artifact_is_corrupt() {
 
     // Assert
     assert_eq!(result.rows()[0][0], Value::String("d0".to_string()));
+    // Hybrid ranking reads the vectors of the matching rows, not the index.
     assert_eq!(
-        after["hybrid"]["prefilter_fallback_reasons"]["vector-artifact"]
-            .as_u64()
-            .unwrap_or_default()
-            - before["hybrid"]["prefilter_fallback_reasons"]["vector-artifact"]
-                .as_u64()
-                .unwrap_or_default(),
-        1
+        after["hybrid"]["prefilter_fallback_reasons"],
+        before["hybrid"]["prefilter_fallback_reasons"]
     );
     let _ = std::fs::remove_dir_all(path);
 }
 
 #[test]
-fn should_bound_hybrid_candidates_before_fulltext_stat_fetch() {
+fn should_scan_rows_when_text_matches_exceed_the_candidate_cap() {
     // Arrange
-    const PHYSICAL_ANN_READ_BOUND: u64 = 2 * 64 + 2;
     let (cassie, path, collection) = bounded_hybrid_fixture_with_max(1);
     let before = cassie.metrics();
     let session = cassie.create_session("tester", None);
@@ -723,33 +719,11 @@ fn should_bound_hybrid_candidates_before_fulltext_stat_fetch() {
             - before["hybrid"]["candidate_budget_rejections_total"]
                 .as_u64()
                 .unwrap_or_default(),
-        0
+        1
     );
     assert_eq!(
-        after["hybrid"]["truncation_count_total"]
-            .as_u64()
-            .unwrap_or_default()
-            - before["hybrid"]["truncation_count_total"]
-                .as_u64()
-                .unwrap_or_default(),
-        0
-    );
-    let ann_reads = after["hybrid"]["ann_reads_total"]
-        .as_u64()
-        .unwrap_or_default()
-        - before["hybrid"]["ann_reads_total"]
-            .as_u64()
-            .unwrap_or_default();
-    let candidates = after["hybrid"]["candidate_count_total"]
-        .as_u64()
-        .unwrap_or_default()
-        - before["hybrid"]["candidate_count_total"]
-            .as_u64()
-            .unwrap_or_default();
-    assert!(candidates <= 1, "observed {candidates} hybrid candidates");
-    assert!(
-        ann_reads <= PHYSICAL_ANN_READ_BOUND,
-        "observed {ann_reads} controlled ANN reads"
+        after["hybrid"]["candidate_row_fetches_total"],
+        before["hybrid"]["candidate_row_fetches_total"]
     );
     let _ = std::fs::remove_dir_all(path);
 }

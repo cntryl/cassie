@@ -17,7 +17,9 @@ use super::chunk::{Codec, LogicalType};
 
 const MAGIC: &[u8; 4] = b"CBM1";
 pub const FORMAT_VERSION: u16 = 1;
-pub const SUMMARY_VERSION: u16 = 1;
+/// Version 1 ordered dates and timestamps as text. It still decodes, so that
+/// its index can be rebuilt, but its summaries do not answer queries.
+pub const SUMMARY_VERSION: u16 = 2;
 const CHECKSUM_LEN: usize = 32;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STRING_BYTES: usize = 1024 * 1024;
@@ -96,7 +98,8 @@ pub fn decode(bytes: &[u8]) -> Result<ColumnBatchMetadata, StorageCodecError> {
     if reader.read_u16()? != FORMAT_VERSION {
         return Err(invalid("unsupported column-batch manifest version"));
     }
-    if reader.read_u16()? != SUMMARY_VERSION {
+    let summary_version = reader.read_u16()?;
+    if !(1..=SUMMARY_VERSION).contains(&summary_version) {
         return Err(invalid("unsupported column-batch summary version"));
     }
     let manifest_revision = reader.read_u64()?;
@@ -123,7 +126,7 @@ pub fn decode(bytes: &[u8]) -> Result<ColumnBatchMetadata, StorageCodecError> {
     reader.finish()?;
     Ok(ColumnBatchMetadata {
         metadata_format_version: u32::from(FORMAT_VERSION),
-        summary_format_version: u32::from(SUMMARY_VERSION),
+        summary_format_version: u32::from(summary_version),
         manifest_revision,
         next_segment_id,
         collection,
@@ -143,6 +146,19 @@ pub fn has_current_header(bytes: &[u8]) -> bool {
         && bytes
             .get(4..6)
             .is_some_and(|raw| raw == FORMAT_VERSION.to_le_bytes())
+}
+
+/// The generation of the rows that a manifest was built from, taken from its
+/// header without decoding the segments.
+///
+/// # Errors
+/// Returns a codec error when the header is cut off.
+pub fn built_generation(bytes: &[u8]) -> Result<u64, StorageCodecError> {
+    let mut reader = Reader::new(bytes);
+    reader.expect_magic(*MAGIC)?;
+    // Both versions, the revision, the next segment and the schema version.
+    reader.read_exact(2 + 2 + 8 + 8 + 4)?;
+    reader.read_u64()
 }
 
 #[must_use]

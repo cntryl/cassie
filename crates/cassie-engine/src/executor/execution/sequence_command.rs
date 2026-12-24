@@ -51,6 +51,11 @@ pub(super) fn alter_sequence(
         return empty_command("ALTER SEQUENCE", controls);
     }
     let output = empty_command("ALTER SEQUENCE", controls)?;
+    let serial_columns = if statement.owned_by.is_some() {
+        super::sequence_default_dependents::serial_columns(cassie, &statement.name)?
+    } else {
+        Vec::new()
+    };
     let ((), updated) = cassie
         .midge
         .update_sequence(&statement.name, |metadata| {
@@ -81,6 +86,7 @@ pub(super) fn alter_sequence(
     cassie
         .catalog
         .register_sequence(canonicalize_sequence_metadata(cassie, updated));
+    super::sequence_default_dependents::release_serial_ownership(cassie, &serial_columns)?;
     Ok(output)
 }
 
@@ -105,7 +111,9 @@ fn sequence_owner(
         Some(crate::sql::ast::SequenceOwnedBy::Column { table, column }) => {
             Some(crate::catalog::SequenceOwner {
                 table: table.clone(),
-                column: column.clone(),
+                // Ownership names the column exactly, without SQL quoting.
+                column: crate::sql::ColumnIdentifierPath::parse(column)
+                    .map_or_else(|_| column.clone(), |path| path.final_name().to_owned()),
             })
         }
         Some(crate::sql::ast::SequenceOwnedBy::None) | None => None,

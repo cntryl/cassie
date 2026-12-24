@@ -1,12 +1,19 @@
 //! Per-field analyzer, vocabulary and scoring requirements for this query level.
 use super::{Expr, FunctionCall, HashSet, LogicalPlan, SelectItem};
 use crate::types::Value;
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(in crate::executor::execution) struct SearchFields {
     pub(in crate::executor::execution) scored: HashSet<String>,
     pub(in crate::executor::execution) snippets: HashSet<String>,
     pub(in crate::executor::execution) expanded: HashSet<String>,
+    /// The searched columns as written, which name their relation.
+    pub(in crate::executor::execution) references: BTreeSet<String>,
+    /// Whether a score or an expansion reads the statistics of a column.
+    statistics: bool,
+    /// Whether a search function is called at all.
+    calls_search: bool,
 }
 
 impl SearchFields {
@@ -22,10 +29,16 @@ impl SearchFields {
         {
             fields.expression(expr, params);
         }
-        for item in &plan.projection {
+        fields.items(&plan.projection, params);
+        fields
+    }
+
+    /// Adds the requirements of a select or `RETURNING` list.
+    pub(in crate::executor::execution) fn items(&mut self, items: &[SelectItem], params: &[Value]) {
+        for item in items {
             match item {
-                SelectItem::Function { function, .. } => fields.function(function, params),
-                SelectItem::Expr { expr, .. } => fields.expression(expr, params),
+                SelectItem::Function { function, .. } => self.function(function, params),
+                SelectItem::Expr { expr, .. } => self.expression(expr, params),
                 SelectItem::WindowFunction { function, .. } => {
                     for expr in function
                         .args
@@ -34,12 +47,18 @@ impl SearchFields {
                         .chain(&function.partition_by)
                         .chain(function.order_by.iter().map(|order| &order.expr))
                     {
-                        fields.expression(expr, params);
+                        self.expression(expr, params);
                     }
                 }
                 _ => {}
             }
         }
+    }
+
+    /// The requirements of one expression, such as a join condition.
+    pub(in crate::executor::execution) fn for_expression(expr: &Expr, params: &[Value]) -> Self {
+        let mut fields = Self::default();
+        fields.expression(expr, params);
         fields
     }
 
@@ -47,7 +66,18 @@ impl SearchFields {
         !self.scored.is_empty() || !self.expanded.is_empty()
     }
 
-    fn expression(&mut self, expr: &Expr, params: &[Value]) {
+    pub(in crate::executor::execution) fn needs_statistics(&self) -> bool {
+        self.statistics || !self.expanded.is_empty()
+    }
+
+    /// Whether a search function is called, which needs the settings of its
+    /// column.
+    pub(in crate::executor::execution) fn uses_search(&self) -> bool {
+        self.calls_search
+    }
+
+    /// Adds the requirements of one expression.
+    pub(in crate::executor::execution) fn expression(&mut self, expr: &Expr, params: &[Value]) {
         if let Expr::Function(call) = expr {
             self.function(call, params);
         } else {
@@ -59,17 +89,23 @@ impl SearchFields {
     }
 
     fn function(&mut self, call: &FunctionCall, params: &[Value]) {
+        let is_snippet = call.name.eq_ignore_ascii_case("snippet");
+        let is_score = call.name.eq_ignore_ascii_case("search_score");
+        let is_search = is_score || call.name.eq_ignore_ascii_case("search");
+        self.calls_search |= is_snippet || is_search;
         if let Some(Expr::Column(field)) = call.args.first() {
-            if call.name.eq_ignore_ascii_case("snippet") {
-                if snippet_needs_vocabulary(call, params) {
+            if is_snippet || is_search {
+                self.references.insert(field.clone());
+            }
+            self.statistics |= is_score || (is_search && needs_vocabulary(call, params));
+            if is_snippet {
+                if needs_vocabulary(call, params) {
                     // Row lookup must distinguish identically named columns on either side of a join.
                     self.expanded.insert(field.clone());
                 }
                 self.snippets
                     .insert(crate::sql::ColumnIdentifierPath::reference_field_key(field));
-            } else if call.name.eq_ignore_ascii_case("search")
-                || call.name.eq_ignore_ascii_case("search_score")
-            {
+            } else if is_search {
                 self.scored
                     .insert(crate::sql::ColumnIdentifierPath::reference_field_key(field));
             }
@@ -88,7 +124,8 @@ fn text_argument<'a>(expr: &'a Expr, params: &'a [Value]) -> Option<&'a str> {
     }
 }
 
-fn snippet_needs_vocabulary(call: &FunctionCall, params: &[Value]) -> bool {
+/// Whether the query of a search function may expand prefixes or typos.
+fn needs_vocabulary(call: &FunctionCall, params: &[Value]) -> bool {
     let Some(syntax) = call.args.get(2) else {
         return false;
     };

@@ -26,10 +26,66 @@ pub(super) fn bind_create_sequence(
         .into());
     }
     statement.name = name;
-    if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, .. }) = &mut statement.owned_by {
+    if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, column }) =
+        &mut statement.owned_by
+    {
         *table = super::resolve_relation_name(table, catalog, context)?;
+        require_same_schema(&statement.name, table)?;
+        // `IF NOT EXISTS` of a sequence that is there does nothing.
+        if !(statement.if_not_exists && catalog.sequence_exists(&statement.name)) {
+            bind_owner_column(table, column, catalog)?;
+        }
     }
     Ok(statement)
+}
+
+/// Refuses an owner column that the table does not have (`42703`), and names it
+/// as the table declares it, which is how the column is looked up later.
+fn bind_owner_column(
+    table: &str,
+    column: &mut String,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    let Some(schema) = catalog.get_schema(table) else {
+        return Ok(());
+    };
+    let Some(declared) = schema.fields.iter().find(|field| {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(column.as_str(), &field.name)
+    }) else {
+        let missing = crate::sql::ColumnIdentifierPath::parse(column)
+            .map_or_else(|_| column.clone(), |path| path.final_name().to_owned());
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42703",
+            format!(
+                "column \"{missing}\" of relation \"{}\" does not exist",
+                crate::catalog::local_name(table)
+            ),
+        )
+        .into());
+    };
+    // The statement holds SQL identifiers, so the name is quoted.
+    *column = format!("\"{}\"", declared.name.replace('"', "\"\""));
+    Ok(())
+}
+
+/// As in PostgreSQL, a column owns only a sequence of its own schema.
+fn require_same_schema(sequence: &str, table: &str) -> Result<(), CassieError> {
+    use crate::catalog::ParsedName;
+    let schema = |name: &str| match crate::catalog::parse_name(name) {
+        Ok(
+            ParsedName::DatabaseQualified { schema, .. }
+            | ParsedName::SchemaQualified { schema, .. },
+        ) => schema,
+        _ => crate::catalog::DEFAULT_SCHEMA.to_string(),
+    };
+    if schema(sequence) != schema(table) {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "55000",
+            "sequence must be in same schema as table it is linked to",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Resolves an existing sequence through the search path.
@@ -59,18 +115,27 @@ pub(super) fn bind_alter_sequence(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<AlterSequenceStatement, CassieError> {
-    match resolve_sequence_name(&statement.name, catalog, context)? {
-        Some(name) => statement.name = name,
-        None if statement.if_exists => {}
+    let found = match resolve_sequence_name(&statement.name, catalog, context)? {
+        Some(name) => {
+            statement.name = name;
+            true
+        }
+        None if statement.if_exists => false,
         None => {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Sequence,
                 name: statement.name,
             });
         }
-    }
-    if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, .. }) = &mut statement.owned_by {
+    };
+    if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, column }) =
+        &mut statement.owned_by
+    {
         *table = super::resolve_relation_name(table, catalog, context)?;
+        if found {
+            require_same_schema(&statement.name, table)?;
+            bind_owner_column(table, column, catalog)?;
+        }
     }
     Ok(statement)
 }

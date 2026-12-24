@@ -14,6 +14,23 @@ use cassie_core::types::{DataType, ObjectIdKind, ObjectIdentifierError};
 const PG_CATALOG: &str = "pg_catalog";
 const FUNCTION_KIND: char = 'f';
 const PROCEDURE_KIND: char = 'p';
+/// `pg_type.oid` of `void`, the return type `pg_proc` records for a procedure.
+const VOID_TYPE_OID: u32 = 2278;
+
+/// A user-defined function or procedure as the catalogs describe it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutineDescription {
+    pub oid: u32,
+    pub namespace_oid: u32,
+    pub name: String,
+    /// `pg_proc.prokind`: `f` function, `p` procedure.
+    pub kind: char,
+    /// `pg_get_function_arguments`: the name and type of each argument.
+    pub arguments: String,
+    pub return_type: u32,
+    /// `pg_get_function_result`; `None` for a procedure.
+    pub result: Option<String>,
+}
 
 /// One routine a name can denote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,16 +102,79 @@ impl ObjectScope<'_> {
     /// `regprocedure` output: the name with its argument type list.
     pub(super) fn procedure_label(&self, oid: u32) -> Option<String> {
         let routine = self.routine_by_oid(oid)?;
-        let visible = self
-            .visible_routines(None, &routine.name)
-            .into_iter()
-            .find(|candidate| candidate.arguments == routine.arguments)
-            .is_some_and(|candidate| candidate.oid == oid);
         Some(format!(
             "{}({})",
-            Self::routine_display_name(&routine, visible),
+            Self::routine_display_name(&routine, self.finds(&routine)),
             self.argument_list(&routine)
         ))
+    }
+
+    /// Whether the routine's name and argument types find it on the search
+    /// path. `None` for an unknown `oid`.
+    #[must_use]
+    pub fn routine_is_visible(&self, oid: u32) -> Option<bool> {
+        self.routine_by_oid(oid).map(|routine| self.finds(&routine))
+    }
+
+    fn finds(&self, routine: &Routine) -> bool {
+        self.visible_routines(None, &routine.name)
+            .into_iter()
+            .find(|candidate| candidate.arguments == routine.arguments)
+            .is_some_and(|candidate| candidate.oid == routine.oid)
+    }
+
+    /// The user-defined functions and procedures of the session's database.
+    #[must_use]
+    pub fn described_routines(&self) -> Vec<RoutineDescription> {
+        let functions = self.catalog.list_functions().into_iter().map(|function| {
+            let result = Some(function.return_type);
+            (function.name, function.args, function.object_id, result)
+        });
+        let procedures = self
+            .catalog
+            .list_procedures()
+            .into_iter()
+            .map(|procedure| (procedure.name, procedure.args, procedure.object_id, None));
+        functions
+            .chain(procedures)
+            .filter_map(|(canonical, arguments, object_id, result)| {
+                let (schema, name) = self.routine_location(&canonical)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| {
+                        let data_type = self.type_label(&argument.data_type);
+                        if argument.name.is_empty() {
+                            data_type
+                        } else {
+                            format!("{} {data_type}", quote_identifier(&argument.name))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some(RoutineDescription {
+                    oid: super::normal_oid(object_id)?,
+                    namespace_oid: self.namespace_oid(&schema)?,
+                    name,
+                    kind: if result.is_some() {
+                        FUNCTION_KIND
+                    } else {
+                        PROCEDURE_KIND
+                    },
+                    arguments,
+                    return_type: result
+                        .as_ref()
+                        .map_or(VOID_TYPE_OID, |result| self.data_type_oid(result)),
+                    result: result.as_ref().map(|result| self.type_label(result)),
+                })
+            })
+            .collect()
+    }
+
+    fn type_label(&self, data_type: &DataType) -> String {
+        match data_type {
+            DataType::Vector(_) => "vector".to_string(),
+            other => self.label(ObjectIdKind::RegType, self.data_type_oid(other)),
+        }
     }
 
     /// The routine with `oid`, built-in or user-defined.

@@ -32,6 +32,9 @@ mod source_options;
 mod source_pull;
 #[path = "source_search_context.rs"]
 mod source_search_context;
+pub(in crate::executor::execution) use source_search_context::{
+    condition_settings, stored_table_context, WriteSearch,
+};
 #[path = "source_series.rs"]
 mod source_series;
 #[path = "source_set_function.rs"]
@@ -507,14 +510,33 @@ fn try_typed_aggregate(
     if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
         return Ok(Some(rows));
     }
-    aggregate_exec::typed::try_execute(
+    aggregate_exec::typed::try_execute_table(env, plan)
+}
+
+/// Answers an aggregate plan from column batches or typed reads.
+fn try_aggregate_shortcuts(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    cte_context: &mut CteContext,
+    outer_row: Option<&BatchRow>,
+) -> Result<Option<super::owned_rows::OwnedRows>, QueryError> {
+    if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
         env.cassie,
         env.session,
         plan,
+        env.controls,
         env.params,
         env.user_functions,
-        env.controls,
-    )
+    )? {
+        return Ok(Some(super::owned_rows::OwnedRows::untracked(rows)));
+    }
+    if outer_row.is_some() {
+        return Ok(None);
+    }
+    if let Some(rows) = try_typed_aggregate(env, plan)? {
+        return Ok(Some(super::owned_rows::OwnedRows::untracked(rows)));
+    }
+    star_groups::try_execute(env, plan, cte_context)
 }
 
 pub(super) fn execute_source_query_with_outer_row(
@@ -541,34 +563,23 @@ pub(super) fn execute_source_query_with_outer_row(
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
     let started_at = Instant::now();
-    if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
-        env.cassie,
-        env.session,
-        plan,
-        env.controls,
-        env.params,
-        env.user_functions,
-    )? {
-        return Ok(super::owned_rows::OwnedRows::untracked(rows));
-    }
-    if outer_row.is_none() {
-        if let Some(rows) = try_typed_aggregate(env, plan)? {
-            return Ok(super::owned_rows::OwnedRows::untracked(rows));
-        }
-    }
-    if outer_row.is_none() {
-        if let Some(rows) = star_groups::try_execute(env, plan, cte_context)? {
-            return Ok(rows);
-        }
+    let fulltext_fields = plan_inspection::SearchFields::for_plan(plan, env.params);
+    if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row)? {
+        return Ok(rows);
     }
     let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;
     let (mut batches, text_fields) = (loaded.batches, loaded.text_fields);
     let candidate_rows = loaded
         .scanned_rows
         .unwrap_or_else(|| batches.iter().map(std::vec::Vec::len).sum::<usize>());
-    let fulltext_fields = plan_inspection::SearchFields::for_plan(plan, env.params);
-    let (search_context, _vocabulary_memory) =
-        source_search_context::build(env, plan, &batches, &text_fields, &fulltext_fields)?;
+    let (search_context, _vocabulary_memory) = source_search_context::build(
+        env,
+        plan,
+        cte_context,
+        &batches,
+        &text_fields,
+        &fulltext_fields,
+    )?;
     let phase_env = env.phase_env(search_context.as_ref());
     let resolved_filter;
     let rows = (batches, loaded.filter_applied);

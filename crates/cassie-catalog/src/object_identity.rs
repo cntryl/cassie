@@ -35,6 +35,7 @@ mod identify;
 mod relation_tests;
 #[path = "object_identity/user_routines.rs"]
 mod user_routines;
+pub use user_routines::RoutineDescription;
 #[path = "object_identity/user_types.rs"]
 mod user_types;
 
@@ -524,6 +525,16 @@ impl<'a> ObjectScope<'a> {
                 &canonical_schema_name(self.scope.database, name),
             ),
         }
+    }
+
+    /// The OID of the schema that is stored as `name`, for a text argument that
+    /// names it as it is and is not parsed as an identifier.
+    #[must_use]
+    pub fn exact_namespace_oid(&self, name: &str) -> Option<u32> {
+        self.namespace_oid(name).filter(|oid| {
+            self.namespace_name(*oid)
+                .is_none_or(|stored| stored == name)
+        })
     }
 
     fn namespace_name(&self, oid: u32) -> Option<String> {

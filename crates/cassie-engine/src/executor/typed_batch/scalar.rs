@@ -66,6 +66,8 @@ pub(super) struct Environment<'a> {
     pub(super) params: &'a [Value],
     pub(super) functions: &'a HashMap<String, FunctionMeta>,
     pub(super) session: Option<&'a CassieSession>,
+    /// The settings of the columns that the expression searches.
+    pub(super) search: Option<&'a filter::SearchContext>,
 }
 
 impl Environment<'_> {
@@ -105,7 +107,7 @@ impl Environment<'_> {
             &row,
             expr,
             self.params,
-            None,
+            self.search,
             self.functions,
             self.session,
             None,

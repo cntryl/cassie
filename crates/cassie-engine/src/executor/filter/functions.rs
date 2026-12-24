@@ -110,7 +110,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 })
             })
             .or_else(|| toast_identity::evaluate(name, args))
-            .or_else(|| catalog_introspection::evaluate(name, args))
+            .or_else(|| catalog_introspection::evaluate(name, args, session))
             .or_else(|| relation_locations::evaluate(name, args))
             .or_else(|| session_setting_flags::evaluate(name, args))
             .or_else(|| runtime_information::evaluate(name, args, session))

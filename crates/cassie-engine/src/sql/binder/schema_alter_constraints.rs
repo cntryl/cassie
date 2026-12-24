@@ -1,8 +1,55 @@
 use super::{
     resolve_relation_name, AlterTableOperation, BindingContext, Catalog, CollectionSchema,
 };
+use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
+use crate::types::DataType;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
+use cassie_runtime::DiagnosticError;
+
+/// The actions of one statement in the order in which they are bound and run.
+/// A statement that changes a column type and adds a foreign key follows
+/// PostgreSQL's passes (drops, type changes, other actions, other constraints,
+/// foreign keys), so that the key is checked, and built, on the types and values
+/// that the statement leaves behind. Other statements keep their order, and so
+/// does one that renames, which PostgreSQL takes only alone.
+pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
+    let mut ordered = operations.to_vec();
+    let changes_type = |operation: &AlterTableOperation| {
+        matches!(operation, AlterTableOperation::AlterColumnType { .. })
+    };
+    let renames = |operation: &AlterTableOperation| {
+        matches!(
+            operation,
+            AlterTableOperation::RenameColumn { .. } | AlterTableOperation::RenameTo { .. }
+        )
+    };
+    if !ordered.iter().any(renames)
+        && ordered.iter().any(changes_type)
+        && ordered.iter().any(adds_foreign_key)
+    {
+        ordered.sort_by_key(|operation| match operation {
+            AlterTableOperation::DropColumn { .. } | AlterTableOperation::DropConstraint { .. } => {
+                0
+            }
+            AlterTableOperation::AlterColumnType { .. } => 1,
+            AlterTableOperation::AddConstraint { .. } if adds_foreign_key(operation) => 4,
+            AlterTableOperation::AddConstraint { .. } => 3,
+            _ => 2,
+        });
+    }
+    ordered
+}
+
+fn adds_foreign_key(operation: &AlterTableOperation) -> bool {
+    match operation {
+        AlterTableOperation::AddColumn { constraints, .. }
+        | AlterTableOperation::AddConstraint { constraints } => constraints
+            .iter()
+            .any(|constraint| constraint.references_table.is_some()),
+        _ => false,
+    }
+}
 
 /// Binds the constraints of `ALTER TABLE ... ADD CONSTRAINT` to stored names.
 ///
@@ -37,8 +84,11 @@ pub(super) fn bind_alter_constraint_targets(
     let (constraints, new_field) = match operation {
         AlterTableOperation::AddConstraint { constraints } => (constraints, None),
         AlterTableOperation::AddColumn {
-            field, constraints, ..
-        } => (constraints, Some(field.as_str())),
+            field,
+            data_type,
+            constraints,
+            ..
+        } => (constraints, Some((field.as_str(), &*data_type))),
         AlterTableOperation::AlterColumnSetDefault { field, .. }
         | AlterTableOperation::AlterColumnDropDefault { field }
         | AlterTableOperation::AlterColumnSetNotNull { field }
@@ -58,7 +108,7 @@ pub(super) fn bind_alter_constraint_targets(
     };
 
     for constraint in constraints {
-        if let Some(field) = new_field {
+        if let Some((field, _)) = new_field {
             constraint.use_declared_field_spelling(field);
         } else if let Some(declared) = schema.fields.iter().find(|field| {
             crate::sql::ColumnIdentifierPath::reference_matches_stored(
@@ -70,7 +120,13 @@ pub(super) fn bind_alter_constraint_targets(
         }
         bind_constraint_include_fields(constraint, table, schema)?;
         let label = constraint.field.clone();
-        bind_foreign_key_reference(constraint, &label, catalog, context)?;
+        let referencing = new_field.map(|(_, data_type)| data_type).or_else(|| {
+            let mut fields = schema.fields.iter();
+            let column = fields.find(|field| field.name == constraint.field)?;
+            Some(&column.data_type)
+        });
+        let owner = (table, referencing, Some(schema));
+        bind_foreign_key_reference(constraint, &label, owner, catalog, context)?;
     }
 
     Ok(())
@@ -181,19 +237,46 @@ fn use_declared_column_spelling(field: &mut String, schema: &CollectionSchema) {
     }
 }
 
+/// The column that `REFERENCES table` without a column list names: the primary
+/// key among the table's `constraints`.
+pub(super) fn referenced_primary_key(
+    table: &str,
+    constraints: &[crate::catalog::FieldConstraint],
+) -> Result<String, CassieError> {
+    let mut keys = constraints
+        .iter()
+        .filter(|constraint| constraint.primary_key);
+    let Some(key) = keys.next() else {
+        let table = crate::catalog::local_name(table);
+        return Err(DiagnosticError::new(
+            "42704",
+            format!("there is no primary key for referenced table \"{table}\""),
+        )
+        .into());
+    };
+    if keys.next().is_some() {
+        return Err(DiagnosticError::new(
+            "42830",
+            "number of referencing and referenced columns for foreign key disagree",
+        )
+        .into());
+    }
+    Ok(crate::sql::ColumnIdentifierPath::stored_field_key(
+        &key.field,
+    ))
+}
+
 /// Resolves a FOREIGN KEY's referenced relation and column to their stored
 /// names and checks that the column is backed by a primary or unique key.
 /// Constraints without a reference are left unchanged.
 pub(super) fn bind_foreign_key_reference(
     constraint: &mut crate::catalog::FieldConstraint,
     field_label: &str,
+    (owner, referencing, altered): (&str, Option<&DataType>, Option<&CollectionSchema>),
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let (Some(table), Some(reference_field)) = (
-        constraint.references_table.as_deref(),
-        constraint.references_field.as_deref(),
-    ) else {
+    let Some(table) = constraint.references_table.as_deref() else {
         return Ok(());
     };
     let table = resolve_relation_name(table, catalog, context)?;
@@ -203,18 +286,18 @@ pub(super) fn bind_foreign_key_reference(
     let referenced_schema = catalog
         .get_schema(&table)
         .ok_or_else(|| CassieError::CollectionNotFound(table.clone()))?;
-    let Some(reference_field) = referenced_schema
-        .fields
-        .iter()
-        .find(|entry| {
-            crate::sql::ColumnIdentifierPath::reference_matches_stored(reference_field, &entry.name)
-        })
-        .map(|entry| entry.name.clone())
-    else {
+    let reference_field = match &constraint.references_field {
+        Some(field) => field.clone(),
+        None => referenced_primary_key(&table, &catalog.get_constraints(&table))?,
+    };
+    let Some(referenced) = referenced_schema.fields.iter().find(|entry| {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(&reference_field, &entry.name)
+    }) else {
         return Err(CassieError::Planner(format!(
             "foreign key on '{field_label}' references missing field '{reference_field}' on '{table}'"
         )));
     };
+    let reference_field = referenced.name.clone();
 
     let references_supported = catalog.has_unique_key_on(&table, &reference_field, None);
 
@@ -224,7 +307,36 @@ pub(super) fn bind_foreign_key_reference(
         )));
     }
 
+    if let Some(referencing) = referencing {
+        // A key to the table itself joins the columns as the statement leaves them.
+        let referenced_type = altered
+            .filter(|_| table.eq_ignore_ascii_case(owner))
+            .and_then(|schema| {
+                let mut fields = schema.fields.iter();
+                fields.find(|entry| entry.name == reference_field)
+            })
+            .map_or(&referenced.data_type, |entry| &entry.data_type);
+        let key = (reference_field.as_str(), referenced_type);
+        require_comparable_key(constraint, owner, referencing, key)?;
+    }
+
     constraint.references_table = Some(table);
     constraint.references_field = Some(reference_field);
     Ok(())
+}
+
+/// Refuses a foreign key of the table `owner` between types that PostgreSQL
+/// cannot compare.
+pub(super) fn require_comparable_key(
+    constraint: &crate::catalog::FieldConstraint,
+    owner: &str,
+    referencing: &DataType,
+    (key, referenced): (&str, &DataType),
+) -> Result<(), CassieError> {
+    if foreign_key_comparable(referencing, referenced) {
+        return Ok(());
+    }
+    let name = constraint.foreign_key_constraint_name(owner);
+    let column = (constraint.field.as_str(), referencing);
+    Err(incomparable_foreign_key(&name, column, (key, referenced)).into())
 }

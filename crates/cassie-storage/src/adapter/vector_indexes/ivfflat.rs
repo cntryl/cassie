@@ -5,11 +5,12 @@ use super::{
     collect_scan, CassieError, Midge, NormalizedVectorRecord, Query, VectorIndexRecord,
     VectorIndexState,
 };
-use crate::adapter::StorageRequestContext;
+use crate::adapter::{StorageRequestContext, UnrepairedIndex};
 use std::collections::BTreeMap;
 
 #[path = "ivfflat/restart.rs"]
 mod restart;
+pub(super) use restart::visit_source_vectors;
 
 impl Midge {
     /// Audits every persisted `IVFFlat` sidecar and rebuilds latest-only state from source rows.
@@ -21,6 +22,35 @@ impl Midge {
         &self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
+        self.reconcile_each_ivfflat_index(controls, |_, error| Err(error))
+    }
+
+    /// Like [`Self::reconcile_ivfflat_indexes`], but an index whose repair a
+    /// memory limit refuses is left unused and named instead of failing.
+    ///
+    /// # Errors
+    ///
+    /// Returns every other error of the reconciliation.
+    pub fn reconcile_ivfflat_indexes_at_startup(
+        &self,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Vec<UnrepairedIndex>, CassieError> {
+        let mut unrepaired = Vec::new();
+        self.reconcile_each_ivfflat_index(controls, |index, error| {
+            let artifact = format!("ivfflat_repair:{}", index.field);
+            let refused = UnrepairedIndex::from_refusal(&index.collection, artifact, error)?;
+            self.discard_vector_index_state(&index.collection, &index.field)?;
+            unrepaired.push(refused);
+            Ok(())
+        })?;
+        Ok(unrepaired)
+    }
+
+    fn reconcile_each_ivfflat_index(
+        &self,
+        controls: &StorageRequestContext<'_>,
+        mut on_error: impl FnMut(&VectorIndexRecord, CassieError) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
         for index in self
             .list_vector_index_definitions_canonical()?
             .into_iter()
@@ -31,7 +61,9 @@ impl Midge {
             controls.check_interruption()?;
             let write_gate = self.collection_write_gate(&index.collection);
             let _write_guard = write_gate.lock();
-            self.reconcile_ivfflat_index(&index, controls)?;
+            if let Err(error) = self.reconcile_ivfflat_index(&index, controls) {
+                on_error(&index, error)?;
+            }
         }
         Ok(())
     }

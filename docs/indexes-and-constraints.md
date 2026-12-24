@@ -475,6 +475,16 @@ Current guarantee:
 - Row-backed time-series range execution remains the correctness fallback when planner proof selects a time-series index but bucket-native data is missing, corrupt, or unsupported.
 - Runtime metrics expose bucket-native hits, selected scans, rows, scanned buckets, skipped buckets, last index, and fallback reasons.
 - Insert/update/delete/restart correctness is preserved because row blobs remain authoritative.
+- Every non-NULL timestamp has an entry, so a range returns the same rows as the table: BC years,
+  years after 9999, and `infinity` and `-infinity`, which are buckets of their own at the two ends.
+- A range on the timestamp limits the buckets that are read. A query that names no partition reads
+  every partition within the range. A constant that each session could read differently, such as a
+  `timestamptz` without a zone, does not limit them.
+- An index read that does not fit in the query memory budget leaves the query to the row paths,
+  which can filter and limit without holding every row of the range. An index that is not in use
+  does the same: the query runs as if there were no index.
+- Startup and database restore rebuild an index that lacks an entry for a row. An index that they
+  cannot rebuild stays unused until it is dropped and created again.
 - Retention enforcement uses normal document deletion, refreshes source rollups, and marks dependent materialized projections stale for re-verification.
 - The indexed field must be a timestamp, and unsupported unique, partial, expression, or INCLUDE forms are rejected.
 
@@ -559,6 +569,7 @@ Multi-column UNIQUE constraints:
 Foreign key DDL lifecycle:
 
 - Constraint column lists match declared columns without regard to ASCII case and are stored with the declared spelling.
+- `REFERENCES table [(column)] [MATCH SIMPLE] [ON DELETE action] [ON UPDATE action]` on a column and `FOREIGN KEY (column) REFERENCES ...` on a table create the same constraint. Without a column list the primary key of the referenced table is used; a table without one is refused with `42704`, and one with a composite primary key with `42830`. `MATCH FULL`, `MATCH PARTIAL`, `DEFERRABLE` and `INITIALLY` are refused with `0A000`.
 - `ALTER TABLE ... ADD CONSTRAINT ... REFERENCES` resolves the referenced relation through `search_path` exactly as `CREATE TABLE` does.
 - `ALTER TABLE ... RENAME TO` and `ALTER TABLE ... RENAME COLUMN` carry every foreign key that references the renamed table or column.
 - `ALTER TABLE ... DROP COLUMN` is refused while a foreign key on another column references the dropped column; a foreign key declared on the dropped column is removed with it.

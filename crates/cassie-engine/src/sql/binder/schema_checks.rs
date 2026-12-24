@@ -3,6 +3,7 @@
 use super::{AlterTableOperation, BindingContext, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::sql::ast::FieldDefinition;
+use crate::sql::binder::assignment_casts;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 use std::collections::HashSet;
@@ -22,6 +23,69 @@ fn prepare_checks(
     check_literals::bind(constraints, fields, context)?;
     crate::sql::binder::bound_checks::prepare(constraints, fields)?;
     enum_checks::bind(constraints, fields)
+}
+
+/// Types the bound of each CHECK in `constraints` for a column that changes
+/// from `previous` to the type of `column`, as when the constraint was created.
+pub(crate) fn retype_check_bounds(
+    constraints: &mut [FieldConstraint],
+    previous: &DataType,
+    column: &crate::types::FieldSchema,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let data_type = &column.data_type;
+    if previous == data_type {
+        return Ok(());
+    }
+    for constraint in constraints {
+        let Some(check) = constraint.check.as_mut() else {
+            continue;
+        };
+        // A null-safe predicate keeps the expression that was bound for it.
+        if check.value.is_null()
+            || matches!(
+                check.operator,
+                crate::catalog::ConstraintOperator::IsDistinctFrom
+                    | crate::catalog::ConstraintOperator::IsNotDistinctFrom
+            )
+        {
+            continue;
+        }
+        // PostgreSQL types the bound with the column, so no operator compares a
+        // character column with a bound of another kind, or the other way.
+        if assignment_casts::character_type(previous) != assignment_casts::character_type(data_type)
+        {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42883",
+                format!(
+                    "operator does not exist: {} {} {}",
+                    data_type.type_name(),
+                    enum_checks::operator_symbol(&check.operator),
+                    previous.type_name()
+                ),
+            )
+            .into());
+        }
+        // A bound written as text compares as a number with an integer column.
+        if matches!(
+            assignment_casts::family(data_type.flattened()),
+            Some(assignment_casts::Family::Integer)
+        ) {
+            let number = check
+                .value
+                .as_str()
+                .and_then(|text| serde_json::from_str::<serde_json::Number>(text.trim()).ok());
+            if let Some(number) = number {
+                check.value = number.into();
+            }
+        }
+        check_literals::bind(
+            std::slice::from_mut(constraint),
+            std::slice::from_ref(column),
+            context,
+        )?;
+    }
+    Ok(())
 }
 
 /// Binds simple CHECK literals before returning the existing own-constraint

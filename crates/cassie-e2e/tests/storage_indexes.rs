@@ -102,9 +102,15 @@ mod storage_integrity;
 #[path = "storage_indexes/indexes/scalar_index_redundant_bounds.rs"]
 mod scalar_index_redundant_bounds;
 
+#[path = "storage_indexes/indexes/column_index_date_extremes.rs"]
+mod column_index_date_extremes;
+
 // A user-declared `id` column is an ordinary stored field: only `_id` names
 // the internal row identity, so column-index coverage and projection must
 // treat a declared `id` like any other column.
+#[path = "storage_indexes/indexes/column_index_dates.rs"]
+mod column_index_dates;
+
 #[path = "storage_indexes/indexes/column_index_declared_id.rs"]
 mod column_index_declared_id;
 
@@ -145,6 +151,13 @@ mod midge_release_051;
 
 #[path = "storage_indexes/constraints/namespace_backing.rs"]
 mod constraint_namespace_backing;
+
+// Column changes keep indexes current and a startup repair never stops the server (#2029).
+#[path = "storage_indexes/indexes/column_change_index_currency.rs"]
+mod column_change_index_currency;
+
+#[path = "storage_indexes/indexes/sequence_owner_rename_restart.rs"]
+mod sequence_owner_rename_restart;
 
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;

@@ -6,6 +6,7 @@ use crate::catalog::{
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use crate::types::ObjectIdKind;
 use cassie_binder::BindingContext;
+use cassie_core::catalog::quoted_legacy_role_name;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
 
@@ -59,7 +60,10 @@ pub(super) fn evaluate(
         current_role(&catalog, session)?
     };
     let object_name = &inputs[usize::from(inputs.len() == 3)];
-    reject_oid_argument(name, "object", object_name)?;
+    // A schema can be stored under digits, so only an unknown one is an OID.
+    if !matches!(kind, ObjectKind::Schema) {
+        reject_oid_argument(name, "object", object_name)?;
+    }
 
     let allowed = match kind {
         ObjectKind::Database => database_privilege(
@@ -69,7 +73,9 @@ pub(super) fn evaluate(
             &requested,
             (inputs.len() == 2).then_some(session),
         )?,
-        ObjectKind::Schema => schema_privilege(&catalog, &context, &role, object_name, &requested)?,
+        ObjectKind::Schema => {
+            schema_privilege(name, &catalog, &context, &role, object_name, &requested)?
+        }
         ObjectKind::Table => table_privilege(&catalog, &context, &role, object_name, &requested)?,
     };
     Ok(Value::Bool(allowed))
@@ -137,7 +143,10 @@ fn parse_privileges(
 
 fn explicit_role(catalog: &Catalog, name: &str) -> Result<RoleMeta, QueryError> {
     let normalized = normalize_role_name(name);
-    catalog.get_role(&normalized).ok_or_else(|| {
+    let stored = catalog
+        .get_role(&normalized)
+        .or_else(|| catalog.get_role(&quoted_legacy_role_name(&normalized)));
+    stored.ok_or_else(|| {
         QueryError::Cassie(CassieError::CatalogObjectNotFound {
             kind: CatalogObjectKind::Role,
             name: normalized,
@@ -152,7 +161,7 @@ fn current_role(catalog: &Catalog, session: &CassieSession) -> Result<RoleMeta, 
     session
         .catalog_role(catalog)
         .or_else(|| {
-            (!session.uses_aws_iam() && session.user.eq_ignore_ascii_case("root"))
+            (!session.uses_aws_iam() && session.user == "root")
                 .then(|| RoleMeta::bootstrap_admin("root", None))
         })
         .ok_or_else(|| {
@@ -193,14 +202,19 @@ fn database_privilege(
 }
 
 fn schema_privilege(
+    function: &str,
     catalog: &Catalog,
     context: &BindingContext,
     role: &RoleMeta,
-    name: &str,
+    schema: &str,
     requested: &[RequestedPrivilege],
 ) -> Result<bool, QueryError> {
     let scope = ObjectScope::new(catalog, context.lookup_scope());
-    let oid = resolve_object_oid(&scope, ObjectIdKind::RegNamespace, name)?;
+    // As in PostgreSQL, the text is the schema's name, not an identifier.
+    let Some(oid) = scope.exact_namespace_oid(schema) else {
+        reject_oid_argument(function, "object", schema)?;
+        return Err(undefined(ObjectIdKind::RegNamespace, schema));
+    };
     let system_schema =
         crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid));
     if role.is_admin || system_schema {
@@ -278,13 +292,17 @@ fn resolve_object_oid(
         .map_err(|error| QueryError::Cassie(error.into()))?;
     let label = scope.label(kind, oid);
     if oid == 0 || label == oid.to_string() {
-        return Err(QueryError::Cassie(
-            crate::types::ObjectIdentifierError::Undefined {
-                kind,
-                name: name.trim().to_owned(),
-            }
-            .into(),
-        ));
+        return Err(undefined(kind, name.trim()));
     }
     Ok(oid)
+}
+
+fn undefined(kind: ObjectIdKind, name: &str) -> QueryError {
+    QueryError::Cassie(
+        crate::types::ObjectIdentifierError::Undefined {
+            kind,
+            name: name.to_owned(),
+        }
+        .into(),
+    )
 }

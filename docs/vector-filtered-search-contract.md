@@ -66,19 +66,39 @@ Recorded in `vector_filtered.fallback_reasons` and, for the attempted ANN index,
 | `ann-candidate-cap` | The window reached `adaptive_max` without enough eligible rows. |
 | `ann-<index reason>` | The index declined (`missing-graph`, `stale-graph`, `missing-training`, ...). |
 | `concurrent-source-change` | The collection generation moved, or a candidate row vanished. |
+| `candidate-budget` | Hybrid only: the postings do not fit in the query memory budget. The row scan answers. |
 | `transaction-overlay` / `transaction-overlay-exact` | The session has uncommitted changes to the collection. Hybrid and vector use their existing exact paths. |
 | `missing-text-index`, `invalid-text-artifact`, `missing-candidate-row` | Hybrid only: the existing bounded or exact path runs. |
 
 ## Hybrid composition
 
-`hybrid_score` exists only for rows with a lexical match, and its vector component is the exact
-L2 distance of the fetched row. The exact candidate set of `search(..) AND tenant = $n` is
-therefore the persisted postings restricted to `S`: a vector candidate window can only lose rows,
-never add one. The filtered hybrid path intersects the postings with `S`, fetches the surviving
-rows only, rechecks the residual, and scores them with the corpus-wide persisted BM25 statistics
-(`0.65 * bm25 + 0.35 / (1 + L2)`). Its result equals the exact row scan. It reads no ANN window
-(`hybrid.ann_reads_total` stays zero) with or without a vector index. `|S|` and the posting
-candidate count are capped by `adaptive_max`; beyond it the existing paths run.
+One rule holds with or without a filter and with any vector index or none: the candidates of a
+hybrid statement are the rows that match the text. `hybrid_score` ranks only those rows and takes
+its vector component from the exact L2 distance of each fetched row, so a vector candidate window
+could never add a row and could only lose one. Hybrid statements therefore read no ANN window
+(`hybrid.ann_reads_total` stays zero), and their results equal the exact row scan.
+
+The `search(f, q)` conjunct that matches the scored text field and query is implied by the
+candidate set. With a full-text index the candidates come from the persisted postings; with an
+equality conjunct on an indexed column they are the postings restricted to `S`. The rows are
+fetched, the residual filter is rechecked, and they are scored with the corpus-wide persisted
+BM25 statistics (`0.65 * bm25 + 0.35 / (1 + L2)`).
+
+The candidate count is capped by `adaptive_max`. The rows are fetched and scored one at a time
+and only the best ids are kept, so the query memory budget is charged for the postings of the
+matches and for the row being scored, not for every match. A statement reads every text match,
+also when the vector part is the selective one, so its time grows with the number of matches and
+a vector index does not shorten it. Beyond the cap, when the postings do not fit in the query
+memory budget, and for the other fallback reasons above, the exact row scan answers;
+`EXPLAIN ANALYZE` reports it as `hybrid_fallback=<reason>` (`candidate-budget`,
+`unsupported-filter`, `missing-text-index`, `invalid-text-artifact`, `missing-candidate-row`,
+`transaction-overlay`).
+
+The row scan returns the same rows in the same order. It reads every row of the table but holds
+one at a time and the best ids, so its memory grows with `OFFSET + LIMIT` and not with the
+matches. For `candidate-budget` it scores with the statistics of the text index; otherwise it
+reads the text column once more beforehand to count them. An `unsupported-filter` statement takes
+the ordinary query path instead, which holds the rows.
 
 ## Result and safety invariants
 

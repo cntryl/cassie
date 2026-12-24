@@ -4,17 +4,16 @@
 //! type, never by the `USING` expression, and the change is refused with
 //! `42804` when there is no such cast.
 
-use std::mem::discriminant;
-
 use super::Context;
 use crate::app::Cassie;
 use crate::catalog::{
     volatile_default_accepts, FieldConstraint, SequenceOptions, SequenceParameters,
 };
-use crate::executor::filter::cast_value_in;
-use crate::executor::QueryError;
-use crate::types::extended::ExtendedType;
-use crate::types::{DataType, Value};
+use crate::executor::{scan, QueryError};
+use crate::sql::binder::assigned_column;
+use crate::sql::binder::assignment_casts::{assignable, family, Family};
+use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// What the type change does to the column default. It is worked out, and can
@@ -33,22 +32,21 @@ impl Context<'_> {
         data_type: &DataType,
     ) -> Result<DefaultChange, QueryError> {
         let unchanged = DefaultChange::default();
-        let source = self
-            .cassie
-            .catalog
-            .get_schema(table)
-            .and_then(|schema| schema.fields.into_iter().find(|meta| meta.name == field))
-            .map(|meta| meta.data_type);
+        let schema = self.cassie.catalog.get_schema(table);
+        let source = schema.as_ref().and_then(|schema| {
+            let meta = schema.fields.iter().find(|meta| meta.name == field)?;
+            Some((schema, &meta.data_type))
+        });
         let constraint = self
             .cassie
             .catalog
             .get_constraints(table)
             .into_iter()
             .find(|constraint| constraint.field == field);
-        let (Some(source), Some(constraint)) = (source, constraint) else {
+        let (Some((schema, source)), Some(constraint)) = (source, constraint) else {
             return Ok(unchanged);
         };
-        if source == *data_type {
+        if source == data_type {
             return Ok(unchanged);
         }
         if let Some(sequence) = constraint.default_sequence.as_deref() {
@@ -68,11 +66,11 @@ impl Context<'_> {
         }
         match (&constraint.default_value, &constraint.default_expression) {
             (Some(value), _) if !value.is_null() => {
-                if !assignable(&source, data_type) {
+                if !assignable(source, data_type) {
                     return Err(refused(field, data_type));
                 }
                 Ok(DefaultChange {
-                    literal: Some(self.converted(field, &source, data_type, value)?),
+                    literal: Some(self.converted(field, schema, data_type, value)?),
                     ..unchanged
                 })
             }
@@ -116,39 +114,25 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// The literal `default` of a `source` column as a `target` column stores it.
+    /// The literal `default` of the column `field` as the column stores it with
+    /// the type `target`. It is converted as the value of a row is converted by
+    /// a type change without `USING`.
     fn converted(
         &self,
         field: &str,
-        source: &DataType,
+        schema: &CollectionSchema,
         target: &DataType,
         default: &serde_json::Value,
     ) -> Result<serde_json::Value, QueryError> {
-        let value = match source {
-            DataType::Json | DataType::Jsonb if target.is_json() => return Ok(default.clone()),
-            DataType::Json => Value::String(default.to_string()),
-            DataType::Jsonb => {
-                Value::String(crate::types::jsonb::format(default).map_err(CassieError::TypeInput)?)
-            }
-            _ => crate::executor::scan::try_json_to_typed_value(default, source)?,
-        };
-        let value = match target {
-            // The assignment below checks the length; a cast would truncate.
-            DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } => {
-                cast_value_in(&value, &DataType::Text, Some(self.controls))?
-            }
-            DataType::Json | DataType::Jsonb | DataType::Vector(_) => value,
-            _ => cast_value_in(&value, target, Some(self.controls))?,
-        };
-        let stored = match value {
-            Value::Array(array) => array.to_storage_json(),
-            value => crate::executor::execution::dml::value_to_json_for_field(
-                field,
-                &value,
-                target,
-                self.session,
-            )?,
-        };
+        let context = self.cassie.binding_context_for_session(self.session);
+        let expression = assigned_column(field, target, schema, &self.cassie.catalog, &context)?;
+        let mut values = serde_json::Map::new();
+        values.insert(field.to_owned(), default.clone());
+        let row =
+            scan::RowTemplate::whole(Some(schema)).row("", &serde_json::Value::Object(values));
+        let row = scan::hydrate_character_arrays(row, self.controls)?;
+        let (value, _memory) = self.evaluated(&expression, &row)?;
+        let stored = self.stored(field, target, value)?;
         Cassie::validate_value_against_data_type(field, target, &stored)?;
         Ok(stored)
     }
@@ -210,87 +194,6 @@ fn refused(field: &str, data_type: &DataType) -> QueryError {
             data_type.type_name()
         ),
     )
-}
-
-/// The types between which PostgreSQL casts on assignment.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
-    Integer,
-    Numeric,
-    ObjectId,
-    Date,
-    Time,
-    TimeTz,
-    Timestamp,
-    TimestampTz,
-    Interval,
-    Json,
-    Bits,
-    Network,
-    MacAddress,
-}
-
-fn family(data_type: &DataType) -> Option<Family> {
-    Some(match data_type {
-        DataType::SmallInt | DataType::Int | DataType::BigInt => Family::Integer,
-        DataType::Float | DataType::Extended(ExtendedType::Real | ExtendedType::Numeric(_)) => {
-            Family::Numeric
-        }
-        DataType::ObjectId(_) => Family::ObjectId,
-        DataType::Date | DataType::Extended(ExtendedType::Date) => Family::Date,
-        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => Family::Time,
-        DataType::Extended(ExtendedType::TimeTz { .. }) => Family::TimeTz,
-        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
-            Family::Timestamp
-        }
-        DataType::Extended(ExtendedType::TimestampTz { .. }) => Family::TimestampTz,
-        DataType::Extended(ExtendedType::Interval { .. }) => Family::Interval,
-        DataType::Json | DataType::Jsonb => Family::Json,
-        DataType::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. }) => Family::Bits,
-        DataType::Extended(ExtendedType::Inet | ExtendedType::Cidr) => Family::Network,
-        DataType::Extended(ExtendedType::Macaddr | ExtendedType::Macaddr8) => Family::MacAddress,
-        _ => return None,
-    })
-}
-
-/// Whether a `source` value can be assigned to a `target` column without an
-/// explicit cast. Anything can be assigned to a character column.
-fn assignable(source: &DataType, target: &DataType) -> bool {
-    let (source, target) = (source.flattened(), target.flattened());
-    if source == target
-        || matches!(
-            target,
-            DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-        )
-    {
-        return true;
-    }
-    if let (DataType::Array(source), DataType::Array(target)) = (source, target) {
-        return assignable(source, target);
-    }
-    match (family(source), family(target)) {
-        (Some(source), Some(target)) => {
-            source == target
-                || matches!(
-                    (source, target),
-                    (Family::Integer, Family::Numeric | Family::ObjectId)
-                        | (Family::Numeric | Family::ObjectId, Family::Integer)
-                        | (Family::Date, Family::Timestamp | Family::TimestampTz)
-                        | (
-                            Family::Timestamp,
-                            Family::Date | Family::Time | Family::TimestampTz
-                        )
-                        | (
-                            Family::TimestampTz,
-                            Family::Date | Family::Time | Family::TimeTz | Family::Timestamp
-                        )
-                        | (Family::Time, Family::TimeTz | Family::Interval)
-                        | (Family::TimeTz | Family::Interval, Family::Time)
-                )
-        }
-        (None, None) => discriminant(source) == discriminant(target),
-        _ => false,
-    }
 }
 
 /// Whether a `target` column can still evaluate the volatile default

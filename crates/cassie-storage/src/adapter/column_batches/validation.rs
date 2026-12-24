@@ -105,9 +105,46 @@ impl Midge {
         )
     }
 
+    /// Why no query reads the column batches of `index`, as far as the
+    /// maintenance debt of its table and the header of its manifest show it. A
+    /// damaged segment is only found when it is read.
     ///
     /// # Errors
-    /// Returns an error if index metadata or a pending batch cannot be read or reconciled.
+    ///
+    /// Returns an error when the durable storage state cannot be read.
+    pub fn unused_column_index_reason(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<Option<ColumnBatchScanFallbackReason>, CassieError> {
+        let collection = self.canonical_collection_name(&index.collection);
+        if self.has_column_batch_maintenance_debt(&collection)? {
+            return Ok(Some(ColumnBatchScanFallbackReason::MaintenancePending));
+        }
+        let Some(index) = self.get_index(&collection, &index.name)? else {
+            return Ok(Some(ColumnBatchScanFallbackReason::NoCoveringIndex));
+        };
+        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let key = Self::column_batch_metadata_key(relation_id, index_id);
+        let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
+            return Ok(Some(ColumnBatchScanFallbackReason::MissingMetadata));
+        };
+        if let Err(reason) = check_manifest_versions(&raw) {
+            return Ok(Some(reason));
+        }
+        let Ok(built) = crate::column_batch_format_v1::built_generation(&raw) else {
+            return Ok(Some(ColumnBatchScanFallbackReason::InvalidMetadata));
+        };
+        let current = Self::load_collection_generation_from_tx(&tx, &collection)?;
+        Ok((built != current).then_some(ColumnBatchScanFallbackReason::GenerationMismatch))
+    }
+
+    /// Rebuilds the column batches that are behind their rows or in an older
+    /// format. An index that cannot be checked or rebuilt is left unused and
+    /// recorded as maintenance debt.
+    ///
+    /// # Errors
+    /// Returns an error if the index definitions or the debt cannot be read or written.
     pub fn reconcile_column_batch_indexes(&self) -> Result<(), CassieError> {
         let indexes = self
             .list_indexes()?
@@ -118,46 +155,56 @@ impl Midge {
             let collection = self.canonical_collection_name(&index.collection);
             let write_gate = self.collection_write_gate(&collection);
             let _write_guard = write_gate.lock();
-            if self.has_column_batch_maintenance_debt(&collection)? {
+            // The index is derived from the rows, so the server starts without it.
+            if let Err(error) = self.reconcile_column_batch_index(&collection, &index) {
+                tracing::warn!(
+                    table = %collection,
+                    index = %index.name,
+                    %error,
+                    "the column index is left unused: drop and create it again"
+                );
                 let generation = self.collection_generation(&collection)?;
-                self.complete_column_batch_maintenance(&collection, generation, None)?;
+                self.record_column_batch_failure(&collection, generation, &error)?;
             }
-            let fields = index
-                .normalized_fields()
-                .iter()
-                .map(|field| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
-                })
-                .collect::<Vec<_>>();
-            let valid = matches!(
-                self.validate_column_batch_index(
-                    &collection,
-                    &index,
-                    &fields,
-                    ValidationDepth::Source,
-                )?,
-                ColumnBatchSummaryDecision::Ready(_)
-            );
-            if !valid {
-                self.rebuild_column_batches_for_index(&index)?;
-                if let ColumnBatchSummaryDecision::Fallback(reason) = self
-                    .validate_column_batch_index(
-                        &collection,
-                        &index,
-                        &fields,
-                        ValidationDepth::Source,
-                    )?
-                {
-                    return Err(CassieError::Parse(format!(
-                        "column batch reconciliation failed: {}",
-                        reason.as_str()
-                    )));
-                }
-            } else if let Some(metadata) =
-                self.get_column_batch_metadata(&collection, &index.name)?
-            {
-                let _ = self.garbage_collect_column_batch_revisions(&index, &metadata);
+        }
+        Ok(())
+    }
+
+    fn reconcile_column_batch_index(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+    ) -> Result<(), CassieError> {
+        if self.has_column_batch_maintenance_debt(collection)? {
+            let generation = self.collection_generation(collection)?;
+            self.complete_column_batch_maintenance(collection, generation, None)?;
+        }
+        let fields = index
+            .normalized_fields()
+            .iter()
+            .map(|field| {
+                cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
+            })
+            .collect::<Vec<_>>();
+        let valid = matches!(
+            self.validate_column_batch_index(collection, index, &fields, ValidationDepth::Source,)?,
+            ColumnBatchSummaryDecision::Ready(_)
+        );
+        if !valid {
+            self.rebuild_column_batches_for_index(index)?;
+            if let ColumnBatchSummaryDecision::Fallback(reason) = self.validate_column_batch_index(
+                collection,
+                index,
+                &fields,
+                ValidationDepth::Source,
+            )? {
+                return Err(CassieError::Parse(format!(
+                    "column batch reconciliation failed: {}",
+                    reason.as_str()
+                )));
             }
+        } else if let Some(metadata) = self.get_column_batch_metadata(collection, &index.name)? {
+            let _ = self.garbage_collect_column_batch_revisions(index, &metadata);
         }
         Ok(())
     }
@@ -474,6 +521,12 @@ impl Midge {
 }
 
 fn decode_latest_column_batch_metadata(raw: &[u8]) -> ValidationResult<ColumnBatchMetadata> {
+    check_manifest_versions(raw)?;
+    crate::column_batch_format_v1::decode_manifest(raw)
+        .map_err(|_| ColumnBatchScanFallbackReason::InvalidMetadata)
+}
+
+fn check_manifest_versions(raw: &[u8]) -> ValidationResult<()> {
     if !crate::column_batch_format_v1::has_current_header(raw) {
         return Err(ColumnBatchScanFallbackReason::MetadataFormatMismatch);
     }
@@ -485,8 +538,7 @@ fn decode_latest_column_batch_metadata(raw: &[u8]) -> ValidationResult<ColumnBat
     if summary_version != current_summary_version {
         return Err(ColumnBatchScanFallbackReason::SummaryFormatMismatch);
     }
-    crate::column_batch_format_v1::decode_manifest(raw)
-        .map_err(|_| ColumnBatchScanFallbackReason::InvalidMetadata)
+    Ok(())
 }
 
 fn fallback(reason: ColumnBatchScanFallbackReason) -> ColumnBatchSummaryDecision {

@@ -1,5 +1,7 @@
 //! Source-aware scalar casts, shared by runtime and semantic constants.
 use super::{cast_scalar, DataType, QueryError, ScalarValue};
+use crate::sql::binder::assignment_casts;
+use crate::types::{extended::ExtendedType, Value};
 
 pub(super) fn scalar(
     value: &ScalarValue,
@@ -7,6 +9,9 @@ pub(super) fn scalar(
     source: Option<&DataType>,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
+    if *target == DataType::Name {
+        return name(value, source, controls);
+    }
     if let Some(value) = super::temporal::arrays::cast(value, target, source, controls) {
         return value;
     }
@@ -19,6 +24,9 @@ pub(super) fn scalar(
     }
     if matches!(target, DataType::Array(_)) && source == Some(target) {
         return Ok(value.clone());
+    }
+    if let Some(value) = timestamp_array_cast(value, target, source, controls)? {
+        return Ok(value);
     }
     if let Some(value) = bytea_integer_cast(value, target, source)? {
         return Ok(value);
@@ -33,6 +41,20 @@ pub(super) fn scalar(
         return Ok(value);
     }
     cast_scalar(value, target, controls)
+}
+
+/// The text of the value, cut to the length of a name. A boolean has a cast of
+/// its own to `TEXT` but not to a name, which gets its output form.
+fn name(
+    value: &ScalarValue,
+    source: Option<&DataType>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<ScalarValue, QueryError> {
+    let text = match value {
+        ScalarValue::Bool(value) => ScalarValue::Str(if *value { "t" } else { "f" }.to_owned()),
+        value => scalar(value, &DataType::Text, source, controls)?,
+    };
+    cast_scalar(&text, &DataType::Name, controls)
 }
 
 fn text_cast(
@@ -57,6 +79,41 @@ fn text_cast(
         }
     }
     Ok(None)
+}
+
+/// The elements of a timestamp array are the text a column stores, which names
+/// UTC. An array of another type converts them as timestamps.
+fn timestamp_array_cast(
+    value: &ScalarValue,
+    target: &DataType,
+    source: Option<&DataType>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Option<ScalarValue>, QueryError> {
+    let (DataType::Array(element), ScalarValue::Array(array)) = (target, value) else {
+        return Ok(None);
+    };
+    if !source.is_some_and(assignment_casts::timestamp_array) {
+        return Ok(None);
+    }
+    let timestamp = ExtendedType::Timestamp { precision: None };
+    let elements = array
+        .elements()
+        .iter()
+        .map(|value| {
+            let value = match value {
+                Value::String(text) => Value::Typed(
+                    timestamp
+                        .parse_text(text)
+                        .map_err(super::temporal::type_error)?,
+                ),
+                other => other.clone(),
+            };
+            super::cast_value_in(&value, element, controls)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::types::SqlArray::new(array.dimensions().to_vec(), elements)
+        .map(|array| Some(ScalarValue::Array(array)))
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
 fn bytea_integer_cast(
@@ -175,22 +232,34 @@ fn formatted_text_cast(
             }
         }
         if let ScalarValue::Str(text) = value {
-            let formatted = match source {
-                Some(DataType::Timestamp) => Some(crate::types::temporal::timestamp_text(text)),
-                Some(DataType::Time) => Some(crate::types::temporal::time_text(text)),
-                _ => None,
-            };
-            if let Some(formatted) = formatted {
-                return cast_scalar(
-                    &ScalarValue::Str(formatted.map_err(QueryError::General)?),
-                    target,
-                    controls,
-                )
-                .map(Some);
+            if let Some(formatted) = temporal_text(text, source) {
+                return cast_scalar(&ScalarValue::Str(formatted?), target, controls).map(Some);
             }
         }
     }
     Ok(None)
+}
+
+/// The text of a timestamp or a time that is held as text itself.
+fn temporal_text(text: &str, source: Option<&DataType>) -> Option<Result<String, QueryError>> {
+    let (formatted, kind) = match source? {
+        DataType::Timestamp => (
+            crate::types::temporal::timestamp_text(text),
+            ExtendedType::Timestamp { precision: None },
+        ),
+        DataType::Time => (
+            crate::types::temporal::time_text(text),
+            ExtendedType::Time { precision: None },
+        ),
+        _ => return None,
+    };
+    // `infinity`, a year outside 0001 to 9999 and `24:00:00` have no plain
+    // calendar value, only a typed one.
+    Some(formatted.or_else(|error| {
+        kind.parse_text(text)
+            .map(|value| value.text())
+            .map_err(|_| QueryError::General(error))
+    }))
 }
 
 fn float_input(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {

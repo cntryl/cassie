@@ -229,9 +229,7 @@ pub(crate) fn apply_pg_type_kind_oid(
     {
         for column in columns {
             if column.name.eq_ignore_ascii_case("typtype")
-                || (direct_pg_type
-                    && only_wildcard
-                    && column.name.eq_ignore_ascii_case("typcategory"))
+                || (direct_pg_type && only_wildcard && is_pg_type_char_column(&column.name))
             {
                 apply_internal_char_identity(column);
             }
@@ -318,11 +316,16 @@ fn is_pg_type_kind_column(item: &SelectItem, direct_pg_type: bool) -> bool {
             crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|column| {
                 let name = column.implicit_output_label();
                 name.eq_ignore_ascii_case("typtype")
-                    || (direct_pg_type && name.eq_ignore_ascii_case("typcategory"))
+                    || (direct_pg_type && is_pg_type_char_column(&name))
             })
         }
         _ => false,
     }
+}
+
+/// The `pg_type` columns besides `typtype` that are `"char"` when read directly.
+fn is_pg_type_char_column(name: &str) -> bool {
+    name.eq_ignore_ascii_case("typcategory") || name.eq_ignore_ascii_case("typdelim")
 }
 
 fn apply_internal_char_identity(column: &mut ColumnMeta) {

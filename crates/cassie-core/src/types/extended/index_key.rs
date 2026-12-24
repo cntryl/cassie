@@ -10,7 +10,10 @@
 
 use super::numeric::{self, NumericKey};
 use super::{real, ExtendedType};
-use crate::types::DataType;
+use crate::types::semantic::compare_values;
+use crate::types::{DataType, Value};
+use std::borrow::Cow;
+use std::cmp::Ordering;
 
 /// Exponents are biased so the fixed-width hex text orders as the signed value.
 const EXPONENT_BIAS: i64 = 1 << 62;
@@ -164,7 +167,27 @@ pub fn is_keyed_by_date(data_type: &DataType) -> bool {
 /// after all of those, and padded, so that they sort among themselves.
 #[must_use]
 pub fn date_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value> {
-    let text = value.as_str()?;
+    marked_year_text(value.as_str()?).map(serde_json::Value::String)
+}
+
+/// Orders two stored values of one column. The text of a date or timestamp does
+/// not sort by time for every year, so a `dated` column is compared by time.
+#[must_use]
+pub fn compare_stored_values(left: &Value, right: &Value, dated: bool) -> Ordering {
+    match (left, right) {
+        (Value::String(left), Value::String(right)) if dated => {
+            date_order_text(left).cmp(&date_order_text(right))
+        }
+        _ => compare_values(left, right),
+    }
+}
+
+fn date_order_text(text: &str) -> Cow<'_, str> {
+    marked_year_text(text).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// The carrier of a date or timestamp text that does not sort by time itself.
+fn marked_year_text(text: &str) -> Option<String> {
     let (text, before_christ) = match text.strip_suffix(" BC") {
         Some(text) => (text, true),
         None => (text, false),
@@ -178,13 +201,13 @@ pub fn date_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value
         .parse::<u32>()
         .ok()
         .filter(|year| *year <= LARGEST_YEAR)?;
-    Some(serde_json::Value::String(if before_christ {
+    Some(if before_christ {
         // `/` sorts between `-infinity` and the digits. Later years come first.
         format!("/{:0YEAR_DIGITS$}{rest}", LARGEST_YEAR - year)
     } else {
         // `A` sorts between the digits and `infinity`.
         format!("A{year:0YEAR_DIGITS$}{rest}")
-    }))
+    })
 }
 
 /// The text that [`date_index_carrier`] made `carrier` from. `None` when it

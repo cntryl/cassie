@@ -393,8 +393,7 @@ fn should_use_persisted_corpus_statistics_for_bounded_hybrid_candidates() {
         .expect("runtime");
     runtime.block_on(async {
             let cassie = hybrid_fixture_with_local_provider();
-            // Retain links across equal-vector clusters so this corpus-statistics
-            // fixture deterministically exercises the persisted ANN path.
+            // A vector index is present to show that the hybrid read does not use it.
             run(
                 &cassie,
                 "CREATE INDEX ia_embedding_hnsw ON ia USING vector (embedding) WITH (source_field = body, metric = l2, index_type = hnsw, m = 128, ef_construction = 128, ef_search = 32)",
@@ -426,9 +425,14 @@ fn should_use_persisted_corpus_statistics_for_bounded_hybrid_candidates() {
             let after = cassie.metrics();
 
             // Assert
+            // The text matches are the candidates, so no vector window is read.
+            assert_eq!(
+                after["hybrid"]["ann_reads_total"],
+                before["hybrid"]["ann_reads_total"]
+            );
             assert!(
-                after["hybrid"]["ann_reads_total"].as_u64().unwrap()
-                    > before["hybrid"]["ann_reads_total"].as_u64().unwrap()
+                after["hybrid"]["posting_reads_total"].as_u64().unwrap()
+                    > before["hybrid"]["posting_reads_total"].as_u64().unwrap()
             );
             assert!(
                 after["hybrid"]["candidate_row_fetches_total"].as_u64().unwrap()

@@ -2,6 +2,8 @@
 
 use super::super::exists_correlated::scoped_outer_row;
 use super::super::exists_target::{bounded_exists_logical, ExistsClauses};
+use super::super::plan_inspection::SearchFields;
+use super::super::source::{condition_settings, SourceExecutionEnv};
 use super::super::volatile_plan_inspection::evaluates_volatile;
 use super::super::{filter, BatchRow, ExistsResolutionContext, Expr, LogicalPlan, QueryError};
 use super::super::{SelectItem, Value};
@@ -156,6 +158,8 @@ pub(super) struct Keyed {
     pub(super) keys: Vec<Expr>,
     /// The conditions on the outer row that are not equalities.
     pub(super) test: Option<Expr>,
+    /// The settings of the columns that `test` searches, by their names there.
+    pub(super) search: Option<filter::SearchContext>,
     pub(super) test_columns: usize,
     /// The columns that the subquery itself returns.
     pub(super) width: usize,
@@ -242,6 +246,49 @@ fn is_wildcard(item: &SelectItem) -> bool {
     matches!(item, SelectItem::Wildcard)
 }
 
+/// Whether a search in `term` reads statistics of its column.
+fn reads_statistics(term: &Expr) -> bool {
+    SearchFields::for_expression(term, &[]).needs_statistics()
+}
+
+/// The analyzers with which the conditions `others` search the columns that
+/// `plan` reads for them, under the names they have in `test`.
+fn test_settings(
+    context: &ExistsResolutionContext<'_>,
+    plan: &LogicalPlan,
+    others: &[&Expr],
+    read: &[String],
+) -> Result<Option<filter::SearchContext>, QueryError> {
+    let mut fields = SearchFields::default();
+    for term in others {
+        fields.expression(term, context.params);
+    }
+    if !fields.uses_search() {
+        return Ok(None);
+    }
+    let env = SourceExecutionEnv {
+        cassie: context.cassie,
+        session: context.session,
+        binding_context: context.binding_context,
+        user_functions: context.user_functions,
+        params: context.params,
+        parameter_type_oids: context.parameter_type_oids,
+        controls: context.controls,
+        columns: None,
+    };
+    let mut ctes = context.cte_context.copy(context.controls)?;
+    let columns = condition_settings(&env, &plan.source, &plan.ctes, &mut ctes, &fields)?;
+    let analyzers = read
+        .iter()
+        .enumerate()
+        .filter_map(|(position, name)| {
+            let analyzer = columns.get(name)?.analyzer_for_field(name);
+            Some((format!("{TEST_COLUMN}{position}"), analyzer))
+        })
+        .collect();
+    Ok(Some(filter::SearchContext::with_analyzers(analyzers)))
+}
+
 /// The conditions of a subquery that runs once for all outer rows.
 struct Parts<'s> {
     /// Each compared expression of the subquery, and the outer one.
@@ -281,8 +328,13 @@ impl<'s> Parts<'s> {
                 parts.others.push(term);
             }
         }
+        // A search that reads statistics is checked by running the subquery,
+        // which has them. Any other one only needs the analyzer of its column.
         let supported = !parts.keys.is_empty()
-            && !parts.others.iter().any(|term| term.contains_subquery())
+            && !parts
+                .others
+                .iter()
+                .any(|term| term.contains_subquery() || reads_statistics(term))
             && (parts.others.is_empty() || any_target || !parts.aggregates && !select.distinct)
             && (any_target || Self::other_clauses_are_own(select, outer));
         supported.then_some(parts)
@@ -359,8 +411,11 @@ impl<'s> Parts<'s> {
         } else {
             None
         };
+        let plan = closed_plan(context, &parsed(all))?;
+        let search = test_settings(context, &plan, &self.others, &read).ok()?;
         Some(Keyed {
-            plan: closed_plan(context, &parsed(all))?,
+            plan,
+            search,
             keys: self
                 .keys
                 .iter()

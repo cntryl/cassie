@@ -2,8 +2,9 @@
 
 use crate::builtin_identity::builtin_identities;
 use crate::catalog::Catalog;
-use crate::object_identity::normal_oid;
+use crate::object_identity::{normal_oid, ObjectScope};
 use crate::virtual_views::VirtualRow;
+use crate::LookupScope;
 use cassie_core::types::{DataType, ObjectIdKind, Value};
 
 #[must_use]
@@ -19,6 +20,7 @@ pub fn schema() -> Vec<(String, DataType)> {
             "pronamespace".to_owned(),
             DataType::ObjectId(ObjectIdKind::Oid),
         ),
+        ("prokind".to_owned(), DataType::Text),
     ]
 }
 
@@ -36,6 +38,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                     Value::Int64(i64::from(procedure.return_type)),
                 ),
                 ("pronamespace".into(), Value::Int64(11)),
+                ("prokind".into(), Value::String(procedure.kind.to_string())),
             ]
         })
         .collect::<Vec<_>>();
@@ -67,8 +70,29 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ("proname".into(), Value::String("digest".to_owned())),
                 ("prorettype".into(), Value::Int64(17)),
                 ("pronamespace".into(), Value::Int64(i64::from(namespace))),
+                ("prokind".into(), Value::String("f".to_owned())),
             ]);
         }
+    }
+    let scope = LookupScope {
+        database: current_database.unwrap_or_default(),
+        search_path: &[],
+        enforce_database_scope: true,
+    };
+    for routine in ObjectScope::new(catalog, scope).described_routines() {
+        rows.push(vec![
+            ("oid".into(), Value::Int64(i64::from(routine.oid))),
+            ("proname".into(), Value::String(routine.name)),
+            (
+                "prorettype".into(),
+                Value::Int64(i64::from(routine.return_type)),
+            ),
+            (
+                "pronamespace".into(),
+                Value::Int64(i64::from(routine.namespace_oid)),
+            ),
+            ("prokind".into(), Value::String(routine.kind.to_string())),
+        ]);
     }
     rows
 }

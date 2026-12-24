@@ -1,18 +1,15 @@
 use super::expr::split_csv;
 use super::lexical::strip_keyword_suffix;
 use super::{
-    find_matching_paren, find_top_level_keyword, parse_optional_role_password, strip_parentheses,
-    AlterIndexOperation, AlterIndexStatement, AlterRoleStatement, AlterSchemaOperation,
-    AlterSchemaStatement, AlterSequenceStatement, AlterTableOperation, AlterTableStatement,
-    ConstraintCheck, ConstraintOperator, CreateDatabaseStatement, CreateIndexStatement,
-    CreateRoleStatement, CreateSchemaStatement, CreateSequenceStatement, CreateTableStatement,
-    DataType, DatabaseConnectPrivilegeStatement, DropDatabaseStatement, DropIndexStatement,
-    DropRoleStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement, Expr,
-    FieldConstraint, FieldDefinition, HashSet, IndexKind, ObjectPrivilegeStatement,
-    ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError, Value,
+    find_matching_paren, find_top_level_keyword, strip_parentheses, AlterIndexOperation,
+    AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement,
+    AlterTableOperation, AlterTableStatement, ConstraintCheck, ConstraintOperator,
+    CreateDatabaseStatement, CreateIndexStatement, CreateSchemaStatement, CreateSequenceStatement,
+    CreateTableStatement, DataType, DropDatabaseStatement, DropIndexStatement, DropSchemaStatement,
+    DropSequenceStatement, DropTableStatement, Expr, FieldConstraint, FieldDefinition, HashSet,
+    IndexKind, ParsedStatement, QueryStatement, SqlError, Value,
 };
 use crate::column_identifier::ColumnIdentifierPath;
-use cassie_core::catalog::declarations::RoleObjectPrivilege;
 
 #[path = "schema_checks.rs"]
 mod schema_checks;
@@ -26,6 +23,8 @@ pub(super) use schema_tokens::tokenize_schema_field;
 
 #[path = "schema_access_methods.rs"]
 mod schema_access_methods;
+#[path = "schema_alter_table.rs"]
+mod schema_alter_table;
 #[path = "schema_constraint_diagnostics.rs"]
 mod schema_constraint_diagnostics;
 #[path = "schema_create_table_as.rs"]
@@ -44,6 +43,8 @@ mod schema_like;
 mod schema_literals;
 #[path = "schema_references.rs"]
 mod schema_references;
+#[path = "schema_roles.rs"]
+mod schema_roles;
 #[path = "schema_sequences.rs"]
 mod schema_sequences;
 #[path = "schema_table_constraints.rs"]
@@ -62,6 +63,11 @@ pub(super) use schema_indexes::{
 use schema_like::{is_like_table_element, parse_create_table_like_clause};
 pub(super) use schema_literals::parse_constant_literal;
 pub(super) use schema_literals::parse_constraint_literal;
+pub(super) use schema_roles::{
+    parse_alter_role_statement, parse_create_role_statement,
+    parse_database_connect_privilege_statement, parse_drop_role_statement,
+    parse_object_privilege_statement,
+};
 use schema_sequences::parse_alter_column_operation;
 use schema_table_constraints::{
     apply_table_constraints, parse_add_constraint, parse_table_constraint,
@@ -265,7 +271,7 @@ pub(super) fn parse_drop_schema_statement(sql: &str) -> Result<ParsedStatement, 
     if schema.is_empty() {
         return Err(SqlError::new("missing schema name in DROP SCHEMA".into()));
     }
-    if schema.split_whitespace().count() != 1 {
+    if parse_relation_name(schema).is_err() {
         return Err(SqlError::new(
             "DROP SCHEMA supports only a single schema name".into(),
         ));
@@ -348,7 +354,7 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
         return Err(SqlError::new("missing alter operation".into()));
     }
 
-    let operation = parse_alter_table_operation(table.as_str(), op_clause)
+    let operation = schema_alter_table::parse_alter_table_operation(table.as_str(), op_clause)
         .map_err(|error| error.within(sql, op_clause))?;
 
     Ok(ParsedStatement {
@@ -361,144 +367,22 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
     })
 }
 
-pub(super) fn parse_alter_table_operation(
-    table: &str,
-    raw: &str,
-) -> Result<AlterTableOperation, SqlError> {
-    let actions = split_csv(raw);
-    if actions.len() > 1 {
-        return actions
-            .into_iter()
-            .map(|action| {
-                let action = action.trim();
-                parse_alter_table_operation(table, action)
-                    .map_err(|error| error.within(raw, action))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|operations| {
-                if operations.iter().any(|operation| {
-                    matches!(operation, AlterTableOperation::SetAccessMethod { .. })
-                }) {
-                    return Err(SqlError::unsupported(
-                        "ALTER TABLE SET ACCESS METHOD cannot be combined with other actions"
-                            .to_string(),
-                    ));
-                }
-                Ok(AlterTableOperation::Multiple { operations })
-            });
-    }
-    let lower = raw.to_lowercase();
-    if starts_with_keyword(raw, "set access method") {
-        let clause = raw["set access method".len()..].trim_start();
-        let (method, trailing) = schema_access_methods::take_access_method_identifier(clause)?;
-        let access_method = schema_access_methods::parse_alter_table_access_method(method)?;
-        if !trailing.trim().is_empty() {
-            return Err(SqlError::new(
-                "unexpected tokens after ALTER TABLE access method".to_string(),
-            ));
-        }
-        return Ok(AlterTableOperation::SetAccessMethod { access_method });
-    }
-    if lower.starts_with("add column") {
-        let field_def = raw["add column".len()..].trim();
-        let (if_not_exists, field_def) = parse_if_not_exists(field_def);
-        let definition = parse_field_definition_for_table(field_def, Some(table))?;
-        return Ok(AlterTableOperation::AddColumn {
-            field: definition.name,
-            data_type: definition.data_type,
-            if_not_exists,
-            constraints: definition.constraints,
-        });
-    }
-    if lower.starts_with("alter column") {
-        return parse_alter_column_operation(raw["alter column".len()..].trim());
-    }
-    if lower.starts_with("add constraint")
-        || starts_with_keyword(raw, "add primary key")
-        || starts_with_keyword(raw, "add unique using index")
-    {
-        return parse_add_constraint(raw)
-            .map_err(|error| schema_constraint_diagnostics::primary_key_timing_error(raw, error));
-    }
-    if lower.starts_with("drop constraint") {
-        let rest = raw["drop constraint".len()..].trim();
-        let (if_exists, rest) = parse_if_exists(rest);
-        let name = parse_identifier(rest)?;
-        if name.is_empty() {
-            return Err(SqlError::new(
-                "DROP CONSTRAINT requires a constraint name".into(),
-            ));
-        }
-        return Ok(AlterTableOperation::DropConstraint { name, if_exists });
-    }
-    if lower.starts_with("drop column") {
-        return parse_alter_drop_column(raw);
-    }
-    if lower.starts_with("rename column") {
-        return parse_alter_rename_column(raw);
-    }
-    if lower.starts_with("rename to") {
-        let table = raw["rename to".len()..].trim();
-        if table.is_empty() {
-            return Err(SqlError::new("RENAME TO requires a collection name".into()));
-        }
-        return Ok(AlterTableOperation::RenameTo {
-            table: parse_relation_path(table)?.into_string(),
-        });
-    }
-    if starts_with_keyword(raw, "set schema") {
-        let schema = raw["set schema".len()..].trim();
-        let path = parse_relation_path(schema)?;
-        if path.components().len() != 1 {
-            return Err(SqlError::new("SET SCHEMA requires one schema name".into()));
-        }
-        return Ok(AlterTableOperation::SetSchema {
-            schema: path.into_string(),
-        });
-    }
-
-    Err(SqlError::new("unsupported ALTER TABLE operation".into()))
+/// Splits off the possibly qualified name at the start of `raw`, which ends at
+/// the first white space outside quotes.
+fn take_object_name(raw: &str) -> (&str, &str) {
+    let mut quoted = false;
+    let end = raw
+        .char_indices()
+        .find(|&(_, character)| {
+            quoted ^= character == '"';
+            !quoted && character.is_whitespace()
+        })
+        .map_or(raw.len(), |(index, _)| index);
+    raw.split_at(end)
 }
 
-fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
-    let rest = raw["drop column".len()..].trim();
-    let (cascade, field) = if let Some(field) = strip_keyword_suffix(rest, "cascade") {
-        (true, field.trim())
-    } else if let Some(field) = strip_keyword_suffix(rest, "restrict") {
-        (false, field.trim())
-    } else {
-        (false, rest)
-    };
-    let field = parse_column_reference(field)?;
-    if field.is_empty() {
-        return Err(SqlError::new("DROP COLUMN requires a column name".into()));
-    }
-    Ok(AlterTableOperation::DropColumn { field, cascade })
-}
-
-fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
-    let rest = raw["rename column".len()..].trim();
-    let (from, after_from) = take_rename_column_operand(rest);
-    let from = parse_rename_column_operand(from)?;
-    let rest = after_from.trim_start();
-    let target = super::lexical::pattern_end(rest, 0, "to")
-        .map(|end| &rest[end..])
-        .filter(|target| target.starts_with(char::is_whitespace) || target.starts_with('"'))
-        .ok_or_else(|| SqlError::syntax("RENAME COLUMN requires TO clause".into()))?;
-    let (to, trailing) = take_rename_column_operand(target.trim());
-    if !trailing.is_empty() {
-        return Err(SqlError::syntax(
-            "RENAME COLUMN supports only one target column".into(),
-        ));
-    }
-    let to = parse_rename_column_operand(to)?;
-    Ok(AlterTableOperation::RenameColumn {
-        from: from.field_lookup_key(),
-        to: to.declared_name(),
-    })
-}
-
-fn take_rename_column_operand(raw: &str) -> (&str, &str) {
+/// Splits off the name at the start of `raw`, which quotes may hold together.
+fn take_leading_name(raw: &str) -> (&str, &str) {
     let end = if raw.starts_with('"') {
         super::lexical::quoted_end(raw, 0)
     } else {
@@ -529,6 +413,10 @@ fn parse_rename_column_operand(operand: &str) -> Result<ColumnIdentifierPath, Sq
 #[path = "schema_rename_column_tests.rs"]
 mod rename_column_tests;
 
+#[cfg(test)]
+#[path = "schema_alter_table_tests.rs"]
+mod alter_table_tests;
+
 pub(super) fn parse_create_sequence_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     schema_sequences::parse_create_sequence_statement(sql)
 }
@@ -549,7 +437,7 @@ pub(super) fn parse_create_schema_statement(sql: &str) -> Result<ParsedStatement
     if schema.is_empty() {
         return Err(SqlError::new("missing schema name".into()));
     }
-    if schema.split_whitespace().count() != 1 {
+    if parse_relation_name(schema).is_err() {
         return Err(SqlError::new(
             "CREATE SCHEMA supports only one schema name".into(),
         ));
@@ -568,10 +456,14 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let rest = trimmed[12..].trim();
 
-    let (schema, rest) = split_first_token(rest)
-        .ok_or_else(|| SqlError::new("missing schema name in ALTER SCHEMA".into()))?;
-    if schema.trim().is_empty() {
+    let (schema, rest) = take_object_name(rest);
+    if schema.is_empty() {
         return Err(SqlError::new("missing schema name in ALTER SCHEMA".into()));
+    }
+    if parse_relation_name(schema).is_err() {
+        return Err(SqlError::new(
+            "ALTER SCHEMA supports only one schema name".into(),
+        ));
     }
 
     let rest = rest.trim();
@@ -584,7 +476,7 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     if target.is_empty() {
         return Err(SqlError::new("RENAME TO requires a schema name".into()));
     }
-    if target.split_whitespace().count() != 1 {
+    if parse_relation_name(target).is_err() {
         return Err(SqlError::new(
             "RENAME TO supports only one schema name".into(),
         ));
@@ -593,353 +485,11 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::AlterSchema(AlterSchemaStatement {
-            schema: schema.clone(),
+            schema: schema.to_string(),
             operation: AlterSchemaOperation::RenameTo {
                 schema: target.to_string(),
             },
         }),
-    })
-}
-
-pub(super) fn parse_create_role_statement(
-    sql: &str,
-    user_alias: bool,
-) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[11..].trim();
-    let (if_not_exists, rest) = parse_if_not_exists(rest);
-    let mut tokens = tokenize_schema_field(rest).into_iter();
-
-    let name = tokens
-        .next()
-        .ok_or_else(|| SqlError::new("missing role name".into()))?;
-    if name.trim().is_empty() {
-        return Err(SqlError::new("missing role name".into()));
-    }
-
-    let mut login = user_alias;
-    let mut aws_iam_login = false;
-    let mut password = None;
-    while let Some(token) = tokens.next() {
-        match token.to_ascii_lowercase().as_str() {
-            "login" => login = true,
-            "external" if !aws_iam_login => {
-                if !tokens
-                    .next()
-                    .is_some_and(|next| next.eq_ignore_ascii_case("login"))
-                {
-                    return Err(SqlError::new("EXTERNAL requires LOGIN".into()));
-                }
-                login = true;
-                aws_iam_login = true;
-            }
-            "nologin" => login = false,
-            "password" => {
-                let raw_password = tokens
-                    .next()
-                    .ok_or_else(|| SqlError::new("PASSWORD requires a value".into()))?;
-                password = parse_optional_role_password(&raw_password)?;
-            }
-            other => {
-                return Err(SqlError::new(format!(
-                    "unsupported CREATE ROLE option '{other}'"
-                )));
-            }
-        }
-    }
-
-    if aws_iam_login && (!login || password.is_some()) {
-        return Err(SqlError::new(
-            "EXTERNAL LOGIN cannot use PASSWORD or NOLOGIN".into(),
-        ));
-    }
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::CreateRole(CreateRoleStatement {
-            name,
-            if_not_exists,
-            login,
-            aws_iam_login,
-            password,
-        }),
-    })
-}
-
-pub(super) fn parse_alter_role_statement(
-    sql: &str,
-    _user_alias: bool,
-) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[10..].trim();
-    let (name, rest) =
-        split_first_token(rest).ok_or_else(|| SqlError::new("missing role name".into()))?;
-    let options = tokenize_schema_field(rest);
-    if let Some(binding) = parse_aws_iam_binding(&options)? {
-        return Ok(ParsedStatement {
-            raw_sql: trimmed.to_owned(),
-            statement: QueryStatement::AlterRole(AlterRoleStatement {
-                name,
-                login: None,
-                password: None,
-                aws_iam_binding: Some(binding),
-            }),
-        });
-    }
-    let mut tokens = options.into_iter();
-    let mut login = None;
-    let mut password = None;
-
-    while let Some(token) = tokens.next() {
-        match token.to_ascii_lowercase().as_str() {
-            "login" => login = Some(true),
-            "nologin" => login = Some(false),
-            "password" => {
-                let raw_password = tokens
-                    .next()
-                    .ok_or_else(|| SqlError::new("PASSWORD requires a value".into()))?;
-                password = parse_optional_role_password(&raw_password)?;
-            }
-            other => {
-                return Err(SqlError::new(format!(
-                    "unsupported ALTER ROLE option '{other}'"
-                )));
-            }
-        }
-    }
-
-    if login.is_none() && password.is_none() {
-        return Err(SqlError::new(
-            "ALTER ROLE requires at least one option".into(),
-        ));
-    }
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::AlterRole(AlterRoleStatement {
-            name,
-            login,
-            password,
-            aws_iam_binding: None,
-        }),
-    })
-}
-
-fn parse_aws_iam_binding(
-    options: &[String],
-) -> Result<Option<crate::ast::AlterAwsIamBinding>, SqlError> {
-    let Some(verb) = options.first() else {
-        return Ok(None);
-    };
-    let bind = if verb.eq_ignore_ascii_case("BIND") {
-        true
-    } else if verb.eq_ignore_ascii_case("UNBIND") {
-        false
-    } else {
-        return Ok(None);
-    };
-    let (workload, subject, uri) = match options {
-        [_, aws, iam, role, subject, issuer, uri]
-            if aws.eq_ignore_ascii_case("AWS")
-                && iam.eq_ignore_ascii_case("IAM")
-                && role.eq_ignore_ascii_case("ROLE")
-                && issuer.eq_ignore_ascii_case("ISSUER") =>
-        {
-            (false, subject, uri)
-        }
-        [_, workload, identity, subject, issuer, uri]
-            if workload.eq_ignore_ascii_case("WORKLOAD")
-                && identity.eq_ignore_ascii_case("IDENTITY")
-                && issuer.eq_ignore_ascii_case("ISSUER") =>
-        {
-            (true, subject, uri)
-        }
-        _ => return Err(SqlError::new(
-            "expected BIND or UNBIND AWS IAM ROLE '<arn>' or WORKLOAD IDENTITY '<subject>', followed by ISSUER '<url>'".into(),
-        )),
-    };
-    let unquote = |token: &str| {
-        token
-            .strip_prefix('\'')
-            .and_then(|value| value.strip_suffix('\''))
-            .filter(|value| !value.is_empty() && !value.contains('\''))
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                SqlError::new("workload identity and issuer require quoted strings".into())
-            })
-    };
-    Ok(Some(crate::ast::AlterAwsIamBinding {
-        bind,
-        workload,
-        role_arn: unquote(subject)?,
-        issuer: unquote(uri)?,
-    }))
-}
-
-pub(super) fn parse_drop_role_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[9..].trim();
-    let (if_exists, rest) = parse_if_exists(rest);
-    let role = rest.trim();
-    if role.is_empty() {
-        return Err(SqlError::new("missing role name".into()));
-    }
-    if role.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
-            "DROP ROLE supports only a single role name".into(),
-        ));
-    }
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::DropRole(DropRoleStatement {
-            name: role.to_string(),
-            if_exists,
-        }),
-    })
-}
-
-pub(super) fn parse_database_connect_privilege_statement(
-    sql: &str,
-    grant: bool,
-) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let tokens = tokenize_schema_field(trimmed);
-    let connector = if grant { "to" } else { "from" };
-    let expected_verb = if grant { "grant" } else { "revoke" };
-    if tokens.len() != 7
-        || !tokens[0].eq_ignore_ascii_case(expected_verb)
-        || !tokens[1].eq_ignore_ascii_case("connect")
-        || !tokens[2].eq_ignore_ascii_case("on")
-        || !tokens[3].eq_ignore_ascii_case("database")
-        || !tokens[5].eq_ignore_ascii_case(connector)
-    {
-        return Err(SqlError::new(format!(
-            "{} CONNECT supports exactly one database and one role",
-            expected_verb.to_ascii_uppercase()
-        )));
-    }
-    let statement = DatabaseConnectPrivilegeStatement {
-        database: parse_identifier(&tokens[4])?,
-        role: parse_identifier(&tokens[6])?,
-        object: None,
-    };
-    if statement.database.is_empty() || statement.role.is_empty() {
-        return Err(SqlError::new(format!(
-            "{} CONNECT requires one database and one role",
-            expected_verb.to_ascii_uppercase()
-        )));
-    }
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: if grant {
-            QueryStatement::GrantDatabaseConnect(statement)
-        } else {
-            QueryStatement::RevokeDatabaseConnect(statement)
-        },
-    })
-}
-
-pub(super) fn parse_object_privilege_statement(
-    sql: &str,
-    grant: bool,
-) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let connector = if grant { "to" } else { "from" };
-    let verb = if grant { "grant" } else { "revoke" };
-    let raw = trimmed
-        .get(verb.len()..)
-        .filter(|_| {
-            trimmed
-                .get(..verb.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(verb))
-        })
-        .ok_or_else(|| SqlError::syntax(format!("expected {verb} privilege statement")))?
-        .trim();
-    let (privileges_raw, target_clause) =
-        super::clauses::split_top_level(raw, "on").ok_or_else(|| {
-            SqlError::unsupported(format!("{verb} supports only direct schema/table grants"))
-        })?;
-    let (target_clause, role_raw) = super::clauses::split_top_level(target_clause, connector)
-        .ok_or_else(|| SqlError::syntax(format!("{verb} requires one role after {connector}")))?;
-    let target_clause = target_clause.trim();
-    let lower_target = target_clause.to_ascii_lowercase();
-    let (target, target_raw, permitted) = if let Some(name) = lower_target.strip_prefix("schema ") {
-        (
-            ObjectPrivilegeTarget::Schema(parse_identifier(&target_clause[7..])?),
-            name.trim(),
-            &[RoleObjectPrivilege::Usage][..],
-        )
-    } else if let Some(name) = lower_target.strip_prefix("table ") {
-        (
-            // The name is read back as a path, so its quotes are kept.
-            ObjectPrivilegeTarget::Table(parse_relation_name(&target_clause[6..])?),
-            name.trim(),
-            &[
-                RoleObjectPrivilege::Select,
-                RoleObjectPrivilege::Insert,
-                RoleObjectPrivilege::Update,
-                RoleObjectPrivilege::Delete,
-            ][..],
-        )
-    } else {
-        return Err(SqlError::unsupported(format!(
-            "{verb} supports only schema USAGE and table SELECT/INSERT/UPDATE/DELETE grants"
-        )));
-    };
-    if target_raw.is_empty() {
-        return Err(SqlError::syntax(format!("{verb} requires a target object")));
-    }
-    let mut privileges = Vec::new();
-    for raw_privilege in split_csv(privileges_raw) {
-        let privilege = match raw_privilege.trim().to_ascii_lowercase().as_str() {
-            "usage" => RoleObjectPrivilege::Usage,
-            "select" => RoleObjectPrivilege::Select,
-            "insert" => RoleObjectPrivilege::Insert,
-            "update" => RoleObjectPrivilege::Update,
-            "delete" => RoleObjectPrivilege::Delete,
-            _ => {
-                return Err(SqlError::unsupported(format!(
-                    "unsupported direct privilege '{}'",
-                    raw_privilege.trim()
-                )));
-            }
-        };
-        if !permitted.contains(&privilege) {
-            return Err(SqlError::unsupported(format!(
-                "privilege '{}' is not supported for this target",
-                raw_privilege.trim()
-            )));
-        }
-        if !privileges.contains(&privilege) {
-            privileges.push(privilege);
-        }
-    }
-    if privileges.is_empty() {
-        return Err(SqlError::syntax(format!(
-            "{verb} requires at least one privilege"
-        )));
-    }
-    let role = parse_identifier(role_raw)?;
-    if role.is_empty() {
-        return Err(SqlError::syntax(format!("{verb} requires one grantee")));
-    }
-    if role.eq_ignore_ascii_case("public") {
-        return Err(SqlError::unsupported(
-            "PUBLIC object grants are not supported".to_string(),
-        ));
-    }
-    let statement = DatabaseConnectPrivilegeStatement {
-        database: String::new(),
-        role,
-        object: Some(ObjectPrivilegeStatement { target, privileges }),
-    };
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_owned(),
-        statement: if grant {
-            QueryStatement::GrantDatabaseConnect(statement)
-        } else {
-            QueryStatement::RevokeDatabaseConnect(statement)
-        },
     })
 }
 

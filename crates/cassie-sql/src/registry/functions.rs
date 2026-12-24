@@ -142,6 +142,10 @@ pub enum FunctionId {
     HasSchemaPrivilege,
     HasTablePrivilege,
     PgTableIsVisible,
+    PgTypeIsVisible,
+    PgFunctionIsVisible,
+    PgConversionIsVisible,
+    PgTableSize,
     Length,
     Cardinality,
     ArrayLength,
@@ -391,6 +395,14 @@ pub fn is_catalog_table(name: &str) -> bool {
         || object_identity::is_identify_object(name)
         || graph_types::is_table_function(name)
         || graph_weighted::is_weighted_paths(name)
+        || is_available_extensions(name)
+}
+
+/// Whether `name` is the table function behind `pg_available_extensions`.
+#[must_use]
+pub fn is_available_extensions(name: &str) -> bool {
+    name.eq_ignore_ascii_case("pg_available_extensions")
+        || name.eq_ignore_ascii_case("pg_catalog.pg_available_extensions")
 }
 
 /// Whether `name` is a selected options-expansion function.

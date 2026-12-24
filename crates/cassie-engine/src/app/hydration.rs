@@ -1,6 +1,7 @@
 use super::auth::verify_password;
 use super::{current_time_millis, normalize_role_name, Cassie, Instant, RoleMeta};
 use crate::catalog::RoleGrantTarget;
+use crate::embeddings::VectorIndexRecord;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -12,14 +13,22 @@ impl Cassie {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn hydrate_catalog(&self) -> Result<(), CassieError> {
+        self.reload_catalog(None)
+    }
+
+    /// Loads the catalog. While a schema change in `changed_database` is open,
+    /// its transaction can write to no other database, so nothing derived is
+    /// rebuilt for one. A schema change leaves every vector as it was, so only
+    /// startup restores vectors.
+    pub(crate) fn reload_catalog(&self, changed_database: Option<&str>) -> Result<(), CassieError> {
         let started_at = Instant::now();
         self.reset_catalog_hydration();
         self.hydrate_databases()?;
         self.hydrate_namespaces();
         self.hydrate_collections()?;
         self.hydrate_projection_state()?;
-        self.hydrate_operational_metadata()?;
-        self.hydrate_collection_cardinality_stats()?;
+        self.hydrate_operational_metadata(changed_database.is_none())?;
+        self.hydrate_collection_cardinality_stats(changed_database)?;
         self.hydrate_programmable_metadata()?;
         let _healed = self.catalog.reconcile_embedded_composites();
         let _healed_enums = self.catalog.reconcile_embedded_enums();
@@ -177,7 +186,7 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_operational_metadata(&self) -> Result<(), CassieError> {
+    fn hydrate_operational_metadata(&self, restore_vectors: bool) -> Result<(), CassieError> {
         let assignments = self.midge.list_operational_assignments().map_err(|error| {
             self.runtime.record_storage_access("schema", false, false);
             CassieError::Storage(format!("list operational assignments: {error}"))
@@ -197,7 +206,9 @@ impl Cassie {
         self.runtime.record_storage_access("schema", false, true);
         for index in indexes {
             self.catalog.register_vector_index(index.clone());
-            self.midge.rebuild_normalized_vectors_for_index(&index)?;
+            if restore_vectors {
+                self.restore_vectors(&index)?;
+            }
         }
 
         let mut indexes = self.midge.list_indexes().map_err(|error| {
@@ -267,9 +278,15 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_collection_cardinality_stats(&self) -> Result<(), CassieError> {
+    fn hydrate_collection_cardinality_stats(
+        &self,
+        changed_database: Option<&str>,
+    ) -> Result<(), CassieError> {
         for collection in self.catalog.list_collections_canonical() {
-            self.hydrate_cardinality_stats(&collection.name)?;
+            let may_rebuild = changed_database.is_none_or(|database| {
+                crate::catalog::relation_belongs_to_database(&collection.name, database)
+            });
+            self.hydrate_cardinality_stats(&collection.name, may_rebuild)?;
         }
         Ok(())
     }
@@ -359,6 +376,30 @@ impl Cassie {
             self.catalog.register_retention_policy(metadata);
         }
         Ok(())
+    }
+
+    /// Publishes the normalized vectors of an index whose build did not finish.
+    /// If the query memory budget refuses it, the index stays unpublished and
+    /// searches read the rows.
+    fn restore_vectors(&self, index: &VectorIndexRecord) -> Result<(), CassieError> {
+        let mut controls = self.runtime.query_controls(Instant::now());
+        controls.deadline = None;
+        let restored = self
+            .midge
+            .restore_normalized_vectors_for_index(index, &controls.storage_request())
+            .map_err(CassieError::from);
+        match restored {
+            Err(CassieError::ResourceLimit(reason)) => {
+                tracing::warn!(
+                    table = %index.collection,
+                    field = %index.field,
+                    %reason,
+                    "the normalized vectors are left unpublished"
+                );
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn hydrate_maintenance_debt(&self) -> Result<(), CassieError> {
@@ -541,7 +582,11 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_cardinality_stats(&self, collection: &str) -> Result<(), CassieError> {
+    fn hydrate_cardinality_stats(
+        &self,
+        collection: &str,
+        may_rebuild: bool,
+    ) -> Result<(), CassieError> {
         self.runtime.record_cardinality_read();
         match self.midge.get_cardinality_stats(collection) {
             Ok(Some(stats)) if stats.hydrated => {
@@ -550,6 +595,9 @@ impl Cassie {
             }
             Ok(_) => {
                 self.runtime.record_cardinality_unavailable();
+                if !may_rebuild {
+                    return Ok(());
+                }
                 let controls = self.runtime.query_controls(Instant::now());
                 self.rebuild_cardinality_hint(collection, &controls)
                     .map(|_| ())

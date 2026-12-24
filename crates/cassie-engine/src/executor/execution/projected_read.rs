@@ -569,7 +569,10 @@ fn selected_scalar_index_for_plan(
             &cardinality_stats,
         );
     let selected = physical.read.selected_index?;
-    indexes.iter().find(|index| index.name == selected).cloned()
+    indexes
+        .iter()
+        .find(|index| index.name == selected && index.kind == catalog::IndexKind::Scalar)
+        .cloned()
 }
 
 pub(super) fn projected_scan_limit(limit: Option<i64>, offset: Option<i64>) -> Option<usize> {

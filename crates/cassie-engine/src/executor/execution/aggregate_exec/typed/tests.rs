@@ -3,6 +3,28 @@ use crate::config::CassieRuntimeLimits;
 use crate::types::DataType;
 use std::time::Instant;
 
+/// [`try_execute_table`] outside a source query.
+pub(super) fn try_execute(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    plan: &LogicalPlan,
+    params: &[Value],
+    functions: &std::collections::HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let env = SourceExecutionEnv {
+        cassie,
+        session,
+        binding_context: None,
+        user_functions: functions,
+        params,
+        parameter_type_oids: &[],
+        controls,
+        columns: None,
+    };
+    try_execute_table(&env, plan)
+}
+
 #[test]
 fn should_fold_selected_typed_integer_lanes_without_losing_precision() {
     // Arrange

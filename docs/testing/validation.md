@@ -5790,7 +5790,7 @@ Read-access sibling source inventory:
 | `midge/adapter/column_batches/validation.rs` | Both controlled and ordinary summary validation resolve old `get_index`; no covering index, metadata or matching generation returns existing fallback. |
 | `midge/adapter/time_series_indexes/controlled.rs` | Old-view missing manifest/integrity returns fallback; executor `time_series_read.rs` uses retained row-backed scan. |
 | `executor/execution/scored/vector_topk/{hnsw,ivfflat}.rs` | `get_vector_index_definition` reads retained Data; absent definition/artifact returns exact fallback, and native candidates require retained source generation. |
-| `executor/execution/scored/hybrid.rs` | Missing retained ANN state or invalid text/vector artifact declines bounded retrieval; source generation checks remain. |
+| `executor/execution/scored/hybrid.rs` | A missing or invalid text artifact declines indexed retrieval; candidates come from the retained postings, and no ANN state is read. |
 | `executor/execution/projected_read.rs` | Its separate scalar-selection helpers report diagnostics; native scalar reads route through `index_read.rs`. |
 
 Jev decisions and required actions are advisory, not proof:

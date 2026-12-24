@@ -226,6 +226,39 @@ fn should_rebuild_old_metadata_format_after_restart() {
 }
 
 #[test]
+fn should_rebuild_summaries_written_in_text_order_after_restart() {
+    // Arrange
+    let fixture = persistent_amount_fixture(
+        "column_batch_text_order",
+        "column_batch_text_order",
+        &[Value::Int64(3), Value::Int64(7)],
+    );
+    let (key, metadata) = metadata_entry(&fixture);
+    let mut raw =
+        encode_column_batch_manifest_for_test(&metadata).expect("encode current manifest");
+    // Version 1 summaries order the text of dates, which is not their time.
+    raw[6..8].copy_from_slice(&1_u16.to_le_bytes());
+    write_raw_value(&fixture, key, resign_manifest(raw));
+
+    // Act
+    let fallback =
+        sum_amount(&fixture, "column_batch_text_order").expect("older summaries fall back");
+    let metrics = fixture.cassie.metrics();
+    let repaired = restart_fixture(fixture);
+    let (_, rebuilt) = metadata_entry(&repaired);
+
+    // Assert
+    assert_eq!(fallback, vec![vec![Value::Int64(10)]]);
+    assert_eq!(
+        metrics["column_batches"]["last_fallback_reason"],
+        "summary_format_mismatch"
+    );
+    assert_eq!(rebuilt.summary_format_version, 2);
+
+    let _ = std::fs::remove_dir_all(&repaired.path);
+}
+
+#[test]
 fn should_reconcile_invalid_summary_formats_after_restart() {
     // Arrange
     let fixture = persistent_amount_fixture(
@@ -246,10 +279,11 @@ fn should_reconcile_invalid_summary_formats_after_restart() {
     let repaired = restart_fixture(fixture);
     let repaired_rows = sum_amount_as(&repaired, "column_batch_summary_recovery", "repaired_total")
         .expect("old format rebuilt");
-    let (key, _) = metadata_entry(&repaired);
-    let mut malformed = b"CBM1".to_vec();
-    malformed.extend_from_slice(&1_u16.to_le_bytes());
-    malformed.extend_from_slice(&1_u16.to_le_bytes());
+    let (key, current) = metadata_entry(&repaired);
+    // The versions stay the current ones, so that only the contents are wrong.
+    let mut malformed =
+        encode_column_batch_manifest_for_test(&current).expect("encode current manifest");
+    malformed.truncate(8);
     malformed.extend_from_slice(&[0_u8; 8]);
     malformed.extend_from_slice(Sha256::digest(malformed.as_slice()).as_slice());
     write_raw_value(&repaired, key, malformed);
@@ -380,4 +414,48 @@ fn should_fallback_when_any_segment_is_missing_and_rebuild_after_restart() {
     );
 
     let _ = std::fs::remove_dir_all(&repaired.path);
+}
+
+#[test]
+fn should_start_while_a_column_index_cannot_be_rebuilt() {
+    // Arrange
+    let fixture = persistent_amount_fixture(
+        "column_batch_unreadable_row",
+        "column_batch_unreadable_row",
+        &[Value::Int64(3), Value::Int64(7)],
+    );
+    let (key, metadata) = metadata_entry(&fixture);
+    let mut raw =
+        encode_column_batch_manifest_for_test(&metadata).expect("encode current manifest");
+    // Older summaries are rebuilt at startup, which reads every row.
+    raw[6..8].copy_from_slice(&1_u16.to_le_bytes());
+    write_raw_value(&fixture, key, resign_manifest(raw));
+    let (row, _) = fixture
+        .cassie
+        .midge
+        .raw_scan_prefix(StorageFamily::Data, b"")
+        .expect("scan data")
+        .into_iter()
+        .find(|(_, raw)| raw.starts_with(b"CRB1"))
+        .expect("stored row");
+    write_raw_value(&fixture, row, b"CRB1 cut off".to_vec());
+
+    // Act
+    let restarted = restart_fixture(fixture);
+
+    // Assert
+    let debt = restarted
+        .cassie
+        .execute_sql(
+            &restarted.session,
+            "SELECT artifact FROM pg_catalog.pg_maintenance_debt",
+            vec![],
+        )
+        .expect("maintenance debt");
+    assert!(
+        format!("{:?}", debt.rows()).contains("column_batch"),
+        "{:?}",
+        debt.rows()
+    );
+    let _ = std::fs::remove_dir_all(&restarted.path);
 }

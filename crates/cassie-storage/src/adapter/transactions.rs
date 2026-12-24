@@ -1,7 +1,7 @@
 use super::publication::{AdapterCommitError, DatabasePublication};
 use super::{
-    collect_scan, CassieError, ColumnFamilyHandle, FamilyScope, Midge, Query, RawStorageEntry,
-    StorageFamily, TransactionMode, WriteOptions, DEFAULT_FAMILY_NAME,
+    collect_scan, CassieError, FamilyScope, Midge, Query, RawStorageEntry, StorageFamily,
+    TransactionMode, WriteOptions, DEFAULT_FAMILY_NAME,
 };
 use crate::catalog::{relation_database_name, schema_database_name};
 use cntryl_midge::ConflictPolicy;
@@ -39,6 +39,8 @@ pub mod data_policy_test_observer;
 
 #[path = "transactions/native_commit.rs"]
 mod native_commit;
+#[path = "transactions/native_open.rs"]
+mod native_open;
 use native_commit::commit_native_transaction;
 pub(in crate::adapter) use native_commit::native_commit_generation;
 #[path = "transactions/hash_stage.rs"]
@@ -63,6 +65,8 @@ mod mutation_error;
 mod publication;
 #[path = "transactions/sequence_owner.rs"]
 pub(super) mod sequence_owner;
+#[path = "transactions/sequence_owner_renames.rs"]
+mod sequence_owner_renames;
 #[path = "transactions/truncate_generations.rs"]
 mod truncate_generations;
 pub use mutation_error::AdapterMutationError;
@@ -233,8 +237,11 @@ impl AdapterTransaction {
         self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key)
             || super::key_encoding::range_may_hold_scalar_index_entries(&start_key, &end_key);
         if self.stage_writes {
+            // COMMIT applies ranges before writes: drop those older than this one.
+            self.local_changes
+                .retain(|key, _| *key < start_key || *key >= end_key);
             if let Some(overlay) = &self.overlay {
-                overlay.lock().ranges.insert((start_key, end_key));
+                overlay.lock().stage_ranges([(start_key, end_key)]);
             }
         }
         Ok(())
@@ -412,6 +419,8 @@ impl AdapterTransaction {
                     if let Some(existing) = shared.changes.get(&key) {
                         change.expected.clone_from(&existing.expected);
                     }
+                    // A sequence written after a rename holds its owner itself.
+                    shared.sequence_owners.remove(&key);
                     shared.changes.insert(key, change);
                 }
             }
@@ -845,63 +854,6 @@ impl Midge {
         #[cfg(any(test, feature = "storage-test-hooks"))]
         COLLECTION_FLUSH_FAMILY.set(Some(family.id()));
         self.engine.flush_cf(&family).map_err(CassieError::from)
-    }
-
-    pub(super) fn transaction(
-        &self,
-        family: StorageFamily,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.ensure_recovered()?;
-        let layout = self.ensure_families_ready()?;
-        match family {
-            StorageFamily::Schema => self.open_native_transaction(layout.schema.id(), mode),
-            StorageFamily::Data => self.database_tx(&self.default_database, mode),
-            StorageFamily::Temp => self.open_native_transaction(layout.temp.id(), mode),
-        }
-    }
-
-    pub(super) fn transaction_by_name(
-        &self,
-        family: &str,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.ensure_recovered()?;
-        let Some(cf) = self.engine.get_column_family(family) else {
-            return Err(CassieError::StorageMissingFamily(format!(
-                "required column family '{family}' is missing"
-            )));
-        };
-
-        self.open_native_transaction(cf.id(), mode)
-    }
-
-    fn open_native_transaction(
-        &self,
-        family: cntryl_midge::ColumnFamilyId,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.open_native(family, mode, || {
-            self.publication.ensure_recovered()?;
-            self.engine
-                .begin_tx(family, mode)
-                .map_err(CassieError::from)
-        })
-    }
-
-    pub(super) fn get_or_create_family(
-        &self,
-        family: StorageFamily,
-    ) -> Result<ColumnFamilyHandle, CassieError> {
-        let name = family.name();
-        if let Some(existing) = self.engine.get_column_family(name) {
-            return Ok(existing);
-        }
-
-        self.publication.ensure_recovered()?;
-        self.publication
-            .observe_native(self.engine.create_column_family(name))
-            .map_err(CassieError::from)
     }
 
     pub(super) fn begin_schema_readonly_tx(&self) -> Result<AdapterTransaction, CassieError> {

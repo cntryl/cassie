@@ -45,7 +45,7 @@ fn conflict_update(
 }
 
 impl<'a> RowMutation<'a> {
-    pub(super) fn table(self) -> &'a str {
+    pub(in crate::executor::execution) fn table(self) -> &'a str {
         match self {
             Self::Update(statement) => &statement.table,
             Self::Delete(statement) => &statement.table,

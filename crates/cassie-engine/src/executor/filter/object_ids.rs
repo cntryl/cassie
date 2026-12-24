@@ -16,7 +16,7 @@ pub(super) fn catalog_cast_kind(
     match (target, source) {
         (DataType::ObjectId(kind), _) if kind.is_alias() => Some(CatalogCast::Resolve(*kind)),
         (
-            DataType::Text | DataType::Varchar { .. } | DataType::Char { .. },
+            DataType::Text | DataType::Name | DataType::Varchar { .. } | DataType::Char { .. },
             Some(DataType::ObjectId(kind)),
         ) if kind.is_alias() => Some(CatalogCast::Render(*kind)),
         _ => None,
@@ -41,7 +41,11 @@ pub(super) fn catalog_cast(
                 QueryError::Cassie(ObjectIdentifierError::OutOfRange(oid.to_string()).into())
             })?;
             let label = with_scope(session, |scope| Ok(scope.label(kind, oid)))?;
-            Ok(Some(ScalarValue::Str(label)))
+            Ok(Some(ScalarValue::Str(if *target == DataType::Name {
+                crate::types::name::parse_text(&label)
+            } else {
+                label
+            })))
         }
         _ => Ok(None),
     }
@@ -75,21 +79,16 @@ pub(crate) fn evaluate_lookup(
         return Some(user_by_oid(name, args, session));
     }
     match name.strip_prefix("pg_catalog.").unwrap_or(name) {
-        "pg_get_statisticsobjdef_columns" => {
-            // No extended-statistics objects are stored. Check oid input before lookup.
+        "pg_get_statisticsobjdef_columns" | "pg_conversion_is_visible" => {
+            // No extended statistics and no conversions are stored. Check the
+            // oid input all the same.
             return Some(oid_argument(name, args).map(|_| Value::Null));
         }
-        "pg_relation_is_publishable" => {
-            return Some(relation_property(name, args, session, |scope, oid| {
-                scope.relation_is_publishable(oid)
-            }));
+        function => {
+            if let Some(property) = ObjectProperty::of_function(function) {
+                return Some(object_property(property, (name, args), session));
+            }
         }
-        "pg_table_is_visible" => {
-            return Some(relation_property(name, args, session, |scope, oid| {
-                scope.relation_is_visible(oid)
-            }));
-        }
-        _ => {}
     }
     let kind = crate::sql::functions::object_lookup_kind(name)?;
     Some(lookup(kind, args.first(), session))
@@ -135,17 +134,58 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     Ok(Some(oid))
 }
 
-/// A property of the relation an OID or a name identifies; NULL for an OID
+/// What a catalog function tells about one object.
+#[derive(Clone, Copy)]
+enum ObjectProperty {
+    Publishable,
+    RelationVisible,
+    TypeVisible,
+    RoutineVisible,
+    /// Relation sizes are not tracked, so an existing relation has none.
+    Size,
+}
+
+impl ObjectProperty {
+    fn of_function(name: &str) -> Option<Self> {
+        Some(match name {
+            "pg_relation_is_publishable" => Self::Publishable,
+            "pg_table_is_visible" => Self::RelationVisible,
+            "pg_type_is_visible" => Self::TypeVisible,
+            "pg_function_is_visible" => Self::RoutineVisible,
+            "pg_table_size" => Self::Size,
+            _ => return None,
+        })
+    }
+
+    const fn kind(self) -> ObjectIdKind {
+        match self {
+            Self::Publishable | Self::RelationVisible | Self::Size => ObjectIdKind::RegClass,
+            Self::TypeVisible => ObjectIdKind::RegType,
+            Self::RoutineVisible => ObjectIdKind::RegProc,
+        }
+    }
+
+    fn read(self, scope: &ObjectScope<'_>, oid: u32) -> Option<bool> {
+        match self {
+            Self::Publishable => scope.relation_is_publishable(oid),
+            Self::RelationVisible => scope.relation_is_visible(oid),
+            Self::TypeVisible => scope.type_is_visible(oid),
+            Self::RoutineVisible => scope.routine_is_visible(oid),
+            Self::Size => None,
+        }
+    }
+}
+
+/// The property of the object that an OID or a name identifies; NULL for an OID
 /// that identifies none.
-fn relation_property(
-    name: &str,
-    args: &[Value],
+fn object_property(
+    property: ObjectProperty,
+    (name, args): (&str, &[Value]),
     session: Option<&CassieSession>,
-    property: impl FnOnce(&ObjectScope<'_>, u32) -> Option<bool>,
 ) -> Result<Value, QueryError> {
     let oid = if let [Value::String(text)] = args {
         with_scope(session, |scope| {
-            scope.resolve_required(ObjectIdKind::RegClass, text)
+            scope.resolve_required(property.kind(), text)
         })?
     } else {
         let Some(oid) = oid_argument(name, args)? else {
@@ -154,7 +194,7 @@ fn relation_property(
         oid
     };
     with_scope(session, |scope| {
-        Ok(property(scope, oid).map_or(Value::Null, Value::Bool))
+        Ok(property.read(scope, oid).map_or(Value::Null, Value::Bool))
     })
 }
 

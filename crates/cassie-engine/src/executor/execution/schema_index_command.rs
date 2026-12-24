@@ -186,9 +186,16 @@ pub(in crate::executor::execution) fn drop_index(
 
     let output = empty_command("DROP INDEX", controls)?;
     if let Some(index) = index.as_ref() {
-        if matches!(index.kind, catalog::IndexKind::Vector) {
+        // A repair that startup refused for the index has nothing left to report.
+        let repair = if matches!(index.kind, catalog::IndexKind::Vector) {
             cassie.catalog.unregister_vector_index(table, &index.field);
-        }
+            format!("ivfflat_repair:{}", index.field)
+        } else {
+            format!("time_series_repair:{}", index.name)
+        };
+        cassie
+            .catalog
+            .unregister_maintenance_debt(&index.collection, &repair);
     }
     cassie
         .midge

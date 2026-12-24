@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 use super::super::fulltext_filtered_topk::{conjuncts, intersect_scalar_conjuncts};
 use super::super::{search_predicate_args_with_params, HybridTopKSpec};
 use super::{
-    fetch_hybrid_candidate_rows, filter, is_query_control_error, persisted_search_context,
-    BoundedHybridContext, BoundedHybridRows, Cassie, CassieSession, HybridCandidateFetch,
+    filter, is_query_control_error, persisted_search_context, rank_hybrid_candidate_rows,
+    BoundedHybridContext, Cassie, CassieSession, HybridRequest, HybridSelection,
     HybridSelectionDiagnostics, QueryError, Value,
 };
 use crate::runtime::FilteredVectorWork;
@@ -25,7 +25,7 @@ use crate::sql::ast::{BinaryOp, Expr};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_search::query::SearchSyntax;
 
-fn decline(cassie: &Cassie, reason: &str) -> Option<BoundedHybridRows> {
+fn decline(cassie: &Cassie, reason: &str) -> Option<HybridSelection> {
     cassie.runtime.record_vector_filtered_fallback(reason);
     None
 }
@@ -57,6 +57,18 @@ fn residual_conjuncts<'a>(
     parts
 }
 
+/// `spec` without the filter's copy of the scored `search` predicate.
+pub(super) fn without_scored_search(spec: &HybridTopKSpec, params: &[Value]) -> HybridTopKSpec {
+    let filter = spec
+        .filter
+        .as_ref()
+        .and_then(|filter_expr| and_all(&residual_conjuncts(filter_expr, spec, params)));
+    HybridTopKSpec {
+        filter,
+        ..spec.clone()
+    }
+}
+
 fn and_all(parts: &[&Expr]) -> Option<Expr> {
     parts
         .iter()
@@ -76,7 +88,7 @@ pub(super) fn filtered_hybrid_rows(
     context: &BoundedHybridContext<'_>,
     controls: &QueryExecutionControls,
     diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<BoundedHybridRows>, QueryError> {
+) -> Result<Option<HybridSelection>, QueryError> {
     let Some(filter_expr) = spec.filter.as_ref() else {
         return Ok(None);
     };
@@ -120,7 +132,7 @@ pub(super) fn filtered_hybrid_rows(
     if subset.ids.len() > adaptive_max {
         return Ok(decline(cassie, "subset-over-candidate-cap"));
     }
-    let (subset_ids, subset_memory) = collect_ids(controls, &subset.ids)?;
+    let (subset_ids, _subset_memory) = collect_ids(controls, &subset.ids)?;
     let query_terms = filter::prepare_query_terms_with_analyzer(&spec.query, context.analyzer);
     let text_candidates = match cassie.midge.fulltext_candidate_set_for_ids_controlled(
         &spec.collection,
@@ -130,38 +142,35 @@ pub(super) fn filtered_hybrid_rows(
         controls,
     ) {
         Ok(candidates) => candidates,
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => {
+            return Ok(decline(cassie, "candidate-budget"));
+        }
         Err(error) if is_query_control_error(&error) => return Err(QueryError::from(error)),
         Err(_) => return Ok(decline(cassie, "invalid-text-artifact")),
     };
-    let (text_candidates, text_memory) = text_candidates.into_parts();
+    let (text_candidates, _text_memory) = text_candidates.into_parts();
     let stats = &text_candidates.document_stats;
     if stats.len() > adaptive_max {
         return Ok(decline(cassie, "subset-over-candidate-cap"));
     }
-    let (search_context, search_context_memory) =
+    let (search_context, _search_context_memory) =
         persisted_search_context(&text_candidates, context, spec, controls)?;
-    let mut retrieval_memory = vec![subset_memory, text_memory, search_context_memory];
-    retrieval_memory.extend(subset.memory);
     let mut residual_spec = spec.clone();
     residual_spec.filter = Some(residual_filter);
-    let rows = fetch_hybrid_candidate_rows(
-        &HybridCandidateFetch {
+    let selection = rank_hybrid_candidate_rows(
+        HybridRequest {
             cassie,
             session,
             spec: &residual_spec,
             context,
-            vector_ids: &subset_ids,
-            posting_reads: text_candidates.posting_block_reads,
-            ann_reads: 0,
-            ann_candidates: 0,
             controls,
         },
         stats.keys(),
+        text_candidates.posting_block_reads,
         search_context,
-        retrieval_memory,
         diagnostics,
     )?;
-    let Some(rows) = rows else {
+    let Some(selection) = selection else {
         return Ok(decline(cassie, "missing-candidate-row"));
     };
     if cassie.midge.collection_generation(&spec.collection)? != generation {
@@ -171,12 +180,12 @@ pub(super) fn filtered_hybrid_rows(
         "hybrid.bounded-exact",
         &FilteredVectorWork {
             eligible_subset: subset.ids.len(),
-            row_fetches: rows.candidate_row_fetches,
+            row_fetches: selection.candidate_row_fetches,
             eligible_candidates: stats.len(),
             ..FilteredVectorWork::default()
         },
     );
-    Ok(Some(rows))
+    Ok(Some(selection))
 }
 
 fn collect_ids(

@@ -1,6 +1,56 @@
 //! Scalar catalog helpers using existing primitive input and result types.
 use super::{FunctionArity, FunctionId, FunctionReturnType, ScalarFunction};
+
+/// The declared result type of a system catalog function, which does not
+/// depend on its arguments.
+#[must_use]
+pub fn result_type(id: FunctionId) -> Option<crate::types::DataType> {
+    [
+        FUNCTIONS,
+        super::session_catalog::FUNCTIONS,
+        super::object_identity::FUNCTIONS,
+        super::sequences::FUNCTIONS,
+        super::runtime::FUNCTIONS,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|function| function.id == id)
+    .and_then(|function| function.return_type.fixed_type())
+}
+
 pub(super) const FUNCTIONS: &[ScalarFunction] = &[
+    ScalarFunction {
+        id: FunctionId::PgTypeIsVisible,
+        name: "pg_type_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgFunctionIsVisible,
+        name: "pg_function_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgConversionIsVisible,
+        name: "pg_conversion_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgTableSize,
+        name: "pg_table_size",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::BigInt,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
     ScalarFunction {
         id: FunctionId::PgCharToEncoding,
         name: "pg_char_to_encoding",

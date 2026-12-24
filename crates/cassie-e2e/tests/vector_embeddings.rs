@@ -62,6 +62,10 @@ mod ivfflat_completeness;
 #[path = "vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs"]
 mod ivfflat_indexes;
 
+// Loading the catalog leaves published vectors alone (#2040).
+#[path = "vector_embeddings/indexes/vector_reload.rs"]
+mod vector_reload;
+
 // Formerly tests/normalized_vector_generation.rs.
 #[path = "vector_embeddings/vectors/normalized_vector_generation.rs"]
 mod normalized_vector_generation;
@@ -153,3 +157,6 @@ mod filtered_vector_snapshots;
 
 #[path = "vector_embeddings/hybrid/tenant_hybrid_candidates.rs"]
 mod tenant_hybrid_candidates;
+
+#[path = "vector_embeddings/hybrid/hybrid_every_text_match.rs"]
+mod hybrid_every_text_match;

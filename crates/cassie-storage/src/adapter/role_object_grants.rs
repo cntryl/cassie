@@ -18,40 +18,40 @@ impl Midge {
         privileges: &[RoleObjectPrivilege],
         enabled: bool,
     ) -> Result<Option<RoleObjectGrantMeta>, CassieError> {
-        validate_identity(grant)?;
-        validate_privileges(&grant.target, privileges)?;
-        let key = key_encoding::role_object_grant_key(grant);
+        let updated =
+            self.update_role_object_grants(std::slice::from_ref(grant), privileges, enabled)?;
+        Ok(updated.into_iter().next().flatten())
+    }
+
+    /// [`Self::update_role_object_grant`] for several objects in one
+    /// Schema-family transaction: every record changes, or none does. The
+    /// result holds what remains of each record, in the order of `grants`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported target/privilege combinations, malformed durable
+    /// records, or a failed Schema-family transaction.
+    pub fn update_role_object_grants(
+        &self,
+        grants: &[RoleObjectGrantMeta],
+        privileges: &[RoleObjectPrivilege],
+        enabled: bool,
+    ) -> Result<Vec<Option<RoleObjectGrantMeta>>, CassieError> {
+        for grant in grants {
+            validate_identity(grant)?;
+            validate_privileges(&grant.target, privileges)?;
+        }
+        if grants.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut tx = self.begin_schema_rw_tx()?;
-        let mut updated = if let Some(raw) = tx.get(&key).map_err(CassieError::from)? {
-            decode_record(&key, &raw)?
-        } else {
-            RoleObjectGrantMeta {
-                database_family: grant.database_family.clone(),
-                role_id: grant.role_id,
-                target: grant.target.clone(),
-                privileges: BTreeSet::new(),
-            }
-        };
-        for privilege in privileges {
-            if enabled {
-                updated.privileges.insert(*privilege);
-            } else {
-                updated.privileges.remove(privilege);
-            }
-        }
-        if updated.privileges.is_empty() {
-            tx.delete(key).map_err(CassieError::from)?;
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
-            return Ok(None);
-        }
-        validate_record(&updated)?;
-        let value = serde_json::to_vec(&updated)
-            .map_err(|error| CassieError::Parse(format!("serialize role object grant: {error}")))?;
-        tx.put(key, value, None).map_err(CassieError::from)?;
+        let updated = grants
+            .iter()
+            .map(|grant| change_grant(&mut tx, grant, privileges, enabled))
+            .collect::<Result<Vec<_>, _>>()?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
-        Ok(Some(updated))
+        Ok(updated)
     }
 
     /// Load every direct grant and reject malformed or mismatched durable records.
@@ -173,6 +173,41 @@ impl Midge {
         removed.sort_by_key(RoleObjectGrantMeta::catalog_key);
         Ok(removed)
     }
+}
+
+fn change_grant(
+    tx: &mut AdapterTransaction,
+    grant: &RoleObjectGrantMeta,
+    privileges: &[RoleObjectPrivilege],
+    enabled: bool,
+) -> Result<Option<RoleObjectGrantMeta>, CassieError> {
+    let key = key_encoding::role_object_grant_key(grant);
+    let mut updated = if let Some(raw) = tx.get(&key).map_err(CassieError::from)? {
+        decode_record(&key, &raw)?
+    } else {
+        RoleObjectGrantMeta {
+            database_family: grant.database_family.clone(),
+            role_id: grant.role_id,
+            target: grant.target.clone(),
+            privileges: BTreeSet::new(),
+        }
+    };
+    for privilege in privileges {
+        if enabled {
+            updated.privileges.insert(*privilege);
+        } else {
+            updated.privileges.remove(privilege);
+        }
+    }
+    if updated.privileges.is_empty() {
+        tx.delete(key).map_err(CassieError::from)?;
+        return Ok(None);
+    }
+    validate_record(&updated)?;
+    let value = serde_json::to_vec(&updated)
+        .map_err(|error| CassieError::Parse(format!("serialize role object grant: {error}")))?;
+    tx.put(key, value, None).map_err(CassieError::from)?;
+    Ok(Some(updated))
 }
 
 fn decode_record(key: &[u8], raw: &[u8]) -> Result<RoleObjectGrantMeta, CassieError> {

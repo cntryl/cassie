@@ -35,9 +35,10 @@ impl Midge {
                 .into_iter()
                 .find(|sequence| self.canonical_collection_name(&sequence.name) == canonical));
         };
-        serde_json::from_slice(&raw)
-            .map(Some)
-            .map_err(|error| CassieError::Parse(format!("invalid sequence metadata: {error}")))
+        let mut metadata = serde_json::from_slice(&raw)
+            .map_err(|error| CassieError::Parse(format!("invalid sequence metadata: {error}")))?;
+        self.adopt_pending_sequence_owner(&mut metadata);
+        Ok(Some(metadata))
     }
 
     /// # Errors
@@ -47,9 +48,11 @@ impl Midge {
         let entries = self.scan_database_families(&key_encoding::sequence_prefix())?;
         let mut out = Vec::with_capacity(entries.len());
         for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice(&raw_value) else {
+            let Ok(mut record) = serde_json::from_slice(&raw_value) else {
                 continue;
             };
+            // A rename of this transaction reaches the record only at COMMIT.
+            self.adopt_pending_sequence_owner(&mut record);
             out.push(record);
         }
         out.sort_by_key(|sequence: &crate::catalog::SequenceMeta| {
@@ -181,6 +184,7 @@ impl Midge {
             serde_json::from_slice(&raw).map_err(|error| {
                 CassieError::Parse(format!("invalid sequence metadata for '{name}': {error}"))
             })?;
+        self.adopt_pending_sequence_owner(&mut metadata);
         let result = update(&mut metadata)?;
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;

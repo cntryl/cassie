@@ -99,6 +99,7 @@ fn should_answer_every_admitted_native_form_like_the_scalar_evaluator() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let batch = TypedBatch::from_columns(
         &controls,
@@ -173,6 +174,7 @@ fn should_skip_the_right_operand_once_the_left_decides_a_logical_operator() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let batch = TypedBatch::from_columns(
         &controls,

@@ -40,6 +40,15 @@ pub(crate) trait FulltextRequestReads {
         controls: &QueryExecutionControls,
     ) -> Result<FulltextCandidates, CassieError>;
 
+    /// The statistics that score `terms`, without the documents that hold them.
+    fn fulltext_statistics_controlled(
+        &self,
+        collection: &str,
+        index_name: &str,
+        terms: &[String],
+        controls: &QueryExecutionControls,
+    ) -> Result<FulltextCandidates, CassieError>;
+
     fn fulltext_candidate_set_for_ids_controlled(
         &self,
         collection: &str,
@@ -80,6 +89,22 @@ impl FulltextRequestReads for Midge {
             &controls.storage_request(),
         )?;
         Ok(FulltextCandidates(candidates))
+    }
+
+    fn fulltext_statistics_controlled(
+        &self,
+        collection: &str,
+        index_name: &str,
+        terms: &[String],
+        controls: &QueryExecutionControls,
+    ) -> Result<FulltextCandidates, CassieError> {
+        let statistics = self.fulltext_statistics_with_request(
+            collection,
+            index_name,
+            terms,
+            &controls.storage_request(),
+        )?;
+        Ok(FulltextCandidates(statistics))
     }
 
     fn fulltext_candidate_set_for_ids_controlled(

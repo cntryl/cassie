@@ -42,6 +42,8 @@ pub enum AlterTableOperation<A = ()> {
         field: String,
         #[serde(default)]
         cascade: bool,
+        #[serde(default)]
+        if_exists: bool,
     },
     RenameColumn {
         from: String,

@@ -269,9 +269,16 @@ mod foreign_key_ddl_lifecycle;
 
 #[path = "sql_mutations/constraints/foreign_keys/foreign_key_integrity.rs"]
 mod foreign_key_integrity;
+#[path = "sql_mutations/constraints/foreign_keys/incomparable_types.rs"]
+mod incomparable_key_types;
+#[path = "sql_mutations/constraints/foreign_keys/key_types_of_statements.rs"]
+mod key_types_of_statements;
 
 #[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
 mod referencing_row_lookup;
+
+#[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]
+mod referential_row_claims;
 
 #[path = "sql_mutations/constraints/unique/unique_violation_reporting.rs"]
 mod unique_violation_reporting;
@@ -318,6 +325,30 @@ mod support_catalog_directory;
 #[path = "sql_mutations/ddl/column_type_defaults.rs"]
 mod column_type_defaults;
 
+#[path = "sql_mutations/ddl/column_type_default_values.rs"]
+mod column_type_default_values;
+
+// The type change without USING (#2114).
+#[path = "sql_mutations/ddl/column_type_without_using.rs"]
+mod column_type_without_using;
+
+#[path = "sql_mutations/ddl/alter_table_bare_column.rs"]
+mod alter_table_bare_column;
+
+// Constraints, staged rows and foreign keys across a type change (#2179).
+#[path = "sql_mutations/ddl/column_type_rules.rs"]
+mod column_type_rules;
+
+#[path = "sql_mutations/ddl/sequence_owner_renames.rs"]
+mod sequence_owner_renames;
+
+// Detached sequences and sequences of another schema (#2174).
+#[path = "sql_mutations/ddl/sequence_detach.rs"]
+mod sequence_detach;
+
+#[path = "sql_mutations/ddl/sequence_owner_columns.rs"]
+mod sequence_owner_columns;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 
@@ -349,6 +380,11 @@ mod column_case_twins;
 mod graph_column_names;
 #[path = "sql_mutations/ddl/index_column_names.rs"]
 mod index_column_names;
+#[path = "sql_mutations/ddl/interrupted_index_build.rs"]
+mod interrupted_index_build;
+
+#[path = "sql_mutations/ddl/interrupted_unique_constraint.rs"]
+mod interrupted_unique_constraint;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
 #[path = "sql_mutations/ddl/staged_drop_columns.rs"]

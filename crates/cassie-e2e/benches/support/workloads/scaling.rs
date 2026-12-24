@@ -364,16 +364,17 @@ pub fn hybrid_query(ctx: &BenchContext) -> Ready<usize> {
     )
     .into_inner();
     let after = ctx.cassie.metrics();
-    for metric in [
-        "posting_reads_total",
-        "ann_reads_total",
-        "exact_reranks_total",
-    ] {
+    for metric in ["posting_reads_total", "exact_reranks_total"] {
         assert!(
             metric_delta(&before, &after, "hybrid", metric) > 0,
             "hybrid scaling query must record {metric}"
         );
     }
+    assert_eq!(
+        metric_delta(&before, &after, "hybrid", "ann_reads_total"),
+        0,
+        "the text matches are the candidates of a hybrid scaling query"
+    );
     assert_eq!(
         metric_delta(&before, &after, "hybrid", "prefilter_fallback_count_total"),
         0,

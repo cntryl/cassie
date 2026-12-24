@@ -51,6 +51,12 @@ pub(crate) fn call_uses_live_catalog(
                     | FunctionId::PgGetUserById
                     | FunctionId::PgRelationIsPublishable
                     | FunctionId::PgTableIsVisible
+                    | FunctionId::PgTypeIsVisible
+                    | FunctionId::PgFunctionIsVisible
+                    | FunctionId::PgTableSize
+                    | FunctionId::PgGetFunctionArguments
+                    | FunctionId::PgGetFunctionIdentityArguments
+                    | FunctionId::PgGetFunctionResult
                     | FunctionId::ObjDescription
                     | FunctionId::ColDescription
                     | FunctionId::ToRegClass

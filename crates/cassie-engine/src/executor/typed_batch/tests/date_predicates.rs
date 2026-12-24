@@ -20,6 +20,7 @@ fn should_compare_date_parameters_with_native_day_order() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let dates = [
         Value::Typed(TypedValue::Date(i32::MIN)),
@@ -86,6 +87,7 @@ fn should_keep_mixed_date_timestamp_comparison_on_scalar_fallback() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let date = Value::Typed(TypedValue::Date(0));
     let batch = TypedBatch::from_columns(
@@ -133,6 +135,7 @@ fn should_compare_date_columns_with_typed_date_literals_in_native_day_order() {
         params: &[],
         functions: &functions,
         session: None,
+        search: None,
     };
     let boundary = crate::types::extended::temporal::parse_date(
         "2025-07-01",

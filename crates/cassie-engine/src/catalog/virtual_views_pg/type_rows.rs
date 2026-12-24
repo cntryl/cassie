@@ -54,6 +54,9 @@ pub(super) fn type_row_with_oid(
             "typcategory",
             type_identity::category(data_type, builtin_type),
         ),
+        // Only `box` separates array elements by another character, and
+        // there is no `box` here.
+        string("typdelim", ","),
         int_value(
             "typelem",
             builtin_type.map_or_else(
@@ -73,6 +76,7 @@ pub(super) fn type_row_with_oid(
         int_value("typtypmod", -1),
         int_value("typrelid", 0),
         int_value("typcollation", super::collation::type_oid(data_type)),
+        ("typdefault".into(), crate::types::Value::Null),
     ]
 }
 

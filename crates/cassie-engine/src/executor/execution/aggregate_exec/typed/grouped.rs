@@ -223,7 +223,7 @@ fn finish_groups(
         let filter = crate::executor::filter::ControlledFilter::new(
             having,
             scope.params,
-            None,
+            scope.search,
             scope.functions,
             scope.session,
             controls,
@@ -749,6 +749,7 @@ fn prepare_outputs(
 
 /// Adds the hidden output HAVING reads for `leaf`, a group key or an
 /// aggregate call. Its name is HAVING's own, so no select list alias shadows it.
+/// A key's name ends with its column, whose settings a search of it uses.
 fn bind_having_output(
     leaf: &Expr,
     schema: &CollectionSchema,
@@ -757,14 +758,17 @@ fn bind_having_output(
     prepared: &mut PreparedSpecs,
     output: &mut OutputPreparation,
 ) -> Result<Option<String>, QueryError> {
-    let name = format!("__cassie_having_{}", output.outputs.len());
+    let mut name = format!("__cassie_having_{}", output.outputs.len());
     let hidden = match leaf {
-        Expr::Column(column) => resolve(schema, column)
-            .and_then(|field| key_fields.iter().position(|key| *key == field.name))
-            .map(|index| Output::Key {
-                index,
-                name: name.as_str().into(),
-            }),
+        Expr::Column(column) => {
+            name = format!("{name}.{column}");
+            resolve(schema, column)
+                .and_then(|field| key_fields.iter().position(|key| *key == field.name))
+                .map(|index| Output::Key {
+                    index,
+                    name: name.as_str().into(),
+                })
+        }
         Expr::Function(function) => {
             let signature = crate::executor::execution::aggregate_signature(function);
             aggregate_index(function, &signature, schema, controls, prepared, output)?.map(

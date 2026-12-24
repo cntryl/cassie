@@ -277,8 +277,7 @@ fn should_recover_using_rewrite_outcomes_after_local_restart() {
 fn should_reject_unqualified_using_results_without_partial_rewrite() {
     // Arrange
     let cases: &[(&str, &str, &str, &str)] = &[
-        // The USING result is not cast to the target type.
-        ("INT", "22", "TEXT", "c"),
+        // There is no assignment cast to the target type.
         ("TEXT", "'22'", "INT", "c"),
         // A value the cast itself rejects.
         ("TEXT", "'abc'", "INT", "c::int"),
@@ -315,13 +314,13 @@ fn should_reject_unqualified_using_results_without_partial_rewrite() {
 }
 
 #[test]
-fn should_require_an_explicit_using_expression_for_a_type_change() {
+fn should_require_a_using_expression_given_no_assignment_cast() {
     // Arrange
     let fixture = sql_fixture(
         "using-required",
         &[
-            "CREATE TABLE using_required (id INT PRIMARY KEY, c INT)",
-            "INSERT INTO using_required VALUES (1, 22)",
+            "CREATE TABLE using_required (id INT PRIMARY KEY, c TEXT)",
+            "INSERT INTO using_required VALUES (1, '22')",
         ],
     );
 
@@ -330,8 +329,8 @@ fn should_require_an_explicit_using_expression_for_a_type_change() {
     let rows = observed(&fixture, "using_required");
 
     // Assert
-    assert!(matches!(rejected, Err(CassieError::Unsupported(_))));
-    assert_eq!(rows, vec![vec![text("22"), text("integer")]]);
+    assert!(matches!(rejected, Err(ref error) if error.sql_state() == "42804"));
+    assert_eq!(rows, vec![vec![text("22"), text("text")]]);
 }
 
 #[test]

@@ -875,7 +875,10 @@ pub struct ObjectPrivilegeStatement {
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
 pub enum ObjectPrivilegeTarget {
     Schema(String),
-    Table(String),
+    /// The tables that the statement names.
+    Tables(Vec<String>),
+    /// Every table that the named schemas hold when the statement runs.
+    TablesInSchema(Vec<String>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

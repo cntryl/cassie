@@ -182,7 +182,7 @@ impl Cassie {
         binding: &AlterAwsIamBinding,
     ) -> Result<(), CassieError> {
         let role = self
-            .lookup_role(name)?
+            .find_role(name)?
             .ok_or_else(|| CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: name.to_owned(),

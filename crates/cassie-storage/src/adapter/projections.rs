@@ -1,6 +1,7 @@
 use cassie_core::catalog::MaterializedProjectionState;
 use cassie_sql::catalog_declarations::MaterializedProjectionMeta;
 
+use super::transactions::{ExpectedStorageValue, StorageMutation};
 use super::{
     check_projection_metadata_persistence_failure_point,
     check_projection_replay_metadata_commit_failure_point, CassieError, Midge, ProjectionMeta,
@@ -577,6 +578,138 @@ impl Midge {
         }
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        Ok(())
+    }
+}
+
+/// Returns whether replay had written anything to forget.
+fn forget_replay_state(metadata: &mut ProjectionMeta) -> bool {
+    if metadata.source_identity.is_none() {
+        return false;
+    }
+    metadata.source_identity = None;
+    metadata.source_checkpoint = None;
+    metadata.source_position = None;
+    metadata.last_applied_event_id = None;
+    metadata.replay_batch_id = None;
+    metadata.applied_event_count = 0;
+    metadata.skipped_duplicate_count = 0;
+    metadata.lag = 0;
+    metadata.freshness = crate::catalog::ProjectionFreshness::Unknown;
+    metadata.last_error = None;
+    true
+}
+
+/// The replay ledger and checkpoint of a table belong to its rows (#2030):
+/// they are removed with the rows and move with the table.
+impl Midge {
+    /// Stages the end of a truncated table's replay history. Its ledger is one
+    /// of the truncated key ranges, and this clears the checkpoint beside it.
+    /// A table that was never replayed into stays untouched.
+    ///
+    /// COMMIT fails if the stored record changed meanwhile, as another replay
+    /// into the table changes it.
+    ///
+    /// # Errors
+    /// Returns an error when the projection metadata cannot be read or encoded.
+    pub fn stage_replay_state_reset(
+        &self,
+        overlay: &parking_lot::Mutex<super::StorageOverlay>,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let key = Self::projection_key(&collection);
+        // The lock is not held while storage is read: a transaction scope
+        // takes it to seed the read.
+        let staged = overlay.lock().changes.get(&key).cloned();
+        let change = if let Some(change) = staged {
+            change
+        } else {
+            let stored = self
+                .begin_data_readonly_tx_for(&collection)?
+                .get(&key)
+                .map_err(CassieError::from)?
+                .map(|value| value.to_vec());
+            let Some(stored) = stored else {
+                return Ok(());
+            };
+            StorageMutation {
+                value: Some(stored.clone()),
+                ttl_seconds: None,
+                expected: ExpectedStorageValue::Present(stored),
+            }
+        };
+        let Some(raw) = change.value.as_deref() else {
+            return Ok(());
+        };
+        let mut metadata: ProjectionMeta = serde_json::from_slice(raw).map_err(|error| {
+            CassieError::Parse(format!(
+                "invalid projection metadata for '{collection}': {error}"
+            ))
+        })?;
+        if !forget_replay_state(&mut metadata) {
+            return Ok(());
+        }
+        let value =
+            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
+        overlay.lock().changes.insert(
+            key,
+            StorageMutation {
+                value: Some(value),
+                ..change
+            },
+        );
+        Ok(())
+    }
+
+    /// Removes the replay ledger of a table that is dropped, or of an earlier
+    /// table of the name that a new one takes.
+    pub(super) fn delete_projection_event_ledger(
+        tx: &mut super::AdapterTransaction,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let start = Self::projection_event_prefix(collection);
+        // A table without a ledger stages no range.
+        if tx
+            .scan(&super::Query::new().prefix(start.clone().into()).limit(1))
+            .map_err(CassieError::from)?
+            .next()
+            .transpose()
+            .map_err(CassieError::from)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let end = cntryl_lexkey::LexKey::prefix_end(&start);
+        tx.delete_range(start, end).map_err(CassieError::from)
+    }
+
+    /// Moves a renamed table's replay ledger with it. Entries found under the
+    /// new name were left there by an earlier version for another table.
+    pub(super) fn rename_projection_event_ledger(
+        tx: &mut super::AdapterTransaction,
+        current_name: &str,
+        next_name: &str,
+    ) -> Result<(), CassieError> {
+        let current = Self::projection_event_prefix(current_name);
+        let next = Self::projection_event_prefix(next_name);
+        if current == next {
+            return Ok(());
+        }
+        Self::delete_keys_with_prefix(tx, next.clone())?;
+        let entries = super::collect_scan(
+            tx.scan(&super::Query::new().prefix(current.clone().into()))
+                .map_err(CassieError::from)?,
+        )?;
+        for (key, batch_id) in entries {
+            let Some(event) = key.strip_prefix(current.as_slice()) else {
+                continue;
+            };
+            let next_key = [next.as_slice(), event].concat();
+            tx.delete(key).map_err(CassieError::from)?;
+            tx.put(next_key, batch_id, None)
+                .map_err(CassieError::from)?;
+        }
         Ok(())
     }
 }

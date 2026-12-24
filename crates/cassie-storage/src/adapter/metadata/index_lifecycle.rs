@@ -1,4 +1,4 @@
-use super::super::index_publication::PendingIndexPublication;
+use super::super::index_publication::{PendingIndexPublication, PublicationCaller};
 use super::super::{check_index_publication_failure_point, CassieError, IndexMeta, Midge};
 
 impl Midge {
@@ -86,7 +86,7 @@ impl Midge {
             #[cfg(test)]
             isolation_tests::after_index_prepared();
             check_index_publication_failure_point()?;
-            self.publish_prepared_index_locked(publication)?;
+            self.publish_prepared_index_locked(publication, PublicationCaller::Statement)?;
         }
         Ok(())
     }
@@ -189,7 +189,24 @@ impl Midge {
         }
         let publication = self.prepare_index_for_publication(metadata)?;
         check_index_publication_failure_point()?;
-        self.publish_prepared_index_locked(publication)
+        self.publish_prepared_index_locked(publication, PublicationCaller::Statement)
+    }
+
+    /// Removes an index that a statement built before it failed. Neither the
+    /// deadline nor the cancel request of that statement stops this.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when storage cannot remove the index.
+    pub fn discard_built_index(&self, collection: &str, name: &str) -> Result<(), CassieError> {
+        let _cleanup = super::super::NativePublicationControlScope::terminal_completion();
+        let _fresh_reads = super::super::NativeStatementReadScope::enter(None, None);
+        let Some(index) = self.get_index(collection, name)? else {
+            return Ok(());
+        };
+        self.delete_index(&index.collection, &index.name)?;
+        // Now unpublished, so this removes its unique reservations as well.
+        self.delete_unpublished_index_data(&index)
     }
 
     fn prepare_index_for_publication(

@@ -20,6 +20,7 @@ fn should_match_native_truth_tables_given_selected_boolean_lanes_when_kernels_ar
         params: &[],
         functions: &functions,
         session: None,
+        search: None,
     };
     let cases = [
         (TruthValue::True, [false, true, false, false]),

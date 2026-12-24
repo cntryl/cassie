@@ -126,6 +126,66 @@ statement-snapshot implementation and remaining limitations are described below
 - Replay payloads must already contain deterministic timestamps, generated ids, and any values derived from clocks, random sources, sequence generators, or external services.
 - Handler schema-version decisions must happen before replay. Cassie validates the resulting document against the current projection schema, but it does not run event upcasters or handler migrations.
 
+## Row Validation
+
+A replayed row passes the checks an `INSERT` of it makes: column names and
+types, domains, `NOT NULL`, `CHECK`, unique keys and foreign keys (#2031). One
+refused event fails the whole batch. No row, ledger entry or checkpoint is
+published, and `last_error` names the event. Two refusals come from building
+the index and vector entries and do not name it: an index expression that fails
+for the row, such as a division by zero, and a vector element outside the range
+of a 32-bit float.
+
+- A field the table does not have is an error.
+- An array may be nested JSON with enum members as labels. It is stored as
+  `INSERT` stores it.
+- `NaN` and `Infinity` elements of a `FLOAT[]` are refused, as `INSERT` refuses
+  them. Earlier versions stored them as NULL.
+- A composite value needs a field for every attribute its type has ever had, as
+  the stored form does. One built before `ALTER TYPE ... ADD ATTRIBUTE` is
+  refused, as `INSERT` refuses a record with too few columns; send NULL for the
+  new attribute, and NULL in the place of a dropped one.
+- A column the payload lacks takes its constant `DEFAULT`, or that of its
+  domain. A sequence, identity or clock default (`nextval`, `now()`,
+  `gen_random_uuid()`) is never evaluated, because a repeated event would store
+  another value. Such a column is NULL, which `NOT NULL` and `PRIMARY KEY`
+  refuse. An explicit value for an identity column is stored, as `COPY` stores it.
+- A vector index does not derive an embedding for a replayed row.
+- Foreign keys are checked against the rows the whole batch leaves, so the
+  events of one batch may arrive child first. Replay writes only its own table
+  and runs no `ON DELETE` or `ON UPDATE` action. A batch that removes or
+  changes a key which rows still refer to is refused, whatever action the
+  constraint declares; replay the child events first.
+
+A table without foreign keys is checked from the payload alone. A foreign key
+adds a staged copy of the batch and the lookups an explicit transaction makes at
+`COMMIT`.
+
+Rows that earlier versions replayed without these checks stay readable and are
+not checked again. A later `UPDATE` of such a row must satisfy the constraints.
+
+## Ledger And Checkpoint Lifetime
+
+The duplicate ledger and the checkpoint of a table (source identity, source
+checkpoint and position, last applied event and batch, counters, freshness and
+`last_error`) describe its rows and live as long as they do (#2030).
+
+- `TRUNCATE` clears both in the commit that removes the rows. The table then
+  takes every event again, from any source identity. `ROLLBACK` and
+  `ROLLBACK TO SAVEPOINT` restore them. `DELETE` does not touch them.
+- `DROP TABLE` removes both. A new table of the name starts without them.
+- A rename of the table or of its schema moves both with the table. In a
+  rebuild through a staging table and a rename swap, the new live table skips
+  exactly the events that were replayed into it, and the retired table keeps
+  its own. A rename rewrites one storage entry for each recorded event.
+- `COMMIT` of a transaction that truncated a replayed table fails if a replay
+  changed the table's checkpoint after the `TRUNCATE`.
+
+Earlier versions kept the ledger under the table name. A table that one of them
+truncated, or dropped and created again, can still hold events of its former
+rows: `TRUNCATE` it before rebuilding. A table that one of them renamed has no
+ledger under its new name, so only source positions keep older events out.
+
 ## Failure Handling
 
 Replay failures are observable through `pg_catalog.pg_projection_checkpoints`, projection metrics, and the `ProjectionReplayReport`/error returned by the local API.

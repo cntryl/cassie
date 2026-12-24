@@ -292,6 +292,65 @@ fn should_preserve_case_distinct_text_statistics_through_a_join() {
 }
 
 #[test]
+fn should_read_the_own_rows_of_a_transaction_through_quoted_columns() {
+    with_users_table("quoted_ident_own_rows", |cassie, session| {
+        // Arrange
+        run(
+            cassie,
+            session,
+            "CREATE TABLE own_rows (id INT, \"Body\" TEXT, body TEXT, \"a.b\" TEXT)",
+        );
+        run(
+            cassie,
+            session,
+            "INSERT INTO own_rows VALUES (1, 'One', 'one', 'dot one')",
+        );
+        run(cassie, session, "BEGIN");
+        run(
+            cassie,
+            session,
+            "INSERT INTO own_rows VALUES (2, 'Two', 'two', 'dot two')",
+        );
+        let text = |value: &str| Value::String(value.to_owned());
+
+        // Act
+        let columns = run(
+            cassie,
+            session,
+            "SELECT \"Body\", body, \"a.b\" FROM own_rows ORDER BY id",
+        );
+        let largest = run(
+            cassie,
+            session,
+            "SELECT max(\"Body\"), max(\"a.b\") FROM own_rows",
+        );
+        let joined = run(
+            cassie,
+            session,
+            "SELECT o.\"Body\", o.\"a.b\" FROM own_rows o JOIN users u ON o.id = u.id ORDER BY o.id",
+        );
+        run(cassie, session, "ROLLBACK");
+
+        // Assert
+        assert_eq!(
+            columns.rows(),
+            [
+                vec![text("One"), text("one"), text("dot one")],
+                vec![text("Two"), text("two"), text("dot two")],
+            ]
+        );
+        assert_eq!(largest.rows(), [vec![text("Two"), text("dot two")]]);
+        assert_eq!(
+            joined.rows(),
+            [
+                vec![text("One"), text("dot one")],
+                vec![text("Two"), text("dot two")],
+            ]
+        );
+    });
+}
+
+#[test]
 fn should_preserve_exact_spelling_in_copy_column_references() {
     // Arrange
     let sql = "COPY exact_case (\"Email\") FROM STDIN";

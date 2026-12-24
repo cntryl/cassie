@@ -57,12 +57,12 @@ fn should_parse_selected_schema_table_privilege_grant_forms() {
         "REVOKE USAGE ON SCHEMA public FROM reader",
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.authorization_documents TO projector",
         "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE public.authorization_documents FROM projector",
+        "GRANT ALL ON TABLE public.authorization_documents TO reader",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader",
     ];
     let unsupported = [
-        "GRANT ALL ON TABLE public.authorization_documents TO reader",
         "GRANT TRUNCATE ON TABLE public.authorization_documents TO reader",
         "GRANT EXECUTE ON FUNCTION public.lookup(INTEGER) TO reader",
-        "GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader",
         "GRANT SELECT ON TABLE public.authorization_documents TO PUBLIC",
         "GRANT SELECT ON TABLE public.authorization_documents TO reader WITH GRANT OPTION",
     ];
@@ -466,7 +466,7 @@ fn should_report_direct_acl_privilege_state() {
     let acl = cassie
         .execute_sql(
             &root,
-            "SELECT namespace.nspacl, relation.relacl \
+            "SELECT namespace.nspacl::text, relation.relacl::text \
              FROM pg_catalog.pg_namespace AS namespace \
              CROSS JOIN pg_catalog.pg_class AS relation \
              WHERE namespace.nspname = 'public' \
@@ -649,7 +649,7 @@ fn should_return_null_for_catalog_acl_without_direct_grants() {
     let acl = cassie
         .execute_sql(
             &root,
-            "SELECT namespace.nspacl, relation.relacl \
+            "SELECT namespace.nspacl::text, relation.relacl::text \
              FROM pg_catalog.pg_namespace AS namespace \
              CROSS JOIN pg_catalog.pg_class AS relation \
              WHERE namespace.nspname = 'public' \

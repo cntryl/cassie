@@ -1,3 +1,4 @@
+use super::super::sequence_default_dependents::same_relation;
 use super::schema_namespace_command::{
     object_in_schema, rewrite_relation_name_for_schema, RelationRenames,
 };
@@ -116,6 +117,29 @@ impl SequenceMoveBuilder<'_> {
     }
 }
 
+/// Rewrites the owner of every sequence that `follow` changes, so that a
+/// renamed column or relation keeps its sequences.
+pub(super) fn follow_sequence_owners(
+    cassie: &Cassie,
+    follow: impl Fn(&mut crate::catalog::SequenceOwner) -> bool,
+) -> Result<(), QueryError> {
+    for mut sequence in cassie.catalog.list_sequences() {
+        let Some(owner) = sequence.owned_by.as_mut() else {
+            continue;
+        };
+        if !follow(owner) {
+            continue;
+        }
+        cassie.midge.set_renamed_sequence_owner(
+            &sequence.name,
+            sequence.object_id,
+            owner.clone(),
+        )?;
+        cassie.catalog.register_sequence(sequence);
+    }
+    Ok(())
+}
+
 /// Releases sequences owned by a table when that table is dropped.
 pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result<(), QueryError> {
     for constraint in cassie
@@ -125,8 +149,9 @@ pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result
         .filter(|constraint| constraint.default_sequence_owned.is_owned())
     {
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            cassie.midge.delete_sequence(sequence)?;
-            cassie.catalog.unregister_sequence(sequence);
+            let sequence = cassie.midge.canonical_collection_name(sequence);
+            cassie.midge.delete_sequence(&sequence)?;
+            cassie.catalog.unregister_sequence(&sequence);
         }
     }
     for sequence in cassie
@@ -137,7 +162,7 @@ pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result
             sequence
                 .owned_by
                 .as_ref()
-                .is_some_and(|owner| crate::catalog::name_matches(&owner.table, table))
+                .is_some_and(|owner| same_relation(cassie, &owner.table, table))
         })
     {
         cassie.midge.delete_sequence(&sequence.name)?;
@@ -166,8 +191,9 @@ pub(super) fn drop_owned_column_sequences(
         })
     {
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            cassie.midge.delete_sequence(sequence)?;
-            cassie.catalog.unregister_sequence(sequence);
+            let sequence = cassie.midge.canonical_collection_name(sequence);
+            cassie.midge.delete_sequence(&sequence)?;
+            cassie.catalog.unregister_sequence(&sequence);
         }
     }
     for sequence in cassie
@@ -176,7 +202,7 @@ pub(super) fn drop_owned_column_sequences(
         .into_iter()
         .filter(|sequence| {
             sequence.owned_by.as_ref().is_some_and(|owner| {
-                crate::catalog::name_matches(&owner.table, table)
+                same_relation(cassie, &owner.table, table)
                     && crate::sql::ColumnIdentifierPath::stored_field_key(&owner.column)
                         == column_key
             })
@@ -218,9 +244,13 @@ pub(super) fn rename_owned_table_sequences(cassie: &Cassie, table: &str) -> Resu
                 .into(),
             ));
         }
-        let sequence = cassie.midge.get_sequence(current_name)?.ok_or_else(|| {
+        let mut sequence = cassie.midge.get_sequence(current_name)?.ok_or_else(|| {
             QueryError::General(format!("sequence '{current_name}' does not exist"))
         })?;
+        // A column rename earlier in this transaction has not been stored yet.
+        if let Some(current) = cassie.catalog.get_sequence(current_name) {
+            sequence.owned_by = current.owned_by;
+        }
         renames.push((index, next_name, sequence));
     }
 
@@ -358,6 +388,23 @@ pub(super) fn rename_schema_sequences(
     next_schema: &str,
     relation_renames: &RelationRenames,
 ) -> Result<(), QueryError> {
+    // An owner is stored under its full name, also where relations are not.
+    let owner_renames = relation_renames
+        .iter()
+        .map(|(current, next)| {
+            (
+                cassie.midge.canonical_collection_name(current),
+                cassie.midge.canonical_collection_name(next),
+            )
+        })
+        .collect::<RelationRenames>();
+    follow_sequence_owners(cassie, |owner| {
+        let renamed = owner_renames.get(&cassie.midge.canonical_collection_name(&owner.table));
+        if let Some(next) = renamed {
+            owner.table.clone_from(next);
+        }
+        renamed.is_some()
+    })?;
     let mut sequence_renames = RelationRenames::new();
     for mut sequence in cassie
         .catalog

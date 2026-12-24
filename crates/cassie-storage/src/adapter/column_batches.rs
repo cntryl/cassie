@@ -811,7 +811,7 @@ fn segment_may_match_predicate(
             let Some(value) = predicate.value.as_ref() else {
                 return true;
             };
-            segment_range_may_contain(summary, value, value)
+            segment_range_may_contain(summary, value, value, predicate.dated)
         }
         ColumnBatchScanOp::Lt => predicate
             .value
@@ -820,7 +820,7 @@ fn segment_may_match_predicate(
                 summary
                     .min
                     .as_ref()
-                    .map(|min| compare_summary_to_json(min, value).is_lt())
+                    .map(|min| compare_summary_to_json(min, value, predicate.dated).is_lt())
             })
             .unwrap_or(true),
         ColumnBatchScanOp::Lte => predicate
@@ -830,7 +830,7 @@ fn segment_may_match_predicate(
                 summary
                     .min
                     .as_ref()
-                    .map(|min| !compare_summary_to_json(min, value).is_gt())
+                    .map(|min| !compare_summary_to_json(min, value, predicate.dated).is_gt())
             })
             .unwrap_or(true),
         ColumnBatchScanOp::Gt => predicate
@@ -840,7 +840,7 @@ fn segment_may_match_predicate(
                 summary
                     .max
                     .as_ref()
-                    .map(|max| compare_summary_to_json(max, value).is_gt())
+                    .map(|max| compare_summary_to_json(max, value, predicate.dated).is_gt())
             })
             .unwrap_or(true),
         ColumnBatchScanOp::Gte => predicate
@@ -850,7 +850,7 @@ fn segment_may_match_predicate(
                 summary
                     .max
                     .as_ref()
-                    .map(|max| !compare_summary_to_json(max, value).is_lt())
+                    .map(|max| !compare_summary_to_json(max, value, predicate.dated).is_lt())
             })
             .unwrap_or(true),
     }
@@ -860,6 +860,7 @@ fn segment_range_may_contain(
     summary: &ColumnBatchFieldSummary,
     low: &serde_json::Value,
     high: &serde_json::Value,
+    dated: bool,
 ) -> bool {
     if summary.non_null_count == 0 {
         return false;
@@ -867,14 +868,14 @@ fn segment_range_may_contain(
     if summary
         .max
         .as_ref()
-        .is_some_and(|max| compare_summary_to_json(max, low).is_lt())
+        .is_some_and(|max| compare_summary_to_json(max, low, dated).is_lt())
     {
         return false;
     }
     if summary
         .min
         .as_ref()
-        .is_some_and(|min| compare_summary_to_json(min, high).is_gt())
+        .is_some_and(|min| compare_summary_to_json(min, high, dated).is_gt())
     {
         return false;
     }

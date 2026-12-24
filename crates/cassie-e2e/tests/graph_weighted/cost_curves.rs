@@ -290,15 +290,25 @@ fn replay_weights(fixture: &Fixture, payload: serde_json::Value) {
     );
 }
 
+/// Writes edge 3 straight into storage, as replay stored an edge before it
+/// checked `NOT NULL` (#2031).
+fn store_unchecked_edge(fixture: &Fixture, payload: serde_json::Value) {
+    fixture
+        .cassie
+        .midge
+        .put_document("e", Some("edge-3".to_owned()), payload)
+        .expect("storage writes the edge");
+}
+
 #[test]
-fn should_reject_a_missing_not_null_weight_written_by_projection_replay() {
+fn should_reject_a_missing_not_null_weight_left_by_an_older_replay() {
     for index in ["CREATE INDEX e_weight ON e (weight)", INVALID_WEIGHTS] {
         // Arrange
         let fixture = signed_fixture(
             index,
             "INSERT INTO e (id, a, b, weight) VALUES (2, 3, 4, 1)",
         );
-        replay_weights(&fixture, serde_json::json!({"id": 3, "a": 4, "b": 3}));
+        store_unchecked_edge(&fixture, serde_json::json!({"id": 3, "a": 4, "b": 3}));
 
         // Act
         let outcome = fixture.execute(&signed_query());
@@ -309,13 +319,13 @@ fn should_reject_a_missing_not_null_weight_written_by_projection_replay() {
 }
 
 #[test]
-fn should_reject_an_explicit_null_weight_written_by_projection_replay() {
+fn should_reject_an_explicit_null_weight_left_by_an_older_replay() {
     // Arrange
     let fixture = signed_fixture(
         INVALID_WEIGHTS,
         "INSERT INTO e (id, a, b, weight) VALUES (2, 3, 4, 1)",
     );
-    replay_weights(
+    store_unchecked_edge(
         &fixture,
         serde_json::json!({"id": 3, "a": 4, "b": 3, "weight": null}),
     );

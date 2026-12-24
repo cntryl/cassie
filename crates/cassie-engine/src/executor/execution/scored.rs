@@ -35,7 +35,7 @@ mod vector_topk;
 use candidate::scored_candidates_to_rows;
 use fulltext_read::execute_fulltext_filtered_read;
 use fulltext_topk::execute_fulltext_top_k;
-use hybrid::{hybrid_search_documents, select_hybrid_candidate_rows, BoundedHybridContext};
+use hybrid::{select_hybrid_top_k, BoundedHybridContext, HybridSelection};
 pub(super) use memory::tokenized_text_upper_bound;
 use posting_candidates::{posting_list_candidate_ids_controlled, PostingListDocument};
 use search_arguments::{
@@ -116,12 +116,6 @@ pub(super) fn execute_scored_search_top_k(
 struct TokenizedFulltextDocument {
     id: String,
     text_stats: filter::SearchTermStats,
-}
-
-struct TokenizedHybridDocument {
-    id: String,
-    text_stats: filter::SearchTermStats,
-    vector: Option<Vec<f32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -349,7 +343,7 @@ fn execute_hybrid_top_k(
         std::slice::from_ref(&spec.text_field),
     )?;
     let analyzer = analyzer_for_search_field(&search_index_options, &spec.text_field);
-    let Some(selected) = select_hybrid_candidate_rows(
+    let Some(selected) = select_hybrid_top_k(
         cassie,
         session,
         spec,
@@ -359,47 +353,20 @@ fn execute_hybrid_top_k(
             schema: &schema,
             analyzer: &analyzer,
             search_index_options: &search_index_options,
-            candidate_limit: adaptive
-                .ann_candidate_budget(cassie.runtime.limits().adaptive_candidate_max),
         },
         controls,
     )?
     else {
         return Ok(None);
     };
-    let rows = selected.rows;
-    let posting_reads = selected.posting_reads;
-    let ann_reads = selected.ann_reads;
-    let ann_candidates = selected.ann_candidates;
-    let candidate_row_fetches = selected.candidate_row_fetches;
-    let retrieval_memory = selected.retrieval_memory;
-    let selection_diagnostics = selected.diagnostics;
-    let search_context = selected.search_context;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let _candidate_memory = if retrieval_memory.is_empty() {
-        vec![controls
-            .reserve_query_memory(rows.iter().map(memory::batch_row_bytes).sum::<usize>())?]
-    } else {
-        retrieval_memory
-    };
+    let HybridSelection {
+        ranked,
+        posting_reads,
+        candidate_row_fetches,
+        diagnostics: selection_diagnostics,
+    } = selected;
     super::check_timeout(controls)?;
-    let _search_document_memory =
-        memory::reserve_hybrid_documents(controls, &rows, spec, &analyzer)?;
-    let search_documents = hybrid_search_documents(rows, spec, &analyzer);
-    let query_terms = filter::prepare_query_terms_with_analyzer(&spec.query, &analyzer);
-    let (candidate_ids, _candidate_memory) =
-        posting_list_candidate_ids_controlled(&search_documents, &query_terms, controls)?;
-    let (top, text_candidate_count) = hybrid::score_hybrid_documents(
-        &search_documents,
-        &candidate_ids,
-        &search_context,
-        spec,
-        &query_terms,
-        controls,
-    )?;
-    let (top, _top_memory) = top.into_parts();
+    let (top, _top_memory) = ranked.top.into_parts();
 
     let output = scored_candidates_to_rows(
         top,
@@ -417,26 +384,21 @@ fn execute_hybrid_top_k(
         started_at,
         HybridMetricCounts {
             posting_reads,
-            ann_reads,
-            ann_candidates,
             candidate_row_fetches,
-            text_candidates: text_candidate_count,
-            candidates: candidate_ids.len(),
+            text_candidates: ranked.text_candidates,
+            candidates: ranked.candidates,
             results: rows.len(),
             generation_rejections: selection_diagnostics.generation_rejections(),
         },
     );
     selection_diagnostics.publish_path_decisions(cassie);
-    let adaptive_candidates = ann_candidates.max(text_candidate_count);
-    record_adaptive_candidate_decision(cassie, &adaptive, adaptive_candidates, rows.len());
+    record_adaptive_candidate_decision(cassie, &adaptive, ranked.text_candidates, rows.len());
     Ok(Some(rows))
 }
 
 #[derive(Clone, Copy)]
 struct HybridMetricCounts {
     posting_reads: usize,
-    ann_reads: usize,
-    ann_candidates: usize,
     candidate_row_fetches: usize,
     text_candidates: usize,
     candidates: usize,
@@ -453,8 +415,6 @@ fn record_hybrid_metrics(
     hybrid::record_hybrid_diagnostics(
         cassie,
         counts.posting_reads,
-        counts.ann_reads,
-        counts.ann_candidates,
         counts.candidate_row_fetches,
         counts.text_candidates,
         counts.generation_rejections,

@@ -445,6 +445,26 @@ impl Midge {
         Ok(Self::load_row_schema_from_tx(&tx, &output)?.filter(|schema| schema.relation_id != 0))
     }
 
+    /// The row schema of `collection` as the installed REPEATABLE READ view
+    /// holds it, where [`Self::row_schema`] reads the current one. `None`
+    /// outside such a view and for a table that it does not hold.
+    /// # Errors
+    /// Returns an error if the retained row schema cannot be read or decoded.
+    pub fn retained_row_schema(&self, collection: &str) -> Result<Option<RowSchema>, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let Some(tx) = self
+            .statement_data_read_for_collection(&collection)
+            .filter(DataReadTransaction::uses_current_descriptors)
+        else {
+            return Ok(None);
+        };
+        match Self::row_schema_from_descriptor_tx(&tx, &collection) {
+            Ok(schema) => Ok(Some(schema)),
+            Err(CassieError::CollectionNotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Reads physical identity and generation from the installed statement
     /// snapshot, if it covers this collection and identifies its owner.
     /// # Errors

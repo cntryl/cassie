@@ -445,6 +445,7 @@ fn should_keep_lateral_output_charged_after_its_right_source_drops() {
             },
             &mut context,
             left_batches,
+            None,
         )
         .expect("actual lateral source execution");
 

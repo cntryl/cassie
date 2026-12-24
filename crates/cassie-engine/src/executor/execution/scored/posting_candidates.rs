@@ -1,4 +1,4 @@
-use super::{filter, HashSet, QueryError, TokenizedFulltextDocument, TokenizedHybridDocument};
+use super::{filter, HashSet, QueryError, TokenizedFulltextDocument};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -9,20 +9,6 @@ pub(super) trait PostingListDocument {
 }
 
 impl PostingListDocument for TokenizedFulltextDocument {
-    fn doc_id(&self) -> &str {
-        &self.id
-    }
-
-    fn term_stats(&self) -> &filter::SearchTermStats {
-        &self.text_stats
-    }
-
-    fn term_counts(&self) -> &std::collections::HashMap<String, usize> {
-        self.text_stats.term_counts()
-    }
-}
-
-impl PostingListDocument for TokenizedHybridDocument {
     fn doc_id(&self) -> &str {
         &self.id
     }

@@ -1,4 +1,5 @@
 use crate::executor::batch::{Batch, BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::scan::{hydrate_character_arrays, RowTemplate};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -96,12 +97,12 @@ fn build_document_batches(
     let mut batches = Vec::new();
     try_reserve(&mut batches, batch_count)?;
     let mut remaining = documents.len();
-    let names = super::RowNames::new(fields, schema);
+    let rows = RowTemplate::projected(fields, schema);
     let mut current = Vec::new();
     try_reserve(&mut current, remaining.min(DEFAULT_BATCH_SIZE))?;
     for document in documents {
-        current.push(crate::executor::scan::hydrate_character_arrays(
-            super::document_to_row(&document, &names, schema),
+        current.push(hydrate_character_arrays(
+            rows.document_row(&document),
             controls,
         )?);
         remaining = remaining.saturating_sub(1);

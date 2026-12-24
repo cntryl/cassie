@@ -789,9 +789,9 @@ model, fallback rules and read bounds are specified in `docs/performance-contrac
   neighbourhood expansion; depth `n` over a path costs `n` expansions and `n` admitted
   edges; unreachable edges cost nothing; a hub is paid for once when the traversal reaches
   it and not at all when it is not reached. A weighted search over integer weights expands
-  no vertex whose path costs more than `max_cost`: with unit weights, `max_cost => 1` and
-  direction `out`, a source with `f` neighbours other than the target costs `1 + f`
-  expansions for every `max_hops` of 2 or more.
+  no vertex whose path costs more than `max_cost`: with unit weights, `max_cost => 1`,
+  direction `out`, one edge mapping and a target other than the source, a source with `f`
+  neighbours besides the target costs `1 + f` expansions for every `max_hops` of 2 or more.
   Evidence: `tests/graph_table/cost_curves.rs`
   and `tests/graph_weighted/cost_curves.rs`. Timing criteria stay open: the machine is never
   quiet, so no p95 is recorded or claimed.

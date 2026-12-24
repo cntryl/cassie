@@ -360,7 +360,7 @@ fn should_follow_an_edge_again_for_each_hop_below_the_lower_bound() {
     // Act
     let counts = ["{0,9}", "{1,9}", "{3,9}"].map(search);
 
-    // Assert: two edges, for each hop number up to the lower bound.
+    // Assert: one edge for each hop below the lower bound, and then both.
     assert_eq!(counts, [(2, Some(2)), (2, Some(3)), (2, Some(5))]);
 }
 

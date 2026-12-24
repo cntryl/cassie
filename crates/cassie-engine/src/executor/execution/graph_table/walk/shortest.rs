@@ -6,7 +6,8 @@
 //! the first `k` are extended. A later one is longer or sorts later, and every ending it
 //! could have is also an ending of the `k` before it, so no selector would keep it.
 //!
-//! An edge is thus followed at most `k` times for each hop number up to the lower bound.
+//! In one step, an edge is thus followed at most `k` times for each hop number up to the
+//! lower bound, and twice that when it is undirected.
 //!
 //! [`limit`] names the patterns for which this holds. All others keep the full search.
 

@@ -1,5 +1,5 @@
 use super::expr::split_csv;
-use super::lexical::{pattern_end, strip_keyword_suffix};
+use super::lexical::strip_keyword_suffix;
 use super::{
     find_matching_paren, find_top_level_keyword, strip_parentheses, AlterIndexOperation,
     AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement,
@@ -23,6 +23,8 @@ pub(super) use schema_tokens::tokenize_schema_field;
 
 #[path = "schema_access_methods.rs"]
 mod schema_access_methods;
+#[path = "schema_alter_table.rs"]
+mod schema_alter_table;
 #[path = "schema_constraint_diagnostics.rs"]
 mod schema_constraint_diagnostics;
 #[path = "schema_create_table_as.rs"]
@@ -352,7 +354,7 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
         return Err(SqlError::new("missing alter operation".into()));
     }
 
-    let operation = parse_alter_table_operation(table.as_str(), op_clause)
+    let operation = schema_alter_table::parse_alter_table_operation(table.as_str(), op_clause)
         .map_err(|error| error.within(sql, op_clause))?;
 
     Ok(ParsedStatement {
@@ -362,152 +364,6 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
             if_exists,
             operation,
         }),
-    })
-}
-
-pub(super) fn parse_alter_table_operation(
-    table: &str,
-    raw: &str,
-) -> Result<AlterTableOperation, SqlError> {
-    let actions = split_csv(raw);
-    if actions.len() > 1 {
-        return actions
-            .into_iter()
-            .map(|action| {
-                let action = action.trim();
-                parse_alter_table_operation(table, action)
-                    .map_err(|error| error.within(raw, action))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|operations| {
-                if operations.iter().any(|operation| {
-                    matches!(operation, AlterTableOperation::SetAccessMethod { .. })
-                }) {
-                    return Err(SqlError::unsupported(
-                        "ALTER TABLE SET ACCESS METHOD cannot be combined with other actions"
-                            .to_string(),
-                    ));
-                }
-                Ok(AlterTableOperation::Multiple { operations })
-            });
-    }
-    let lower = raw.to_lowercase();
-    if starts_with_keyword(raw, "set access method") {
-        let clause = raw["set access method".len()..].trim_start();
-        let (method, trailing) = schema_access_methods::take_access_method_identifier(clause)?;
-        let access_method = schema_access_methods::parse_alter_table_access_method(method)?;
-        if !trailing.trim().is_empty() {
-            return Err(SqlError::new(
-                "unexpected tokens after ALTER TABLE access method".to_string(),
-            ));
-        }
-        return Ok(AlterTableOperation::SetAccessMethod { access_method });
-    }
-    if lower.starts_with("add column") {
-        let field_def = raw["add column".len()..].trim();
-        let (if_not_exists, field_def) = parse_if_not_exists(field_def);
-        let definition = parse_field_definition_for_table(field_def, Some(table))?;
-        return Ok(AlterTableOperation::AddColumn {
-            field: definition.name,
-            data_type: definition.data_type,
-            if_not_exists,
-            constraints: definition.constraints,
-        });
-    }
-    if let Some(end) = alter_column_clause(raw) {
-        return parse_alter_column_operation(raw[end..].trim());
-    }
-    if lower.starts_with("add constraint")
-        || starts_with_keyword(raw, "add primary key")
-        || starts_with_keyword(raw, "add unique using index")
-    {
-        return parse_add_constraint(raw)
-            .map_err(|error| schema_constraint_diagnostics::primary_key_timing_error(raw, error));
-    }
-    if lower.starts_with("drop constraint") {
-        let rest = raw["drop constraint".len()..].trim();
-        let (if_exists, rest) = parse_if_exists(rest);
-        let name = parse_identifier(rest)?;
-        if name.is_empty() {
-            return Err(SqlError::new(
-                "DROP CONSTRAINT requires a constraint name".into(),
-            ));
-        }
-        return Ok(AlterTableOperation::DropConstraint { name, if_exists });
-    }
-    if lower.starts_with("drop column") {
-        return parse_alter_drop_column(raw);
-    }
-    if lower.starts_with("rename column") {
-        return parse_alter_rename_column(raw);
-    }
-    if lower.starts_with("rename to") {
-        let table = raw["rename to".len()..].trim();
-        if table.is_empty() {
-            return Err(SqlError::new("RENAME TO requires a collection name".into()));
-        }
-        return Ok(AlterTableOperation::RenameTo {
-            table: parse_relation_path(table)?.into_string(),
-        });
-    }
-    if starts_with_keyword(raw, "set schema") {
-        let schema = raw["set schema".len()..].trim();
-        let path = parse_relation_path(schema)?;
-        if path.components().len() != 1 {
-            return Err(SqlError::new("SET SCHEMA requires one schema name".into()));
-        }
-        return Ok(AlterTableOperation::SetSchema {
-            schema: path.into_string(),
-        });
-    }
-
-    Err(SqlError::new("unsupported ALTER TABLE operation".into()))
-}
-
-/// Where the column name starts in an action on one column. The word COLUMN is
-/// optional.
-fn alter_column_clause(raw: &str) -> Option<usize> {
-    if starts_with_keyword(raw, "alter constraint") {
-        return None;
-    }
-    pattern_end(raw, 0, "alter column").or_else(|| pattern_end(raw, 0, "alter"))
-}
-
-fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
-    let rest = raw["drop column".len()..].trim();
-    let (cascade, field) = if let Some(field) = strip_keyword_suffix(rest, "cascade") {
-        (true, field.trim())
-    } else if let Some(field) = strip_keyword_suffix(rest, "restrict") {
-        (false, field.trim())
-    } else {
-        (false, rest)
-    };
-    let field = parse_column_reference(field)?;
-    if field.is_empty() {
-        return Err(SqlError::new("DROP COLUMN requires a column name".into()));
-    }
-    Ok(AlterTableOperation::DropColumn { field, cascade })
-}
-
-fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
-    let rest = raw["rename column".len()..].trim();
-    let (from, after_from) = take_leading_name(rest);
-    let from = parse_rename_column_operand(from)?;
-    let rest = after_from.trim_start();
-    let target = super::lexical::pattern_end(rest, 0, "to")
-        .map(|end| &rest[end..])
-        .filter(|target| target.starts_with(char::is_whitespace) || target.starts_with('"'))
-        .ok_or_else(|| SqlError::syntax("RENAME COLUMN requires TO clause".into()))?;
-    let (to, trailing) = take_leading_name(target.trim());
-    if !trailing.is_empty() {
-        return Err(SqlError::syntax(
-            "RENAME COLUMN supports only one target column".into(),
-        ));
-    }
-    let to = parse_rename_column_operand(to)?;
-    Ok(AlterTableOperation::RenameColumn {
-        from: from.field_lookup_key(),
-        to: to.declared_name(),
     })
 }
 

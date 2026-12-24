@@ -11,6 +11,14 @@ use tokio::net::TcpStream;
 pub type Frames = Vec<(u8, Vec<u8>)>;
 pub type Rows = Vec<Vec<Option<String>>>;
 
+/// Rows written as `first:second` separated by spaces.
+#[must_use]
+pub fn text_rows(text: &str) -> Rows {
+    text.split(' ')
+        .map(|row| row.split(':').map(|value| Some(value.to_owned())).collect())
+        .collect()
+}
+
 pub struct WireSession {
     reader: ReadHalf<TcpStream>,
     writer: WriteHalf<TcpStream>,

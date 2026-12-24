@@ -7,7 +7,7 @@ use cassie_runtime::CassieError;
 
 use crate::support_pgwire as wire;
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use crate::support_wire_sessions::{with_wire_fixture, Rows, WireSession};
+use crate::support_wire_sessions::{text_rows as rows, with_wire_fixture, Rows, WireSession};
 
 const MISSING: &str = "42P02";
 
@@ -17,13 +17,6 @@ const TABLE: [&str; 2] = [
 ];
 
 const HELD: &str = "SELECT id, v FROM t ORDER BY id";
-
-/// Rows written as `id:v`.
-fn rows(text: &str) -> Rows {
-    text.split(' ')
-        .map(|row| row.split(':').map(|value| Some(value.to_owned())).collect())
-        .collect()
-}
 
 fn missing_for(statements: &[&str]) -> Vec<Option<String>> {
     vec![Some(MISSING.to_owned()); statements.len()]

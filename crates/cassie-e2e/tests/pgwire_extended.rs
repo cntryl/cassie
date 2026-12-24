@@ -48,6 +48,9 @@ mod column_type_parameters;
 #[path = "pgwire_extended/parameters/missing_values.rs"]
 mod missing_values;
 
+#[path = "pgwire_extended/parameters/utility_values.rs"]
+mod utility_values;
+
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 

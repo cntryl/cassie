@@ -103,6 +103,29 @@ pub(super) fn contexts(
     Ok(contexts)
 }
 
+/// The settings of each column that a condition over `source` searches without
+/// statistics, keyed by the column as written.
+pub(in crate::executor::execution) fn condition_settings(
+    env: &SourceExecutionEnv<'_>,
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    cte_context: &mut CteContext,
+    fields: &SearchFields,
+) -> Result<HashMap<String, SearchContext>, QueryError> {
+    if matches!(source, QuerySource::Join { .. }) {
+        return contexts(env, source, ctes, cte_context, fields, false);
+    }
+    let Some(table) = search_table(env, source, ctes)? else {
+        return Ok(HashMap::new());
+    };
+    let references = fields.references.iter().collect::<Vec<_>>();
+    let context = relation_context(env, (source, &table), cte_context, &references, false)?;
+    Ok(references
+        .into_iter()
+        .map(|reference| (reference.clone(), context.clone()))
+        .collect())
+}
+
 /// The search context of a join condition, which is checked while its
 /// relations are joined.
 pub(in crate::executor::execution) fn join_condition_context(

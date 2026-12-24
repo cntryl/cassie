@@ -164,6 +164,12 @@ relation alone returns, however often the join repeats the row. A join condition
 searches with the same options, except that a CTE's columns use the default
 settings there.
 
+A correlated subquery that compares its own columns with the outer row runs
+once for all outer rows, also when another of its conditions searches for a
+value of the outer row. A condition that needs statistics, such as
+`search_score` or a `'query'` search whose text comes from the outer row, runs
+the subquery once for each outer row instead, which is slow for large tables.
+
 `INSERT`, `UPDATE`, `DELETE` and `MERGE` search each column of their conditions,
 assignments and `RETURNING` items with the same options and statistics, those of
 the target or of the joined relation that has the column. The statistics are

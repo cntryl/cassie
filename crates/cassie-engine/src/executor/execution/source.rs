@@ -32,7 +32,7 @@ mod source_options;
 mod source_pull;
 #[path = "source_search_context.rs"]
 mod source_search_context;
-pub(in crate::executor::execution) use source_search_context::WriteSearch;
+pub(in crate::executor::execution) use source_search_context::{condition_settings, WriteSearch};
 #[path = "source_series.rs"]
 mod source_series;
 #[path = "source_set_function.rs"]

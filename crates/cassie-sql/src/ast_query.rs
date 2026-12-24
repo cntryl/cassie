@@ -16,6 +16,10 @@ pub struct CommonTableExpression<A = ()> {
     pub search: Option<CteSearch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<CteCycle<A>>,
+    /// A copy of an enclosing list's definition, put before a nested query's
+    /// own so that the query can read it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub inherited: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

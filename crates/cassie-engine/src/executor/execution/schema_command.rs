@@ -110,7 +110,8 @@ fn create_view_gated(
         .function_dependency_search_path
         .clone_from(&context.search_path);
 
-    metadata.definition_semantics_version = 1;
+    metadata.definition_semantics_version =
+        cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION;
     cassie
         .midge
         .require_definition_version(metadata.definition_semantics_version)

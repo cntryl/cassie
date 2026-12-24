@@ -233,3 +233,24 @@ fn should_resolve_implicit_qualifiers_of_case_distinct_ctes() {
         );
     }
 }
+
+#[test]
+fn should_hide_an_outer_cte_whose_list_fills_the_name_table() {
+    // Arrange
+    let fixture = started("cte-identity-hidden", CATALOG);
+    let queries = [
+        "WITH a AS (SELECT 1 AS x), b AS (SELECT 2 AS x), c AS (SELECT 3 AS x)
+         SELECT a.x, b.x, c.x, d.x
+         FROM a, b, c, (WITH a AS (SELECT 9 AS x) SELECT x FROM a) d",
+        "WITH a AS (SELECT 1 AS x), b AS (SELECT 2 AS x), c AS (SELECT 3 AS x)
+         SELECT a.x, b.x, c.x, (WITH c AS (SELECT 9 AS x) SELECT x FROM c)
+         FROM a, b, c",
+    ];
+
+    // Act
+    let rows = queries.map(|sql| fixture.rows(sql));
+
+    // Assert
+    let expected = vec![[1, 2, 3, 9].map(Value::Int64).to_vec()];
+    assert_eq!(rows, [expected.clone(), expected]);
+}

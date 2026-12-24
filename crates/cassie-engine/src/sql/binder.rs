@@ -114,10 +114,16 @@ mod cte_field_types;
 mod identity_origin;
 #[path = "binder/initial.rs"]
 mod initial;
+#[path = "binder/outer_refs.rs"]
+mod outer_refs;
+pub(crate) use outer_refs::typed_outer_refs;
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
+#[path = "binder/stored_definitions.rs"]
+mod stored_definitions;
 pub use initial::{bind, bind_with_context};
 pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_types};
+pub(crate) use stored_definitions::{check_projection, is_older_definition_refusal};
 
 #[path = "binder/case_unify.rs"]
 mod case_unify;
@@ -183,6 +189,7 @@ mod whole_row;
 #[path = "binder/with_reach.rs"]
 mod with_reach;
 pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_extension};
+pub(crate) use with_reach::prepared as with_queries_given;
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
 pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_relations};

@@ -162,7 +162,7 @@ pub(super) fn bind_update(
         &mut statement.returning_aliases,
         &qualifier,
     );
-    if joined::update_needs_joined_binding(&statement) {
+    if crate::executor::update_is_joined(&statement) {
         return joined::bind_joined_update(statement, catalog, context);
     }
     normalize_update_alias(&mut statement);
@@ -296,7 +296,7 @@ pub(super) fn bind_delete(
         &mut statement.returning_aliases,
         &qualifier,
     );
-    if joined::delete_needs_joined_binding(&statement) {
+    if crate::executor::delete_is_joined(&statement) {
         return joined::bind_joined_delete(statement, catalog, context);
     }
     if let Some(alias) = statement.alias.take() {

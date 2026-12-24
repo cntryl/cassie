@@ -30,6 +30,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 
 fn register_function(catalog: &Catalog, name: &str, input: DataType) {
     catalog.register_function(FunctionMeta {
+        definition_semantics_version: 0,
         name: name.to_owned(),
         args: vec![FunctionArgMeta {
             name: "value".to_owned(),

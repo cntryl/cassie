@@ -95,12 +95,32 @@ pub fn rewrite_reserved_id_references(plan: &mut LogicalPlan, catalog: &Catalog)
     if let Some(having) = &mut plan.having {
         rewrite_expr(having);
     }
+    // `ORDER BY id` means an output of that name first.
+    let renamed = names_another_output_id(&plan.projection);
     for order in &mut plan.order {
-        rewrite_order_expr(order);
+        let output = matches!(&order.expr, Expr::Column(name) if is_reserved_id(name));
+        if !(renamed && output) {
+            rewrite_order_expr(order);
+        }
     }
     for expr in &mut plan.distinct_on {
         rewrite_expr(expr);
     }
+}
+
+/// Whether the output called `id` is something else than the row identity, as in
+/// `SELECT total AS id`.
+fn names_another_output_id(projection: &[SelectItem]) -> bool {
+    let output = projection.iter().find(|item| match item {
+        SelectItem::Column { alias, .. }
+        | SelectItem::Function { alias, .. }
+        | SelectItem::Expr { alias, .. }
+        | SelectItem::WindowFunction { alias, .. } => alias.as_deref().is_some_and(is_reserved_id),
+        SelectItem::Wildcard => false,
+    });
+    output.is_some_and(
+        |item| !matches!(item, SelectItem::Column { name, .. } if name == ROW_IDENTITY_COLUMN),
+    )
 }
 
 /// Whether a bare `id` reference against `source` means Cassie's reserved

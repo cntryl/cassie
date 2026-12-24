@@ -2,6 +2,7 @@
 mod nested_catalog_sources;
 pub(super) use nested_catalog_sources::{
     resolve_nested_cte_sources, resolve_nested_source, resolve_nested_sources,
+    retain_resolved_relations,
 };
 #[path = "null_safe_comparison.rs"]
 mod null_safe_comparison;
@@ -542,6 +543,7 @@ fn validate_expression(
             let Expr::Function(function) = expression else {
                 unreachable!("function expression matched above")
             };
+            super::stored_definitions::check_function_call(function, catalog, context)?;
             if let Some(width) =
                 validate_function_expression(function, types, catalog, context, true)?
             {

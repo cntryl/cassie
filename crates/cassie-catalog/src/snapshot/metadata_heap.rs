@@ -176,6 +176,7 @@ metadata_heap!(crate::FieldMeta {
 metadata_heap!(cassie_sql::routine_declarations::FunctionArgMeta { name, data_type });
 
 metadata_heap!(cassie_sql::routine_declarations::FunctionMeta {
+    definition_semantics_version,
     name,
     args,
     return_type,
@@ -379,6 +380,7 @@ unit_enum_heap!(
 );
 
 metadata_heap!(cassie_sql::routine_declarations::ProcedureMeta {
+    definition_semantics_version,
     name,
     args,
     body,

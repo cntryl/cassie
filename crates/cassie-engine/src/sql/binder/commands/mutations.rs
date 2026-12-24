@@ -5,6 +5,7 @@
 //! source column under its qualified `relation.column` name; its expressions are
 //! validated against the target joined to that source.
 
+use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
@@ -124,7 +125,12 @@ pub(super) fn bind_mutation_source(
         context,
     )?;
     let mut fields = Vec::new();
-    source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
+    source_leaves(
+        &source.source,
+        &discovered.ctes,
+        (catalog, context),
+        &mut fields,
+    )?;
     if let Some(field) = fields
         .iter()
         .find(|field| field.qualifier.eq_ignore_ascii_case(qualifier))
@@ -173,36 +179,53 @@ pub(super) fn bind_mutation_source(
         .map_or_else(HashSet::new, |schema| {
             super::ambiguity::ambiguous_columns(&schema, &fields)
         });
+    // Later typing reads the written source; have it read the same tables.
+    let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
+    retain_resolved_relations(&mut source.source, &found);
     source.query = Some(Box::new(bound));
     source.fields = fields;
     Ok(JoinedScope { types, ambiguous })
 }
 
+/// `source` with each table under the name that the search path finds.
+fn found_relations(
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    (catalog, context): (&Catalog, &BindingContext),
+) -> Result<QuerySource, CassieError> {
+    let queries = ctes.iter().map(|cte| cte.name.clone()).collect();
+    let mut found = source.clone();
+    resolve_nested_source(&mut found, &queries, catalog, context)?;
+    Ok(found)
+}
+
 fn source_leaves(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
-    catalog: &Catalog,
+    (catalog, context): (&Catalog, &BindingContext),
     out: &mut Vec<MutationSourceField>,
 ) -> Result<(), CassieError> {
+    let found = |source: &QuerySource| found_relations(source, ctes, (catalog, context));
     match source {
         QuerySource::Join { left, right, .. } => {
-            source_leaves(left, ctes, catalog, out)?;
-            source_leaves(right, ctes, catalog, out)
+            source_leaves(left, ctes, (catalog, context), out)?;
+            source_leaves(right, ctes, (catalog, context), out)
         }
         QuerySource::Aliased {
             source: inner,
             alias,
             column_aliases,
         } => {
-            let mut columns = leaf_columns(inner, ctes, catalog)?;
+            let inner = found(inner)?;
+            let mut columns = leaf_columns(&inner, ctes, catalog)?;
             if !column_aliases.is_empty() {
-                columns = listed_columns(inner, columns, column_aliases, ctes, catalog);
+                columns = listed_columns(&inner, columns, column_aliases, ctes, catalog);
             }
             push_leaf(out, alias, columns);
             Ok(())
         }
         QuerySource::Collection(name) => {
-            let columns = leaf_columns(source, ctes, catalog)?;
+            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
             let qualifier = if names_cte(ctes, name) {
                 name.to_string()
             } else {
@@ -217,11 +240,13 @@ fn source_leaves(
             Ok(())
         }
         QuerySource::Subquery { alias, .. } => {
-            let columns = leaf_columns(source, ctes, catalog)?;
+            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
             push_leaf(out, alias, columns);
             Ok(())
         }
-        QuerySource::TableSample { source, .. } => source_leaves(source, ctes, catalog, out),
+        QuerySource::TableSample { source, .. } => {
+            source_leaves(source, ctes, (catalog, context), out)
+        }
         QuerySource::Values { .. } => Err(CassieError::Parse(
             "VALUES in FROM must have an alias".to_string(),
         )),
@@ -476,7 +501,8 @@ pub(super) fn bind_assignments(
                 element_type.as_ref().clone()
             };
         }
-        super::ambiguity::check_expr(expression, &scope.ambiguous, catalog)?;
+        let relations = super::ambiguity::Relations::new(catalog, context);
+        super::ambiguity::check_expr(expression, &scope.ambiguous, &relations)?;
         super::super::boolean_contexts::validate_value(
             expression,
             &scope.types,
@@ -503,7 +529,8 @@ pub(super) fn bind_predicate(
     let Some(predicate) = predicate else {
         return Ok(());
     };
-    super::ambiguity::check_expr(predicate, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_expr(predicate, &scope.ambiguous, &relations)?;
     super::super::boolean_contexts::validate_predicate(
         predicate,
         &scope.types,
@@ -521,7 +548,8 @@ pub(super) fn bind_returning(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    super::ambiguity::check_returning(returning, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_returning(returning, &scope.ambiguous, &relations)?;
     expand_returning_wildcard(returning, target, source);
     for item in returning.iter() {
         scope.types.item(item)?;
@@ -610,7 +638,8 @@ pub(in crate::sql::binder) fn bind_merge(
         statement.returning_aliases.as_ref(),
         true,
     ));
-    super::ambiguity::check_expr(&statement.on, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_expr(&statement.on, &scope.ambiguous, &relations)?;
     super::super::boolean_contexts::validate_predicate(
         &mut statement.on,
         &scope.types,

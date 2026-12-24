@@ -24,6 +24,9 @@ pub struct BindingContext {
     /// The session's temporal view, which resolves a zone-less `timestamptz`
     /// literal written in DDL (a CHECK bound). `None` reads UTC.
     pub temporal: Option<std::sync::Arc<cassie_core::types::extended::temporal::TemporalSession>>,
+    /// The stored definitions of an earlier version that are being checked, the
+    /// outermost first. Empty outside such a check.
+    pub older_definitions: Vec<String>,
 }
 
 impl Default for BindingContext {
@@ -46,6 +49,7 @@ impl BindingContext {
             enforce_database_scope: true,
             unqualified_database: None,
             temporal: None,
+            older_definitions: Vec::new(),
         }
     }
 
@@ -57,6 +61,7 @@ impl BindingContext {
             enforce_database_scope: false,
             unqualified_database: None,
             temporal: None,
+            older_definitions: Vec::new(),
         }
     }
 

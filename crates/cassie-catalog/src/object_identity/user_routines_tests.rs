@@ -22,6 +22,7 @@ fn object_id_of(canonical: &str) -> u64 {
 
 fn register_function(catalog: &Catalog, canonical: &str, arguments: Vec<DataType>) {
     catalog.register_function(FunctionMeta {
+        definition_semantics_version: 0,
         name: canonical.to_string(),
         args: arguments.into_iter().map(argument).collect(),
         return_type: DataType::Int,
@@ -250,6 +251,7 @@ fn should_resolve_a_user_procedure_by_signature() {
     // Arrange
     let catalog = Catalog::new();
     catalog.register_procedure(ProcedureMeta {
+        definition_semantics_version: 0,
         name: canonical("public", "refresh"),
         args: vec![argument(DataType::Text)],
         body: "SELECT 1".to_string(),
@@ -291,6 +293,7 @@ fn should_publish_no_oid_for_a_routine_stored_without_an_identity() {
     // Arrange
     let catalog = Catalog::new();
     catalog.register_function(FunctionMeta {
+        definition_semantics_version: 0,
         name: canonical("public", "legacy"),
         args: vec![argument(DataType::Int)],
         return_type: DataType::Int,

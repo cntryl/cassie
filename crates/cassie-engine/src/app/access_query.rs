@@ -7,6 +7,7 @@ use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, IdentifierPath, MutationSource, QuerySource, SelectItem,
     SelectStatement, TableFunctionForm,
 };
+use crate::sql::binder::cte_bodies::cte_is_modifying;
 use cassie_runtime::CassieError;
 
 /// The `WITH` names in scope where a query is checked. A name that is not here
@@ -121,7 +122,13 @@ impl crate::app::Cassie {
         for cte in ctes {
             match &cte.query {
                 CteQuery::Simple(query) => {
-                    self.authorize_non_admin_statement(session, context, &query.statement, &names)?;
+                    // A data-modifying body holds the definitions it reads.
+                    let seen = if cte_is_modifying(cte) {
+                        WithNames::default()
+                    } else {
+                        names.clone()
+                    };
+                    self.authorize_non_admin_statement(session, context, &query.statement, &seen)?;
                 }
                 CteQuery::Recursive {
                     base, recursive, ..
@@ -138,6 +145,20 @@ impl crate::app::Cassie {
             names = names.adding(&cte.name);
         }
         Ok(names)
+    }
+
+    /// [`Self::authorize_ctes`] for a write with no joined source. Returns the
+    /// names its clauses see: none, since a nested query holds copies of the
+    /// queries it reads.
+    pub(super) fn authorize_write_ctes<'a>(
+        &self,
+        session: &CassieSession,
+        context: &cassie_binder::BindingContext,
+        ctes: &'a [CommonTableExpression],
+        outer: &WithNames<'a>,
+    ) -> Result<WithNames<'a>, CassieError> {
+        self.authorize_ctes(session, context, ctes, outer)?;
+        Ok(WithNames::default())
     }
 
     fn authorize_query_source(

@@ -688,7 +688,7 @@ impl Midge {
 
         let record: crate::catalog::ViewMeta = serde_json::from_slice(&raw)
             .map_err(|error| CassieError::Parse(format!("invalid view metadata: {error}")))?;
-        cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+        cassie_sql::definition_guard::text_version(record.definition_semantics_version)?;
         Ok(Some(record))
     }
 
@@ -713,7 +713,7 @@ impl Midge {
                 if !crate::catalog::relation_belongs_to_database(&record.name, &database) {
                     continue;
                 }
-                cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+                cassie_sql::definition_guard::text_version(record.definition_semantics_version)?;
                 out.push(record);
             }
         }

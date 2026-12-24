@@ -18,7 +18,7 @@ use super::{
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
-use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
@@ -251,6 +251,16 @@ pub(super) fn combined_row(
         Vec::with_capacity(target.schema.fields.len() + source.fields.len() + extras.len() + 1);
     let mut aliases = Vec::new();
     if let Some(row_id) = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN)) {
+        // Without a declared `id` that name reads the row identity, as in a
+        // `SELECT`. A source column `id` comes first for the bare name.
+        if !target.schema.declares_id() {
+            let qualified = format!("{}.{LEGACY_ID_COLUMN}", target.qualifier);
+            aliases.push((qualified.into(), entries.len()));
+            let mut names = source.fields.iter().map(|field| field.column.as_str());
+            if !names.any(|name| name.eq_ignore_ascii_case(LEGACY_ID_COLUMN)) {
+                aliases.push((LEGACY_ID_COLUMN.into(), entries.len()));
+            }
+        }
         entries.push((ROW_IDENTITY_COLUMN.into(), row_id.clone()));
     }
     for field in &target.schema.fields {

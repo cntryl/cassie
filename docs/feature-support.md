@@ -304,7 +304,19 @@ Every stored document carries an internal identity. It is exposed under the rese
 
 A table may declare its own `id` column. When it does, `id` is an ordinary column everywhere: `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, `UPDATE`, `DELETE`, and `ALTER TABLE DROP COLUMN` all resolve the user's stored value. When a table does not declare `id`, a bare `id` reference resolves to the internal identity, which is the long-standing default and the value `SELECT *` returns in its leading column.
 
+In a subquery, a bare `id` is first looked up among declared columns (of tables, derived tables, `WITH` queries, views, table functions and column alias lists), from the innermost query outwards, as PostgreSQL does. So `SELECT 1 FROM child WHERE parent_id = id` under a `parent` that declares `id` compares with `parent.id`. Only when no query in reach declares it does `id` mean the internal identity of the innermost relation; write `_id` or `child.id` to read that identity beside a declared outer `id`. It is refused with `42702` when two relations of the nearest such query declare it, and in `ON CONFLICT DO UPDATE`, where `excluded` has the column too. A derived table or `WITH` query that lists its own `id` beside a `*` passes only the declared columns of that `*`: `(SELECT n.*, 2 AS id FROM n) q` has `n`'s columns and one `id`. A column `"ID"` is another name than `id`.
+
+A view, materialized view, projection or procedure that an earlier version created, and whose subquery would now read another column (by this rule, or because a qualifier means the relation of exactly its name), is refused with `0A000` and named. Drop it and create it again; rows that are already built stay readable.
+
+### Aggregates of an Enclosing Query
+
+An aggregate whose arguments, `FILTER` and `ORDER BY` read only columns of an enclosing query belongs to that query, as in PostgreSQL. It is refused with `42803` where that query takes none: `WHERE`, `JOIN` conditions, `FROM`, `GROUP BY`, `UPDATE SET`, `RETURNING`, `ON CONFLICT`, `MERGE` and `VALUES`. In the select list, `HAVING` and `ORDER BY`, Cassie runs it only over grouping columns, where repeated rows do not change it (`max`, `min`, `avg`, `bool_and`, `bool_or`, `every`, `bit_and`, `bit_or` or `DISTINCT`) and in a subquery without `FROM` or conditions, and refuses the rest with `0A000`. An aggregate with a column of its own subquery, or with no column such as `count(*)`, belongs to that subquery.
+
+A qualifier in a subquery means the relation of exactly that name in the innermost query that has one, so a subquery over `mix` can compare with `"Mix".u` of the query around it. Not covered: a subquery in `INSERT ... RETURNING` whose relation differs only in case from the inserted table.
+
 A column alias list (`FROM t x(a, b)`, `WITH c(a, b) AS (SELECT * ...)`, a view or `CREATE TABLE AS` column list) names the declared columns in order, as in PostgreSQL. The internal identity takes no name from the list, and a `*` over a list does not show it; `_id` still reads it. More names than declared columns are refused with `42P10`.
+
+A view, function, procedure or materialized projection or view created by an older version is refused with `0A000` when one of its column alias lists reads a table without an `id` (or a view that passes its internal identity on), because that list named the identity too and would read other columns now. Drop the object and create it again (`CREATE OR REPLACE` for a function). The rows a materialized projection or view already holds stay readable; only computing them again is refused. Older definitions without such a list are read as before. A column list of a view itself (`CREATE VIEW v(a, b)`) is unaffected.
 
 This resolution is uniform across single-table reads, joins, set operations, derived tables, CTE references, and `INSERT ... SELECT`. A subquery or CTE that projects an explicit `id` output column passes that column to its consumer unchanged.
 

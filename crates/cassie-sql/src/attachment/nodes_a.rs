@@ -154,6 +154,7 @@ impl MapAttachment for CommonTableExpression<()> {
             materialization: self.materialization,
             search: self.search,
             cycle: self.cycle.rebind_attachment::<B>(),
+            inherited: self.inherited,
         }
     }
 }

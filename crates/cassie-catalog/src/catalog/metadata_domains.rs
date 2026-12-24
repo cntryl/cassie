@@ -276,16 +276,23 @@ impl Catalog {
         self.bump_version();
     }
 
+    /// The volatility of the functions called `name`. If schemas hold several of
+    /// the name, the least stable one counts, whichever a call would resolve to.
     #[must_use]
     pub fn function_volatility(&self, name: &str) -> Option<crate::catalog::Volatility> {
+        use crate::catalog::Volatility;
+
         let functions = self.state.objects().functions.read();
-        let mut matching = functions
+        functions
             .values()
-            .filter(|function| name_matches(&function.name, name));
-        let first = matching.next()?;
-        matching
-            .all(|function| function.volatility == first.volatility)
-            .then(|| first.volatility.clone())
+            .filter(|function| name_matches(&function.name, name))
+            .map(|function| &function.volatility)
+            .max_by_key(|volatility| match volatility {
+                Volatility::Immutable => 0,
+                Volatility::Stable => 1,
+                Volatility::Volatile => 2,
+            })
+            .cloned()
     }
 
     #[must_use]

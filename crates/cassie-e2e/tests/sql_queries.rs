@@ -144,6 +144,18 @@ mod sql_type_derived_subquery_columns;
 #[path = "sql_queries/relations/nested_outer_references.rs"]
 mod sql_nested_outer_references;
 
+#[path = "sql_queries/relations/outer_id_references.rs"]
+mod outer_id_references;
+
+#[path = "sql_queries/relations/outer_aggregate_references.rs"]
+mod outer_aggregate_references;
+
+#[path = "sql_queries/relations/declared_id_sources.rs"]
+mod declared_id_sources;
+
+#[path = "sql_queries/relations/case_twin_outer_references.rs"]
+mod case_twin_outer_references;
+
 // Formerly tests/integration_sql_sets.rs.
 #[path = "sql_queries/set_operations/sets.rs"]
 mod integration_sql_sets;
@@ -229,6 +241,9 @@ mod reserved_id_alter_table_shadowing;
 #[path = "sql_queries/ordering/order_by_ordinals.rs"]
 mod order_by_ordinals;
 
+#[path = "sql_queries/ordering/order_by_output_name.rs"]
+mod order_by_output_name;
+
 #[path = "sql_queries/grammar/identifiers/case_resolution.rs"]
 mod identifier_case_resolution;
 
@@ -281,6 +296,15 @@ mod values_cast_controls;
 
 #[path = "sql_queries/relations/column_list_names.rs"]
 mod column_list_names;
+
+#[path = "sql_queries/relations/column_list_rows.rs"]
+mod column_list_rows;
+
+#[path = "sql_queries/relations/older_definitions.rs"]
+mod older_definitions;
+
+#[path = "sql_queries/relations/older_subquery_definitions.rs"]
+mod older_subquery_definitions;
 
 #[path = "sql_queries/joins/qualified_names.rs"]
 mod qualified_join_names;

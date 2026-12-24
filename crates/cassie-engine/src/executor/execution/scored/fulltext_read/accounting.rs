@@ -1,6 +1,4 @@
-use super::{
-    FulltextFilteredReadSpec, FulltextIndexOptions, QueryError, TokenizedFulltextReadDocument,
-};
+use super::{FulltextIndexOptions, QueryError, TokenizedFulltextReadDocument};
 use crate::search::analyzer::AnalyzerConfig;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -56,64 +54,6 @@ pub(in crate::executor::execution::scored) fn persisted_search_context_bytes(
         .saturating_add(6 * search_map_entry_bytes(field))
 }
 
-pub(in crate::executor::execution::scored) fn document_filter_row_bytes(
-    id: &str,
-    payload: &serde_json::Value,
-) -> usize {
-    let payload_entries = payload.as_object().map_or(0, serde_json::Map::len);
-    let inline = payload_entries.saturating_add(1).saturating_mul(
-        std::mem::size_of::<(crate::types::ColumnName, crate::types::Value)>()
-            .saturating_add(2 * std::mem::size_of::<usize>()),
-    );
-    payload.as_object().map_or(inline, |object| {
-        object.iter().fold(
-            inline
-                .saturating_add(crate::types::row_identity::ROW_IDENTITY_COLUMN.len())
-                .saturating_add(id.len()),
-            |bytes, (name, value)| {
-                bytes
-                    .saturating_add(name.len())
-                    .saturating_add(json_retained_bytes(value))
-            },
-        )
-    })
-}
-
-pub(in crate::executor::execution::scored) fn fulltext_result_row_variable_bytes(
-    id: &str,
-    payload: &serde_json::Value,
-    spec: &FulltextFilteredReadSpec,
-) -> usize {
-    let entry_count = spec
-        .columns
-        .len()
-        .saturating_add(spec.snippets.len())
-        .saturating_add(1);
-    let inline = entry_count.saturating_mul(
-        std::mem::size_of::<(crate::types::ColumnName, crate::types::Value)>()
-            .saturating_add(2 * std::mem::size_of::<usize>()),
-    );
-    let columns = spec.columns.iter().fold(inline, |bytes, column| {
-        let value_bytes = if super::is_row_id_column(&column.name) {
-            id.len()
-        } else {
-            super::json_projected_value(payload, &column.name).map_or(0, json_retained_bytes)
-        };
-        bytes
-            .saturating_add(column.output_name.len())
-            .saturating_add(value_bytes)
-    });
-    let snippets = spec.snippets.iter().fold(columns, |bytes, snippet| {
-        let source_bytes = super::json_projected_value(payload, &snippet.field)
-            .and_then(serde_json::Value::as_str)
-            .map_or(0, str::len);
-        bytes
-            .saturating_add(snippet.output_name.len())
-            .saturating_add(source_bytes)
-    });
-    snippets.saturating_add(spec.score_column.len())
-}
-
 fn search_option_bytes(options: &FulltextIndexOptions) -> usize {
     string_key_map_bytes(&options.field_boost)
         .saturating_add(string_key_map_bytes(&options.field_k1))
@@ -134,23 +74,4 @@ fn search_map_entry_bytes(value: &str) -> usize {
         .len()
         .saturating_add(std::mem::size_of::<String>())
         .saturating_add(3 * std::mem::size_of::<usize>())
-}
-
-fn json_retained_bytes(value: &serde_json::Value) -> usize {
-    let inline = std::mem::size_of::<serde_json::Value>();
-    match value {
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-            inline
-        }
-        serde_json::Value::String(value) => inline.saturating_add(value.len()),
-        serde_json::Value::Array(values) => values.iter().fold(inline, |bytes, value| {
-            bytes.saturating_add(json_retained_bytes(value))
-        }),
-        serde_json::Value::Object(values) => values.iter().fold(inline, |bytes, (key, value)| {
-            bytes
-                .saturating_add(std::mem::size_of::<String>())
-                .saturating_add(key.len())
-                .saturating_add(json_retained_bytes(value))
-        }),
-    }
 }

@@ -12,14 +12,12 @@
 
 use crate::midge::fulltext::FulltextRequestReads;
 
-use super::fulltext_read::{
-    self, document_filter_row, document_filter_row_bytes, fulltext_result_row,
-    fulltext_result_row_variable_bytes, PersistedFulltextReadSelection,
-};
+use super::found_rows::{Evaluation, FoundRows};
+use super::fulltext_read::{self, PersistedFulltextReadSelection};
 use super::{
-    filter, order_matches_function_score, BatchRow, BinaryOp, Cassie, CassieSession, CmpOrdering,
-    Expr, FulltextFilteredReadSpec, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
-    SelectItem, SortDirection, Value,
+    order_matches_function_score, BatchRow, BinaryOp, Cassie, CassieSession, CmpOrdering, Expr,
+    FulltextFilteredReadSpec, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError, SelectItem,
+    SortDirection, Value,
 };
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -253,13 +251,17 @@ pub(super) fn execute_ranked_filtered_top_k(
     }
     matched.sort_by(rank_order);
 
-    let context = PageContext {
-        cassie,
+    let evaluation = Evaluation {
         session,
         user_functions,
         params,
+        controls,
+    };
+    let context = PageContext {
+        cassie,
         spec,
         persisted: &persisted,
+        found: &FoundRows::new(cassie, read, evaluation)?,
         controls,
     };
     let Some((rows, row_fetches)) = collect_page(&context, matched)? else {
@@ -283,11 +285,9 @@ pub(super) fn execute_ranked_filtered_top_k(
 
 struct PageContext<'a> {
     cassie: &'a Cassie,
-    session: Option<&'a CassieSession>,
-    user_functions: &'a HashMap<String, FunctionMeta>,
-    params: &'a [Value],
     spec: &'a RankedFilteredTopKSpec,
     persisted: &'a fulltext_read::PersistedFulltextRead,
+    found: &'a FoundRows<'a>,
     controls: &'a QueryExecutionControls,
 }
 
@@ -299,11 +299,9 @@ fn collect_page(
 ) -> Result<Option<(Vec<BatchRow>, usize)>, QueryError> {
     let PageContext {
         cassie,
-        session,
-        user_functions,
-        params,
         spec,
         persisted,
+        found,
         controls,
     } = *context;
     let read = &spec.read;
@@ -336,31 +334,15 @@ fn collect_page(
         let payload = fetched
             .as_ref()
             .map_or(&no_payload, |(document, _memory)| &document.payload);
-        if let Some(residual) = &read.residual_filter {
-            let _residual_memory =
-                controls.reserve_query_memory(document_filter_row_bytes(id, payload))?;
-            let candidate_row = document_filter_row(id, payload);
-            if filter::filter_rows(
-                vec![candidate_row],
-                residual,
-                params,
-                None,
-                user_functions,
-                session,
-            )?
-            .is_empty()
-            {
-                continue;
-            }
+        if !found.keeps(id, payload)? {
+            continue;
         }
         if skipped < read.offset {
             skipped += 1;
             continue;
         }
-        rows.try_push_with(
-            fulltext_result_row_variable_bytes(id, payload, read),
-            || fulltext_result_row(id, payload, score, read, (&persisted.search, &analyzer)),
-        )?;
+        let highlight = (&persisted.search, &analyzer);
+        found.push(&mut rows, (id, payload), score, highlight)?;
     }
     let (rows, _output_memory) = rows.into_parts();
     Ok(Some((rows, row_fetches)))

@@ -32,7 +32,9 @@ pub use composite_arrays::from_text as composite_array_from_text;
 #[doc(hidden)]
 pub use composite_arrays::typed_records as composite_array_records;
 mod conversion;
-pub(crate) use conversion::{identifier_scratch_bytes, own_document, own_proven_document};
+pub(crate) use conversion::{
+    identifier_scratch_bytes, own_document, own_payload, own_proven_document,
+};
 mod field_lookup;
 mod ordered_projection_accounting;
 mod row_template;

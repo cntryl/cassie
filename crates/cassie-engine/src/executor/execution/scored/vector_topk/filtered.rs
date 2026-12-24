@@ -12,7 +12,7 @@ use cassie_executor::retrieval::ranked_candidate::RankedCandidate;
 use std::collections::BinaryHeap;
 use std::time::Instant;
 
-use super::super::fulltext_read::{document_filter_row, document_filter_row_bytes};
+use super::super::found_rows::{ConditionRows, Evaluation};
 use super::super::vector_filtered::ann::{
     eligible_ann_candidates, AnnEligible, AnnOutcome, AnnRequest,
 };
@@ -24,7 +24,7 @@ use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVect
 use super::diagnostics::source_generation_matches;
 use super::exact::validate_exact_vector;
 use super::{
-    adaptive_candidate_decision, filter, record_adaptive_candidate_decision, vector_from_json,
+    adaptive_candidate_decision, record_adaptive_candidate_decision, vector_from_json,
     vector_prefilter_supported, BatchRow, Cassie, CassieSession, Expr, FunctionMeta, HashMap,
     LogicalPlan, QueryError, SortDirection, Value, VectorDistanceTopKSpec, VectorTopKShape,
 };
@@ -47,6 +47,7 @@ struct Context<'a> {
     cassie: &'a Cassie,
     spec: &'a VectorDistanceTopKSpec,
     request: &'a FilteredVectorRequest<'a>,
+    condition: &'a ConditionRows<'a>,
 }
 
 struct Reranked {
@@ -100,10 +101,17 @@ pub(super) fn execute_filtered_vector_top_k(
         },
     )?;
     let selection = select_strategy(subset.ids.len(), top_needed, adaptive_max, ann.is_some());
+    let evaluation = Evaluation {
+        session: request.session,
+        user_functions: request.user_functions,
+        params: request.params,
+        controls: request.controls,
+    };
     let context = Context {
         cassie,
         spec,
         request,
+        condition: &ConditionRows::new(Some(request.filter_expr), Some(&schema), evaluation)?,
     };
     let mut work = FilteredVectorWork {
         eligible_subset: subset.ids.len(),
@@ -179,6 +187,7 @@ fn filtered_ann(
         cassie,
         spec,
         request,
+        ..
     } = *context;
     let outcome = eligible_ann_candidates(&AnnRequest {
         cassie,
@@ -253,6 +262,7 @@ fn rerank<'a>(
         cassie,
         spec,
         request,
+        condition,
     } = *context;
     let controls = request.controls;
     let top_needed = spec.top_needed();
@@ -273,17 +283,7 @@ fn rerank<'a>(
         work.row_fetches = work.row_fetches.saturating_add(1);
         let (document, _document_memory) = document.into_parts();
         let payload = &document.payload;
-        let _row_memory = controls.reserve_query_memory(document_filter_row_bytes(id, payload))?;
-        if filter::filter_rows(
-            vec![document_filter_row(id, payload)],
-            request.filter_expr,
-            request.params,
-            None,
-            request.user_functions,
-            request.session,
-        )?
-        .is_empty()
-        {
+        if !condition.holds(id, payload)? {
             continue;
         }
         let Some(value) = payload

@@ -68,7 +68,7 @@ pub(crate) fn own_document(
 }
 
 /// As [`own_document`], keeping the payload borrowed.
-fn own_payload(
+pub(crate) fn own_payload(
     id: &str,
     payload: &serde_json::Value,
     rows: &RowTemplate,

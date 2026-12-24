@@ -1,8 +1,32 @@
 use crate::ast::TableSampleMethod;
 
-use super::{Expr, SqlError};
+use super::{Expr, QuerySource, SqlError};
 
-pub(super) fn parse_table_sample_clause(
+/// Parses `relation [[AS] alias] TABLESAMPLE ...`, the order of PostgreSQL, from
+/// `raw`, whose `TABLESAMPLE` keyword is at `keyword`. The alias may also follow
+/// the clause.
+pub(super) fn parse_sampled_source(
+    raw: &str,
+    keyword: (usize, usize),
+) -> Result<QuerySource, SqlError> {
+    let (position, end) = keyword;
+    let (path, alias) = super::super::identifiers::parse_relation_path_prefix(&raw[..position])?;
+    let alias = super::super::lexical::trim_separators(alias);
+    let (method, rate, repeatable, alias_tail) = parse_table_sample_clause(&raw[end..])?;
+    if !alias.is_empty() && !alias_tail.is_empty() {
+        return Err(SqlError::syntax("a sampled table takes one alias".into()));
+    }
+    let source = QuerySource::TableSample {
+        source: Box::new(QuerySource::Collection(path)),
+        method,
+        rate,
+        repeatable,
+    };
+    let alias = if alias.is_empty() { alias_tail } else { alias };
+    super::relation_alias::parse(source, alias)
+}
+
+fn parse_table_sample_clause(
     raw: &str,
 ) -> Result<(TableSampleMethod, Expr, Option<Expr>, &str), SqlError> {
     let raw = super::super::lexical::trim_separators(raw);

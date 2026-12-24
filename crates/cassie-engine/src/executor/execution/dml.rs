@@ -6,6 +6,7 @@ use super::{
     HashMap, InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::SqlArray;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 
@@ -95,6 +96,12 @@ pub(super) fn value_to_json_for_field(
     data_type: &DataType,
     session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
+    if let Value::Array(array) = value {
+        if let Some(documents) = document_elements(field, array, data_type, session)? {
+            return value_to_json(&Value::Array(documents));
+        }
+    }
+
     if let Value::String(text) = value {
         if let Some(stored) = assigned_text(text, data_type, session)? {
             return Ok(serde_json::Value::String(stored));
@@ -167,6 +174,40 @@ pub(super) fn value_to_json_for_field(
     }
 
     value_to_json(value)
+}
+
+/// The array that a `json[]` or `jsonb[]` column stores for `array`: an element
+/// given as text is its document, as a `JSONB` column stores it. `None` for a
+/// column of another type.
+fn document_elements(
+    field: &str,
+    array: &SqlArray,
+    data_type: &DataType,
+    session: Option<&CassieSession>,
+) -> Result<Option<SqlArray>, QueryError> {
+    let DataType::Array(element_type) = data_type.flattened() else {
+        return Ok(None);
+    };
+    let mut element_type = element_type.flattened();
+    while let DataType::Array(inner) = element_type {
+        element_type = inner.flattened();
+    }
+    if !element_type.is_json() {
+        return Ok(None);
+    }
+    let elements = array
+        .elements()
+        .iter()
+        .map(|element| match element {
+            Value::String(_) => {
+                value_to_json_for_field(field, element, element_type, session).map(Value::Json)
+            }
+            other => Ok(other.clone()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    SqlArray::new(array.dimensions().to_vec(), elements)
+        .map(Some)
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
 /// The stored spelling of `text` assigned to a column of `data_type`, read

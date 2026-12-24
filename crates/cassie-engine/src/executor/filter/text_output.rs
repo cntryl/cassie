@@ -5,7 +5,21 @@
 use crate::types::extended::temporal::TemporalSession;
 use crate::types::{DataType, SqlArray};
 
-use super::{temporal, EvalContext, Expr, FunctionCall, RowAccess, Value};
+use super::{temporal, EvalContext, Expr, FunctionCall, RowAccess, ScalarValue, Value};
+
+/// The text of a value that is not NULL, as a cast to `text` in the default
+/// session gives it.
+pub(super) fn cast_to_text(value: &ScalarValue) -> Option<String> {
+    match value {
+        ScalarValue::Bool(value) => Some(value.to_string()),
+        ScalarValue::Int(value) => Some(value.to_string()),
+        ScalarValue::Float(value) => Some(crate::types::float_text::format(*value)),
+        ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
+        ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
+        ScalarValue::Typed(value) => Some(value.text()),
+        ScalarValue::Null => None,
+    }
+}
 
 /// Replaces each argument that the function `name` writes out with its text.
 /// NULL stays NULL. The format string and the separator stay as they are,
@@ -20,6 +34,10 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
     let skipped = match name {
         "concat" | "quote_nullable" => 0,
         "concat_ws" | "format" => 1,
+        "array_to_string" => {
+            render_documents(function, row, context, args);
+            return;
+        }
         _ => return,
     };
     // `quote_nullable` quotes the cast to text, which spells a boolean out.
@@ -47,6 +65,42 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
         };
         let declared = declared.as_ref().map(DataType::flattened);
         *value = Value::String(output(value, declared, session));
+    }
+}
+
+/// `array_to_string` writes a `jsonb` element as `jsonb` is written.
+fn render_documents<R: RowAccess + ?Sized>(
+    function: &FunctionCall,
+    row: &R,
+    context: EvalContext<'_>,
+    args: &mut [Value],
+) {
+    let (Some(expression), Some(Value::Array(array))) = (function.args.first(), args.first_mut())
+    else {
+        return;
+    };
+    if !array
+        .elements()
+        .iter()
+        .any(|element| matches!(element, Value::Json(_)))
+    {
+        return;
+    }
+    let declared =
+        crate::executor::array_order::expression_type(row, expression, context.user_functions);
+    let mut element_type = declared.as_ref().map(DataType::flattened);
+    while let Some(DataType::Array(inner)) = element_type {
+        element_type = Some(inner.flattened());
+    }
+    if element_type != Some(&DataType::Jsonb) {
+        return;
+    }
+    for element in array.elements_mut() {
+        if let Value::Json(document) = element {
+            if let Ok(text) = crate::types::jsonb_format::format(document) {
+                *element = Value::String(text);
+            }
+        }
     }
 }
 

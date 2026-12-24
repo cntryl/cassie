@@ -252,6 +252,13 @@ fn compare_elements(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
         (Value::Json(left), Value::Json(right)) => {
             super::json_order::compare(&left.to_string(), &right.to_string())
         }
+        // A document that an expression gave can still be its text.
+        (Value::Json(left), Value::String(right)) => {
+            super::json_order::compare(&left.to_string(), right)
+        }
+        (Value::String(left), Value::Json(right)) => {
+            super::json_order::compare(left, &right.to_string())
+        }
         (Value::Int64(_) | Value::Float64(_), Value::Int64(_) | Value::Float64(_)) => {
             crate::executor::semantic::compare_numeric_values(left, right)
         }
@@ -263,7 +270,8 @@ fn compare_elements(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
 /// whatever their scale, and JSON documents as `jsonb`.
 pub(in crate::executor::filter) fn same_element(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Json(_), Value::Json(_)) => {
+        (Value::Json(_), Value::Json(_) | Value::String(_))
+        | (Value::String(_), Value::Json(_)) => {
             compare_elements(left, right).is_some_and(std::cmp::Ordering::is_eq)
         }
         _ => crate::types::semantic::compare_values(left, right).is_eq(),

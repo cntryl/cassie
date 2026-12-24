@@ -395,3 +395,6 @@ mod pattern_extraction;
 
 #[path = "sql_queries/joins/whole_row_conditions.rs"]
 mod join_whole_rows;
+
+#[path = "sql_queries/types/arrays/jsonb_elements.rs"]
+mod array_jsonb_elements;

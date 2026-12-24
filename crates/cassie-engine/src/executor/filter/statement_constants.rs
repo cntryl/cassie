@@ -51,7 +51,7 @@ pub(crate) fn statement_constant(
     if let Some(constant) = constant {
         return Ok(Some((constant.into_value(), memory)));
     }
-    if !calls_stable_function(expression) {
+    if !calls_stable_function(expression) || builds_documents(expression) {
         return Ok(None);
     }
     let mut operands = Vec::new();
@@ -97,6 +97,12 @@ pub(crate) fn statement_constant(
         super::constant_scalar_with_parameters(&applied, &operands, controls)?;
     memory.absorb(value_memory);
     Ok(value.map(|value| (value.into_value(), memory)))
+}
+
+/// A `jsonb` array keeps the kind of its elements only when it is evaluated as
+/// written, not from the values of its operands.
+fn builds_documents(expression: &Expr) -> bool {
+    matches!(expression, Expr::Function(call) if super::document_elements::builds_documents(call))
 }
 
 fn calls_stable_function(expression: &Expr) -> bool {

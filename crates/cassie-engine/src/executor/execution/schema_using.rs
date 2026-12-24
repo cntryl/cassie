@@ -319,7 +319,7 @@ impl Context<'_> {
                 .iter()
                 .flat_map(|(_, rows)| rows.as_slice().iter().map(|(_, payload)| payload)),
         );
-        let indexes = self.indexes_with_type(table, field, data_type, payloads)?;
+        let indexes = self.indexes_with_type(table, field, data_type, &payloads)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
@@ -367,7 +367,7 @@ impl Context<'_> {
         table: &str,
         field: &str,
         data_type: &DataType,
-        payloads: impl Iterator<Item = &'a serde_json::Value> + Clone,
+        payloads: &(impl Iterator<Item = &'a serde_json::Value> + Clone),
     ) -> Result<Vec<IndexMeta>, QueryError> {
         let catalog = &self.cassie.catalog;
         let mut indexes = catalog.list_indexes(table);

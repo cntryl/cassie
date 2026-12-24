@@ -764,12 +764,12 @@ pub(super) fn expand_star(
     if spaces.is_empty() {
         return Ok(());
     }
-    let single = !matches!(select.source, QuerySource::Join { .. });
     let has_declared_id = declares_id(&spaces);
     let mut projection = Vec::new();
     for item in std::mem::take(&mut select.projection) {
         if matches!(item, SelectItem::Wildcard) {
-            expand_wildcard(&mut projection, &spaces, single, has_declared_id);
+            // Qualified names, as `relation.*` binds them.
+            expand_wildcard(&mut projection, &spaces, false, has_declared_id);
         } else {
             projection.push(item);
         }

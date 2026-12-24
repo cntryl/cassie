@@ -3,6 +3,7 @@
 
 use cassie::app::Cassie;
 use cassie::types::Value;
+use cassie_storage::adapter::set_field_add_failure_point;
 
 use super::support_sql::{data_dir, use_local_storage};
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
@@ -11,6 +12,8 @@ const BOTH: &str = "CREATE TABLE c (pid INT REFERENCES p(id), \
                     FOREIGN KEY (pid) REFERENCES q(id))";
 const FIRST: &str = "c_pid_foreign_key";
 const SECOND: &str = "c_pid_foreign_key1";
+/// The same key two times, once with a name.
+const EQUAL: &str = "CREATE TABLE c (pid INT CONSTRAINT k1 REFERENCES p(id) REFERENCES p(id))";
 
 fn parents(label: &str, child: &[&str]) -> SqlFixture {
     let mut setup = vec![
@@ -426,6 +429,178 @@ fn should_keep_both_keys_after_a_restart() {
     // Assert
     assert!(only_in_p.is_err());
     assert!(only_in_q.is_err());
+    drop(session);
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn should_keep_an_equal_key_that_has_no_name() {
+    // Arrange
+    let declarations: [&[&str]; 4] = [
+        &[EQUAL],
+        &["CREATE TABLE c (pid INT CONSTRAINT k1 REFERENCES p(id), \
+           FOREIGN KEY (pid) REFERENCES p(id))"],
+        &[
+            "CREATE TABLE c (pid INT, CONSTRAINT k1 FOREIGN KEY (pid) REFERENCES p(id), \
+           FOREIGN KEY (pid) REFERENCES p(id))",
+        ],
+        &[
+            "CREATE TABLE c (n INT)",
+            "ALTER TABLE c ADD COLUMN pid INT CONSTRAINT k1 REFERENCES p(id) REFERENCES p(id)",
+        ],
+    ];
+
+    for (index, declared) in declarations.iter().enumerate() {
+        let fixture = parents(&format!("keys-equal-{index}"), declared);
+
+        // Act
+        let listed = keys(&fixture);
+        fixture
+            .execute("ALTER TABLE c DROP CONSTRAINT k1")
+            .expect("drop");
+        let forbidden = fixture.execute("INSERT INTO c (pid) VALUES (4)");
+
+        // Assert
+        assert_eq!(listed, names(&[FIRST, "k1"]), "{declared:?}");
+        assert_eq!(keys(&fixture), names(&[FIRST]), "{declared:?}");
+        assert_eq!(
+            forbidden.expect_err("no row 4 in p").sql_state(),
+            "23503",
+            "{declared:?}"
+        );
+    }
+}
+
+#[test]
+fn should_number_an_equal_key_when_neither_has_a_name() {
+    // Arrange
+    let fixture = parents("keys-equal-unnamed", &[]);
+
+    // Act
+    fixture
+        .execute("CREATE TABLE c (pid INT REFERENCES p(id) REFERENCES p(id))")
+        .expect("create");
+
+    // Assert
+    assert_eq!(keys(&fixture), names(&[FIRST, SECOND]));
+}
+
+// Control: passes without the fix as well.
+#[test]
+fn should_keep_the_equal_key_that_is_declared_after_one_without_a_name() {
+    // Arrange
+    let fixture = parents(
+        "keys-equal-reverse",
+        &["CREATE TABLE c (pid INT REFERENCES p(id) CONSTRAINT k1 REFERENCES p(id))"],
+    );
+
+    // Act
+    let listed = keys(&fixture);
+    fixture
+        .execute("ALTER TABLE c DROP CONSTRAINT k1")
+        .expect("drop");
+
+    // Assert
+    assert_eq!(listed, names(&[FIRST, "k1"]));
+    assert!(refused_by(&fixture, "INSERT INTO c VALUES (4)", FIRST));
+}
+
+#[test]
+fn should_run_the_action_of_two_equal_keys_once_for_each_row() {
+    // Arrange
+    let equal = |actions: &str| {
+        format!(
+            "CREATE TABLE c (n INT, pid INT DEFAULT 2 \
+             CONSTRAINT k1 REFERENCES p(id) {actions} REFERENCES p(id) {actions})"
+        )
+    };
+    let row =
+        |n: i64, pid: Option<i64>| vec![Value::Int64(n), pid.map_or(Value::Null, Value::Int64)];
+    let delete = "DELETE FROM p WHERE id = 1";
+    let update = "UPDATE p SET id = 9 WHERE id = 1";
+    let cases = [
+        ("ON DELETE CASCADE", delete, vec![row(8, Some(3))]),
+        (
+            "ON DELETE SET NULL",
+            delete,
+            vec![row(7, None), row(8, Some(3))],
+        ),
+        (
+            "ON DELETE SET DEFAULT",
+            delete,
+            vec![row(7, Some(2)), row(8, Some(3))],
+        ),
+        (
+            "ON UPDATE CASCADE",
+            update,
+            vec![row(7, Some(9)), row(8, Some(3))],
+        ),
+    ];
+
+    for (index, (actions, statement, left)) in cases.into_iter().enumerate() {
+        let table = equal(actions);
+        let fixture = parents(
+            &format!("keys-equal-action-{index}"),
+            &[&table, "INSERT INTO c VALUES (7, 1), (8, 3)"],
+        );
+
+        // Act
+        let changed = fixture.execute(statement).expect(statement);
+
+        // Assert
+        assert_eq!(keys(&fixture), names(&[FIRST, "k1"]), "{actions}");
+        assert!(changed.command().ends_with(" 1"), "{actions}");
+        assert_eq!(
+            fixture.rows("SELECT n, pid FROM c ORDER BY n"),
+            left,
+            "{actions}"
+        );
+    }
+}
+
+#[test]
+fn should_list_the_equal_keys_of_a_resumed_column_once() {
+    // Arrange
+    let fixture = parents("keys-equal-resumed", &["CREATE TABLE c (n INT)"]);
+    let add = "ALTER TABLE c ADD COLUMN IF NOT EXISTS pid INT \
+               CONSTRAINT k1 REFERENCES p(id) REFERENCES p(id)";
+
+    // Act
+    set_field_add_failure_point(true);
+    let interrupted = fixture.execute(add);
+    set_field_add_failure_point(false);
+    fixture.execute(add).expect("resume");
+
+    // Assert
+    assert!(interrupted.is_err());
+    assert_eq!(keys(&fixture), names(&[FIRST, "k1"]));
+}
+
+#[test]
+fn should_keep_an_equal_key_after_a_restart() {
+    // Arrange
+    use_local_storage();
+    let path = data_dir("keys-equal-restart");
+    let cassie = Cassie::new_with_data_dir(&path).expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for sql in ["CREATE TABLE p (id INT PRIMARY KEY)", EQUAL] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let reopened = Cassie::new_with_data_dir(&path).expect("reopen");
+    reopened.startup().expect("restart");
+    let session = reopened.create_session("tester", None);
+    let dropped = reopened.execute_sql(&session, "ALTER TABLE c DROP CONSTRAINT k1", vec![]);
+    let forbidden = reopened.execute_sql(&session, "INSERT INTO c VALUES (4)", vec![]);
+
+    // Assert
+    assert!(dropped.is_ok());
+    assert_eq!(forbidden.expect_err("empty parent").sql_state(), "23503");
     drop(session);
     drop(reopened);
     let _ = std::fs::remove_dir_all(path);

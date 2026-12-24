@@ -551,11 +551,11 @@ fn should_check_the_tables_of_a_function_a_write_calls() {
                 )
             };
             contended.admin(&revoke).await;
-            let mut writer = contended
+            let mut idle = contended
                 .fixture
                 .connect_as(ROLE, test_root_password())
                 .await;
-            let before = wire::error_code(&writer.frames(write).await);
+            let before = wire::error_code(&idle.frames(write).await);
             contended.admin(&grant).await;
             outcomes.push((write, during, before));
         }

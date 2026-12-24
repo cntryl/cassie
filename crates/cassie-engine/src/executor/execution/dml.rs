@@ -1,9 +1,9 @@
 use super::dml_referential_actions;
 use super::{
     aggregate, batch, check_timeout, command_output, execute_plan, exists_projection, filter,
-    projection, resolve_exists_expr, scan, settle_batches, BatchRow, Cassie, CassieSession,
-    CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr, FieldMeta, FunctionMeta,
-    HashMap, InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
+    projection, scan, settle_batches, BatchRow, Cassie, CassieSession, CollectionSchema,
+    CteContext, DataType, ExistsResolutionContext, Expr, FieldMeta, FunctionMeta, HashMap,
+    InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::controls::QueryExecutionControls;

@@ -577,6 +577,8 @@ fn base_identity(source: &QuerySource, catalog: &Catalog, scope: &CteScope<'_>) 
 
 #[path = "alias_nested.rs"]
 mod nested;
+#[path = "order_output_names.rs"]
+pub(super) mod order_outputs;
 #[path = "relation_row.rs"]
 mod relation_row;
 #[path = "alias_scope.rs"]

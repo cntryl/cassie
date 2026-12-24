@@ -92,3 +92,64 @@ fn should_read_listed_columns_by_position_over_the_wire() {
     assert_eq!(repeated, text(["1", "7"]));
     assert_eq!(qualified, text(["7", "ann"]));
 }
+
+#[test]
+fn should_type_parameters_by_the_listed_column() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for sql in SETUP {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("setup sql");
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let queries: [(&str, &str); 9] = [
+        ("SELECT a, b FROM n1 x(a, b) WHERE x.a = $1", "1"),
+        ("SELECT a, u FROM n1 x(a) WHERE a = $1", "1"),
+        (
+            "SELECT a, b FROM (SELECT * FROM n1) x(a, b) WHERE a = $1",
+            "1",
+        ),
+        (
+            "WITH c(a, b) AS (SELECT * FROM n1) SELECT a, b FROM c WHERE a = $1",
+            "1",
+        ),
+        (
+            "WITH c AS (SELECT * FROM n1) SELECT a, b FROM c y(a, b) WHERE a = $1",
+            "1",
+        ),
+        (
+            "SELECT a, b FROM n1 x(a, b) JOIN i1 ON i1.id = x.b WHERE a = $1",
+            "1",
+        ),
+        (
+            "SELECT s.a, s.b FROM (SELECT a, b FROM n1 x(a, b)) s WHERE s.a = $1",
+            "1",
+        ),
+        ("SELECT a, b FROM n1 x(a, b) WHERE a IN ($1, 5)", "1"),
+        ("SELECT b, a FROM i1 x(a, b) WHERE b = $1", "ann"),
+    ];
+
+    // Act
+    let answers = runtime.block_on(async {
+        let server = support::spawn_server(cassie).await;
+        let mut answers = Vec::new();
+        for (sql, param) in queries {
+            answers.push((sql, answer(server.addr, sql, &[param]).await));
+        }
+        server.stop().await;
+        answers
+    });
+
+    // Assert
+    for (index, (sql, found)) in answers.into_iter().enumerate() {
+        let values = if index == 8 { ["ann", "7"] } else { ["1", "7"] };
+        let row = values.map(|v| Some(v.to_owned())).to_vec();
+        assert_eq!(found, (None, vec![row]), "{sql}");
+    }
+}

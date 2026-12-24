@@ -252,3 +252,31 @@ fn should_keep_the_type_of_a_listed_id_beside_a_join() {
     );
     assert_eq!(compared, vec![vec![Value::String("ann".to_owned())]]);
 }
+
+#[test]
+fn should_show_only_the_declared_columns_of_a_listed_with_query() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-listed-star", IDENTITY_SETUP);
+    fixture.rows("CREATE TABLE n2 (k INT PRIMARY KEY, c INT)");
+    fixture.rows("INSERT INTO n2 VALUES (7, 3)");
+    let joined = "SELECT * FROM n1 p LEFT JOIN n2 q ON q.k = p.u";
+
+    // Act
+    let single = fixture.rows("WITH q(a, b) AS (SELECT * FROM n1) SELECT * FROM q ORDER BY a");
+    let short = fixture.rows("WITH q(a) AS (SELECT * FROM n1) SELECT * FROM q ORDER BY a");
+    let outer = fixture.rows(&format!(
+        "WITH q(a, b, c, d) AS ({joined}) SELECT * FROM q ORDER BY a"
+    ));
+    let relisted = fixture.rows(&format!(
+        "WITH w AS ({joined}) SELECT * FROM w q(a, b, c) ORDER BY a"
+    ));
+
+    // Assert
+    let mut first = ints(&[1, 7, 7, 3]);
+    let mut second = ints(&[2, 8]);
+    second.extend([Value::Null, Value::Null]);
+    assert_eq!(single, vec![ints(&[1, 7]), ints(&[2, 8])]);
+    assert_eq!(short, vec![ints(&[1, 7]), ints(&[2, 8])]);
+    assert_eq!(outer, vec![first.clone(), second.clone()]);
+    assert_eq!(relisted, vec![std::mem::take(&mut first), second]);
+}

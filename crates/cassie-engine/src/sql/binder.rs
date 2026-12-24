@@ -202,7 +202,7 @@ mod validation;
 mod wildcard;
 
 use cassie_binder::BindingContext;
-pub(crate) use column_list::hidden_output_positions;
+pub(crate) use column_list::{hidden_output_positions, written_ctes, written_list};
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,

@@ -20,14 +20,18 @@ pub(super) fn columns(
     let mut fields = all_columns(source, aliases, catalog, scope)?;
     if !aliases.is_empty() && aliases.len() == fields.len() {
         let identities = match source {
-            QuerySource::Cte(name) => scope.get(name).map(|binding| &binding.identities),
-            _ => None,
+            QuerySource::Cte(name) => scope
+                .get(name)
+                .map_or_default(|binding| binding.identities.clone()),
+            QuerySource::Subquery { select, .. } => {
+                super::identity_origin::select_positions(select, fields.len(), scope, catalog)
+            }
+            _ => Vec::new(),
         };
         let mut index = 0;
         fields.retain(|(_, physical)| {
-            let hidden = aliases[index] == "_id"
-                && (physical == "_id"
-                    || identities.is_some_and(|identities| identities.contains(&index)));
+            let hidden =
+                aliases[index] == "_id" && (physical == "_id" || identities.contains(&index));
             index += 1;
             !hidden
         });

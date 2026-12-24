@@ -51,7 +51,7 @@ pub(super) fn bind_select_with_lateral_fields(
 
     super::values::validate_aliases(&select.source)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
-    super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context);
+    super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context)?;
     super::aliases::allocate_scope(&mut select, catalog, &scope)?;
     let source = bind_query_source_with_lateral_fields(
         select.source.clone(),

@@ -88,7 +88,9 @@ pub(super) fn infer_source_schemas(
             )?;
             preserve_alias_identity(source, catalog, &mut lookup);
             let lookup = qualify_schema(&lookup, &cassie_binder::aliases::qualifier(alias));
-            for (field, alias) in output.fields.iter_mut().zip(column_aliases) {
+            let listed =
+                super::super::column_list::written_list(source, column_aliases, &[], catalog);
+            for (field, alias) in output.fields.iter_mut().zip(&listed) {
                 field.name.clone_from(alias);
             }
             SourceSchemas { output, lookup }

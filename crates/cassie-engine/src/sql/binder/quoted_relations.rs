@@ -7,6 +7,8 @@
 use super::{BindingContext, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{IdentifierComponent, IdentifierPath};
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::CassieError;
+use std::cell::OnceCell;
 
 /// A joined table under its exact name.
 struct Relation {
@@ -23,24 +25,30 @@ struct Joined {
     /// The names of all joined relations.
     names: Vec<String>,
     quoted: Vec<Relation>,
+    /// A qualifier that names no joined table as it is spelled.
+    refused: OnceCell<String>,
 }
 
 /// Joins each table of `select` whose name needs quotes under that name, and
 /// writes the references to it with it.
+///
+/// # Errors
+///
+/// Returns an error for a qualifier that differs from such a name in case.
 pub(super) fn alias_quoted_tables(
     select: &mut SelectStatement,
     catalog: &Catalog,
     scope: &CteScope<'_>,
     context: &BindingContext,
-) {
+) -> Result<(), CassieError> {
     if !matches!(select.source, QuerySource::Join { .. }) {
-        return;
+        return Ok(());
     }
     let mut joined = Joined::default();
     names_of(&select.source, scope, &mut joined.names);
     wrap(&mut select.source, catalog, scope, context, &mut joined);
     if joined.quoted.is_empty() {
-        return;
+        return Ok(());
     }
     rewrite_conditions(&mut select.source, &joined);
     for item in &mut select.projection {
@@ -80,6 +88,11 @@ pub(super) fn alias_quoted_tables(
     for order in &mut select.order {
         rewrite(&mut order.expr, &joined);
     }
+    joined.refused.get().map_or(Ok(()), |qualifier| {
+        Err(CassieError::Planner(format!(
+            "unknown relation qualifier '{qualifier}'"
+        )))
+    })
 }
 
 /// The local name of a table that is read from the catalog.
@@ -188,6 +201,13 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
     };
     // A relation of exactly that name is meant before one that differs in case.
     let exact = joined.names.iter().any(|other| other == table);
+    // The alias is the folded name, which is not the name of the table: the
+    // parser drops the quotes of a lower case qualifier, so `mix` and `"mix"`
+    // arrive alike, and neither names `"Mix"`.
+    if !exact && joined.quoted.iter().any(|relation| relation.alias == table) {
+        let _ = joined.refused.set(table.to_owned());
+        return;
+    }
     let mut found = joined.quoted.iter().filter(|relation| {
         if exact && relation.name != table {
             return false;
@@ -199,13 +219,11 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
             .iter()
             .zip(qualifier)
             .all(|(own, written)| {
-                // Only an unquoted spelling may differ in case.
+                // Only an unquoted schema name may differ in case.
                 own == written.value()
                     || (!written.is_delimited() && own.eq_ignore_ascii_case(written.value()))
             })
     });
-    // An unquoted spelling of another case still finds the only table it can
-    // mean, as it did before.
     let relation = found.next().filter(|_| found.next().is_none());
     let Some(relation) = relation else {
         return;

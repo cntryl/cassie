@@ -60,6 +60,66 @@ pub(super) fn select_positions(
     identities(held.as_deref(), width)
 }
 
+/// The positions of the row identities among the columns of `source` as
+/// written, before its names are bound. An explicit list names no hidden one.
+pub(super) fn written_positions(
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<usize> {
+    if !written_star(source, ctes) {
+        return Vec::new();
+    }
+    let held = source_columns(source, &written_scope(ctes, catalog), catalog);
+    identities(held.as_deref(), held.as_ref().map_or(0, Vec::len))
+}
+
+/// The positions of the row identities among the columns of `cte` as written,
+/// after the queries `earlier` of its list.
+pub(super) fn written_cte_positions(
+    cte: &CommonTableExpression,
+    earlier: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<usize> {
+    if !cte_star(cte) {
+        return Vec::new();
+    }
+    let held = cte_columns(cte, &written_scope(earlier, catalog), catalog);
+    identities(held.as_deref(), held.as_ref().map_or(0, Vec::len))
+}
+
+fn written_scope(ctes: &[CommonTableExpression], catalog: &Catalog) -> Scope {
+    let mut scope = Scope::new();
+    for cte in ctes {
+        if let Some(held) = cte_columns(cte, &scope, catalog) {
+            scope.insert(cte.name.clone(), held);
+        }
+    }
+    scope
+}
+
+fn written_star(source: &QuerySource, ctes: &[CommonTableExpression]) -> bool {
+    let named = |name: &str| ctes.iter().find(|cte| cte.name == name);
+    match source {
+        QuerySource::Subquery { select, .. } => super::column_list::has_star(&select.projection),
+        QuerySource::Cte(name) => named(name).is_some_and(cte_star),
+        QuerySource::Collection(path) => crate::sql::cte_identity::reference_name(path)
+            .and_then(named)
+            .is_none_or(cte_star),
+        QuerySource::TableSample { source, .. } => written_star(source, ctes),
+        _ => true,
+    }
+}
+
+fn cte_star(cte: &CommonTableExpression) -> bool {
+    let statement = match &cte.query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    super::cte_bodies::select_view(statement)
+        .is_some_and(|body| super::column_list::has_star(&body.projection))
+}
+
 fn identities(held: Option<&[Held]>, width: usize) -> Vec<usize> {
     held.filter(|held| held.len() == width)
         .into_iter()

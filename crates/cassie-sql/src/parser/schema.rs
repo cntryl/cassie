@@ -557,6 +557,10 @@ fn parse_rename_column_operand(operand: &str) -> Result<ColumnIdentifierPath, Sq
 #[path = "schema_rename_column_tests.rs"]
 mod rename_column_tests;
 
+#[cfg(test)]
+#[path = "schema_alter_table_tests.rs"]
+mod alter_table_tests;
+
 pub(super) fn parse_create_sequence_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     schema_sequences::parse_create_sequence_statement(sql)
 }

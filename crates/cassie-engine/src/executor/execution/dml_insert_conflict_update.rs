@@ -154,6 +154,29 @@ fn conflict_filter_holds(
     .is_true()
 }
 
+/// What one `SET (...) = (SELECT ...)` returns for the row. It runs once for
+/// the statement when it takes nothing from the rows.
+fn row_values(
+    context: &InsertExecutionContext<'_>,
+    scope: &super::super::dml_joined::ExecutionScope<'_>,
+    position: usize,
+    assignment: &crate::sql::ast::RowSubqueryAssignment,
+    outer: &BatchRow,
+) -> Result<super::SharedValues, QueryError> {
+    if let Some(Some(values)) = context.run_once.rows.borrow().get(&position) {
+        return Ok(std::rc::Rc::clone(values));
+    }
+    let values = std::rc::Rc::new(super::super::dml_row_subquery::evaluate_row_subquery(
+        scope, assignment, outer,
+    )?);
+    let mut run_once = context.run_once.rows.borrow_mut();
+    run_once.entry(position).or_insert_with(|| {
+        action::takes_nothing_from_rows(context, &assignment.query)
+            .then(|| std::rc::Rc::clone(&values))
+    });
+    Ok(values)
+}
+
 /// Assigns each `SET (...) = (SELECT ...)` result into `payload`.
 fn apply_row_subqueries(
     context: &InsertExecutionContext<'_>,
@@ -167,21 +190,9 @@ fn apply_row_subqueries(
     let children = dml_referential_actions::ChildRows::default();
     let scope = write_scope(context, &children);
     for (position, assignment) in row_subqueries.iter().enumerate() {
-        let run = context.run_once.rows.borrow().get(&position).cloned();
-        let values = if let Some(values) = run {
-            values
-        } else {
-            let values =
-                super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?
-                    .take_values();
-            if action::takes_nothing_from_rows(context, &assignment.query) {
-                let mut run = context.run_once.rows.borrow_mut();
-                run.insert(position, values.clone());
-            }
-            values
-        };
-        for (column, value) in assignment.columns.iter().zip(values) {
-            apply_update_value(payload, column, &value, context.schema, context.session)?;
+        let values = row_values(context, &scope, position, assignment, outer)?;
+        for (column, value) in assignment.columns.iter().zip(values.values()) {
+            apply_update_value(payload, column, value, context.schema, context.session)?;
         }
     }
     Ok(())

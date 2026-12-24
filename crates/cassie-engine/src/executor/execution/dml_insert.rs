@@ -447,14 +447,17 @@ struct InsertExecutionContext<'a> {
     run_once: RunOnce,
 }
 
+type SharedValues = std::rc::Rc<super::dml_row_subquery::OwnedAssignmentValues>;
+
 /// What the subqueries of `DO UPDATE` that take nothing from its rows returned:
 /// each runs once for the statement.
 #[derive(Default)]
 struct RunOnce {
     /// Each expression with those subqueries run, by its address in the statement.
     expressions: std::cell::RefCell<HashMap<usize, Expr>>,
-    /// The values of each such `SET (...) = (SELECT ...)`, by its position.
-    rows: std::cell::RefCell<HashMap<usize, Vec<Value>>>,
+    /// The values of each such `SET (...) = (SELECT ...)`, by its position,
+    /// and `None` for one that takes something from the rows.
+    rows: std::cell::RefCell<HashMap<usize, Option<SharedValues>>>,
 }
 
 impl InsertExecutionContext<'_> {

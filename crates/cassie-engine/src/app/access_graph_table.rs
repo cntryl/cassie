@@ -1,40 +1,39 @@
 //! Authorization of `GRAPH_TABLE` sources (#1256).
 
-use super::{CassieSession, RoleObjectPrivilege};
+use super::{require_table_read, CassieSession};
 use crate::sql::ast::GraphTable;
-use cassie_catalog::object_identity::quote_identifier;
 use cassie_runtime::CassieError;
 
 impl crate::app::Cassie {
     /// A graph grants nothing: reading it needs `SELECT` on every table the pattern can
-    /// read, exactly as querying those tables directly would. An unknown graph or label is
-    /// left to binding to report.
+    /// read, exactly as querying those tables directly would.
+    ///
+    /// A bound pattern names its graph and tables itself; the graph may have changed since,
+    /// so the tables it maps now count too. An unknown graph or label is left to binding,
+    /// or to the execution of a bound pattern, to report.
     pub(super) fn authorize_graph_table(
         &self,
         session: &CassieSession,
         context: &cassie_binder::BindingContext,
         table: &GraphTable,
     ) -> Result<(), CassieError> {
-        if let Ok(graph) = crate::sql::binder::resolve_graph(&self.catalog, context, &table.graph) {
-            if let Ok(tables) = crate::sql::binder::graph_table_tables_read(&graph, table) {
-                for mapped in tables {
-                    // A canonical name is database-qualified, which an unscoped context
-                    // refuses; the schema-qualified form resolves under either.
-                    let reference = match crate::catalog::parse_name(&mapped) {
-                        Ok(
-                            crate::catalog::ParsedName::DatabaseQualified { schema, name, .. }
-                            | crate::catalog::ParsedName::SchemaQualified { schema, name },
-                        ) => format!("{}.{}", quote_identifier(&schema), quote_identifier(&name)),
-                        _ => mapped,
-                    };
-                    self.require_table_privilege(
-                        session,
-                        context,
-                        &reference,
-                        RoleObjectPrivilege::Select,
-                    )?;
-                }
-            }
+        let (graph, mut tables) = match &table.binding {
+            Some(binding) => (
+                self.catalog.get_property_graph(&binding.graph),
+                binding.tables.clone(),
+            ),
+            None => (
+                crate::sql::binder::resolve_graph(&self.catalog, context, &table.graph).ok(),
+                Vec::new(),
+            ),
+        };
+        if let Some(Ok(mapped)) =
+            graph.map(|graph| crate::sql::binder::graph_table_tables_read(&graph, table))
+        {
+            tables.extend(mapped);
+        }
+        for mapped in &tables {
+            require_table_read(&self.catalog, session, context, mapped)?;
         }
         for expression in table.expressions() {
             self.authorize_expression(session, context, expression)?;

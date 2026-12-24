@@ -541,7 +541,7 @@ which still depends on the selected #777 catalog/client workflow.
 | Exact vector search | Cosine, dot, and L2 scoring with streaming bounded top-k, cancellation, and hard memory limits |
 | HNSW | Persisted graph point-read candidates, deterministic bounded expansion, and exact source-row reranking |
 | IVFFlat | Persisted centroid membership-prefix candidates, deterministic probes, and exact source-row reranking |
-| Hybrid retrieval | Persisted text, vector, and structured candidate intersection before exact final scoring |
+| Hybrid retrieval | Every text match from persisted postings, intersected with structured predicates, with exact vector and text scoring; the vector index adds and removes no row |
 | OpenAI embeddings | Controlled, response-bounded OpenAI protocol with mocked authentication and rate-limit coverage; third-party availability is not guaranteed |
 | OpenAI-compatible embeddings | Controlled, response-bounded configurable OpenAI-compatible protocol with mocked authentication and rate-limit coverage; endpoint compatibility and availability are operator-owned |
 | TEI embeddings | Controlled, response-bounded TEI protocol with deterministic local-server coverage; endpoint compatibility and availability are operator-owned |

@@ -6,14 +6,31 @@ use super::mutations::{
     bind_assignments, bind_mutation_source, bind_predicate, bind_returning, resolve_target,
     row_image_fields, target_qualifier, JoinedScope,
 };
-use crate::sql::ast::{DeleteStatement, Expr, IdentifierPath, QuerySource, UpdateStatement};
+use crate::sql::ast::{
+    DeleteStatement, Expr, IdentifierPath, QuerySource, SelectItem, UpdateStatement,
+};
 use cassie_runtime::CassieError;
+
+/// Whether a subquery of `RETURNING` could read the target by its alias. Only
+/// the joined binding keeps the alias; without it a relation of the target's
+/// name in the subquery takes its references.
+fn aliased_returning_sublink(alias: Option<&str>, returning: &[SelectItem]) -> bool {
+    alias.is_some()
+        && returning.iter().any(|item| match item {
+            SelectItem::Expr { expr, .. } => expr.contains_subquery(),
+            SelectItem::Function { function, .. } => {
+                function.expressions().any(Expr::contains_subquery)
+            }
+            _ => false,
+        })
+}
 
 #[must_use]
 pub(super) fn update_needs_joined_binding(statement: &UpdateStatement) -> bool {
     statement.from.is_some()
         || !statement.row_subqueries.is_empty()
         || statement.returning_aliases.is_some()
+        || aliased_returning_sublink(statement.alias.as_deref(), &statement.returning)
         || statement
             .assignments
             .iter()
@@ -28,6 +45,7 @@ pub(super) fn update_needs_joined_binding(statement: &UpdateStatement) -> bool {
 pub(super) fn delete_needs_joined_binding(statement: &DeleteStatement) -> bool {
     statement.using.is_some()
         || statement.returning_aliases.is_some()
+        || aliased_returning_sublink(statement.alias.as_deref(), &statement.returning)
         || statement
             .filter
             .as_ref()

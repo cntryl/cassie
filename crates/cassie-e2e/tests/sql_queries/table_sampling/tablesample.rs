@@ -428,3 +428,62 @@ fn should_refuse_names_that_a_sampled_alias_does_not_allow() {
     // Assert
     assert_eq!(outcomes, [true; 3], "{statements:?}");
 }
+
+fn sampled_relations_fixture(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE s (id INT PRIMARY KEY)",
+            "INSERT INTO s VALUES (1), (2), (3)",
+            "CREATE VIEW sv AS SELECT * FROM s",
+            "CREATE MATERIALIZED VIEW sm AS SELECT * FROM s",
+        ],
+    )
+}
+
+#[test]
+fn should_refuse_to_sample_a_view_or_a_with_query() {
+    // Arrange
+    let fixture = sampled_relations_fixture("sample-view-refusals");
+    let statements = [
+        "SELECT count(*) FROM sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM public.sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM sv x TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM s, sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM (SELECT * FROM sv TABLESAMPLE SYSTEM (100)) q",
+        "SELECT (SELECT count(*) FROM sv TABLESAMPLE SYSTEM (100)) FROM s",
+        "WITH w AS (SELECT * FROM s) SELECT count(*) FROM w TABLESAMPLE SYSTEM (100)",
+        "WITH w AS (SELECT * FROM s) SELECT count(*) FROM w x TABLESAMPLE SYSTEM (100)",
+        "WITH s AS (SELECT 1) SELECT count(*) FROM s TABLESAMPLE SYSTEM (100)",
+    ];
+
+    // Act
+    let states = statements.map(|sql| fixture.error(sql).sql_state());
+
+    // Assert
+    for (sql, state) in statements.iter().zip(states) {
+        assert_eq!(state, "42809", "{sql}");
+    }
+}
+
+#[test]
+fn should_sample_tables_and_materialized_views() {
+    // Arrange
+    let fixture = sampled_relations_fixture("sample-table-and-materialized-view");
+    let statements = [
+        "SELECT count(*) FROM s TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM public.s TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM \"s\" TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM sm TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM sm x TABLESAMPLE BERNOULLI (100)",
+    ];
+
+    // Act
+    let counts = statements.map(|sql| fixture.rows(sql));
+
+    // Assert
+    for (sql, rows) in statements.iter().zip(counts) {
+        assert_eq!(rows, vec![vec![Value::Int64(3)]], "{sql}");
+    }
+}

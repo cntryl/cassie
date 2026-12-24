@@ -43,7 +43,8 @@ fn infer_operands(
         return;
     };
     for (operand, field) in operands.iter().zip(&schema.fields) {
-        infer_parameter_type_from_expected_expr(operand, &field.data_type, oids);
+        let data_type = super::compared_types::compared_type(&field.data_type);
+        infer_parameter_type_from_expected_expr(operand, &data_type, oids);
     }
 }
 

@@ -16,7 +16,9 @@ use super::{
     CteContext, CteQuery, Expr, FunctionMeta, HashMap, LogicalCommand, PhysicalPlan, QueryError,
     QuerySource, QueryStatement, SelectItem, Value,
 };
-use crate::sql::ast::{InsertSource, OrderExpr, ParsedStatement, SelectStatement};
+use crate::sql::ast::{
+    InsertSource, MergeAction, MergeStatement, OrderExpr, ParsedStatement, SelectStatement,
+};
 use crate::sql::binder::cte_bodies::cte_is_modifying;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -79,6 +81,7 @@ fn owned_ctes(plan: &super::LogicalPlan) -> &[CommonTableExpression] {
         Some(LogicalCommand::Insert(statement)) => &statement.ctes,
         Some(LogicalCommand::Update(statement)) => &statement.ctes,
         Some(LogicalCommand::Delete(statement)) => &statement.ctes,
+        Some(LogicalCommand::Merge(statement)) => &statement.ctes,
         Some(_) => &[],
     }
 }
@@ -449,9 +452,48 @@ fn inherit(
             }
             items(&mut delete.returning, relations, controls, relation_memory)?;
         }
+        LogicalCommand::Merge(merge) => inherit_merge(merge, relations, controls, relation_memory)?,
         _ => {}
     }
     Ok(())
+}
+
+fn inherit_merge(
+    merge: &mut MergeStatement,
+    relations: &[CommonTableExpression],
+    controls: &QueryExecutionControls,
+    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
+) -> Result<(), QueryError> {
+    merge.ctes.clear();
+    if let Some(select) = merge.source.query.as_mut() {
+        select_ctes(select, relations, controls, relation_memory)?;
+    }
+    nested(&mut merge.on, relations, controls, relation_memory)?;
+    for clause in &mut merge.clauses {
+        if let Some(condition) = &mut clause.condition {
+            nested(condition, relations, controls, relation_memory)?;
+        }
+        match &mut clause.action {
+            MergeAction::Update {
+                assignments,
+                row_subqueries,
+            } => {
+                for (_, expr) in assignments {
+                    nested(expr, relations, controls, relation_memory)?;
+                }
+                for assignment in row_subqueries {
+                    statement(&mut assignment.query, relations, controls, relation_memory)?;
+                }
+            }
+            MergeAction::Insert { values, .. } => {
+                for expr in values.iter_mut().flatten() {
+                    nested(expr, relations, controls, relation_memory)?;
+                }
+            }
+            MergeAction::Delete | MergeAction::DoNothing => {}
+        }
+    }
+    items(&mut merge.returning, relations, controls, relation_memory)
 }
 
 fn select_ctes(

@@ -503,7 +503,7 @@ fn bind_runtime_route(
         ),
         RuntimeStatement::Merge(statement) => bind_catalog_statement(
             raw_sql,
-            commands::bind_merge(*statement, catalog, context).map(Box::new),
+            cte_bodies::merge(*statement, catalog, context).map(Box::new),
             QueryStatement::Merge,
         ),
         RuntimeStatement::Transaction(statement) => Ok(parsed_statement(

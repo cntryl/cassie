@@ -1,5 +1,6 @@
 //! Expression outputs are separate from parameter input identities.
 
+use super::super::compared_types::{compared_oid, is_comparison};
 use super::check_controls;
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
@@ -105,6 +106,11 @@ impl Fold<'_, '_> {
                         frame,
                     )?;
                 }
+                if matches!(op, ast::BinaryOp::Quantified { .. }) {
+                    self.quantified_inputs(left, frame)?;
+                } else if is_comparison(op) {
+                    self.compared_inputs([left.as_ref(), right.as_ref()], frame, false)?;
+                }
                 self.binary(op, frame)
             }
             ast::Expr::Like { .. } => self.like_inputs(frame),
@@ -115,7 +121,8 @@ impl Fold<'_, '_> {
                     [expr.as_ref(), low.as_ref(), high.as_ref()],
                     frame,
                 )?;
-                self.comparison_inputs(frame)?;
+                let operands = [expr.as_ref(), low.as_ref(), high.as_ref()];
+                self.compared_inputs(operands, frame, false)?;
                 Ok(Summary::known(16))
             }
             ast::Expr::InList { expr, values, .. } => {
@@ -123,7 +130,14 @@ impl Fold<'_, '_> {
                     std::iter::once(expr.as_ref()).chain(values.iter()),
                     frame,
                 )?;
-                self.comparison_inputs(frame)?;
+                // PostgreSQL compares a single value as `=` does.
+                let list = values
+                    .iter()
+                    .filter(|value| !matches!(value, ast::Expr::Column(_)))
+                    .count()
+                    > 1;
+                let operands = std::iter::once(expr.as_ref()).chain(values.iter());
+                self.compared_inputs(operands, frame, list)?;
                 Ok(Summary::known(16))
             }
             ast::Expr::Case {
@@ -160,7 +174,7 @@ impl Fold<'_, '_> {
             };
             if matches!(summary.oid, 0 | 705) {
                 self.occurrences
-                    .coerce(summary, oid(&field.data_type), true)?;
+                    .coerce(summary, compared_oid(oid(&field.data_type)), true)?;
             }
         }
         Ok(result)
@@ -344,43 +358,6 @@ impl Fold<'_, '_> {
         Ok(Some(Summary::known(16)))
     }
 
-    fn name_quantified(
-        &mut self,
-        op: &ast::BinaryOp,
-        frame: &Frame<'_>,
-    ) -> Result<(), ParameterAdmissionError> {
-        if !matches!(op, ast::BinaryOp::Quantified { .. }) {
-            return Ok(());
-        }
-        let Some((left_oid, right)) = self
-            .summaries
-            .values
-            .get(frame.start)
-            .zip(self.summaries.values.get(frame.start + 1))
-            .map(|(left, right)| (left.oid, *right))
-        else {
-            return Ok(());
-        };
-        if !matches!(right.oid, 0 | 705)
-            || right.occurrence.is_none()
-            || !matches!(
-                binder::parameter_data_type_for_oid(left_oid),
-                Some(crate::types::DataType::Name)
-            )
-        {
-            return Ok(());
-        }
-        let Some(array_oid) = u32::try_from(left_oid)
-            .ok()
-            .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
-            .and_then(|oid| i32::try_from(oid).ok())
-        else {
-            return Ok(());
-        };
-        self.occurrences
-            .coerce(&mut self.summaries.values[frame.start + 1], array_oid, true)
-    }
-
     fn specialized_binary(
         &mut self,
         op: &ast::BinaryOp,
@@ -396,7 +373,6 @@ impl Fold<'_, '_> {
             return Ok(Some(summary));
         }
         self.enum_quantified(op, frame)?;
-        self.name_quantified(op, frame)?;
         if matches!(
             op,
             ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Quantified { .. }
@@ -697,6 +673,7 @@ impl Fold<'_, '_> {
                 .filter(|summary| summary.oid != 705)
                 .map(|summary| summary.oid)
                 .or_else(|| self.known_operand_oid(expr, frame.context))
+                .map(compared_oid)
         });
         if let Some(operand_oid) = operand_oid {
             if operand_oid == 16 {

@@ -5,6 +5,7 @@ use crate::types::DataType;
 use cassie_binder::BindingContext;
 
 mod admission;
+mod compared_types;
 mod diagnostics;
 mod fold;
 mod function_diagnostics;

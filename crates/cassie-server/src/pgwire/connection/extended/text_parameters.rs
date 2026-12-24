@@ -9,7 +9,7 @@ use super::ExtendedQueryError;
 use crate::types::builtin::{builtin_for_oid, BuiltinKind};
 use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
-use crate::types::{DataType, Value};
+use crate::types::{DataType, ObjectIdKind, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul, numeric_input_bytes, value_clone_bytes};
@@ -129,6 +129,7 @@ pub(super) fn decode_text_parameter(
         Some(BuiltinKind::Int4) => parse_integer(text, crate::types::IntegerWidth::I32),
         Some(BuiltinKind::Int8) => parse_integer(text, crate::types::IntegerWidth::I64),
         Some(BuiltinKind::Float8) => parse_float(text).map(Value::Float64),
+        Some(BuiltinKind::ObjectId(kind)) if takes_number(kind, text) => parse_object_id(text),
         Some(BuiltinKind::Name) => Ok(Value::String(crate::types::name::parse_text(text))),
         Some(BuiltinKind::Extended(
             kind @ (ExtendedType::TimeTz { .. }
@@ -398,6 +399,18 @@ fn parse_integer(
             IntegerInputError::Syntax => ExtendedQueryError::invalid_input_syntax(name, text),
             IntegerInputError::Range => ExtendedQueryError::numeric_value_out_of_range(name, text),
         })
+}
+
+/// `oid` input is a number, and so is a `reg*` value written in digits. A `reg*` name is left
+/// to its cast, which has the catalog.
+fn takes_number(kind: ObjectIdKind, text: &str) -> bool {
+    !kind.is_alias() || !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_object_id(text: &str) -> Result<Value, ExtendedQueryError> {
+    crate::types::object_id::parse_oid_text(text)
+        .map(|oid| Value::Int64(i64::from(oid)))
+        .map_err(|error| ExtendedQueryError::cassie(&error.into()))
 }
 
 fn parse_float(text: &str) -> Result<f64, ExtendedQueryError> {

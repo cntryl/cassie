@@ -39,6 +39,9 @@ mod with_query_parameters;
 #[path = "pgwire_extended/parameters/write_parameters.rs"]
 mod write_parameters;
 
+#[path = "pgwire_extended/parameters/column_type_parameters.rs"]
+mod column_type_parameters;
+
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 

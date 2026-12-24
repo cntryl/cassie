@@ -10,7 +10,9 @@ use super::{
     bind_delete, bind_insert, bind_update, BindingContext, Catalog, CommonTableExpression,
     CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
-use crate::sql::ast::{DeleteStatement, InsertStatement, SelectItem, UpdateStatement};
+use crate::sql::ast::{
+    DeleteStatement, InsertStatement, MergeStatement, MutationSource, SelectItem, UpdateStatement,
+};
 use cassie_runtime::CassieError;
 
 pub(super) fn bind_simple_body(
@@ -35,31 +37,35 @@ pub(super) fn bind_simple_body(
 /// The query whose output a CTE body exposes: the body itself, or the
 /// `RETURNING` view of a data-modifying body.
 pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectStatement>> {
-    let (table, alias, returning, joined) = match &statement.statement {
+    let (table, alias, returning, joined, written) = match &statement.statement {
         QueryStatement::Select(select) => return Some(Cow::Borrowed(select)),
         QueryStatement::Insert(insert) => (
             &insert.table,
             insert.alias.as_deref(),
             &insert.returning,
             None,
+            &insert.ctes,
         ),
         QueryStatement::Update(update) => (
             &update.table,
             update.alias.as_deref(),
             &update.returning,
-            update.from.as_ref().map(|from| &from.source),
+            update.from.as_ref(),
+            &update.ctes,
         ),
         QueryStatement::Delete(delete) => (
             &delete.table,
             delete.alias.as_deref(),
             &delete.returning,
-            delete.using.as_ref().map(|using| &using.source),
+            delete.using.as_ref(),
+            &delete.ctes,
         ),
         QueryStatement::Merge(merge) => (
             &merge.table,
             merge.alias.as_deref(),
             &merge.returning,
-            Some(&merge.source.source),
+            Some(&merge.source),
+            &merge.ctes,
         ),
         _ => return None,
     };
@@ -75,10 +81,11 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
         },
         None => target,
     };
+    let (ctes, recursive) = joined.map_or_default(|joined| source_definitions(joined, written));
     let source = match joined {
-        Some(source) => QuerySource::Join {
+        Some(joined) => QuerySource::Join {
             left: Box::new(target),
-            right: Box::new(source.clone()),
+            right: Box::new(joined.source.clone()),
             kind: crate::sql::ast::JoinKind::Cross,
             on: crate::sql::ast::Expr::BoolLiteral(true),
             using: Vec::new(),
@@ -87,8 +94,8 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
     };
     Some(Cow::Owned(SelectStatement {
         source,
-        ctes: Vec::new(),
-        recursive: false,
+        ctes,
+        recursive,
         distinct: false,
         distinct_on: Vec::new(),
         projection: returning.iter().map(view_item).collect(),
@@ -101,6 +108,22 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
         offset: None,
         set: None,
     }))
+}
+
+/// The `WITH` queries that the source of a write can name, and whether one is
+/// recursive. A bound write keeps them in its source query; before that they
+/// are the write's own list.
+fn source_definitions(
+    source: &MutationSource,
+    written: &[CommonTableExpression],
+) -> (Vec<CommonTableExpression>, bool) {
+    if let Some(query) = &source.query {
+        return (query.ctes.clone(), query.recursive);
+    }
+    let recursive = written
+        .iter()
+        .any(|cte| matches!(cte.query, CteQuery::Recursive { .. }));
+    (written.to_vec(), recursive)
 }
 
 /// `merge_action()` is a row-image column of the mutation, typed TEXT.
@@ -139,8 +162,8 @@ pub(crate) fn cte_is_modifying(cte: &CommonTableExpression) -> bool {
     matches!(&cte.query, CteQuery::Simple(statement) if is_modifying(statement))
 }
 
-/// Binds the data-modifying bodies an INSERT, UPDATE or DELETE keeps; its
-/// other `WITH` queries are already carried by the queries that read them.
+/// Binds the data-modifying bodies a write keeps; its other `WITH` queries
+/// are already carried by the queries that read them.
 fn bind_owned(
     ctes: Vec<CommonTableExpression>,
     catalog: &Catalog,
@@ -195,4 +218,43 @@ pub(super) fn delete(
     let mut bound = bind_delete(statement, catalog, context)?;
     bound.ctes = bind_owned(ctes, catalog, context)?;
     Ok(bound)
+}
+
+pub(super) fn merge(
+    statement: MergeStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<MergeStatement, CassieError> {
+    // A joined source binds against the inherited definitions too.
+    let ctes = statement.ctes.clone();
+    let mut bound = super::commands::bind_merge(statement, catalog, context)?;
+    bound.ctes = bind_owned(ctes, catalog, context)?;
+    refuse_written_target(&bound)?;
+    Ok(bound)
+}
+
+/// PostgreSQL refuses to change a row that a `WITH` query of the statement has
+/// changed. That is not tracked here, so `MERGE` must write another table than
+/// its `WITH` queries do.
+fn refuse_written_target(statement: &MergeStatement) -> Result<(), CassieError> {
+    let written = statement.ctes.iter().find(|cte| {
+        let CteQuery::Simple(body) = &cte.query else {
+            return false;
+        };
+        let table = match &body.statement {
+            QueryStatement::Insert(insert) => &insert.table,
+            QueryStatement::Update(update) => &update.table,
+            QueryStatement::Delete(delete) => &delete.table,
+            QueryStatement::Merge(merge) => &merge.table,
+            _ => return false,
+        };
+        table.as_str() == statement.table.as_str()
+    });
+    match written {
+        Some(cte) => Err(CassieError::Unsupported(format!(
+            "WITH query \"{}\" writes the table of this MERGE, which is not supported",
+            cte.name
+        ))),
+        None => Ok(()),
+    }
 }

@@ -1,10 +1,16 @@
-//! An unqualified `id` in a subquery is the nearest declared column of that
-//! name, looked up from the innermost query outwards, before it is any table's
-//! hidden row identity. Such a reference to an enclosing query is written with
-//! its relation before binding, so that nothing later has to decide again.
+//! What a name in a subquery reads from an enclosing query, decided before
+//! binding so that nothing later has to decide again.
+//!
+//! An unqualified `id` is the nearest declared column of that name, looked up
+//! from the innermost query outwards, before it is any table's hidden row
+//! identity; it is written with its relation. A qualifier means the relation of
+//! exactly that name, so a relation that an inner one could be taken for gets a
+//! private name.
 
-#[path = "outer_id/columns.rs"]
+#[path = "outer_refs/columns.rs"]
 mod columns;
+#[path = "outer_refs/twins.rs"]
+mod twins;
 
 use crate::catalog::Catalog;
 use crate::sql::ast::{
@@ -18,9 +24,10 @@ use crate::types::row_identity::LEGACY_ID_COLUMN;
 use crate::types::DataType;
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
-use columns::{label, same_qualifier, Relation, Sources};
+use columns::{label, Relation, Sources};
+use twins::Renames;
 
-/// Writes each such `id` of `statement` with the relation that declares it.
+/// Writes each such reference of `statement` with the relation it means.
 pub(super) fn qualify(
     statement: &mut QueryStatement,
     catalog: &Catalog,
@@ -29,9 +36,9 @@ pub(super) fn qualify(
     Walk::new(catalog, context, false).statement(statement)
 }
 
-/// A copy of `statement` for parameter typing, in which each such `id` is also
-/// cast to its column's type. `None` when there is none.
-pub(crate) fn typed_outer_ids(
+/// A copy of `statement` for parameter typing, in which each such reference is
+/// also cast to its column's type. `None` when there is none.
+pub(crate) fn typed_outer_refs(
     statement: &ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
@@ -64,18 +71,19 @@ impl Reference {
     fn name(&self) -> String {
         format!("{}.{LEGACY_ID_COLUMN}", self.qualifier)
     }
+}
 
-    fn expr(self, typed: bool) -> Expr {
-        let column = Expr::Column(self.name());
-        match self.data_type.filter(|_| typed) {
-            Some(data_type) => Expr::Cast {
-                expr: Box::new(column),
-                data_type,
-                source_type: None,
-                identity: CastIdentity::Scalar,
-            },
-            None => column,
-        }
+/// A column reference, cast to `data_type` where parameter typing needs it.
+fn column(name: String, data_type: Option<DataType>) -> Expr {
+    let column = Expr::Column(name);
+    match data_type {
+        Some(data_type) => Expr::Cast {
+            expr: Box::new(column),
+            data_type,
+            source_type: None,
+            identity: CastIdentity::Scalar,
+        },
+        None => column,
     }
 }
 
@@ -87,6 +95,9 @@ struct Walk<'a> {
     enclosing: Vec<Level>,
     /// The `WITH` queries in view, outer ones first.
     ctes: Vec<CommonTableExpression>,
+    /// The names that the relations walked so far answer to.
+    seen: Vec<String>,
+    renames: Renames,
     changed: bool,
 }
 
@@ -98,6 +109,8 @@ impl<'a> Walk<'a> {
             typed,
             enclosing: Vec::new(),
             ctes: Vec::new(),
+            seen: Vec::new(),
+            renames: Renames::default(),
             changed: false,
         }
     }
@@ -147,9 +160,38 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Walks the clauses of a level, and once more where a relation of it had
+    /// to get a private name for the subqueries in them.
+    fn scoped<T>(
+        &mut self,
+        statement: &mut T,
+        walk: fn(&mut Self, &mut T) -> Result<(), CassieError>,
+        rename: fn(&mut T, usize, &[String], &mut Renames) -> bool,
+    ) -> Result<(), CassieError> {
+        let (nested, renamed) = (self.seen.len(), self.renames.mark());
+        walk(self, statement)?;
+        let depth = self.enclosing.len();
+        if rename(statement, depth, &self.seen[nested..], &mut self.renames) {
+            self.changed = true;
+            walk(self, statement)?;
+        }
+        self.renames.restore(renamed);
+        Ok(())
+    }
+
     fn select(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
         let visible = self.ctes.len();
         self.with_list(&mut select.ctes)?;
+        twins::names(&select.source, &mut self.seen);
+        self.scoped(select, Self::query, |select, depth, nested, renames| {
+            twins::rename_source(&mut select.source, depth, nested, renames)
+        })?;
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    /// Walks the clauses of a `SELECT` whose `WITH` list is in view.
+    fn query(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
         self.source(&mut select.source, &mut Vec::new())?;
         let local = self.level(vec![select.source.clone()]);
         // A bare `id` sort or group key names the output column of that label,
@@ -174,7 +216,6 @@ impl<'a> Walk<'a> {
         if let Some(set) = &mut select.set {
             self.select(&mut set.right)?;
         }
-        self.ctes.truncate(visible);
         Ok(())
     }
 
@@ -242,13 +283,16 @@ impl<'a> Walk<'a> {
         match item {
             SelectItem::Wildcard => Ok(()),
             SelectItem::Column { name, alias } => {
-                if let Some(found) = self.resolve(name, local)? {
-                    if alias.is_none() {
+                let found = self.resolve(name, local)?.map(|found| found.name());
+                let current = found.as_deref().unwrap_or(name);
+                let renamed = self.renamed(current, local).map(|(_, name)| name);
+                if let Some(written) = renamed.or(found) {
+                    if alias.is_none() && !ColumnIdentifierPath::is_qualified_wildcard(name) {
                         *alias = ColumnIdentifierPath::parse(name)
                             .ok()
                             .map(|path| path.implicit_output_label());
                     }
-                    *name = found.name();
+                    *name = written;
                 }
                 Ok(())
             }
@@ -269,8 +313,9 @@ impl<'a> Walk<'a> {
     fn expr(&mut self, expr: &mut Expr, local: &Level) -> Result<(), CassieError> {
         if let Expr::Column(name) = expr {
             if let Some(found) = self.resolve(name, local)? {
-                *expr = found.expr(self.typed);
+                *expr = column(found.name(), found.data_type.filter(|_| self.typed));
             }
+            self.rename_reference(expr, local);
             return Ok(());
         }
         if let Some(statement) = expr.subquery_statement_mut() {
@@ -310,7 +355,7 @@ impl<'a> Walk<'a> {
             .iter()
             .chain(std::iter::once(local))
             .flat_map(|level| self.relations(level))
-            .any(|relation| same_qualifier(&relation.qualifier, &reference.qualifier));
+            .any(|relation| relation.qualifier == reference.qualifier);
         if hidden {
             return Err(CassieError::Unsupported(format!(
                 "column \"{LEGACY_ID_COLUMN}\" of \"{}\" cannot be read where another relation has that name; give that relation another alias",
@@ -353,6 +398,29 @@ impl<'a> Walk<'a> {
     fn update(&mut self, update: &mut UpdateStatement) -> Result<(), CassieError> {
         let visible = self.ctes.len();
         self.with_list(&mut update.ctes)?;
+        twins::names(
+            &target(&update.table, update.alias.as_deref()),
+            &mut self.seen,
+        );
+        if let Some(from) = &update.from {
+            twins::names(&from.source, &mut self.seen);
+        }
+        self.scoped(
+            update,
+            Self::update_clauses,
+            |update, depth, nested, renames| {
+                let first =
+                    twins::rename_target(&update.table, &mut update.alias, depth, nested, renames);
+                update.from.as_mut().is_some_and(|from| {
+                    twins::rename_source(&mut from.source, depth, nested, renames)
+                }) || first
+            },
+        )?;
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn update_clauses(&mut self, update: &mut UpdateStatement) -> Result<(), CassieError> {
         let mut sources = vec![target(&update.table, update.alias.as_deref())];
         if let Some(from) = &mut update.from {
             self.source(&mut from.source, &mut Vec::new())?;
@@ -385,13 +453,35 @@ impl<'a> Walk<'a> {
         for item in &mut update.returning {
             self.item(item, &level)?;
         }
-        self.ctes.truncate(visible);
         Ok(())
     }
 
     fn delete(&mut self, delete: &mut DeleteStatement) -> Result<(), CassieError> {
         let visible = self.ctes.len();
         self.with_list(&mut delete.ctes)?;
+        twins::names(
+            &target(&delete.table, delete.alias.as_deref()),
+            &mut self.seen,
+        );
+        if let Some(using) = &delete.using {
+            twins::names(&using.source, &mut self.seen);
+        }
+        self.scoped(
+            delete,
+            Self::delete_clauses,
+            |delete, depth, nested, renames| {
+                let first =
+                    twins::rename_target(&delete.table, &mut delete.alias, depth, nested, renames);
+                delete.using.as_mut().is_some_and(|using| {
+                    twins::rename_source(&mut using.source, depth, nested, renames)
+                }) || first
+            },
+        )?;
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn delete_clauses(&mut self, delete: &mut DeleteStatement) -> Result<(), CassieError> {
         let mut sources = vec![target(&delete.table, delete.alias.as_deref())];
         if let Some(using) = &mut delete.using {
             self.source(&mut using.source, &mut Vec::new())?;
@@ -404,7 +494,6 @@ impl<'a> Walk<'a> {
         for item in &mut delete.returning {
             self.item(item, &level)?;
         }
-        self.ctes.truncate(visible);
         Ok(())
     }
 
@@ -451,6 +540,25 @@ impl<'a> Walk<'a> {
     fn merge(&mut self, merge: &mut MergeStatement) -> Result<(), CassieError> {
         let visible = self.ctes.len();
         self.with_list(&mut merge.ctes)?;
+        twins::names(
+            &target(&merge.table, merge.alias.as_deref()),
+            &mut self.seen,
+        );
+        twins::names(&merge.source.source, &mut self.seen);
+        self.scoped(
+            merge,
+            Self::merge_clauses,
+            |merge, depth, nested, renames| {
+                let first =
+                    twins::rename_target(&merge.table, &mut merge.alias, depth, nested, renames);
+                twins::rename_source(&mut merge.source.source, depth, nested, renames) || first
+            },
+        )?;
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn merge_clauses(&mut self, merge: &mut MergeStatement) -> Result<(), CassieError> {
         self.source(&mut merge.source.source, &mut Vec::new())?;
         let target = target(&merge.table, merge.alias.as_deref());
         let source = merge.source.source.clone();
@@ -490,7 +598,6 @@ impl<'a> Walk<'a> {
         for item in &mut merge.returning {
             self.item(item, &both)?;
         }
-        self.ctes.truncate(visible);
         Ok(())
     }
 }

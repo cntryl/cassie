@@ -63,7 +63,7 @@ pub(super) fn bind_create_view(
         .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
     crate::sql::definition_guard::statement(&parsed)?;
     // As a reader of the stored text does, so the column types agree with it.
-    super::outer_id::qualify(&mut parsed.statement, catalog, context)?;
+    super::outer_refs::qualify(&mut parsed.statement, catalog, context)?;
     // Persist the whole body text: a set operation's or WITH query's parsed
     // `raw_sql` covers only its leading SELECT.
     let body = statement

@@ -23,9 +23,14 @@ impl Column {
         Self { name, data_type }
     }
 
+    /// A name is a stored spelling, or a quoted key from a column list.
     pub(super) fn is_named(&self, name: &str) -> bool {
-        ColumnIdentifierPath::reference_field_key(&self.name)
-            == ColumnIdentifierPath::reference_field_key(name)
+        let own = if self.name.starts_with('"') {
+            ColumnIdentifierPath::reference_field_key(&self.name)
+        } else {
+            ColumnIdentifierPath::stored_field_key(&self.name)
+        };
+        own == ColumnIdentifierPath::reference_field_key(name)
     }
 }
 
@@ -35,10 +40,40 @@ pub(super) struct Relation {
     pub(super) columns: Vec<Column>,
 }
 
-/// Whether two relation names could name each other.
-pub(super) fn same_qualifier(left: &str, right: &str) -> bool {
-    left.trim_matches('"')
-        .eq_ignore_ascii_case(right.trim_matches('"'))
+/// The relations that the qualifier of `name` means: those of exactly that
+/// name, else those of that name in another case. All of them for a bare name.
+fn named<'r>(relations: &'r [Relation], name: &str) -> Vec<&'r Relation> {
+    let Some(qualifier) = ColumnIdentifierPath::parse(name)
+        .ok()
+        .filter(ColumnIdentifierPath::is_qualified)
+        .and_then(|path| path.namespace_prefix_keys().pop())
+    else {
+        return relations.iter().collect();
+    };
+    let exact = relations
+        .iter()
+        .filter(|relation| relation.qualifier == qualifier)
+        .collect::<Vec<_>>();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let folded = qualifier.trim_matches('"');
+    relations
+        .iter()
+        .filter(|relation| {
+            relation
+                .qualifier
+                .trim_matches('"')
+                .eq_ignore_ascii_case(folded)
+        })
+        .collect()
+}
+
+/// How a reference names the relation of the alias `alias`.
+pub(super) fn alias_name(alias: &str) -> String {
+    let declared = ColumnIdentifierPath::parse(alias)
+        .map_or_else(|_| alias.to_owned(), |path| path.declared_name());
+    crate::catalog::canonical_identifier_component(&declared)
 }
 
 #[derive(Clone, Copy)]
@@ -104,9 +139,9 @@ impl Sources<'_> {
             } => {
                 let mut columns = self.columns(source);
                 rename(&mut columns, column_aliases);
-                (alias.clone(), columns)
+                (alias_name(alias), columns)
             }
-            QuerySource::Subquery { alias, select, .. } => (alias.clone(), self.output(select)),
+            QuerySource::Subquery { alias, select, .. } => (alias_name(alias), self.output(select)),
             QuerySource::TableFunction { name, .. } => {
                 let columns =
                     select::table_function_columns(source)
@@ -197,11 +232,9 @@ impl Sources<'_> {
                 SelectItem::Column { name, alias: None }
                     if ColumnIdentifierPath::is_qualified_wildcard(name) =>
                 {
-                    let qualifier = name.trim_end_matches(".*");
                     columns.extend(
-                        relations
-                            .iter()
-                            .filter(|relation| same_qualifier(&relation.qualifier, qualifier))
+                        named(&relations, name)
+                            .into_iter()
                             .flat_map(|relation| relation.columns.iter().cloned()),
                     );
                 }
@@ -236,7 +269,8 @@ fn rename(columns: &mut Vec<Column>, names: &[String]) {
     }
 }
 
-fn table_qualifier(path: &IdentifierPath) -> String {
+/// How a reference names a table that has no alias.
+pub(super) fn table_qualifier(path: &IdentifierPath) -> String {
     path.local_component()
         .map_or_else(String::new, |component| {
             if component.is_delimited() {
@@ -251,12 +285,8 @@ fn table_qualifier(path: &IdentifierPath) -> String {
 
 /// The type of the column that `name` reads from `relations`.
 fn type_of(name: &str, relations: &[Relation]) -> Option<DataType> {
-    let qualifier = name.rsplit_once('.').map(|(qualifier, _)| qualifier);
-    relations
-        .iter()
-        .filter(|relation| {
-            qualifier.is_none_or(|qualifier| same_qualifier(&relation.qualifier, qualifier))
-        })
+    named(relations, name)
+        .into_iter()
         .flat_map(|relation| &relation.columns)
         .find(|column| column.is_named(name))
         .and_then(|column| column.data_type.clone())

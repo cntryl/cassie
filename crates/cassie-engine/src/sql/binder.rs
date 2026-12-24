@@ -113,9 +113,9 @@ mod cte_field_types;
 mod identity_origin;
 #[path = "binder/initial.rs"]
 mod initial;
-#[path = "binder/outer_id.rs"]
-mod outer_id;
-pub(crate) use outer_id::typed_outer_ids;
+#[path = "binder/outer_refs.rs"]
+mod outer_refs;
+pub(crate) use outer_refs::typed_outer_refs;
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]

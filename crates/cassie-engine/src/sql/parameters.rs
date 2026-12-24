@@ -164,7 +164,7 @@ pub fn parameter_type_oids_with_catalog(
     provided: &[i32],
     catalog: &crate::catalog::Catalog,
 ) -> Vec<i32> {
-    let outer = typed_outer_ids(statement, catalog, None);
+    let outer = typed_outer_refs(statement, catalog, None);
     let statement = outer.as_ref().unwrap_or(statement);
     if uses_occurrence_fold(&statement.statement) {
         if let Some(occurrences) = public_fold(statement, provided, catalog) {
@@ -193,7 +193,7 @@ pub(crate) fn contextual_string_parameter_type_oids(
     catalog: &crate::catalog::Catalog,
     scope: &crate::catalog::FunctionInputScope<'_>,
 ) -> Vec<i32> {
-    let outer = typed_outer_ids(statement, catalog, Some(scope));
+    let outer = typed_outer_refs(statement, catalog, Some(scope));
     let statement = outer.as_ref().unwrap_or(statement);
     let mut inference = ParameterInference::new(parameter_type_oids(statement, &[]));
     inference.scope = Some(scope);
@@ -224,7 +224,7 @@ pub fn declared_parameter_type_conflict(
     provided: &[i32],
     catalog: &crate::catalog::Catalog,
 ) -> Option<String> {
-    let outer = typed_outer_ids(statement, catalog, None);
+    let outer = typed_outer_refs(statement, catalog, None);
     let statement = outer.as_ref().unwrap_or(statement);
     if uses_occurrence_fold(&statement.statement) {
         let occurrences = public_fold(statement, &[], catalog)?;
@@ -350,7 +350,7 @@ fn checked_parameter_types_in_scope_with_wire_contract(
         checked_parameter_count(statement, controls)?
     };
     let outer = (count > 0)
-        .then(|| typed_outer_ids(statement, catalog, scope))
+        .then(|| typed_outer_refs(statement, catalog, scope))
         .flatten();
     let statement = outer.as_ref().unwrap_or(statement);
     if !uses_occurrence_fold(&statement.statement) {
@@ -388,9 +388,10 @@ fn checked_parameter_types_in_scope_with_wire_contract(
     )
 }
 
-/// A copy of `statement` in which a bare `id` that a subquery reads from an
-/// enclosing query is typed as that column, so a parameter beside it is too.
-fn typed_outer_ids(
+/// A copy of `statement` in which what a subquery reads from an enclosing query
+/// is typed as that column, where binding decides what is meant, so that a
+/// parameter beside it takes the type.
+fn typed_outer_refs(
     statement: &ParsedStatement,
     catalog: &crate::catalog::Catalog,
     scope: Option<&crate::catalog::FunctionInputScope<'_>>,
@@ -401,7 +402,7 @@ fn typed_outer_ids(
     let context = scope.map_or_else(BindingContext::default, |scope| {
         binding_context(catalog, scope)
     });
-    binder::typed_outer_ids(statement, catalog, &context)
+    binder::typed_outer_refs(statement, catalog, &context)
 }
 
 fn binding_context(

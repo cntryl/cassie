@@ -107,6 +107,9 @@ fn is_stable_call(expression: &Expr) -> bool {
     let Expr::Function(call) = expression else {
         return false;
     };
+    if super::document_elements::builds_documents(call) {
+        return false;
+    }
     let name = call.name.strip_prefix("pg_catalog.").unwrap_or(&call.name);
     STABLE_FUNCTIONS
         .iter()

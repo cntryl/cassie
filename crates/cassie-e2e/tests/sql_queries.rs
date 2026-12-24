@@ -53,6 +53,9 @@ use cassie_test_support::support_sql_fixture;
 #[path = "support/wire_queries.rs"]
 mod support_type_metadata_contract;
 
+#[path = "sql_queries/expressions/boolean_array_literals.rs"]
+mod sql_boolean_array_literals;
+
 #[path = "sql_queries/expressions/boolean_contexts.rs"]
 mod sql_boolean_contexts;
 

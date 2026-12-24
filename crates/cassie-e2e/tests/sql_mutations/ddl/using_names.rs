@@ -159,7 +159,10 @@ fn should_refuse_an_unknown_name_for_an_empty_table() {
 #[test]
 fn should_read_a_column_by_every_spelling_of_its_name() {
     // Arrange
-    let fixture = fixture("using-names-known");
+    let mut fixture = sql_fixture("using-names-known", &[]);
+    // Schemas are told apart only in a started database.
+    fixture.cassie.startup().expect("start Cassie");
+    fixture.session = fixture.cassie.create_session("tester", None);
     run(&fixture, "CREATE SCHEMA s2");
     let tables = [
         "DROP TABLE IF EXISTS s2.t",

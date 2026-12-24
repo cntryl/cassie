@@ -37,6 +37,8 @@ mod dml_row_subquery;
 mod dml_subqueries;
 #[path = "dml_table_routines.rs"]
 mod dml_table_routines;
+#[path = "dml_text_assignment.rs"]
+mod dml_text_assignment;
 #[path = "dml_truncate.rs"]
 mod dml_truncate;
 #[path = "dml_update.rs"]
@@ -101,6 +103,9 @@ pub(super) fn value_to_json_for_field(
             return value_to_json(&Value::Array(converted));
         }
     }
+
+    let as_text = dml_text_assignment::as_text(value, data_type, session)?;
+    let value = as_text.as_ref().unwrap_or(value);
 
     if let Value::String(text) = value {
         if let Some(stored) = assigned_text(text, data_type, session)? {
@@ -173,6 +178,7 @@ pub(super) fn value_to_json_for_field(
         return value_to_json(&fitted);
     }
 
+    dml_text_assignment::refuse_text(field, value, data_type)?;
     value_to_json(value)
 }
 

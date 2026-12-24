@@ -48,6 +48,17 @@ An unknown literal beside a boolean is a boolean: `v = 't'`, and the array
 literal in `v = ANY ('{t,f}')` is read as `boolean[]`. The same holds for the
 string in `'t' = ANY (flags)` when `flags` is a `boolean[]`.
 
+A value of any type can be assigned to a `text`, `varchar`, `char` or `name`
+column, as in PostgreSQL. The column stores what `value::text` gives in the
+session, and a length limit still fails `22001`. The reverse is no assignment:
+text for a `smallint`, `integer`, `bigint` or `double precision` column is
+refused with `42804`, while an unknown literal takes the type of the column.
+
+Known limits: `INSERT ... SELECT` from a `json` column stores the spacing of
+`jsonb` output, and refuses an array of an enum or composite type. `COPY`
+stores the text of its input. REST documents and event replay take a JSON
+string for these columns and refuse a value of another JSON type.
+
 ### Native NAME and NAME[] values
 
 `name` (OID 19, `typlen` 64) is a native scalar type for explicit casts,

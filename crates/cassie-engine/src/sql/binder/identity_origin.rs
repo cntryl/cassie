@@ -13,7 +13,8 @@ use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
 /// A column as a row holds it.
 #[derive(Clone)]
 struct Held {
-    qualifier: Option<String>,
+    /// The path of its relation, as [`relation_of`] spells it.
+    relation: Option<String>,
     name: String,
     identity: bool,
 }
@@ -63,7 +64,7 @@ fn outer_scope(scope: &CteScope<'_>) -> Scope {
         .map(|(name, binding)| {
             let fields = binding.row_fields.iter().enumerate();
             let held = fields.map(|(index, field)| Held {
-                qualifier: None,
+                relation: None,
                 identity: is_row_identity_column(&field.name)
                     || binding.identities.contains(&index),
                 name: field.name.clone(),
@@ -110,7 +111,7 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
                 return None;
             }
             SelectItem::Column { name, alias } => held.push(Held {
-                qualifier: None,
+                relation: None,
                 identity: is_identity(name, &source),
                 name: alias.clone().unwrap_or_else(|| final_name(name)),
             }),
@@ -184,37 +185,52 @@ fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Opt
             (columns.map(|(name, _)| real(name)).collect(), name.clone())
         }
     };
-    let qualifier = qualifier_of(&format!("{qualifier}.id"));
-    let with_qualifier = |column: Held| Held {
-        qualifier: qualifier.clone(),
+    let relation = ColumnIdentifierPath::parse(&format!("{qualifier}.id"))
+        .ok()
+        .and_then(|column| relation_of(&column));
+    let of_relation = |column: Held| Held {
+        relation: relation.clone(),
         ..column
     };
-    Some(held.into_iter().map(with_qualifier).collect())
+    Some(held.into_iter().map(of_relation).collect())
 }
 
 /// Whether the bound column reference `name` reads a row identity of `source`.
+/// A name that could also read a declared `id` does not.
 fn is_identity(name: &str, source: &[Held]) -> bool {
     let slot = ProjectionSlot::parse(name);
-    let (column, occurrence) = slot.map_or((name, 0), |slot| (slot.column, slot.occurrence));
-    let read = final_name(column);
-    if is_row_identity_column(&read) {
+    let column = slot.as_ref().map_or(name, |slot| slot.column);
+    let Ok(path) = ColumnIdentifierPath::parse(column) else {
+        return false;
+    };
+    if is_row_identity_column(path.final_name()) {
         return true;
     }
-    if !is_legacy_id_column(&read) {
+    if !is_legacy_id_column(path.final_name()) {
         return false;
     }
-    let qualifier = qualifier_of(column);
-    let own = |held: &&Held| qualifier.is_none() || held.qualifier == qualifier;
-    let mut ids = source.iter().filter(own).filter(|held| {
-        // Without a declared `id` that name reads the identity.
-        is_legacy_id_column(&held.name) || held.identity
+    let relation = relation_of(&path);
+    let own = source.iter().filter(|held| match &relation {
+        Some(written) => held.relation.as_ref().is_some_and(|path| {
+            let schemas = path.strip_suffix(written.as_str());
+            schemas.is_some_and(|schemas| schemas.is_empty() || schemas.ends_with('.'))
+        }),
+        None => true,
     });
-    ids.nth(occurrence).is_some_and(|held| held.identity)
+    if let Some(slot) = slot {
+        let mut ids = own.filter(|held| is_legacy_id_column(&held.name));
+        return ids.nth(slot.occurrence).is_some_and(|held| held.identity);
+    }
+    // Without a declared `id` that name reads the identity.
+    let mut ids = own
+        .filter(|held| is_legacy_id_column(&held.name) || held.identity)
+        .peekable();
+    ids.peek().is_some() && ids.all(|held| held.identity)
 }
 
 fn real(name: String) -> Held {
     Held {
-        qualifier: None,
+        relation: None,
         name,
         identity: false,
     }
@@ -225,8 +241,9 @@ fn final_name(name: &str) -> String {
         .map_or_else(|_| name.to_owned(), |path| path.final_name().to_owned())
 }
 
-fn qualifier_of(name: &str) -> Option<String> {
-    ColumnIdentifierPath::parse(name)
-        .ok()?
-        .namespace_qualifier()
+/// The path of the relation that `column` names, with quoted names kept apart.
+fn relation_of(column: &ColumnIdentifierPath) -> Option<String> {
+    let key = column.namespace_key();
+    let relation = key.strip_suffix(&column.field_lookup_key())?;
+    relation.strip_suffix('.').map(str::to_owned)
 }

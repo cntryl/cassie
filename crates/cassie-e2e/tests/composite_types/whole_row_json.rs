@@ -1,7 +1,9 @@
 //! A whole row as JSON has the column names of its relation, whatever kind of
 //! relation that is.
 
+use crate::support_pgwire::{data_rows, simple_query_frame};
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use crate::support_type_metadata_contract::run_cycles;
 use cassie::types::Value;
 
 fn fixture(label: &str) -> SqlFixture {
@@ -366,4 +368,72 @@ fn should_keep_the_declared_id_beside_every_form_of_a_relation_without_one() {
 
     // Assert
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn should_keep_every_declared_id_beside_a_relation_without_one() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE n1 (k INT PRIMARY KEY, u BIGINT, note TEXT)",
+        "CREATE TABLE i1 (id INT PRIMARY KEY, email TEXT)",
+        "CREATE TABLE i2 (id INT PRIMARY KEY, u BIGINT, k INT)",
+        "INSERT INTO n1 VALUES (1, 7, 'x')",
+        "INSERT INTO i1 VALUES (7, 'ann')",
+        "INSERT INTO i2 VALUES (3, 7, 1)",
+    ];
+    // Tables made over the wire have a database and a schema in their name.
+    let mut statements = setup.map(str::to_owned).to_vec();
+    for (first, d) in [
+        ("n1", "n1"),
+        ("n1 a", "a"),
+        ("(SELECT * FROM n1) d", "d"),
+        ("(SELECT a.* FROM n1 a) \"D\"", "\"D\""),
+    ] {
+        for (second, y) in [("i2", "i2"), ("i2 y", "y"), ("public.i2", "i2")] {
+            for (third, i) in [("i1", "i1"), ("i1 i", "i"), ("public.i1", "i1")] {
+                statements.push(format!(
+                    "SELECT row_to_json(q) FROM (SELECT * FROM {first} \
+                     JOIN {second} ON {y}.k = {d}.k JOIN {third} ON {i}.id = {d}.u) q"
+                ));
+            }
+        }
+    }
+    let cycles = statements.iter().map(|sql| vec![simple_query_frame(sql)]);
+
+    // Act
+    let batches = run_cycles("whole-row-json-declared-ids", &[], cycles.collect());
+
+    // Assert
+    let row = r#"{"k":1,"u":7,"note":"x","id":3,"u":7,"k":1,"id":7,"email":"ann"}"#;
+    let wrong = statements
+        .iter()
+        .zip(&batches)
+        .skip(setup.len())
+        .filter(|(_, frames)| data_rows(frames) != [[Some(row.to_owned())]])
+        .map(|(sql, frames)| format!("{:?}: {sql}", data_rows(frames)))
+        .collect::<Vec<_>>();
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn should_leave_the_identity_out_of_a_star_beside_a_derived_table() {
+    // Arrange
+    let fixture = fixture("whole-row-json-derived-star");
+    for sql in [
+        "CREATE TABLE n1 (k INT PRIMARY KEY, note TEXT)",
+        "CREATE TABLE n2 (z INT PRIMARY KEY, extra TEXT)",
+        "INSERT INTO n1 VALUES (1, 'x')",
+        "INSERT INTO n2 VALUES (1, 'e')",
+    ] {
+        fixture.execute(sql).expect(sql);
+    }
+
+    // Act
+    let result = fixture
+        .execute("SELECT n1.* FROM (SELECT * FROM n2) d JOIN n1 ON n1.k = d.z")
+        .expect("star of one side");
+
+    // Assert
+    let names = result.columns().iter().map(|column| column.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["k", "note"]);
 }

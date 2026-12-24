@@ -634,15 +634,15 @@ fn qualified_order_collision(
 }
 
 /// Whether a relation of `spaces` has its own `id` column, which hides the
-/// row identities of the others from `*`.
+/// row identities from `*`. The `id` of a derived table counts as its own.
 fn declares_id(spaces: &[Namespace]) -> bool {
-    spaces
-        .iter()
-        .flat_map(|space| &space.fields)
-        .any(|(_, physical)| {
-            ColumnIdentifierPath::parse(physical)
-                .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
+    spaces.iter().any(|space| {
+        space.fields.iter().any(|(_, physical)| {
+            (physical == "_id" && !space.reserved_identity)
+                || ColumnIdentifierPath::parse(physical)
+                    .is_ok_and(|path| path.final_name().eq_ignore_ascii_case("id"))
         })
+    })
 }
 
 fn expand_wildcard(

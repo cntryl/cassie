@@ -162,10 +162,9 @@ const READS_HIDDEN: [&str; 17] = [
     "WITH hidden AS (SELECT 1 AS v) DELETE FROM held WHERE id = peek_hidden()",
 ];
 
-/// Positions in which Cassie does not yet see the `WITH` name and reads the
-/// table. PostgreSQL reads the query there, so a change of that behavior turns
-/// these refusals into successes; until then the table's privilege is needed.
-const TABLE_STILL_READ: [&str; 5] = [
+/// Data-modifying bodies, `ON CONFLICT` and `MERGE` read the `WITH` query,
+/// not the table of the same name.
+const HIDES_IN_NESTED_WRITES: [&str; 5] = [
     "WITH hidden AS (SELECT 1 AS id, 1 AS v), \
      b AS (INSERT INTO held SELECT id, v FROM hidden RETURNING id) SELECT * FROM b",
     "WITH hidden AS (SELECT 1 AS v) INSERT INTO held VALUES (1, 0) \
@@ -282,12 +281,36 @@ fn should_check_the_table_where_a_with_name_is_out_of_scope() {
 }
 
 #[test]
-fn should_check_the_table_that_is_read_in_place_of_a_with_query() {
+fn should_need_no_privilege_for_a_with_name_in_nested_writes() {
     // Arrange
-    let expected = refused(&TABLE_STILL_READ);
+    let done = (None, Rows::new());
+    let results = [
+        (Some("23505".to_owned()), Rows::new()),
+        done.clone(),
+        done.clone(),
+        done,
+        (None, vec![vec![Some("1".to_owned())]]),
+    ];
+    let expected: Vec<_> = HIDES_IN_NESTED_WRITES.into_iter().zip(results).collect();
 
     // Act
-    let actual = outcomes(true, TABLE_STILL_READ.to_vec());
+    let actual = outcomes(true, HIDES_IN_NESTED_WRITES.to_vec());
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_check_the_table_a_body_reads_under_a_later_name() {
+    // Arrange
+    let statements = [
+        "WITH u AS (UPDATE held SET v = (SELECT max(v) FROM hidden) WHERE id = 1 RETURNING v), \
+         hidden AS (SELECT 5 AS v) SELECT * FROM u",
+    ];
+    let expected = refused(&statements);
+
+    // Act
+    let actual = outcomes(true, statements.to_vec());
 
     // Assert
     assert_eq!(actual, expected);

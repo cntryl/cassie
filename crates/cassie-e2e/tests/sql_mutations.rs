@@ -7,6 +7,9 @@ mod insert_integer_range;
 #[path = "sql_mutations/insert/unknown_literals.rs"]
 mod insert_unknown_literals;
 
+#[path = "sql_mutations/insert/query_sources.rs"]
+mod insert_query_sources;
+
 #[path = "sql_mutations/constraints/unique/reservation_lookup.rs"]
 mod unique_reservation_lookup;
 

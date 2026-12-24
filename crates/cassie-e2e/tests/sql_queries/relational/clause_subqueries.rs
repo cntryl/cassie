@@ -138,8 +138,35 @@ fn should_read_the_outer_row_in_a_sample_argument() {
         Vec::new(),
     );
 
+    let unqualified = rows_of(
+        &fixture,
+        "SELECT o.id, (SELECT count(*) FROM src TABLESAMPLE BERNOULLI (r)) \
+         FROM o ORDER BY o.id",
+        Vec::new(),
+    );
+    let in_where = rows_of(
+        &fixture,
+        "SELECT id FROM o \
+         WHERE (SELECT count(*) FROM src TABLESAMPLE BERNOULLI (o.r)) > 0",
+        Vec::new(),
+    );
+
     // Assert
+    assert_eq!(unqualified, Ok(integers(&[&[1, 0], &[3, 3]])));
+    assert_eq!(in_where, Ok(integers(&[&[3]])));
     assert_eq!(subquery, Ok(integers(&[&[1, 0], &[3, 3]])));
     assert_eq!(column, Ok(integers(&[&[1, 0], &[3, 3]])));
     assert_eq!(filtered, Ok(integers(&[&[1, 1], &[3, 3]])));
+}
+
+#[test]
+fn should_refuse_a_sampled_column_in_its_sample_argument() {
+    // Arrange
+    let fixture = clause_fixture("sample_rate_own_column");
+
+    // Act
+    let error = fixture.error("SELECT count(*) FROM src TABLESAMPLE BERNOULLI (v)");
+
+    // Assert
+    assert_eq!(error.sql_state(), "42703", "{error}");
 }

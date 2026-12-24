@@ -10,6 +10,7 @@
 use crate::sql::ast::{
     DeleteStatement, Expr, OrderExpr, QuerySource, SelectItem, SelectStatement, UpdateStatement,
 };
+use crate::sql::ColumnIdentifierPath;
 
 /// Rewrites `select`'s own-qualified column references to bare names when its
 /// source is a single collection or CTE.
@@ -33,8 +34,38 @@ pub(super) fn strip_select_own_qualifiers(
     strip_optional(&mut select.having, &qualifiers);
     strip_optional(&mut select.limit, &qualifiers);
     strip_optional(&mut select.offset, &qualifiers);
-    strip_order(&mut select.order, &qualifiers);
-    strip_all(&mut select.distinct_on, &qualifiers);
+    let order = select.order.iter_mut().map(|item| &mut item.expr);
+    for expr in order.chain(&mut select.distinct_on) {
+        strip_result_name(expr, &select.projection, &qualifiers);
+    }
+}
+
+/// Strips the qualifier of a name in `ORDER BY` or `DISTINCT ON`, where a bare
+/// name is an output's first. So the qualifier stays where an output of the bare
+/// name is another one than this column.
+fn strip_result_name(expr: &mut Expr, projection: &[SelectItem], qualifiers: &[String]) {
+    let stripped = strip_expr(expr, qualifiers);
+    if !matches!(&stripped, Expr::Column(name) if output_takes(name, projection)) {
+        *expr = stripped;
+    }
+}
+
+/// Whether an alias of `projection` gives the name `name` to another value than
+/// that of the column.
+fn output_takes(name: &str, projection: &[SelectItem]) -> bool {
+    let key = ColumnIdentifierPath::reference_field_key(name);
+    projection.iter().any(|item| {
+        let alias = match item {
+            SelectItem::Wildcard => None,
+            SelectItem::Column { alias, .. }
+            | SelectItem::Function { alias, .. }
+            | SelectItem::Expr { alias, .. }
+            | SelectItem::WindowFunction { alias, .. } => alias.as_deref(),
+        };
+        alias.is_some_and(|alias| ColumnIdentifierPath::stored_field_key(alias) == key)
+            && !matches!(item, SelectItem::Column { name, .. }
+                if ColumnIdentifierPath::reference_field_key(name) == key)
+    })
 }
 
 fn collection_qualifiers(

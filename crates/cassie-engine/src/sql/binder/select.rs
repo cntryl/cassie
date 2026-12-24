@@ -68,10 +68,10 @@ pub(super) fn bind_select_with_lateral_fields(
     super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
     let positions = super::order_positions::written(&select, catalog, &scope)?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
-    if let Some(positions) = positions {
-        positions.resolve(&mut select, set.is_some())?;
-    }
     let own_fields = source_fields(catalog, &select.source, &scope)?;
+    if let Some(positions) = positions {
+        positions.resolve(&mut select, set.is_some(), &own_fields)?;
+    }
     let grouped_fields = (!lateral_fields.is_empty()).then(|| own_fields.clone());
     let known_fields = super::references::fields_with_outer_scope(own_fields, lateral_fields);
     if lateral_fields.is_empty() {

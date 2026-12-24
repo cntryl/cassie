@@ -389,7 +389,7 @@ fn should_stream_the_table_after_the_ordered_walk_refuses_its_workspace() {
         );
         let query = "SELECT id FROM measured WHERE tick < 1 OR (tick = 1 AND id < 36) \
              ORDER BY tick DESC,id DESC LIMIT 1";
-        let mut limits = cassie.runtime.limits().clone();
+        let mut limits = cassie.runtime().limits().clone();
         limits.query_memory_budget_bytes = 10 * 1024;
         let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
         let before = cassie.metrics();

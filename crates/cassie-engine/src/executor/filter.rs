@@ -103,6 +103,7 @@ pub(crate) mod extended_ops;
 #[path = "filter/hash_functions.rs"]
 pub(crate) mod hash_functions;
 use binary::binary_scalar;
+use text_output::cast_to_text;
 #[path = "filter/comment_functions.rs"]
 mod comment_functions;
 #[path = "filter/numeric_comparison.rs"]
@@ -717,18 +718,6 @@ fn cast_string_scalar(value: &ScalarValue) -> String {
         ScalarValue::Array(value) => value.to_nested_json().to_string(),
         ScalarValue::Typed(value) => value.text(),
         ScalarValue::Null => String::new(),
-    }
-}
-
-fn cast_to_text(value: &ScalarValue) -> Option<String> {
-    match value {
-        ScalarValue::Bool(value) => Some(value.to_string()),
-        ScalarValue::Int(value) => Some(value.to_string()),
-        ScalarValue::Float(value) => Some(crate::types::float_text::format(*value)),
-        ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
-        ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
-        ScalarValue::Typed(value) => Some(value.text()),
-        ScalarValue::Null => None,
     }
 }
 

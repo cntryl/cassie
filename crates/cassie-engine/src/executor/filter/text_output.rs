@@ -5,7 +5,21 @@
 use crate::types::extended::temporal::TemporalSession;
 use crate::types::{DataType, SqlArray};
 
-use super::{temporal, EvalContext, Expr, FunctionCall, RowAccess, Value};
+use super::{temporal, EvalContext, Expr, FunctionCall, RowAccess, ScalarValue, Value};
+
+/// The text of a value that is not NULL, as a cast to `text` in the default
+/// session gives it.
+pub(super) fn cast_to_text(value: &ScalarValue) -> Option<String> {
+    match value {
+        ScalarValue::Bool(value) => Some(value.to_string()),
+        ScalarValue::Int(value) => Some(value.to_string()),
+        ScalarValue::Float(value) => Some(crate::types::float_text::format(*value)),
+        ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
+        ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
+        ScalarValue::Typed(value) => Some(value.text()),
+        ScalarValue::Null => None,
+    }
+}
 
 /// Replaces each argument that the function `name` writes out with its text.
 /// NULL stays NULL. The format string and the separator stay as they are,

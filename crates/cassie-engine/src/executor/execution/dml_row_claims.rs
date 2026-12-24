@@ -19,7 +19,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::dml_joined::{
-    match_rows, source_rows, target_rows, ExecutionScope, JoinedTarget, SourceRows,
+    join_condition, matching_pairs, source_rows, target_rows, ExecutionScope, JoinedTarget,
+    SourceRows,
 };
 use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
 use super::dml_update::matched_dml_rows;
@@ -28,7 +29,7 @@ use super::{
     FunctionMeta, HashMap, QueryError,
 };
 use crate::app::{FailureAuthorityIdentity, RowKeyClaim, TransactionUniqueWaits};
-use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
+use crate::sql::ast::{DeleteStatement, Expr, MergeMatch, MergeStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
@@ -36,6 +37,10 @@ use cassie_runtime::memory::retained::{add, mul};
 #[path = "dml_row_claims/publication.rs"]
 mod publication;
 pub(in crate::executor::execution) use publication::{RowMutation, RowWaitContext};
+
+#[path = "dml_row_claims/recheck.rs"]
+mod recheck;
+pub(in crate::executor::execution) use recheck::SelectedRows;
 
 #[cfg(test)]
 #[path = "dml_row_claim_memory_tests.rs"]
@@ -59,6 +64,8 @@ pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) expression_read: Option<Arc<crate::app::StatementDataRead>>,
     pub(super) join: Option<AdmittedJoin>,
+    /// The rows of a statement without a join, when `WHERE` is volatile.
+    pub(super) selected: SelectedRows,
     claim: Option<RowClaim>,
     _target_memory: QueryMemoryReservation,
 }
@@ -74,6 +81,11 @@ impl TemporaryOwner for AdmittedRows {
 pub(super) struct AdmittedJoin {
     pub(super) source: SourceRows,
     pub(super) matches: Vec<Vec<usize>>,
+    /// The condition of the statement, with the subqueries that take nothing
+    /// from the rows replaced by what they returned.
+    pub(super) condition: Option<Expr>,
+    /// The targets that `condition` matched, when it is volatile.
+    pub(super) selected: SelectedRows,
     target_ids: Vec<String>,
     _memory: QueryMemoryReservation,
 }
@@ -103,9 +115,39 @@ impl AdmittedJoin {
         Ok(Self {
             source,
             matches,
+            condition: None,
+            selected: SelectedRows::default(),
             target_ids,
             _memory: memory,
         })
+    }
+
+    /// Matches `source` with `targets` as the statement found them. The
+    /// subqueries of `condition` that take nothing from the rows run here and
+    /// nowhere else.
+    pub(super) fn select(
+        scope: &ExecutionScope<'_>,
+        target: &JoinedTarget<'_>,
+        targets: &[BatchRow],
+        source: SourceRows,
+        condition: Option<&Expr>,
+    ) -> Result<Self, QueryError> {
+        let condition = join_condition(scope, target, &source, condition)?;
+        let matches = matching_pairs(scope, target, targets, &source, condition.as_ref())?;
+        let mut admitted = Self::new(source, targets, matches, scope.controls)?;
+        let mut matched = vec![false; targets.len()];
+        for index in admitted.matches.iter().flatten() {
+            matched[*index] = true;
+        }
+        let rows = targets.iter().zip(matched);
+        admitted.selected = SelectedRows::of(
+            condition.as_ref(),
+            rows.filter_map(|(row, matched)| matched.then_some(row)),
+            &scope.cassie.catalog,
+            scope.controls,
+        )?;
+        admitted.condition = condition;
+        Ok(admitted)
     }
 
     pub(super) fn admitted_ids(&self, include_unmatched: bool) -> BTreeSet<String> {
@@ -201,6 +243,23 @@ fn participation(
         .then_some(Participation::Statement(waits))
 }
 
+/// What a statement found to claim.
+struct Selection {
+    ids: BTreeSet<String>,
+    selected: SelectedRows,
+    join: Option<AdmittedJoin>,
+}
+
+impl Selection {
+    fn joined(join: AdmittedJoin, include_unmatched: bool) -> Self {
+        Self {
+            ids: join.admitted_ids(include_unmatched),
+            selected: SelectedRows::default(),
+            join: Some(join),
+        }
+    }
+}
+
 /// Claim the rows selected by `select`, waiting for other owners first.
 fn admit(
     cassie: &Cassie,
@@ -208,10 +267,7 @@ fn admit(
     mutation: RowMutation<'_>,
     functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-    select: impl FnOnce(
-        &QueryExecutionControls,
-        bool,
-    ) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError>,
+    select: impl FnOnce(&QueryExecutionControls, bool) -> Result<Selection, QueryError>,
 ) -> Result<Option<AdmittedRows>, QueryError> {
     let Some(session) = session else {
         return Ok(None);
@@ -233,7 +289,11 @@ fn admit(
         })
         .transpose()?;
     let controls = expression_controls.as_ref().unwrap_or(controls);
-    let (ids, join) = select(controls, target_only)?;
+    let Selection {
+        ids,
+        selected,
+        join,
+    } = select(controls, target_only)?;
     let target_memory = reserve_target_ids(&ids, controls)?;
     let (waits, owner, temporary) = match participation {
         Participation::Transaction(waits, owner) => (waits, owner, false),
@@ -265,6 +325,7 @@ fn admit(
         ids,
         expression_read,
         join,
+        selected,
         claim,
         _target_memory: target_memory,
     }))
@@ -342,7 +403,7 @@ pub(in crate::executor::execution) fn admit_delete_rows(
                     user_functions,
                     controls,
                 )?;
-                return Ok((join.admitted_ids(false), Some(join)));
+                return Ok(Selection::joined(join, false));
             }
             let subqueries = super::dml_subqueries::RowSubqueries {
                 cassie,
@@ -374,7 +435,12 @@ pub(in crate::executor::execution) fn admit_delete_rows(
                 .iter()
                 .map(row_id_from_batch_row)
                 .collect::<Result<_, _>>()?;
-            Ok((ids, None))
+            let filter = statement.filter.as_ref();
+            Ok(Selection {
+                ids,
+                selected: SelectedRows::of(filter, &rows, &cassie.catalog, controls)?,
+                join: None,
+            })
         },
     )
 }
@@ -406,14 +472,7 @@ fn initial_delete_join(
     );
     let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.using.as_ref())?;
-    let matches = match_rows(
-        &scope,
-        &target,
-        &targets,
-        &source,
-        statement.filter.as_ref(),
-    )?;
-    AdmittedJoin::new(source, &targets, matches, controls)
+    AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }
 
 /// Claim the target rows a `MERGE` can update or delete. `WHEN NOT MATCHED BY SOURCE`
@@ -456,9 +515,9 @@ pub(in crate::executor::execution) fn admit_merge_rows(
                 .clauses
                 .iter()
                 .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
-            let matches = match_rows(&scope, &target, &targets, &source, Some(&statement.on))?;
-            let join = AdmittedJoin::new(source, &targets, matches, controls)?;
-            Ok((join.admitted_ids(reaches_unmatched), Some(join)))
+            let join =
+                AdmittedJoin::select(&scope, &target, &targets, source, Some(&statement.on))?;
+            Ok(Selection::joined(join, reaches_unmatched))
         },
     )
 }

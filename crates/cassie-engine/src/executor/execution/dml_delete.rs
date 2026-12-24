@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::dml_row_claims::SelectedRows;
 use super::{
     check_timeout, dml_referential_actions, inserted_row_to_batch_row, row_id_from_batch_row,
     BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, FunctionMeta, HashMap,
@@ -57,24 +58,24 @@ pub(in crate::executor::execution) fn execute_delete(
         table: &statement.table,
         alias: statement.alias.as_deref(),
     };
-    let matched_rows =
-        if let Some(admitted) = admitted.filter(|rows| rows.expression_read.is_none()) {
-            matched_target_only_rows(&subqueries, statement.filter.as_ref(), Some(&admitted.ids))?
-        } else {
-            super::dml_update::matched_dml_rows(
-                cassie,
-                session,
-                &statement.table,
-                statement.filter.as_ref(),
-                &subqueries,
-                if admitted.is_some() {
-                    controls
-                } else {
-                    statement_read_controls
-                },
-                admitted.map(|rows| &rows.ids),
-            )?
-        };
+    let locked = admitted.map(|rows| (&rows.ids, &rows.selected));
+    let matched_rows = if admitted.is_some_and(|rows| rows.expression_read.is_none()) {
+        matched_target_only_rows(&subqueries, statement.filter.as_ref(), locked)?
+    } else {
+        super::dml_update::matched_dml_rows(
+            cassie,
+            session,
+            &statement.table,
+            statement.filter.as_ref(),
+            &subqueries,
+            if admitted.is_some() {
+                controls
+            } else {
+                statement_read_controls
+            },
+            locked,
+        )?
+    };
     let mut returning = ReturningRows::new(DmlResultContext {
         cassie,
         session,
@@ -94,8 +95,9 @@ pub(in crate::executor::execution) fn execute_delete(
 pub(super) fn matched_target_only_rows(
     subqueries: &super::dml_subqueries::RowSubqueries<'_>,
     filter: Option<&super::Expr>,
-    ids: Option<&BTreeSet<String>>,
+    admitted: Option<(&BTreeSet<String>, &SelectedRows)>,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    let (ids, selected) = admitted.unzip();
     let request = super::dml_keyed_rows::DmlRowRequest {
         cassie: subqueries.cassie,
         session: subqueries.session,
@@ -104,10 +106,10 @@ pub(super) fn matched_target_only_rows(
         params: subqueries.params,
     };
     let rows = super::dml_keyed_rows::target_only_rows(&request, ids, subqueries.controls)?;
-    if let Some(filter) = filter {
-        subqueries.filter(rows, filter)
-    } else {
-        Ok(rows)
+    match (filter, selected) {
+        (Some(filter), Some(selected)) => subqueries.recheck(rows, filter, selected),
+        (Some(filter), None) => subqueries.filter(rows, filter),
+        (None, _) => Ok(rows),
     }
 }
 

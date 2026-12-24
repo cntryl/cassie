@@ -145,9 +145,77 @@ fn should_sort_by_a_position_whose_name_a_later_column_takes() {
     let rows = fixture.rows("SELECT w, v AS w FROM nid ORDER BY 1 DESC");
 
     // Assert
-    let expected = [("c", 1), ("b", 3), ("a", 2)]
-        .map(|(w, v)| vec![Value::String(w.to_string()), Value::Int64(v)]);
-    assert_eq!(rows, expected.to_vec());
+    assert_eq!(rows, by_name_descending());
+}
+
+/// The rows of `nid` as `(w, v)`, by `w` from last to first.
+fn by_name_descending() -> Vec<Vec<Value>> {
+    [("c", 1), ("b", 3), ("a", 2)]
+        .map(|(w, v)| vec![Value::String(w.to_string()), Value::Int64(v)])
+        .to_vec()
+}
+
+#[test]
+fn should_sort_by_the_column_at_a_position_over_any_source() {
+    // Arrange
+    let fixture = position_fixture("star_positions_sources");
+    let cases = [
+        "SELECT w, v AS w FROM nid x ORDER BY 1 DESC",
+        "SELECT w, v AS w FROM (SELECT v, w FROM nid) s ORDER BY 1 DESC",
+        "WITH c AS (SELECT v, w FROM nid) SELECT w, v AS w FROM c ORDER BY 1 DESC",
+        "SELECT w, v AS w FROM nid JOIN (SELECT 1 AS one) s ON true ORDER BY 1 DESC",
+        "SELECT a.w, a.v AS w FROM nid a JOIN nid b ON a.v = b.v ORDER BY 1 DESC",
+        "SELECT DISTINCT w, v AS w FROM nid ORDER BY 1 DESC",
+    ];
+
+    // Act
+    let results = cases.map(|sql| fixture.rows(sql));
+
+    // Assert
+    for (sql, rows) in cases.into_iter().zip(results) {
+        assert_eq!(rows, by_name_descending(), "{sql}");
+    }
+}
+
+#[test]
+fn should_sort_by_a_qualified_column_whose_name_an_output_takes() {
+    // Arrange
+    let fixture = position_fixture("star_positions_qualified");
+    let cases = [
+        "SELECT w, v AS w FROM nid ORDER BY nid.w DESC",
+        "WITH c AS (SELECT v, w FROM nid) SELECT w, v AS w FROM c ORDER BY c.w DESC",
+        "SELECT DISTINCT ON (nid.w) w, v AS w FROM nid ORDER BY nid.w DESC",
+    ];
+
+    // Act
+    let results = cases.map(|sql| fixture.rows(sql));
+
+    // Assert
+    for (sql, rows) in cases.into_iter().zip(results) {
+        assert_eq!(rows, by_name_descending(), "{sql}");
+    }
+}
+
+#[test]
+fn should_sort_by_a_starred_or_grouped_column_whose_name_an_output_takes() {
+    // Arrange
+    let fixture = position_fixture("star_positions_grouped");
+
+    // Act
+    let starred = without_identity(&fixture, "SELECT *, v AS w FROM nid ORDER BY 2 DESC");
+    let grouped = fixture.rows("SELECT w, count(*) AS w FROM nid GROUP BY w ORDER BY 1 DESC");
+
+    // Assert
+    let expected = [(1, "c"), (3, "b"), (2, "a")].map(|(v, w)| {
+        vec![
+            Value::Int64(v),
+            Value::String(w.to_string()),
+            Value::Int64(v),
+        ]
+    });
+    assert_eq!(starred, expected.to_vec());
+    let groups = ["c", "b", "a"].map(|w| vec![Value::String(w.to_string()), Value::Int64(1)]);
+    assert_eq!(grouped, groups.to_vec());
 }
 
 #[test]

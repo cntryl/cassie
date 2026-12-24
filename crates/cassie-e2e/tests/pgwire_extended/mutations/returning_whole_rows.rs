@@ -157,15 +157,11 @@ fn should_require_select_to_return_the_row_of_the_target() {
     // Act
     let outcomes = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        let role = format!(
-            "CREATE ROLE row_writer LOGIN PASSWORD '{}'",
-            test_root_password()
-        );
         for sql in SETUP.into_iter().chain(RESET) {
             admin.rows(sql).await;
         }
+        admin.create_login_role("row_writer").await;
         for sql in [
-            role.as_str(),
             "GRANT CONNECT ON DATABASE postgres TO row_writer",
             "GRANT USAGE ON SCHEMA public TO row_writer",
             "GRANT SELECT ON TABLE src TO row_writer",

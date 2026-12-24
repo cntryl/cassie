@@ -413,12 +413,8 @@ fn should_require_select_for_a_target_read_through_a_quoted_name() {
     // Act
     let (unreadable, misspelled, blind) = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        let role = format!(
-            "CREATE ROLE row_writer LOGIN PASSWORD '{}'",
-            test_root_password()
-        );
+        admin.create_login_role("row_writer").await;
         for sql in [
-            role.as_str(),
             "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
             "CREATE TABLE helper (id INT PRIMARY KEY)",
             "INSERT INTO helper VALUES (1)",

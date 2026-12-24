@@ -371,7 +371,7 @@ fn differences(
     let values = format!(", {literal}").repeat(changes.len());
     run(fixture, &format!("INSERT INTO same VALUES (1{values})"));
     let mut found = Vec::new();
-    let mut changed = Vec::new();
+    let mut altered_columns = Vec::new();
     for (column, (target, expected, with_using)) in changes {
         let using = if with_using {
             format!(" USING {column}::{target}")
@@ -383,12 +383,12 @@ fn differences(
             "ALTER TABLE same ALTER COLUMN {column} TYPE {target}{using}"
         ));
         match altered {
-            Ok(_) => changed.push((column, target, expected, change)),
+            Ok(_) => altered_columns.push((column, target, expected, change)),
             Err(error) => found.push(format!("{change}: {error}")),
         }
     }
     run(fixture, "INSERT INTO same (id) VALUES (2)");
-    for (column, target, expected, change) in changed {
+    for (column, target, expected, change) in altered_columns {
         let read = if target.ends_with("[]") {
             format!("{column}::text[]::text")
         } else {

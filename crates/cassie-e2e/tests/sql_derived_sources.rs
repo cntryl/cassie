@@ -18,3 +18,6 @@ mod cte_alias_lists;
 
 #[path = "sql_derived_sources/semantics/derived_fulltext_options.rs"]
 mod derived_fulltext_options;
+
+#[path = "sql_derived_sources/semantics/derived_function_names.rs"]
+mod derived_function_names;

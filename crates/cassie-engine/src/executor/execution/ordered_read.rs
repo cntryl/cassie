@@ -392,6 +392,20 @@ impl OrderedRowIdPageSpec<'_> {
     }
 }
 
+/// The source column that the only `ORDER BY` item reads. An output name stands
+/// for the column it renames, before any source column of that name.
+fn ordered_source_column(plan: &LogicalPlan) -> Option<&str> {
+    let order = &plan.order.first()?.expr;
+    match crate::executor::sort::alias_item(order, &plan.projection) {
+        Some(SelectItem::Column { name, .. }) => Some(name),
+        Some(_) => None,
+        None => match order {
+            Expr::Column(name) => Some(name),
+            _ => None,
+        },
+    }
+}
+
 fn ordered_column_top_k_spec(plan: &LogicalPlan) -> Option<OrderedColumnTopKSpec<'_>> {
     if plan.command.is_some()
         || !plan.ctes.is_empty()
@@ -413,9 +427,7 @@ fn ordered_column_top_k_spec(plan: &LogicalPlan) -> Option<OrderedColumnTopKSpec
         .offset_value()
         .and_then(|offset| usize::try_from(offset).ok())
         .unwrap_or(0);
-    let Expr::Column(order_column) = &plan.order[0].expr else {
-        return None;
-    };
+    let order_column = ordered_source_column(plan)?;
     if super::projected_read::is_row_id_column(order_column) {
         return None;
     }
@@ -456,9 +468,7 @@ fn ordered_row_id_page_spec<'a>(
     }
 
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let Expr::Column(order_column) = &plan.order[0].expr else {
-        return None;
-    };
+    let order_column = ordered_source_column(plan)?;
     if !super::projected_read::is_row_id_column(order_column) {
         return None;
     }

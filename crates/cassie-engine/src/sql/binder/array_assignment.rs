@@ -25,7 +25,7 @@ pub(super) fn assignment(
     target: &DataType,
 ) -> Result<(), CassieError> {
     // A parameter keeps the type that the client or its column gives it.
-    if arrays::element(target).is_none()
+    if !receives(target)
         || matches!(expression, Expr::Param(_))
         || expression.is_default_assignment()
     {
@@ -34,7 +34,9 @@ pub(super) fn assignment(
     let Some(source) = types.expression_type(expression) else {
         return Ok(());
     };
-    if let Some(data_type) = conversion(&source, target, is_declared(expression))? {
+    let converted = conversion(&source, target, is_declared(expression))?;
+    // What a character column stores is cast by `text_assignment`.
+    if let Some(data_type) = converted.filter(|_| !is_character(target)) {
         *expression = Expr::Cast {
             expr: Box::new(std::mem::replace(expression, Expr::Null)),
             data_type,
@@ -45,17 +47,20 @@ pub(super) fn assignment(
     Ok(())
 }
 
-/// Whether a column of the type `target` may need a conversion of an array.
+/// Whether a column of the type `target` may need a conversion.
 pub(super) fn receives(target: &DataType) -> bool {
     arrays::element(target).is_some() || is_character(target)
 }
 
-/// The type that an array of the type `source` is cast to for a column of
-/// `target`. `None` when it is stored as it is, or is not an array.
+/// The type that a value of the type `source` is cast to for a column of
+/// `target`. `None` when it is stored as it is. A value that is not an array has
+/// one only when nothing else than its type tells its text.
 ///
 /// # Errors
 ///
-/// Returns `42804` when the elements have no conversion to those of the column.
+/// Returns `42804` when the elements have no conversion to those of the column,
+/// and `22P02` for an array of objects such as `regtype[]`, whose names the text
+/// of an array does not have.
 /// Elements that are text only for want of a type are left to the column, which
 /// `is_declared` tells.
 pub(super) fn conversion(
@@ -64,8 +69,20 @@ pub(super) fn conversion(
     is_declared: bool,
 ) -> Result<Option<DataType>, CassieError> {
     let Some(from) = arrays::element(source).map(DataType::flattened) else {
-        return Ok(None);
+        let is_named = names_object(source.flattened()) && is_character(target);
+        return Ok(is_named.then_some(DataType::Text));
     };
+    if names_object(from) && is_character(arrays::element(target).unwrap_or(target)) {
+        return Err(DiagnosticError::new(
+            "22P02",
+            format!(
+                "a value of type {} cannot be stored in a column of type {}",
+                super::values::pg_name(source),
+                super::values::pg_name(target)
+            ),
+        )
+        .into());
+    }
     let Some(to) = arrays::element(target).map(DataType::flattened) else {
         return Ok(is_character(target).then_some(DataType::Text));
     };
@@ -117,6 +134,12 @@ pub(super) fn is_declared(expression: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a value of the type `kind` is the number of an object, such as a
+/// `regtype`, and is written as its name.
+fn names_object(kind: &DataType) -> bool {
+    matches!(kind, DataType::ObjectId(kind) if kind.is_alias())
 }
 
 /// Types whose values are assigned to each other.

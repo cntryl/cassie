@@ -56,6 +56,60 @@ pub fn definition_reads<A: Debug>(
     walker.found
 }
 
+/// The name a query would read wrongly once it gets copies of `definitions`
+/// beside its own list `own`, where `reads` are the definitions it reads. An
+/// own definition of the same name shadows a copy, so it cannot be read by an
+/// own definition that comes before the one of that name, nor by a copied
+/// definition. PostgreSQL reads the outer query in both places.
+#[must_use]
+pub fn shadowed_outer_read<A: Debug>(
+    own: &[CommonTableExpression<A>],
+    recursive: bool,
+    definitions: &[CommonTableExpression<A>],
+    reads: &[usize],
+) -> Option<String> {
+    let outer = Walker::new(definitions);
+    let redefines = |from: usize, index: usize| {
+        own[from..]
+            .iter()
+            .any(|cte| cte.name == definitions[index].name && !outer.is_copy(cte))
+    };
+    let reads_of = |cte: &CommonTableExpression<A>| {
+        definition_reads(cte, definitions)
+            .into_iter()
+            .filter(|read| !read.backed)
+            .map(|read| read.index)
+            .collect::<Vec<_>>()
+    };
+    let mut pending = reads.to_vec();
+    for (position, cte) in own.iter().enumerate() {
+        for index in reads_of(cte) {
+            // Every name of a recursive list is in scope throughout it.
+            if !recursive && redefines(position, index) {
+                return Some(definitions[index].name.clone());
+            }
+            pending.push(index);
+        }
+    }
+    let mut copied = vec![false; definitions.len()];
+    while let Some(index) = pending.pop() {
+        if copied[index] || redefines(0, index) {
+            continue;
+        }
+        copied[index] = true;
+        for earlier in reads_of(&definitions[index]) {
+            if earlier >= index {
+                continue;
+            }
+            if redefines(0, earlier) {
+                return Some(definitions[earlier].name.clone());
+            }
+            pending.push(earlier);
+        }
+    }
+    None
+}
+
 /// Puts `definitions` before the query's own. An inner definition of the same
 /// name shadows the outer one.
 pub fn inherit_definitions<A: Clone>(

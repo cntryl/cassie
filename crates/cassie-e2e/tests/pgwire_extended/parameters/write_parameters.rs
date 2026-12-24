@@ -246,7 +246,7 @@ fn should_prepare_merge_as_a_session_statement() {
 #[test]
 fn should_type_a_parameter_in_the_select_list_of_an_insert() {
     // Arrange
-    let cases: [Case; 7] = [
+    let cases: [Case; 9] = [
         (
             "INSERT INTO held (id, v, t) SELECT $1, v, $2 FROM src WHERE id = 1",
             &["77", "n"],
@@ -291,6 +291,19 @@ fn should_type_a_parameter_in_the_select_list_of_an_insert() {
             &["60"],
             &[INT4],
             "1:10:a 2:20:b 3:30:c 60:100:x",
+        ),
+        (
+            "INSERT INTO held (id, v, t) (SELECT $1, $2, $3)",
+            &["50", "51", "p"],
+            &[INT4, INT4, TEXT],
+            "1:10:a 2:20:b 3:30:c 50:51:p",
+        ),
+        (
+            "INSERT INTO held (id, v, t) WITH w AS (SELECT * FROM src WHERE id = $1) \
+             SELECT $2, v, t FROM w",
+            &["4", "78"],
+            &[INT4, INT4],
+            "1:10:a 2:20:b 3:30:c 78:400:z",
         ),
     ];
 

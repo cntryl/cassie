@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use cassie_sql::with_reads::{
-    definition_reads, for_each_write_query_mut, inherit_definitions, query_reads, statement_reads,
-    WithRead,
+    definition_reads, for_each_write_query_mut, inherit_definitions, query_reads,
+    shadowed_outer_read, statement_reads, WithRead,
 };
 
 use super::cte_bodies::cte_is_modifying;
@@ -110,6 +110,9 @@ impl Definitions {
 const UNREADABLE: &str = "cannot be read here: reading a data-modifying WITH query \
                           from this place is not supported";
 
+const UNREADABLE_BY_REDEFINITION: &str = "cannot be read here: an inner WITH list that also \
+                                          defines the name is not supported in a write";
+
 /// Rewrites the outermost statement before it is bound.
 ///
 /// # Errors
@@ -164,14 +167,14 @@ pub(super) fn prepare(
     }
     definitions.check_volatile(&main, copied, catalog)?;
 
-    give(statement, &definitions, definitions.list.len());
+    give(statement, &definitions, definitions.list.len())?;
     if let Some(list) = list_mut(statement) {
         for (position, cte) in list.iter_mut().enumerate() {
             if !cte_is_modifying(cte) {
                 continue;
             }
             if let CteQuery::Simple(body) = &mut cte.query {
-                give_body(&mut body.statement, &definitions, position);
+                give_body(&mut body.statement, &definitions, position)?;
             }
         }
     }
@@ -214,37 +217,70 @@ fn list_mut(statement: &mut QueryStatement) -> Option<&mut Vec<CommonTableExpres
     }
 }
 
+/// Refuses a list that reads one of `definitions` and also defines its name,
+/// which a copy beside the list cannot give.
+fn check_shadowed(
+    own: &[CommonTableExpression],
+    recursive: bool,
+    definitions: &[CommonTableExpression],
+    reads: &[usize],
+) -> Result<(), CassieError> {
+    match shadowed_outer_read(own, recursive, definitions, reads) {
+        Some(name) => Err(CassieError::Unsupported(format!(
+            "WITH query \"{name}\" {UNREADABLE_BY_REDEFINITION}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Gives each query nested in a write the definitions before `limit` that it
 /// reads.
-fn give(statement: &mut QueryStatement, definitions: &Definitions, limit: usize) {
+fn give(
+    statement: &mut QueryStatement,
+    definitions: &Definitions,
+    limit: usize,
+) -> Result<(), CassieError> {
+    let mut checked = Ok(());
     for_each_write_query_mut(statement, &mut |query| {
         let reads = query_reads(query, &definitions.list)
             .into_iter()
             .map(|read| read.index)
-            .filter(|index| *index < limit);
+            .filter(|index| *index < limit)
+            .collect::<Vec<_>>();
+        if checked.is_ok() {
+            let visible = &definitions.list[..limit];
+            checked = check_shadowed(&query.ctes, query.recursive, visible, &reads);
+        }
         inherit_definitions(query, &definitions.needed(reads));
     });
+    checked
 }
 
 /// A body sees the definitions before it: its nested queries receive them, and
 /// its own list those its source reads.
-fn give_body(body: &mut QueryStatement, definitions: &Definitions, position: usize) {
+fn give_body(
+    body: &mut QueryStatement,
+    definitions: &Definitions,
+    position: usize,
+) -> Result<(), CassieError> {
     let reads = statement_reads(body, &definitions.list);
-    give(body, definitions, position);
+    give(body, definitions, position)?;
     let Some(own) = list_mut(body) else {
-        return;
+        return Ok(());
     };
     let has_own = !own.is_empty();
-    let needed = definitions.needed(
-        reads
-            .into_iter()
-            .filter(|read| read.in_source || has_own)
-            .map(|read| read.index)
-            .filter(|index| *index < position),
-    );
-    let inherited = needed
+    let reads = reads
+        .into_iter()
+        .filter(|read| read.in_source || has_own)
+        .map(|read| read.index)
+        .filter(|index| *index < position)
+        .collect::<Vec<_>>();
+    check_shadowed(own, false, &definitions.list[..position], &reads)?;
+    let inherited = definitions
+        .needed(reads)
         .into_iter()
         .filter(|cte| !own.iter().any(|inner| inner.name == cte.name))
         .collect::<Vec<_>>();
     own.splice(0..0, inherited);
+    Ok(())
 }

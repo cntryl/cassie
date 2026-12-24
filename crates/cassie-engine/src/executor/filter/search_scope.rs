@@ -1,6 +1,7 @@
 //! The settings of the columns that a write searches. A write evaluates its
 //! expressions in many places, which pass no search context; each finds here
-//! the settings of the column that it searches.
+//! the settings of the column that it searches. A nested query hides them: its
+//! columns are its own, also when they have the same names.
 
 use super::SearchContext;
 use std::cell::RefCell;
@@ -18,6 +19,15 @@ thread_local! {
 #[must_use]
 pub(crate) struct SearchScope {
     enclosing: Option<ColumnSettings>,
+}
+
+impl SearchScope {
+    /// No settings, for a query that runs inside a write.
+    pub(crate) fn nested() -> Self {
+        Self {
+            enclosing: ACTIVE.take(),
+        }
+    }
 }
 
 impl SearchScope {

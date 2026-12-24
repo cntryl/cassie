@@ -243,6 +243,7 @@ fn execute_plan_with_physical(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
+    let _own_settings = crate::executor::filter::SearchScope::nested();
     check_timeout(env.controls)?;
     if plan.command.is_some() {
         return Err(QueryError::General(

@@ -167,7 +167,9 @@ settings there.
 `INSERT`, `UPDATE`, `DELETE` and `MERGE` search each column of their conditions,
 assignments and `RETURNING` items with the same options and statistics, those of
 the target or of the joined relation that has the column. The statistics are
-those of the table as the statement finds it, before it writes.
+those of the table as the statement finds it, before it writes. A query inside a
+write, such as a subquery or the `SELECT` of `INSERT ... SELECT`, searches its
+own columns as it does on its own, also when they have the same names.
 
 ## Snippets
 

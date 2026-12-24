@@ -392,6 +392,8 @@ mod index_column_names;
 #[path = "sql_mutations/ddl/interrupted_index_build.rs"]
 mod interrupted_index_build;
 
+#[path = "sql_mutations/ddl/drop_column_rules.rs"]
+mod drop_column_rules;
 #[path = "sql_mutations/ddl/interrupted_unique_constraint.rs"]
 mod interrupted_unique_constraint;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]

@@ -95,3 +95,59 @@ fn should_compare_the_declared_id_of_a_with_query_to_an_aliased_table() {
     assert_eq!(described.columns()[0].type_oid, 23);
     assert_eq!(described.rows(), &[vec![Value::Int64(7)]]);
 }
+
+#[test]
+fn should_join_tables_that_differ_in_case_on_their_qualified_columns() {
+    // Arrange
+    let fixture = sql_fixture("issue-2111-case-join", SETUP);
+    fixture.rows("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)");
+    fixture.rows("INSERT INTO mix VALUES (1, 99)");
+    let pair = vec![vec![Value::Int64(7), Value::Int64(99)]];
+
+    // Act
+    let joined = fixture.rows(r#"SELECT "Mix".u, mix.u FROM "Mix" JOIN mix ON mix.k = "Mix".k"#);
+    let aliased =
+        fixture.rows(r#"SELECT "Mix".u, mix.u FROM "Mix" AS "Mix" JOIN mix ON "Mix".k = mix.k"#);
+    let derived = fixture.rows(
+        r#"SELECT a, b FROM (SELECT "Mix".u, mix.u FROM mix JOIN "Mix" ON mix.k = "Mix".k) q(a, b)"#,
+    );
+
+    // Assert
+    assert_eq!(joined, pair);
+    assert_eq!(aliased, pair);
+    assert_eq!(derived, pair);
+}
+
+#[test]
+fn should_refuse_a_quoted_qualifier_of_another_case() {
+    // Arrange
+    let fixture = sql_fixture("issue-2111-wrong-case", SETUP);
+
+    // Act
+    let upper = fixture.execute(r#"SELECT "MIX".u FROM "Mix" JOIN i1 ON i1.id = "Mix".u"#);
+    let lower = fixture.execute(r#"SELECT "mix".u FROM "Mix" JOIN i1 ON i1.id = "Mix".u"#);
+
+    // Assert
+    assert!(upper.is_err());
+    assert!(lower.is_err());
+}
+
+#[test]
+fn should_type_the_id_of_an_enclosing_with_query_in_a_subquery_join() {
+    // Arrange
+    let fixture = sql_fixture("issue-2110-enclosing", SETUP);
+    let with = "WITH c AS (SELECT * FROM i1)";
+
+    // Act
+    let correlated = fixture.rows(&format!(
+        "{with} SELECT a.k FROM n1 a WHERE EXISTS \
+         (SELECT 1 FROM n1 b JOIN c ON c.id = b.u WHERE b.k = a.k)"
+    ));
+    let listed = fixture.rows(&format!(
+        "{with} SELECT k FROM n1 WHERE k IN (SELECT n1.k FROM n1 JOIN c ON c.id = n1.u)"
+    ));
+
+    // Assert
+    assert_eq!(correlated, vec![vec![Value::Int64(1)]]);
+    assert_eq!(listed, vec![vec![Value::Int64(1)]]);
+}

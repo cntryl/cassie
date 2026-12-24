@@ -449,14 +449,14 @@ fn should_reject_unknown_index_definition_version_before_update_or_publication()
         &collection,
         &name,
         |updated| {
-            updated.definition_semantics_version = 3;
+            updated.definition_semantics_version = 99;
             Ok(())
         },
         |_| published = true,
     );
     // Assert
     assert!(
-        matches!(result, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 3"))
+        matches!(result, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 99"))
     );
     assert!(!published);
     assert_eq!(
@@ -476,7 +476,7 @@ fn should_reject_unknown_index_definition_version_before_rename_or_update() {
         .get_index(&collection, &name)
         .expect("read")
         .expect("index");
-    unknown.definition_semantics_version = 3;
+    unknown.definition_semantics_version = 99;
     let bytes = serde_json::to_vec(&unknown).expect("encode");
     midge
         .raw_put(crate::adapter::StorageFamily::Data, &key, &bytes)
@@ -503,10 +503,10 @@ fn should_reject_unknown_index_definition_version_before_rename_or_update() {
     );
     // Assert
     assert!(
-        matches!(rename, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 3"))
+        matches!(rename, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 99"))
     );
     assert!(
-        matches!(update, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 3"))
+        matches!(update, Err( crate::adapter::CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 99"))
     );
     assert!(!updated);
     assert_eq!(

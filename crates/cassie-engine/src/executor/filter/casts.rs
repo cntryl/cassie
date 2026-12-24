@@ -9,6 +9,9 @@ pub(super) fn scalar(
     source: Option<&DataType>,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
+    if let Some(value) = super::temporal::arrays::cast(value, target, source, controls) {
+        return value;
+    }
     if let Some(value) = super::character_arrays::cast(value, target, source, controls, None, true)
     {
         return value;

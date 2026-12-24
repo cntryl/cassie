@@ -67,7 +67,10 @@ fn cast_elements(
     let elements = array
         .elements()
         .iter()
-        .map(|element| super::cast_value_in(element, element_type, controls))
+        .map(|element| {
+            super::cast_value_in(element, element_type, controls)
+                .map(|cast| super::document_elements::of_cast(element_type, cast))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     crate::types::SqlArray::new(array.dimensions().to_vec(), elements)
         .map(ScalarValue::Array)

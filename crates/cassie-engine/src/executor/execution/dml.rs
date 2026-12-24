@@ -1,11 +1,12 @@
 use super::dml_referential_actions;
 use super::{
     aggregate, batch, check_timeout, command_output, execute_plan, exists_projection, filter,
-    projection, resolve_exists_expr, scan, settle_batches, BatchRow, Cassie, CassieSession,
-    CollectionSchema, CteContext, DataType, ExistsResolutionContext, Expr, FieldMeta, FunctionMeta,
-    HashMap, InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
+    projection, scan, settle_batches, BatchRow, Cassie, CassieSession, CollectionSchema,
+    CteContext, DataType, ExistsResolutionContext, Expr, FieldMeta, FunctionMeta, HashMap,
+    InsertSource, LogicalPlan, QueryError, QuerySource, SelectItem, Value,
 };
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::SqlArray;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 
@@ -34,6 +35,8 @@ mod dml_row_claims;
 mod dml_row_subquery;
 #[path = "dml_subqueries.rs"]
 mod dml_subqueries;
+#[path = "dml_table_routines.rs"]
+mod dml_table_routines;
 #[path = "dml_truncate.rs"]
 mod dml_truncate;
 #[path = "dml_update.rs"]
@@ -93,6 +96,12 @@ pub(super) fn value_to_json_for_field(
     data_type: &DataType,
     session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
+    if let Value::Array(array) = value {
+        if let Some(converted) = converted_elements(field, array, data_type, session)? {
+            return value_to_json(&Value::Array(converted));
+        }
+    }
+
     if let Value::String(text) = value {
         if let Some(stored) = assigned_text(text, data_type, session)? {
             return Ok(serde_json::Value::String(stored));
@@ -165,6 +174,58 @@ pub(super) fn value_to_json_for_field(
     }
 
     value_to_json(value)
+}
+
+/// The array that a column of `data_type` stores for `array` when each element is
+/// converted as a single value of its type is: the text given to a `json[]` or
+/// `jsonb[]` column is its document, and a date or time is read or converted in
+/// the time zone of the session. `None` for a column of another type.
+fn converted_elements(
+    field: &str,
+    array: &SqlArray,
+    data_type: &DataType,
+    session: Option<&CassieSession>,
+) -> Result<Option<SqlArray>, QueryError> {
+    let Some(element_type) = crate::executor::filter::temporal::arrays::element(data_type) else {
+        return Ok(None);
+    };
+    let element_type = element_type.flattened();
+    let is_json = element_type.is_json();
+    if !is_json && crate::executor::filter::temporal::arrays::kind(element_type).is_none() {
+        return Ok(None);
+    }
+    let elements = array
+        .elements()
+        .iter()
+        .map(|element| match element {
+            Value::String(_) if is_json => {
+                value_to_json_for_field(field, element, element_type, session).map(Value::Json)
+            }
+            Value::String(_) | Value::Typed(_) if !is_json => {
+                value_to_json_for_field(field, element, element_type, session)
+                    .map(|stored| stored_time(stored, element_type).unwrap_or(element.clone()))
+            }
+            other => Ok(other.clone()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    SqlArray::new(array.dimensions().to_vec(), elements)
+        .map(Some)
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
+}
+
+/// The array element that a row holds for a stored date or time, so that
+/// `RETURNING` shows it as a later query does: with a time zone it is the
+/// instant, otherwise its text. `None` for another document.
+fn stored_time(stored: serde_json::Value, element_type: &DataType) -> Option<Value> {
+    if let DataType::Extended(kind) = element_type {
+        if let Ok(typed) = kind.from_json(&stored) {
+            return Some(Value::Typed(typed));
+        }
+    }
+    match stored {
+        serde_json::Value::String(text) => Some(Value::String(text)),
+        _ => None,
+    }
 }
 
 /// The stored spelling of `text` assigned to a column of `data_type`, read

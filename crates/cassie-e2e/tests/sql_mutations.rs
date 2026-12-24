@@ -7,6 +7,9 @@ mod insert_integer_range;
 #[path = "sql_mutations/insert/unknown_literals.rs"]
 mod insert_unknown_literals;
 
+#[path = "sql_mutations/insert/query_sources.rs"]
+mod insert_query_sources;
+
 #[path = "sql_mutations/constraints/unique/reservation_lookup.rs"]
 mod unique_reservation_lookup;
 
@@ -109,6 +112,12 @@ mod statement_snapshot_subqueries;
 
 #[path = "sql_mutations/dml/joined_column_ambiguity.rs"]
 mod joined_column_ambiguity;
+
+#[path = "sql_mutations/dml/joined_unknown_columns.rs"]
+mod joined_unknown_columns;
+
+#[path = "sql_mutations/dml/joined_source_subqueries.rs"]
+mod joined_source_subqueries;
 
 #[path = "sql_mutations/dml/joined_source_search_path.rs"]
 mod joined_source_search_path;

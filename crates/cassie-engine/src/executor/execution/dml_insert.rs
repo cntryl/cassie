@@ -43,8 +43,13 @@ pub(in crate::executor::execution) fn execute_insert(
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
-    let (has_exists_returning, returning_read_controls) =
-        prepare_insert_returning_read_controls(cassie, session, &statement.returning, controls)?;
+    super::dml_table_routines::check_insert(&cassie.catalog, user_functions, statement)?;
+    let (has_exists_returning, returning_read_controls) = prepare_insert_returning_read_controls(
+        cassie,
+        session,
+        (&statement.returning, user_functions),
+        controls,
+    )?;
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         QueryError::General(format!("collection '{}' not found", statement.table))
@@ -85,7 +90,10 @@ pub(in crate::executor::execution) fn execute_insert(
 fn conflict_update_snapshot_controls(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    statement: &crate::sql::ast::InsertStatement,
+    (statement, user_functions): (
+        &crate::sql::ast::InsertStatement,
+        &HashMap<String, FunctionMeta>,
+    ),
     controls: &QueryExecutionControls,
 ) -> Result<Option<QueryExecutionControls>, QueryError> {
     let Some(clause) = statement.on_conflict.as_ref() else {
@@ -101,8 +109,9 @@ fn conflict_update_snapshot_controls(
     let reads_data = !clause.update_row_subqueries.is_empty()
         || assignments
             .iter()
-            .any(|(_, value)| value.contains_subquery())
-        || filter.as_ref().is_some_and(Expr::contains_subquery);
+            .map(|(_, value)| value)
+            .chain(filter)
+            .any(|expr| super::dml_table_routines::runs_subqueries(expr, user_functions));
     if !reads_data {
         return Ok(None);
     }
@@ -138,7 +147,7 @@ fn execute_insert_payloads(
         payloads,
     } = inputs;
     let snapshot_controls =
-        conflict_update_snapshot_controls(cassie, session, statement, controls)?;
+        conflict_update_snapshot_controls(cassie, session, (statement, user_functions), controls)?;
     let controls = snapshot_controls.as_ref().unwrap_or(controls);
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let mut affected_count = 0usize;
@@ -158,6 +167,7 @@ fn execute_insert_payloads(
             .then_some(&conflict_images),
         conflict_source: std::cell::OnceCell::new(),
         claim_row,
+        run_once: RunOnce::default(),
     };
     let returning_schema = row_image_schema(statement, &schema);
     let result_context = DmlResultContext {
@@ -215,10 +225,17 @@ fn execute_insert_payloads(
 fn prepare_insert_returning_read_controls(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    returning: &[crate::sql::ast::SelectItem],
+    (returning, user_functions): (
+        &[crate::sql::ast::SelectItem],
+        &HashMap<String, FunctionMeta>,
+    ),
     controls: &QueryExecutionControls,
 ) -> Result<(bool, Option<QueryExecutionControls>), QueryError> {
-    let has_exists_returning = crate::executor::execution::exists_projection::contains(returning);
+    let has_exists_returning =
+        crate::executor::execution::exists_projection::contains_routine_subquery(
+            returning,
+            user_functions,
+        );
     let returning_read_controls = if has_exists_returning {
         Some(
             crate::executor::execution::entrypoints::statement_read_controls(
@@ -298,6 +315,7 @@ pub(super) fn insert_evaluated_row(
         conflict_images: None,
         conflict_source: std::cell::OnceCell::new(),
         claim_row: None,
+        run_once: RunOnce::default(),
     };
     let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
@@ -426,6 +444,20 @@ struct InsertExecutionContext<'a> {
     /// What the conflict intents of this statement's rows share, once one is staged.
     conflict_source: std::cell::OnceCell<std::sync::Arc<crate::app::SharedConflictSource>>,
     claim_row: Option<ClaimRow<'a>>,
+    run_once: RunOnce,
+}
+
+type SharedValues = std::rc::Rc<super::dml_row_subquery::OwnedAssignmentValues>;
+
+/// What the subqueries of `DO UPDATE` that take nothing from its rows returned:
+/// each runs once for the statement.
+#[derive(Default)]
+struct RunOnce {
+    /// Each expression with those subqueries run, by its address in the statement.
+    expressions: std::cell::RefCell<HashMap<usize, Expr>>,
+    /// The values of each such `SET (...) = (SELECT ...)`, by its position,
+    /// and `None` for one that takes something from the rows.
+    rows: std::cell::RefCell<HashMap<usize, Option<SharedValues>>>,
 }
 
 impl InsertExecutionContext<'_> {

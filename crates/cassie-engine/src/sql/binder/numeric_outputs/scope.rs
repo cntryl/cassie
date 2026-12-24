@@ -125,9 +125,9 @@ impl Analyzer<'_> {
     fn returning(
         &self,
         view: &SelectStatement,
-        ctes: &CteScope,
+        outer_ctes: &CteScope,
     ) -> Result<OutputFields, CassieError> {
-        let mut ctes = ctes.clone();
+        let mut ctes = outer_ctes.clone();
         for cte in &view.ctes {
             let fields = self.cte(cte, &ctes)?;
             ctes.insert(cte.name.clone(), fields);

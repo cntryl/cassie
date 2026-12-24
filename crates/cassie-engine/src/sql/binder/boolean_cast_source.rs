@@ -20,10 +20,11 @@ pub(super) fn cast_source_type(
         let source = types
             .expression_type(expr)
             .filter(|source| matches!(source, DataType::Array(_)))?;
-        if source == *target {
+        if source == *target || crate::executor::filter::temporal::arrays::converts(&source, target)
+        {
             return Some(source);
         }
-        // Every conversion of a timestamp array reads its elements by type.
+        // Every other conversion of a timestamp array reads its elements by type.
         if assignment_casts::timestamp_array(&source) {
             return Some(timestamps());
         }

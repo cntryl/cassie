@@ -103,6 +103,7 @@ pub(crate) mod extended_ops;
 #[path = "filter/hash_functions.rs"]
 pub(crate) mod hash_functions;
 use binary::binary_scalar;
+use text_output::cast_to_text;
 #[path = "filter/comment_functions.rs"]
 mod comment_functions;
 #[path = "filter/numeric_comparison.rs"]
@@ -138,6 +139,8 @@ pub(crate) mod temporal;
 mod temporal_format;
 #[path = "filter/temporal_functions.rs"]
 mod temporal_functions;
+#[path = "filter/text_output.rs"]
+mod text_output;
 #[path = "filter/unary_numeric.rs"]
 mod unary_numeric;
 
@@ -418,6 +421,8 @@ mod membership;
 pub use composite_cast::{assign_record, record_from_text};
 pub(crate) use functions::graph_functions;
 use membership::{eval_between_expr, eval_in_list_expr};
+#[path = "filter/document_elements.rs"]
+mod document_elements;
 #[path = "filter/domain_check.rs"]
 mod domain_check;
 #[path = "filter/enum_cast.rs"]
@@ -619,7 +624,7 @@ fn cast_scalar(
 ) -> Result<ScalarValue, QueryError> {
     if matches!(value, ScalarValue::Null) {
         return match data_type {
-            DataType::Domain(domain) => domain_check::cast_null(domain),
+            DataType::Domain(domain) => domain_check::cast_null(domain, controls),
             _ => Ok(ScalarValue::Null),
         };
     }
@@ -722,18 +727,6 @@ fn cast_string_scalar(value: &ScalarValue) -> String {
     }
 }
 
-fn cast_to_text(value: &ScalarValue) -> Option<String> {
-    match value {
-        ScalarValue::Bool(value) => Some(value.to_string()),
-        ScalarValue::Int(value) => Some(value.to_string()),
-        ScalarValue::Float(value) => Some(value.to_string()),
-        ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
-        ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
-        ScalarValue::Typed(value) => Some(value.text()),
-        ScalarValue::Null => None,
-    }
-}
-
 fn cast_boolean_scalar(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
     match value {
         ScalarValue::Bool(value) => Ok(ScalarValue::Bool(*value)),
@@ -813,9 +806,10 @@ fn checked_math_result(
 fn ordered_cmp(
     left: &ScalarValue,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     cmp: impl Fn(std::cmp::Ordering) -> bool,
 ) -> Option<bool> {
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(cmp(ordering));
     }
     if let Some(ordering) = extended_ops::compare(left, right) {
@@ -846,11 +840,15 @@ fn binary_math(
         .map(|(left, right)| op(left, right))
 }
 
-fn eq_value(left: &ScalarValue, right: &ScalarValue) -> Option<bool> {
+fn eq_value(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<bool> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return None;
     }
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(ordering.is_eq());
     }
     if let Some(ordering) = numeric_ops::compare(left, right) {

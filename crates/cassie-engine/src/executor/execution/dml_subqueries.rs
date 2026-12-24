@@ -159,15 +159,9 @@ fn should_defer_correlated_resolution(error: &QueryError) -> bool {
 }
 
 /// Replaces every uncorrelated subquery of `expr` by its value, read from the
-/// data as it was when the statement began. An expression without a subquery
-/// is returned unchanged.
-pub(super) fn resolve_statement_subqueries(
-    scope: &super::dml_joined::ExecutionScope<'_>,
-    expr: &Expr,
-) -> Result<Expr, QueryError> {
-    resolve_statement_subqueries_with_outer(scope, expr, &HashSet::new())
-}
-
+/// data as it was when the statement began. One that names a relation of
+/// `outer_qualifiers` stays. An expression without a subquery is returned
+/// unchanged.
 pub(super) fn resolve_statement_subqueries_with_outer(
     scope: &super::dml_joined::ExecutionScope<'_>,
     expr: &Expr,
@@ -264,10 +258,15 @@ fn undefined_outer_qualifier(name: &str, outer_qualifiers: &HashSet<String>) -> 
     let parsed = crate::sql::ColumnIdentifierPath::parse(name)
         .ok()
         .and_then(|column| column.namespace_qualifier());
+    // The set keeps the quotes of a quoted alias, the parsed name does not.
     parsed
         .as_ref()
         .map(|qualifier| qualifier.to_ascii_lowercase())
-        .is_some_and(|qualifier| outer_qualifiers.contains(&qualifier))
+        .is_some_and(|qualifier| {
+            outer_qualifiers
+                .iter()
+                .any(|outer| outer.trim_matches('"') == qualifier)
+        })
         || (outer_qualifiers.contains("") && parsed.is_none())
 }
 
@@ -279,7 +278,7 @@ pub(super) fn evaluate_joined(
     row: &BatchRow,
     expr: &Expr,
 ) -> Result<Value, QueryError> {
-    if !expr.contains_subquery() {
+    if !super::dml_table_routines::runs_subqueries(expr, scope.user_functions) {
         return filter::evaluate_expr_value(
             row,
             expr,
@@ -305,8 +304,9 @@ pub(super) fn evaluate_joined(
         outer_row: Some(row),
         subqueries: Some(subqueries),
     };
-    let resolve = |expr: &Expr, _: Option<&HashMap<String, Value>>| {
-        super::resolve_exists_expr(&context, expr)
+    // Inside a function body, the arguments are the row around its subqueries.
+    let resolve = |expr: &Expr, local_args: Option<&HashMap<String, Value>>| {
+        crate::executor::execution::resolve_exists_expr_with_local_args(&context, expr, local_args)
     };
     filter::evaluate_resolving_exists(
         row,

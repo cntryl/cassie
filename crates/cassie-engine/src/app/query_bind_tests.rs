@@ -279,7 +279,7 @@ fn should_reject_prepared_dml_shadow_target_change_at_authoritative_bind() {
     let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
-    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(error.descriptor().sql_state, "42703");
     assert_eq!(
         after_bind.hits - before_bind.hits,
         0,
@@ -376,7 +376,7 @@ fn should_reject_prepared_dml_same_search_path_target_replacement_at_authoritati
     let after_bind = cassie.runtime.snapshot().plan_cache;
 
     // Assert
-    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(error.descriptor().sql_state, "42703");
     assert_eq!(
         after_bind.hits - before_bind.hits,
         0,
@@ -501,7 +501,7 @@ fn should_reject_prepared_dml_missing_column_after_describe_at_authoritative_bin
         .to_vec();
 
     // Assert
-    assert_eq!(error.descriptor().sql_state, "42601");
+    assert_eq!(error.descriptor().sql_state, "42703");
     assert_eq!(rows, vec![vec![Value::Int64(1)]]);
 }
 

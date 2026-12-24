@@ -202,7 +202,8 @@ pub(super) fn of(
     if columns.is_empty() {
         return Ok(closed());
     }
-    if select.set.is_some() {
+    // No value stands for a column of the row in a subquery of a sample argument.
+    if select.set.is_some() || names::samples_by_subquery(&select.source) {
         return Ok(None);
     }
     let outer = Outer::new(context, select, columns);

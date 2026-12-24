@@ -347,3 +347,147 @@ fn should_reject_an_oversized_sample_result_without_retaining_query_memory() {
     );
     assert_eq!(current_accounted_memory_bytes(&fixture), memory_before);
 }
+
+fn aliased_sample_fixture(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE o (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO o VALUES (1, 10), (3, 30)",
+            "CREATE TABLE s (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO s VALUES (1, 3), (2, 2), (3, 1)",
+        ],
+    )
+}
+
+#[test]
+fn should_sample_a_table_after_its_alias() {
+    // Arrange
+    let fixture = aliased_sample_fixture("sample-after-alias");
+    let all: &[[i64; 2]] = &[[1, 3], [2, 2], [3, 1]];
+    let statements: [(&str, &[[i64; 2]]); 6] = [
+        (
+            "SELECT x.id, x.v FROM s x TABLESAMPLE BERNOULLI (100) WHERE x.v > 1 ORDER BY x.id",
+            &[[1, 3], [2, 2]],
+        ),
+        (
+            "SELECT x.a, x.b FROM s AS x (a, b) TABLESAMPLE SYSTEM (100) ORDER BY a",
+            all,
+        ),
+        (
+            "SELECT * FROM s x TABLESAMPLE BERNOULLI (100) REPEATABLE (7) ORDER BY 1",
+            all,
+        ),
+        (
+            "SELECT a.id, b.v FROM s a TABLESAMPLE BERNOULLI (100) \
+             JOIN s b ON a.id = b.id ORDER BY a.id",
+            all,
+        ),
+        (
+            "SELECT a.id, b.v FROM s a JOIN s b TABLESAMPLE BERNOULLI (100) \
+             ON a.id = b.id ORDER BY a.id",
+            all,
+        ),
+        (
+            "SELECT o.id, (SELECT x.v FROM s x TABLESAMPLE BERNOULLI (100) \
+             WHERE x.id = o.id) AS q FROM o ORDER BY o.id",
+            &[[1, 3], [3, 1]],
+        ),
+    ];
+
+    // Act
+    let rows = statements.map(|(sql, _)| fixture.rows(sql));
+    let pairs = fixture.rows(
+        "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (100), o y TABLESAMPLE BERNOULLI (100)",
+    );
+
+    // Assert
+    for ((sql, expected), rows) in statements.iter().zip(rows) {
+        let expected = expected
+            .iter()
+            .map(|row| row.iter().copied().map(Value::Int64).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(rows, expected, "{sql}");
+    }
+    assert_eq!(pairs, vec![vec![Value::Int64(6)]]);
+}
+
+#[test]
+fn should_refuse_names_that_a_sampled_alias_does_not_allow() {
+    // Arrange
+    let fixture = aliased_sample_fixture("sample-alias-refusals");
+    let statements = [
+        "SELECT s.id FROM s x TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (100) y",
+        "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (x.v)",
+    ];
+
+    // Act
+    let outcomes = statements.map(|sql| fixture.execute(sql).is_err());
+
+    // Assert
+    assert_eq!(outcomes, [true; 3], "{statements:?}");
+}
+
+fn sampled_relations_fixture(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE s (id INT PRIMARY KEY)",
+            "INSERT INTO s VALUES (1), (2), (3)",
+            "CREATE VIEW sv AS SELECT * FROM s",
+            "CREATE MATERIALIZED VIEW sm AS SELECT * FROM s",
+            "CREATE SCHEMA app",
+            "CREATE TABLE app.s (id INT PRIMARY KEY)",
+            "INSERT INTO app.s VALUES (1), (2), (3)",
+            "CREATE VIEW app.sv AS SELECT * FROM app.s",
+        ],
+    )
+}
+
+#[test]
+fn should_refuse_to_sample_a_view_or_a_with_query() {
+    // Arrange
+    let fixture = sampled_relations_fixture("sample-view-refusals");
+    let statements = [
+        "SELECT count(*) FROM sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM app.sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM sv x TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM s, sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM (SELECT * FROM sv TABLESAMPLE SYSTEM (100)) q",
+        "SELECT (SELECT count(*) FROM sv TABLESAMPLE SYSTEM (100)) FROM s",
+        "WITH w AS (SELECT * FROM s) SELECT count(*) FROM w TABLESAMPLE SYSTEM (100)",
+        "WITH w AS (SELECT * FROM s) SELECT count(*) FROM w x TABLESAMPLE SYSTEM (100)",
+        "WITH s AS (SELECT 1) SELECT count(*) FROM s TABLESAMPLE SYSTEM (100)",
+    ];
+
+    // Act
+    let states = statements.map(|sql| fixture.error(sql).sql_state());
+
+    // Assert
+    for (sql, state) in statements.iter().zip(states) {
+        assert_eq!(state, "0A000", "{sql}");
+    }
+}
+
+#[test]
+fn should_sample_tables_and_materialized_views() {
+    // Arrange
+    let fixture = sampled_relations_fixture("sample-table-and-materialized-view");
+    let statements = [
+        "SELECT count(*) FROM s TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM app.s TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM \"s\" TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (100)",
+        "SELECT count(*) FROM sm TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM sm x TABLESAMPLE BERNOULLI (100)",
+    ];
+
+    // Act
+    let counts = statements.map(|sql| fixture.rows(sql));
+
+    // Assert
+    for (sql, rows) in statements.iter().zip(counts) {
+        assert_eq!(rows, vec![vec![Value::Int64(3)]], "{sql}");
+    }
+}

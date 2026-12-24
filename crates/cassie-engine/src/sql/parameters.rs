@@ -5,17 +5,20 @@ use crate::types::DataType;
 use cassie_binder::BindingContext;
 
 mod admission;
+mod compared_types;
 mod diagnostics;
 mod fold;
 mod function_diagnostics;
 mod function_inputs;
 mod inference;
 mod literal_input;
+mod merge;
 mod mutation_sources;
 #[cfg(test)]
 mod occurrence_tests;
 mod occurrences;
 mod with_queries;
+mod writes;
 
 use admission::{check_controls, checked_parameter_count, reserve_vector};
 #[doc(hidden)]

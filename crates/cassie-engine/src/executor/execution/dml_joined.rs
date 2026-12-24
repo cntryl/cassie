@@ -33,6 +33,8 @@ pub(super) struct JoinedTarget<'a> {
     pub(super) schema: &'a CollectionSchema,
     /// The types of a joined row without and with a target row.
     types: [Arc<Vec<DataType>>; 2],
+    /// The names of the row identity as `id`, for a target that declares none.
+    identity_names: Option<[ColumnName; 2]>,
 }
 
 impl<'a> JoinedTarget<'a> {
@@ -59,6 +61,12 @@ impl<'a> JoinedTarget<'a> {
             qualifier,
             schema,
             types: [Arc::new(types), Arc::new(with_target)],
+            identity_names: (!schema.declares_id()).then(|| {
+                [
+                    format!("{qualifier}.{LEGACY_ID_COLUMN}").into(),
+                    LEGACY_ID_COLUMN.into(),
+                ]
+            }),
         }
     }
 }
@@ -250,17 +258,8 @@ pub(super) fn combined_row(
     let mut entries =
         Vec::with_capacity(target.schema.fields.len() + source.fields.len() + extras.len() + 1);
     let mut aliases = Vec::new();
-    if let Some(row_id) = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN)) {
-        // Without a declared `id` that name reads the row identity, as in a
-        // `SELECT`. A source column `id` comes first for the bare name.
-        if !target.schema.declares_id() {
-            let qualified = format!("{}.{LEGACY_ID_COLUMN}", target.qualifier);
-            aliases.push((qualified.into(), entries.len()));
-            let mut names = source.fields.iter().map(|field| field.column.as_str());
-            if !names.any(|name| name.eq_ignore_ascii_case(LEGACY_ID_COLUMN)) {
-                aliases.push((LEGACY_ID_COLUMN.into(), entries.len()));
-            }
-        }
+    let row_id = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN));
+    if let Some(row_id) = row_id {
         entries.push((ROW_IDENTITY_COLUMN.into(), row_id.clone()));
     }
     for field in &target.schema.fields {
@@ -282,8 +281,15 @@ pub(super) fn combined_row(
             .and_then(|row| row.get(index))
             .cloned()
             .unwrap_or(Value::Null);
-        aliases.push((field.column.as_str().into(), entries.len()));
+        if !field.hidden {
+            aliases.push((field.column.as_str().into(), entries.len()));
+        }
         entries.push((field.qualified_name().into(), value));
+    }
+    // A target that declares no `id` calls its row identity `id` as well,
+    // unless a source column has that name. The identity is the first entry.
+    if let (Some(_), Some(names)) = (row_id, &target.identity_names) {
+        aliases.extend(names.iter().map(|name| (name.clone(), 0)));
     }
     let types = target
         .types
@@ -414,7 +420,9 @@ pub(super) struct PairCondition<'a> {
 impl<'a> PairCondition<'a> {
     pub(super) fn of(scope: &ExecutionScope<'_>, condition: Option<&'a Expr>) -> Self {
         let mut plain = Vec::new();
-        if let Some(condition) = condition.filter(|condition| condition.contains_subquery()) {
+        if let Some(condition) = condition.filter(|condition| {
+            super::dml_table_routines::runs_subqueries(condition, scope.user_functions)
+        }) {
             crate::planner::lateral_filter::conjuncts(condition, &mut plain);
             plain.retain(|term| {
                 !crate::executor::execution::exists_correlated::contains_exists_or_routine_subquery(
@@ -463,7 +471,7 @@ pub(super) fn pair_matches(
         Some(source_row),
         Vec::new(),
     );
-    if condition.contains_subquery() {
+    if super::dml_table_routines::runs_subqueries(condition, scope.user_functions) {
         if shared.rejects_without_subquery(scope, &row) {
             return Ok(false);
         }
@@ -638,21 +646,49 @@ fn collect_key_pairs(
     }
 }
 
+/// A column reference as the key of its relation, if it names one, and of its
+/// column. The key of a quoted relation keeps its case.
 fn reference(name: &str) -> Option<(Option<String>, String)> {
     let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     let field = column.field_lookup_key();
-    let lookup = column.lookup_key();
-    let qualifier = lookup
-        .strip_suffix(&format!(".{field}"))
-        .map(str::to_string);
-    Some((qualifier, field))
+    if !column.is_qualified() {
+        return Some((None, field));
+    }
+    let qualifier = column.namespace_qualifier()?;
+    let qualifier = crate::sql::ColumnIdentifierPath::stored_field_key(&qualifier);
+    Some((Some(qualifier), field))
+}
+
+/// The relation among the target and the sources that `written` means: the one
+/// spelled alike, else the only one that differs in case, as the key of a
+/// quoted table name does.
+fn meant_relation<'a>(target: &'a str, source: &'a SourceRows, written: &str) -> Option<&'a str> {
+    let sources = source.fields.iter().map(|field| field.qualifier.as_str());
+    let relations = std::iter::once(target).chain(sources);
+    if let Some(exact) = relations.clone().find(|name| *name == written) {
+        return Some(exact);
+    }
+    let folded = |name: &str| name.trim_matches('"').to_ascii_lowercase();
+    let mut alike = relations.filter(|name| folded(name) == folded(written));
+    let first = alike.next()?;
+    alike.all(|name| name == first).then_some(first)
 }
 
 fn target_field(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> Option<String> {
     let (qualifier, column) = reference(name)?;
     match qualifier {
-        Some(qualifier) if !qualifier.eq_ignore_ascii_case(target.qualifier) => return None,
-        None if source.fields.iter().any(|field| field.column == column) => return None,
+        Some(qualifier)
+            if meant_relation(target.qualifier, source, &qualifier) != Some(target.qualifier) =>
+        {
+            return None
+        }
+        None if source
+            .fields
+            .iter()
+            .any(|field| !field.hidden && field.column == column) =>
+        {
+            return None
+        }
         _ => {}
     }
     target
@@ -674,11 +710,16 @@ fn source_index(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> O
     {
         return None;
     }
+    let relation = match qualifier.as_deref() {
+        Some(written) => Some(
+            meant_relation(target.qualifier, source, written)
+                .filter(|relation| *relation != target.qualifier)?,
+        ),
+        None => None,
+    };
     let mut candidates = source.fields.iter().enumerate().filter(|(_, field)| {
         field.column == column
-            && qualifier
-                .as_deref()
-                .is_none_or(|qualifier| field.qualifier.eq_ignore_ascii_case(qualifier))
+            && relation.map_or(!field.hidden, |relation| field.qualifier == relation)
     });
     let (index, _) = candidates.next()?;
     candidates.next().is_none().then_some(index)

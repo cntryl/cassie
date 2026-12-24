@@ -6,7 +6,53 @@
 //! `d`) has.
 
 use super::inference::{infer_cte_schema, infer_source_schema_with_parameters};
-use super::{Catalog, CommonTableExpression, HashMap, QuerySource, Schema};
+use super::{Catalog, CommonTableExpression, DataType, HashMap, QuerySource, Schema};
+use crate::catalog::FunctionMeta;
+use std::borrow::Cow;
+
+/// `user_functions`, or, for a caller that has no session to resolve names by,
+/// the functions of the instance, by which a derived column that holds a
+/// function result is typed. A name that two declarations give different return
+/// types, or that a built-in function also has, settles no type and is left out.
+pub(super) fn visible_or_declared_functions<'a>(
+    user_functions: &'a HashMap<String, FunctionMeta>,
+    catalog: &Catalog,
+) -> Cow<'a, HashMap<String, FunctionMeta>> {
+    if !user_functions.is_empty() {
+        return Cow::Borrowed(user_functions);
+    }
+    let declared = catalog.list_functions();
+    if declared.is_empty() {
+        return Cow::Borrowed(user_functions);
+    }
+    let unqualified =
+        |function: &FunctionMeta| crate::catalog::local_name(&function.name).to_ascii_lowercase();
+    let mut returns: HashMap<String, Option<DataType>> = HashMap::new();
+    for function in &declared {
+        returns
+            .entry(unqualified(function))
+            .and_modify(|known| {
+                if known.as_ref() != Some(&function.return_type) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(function.return_type.clone()));
+    }
+    let settled = declared
+        .into_iter()
+        .filter(|function| {
+            let name = unqualified(function);
+            returns.get(&name).is_some_and(Option::is_some)
+                && crate::sql::functions::function(&name).is_none()
+        })
+        .collect::<Vec<_>>();
+    Cow::Owned(crate::catalog::function_resolution::functions_for_scope(
+        &settled,
+        "postgres",
+        &[crate::catalog::DEFAULT_SCHEMA.to_string()],
+        false,
+    ))
+}
 
 /// Returns the output schema of a derived table, CTE declared in `ctes`, or
 /// selected generated source. Returns `None` for other sources or when the
@@ -37,6 +83,8 @@ pub(crate) fn derived_source_schema_with_parameters(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Option<cassie_catalog::CollectionSchema> {
+    let functions = visible_or_declared_functions(user_functions, catalog);
+    let user_functions = &*functions;
     let (name, schema) = match source {
         QuerySource::Values { rows } => {
             let schema = super::values::schema(rows, user_functions, parameter_types).ok()?;

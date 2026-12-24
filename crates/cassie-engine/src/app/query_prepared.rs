@@ -405,6 +405,35 @@ impl Cassie {
         result.map(|result| (result, controls))
     }
 
+    /// The worker and controls of a wire statement that runs outside
+    /// `execute_pgwire_operation`, such as one page of a table cursor. The
+    /// controls carry the session's `statement_timeout`.
+    pub(super) fn claim_pgwire_statement(
+        &self,
+        session: &CassieSession,
+        (cancellation, admission): (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+    ) -> Result<
+        (
+            Option<crate::runtime::RunningQueryGuard>,
+            QueryExecutionControls,
+        ),
+        CassieError,
+    > {
+        let admission = self.matching_pgwire_admission(cancellation, admission, || false);
+        let started = admission
+            .as_ref()
+            .map_or_else(Instant::now, |admission| admission.started);
+        session.note_operation_worker_started();
+        let recovery_required = self.check_storage_recovery_required().is_err();
+        let (worker, controls) = admission.map_or((None, None), |admission| {
+            (Some(admission.worker), Some(admission.controls))
+        });
+        let running = self.pgwire_running_query(session, worker, recovery_required)?;
+        let controls =
+            controls.unwrap_or_else(|| self.pgwire_query_controls(session, cancellation, started));
+        Ok((running, controls))
+    }
+
     fn matching_pgwire_admission(
         &self,
         cancellation: &QueryCancellationHandle,

@@ -539,6 +539,33 @@ fn scalar_distinct_on_batches(
     session: Option<&CassieSession>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<Batch>, QueryError> {
+    distinct_on_resolving(
+        batches,
+        distinct_on,
+        user_functions,
+        controls,
+        &|row, expr| {
+            filter::evaluate_expr_value(
+                row,
+                expr,
+                params,
+                search_context,
+                user_functions,
+                session,
+                None,
+            )
+        },
+    )
+}
+
+/// Keeps the first row of each `DISTINCT ON` key, whose values `evaluate` reads.
+pub(super) fn distinct_on_resolving(
+    batches: Vec<Batch>,
+    distinct_on: &[Expr],
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+    evaluate: &dyn Fn(&BatchRow, &Expr) -> Result<Value, QueryError>,
+) -> Result<Vec<Batch>, QueryError> {
     let mut seen = KeyedSet::<SemanticKey>::new(Some(controls))?;
     let mut rows = Vec::new();
     let mut memory = Vec::new();
@@ -546,17 +573,7 @@ fn scalar_distinct_on_batches(
         super::check_timeout(controls)?;
         let values = distinct_on
             .iter()
-            .map(|expr| {
-                filter::evaluate_expr_value(
-                    &row,
-                    expr,
-                    params,
-                    search_context,
-                    user_functions,
-                    session,
-                    None,
-                )
-            })
+            .map(|expr| evaluate(&row, expr))
             .collect::<Result<Vec<_>, _>>()?;
         let keys = distinct_on
             .iter()

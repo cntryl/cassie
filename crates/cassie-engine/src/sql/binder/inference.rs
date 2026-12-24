@@ -364,18 +364,23 @@ pub(super) fn infer_cte_schema_with_parameters(
     Ok(schema)
 }
 
+/// The output of a catalog view, whose columns are `columns`.
+fn view_schema(columns: Vec<(String, DataType)>) -> Schema {
+    Schema {
+        fields: columns
+            .into_iter()
+            .map(|(name, data_type)| FieldSchema {
+                name,
+                data_type,
+                nullable: true,
+            })
+            .collect(),
+    }
+}
+
 pub(super) fn relation_output_schema(catalog: &Catalog, name: &str) -> Result<Schema, CassieError> {
     if let Some(fields) = virtual_views::schema(name) {
-        return Ok(Schema {
-            fields: fields
-                .into_iter()
-                .map(|(field_name, data_type)| FieldSchema {
-                    name: field_name,
-                    data_type,
-                    nullable: true,
-                })
-                .collect(),
-        });
+        return Ok(view_schema(fields));
     }
 
     if let Some(view) = catalog.get_view(name) {
@@ -395,9 +400,13 @@ pub(super) fn relation_output_schema(catalog: &Catalog, name: &str) -> Result<Sc
         return Ok(materialized.output_schema);
     }
 
-    let schema = catalog
-        .get_schema(name)
-        .ok_or_else(|| CassieError::CollectionNotFound(name.to_string()))?;
+    let Some(schema) = catalog.get_schema(name) else {
+        // A statement that is typed before it is bound names a catalog view
+        // without its schema.
+        return virtual_views::schema(&format!("pg_catalog.{name}"))
+            .map(view_schema)
+            .ok_or_else(|| CassieError::CollectionNotFound(name.to_string()));
+    };
 
     let mut fields = Vec::with_capacity(schema.fields.len() + 1);
     if !schema.declares_id() {
@@ -511,14 +520,18 @@ pub(super) fn schema_field_type(schema: &Schema, name: &str) -> Option<DataType>
     }
     let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     let field_key = column.field_lookup_key();
+    // A relation spelled alike comes before one that differs only in case.
     schema
         .fields
         .iter()
-        .find(|field| {
-            column.is_qualified()
-                && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(|candidate| {
-                    candidate.is_qualified() && candidate.lookup_key() == column.lookup_key()
-                })
+        .find(|field| column.is_qualified() && field.name == name)
+        .or_else(|| {
+            schema.fields.iter().find(|field| {
+                column.is_qualified()
+                    && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(|candidate| {
+                        candidate.is_qualified() && candidate.lookup_key() == column.lookup_key()
+                    })
+            })
         })
         .or_else(|| {
             schema.fields.iter().find(|field| {

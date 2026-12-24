@@ -383,6 +383,7 @@ impl Fold<'_, '_> {
                 self.hypothetical_set_arguments(function, metadata, frame)
             }
             None => {
+                self.aggregated_string_inputs(metadata, function.args.len(), frame)?;
                 self.occurrences
                     .unqualify_since(frame.occurrence_start, self.controls)?;
                 Ok(Summary::unqualified())

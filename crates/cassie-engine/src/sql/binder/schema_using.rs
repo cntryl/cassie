@@ -1,7 +1,10 @@
 //! Bind USING cast provenance against the current per-operation schema.
 use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
+use crate::executor::filter::temporal::arrays;
 use crate::sql::ast::{CastIdentity, Expr};
-use crate::sql::binder::{assignment_casts, boolean_contexts, coalesce_results::ResultTypes};
+use crate::sql::binder::{
+    assignment_casts, boolean_contexts, coalesce_results::ResultTypes, temporal_arrays,
+};
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::{CassieError, DiagnosticError};
 
@@ -49,6 +52,7 @@ pub(super) fn bind(
     .with_resolved_coalesce_domains(true);
     coerce_to_column(field, data_type, using, &types)?;
     boolean_contexts::validate_value(using, &types, None, catalog, context)?;
+    temporal_arrays::assignment(using, &types, data_type);
     let mut altered = schema.clone();
     super::apply_bound_alter_to_schema(&mut altered, operation);
     check_indexes(table, &altered, catalog, context)
@@ -95,8 +99,12 @@ fn coerce_to_column(
     // A cast to a length would cut a long value off or pad a short one. The
     // column refuses it instead, when the value is stored.
     let cast_to = assignment_casts::without_lengths(data_type);
-    let source_type = assignment_casts::timestamp_array(&source)
-        .then(|| DataType::Array(Box::new(DataType::Timestamp)));
+    let source_type = if arrays::converts(&source, data_type) {
+        Some(source)
+    } else {
+        assignment_casts::timestamp_array(&source)
+            .then(|| DataType::Array(Box::new(DataType::Timestamp)))
+    };
     let value = std::mem::replace(using, Expr::Null);
     *using = Expr::Cast {
         expr: Box::new(value),

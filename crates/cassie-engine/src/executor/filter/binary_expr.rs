@@ -106,7 +106,7 @@ fn eval_logical_expr<R: RowAccess + ?Sized>(
         return Ok(left);
     }
     let right = eval_scalar_with_context(row, right, context)?;
-    binary_scalar(&left, op, &right)
+    binary_scalar(&left, op, &right, execution_controls(context))
 }
 
 pub(super) fn execution_controls(

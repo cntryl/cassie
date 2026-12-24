@@ -565,15 +565,22 @@ fn column_data_type(name: &str, schema: Option<&CollectionSchema>) -> DataType {
     // `planner::logical::rewrite_reserved_id_references`), so falling
     // through to "not found in schema" -> Text is unreachable for it, not a
     // silent wrong guess.
+    // A relation spelled alike comes before one that differs only in case.
     schema
         .fields
         .iter()
-        .find(|field| {
-            crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|reference| {
-                reference.is_qualified()
-                    && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(|candidate| {
-                        candidate.is_qualified() && candidate.lookup_key() == reference.lookup_key()
-                    })
+        .find(|field| field.name == name)
+        .or_else(|| {
+            schema.fields.iter().find(|field| {
+                crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|reference| {
+                    reference.is_qualified()
+                        && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(
+                            |candidate| {
+                                candidate.is_qualified()
+                                    && candidate.lookup_key() == reference.lookup_key()
+                            },
+                        )
+                })
             })
         })
         .or_else(|| {

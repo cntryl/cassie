@@ -84,11 +84,12 @@ pub use ast_dml::{
 pub use ast_query::{
     is_record_syntax_function, AggregateQuantifier, ArraySubscript, BinaryOp, Bm25Params,
     CastIdentity, CommonTableExpression, CteCycle, CteMaterialization, CteQuery, CteSearch,
-    CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr, QuerySource, SelectItem,
-    SelectSet, SelectStatement, SetOperator, SortDirection, TableSampleMethod, UnaryNumericOp,
-    WindowFrame, WindowFrameBound, WindowFrameExclusion, WindowFrameUnit, WindowFunctionCall,
-    ARRAY_CONSTRUCTOR_FUNCTION, FIELD_ACCESS_ALL, FIELD_ACCESS_FUNCTION, NAMED_ROW_FUNCTION,
-    ROW_CONSTRUCTOR_FUNCTION, VARIADIC_ARRAY_ARGUMENT_FUNCTION,
+    CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr, OrderPosition,
+    QuerySource, SelectItem, SelectSet, SelectStatement, SetOperator, SortDirection,
+    TableSampleMethod, UnaryNumericOp, WindowFrame, WindowFrameBound, WindowFrameExclusion,
+    WindowFrameUnit, WindowFunctionCall, ARRAY_CONSTRUCTOR_FUNCTION, FIELD_ACCESS_ALL,
+    FIELD_ACCESS_FUNCTION, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
+    VARIADIC_ARRAY_ARGUMENT_FUNCTION,
 };
 
 /// Array subscripts attached to one UPDATE assignment target.

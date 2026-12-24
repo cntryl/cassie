@@ -75,10 +75,12 @@ impl<'a> Relations<'a> {
             QuerySource::Join { left, right, .. } => {
                 self.declares(left, name) || self.declares(right, name)
             }
-            QuerySource::Subquery { select, .. } => select
-                .projection
-                .iter()
-                .any(|item| item.output_name().eq_ignore_ascii_case(name)),
+            QuerySource::Subquery { select, .. } => {
+                let relations = self.within(&select.ctes);
+                super::star_columns::declares(select, name, |relation| {
+                    relations.declares(relation, name)
+                })
+            }
             _ => false,
         }
     }

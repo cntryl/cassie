@@ -16,6 +16,7 @@ mod ownership_tests;
 
 use super::{Cassie, CassieSession};
 use crate::sql::ast::SessionObjectStatement;
+use crate::types::Value;
 use cassie_runtime::cache::ExecutionMode;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -29,6 +30,9 @@ pub(super) struct SessionObjectCall<'a> {
     pub(super) mode: ExecutionMode,
     /// Whether results are described for the wire protocol.
     pub(super) wire_output: bool,
+    /// The values of the statement's parameters and their type OIDs.
+    pub(super) values: &'a [Value],
+    pub(super) value_types: &'a [i32],
 }
 
 impl Cassie {

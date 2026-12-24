@@ -133,6 +133,7 @@ mod network_literals;
 mod rollup_statements;
 mod session_constants;
 mod session_dependence;
+mod temporal_arrays;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
@@ -193,6 +194,10 @@ pub(crate) use with_reach::prepared as with_queries_given;
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
 pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_relations};
+#[path = "binder/order_positions.rs"]
+mod order_positions;
+#[path = "binder/output_names.rs"]
+mod output_names;
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]
@@ -508,7 +513,7 @@ fn bind_runtime_route(
         ),
         RuntimeStatement::Merge(statement) => bind_catalog_statement(
             raw_sql,
-            commands::bind_merge(*statement, catalog, context).map(Box::new),
+            cte_bodies::merge(*statement, catalog, context).map(Box::new),
             QueryStatement::Merge,
         ),
         RuntimeStatement::Transaction(statement) => Ok(parsed_statement(

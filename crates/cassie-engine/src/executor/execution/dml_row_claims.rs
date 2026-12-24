@@ -225,7 +225,7 @@ fn admit(
         if controls.statement_read().is_none()
             && !session.is_repeatable_read_write()
             && statement.ctes.is_empty()
-            && !super::dml_joined_update::delete_is_joined(statement)
+            && !super::dml_table_routines::delete_needs_join(statement, functions)
             && !mutation.has_deferred_bindings(functions));
     let expression_controls = (!target_only)
         .then(|| {
@@ -333,7 +333,7 @@ pub(in crate::executor::execution) fn admit_delete_rows(
         user_functions,
         controls,
         |controls, target_only| {
-            if super::dml_joined_update::delete_is_joined(statement) {
+            if super::dml_table_routines::delete_needs_join(statement, user_functions) {
                 let join = initial_delete_join(
                     cassie,
                     session,

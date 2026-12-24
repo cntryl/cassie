@@ -292,6 +292,8 @@ mod graph_table_path;
 mod graph_weighted_call;
 #[path = "parser/identifiers.rs"]
 mod identifiers;
+#[path = "parser/insert_source.rs"]
+mod insert_source;
 mod lexical;
 #[path = "parser/merge.rs"]
 mod merge;

@@ -255,7 +255,7 @@ impl<'a> Definitions<'a> {
         // The source is bound over the whole list, and runs once.
         let place = Place {
             once: true,
-            replaces: !matches!(statement, QueryStatement::Merge(_)),
+            replaces: true,
         };
         if let Some(source) = mutation_source(statement) {
             let read = at(&scope, source_reads(&source.source, &self.names(&scope)));

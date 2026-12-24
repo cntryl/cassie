@@ -3,8 +3,8 @@ use std::mem::size_of;
 
 use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::sql::ast::{
-    CreateTableAsClause, CreateTableStatement, FieldDefinition, ParsedStatement,
-    SessionObjectStatement,
+    CreateTableAsClause, CreateTableStatement, FieldDefinition, IdentifierPath, InsertSource,
+    ParsedStatement, QuerySource, SelectStatement, SessionObjectStatement,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -130,7 +130,7 @@ impl Cassie {
         )?;
         let fields = self.ctas_target_fields(session, as_query, &columns)?;
         let create_table = ParsedStatement {
-            raw_sql: format!("CREATE TABLE {}", target.table),
+            raw_sql: format!("CREATE TABLE {}", written_name(&target.table)),
             statement: QueryStatement::CreateTable(CreateTableStatement {
                 table: target.table.clone(),
                 fields,
@@ -162,8 +162,7 @@ impl Cassie {
                     (controls, authority),
                 )?
             } else {
-                let insert_sql = format!("INSERT INTO {} {}", target.table, as_query.query.raw_sql);
-                let insert = self.parse_statement_for_session(Some(session), &insert_sql)?;
+                let insert = self.ctas_insert(session, target, &as_query.query)?;
                 let inserted = self.execute_bound_statement_for_operation(
                     session,
                     insert.clone(),
@@ -179,6 +178,31 @@ impl Cassie {
         };
 
         command_result(&format!("SELECT {row_count}"), controls)
+    }
+
+    /// The `INSERT` that fills the new table. The text of an `INSERT` does not
+    /// read `WITH` or parentheses, so a query goes over as it was parsed.
+    fn ctas_insert(
+        &self,
+        session: &CassieSession,
+        target: &CreateTableStatement,
+        query: &ParsedStatement,
+    ) -> Result<ParsedStatement, CassieError> {
+        let name = written_name(&target.table);
+        let sql = format!("INSERT INTO {name} {}", query.raw_sql);
+        let select = match &query.statement {
+            QueryStatement::Select(select) if !is_values_list(select, &query.raw_sql) => select,
+            _ => return self.parse_statement_for_session(Some(session), &sql),
+        };
+        let mut insert = self
+            .parse_statement_for_session(Some(session), &format!("INSERT INTO {name} SELECT 1"))?;
+        if let QueryStatement::Insert(statement) = &mut insert.statement {
+            statement.source = InsertSource::Select(select.clone());
+            // As `WITH ... INSERT` does.
+            statement.ctes.clone_from(&select.ctes);
+        }
+        insert.raw_sql = sql;
+        Ok(insert)
     }
 
     fn ctas_target_fields(
@@ -198,9 +222,7 @@ impl Cassie {
                 columns.len(),
             )?
         };
-        if !as_query.column_names.is_empty()
-            && as_query.column_names.len() + hidden.len() != columns.len()
-        {
+        if as_query.column_names.len() + hidden.len() > columns.len() {
             return Err(CassieError::Planner(format!(
                 "CREATE TABLE AS column list has {} names but query returns {} columns",
                 as_query.column_names.len(),
@@ -211,27 +233,31 @@ impl Cassie {
             .iter()
             .map(|column| column.name.clone())
             .collect::<Vec<_>>();
-        if as_query.column_names.is_empty() {
-            crate::sql::binder::validate_unique_output_column_names(&output_names)?;
-        } else {
-            crate::sql::binder::validate_unique_output_column_names(&as_query.column_names)?;
-        }
-        let domains = self.ctas_output_domains(&as_query.query.statement, &output_names);
+        // A shorter list names the first columns; the others keep theirs.
         let mut listed = as_query.column_names.iter();
-        columns
+        let names = output_names
             .iter()
             .enumerate()
-            .map(|(index, column)| {
-                let name = (!hidden.contains(&index))
+            .map(|(index, name)| {
+                (!hidden.contains(&index))
                     .then(|| listed.next().cloned())
                     .flatten()
                     .unwrap_or_else(|| {
-                        if column.name.is_empty() {
+                        if name.is_empty() {
                             format!("column{}", index + 1)
                         } else {
-                            column.name.clone()
+                            name.clone()
                         }
-                    });
+                    })
+            })
+            .collect::<Vec<_>>();
+        crate::sql::binder::validate_unique_output_column_names(&names)?;
+        let domains = self.ctas_output_domains(&as_query.query.statement, &output_names);
+        columns
+            .iter()
+            .zip(names)
+            .enumerate()
+            .map(|(index, (column, name))| {
                 let data_type = match domains.get(index).cloned().flatten() {
                     Some(domain) => crate::types::DataType::Domain(domain),
                     None => self
@@ -301,7 +327,8 @@ impl Cassie {
             .map(|index| format!("${index}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let insert_sql = format!("INSERT INTO {} VALUES ({placeholders})", target.table);
+        let name = written_name(&target.table);
+        let insert_sql = format!("INSERT INTO {name} VALUES ({placeholders})");
         let insert = self.parse_statement_for_session(Some(session), &insert_sql)?;
         let fingerprint = crate::runtime::sql_fingerprint(&insert);
         let mut inserted = 0_u64;
@@ -328,6 +355,27 @@ impl Cassie {
         }
         Ok(inserted)
     }
+}
+
+/// The target's name in a statement that Cassie writes itself. A name with a
+/// `$` stays quoted, so that a table called `"$1"` is not read as a parameter.
+fn written_name(table: &IdentifierPath) -> String {
+    if !table.as_str().contains('$') {
+        return table.to_string();
+    }
+    table
+        .values()
+        .map(|part| format!("\"{}\"", part.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// Whether `sql` is a bare `VALUES` list, which `INSERT` reads as its rows.
+fn is_values_list(select: &SelectStatement, sql: &str) -> bool {
+    matches!(select.source, QuerySource::Values { .. })
+        && select.ctes.is_empty()
+        && select.set.is_none()
+        && !sql.starts_with('(')
 }
 
 fn command_result(

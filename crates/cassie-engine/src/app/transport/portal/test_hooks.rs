@@ -10,6 +10,9 @@ use crate::app::Cassie;
 use crate::runtime::RuntimeState;
 use cassie_runtime::controls::QueryExecutionControls;
 
+mod page_pause;
+pub use page_pause::at_next_cursor_page;
+pub(crate) use page_pause::before_cursor_page;
 mod retry_pause;
 pub(crate) use retry_pause::after_fitting_refusal;
 pub use retry_pause::{pause_before_sort_retry, SortRetryPause};

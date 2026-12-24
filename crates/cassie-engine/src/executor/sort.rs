@@ -8,7 +8,7 @@ use crate::executor::batch::{row_tie_key, Batch, DEFAULT_BATCH_SIZE};
 use crate::executor::filter;
 use crate::executor::filter::SearchContext;
 use crate::executor::semantic::SemanticValue;
-use crate::sql::ast::{Expr, NullsOrder, OrderExpr, SelectItem, SortDirection};
+use crate::sql::ast::{Expr, NullsOrder, OrderExpr, OrderPosition, SelectItem, SortDirection};
 use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 
@@ -308,16 +308,7 @@ pub(crate) fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Optio
 }
 
 pub(crate) fn alias_expr(expr: &Expr, projection: &[SelectItem]) -> Option<Expr> {
-    let item = match expr {
-        Expr::IntegerLiteral(position) => {
-            let item = projection.get(output_index(*position)?)?;
-            if !matches!(item, SelectItem::WindowFunction { alias: Some(_), .. }) {
-                return None;
-            }
-            item
-        }
-        _ => alias_item(expr, projection)?,
-    };
+    let item = alias_item(expr, projection)?;
     match item {
         SelectItem::Column { name, .. } => Some(Expr::Column(name.clone())),
         SelectItem::Function { function, .. } => Some(Expr::Function(Box::new(function.clone()))),
@@ -325,6 +316,19 @@ pub(crate) fn alias_expr(expr: &Expr, projection: &[SelectItem]) -> Option<Expr>
         SelectItem::WindowFunction { .. } => projected_window_expr(item, projection),
         SelectItem::Wildcard => None,
     }
+}
+
+/// The expression that the sort reads for `order` in place of the written one:
+/// the window result at its place, or the item that an output name stands for.
+pub(crate) fn key_expr(order: &OrderExpr, projection: &[SelectItem]) -> Option<Expr> {
+    let Some(position) = order.position else {
+        return alias_expr(&order.expr, projection);
+    };
+    let item = projection.get(position.index()?)?;
+    if !matches!(item, SelectItem::WindowFunction { alias: Some(_), .. }) {
+        return None;
+    }
+    projected_window_expr(item, projection)
 }
 
 fn projected_window_expr(item: &SelectItem, projection: &[SelectItem]) -> Option<Expr> {
@@ -374,11 +378,14 @@ impl EvalInput<'_> {
     pub(crate) fn resolved_order(&self) -> Vec<OrderExpr> {
         self.order
             .iter()
-            .map(|order| OrderExpr {
-                expr: alias_expr(&order.expr, self.projection)
-                    .unwrap_or_else(|| order.expr.clone()),
-                direction: order.direction.clone(),
-                nulls: order.nulls,
+            .map(|order| {
+                let resolved = key_expr(order, self.projection);
+                OrderExpr {
+                    position: order.position.filter(|_| resolved.is_none()),
+                    expr: resolved.unwrap_or_else(|| order.expr.clone()),
+                    direction: order.direction.clone(),
+                    nulls: order.nulls,
+                }
             })
             .collect()
     }
@@ -437,11 +444,12 @@ impl EvalInput<'_> {
         for order in order {
             let semantic = if let (Some(memory), Some(controls)) = (memory.as_mut(), controls) {
                 let before_key = || retention.before(SortRetentionPhase::SemanticPart);
-                let (semantic, part_memory) = match &order.expr {
-                    Expr::IntegerLiteral(position) if use_output_ordinals => {
-                        output_sort_key(row, *position, controls, before_key)?
+                let (semantic, part_memory) = match order.position {
+                    Some(position) if use_output_ordinals => {
+                        output_sort_key(row, position, controls, before_key)?
                     }
-                    expr => {
+                    _ => {
+                        let expr = &order.expr;
                         let value = evaluate(row, expr)?;
                         // The row loop checks the deadline; one key checks cancellation.
                         check_query_cancellation(controls)?;
@@ -531,13 +539,9 @@ impl RowAccess for OutputSortCell<'_> {
     }
 }
 
-fn output_index(position: i64) -> Option<usize> {
-    usize::try_from(position).ok()?.checked_sub(1)
-}
-
 fn output_sort_key(
     row: &impl RowAccess,
-    position: i64,
+    position: OrderPosition,
     controls: &QueryExecutionControls,
     before_key: impl FnOnce() -> Result<(), crate::executor::QueryError>,
 ) -> Result<
@@ -549,12 +553,13 @@ fn output_sort_key(
 > {
     use cassie_runtime::memory::retained::{add, value_clone_bytes};
 
-    let (index, entry) = output_index(position)
+    let (index, entry) = position
+        .index()
         .and_then(|index| row.entries().get(index).map(|entry| (index, entry)))
         .ok_or_else(|| {
-            crate::executor::QueryError::General(format!(
-                "ORDER BY position {position} is not in select list"
-            ))
+            crate::executor::QueryError::General(
+                "ORDER BY position is not in select list".to_string(),
+            )
         })?;
     let _scratch =
         controls.reserve_query_memory(add(entry.0.len(), value_clone_bytes(&entry.1)?)?)?;

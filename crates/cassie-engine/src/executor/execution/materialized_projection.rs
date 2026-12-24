@@ -159,7 +159,8 @@ fn create_materialized_relation(
     let mut build = plan_projection_query(cassie, query, user_functions, &context)?;
     reject_unsupported_sources(cassie, &build.source_collections, require_source_collection)?;
     reject_nondeterministic_select(&build.select, user_functions)?;
-    rename_output_schema(&mut build.schema, output_columns)?;
+    let names = leading_column_names(cassie, &context, query, output_columns, &build.schema)?;
+    rename_output_schema(&mut build.schema, &names)?;
 
     let mut metadata = catalog::ProjectionMeta::materialized(catalog::MaterializedProjectionSpec {
         name: name.to_string(),
@@ -258,6 +259,48 @@ fn discard_unpublished_output(cassie: &Cassie, metadata: &catalog::ProjectionMet
             .catalog
             .unregister_collection(&version.output_collection);
     }
+}
+
+/// The names of all columns of a view with the column list `listed`. A shorter
+/// list names the first columns that PostgreSQL shows; the others, and a hidden
+/// row identity, keep theirs.
+fn leading_column_names(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    query: &str,
+    listed: &[String],
+    schema: &Schema,
+) -> Result<Vec<String>, QueryError> {
+    if listed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
+        .map_err(|error| QueryError::General(error.to_string()))?;
+    let hidden = crate::sql::binder::hidden_output_positions(
+        &parsed,
+        &cassie.catalog,
+        context,
+        schema.fields.len(),
+    )
+    .map_err(QueryError::Cassie)?;
+    if listed.len() + hidden.len() > schema.fields.len() {
+        return Err(QueryError::Cassie(
+            cassie_runtime::DiagnosticError::new("42601", "too many column names were specified")
+                .into(),
+        ));
+    }
+    let mut listed = listed.iter();
+    Ok(schema
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            (!hidden.contains(&index))
+                .then(|| listed.next().cloned())
+                .flatten()
+                .unwrap_or_else(|| field.name.clone())
+        })
+        .collect())
 }
 
 fn rename_output_schema(schema: &mut Schema, column_names: &[String]) -> Result<(), QueryError> {

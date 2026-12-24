@@ -56,6 +56,8 @@ fn leaf(
             authority: session.operation_failure_authority(),
             mode: ExecutionMode::SimpleQuery,
             wire_output: false,
+            values: &[],
+            value_types: &[],
         },
     )
 }

@@ -31,7 +31,10 @@ pub(super) fn concatenate_operand(
         (ScalarValue::Array(array), ScalarValue::Null) if right_typed_scalar => {
             extend_scalar(array, Value::Null, false).map(ScalarValue::Array)
         }
-        (ScalarValue::Null, ScalarValue::Null) if left_typed_array && right_typed_scalar => {
+        (ScalarValue::Null, ScalarValue::Null)
+            if (left_typed_array && right_typed_scalar)
+                || (left_typed_scalar && right_typed_array) =>
+        {
             one_element(Value::Null).map(ScalarValue::Array)
         }
         (ScalarValue::Null, ScalarValue::Array(array)) if left_typed_scalar => {
@@ -252,6 +255,13 @@ fn compare_elements(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
         (Value::Json(left), Value::Json(right)) => {
             super::json_order::compare(&left.to_string(), &right.to_string())
         }
+        // A document that an expression gave can still be its text.
+        (Value::Json(left), Value::String(right)) => {
+            super::json_order::compare(&left.to_string(), right)
+        }
+        (Value::String(left), Value::Json(right)) => {
+            super::json_order::compare(left, &right.to_string())
+        }
         (Value::Int64(_) | Value::Float64(_), Value::Int64(_) | Value::Float64(_)) => {
             crate::executor::semantic::compare_numeric_values(left, right)
         }
@@ -259,13 +269,24 @@ fn compare_elements(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     }
 }
 
+/// Whether two elements are equal as `=` finds them: numbers by their value,
+/// whatever their scale, and JSON documents as `jsonb`.
+pub(in crate::executor::filter) fn same_element(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Json(_), Value::Json(_) | Value::String(_))
+        | (Value::String(_), Value::Json(_)) => {
+            compare_elements(left, right).is_some_and(std::cmp::Ordering::is_eq)
+        }
+        _ => crate::types::semantic::compare_values(left, right).is_eq(),
+    }
+}
+
 fn contains(candidate: &SqlArray, required: &SqlArray) -> bool {
     required.elements().iter().all(|element| {
         !matches!(element, Value::Null)
-            && candidate
-                .elements()
-                .iter()
-                .any(|candidate| !matches!(candidate, Value::Null) && candidate == element)
+            && candidate.elements().iter().any(|candidate| {
+                !matches!(candidate, Value::Null) && same_element(candidate, element)
+            })
     })
 }
 
@@ -275,7 +296,7 @@ fn overlaps(left: &SqlArray, right: &SqlArray) -> bool {
             && right
                 .elements()
                 .iter()
-                .any(|other| !matches!(other, Value::Null) && other == element)
+                .any(|other| !matches!(other, Value::Null) && same_element(other, element))
     })
 }
 

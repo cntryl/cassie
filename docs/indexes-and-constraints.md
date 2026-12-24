@@ -314,15 +314,36 @@ expression or a condition therefore has `definition_semantics_version` 2. A
 lower version marks the index as outdated. No layout marker changes. Earlier
 versions refuse to use a definition with version 2.
 
+Some values of version 2 are computed otherwise now. `concat` wrote a `BOOLEAN`
+as `true` or `false`, and `JSONB` without PostgreSQL's spacing. `concat` and
+`||` wrote very large and very small `DOUBLE PRECISION` values without an
+exponent. `@>`, `<@` and `&&` did not find `1.0` and `1.00` equal. A definition
+of version 2 with one of these in its expression or condition is therefore
+outdated too, and the rebuilt one has version 3, which earlier versions refuse.
+The kind of a column is not looked at, so an index on `||` over two text columns
+is rebuilt as well. `@>`, `<@` and `&&` beside a constant `JSONB`, network or
+range value do not count. Every other version 2 index is current, and startup
+reads no rows for it. Two rows with different values before can have one value
+now, such as `('', true)` and `('t', NULL)` under `concat(a, b)`; a unique index
+over them cannot be rebuilt.
+
+Stored values that are not keys of an index stay as they were written: the rows
+of a materialized view, projection or rollup until it is computed again, and the
+text that a column default stored. A `json[]` or `jsonb[]` value that an earlier
+version wrote can hold each document as a string. It is not equal to the same
+documents written now; write the value again.
+
 An outdated index is never read, and no write maintains it. `pg_index` shows it
 as neither valid nor ready. Startup rebuilds each one from the stored rows
-before a client can connect. The rebuild
+before a client can connect. The rebuild of a version 2 index keeps its stored
+expression and computes the keys again. That of an older one
 
 - follows a column that was renamed while the expression kept the old name,
-- fixes constants in UTC, as earlier versions evaluated them,
-- writes the new keys under a new storage id and publishes the definition last.
-  An interrupted rebuild starts again at the next start. Keys that it left
-  behind are never read, but they take space.
+- fixes constants in UTC, as earlier versions evaluated them.
+
+Every rebuild writes the new keys under a new storage id and publishes the
+definition last. An interrupted rebuild starts again at the next start. Keys
+that it left behind are never read, but they take space.
 
 The server also starts if an index cannot be rebuilt: because the rows hold
 duplicates or a value without a key, because its expression is refused now, or

@@ -159,6 +159,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                     )
                 })
                 .or_else(|| catalog_sizes::evaluate(local, args))
+                .or_else(|| regex_functions::evaluate_substring(local, args, controls))
                 .or_else(|| text_selection::evaluate(local, args))
                 .or_else(|| {
                     crate::sql::functions::function(name)
@@ -173,14 +174,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 super::search_functions::evaluate(name, function, args, search_context, controls)
             })
             .or_else(|| evaluate_vector_function(name, function, args))
-            .or_else(|| {
-                evaluate_cast_function(
-                    name,
-                    args,
-                    controls
-                        .or_else(|| session.and_then(CassieSession::statement_execution_controls)),
-                )
-            })
+            .or_else(|| evaluate_cast_function(name, args, controls))
             .or_else(|| (name == "time_bucket").then(|| evaluate_time_bucket(args)))
     })
 }
@@ -698,7 +692,7 @@ pub(super) fn to_text(value: &Value) -> String {
     }
 }
 
-fn array_element_type(value: &Value) -> Option<crate::types::DataType> {
+pub(super) fn array_element_type(value: &Value) -> Option<crate::types::DataType> {
     Some(match value {
         Value::Null | Value::Array(_) => return None,
         Value::Bool(_) => crate::types::DataType::Boolean,

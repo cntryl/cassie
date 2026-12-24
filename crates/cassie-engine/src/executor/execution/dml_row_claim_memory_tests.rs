@@ -25,6 +25,7 @@ fn admit_one_pair(controls: &QueryExecutionControls) -> Result<AdmittedJoin, Que
             qualifier: "source".into(),
             column: "payload".into(),
             data_type: DataType::Text,
+            hidden: false,
         }],
         rows: vec![vec![Value::String("x".repeat(PAYLOAD_BYTES))]],
     };

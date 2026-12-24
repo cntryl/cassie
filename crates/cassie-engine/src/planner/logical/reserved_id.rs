@@ -388,6 +388,7 @@ mod tests {
                 expr: Expr::Column("id".to_string()),
                 direction: SortDirection::Asc,
                 nulls: None::<NullsOrder>,
+                position: None,
             }],
             limit: None,
             offset: None,

@@ -793,6 +793,9 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
         .ok_or_else(|| SqlError::new("invalid FROM subquery syntax".into()))?;
     let subquery_sql = &raw[1..close];
     let alias_raw = super::lexical::trim_separators(&raw[close + 1..]);
+    if !super::expr::is_query(subquery_sql, 0) {
+        return parse_grouped_join(raw, subquery_sql, alias_raw, lateral);
+    }
     let alias = super::lexical::pattern_end(alias_raw, 0, "as").map_or(alias_raw, |end| {
         super::lexical::trim_separators(&alias_raw[end..])
     });
@@ -839,6 +842,28 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
     })
 }
 
+/// Parentheses around a join only group it.
+fn parse_grouped_join(
+    raw: &str,
+    join_sql: &str,
+    tail: &str,
+    lateral: bool,
+) -> Result<QuerySource, SqlError> {
+    let source = parse_query_source(join_sql).map_err(|error| error.within(raw, join_sql))?;
+    // A comma list is not a join that parentheses can group.
+    if lateral || !matches!(source, QuerySource::Join { .. }) || split_csv(join_sql).len() > 1 {
+        return Err(SqlError::syntax(
+            "only a join or a subquery can stand in parentheses in FROM".into(),
+        ));
+    }
+    if !tail.is_empty() {
+        return Err(SqlError::unsupported(
+            "an alias for a parenthesized join is not supported".into(),
+        ));
+    }
+    Ok(source)
+}
+
 fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, SqlError> {
     if let Some(source) = graph_table_source::parse(raw, lateral)? {
         return Ok(source);
@@ -849,24 +874,8 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
     if let Some(source) = parse_jsonpath_table_function(raw, lateral)? {
         return Ok(source);
     }
-    if let Some((sample_position, sample_end)) =
-        super::clauses::find_top_level_keyword_span(raw, 0, "tablesample")
-    {
-        let (path, remainder) = parse_relation_path_prefix(&raw[..sample_position])?;
-        if !remainder.is_empty() {
-            return Err(SqlError::syntax(
-                "TABLESAMPLE must follow a base relation".into(),
-            ));
-        }
-        let (method, rate, repeatable, alias_tail) =
-            query_table_sample::parse_table_sample_clause(&raw[sample_end..])?;
-        let source = QuerySource::TableSample {
-            source: Box::new(QuerySource::Collection(path)),
-            method,
-            rate,
-            repeatable,
-        };
-        return relation_alias::parse(source, alias_tail);
+    if let Some(sample) = super::clauses::find_top_level_keyword_span(raw, 0, "tablesample") {
+        return query_table_sample::parse_sampled_source(raw, sample);
     }
     if let Some(open) = raw.find('(') {
         if crate::registry::functions::is_catalog_table(raw[..open].trim()) {

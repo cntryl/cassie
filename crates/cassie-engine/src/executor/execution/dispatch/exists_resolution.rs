@@ -182,8 +182,13 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
             .collect(),
     )
     .with_query_memory(Some(memory));
+    // A function body reads tables, views and its arguments. The `WITH` queries
+    // of the statement that calls it are not among them.
+    let no_ctes = CteContext::new();
     let scoped = ExistsResolutionContext {
+        cte_context: &no_ctes,
         outer_row: Some(&row),
+        subqueries: None,
         ..*context
     };
     resolve_exists_expr(&scoped, expr)

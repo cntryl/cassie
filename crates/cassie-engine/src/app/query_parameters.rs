@@ -7,7 +7,7 @@
 
 use super::{Cassie, CassieSession};
 use crate::catalog::Catalog;
-use crate::sql::ast::ParsedStatement;
+use crate::sql::ast::{ParsedStatement, QueryStatement, SessionObjectStatement};
 use crate::types::{DataType, Value};
 use cassie_runtime::CassieError;
 
@@ -54,6 +54,59 @@ pub(super) fn canonicalize_string_parameters(
             *text = canonical;
         }
     }
+}
+
+/// Refuses a statement that names a parameter it has no value for, before any
+/// part of it runs, as PostgreSQL does while it analyzes a statement.
+///
+/// The statement's text decides, so every statement kind is covered. In
+/// `PREPARE` and in a routine definition `$n` is an argument of what the
+/// statement defines.
+pub(super) fn require_parameter_values(
+    statement: &ParsedStatement,
+    values: usize,
+) -> Result<(), CassieError> {
+    if matches!(
+        statement.statement,
+        QueryStatement::SessionObject(SessionObjectStatement::Prepare(_))
+            | QueryStatement::CreateFunction(_)
+            | QueryStatement::CreateProcedure(_)
+    ) {
+        return Ok(());
+    }
+    require_values_for_text(&statement.raw_sql, values)
+}
+
+/// Fails with `42P02` for a `$n` above `values` outside quoted text and
+/// comments.
+pub(super) fn require_values_for_text(sql: &str, values: usize) -> Result<(), CassieError> {
+    // Nearly every statement has its values, so the text is lexed only when a
+    // `$n` anywhere in it is above them.
+    let exceeds = sql.split('$').skip(1).any(|rest| {
+        let digits = rest
+            .find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..digits]
+            .parse::<usize>()
+            .is_ok_and(|number| number > values)
+    });
+    if !exceeds {
+        return Ok(());
+    }
+    let mut missing = None;
+    let _ = crate::sql::parser::substitute_positional_parameters(sql, |number| {
+        if number > values {
+            missing.get_or_insert(number);
+        }
+        None
+    });
+    let Some(number) = missing else {
+        return Ok(());
+    };
+    Err(
+        cassie_runtime::DiagnosticError::new("42P02", format!("there is no parameter ${number}"))
+            .into(),
+    )
 }
 
 pub(super) fn parameter_type_oids(params: &[Value]) -> Vec<i32> {

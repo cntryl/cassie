@@ -41,7 +41,7 @@ fn split(
         }
     }
     let mut statements = Vec::new();
-    any_expression(select, &mut |expression| {
+    let mut read = |expression: &Expr| {
         expression.any_descendant_or_self(&mut |node| {
             if let Expr::Column(name) = node {
                 add(name, &mut names);
@@ -50,7 +50,11 @@ fn split(
             }
             false
         })
-    });
+    };
+    any_expression(select, &mut read);
+    for argument in sample_arguments(&select.source) {
+        read(argument);
+    }
     for statement in statements {
         let QueryStatement::Select(nested) = &statement.statement else {
             return None;
@@ -116,6 +120,7 @@ pub(super) fn any_expression(
 pub(super) fn has_subquery(select: &SelectStatement) -> bool {
     any_expression(select, &mut |expression| expression.contains_subquery())
         || bounds(select).any(Expr::contains_subquery)
+        || samples_by_subquery(&select.source)
         || has_unseen_subquery(select)
 }
 
@@ -168,16 +173,9 @@ fn joined_have_subquery(source: &QuerySource) -> bool {
 fn source_has_subquery(source: &QuerySource) -> bool {
     match source {
         QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => false,
-        QuerySource::Aliased { source, .. } => source_has_subquery(source),
-        QuerySource::TableSample {
-            source,
-            rate,
-            repeatable,
-            ..
-        } => {
+        // `split` reads the sample arguments with the clauses of the query.
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             source_has_subquery(source)
-                || rate.contains_subquery()
-                || repeatable.as_ref().is_some_and(Expr::contains_subquery)
         }
         QuerySource::Values { rows } => rows.iter().flatten().any(Expr::contains_subquery),
         QuerySource::TableFunction { function, form, .. } => {
@@ -187,6 +185,39 @@ fn source_has_subquery(source: &QuerySource) -> bool {
         QuerySource::Join {
             left, right, on, ..
         } => source_has_subquery(left) || source_has_subquery(right) || on.contains_subquery(),
+    }
+}
+
+/// Whether a sample argument of `source` has a subquery, in which no value can
+/// stand for a column of the row.
+pub(super) fn samples_by_subquery(source: &QuerySource) -> bool {
+    sample_arguments(source)
+        .into_iter()
+        .any(Expr::contains_subquery)
+}
+
+/// The arguments of each `TABLESAMPLE` in a `FROM` clause. A derived table
+/// keeps its own.
+fn sample_arguments(source: &QuerySource) -> Vec<&Expr> {
+    match source {
+        QuerySource::Aliased { source, .. } => sample_arguments(source),
+        QuerySource::Join { left, right, .. } => {
+            let mut arguments = sample_arguments(left);
+            arguments.extend(sample_arguments(right));
+            arguments
+        }
+        QuerySource::TableSample {
+            source,
+            rate,
+            repeatable,
+            ..
+        } => {
+            let mut arguments = sample_arguments(source);
+            arguments.push(rate);
+            arguments.extend(repeatable);
+            arguments
+        }
+        _ => Vec::new(),
     }
 }
 

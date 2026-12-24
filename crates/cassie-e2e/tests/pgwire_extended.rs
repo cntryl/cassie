@@ -15,6 +15,9 @@ mod repeatable_read;
 #[path = "pgwire_extended/transactions/repeatable_cancellation.rs"]
 mod repeatable_cancellation;
 
+#[path = "pgwire_extended/transactions/call_interruption.rs"]
+mod call_interruption;
+
 #[path = "pgwire_extended/ddl/ddl_cancellation.rs"]
 mod ddl_cancellation;
 
@@ -30,6 +33,9 @@ mod inline_references;
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 
+#[path = "pgwire_extended/conflicts/update_subqueries.rs"]
+mod conflict_update_subqueries;
+
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;
 
@@ -44,6 +50,39 @@ mod constraint_rows;
 
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
+
+#[path = "pgwire_extended/parameters/write_parameters.rs"]
+mod write_parameters;
+
+#[path = "pgwire_extended/parameters/array_zone_parameters.rs"]
+mod array_zone_parameters;
+
+#[path = "pgwire_extended/parameters/derived_parameters.rs"]
+mod derived_parameters;
+
+#[path = "pgwire_extended/parameters/column_type_parameters.rs"]
+mod column_type_parameters;
+
+#[path = "pgwire_extended/parameters/missing_values.rs"]
+mod missing_values;
+
+#[path = "pgwire_extended/parameters/utility_values.rs"]
+mod utility_values;
+
+#[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
+mod quoted_source_aliases;
+
+#[path = "pgwire_extended/mutations/qualified_quoted_tables.rs"]
+mod qualified_quoted_tables;
+
+#[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
+mod prepared_joined_unknown_columns;
+
+#[path = "pgwire_extended/mutations/write_table_functions.rs"]
+mod write_table_functions;
+
+#[path = "pgwire_extended/mutations/returning_whole_rows.rs"]
+mod returning_whole_rows;
 
 #[path = "pgwire_extended/parameters/aliased_returning_parameters.rs"]
 mod aliased_returning_parameters;
@@ -212,6 +251,15 @@ mod pgwire_result_framing;
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;
 
+#[path = "pgwire_extended/copy/worker_admission.rs"]
+mod copy_worker_admission;
+#[path = "pgwire_extended/portals/cursor_page_statement.rs"]
+mod cursor_page_statement;
+#[path = "pgwire_extended/portals/materialized_portal.rs"]
+mod pgwire_materialized_portal;
+#[path = "pgwire_extended/single_worker.rs"]
+mod single_worker;
+
 #[path = "pgwire_extended/portals/portal_wire_sequences.rs"]
 mod pgwire_portal_wire_sequences;
 
@@ -247,6 +295,9 @@ mod conditional_type_diagnostics;
 
 #[path = "pgwire_extended/parameters/operator_resolution.rs"]
 mod parameter_operator_resolution;
+
+#[path = "pgwire_extended/parameters/concatenation.rs"]
+mod parameter_concatenation;
 
 #[path = "pgwire_extended/aggregates/windows/statistical_filter.rs"]
 mod statistical_filter_windows;

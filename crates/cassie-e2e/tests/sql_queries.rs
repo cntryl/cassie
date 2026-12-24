@@ -172,9 +172,15 @@ mod recursive_cte_semantics;
 #[path = "sql_queries/relational/relational_semantic_correctness.rs"]
 mod relational_semantic_correctness;
 
+#[path = "sql_queries/relational/clause_subqueries.rs"]
+mod clause_subqueries;
+
 // Formerly tests/scalar_functions.rs.
 #[path = "sql_queries/functions/scalar_functions/runtime.rs"]
 mod scalar_functions;
+
+#[path = "sql_queries/functions/function_body_scope.rs"]
+mod function_body_scope;
 
 // Formerly tests/sql_semantic_regressions.rs.
 #[path = "sql_queries/expressions/sql_semantic_regressions.rs"]
@@ -240,6 +246,27 @@ mod reserved_id_alter_table_shadowing;
 // ORDER BY <ordinal> sorts by the n-th output column of the SELECT list.
 #[path = "sql_queries/ordering/order_by_ordinals.rs"]
 mod order_by_ordinals;
+
+#[path = "sql_queries/ordering/order_by_star_positions.rs"]
+mod order_by_star_positions;
+
+#[path = "sql_queries/ordering/order_by_constant_positions.rs"]
+mod order_by_constant_positions;
+
+#[path = "sql_queries/ordering/order_by_shared_names.rs"]
+mod order_by_shared_names;
+
+#[path = "sql_queries/ordering/distinct_on_output_names.rs"]
+mod distinct_on_output_names;
+
+#[path = "sql_queries/ordering/qualified_order_names.rs"]
+mod qualified_order_names;
+
+#[path = "sql_queries/ordering/parenthesized_query_clauses.rs"]
+mod parenthesized_query_clauses;
+
+#[path = "sql_queries/ordering/order_by_expression_names.rs"]
+mod order_by_expression_names;
 
 #[path = "sql_queries/ordering/order_by_output_name.rs"]
 mod order_by_output_name;
@@ -389,3 +416,36 @@ mod keyword_boundaries;
 
 #[path = "sql_queries/joins/star_order.rs"]
 mod join_star_order;
+
+#[path = "sql_queries/types/temporal/session_zone_forms.rs"]
+mod session_zone_forms;
+
+#[path = "sql_queries/types/temporal/session_zone_defaults.rs"]
+mod session_zone_defaults;
+
+#[path = "sql_queries/functions/string/text_conversion.rs"]
+mod text_conversion;
+
+#[path = "sql_queries/types/arrays/empty_null_scale.rs"]
+mod array_empty_null_scale;
+
+#[path = "sql_queries/types/temporal/text_clock_defaults.rs"]
+mod text_clock_defaults;
+
+#[path = "sql_queries/joins/parenthesized_joins.rs"]
+mod join_parentheses;
+
+#[path = "sql_queries/functions/string/pattern_extraction.rs"]
+mod pattern_extraction;
+
+#[path = "sql_queries/joins/whole_row_conditions.rs"]
+mod join_whole_rows;
+
+#[path = "sql_queries/types/arrays/jsonb_elements.rs"]
+mod array_jsonb_elements;
+
+#[path = "sql_queries/types/temporal/array_element_zones.rs"]
+mod array_element_zones;
+
+#[path = "sql_queries/types/arrays/element_concatenation.rs"]
+mod array_element_concatenation;

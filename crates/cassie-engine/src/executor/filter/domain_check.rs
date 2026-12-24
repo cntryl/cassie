@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{cast_scalar, eval_scalar, ScalarValue};
+use super::{cast_scalar, eval_scalar_with_context, EvalContext, ScalarValue};
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
 use crate::types::domain::DOMAIN_VALUE_COLUMN;
@@ -44,12 +44,17 @@ fn general(message: String) -> QueryError {
 }
 
 /// Evaluates one CHECK constraint against `value`. A CHECK passes when its
-/// expression is true or NULL, as in PostgreSQL.
+/// expression is true or NULL, as in PostgreSQL. `controls` give the clock and
+/// time zone of the statement.
 ///
 /// # Errors
 /// Returns an error when the stored expression no longer parses, is not
 /// boolean, or fails to evaluate.
-pub(crate) fn evaluate_check(check: &DomainCheck, value: &Value) -> Result<bool, QueryError> {
+pub(crate) fn evaluate_check(
+    check: &DomainCheck,
+    value: &Value,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<bool, QueryError> {
     let expression = crate::sql::parser::parse_expression(&check.sql).map_err(|error| {
         general(format!(
             "domain constraint \"{}\" has an invalid expression: {error}",
@@ -57,7 +62,21 @@ pub(crate) fn evaluate_check(check: &DomainCheck, value: &Value) -> Result<bool,
         ))
     })?;
     let row = BatchRow::new(vec![(DOMAIN_VALUE_COLUMN.to_owned().into(), value.clone())]);
-    let result = eval_scalar(&row, &expression, &[], None, &HashMap::new(), None, None)?;
+    let result = eval_scalar_with_context(
+        &row,
+        &expression,
+        EvalContext {
+            params: &[],
+            search_context: None,
+            user_functions: &HashMap::new(),
+            local_args: None,
+            session: None,
+            exists: None,
+            controls,
+            memory: None,
+            deletion_memory: None,
+        },
+    )?;
     match result {
         ScalarValue::Bool(passes) => Ok(passes),
         ScalarValue::Null => Ok(true),
@@ -79,6 +98,7 @@ pub(crate) fn evaluate_check(check: &DomainCheck, value: &Value) -> Result<bool,
 pub(crate) fn first_violation(
     domain: &DomainType,
     value: &Value,
+    controls: Option<&QueryExecutionControls>,
 ) -> Result<Option<DomainViolation>, QueryError> {
     if domain.not_null && matches!(value, Value::Null) {
         return Ok(Some(DomainViolation::NotNull));
@@ -86,15 +106,19 @@ pub(crate) fn first_violation(
     let mut checks = domain.checks.iter().collect::<Vec<_>>();
     checks.sort_by(|left, right| left.name.cmp(&right.name));
     for check in checks {
-        if !evaluate_check(check, value)? {
+        if !evaluate_check(check, value, controls)? {
             return Ok(Some(DomainViolation::Check(check.name.clone())));
         }
     }
     Ok(None)
 }
 
-fn enforce(domain: &DomainType, value: &Value) -> Result<(), QueryError> {
-    match first_violation(domain, value)? {
+fn enforce(
+    domain: &DomainType,
+    value: &Value,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<(), QueryError> {
+    match first_violation(domain, value, controls)? {
         Some(violation) => Err(QueryError::Cassie(CassieError::from(
             violation.into_error(domain),
         ))),
@@ -109,12 +133,15 @@ pub(super) fn cast(
     controls: Option<&QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let cast = cast_scalar(value, &domain.base, controls)?;
-    enforce(domain, &cast.to_value())?;
+    enforce(domain, &cast.to_value(), controls)?;
     Ok(cast)
 }
 
 /// `NULL::domain`: NOT NULL and CHECK constraints apply to NULL as well.
-pub(super) fn cast_null(domain: &DomainType) -> Result<ScalarValue, QueryError> {
-    enforce(domain, &Value::Null)?;
+pub(super) fn cast_null(
+    domain: &DomainType,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<ScalarValue, QueryError> {
+    enforce(domain, &Value::Null, controls)?;
     Ok(ScalarValue::Null)
 }

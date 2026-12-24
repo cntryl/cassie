@@ -146,6 +146,7 @@ impl MapAttachment for OrderExpr<()> {
             expr: self.expr.rebind_attachment::<B>(),
             direction: self.direction,
             nulls: self.nulls,
+            position: self.position,
         }
     }
 }

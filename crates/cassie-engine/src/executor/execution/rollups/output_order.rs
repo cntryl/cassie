@@ -16,7 +16,7 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
     plan.order
         .iter()
         .map(|order| {
-            let resolved = crate::executor::sort::alias_expr(&order.expr, &plan.projection)
+            let resolved = crate::executor::sort::key_expr(order, &plan.projection)
                 .unwrap_or_else(|| order.expr.clone());
             let expression = if legacy_rollup_expression_key(&resolved) == rollup.bucket_expr {
                 OrderExpression::Bucket
@@ -36,6 +36,7 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
                 expr: column.map_or(resolved, |name| Expr::Column(name.to_owned())),
                 direction: order.direction.clone(),
                 nulls: order.nulls,
+                position: order.position,
             }
         })
         .collect()

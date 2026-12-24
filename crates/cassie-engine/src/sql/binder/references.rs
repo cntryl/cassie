@@ -168,7 +168,9 @@ pub(super) fn validate_order_by_references(
     scope: ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     for item in order {
-        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, true, scope)?;
+        // Only a bare name sorts by an output. In an expression it is a column.
+        let bare = matches!(item.expr, Expr::Column(_));
+        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, bare, scope)?;
     }
     Ok(())
 }
@@ -236,8 +238,10 @@ pub(super) fn validate_column_reference(
     if known_fields.contains("*") || known_fields.contains(name) {
         return Ok(());
     }
+    // Only a bare name can mean an output column: `t.id` is a column of `t`.
     if allow_projection_alias
-        && projection_aliases.contains(&crate::sql::ColumnIdentifierPath::reference_field_key(name))
+        && !ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified())
+        && projection_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))
     {
         return Ok(());
     }

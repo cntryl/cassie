@@ -294,3 +294,47 @@ fn should_show_only_the_declared_columns_of_a_listed_with_query() {
     assert_eq!(outer, vec![first.clone(), second.clone()]);
     assert_eq!(relisted, vec![std::mem::take(&mut first), second]);
 }
+
+#[test]
+fn should_sort_a_listed_derived_table_by_its_repeated_output_name() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2113-sorted",
+        &[
+            "CREATE TABLE s (id INT PRIMARY KEY, k INT, v INT)",
+            "INSERT INTO s VALUES (1, 10, 3), (2, 20, 2), (3, 30, 1)",
+        ],
+    );
+    let sorted = |query: &str| fixture.rows(&format!("SELECT x, y FROM ({query}) q(x, y)"));
+
+    // Act
+    let renamed = sorted("SELECT k AS a, k AS a FROM s ORDER BY a DESC LIMIT 1");
+    let over_a_column = sorted("SELECT v AS k, v AS k FROM s ORDER BY k LIMIT 1");
+    let quoted = sorted(r#"SELECT k AS "A", k AS "A" FROM s ORDER BY "A" DESC LIMIT 1"#);
+    let computed = sorted("SELECT k + 1 AS a, k + 1 AS a FROM s ORDER BY a DESC LIMIT 1");
+    let distinct = sorted("SELECT DISTINCT k AS a, k AS a FROM s ORDER BY a DESC LIMIT 1");
+    let by_position = sorted("SELECT k AS a, k AS a FROM s ORDER BY 2 DESC LIMIT 1");
+    let second_page = sorted("SELECT k AS a, k AS a FROM s ORDER BY a DESC, v LIMIT 1 OFFSET 1");
+    let lateral = fixture.rows(
+        "SELECT q.x, q.y FROM s, LATERAL (SELECT t.k AS a, t.k AS a FROM s t WHERE t.k <> s.k \
+         ORDER BY a DESC LIMIT 1) q(x, y) ORDER BY s.id",
+    );
+    let aggregated = fixture.rows(
+        "SELECT string_agg(x::text, ',') FROM \
+         (SELECT k AS a, k AS a FROM s ORDER BY a DESC) q(x, y)",
+    );
+
+    // Assert
+    assert_eq!(renamed, vec![ints(&[30, 30])]);
+    assert_eq!(over_a_column, vec![ints(&[1, 1])]);
+    assert_eq!(quoted, vec![ints(&[30, 30])]);
+    assert_eq!(computed, vec![ints(&[31, 31])]);
+    assert_eq!(distinct, vec![ints(&[30, 30])]);
+    assert_eq!(by_position, vec![ints(&[30, 30])]);
+    assert_eq!(second_page, vec![ints(&[20, 20])]);
+    assert_eq!(
+        lateral,
+        vec![ints(&[30, 30]), ints(&[30, 30]), ints(&[20, 20])]
+    );
+    assert_eq!(aggregated, vec![vec![Value::String("30,20,10".into())]]);
+}

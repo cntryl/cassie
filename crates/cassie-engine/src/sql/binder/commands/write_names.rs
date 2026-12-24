@@ -26,7 +26,8 @@ pub(super) struct Relation {
     names: Vec<String>,
     /// Its columns, as they are stored.
     columns: Vec<String>,
-    /// For a stored table, whether it declares `id` itself.
+    /// For a stored table whose hidden row identity can be read, whether it
+    /// declares `id` itself.
     declares_id: Option<bool>,
 }
 
@@ -728,13 +729,19 @@ pub(super) fn check_target_only(
 }
 
 /// Refuses a name in `expression` that does not mean a column of `table`, as
-/// `schema` describes it. `table` is named with its database and schema.
+/// `schema` describes it. `table` is named with its database and schema. The
+/// hidden identity of a row is no column of the table: `_id`, and `id` where
+/// the table does not declare it, are refused too.
 pub(in crate::sql::binder) fn check_table_expression(
     expression: &mut Expr,
     table: &str,
     schema: &CollectionSchema,
 ) -> Result<(), CassieError> {
-    let relations = relations(target(table, None, schema), &[], None);
+    let target = Relation {
+        declares_id: None,
+        ..target(table, None, schema)
+    };
+    let relations = relations(target, &[], None);
     let mut admit = |reference: &mut Reference<'_>| relations.admit(reference);
     let mut walker = Walker {
         reach: Reach::Target,

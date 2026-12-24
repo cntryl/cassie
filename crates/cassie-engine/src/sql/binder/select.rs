@@ -442,6 +442,7 @@ fn bind_query_source_with_lateral_fields(
                 &visible_lateral_fields,
                 context,
             )?;
+            super::output_names::name_function_columns(&mut select.projection);
             // The enclosing query types its own expressions from this output.
             super::subquery_types::annotate_source(&mut select, scope, catalog, context);
             Ok(QuerySource::Subquery {

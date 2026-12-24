@@ -21,7 +21,7 @@ pub(super) fn bind_declarations(
 
         let declared_aliases = cte.aliases.clone();
         let starred = has_star_body(&cte.query);
-        let query = match cte.query {
+        let mut query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(recursive_with, cte_name, next.as_ref())?;
                 CteQuery::Simple(Box::new(super::super::cte_bodies::bind_simple_body(
@@ -53,6 +53,8 @@ pub(super) fn bind_declarations(
                 context,
             )?,
         };
+
+        super::super::output_names::name_with_query_columns(&mut query);
 
         let (_, stored_aliases) = cte_column_aliases(
             &cte.name,

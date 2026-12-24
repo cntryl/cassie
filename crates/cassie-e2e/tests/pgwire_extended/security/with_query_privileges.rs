@@ -186,11 +186,7 @@ const HIDES_IN_NESTED_WRITES: [&str; 5] = [
 
 async fn prepare(fixture: &WireFixture, may_read_source: bool) -> WireSession {
     let mut admin = fixture.connect().await;
-    let role = format!(
-        "CREATE ROLE {ROLE} LOGIN PASSWORD '{}'",
-        test_root_password()
-    );
-    admin.rows(&role).await;
+    admin.create_login_role(ROLE).await;
     for sql in SETUP {
         admin.rows(sql).await;
     }

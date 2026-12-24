@@ -31,6 +31,19 @@ impl WireSession {
         wire::data_rows(&frames)
     }
 
+    /// Creates a role that logs in with the test password. A failure does not
+    /// print the statement, which holds the password.
+    ///
+    /// # Panics
+    /// Panics if the role cannot be created.
+    pub async fn create_login_role(&mut self, role: &str) {
+        let password = crate::support_sql::test_root_password();
+        let frames = self
+            .frames(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+            .await;
+        assert_eq!(wire::error_code(&frames), None, "create the role {role}");
+    }
+
     /// Runs one unnamed extended-protocol statement with text parameters.
     ///
     /// # Panics

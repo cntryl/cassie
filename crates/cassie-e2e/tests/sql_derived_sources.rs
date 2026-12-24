@@ -10,6 +10,9 @@ mod derived_result_metadata;
 #[path = "sql_derived_sources/predicates/derived_predicate_typing.rs"]
 mod derived_predicate_typing;
 
+#[path = "sql_derived_sources/predicates/derived_function_types.rs"]
+mod derived_function_types;
+
 #[path = "sql_derived_sources/ctes/cte_alias_lists.rs"]
 mod cte_alias_lists;
 

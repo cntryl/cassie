@@ -2,7 +2,7 @@
 //! counted separately from the search. Each test fixes the queried neighbourhood and grows only what the
 //! contract says may grow. Every value is a counter, never a timing.
 
-use crate::world::{fast, started, vertex, Fixture, Link, Variant, VariantGuard, Wg};
+use crate::world::{fast, slow, started, vertex, Fixture, Link, Variant, VariantGuard, Wg};
 use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 
 const INDEXED: Variant = Variant {
@@ -113,6 +113,46 @@ fn should_search_only_the_visited_neighbourhood_given_a_depth_curve() {
     assert!(curve[0].neighborhoods <= curve[1].neighborhoods);
     assert!(curve[1].neighborhoods <= curve[2].neighborhoods);
     assert_eq!(curve.map(|row| row.validation_rows), [6, 6, 6]);
+}
+
+/// Vertex 1 linked to the target 3 and to `fan` vertices that each lead to 3 in two more
+/// links. Every link costs 1.
+fn fanned(fan: i64) -> Wg {
+    let _guard = VariantGuard::set(INDEXED);
+    let mut links = vec![slow(1, 1, 3, 1)];
+    for step in 0..fan {
+        let (near, far) = (4 + 2 * step, 5 + 2 * step);
+        links.push(slow(2 + 3 * step, 1, near, 1));
+        links.push(slow(3 + 3 * step, near, far, 1));
+        links.push(slow(4 + 3 * step, far, 3, 1));
+    }
+    Wg::new(5 + 2 * fan, &links)
+}
+
+#[test]
+fn should_stop_one_link_past_max_cost_given_a_fan_curve() {
+    // Arrange
+    let fans = [2_i64, 4, 8];
+
+    // Act
+    let curve = fans.map(|fan| {
+        let world = fanned(fan);
+        let before = counters(&world);
+        let rows = world.call(1, 3, "'weight', 8, 'out', ARRAY['slow'], 1");
+        let after = counters(&world);
+        assert_eq!(rows.expect("a valid call").len(), 1);
+        (
+            after.neighborhoods - before.neighborhoods,
+            after.edges_admitted - before.edges_admitted,
+        )
+    });
+
+    // Assert
+    for (fan, counted) in fans.iter().zip(curve) {
+        let fan = u64::try_from(*fan).expect("positive");
+        // Vertex 1 and each near vertex are left; no far vertex is.
+        assert_eq!(counted, (1 + fan, 1 + 2 * fan));
+    }
 }
 
 #[test]

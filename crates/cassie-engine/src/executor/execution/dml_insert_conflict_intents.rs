@@ -318,7 +318,7 @@ impl ConflictResolution<'_> {
     /// has a subquery. A rename does not reach the names in the subquery, so
     /// they can stand for other columns or tables by now.
     fn subquery_may_have_changed(&self, intent: &OwnedConflictIntent) -> bool {
-        action_has_subquery(&intent.source.statement)
+        action_has_subquery(&intent.source.statement, &intent.source.user_functions)
             && intent.catalog_version != self.session.transaction_catalog_version()
     }
 
@@ -415,7 +415,10 @@ impl ConflictResolution<'_> {
     }
 }
 
-fn action_has_subquery(statement: &InsertStatement) -> bool {
+fn action_has_subquery(
+    statement: &InsertStatement,
+    user_functions: &std::collections::HashMap<String, crate::catalog::FunctionMeta>,
+) -> bool {
     let Some(on_conflict) = statement.on_conflict.as_ref() else {
         return false;
     };
@@ -429,8 +432,9 @@ fn action_has_subquery(statement: &InsertStatement) -> bool {
     !on_conflict.update_row_subqueries.is_empty()
         || assignments
             .iter()
-            .any(|(_, value)| value.contains_subquery())
-        || filter.as_ref().is_some_and(Expr::contains_subquery)
+            .map(|(_, value)| value)
+            .chain(filter)
+            .any(|expr| super::super::dml_table_routines::runs_subqueries(expr, user_functions))
 }
 
 fn concurrent_insert(table: &str) -> CassieError {

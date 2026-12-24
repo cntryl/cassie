@@ -42,6 +42,9 @@ mod write_parameters;
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 
+#[path = "pgwire_extended/mutations/write_table_functions.rs"]
+mod write_table_functions;
+
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;
 

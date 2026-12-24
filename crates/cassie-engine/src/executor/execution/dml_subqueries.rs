@@ -278,7 +278,7 @@ pub(super) fn evaluate_joined(
     row: &BatchRow,
     expr: &Expr,
 ) -> Result<Value, QueryError> {
-    if !expr.contains_subquery() {
+    if !super::dml_table_routines::runs_subqueries(expr, scope.user_functions) {
         return filter::evaluate_expr_value(
             row,
             expr,
@@ -304,8 +304,9 @@ pub(super) fn evaluate_joined(
         outer_row: Some(row),
         subqueries: Some(subqueries),
     };
-    let resolve = |expr: &Expr, _: Option<&HashMap<String, Value>>| {
-        super::resolve_exists_expr(&context, expr)
+    // Inside a function body, the arguments are the row around its subqueries.
+    let resolve = |expr: &Expr, local_args: Option<&HashMap<String, Value>>| {
+        crate::executor::execution::resolve_exists_expr_with_local_args(&context, expr, local_args)
     };
     filter::evaluate_resolving_exists(
         row,

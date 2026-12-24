@@ -10,7 +10,7 @@ use crate::executor::execution::ExistsResolutionContext;
 use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::{CassieError, DiagnosticError};
 
-/// The value of `expr`, which has a subquery, for the row being updated. The
+/// The value of `expr`, which runs a subquery, for the row being updated. The
 /// subqueries read the data as it was when the statement began.
 pub(super) fn evaluate(
     context: &InsertExecutionContext<'_>,

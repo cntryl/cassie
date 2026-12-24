@@ -67,11 +67,12 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         cassie_runtime::CassieError::CollectionNotFound(statement.table.to_string())
     })?;
+    super::super::dml_table_routines::check_insert(&cassie.catalog, functions, statement)?;
     let (has_exists_returning, returning_read_controls) =
         super::prepare_insert_returning_read_controls(
             cassie,
             Some(session),
-            &statement.returning,
+            (&statement.returning, functions),
             controls,
         )?;
     let (fields, rows) = super::prepare_insert_source_rows(

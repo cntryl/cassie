@@ -404,7 +404,9 @@ pub(super) struct PairCondition<'a> {
 impl<'a> PairCondition<'a> {
     pub(super) fn of(scope: &ExecutionScope<'_>, condition: Option<&'a Expr>) -> Self {
         let mut plain = Vec::new();
-        if let Some(condition) = condition.filter(|condition| condition.contains_subquery()) {
+        if let Some(condition) = condition.filter(|condition| {
+            super::dml_table_routines::runs_subqueries(condition, scope.user_functions)
+        }) {
             crate::planner::lateral_filter::conjuncts(condition, &mut plain);
             plain.retain(|term| {
                 !crate::executor::execution::exists_correlated::contains_exists_or_routine_subquery(
@@ -453,7 +455,7 @@ pub(super) fn pair_matches(
         Some(source_row),
         Vec::new(),
     );
-    if condition.contains_subquery() {
+    if super::dml_table_routines::runs_subqueries(condition, scope.user_functions) {
         if shared.rejects_without_subquery(scope, &row) {
             return Ok(false);
         }

@@ -516,3 +516,56 @@ fn should_refuse_a_with_write_whose_source_was_revoked_during_the_wait() {
     // Assert
     assert_eq!(outcomes, writes.map(|write| (write, refused.clone())));
 }
+
+#[test]
+fn should_check_the_tables_of_a_function_a_write_calls() {
+    // Arrange
+    let writes = [
+        "UPDATE held SET v = top_source() WHERE id = 1",
+        "UPDATE held SET v = 0 WHERE id = 1 AND v < top_source()",
+        "DELETE FROM held WHERE id = 1 AND v < top_source()",
+        "INSERT INTO held VALUES (1, 50) ON CONFLICT (id) DO UPDATE SET v = top_source()",
+        "UPDATE held SET v = 2 WHERE id = 1 RETURNING top_source()",
+        "INSERT INTO held VALUES (2, top_source())",
+    ];
+    let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
+    let grant = ["GRANT SELECT ON TABLE source TO row_writer"];
+    let refused = (Some("42501".to_owned()), stored(Some("1")));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        contended
+            .admin(&["CREATE FUNCTION top_source() RETURNS INT AS '(SELECT max(v) FROM source)'"])
+            .await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            // A write that waits for no row is refused when it starts.
+            let during = if write.starts_with("INSERT INTO held VALUES (2") {
+                None
+            } else {
+                Some(
+                    contended
+                        .outcome("held", (&[], write), &revoke, "ROLLBACK")
+                        .await,
+                )
+            };
+            contended.admin(&revoke).await;
+            let mut writer = contended
+                .fixture
+                .connect_as(ROLE, test_root_password())
+                .await;
+            let before = wire::error_code(&writer.frames(write).await);
+            contended.admin(&grant).await;
+            outcomes.push((write, during, before));
+        }
+        outcomes
+    });
+
+    // Assert
+    let expected = writes.map(|write| {
+        let during = (!write.starts_with("INSERT INTO held VALUES (2")).then(|| refused.clone());
+        (write, during, Some("42501".to_owned()))
+    });
+    assert_eq!(outcomes, expected);
+}

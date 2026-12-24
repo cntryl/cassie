@@ -117,7 +117,8 @@ pub(in crate::executor::execution) fn execute_update(
     admitted: Option<&AdmittedUpdateRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
-    if super::dml_joined_update::update_is_joined(statement) {
+    super::dml_table_routines::check_update(&cassie.catalog, user_functions, statement)?;
+    if super::dml_table_routines::update_needs_join(statement, user_functions) {
         return super::dml_joined_update::execute_joined_update(
             cassie,
             session,
@@ -128,7 +129,7 @@ pub(in crate::executor::execution) fn execute_update(
             admitted,
         );
     }
-    let returning_read_controls = if expression_needs_snapshot(statement) {
+    let returning_read_controls = if expression_needs_snapshot(statement, user_functions) {
         Some(expression_read_controls(
             cassie,
             session,
@@ -241,15 +242,21 @@ fn update_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, Query
         .ok_or_else(|| QueryError::General(format!("collection '{table}' not found")))
 }
 
-fn expression_needs_snapshot(statement: &crate::sql::ast::UpdateStatement) -> bool {
+fn expression_needs_snapshot(
+    statement: &crate::sql::ast::UpdateStatement,
+    user_functions: &HashMap<String, FunctionMeta>,
+) -> bool {
     !statement.row_subqueries.is_empty()
-        || super::super::exists_projection::contains(&statement.returning)
+        || super::super::exists_projection::contains_routine_subquery(
+            &statement.returning,
+            user_functions,
+        )
         || statement
             .assignments
             .iter()
             .map(|(_, expr)| expr)
             .chain(&statement.filter)
-            .any(Expr::contains_subquery)
+            .any(|expr| super::dml_table_routines::runs_subqueries(expr, user_functions))
 }
 
 /// Rebind the command-start read to the working session's overlay identity.
@@ -300,7 +307,7 @@ pub(in crate::executor::execution) fn admit_update_rows(
         };
         waits
     };
-    let expression_controls = expression_needs_snapshot(statement)
+    let expression_controls = expression_needs_snapshot(statement, user_functions)
         .then(|| {
             crate::executor::execution::entrypoints::statement_read_controls(
                 cassie,
@@ -357,7 +364,7 @@ fn initial_update_targets(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError> {
-    let (ids, join) = if super::dml_joined_update::update_is_joined(statement) {
+    let (ids, join) = if super::dml_table_routines::update_needs_join(statement, user_functions) {
         let join = super::dml_joined_update::initial_update_join(
             cassie,
             session,
@@ -547,7 +554,9 @@ pub(super) fn updated_payload_from_row(
             continue;
         }
         let value = match target.joined {
-            Some((scope, subqueries)) if expr.contains_subquery() => {
+            Some((scope, subqueries))
+                if super::dml_table_routines::runs_subqueries(expr, user_functions) =>
+            {
                 super::dml_subqueries::evaluate_joined(scope, subqueries, row, expr)?
             }
             _ => {

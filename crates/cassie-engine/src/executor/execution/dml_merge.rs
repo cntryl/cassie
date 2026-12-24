@@ -54,6 +54,7 @@ pub(in crate::executor::execution) fn execute_merge(
     admitted: Option<&AdmittedRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
+    super::dml_table_routines::check_merge(&cassie.catalog, user_functions, statement)?;
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         QueryError::General(format!("collection '{}' not found", statement.table))
     })?;

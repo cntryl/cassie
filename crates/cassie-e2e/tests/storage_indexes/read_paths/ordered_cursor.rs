@@ -84,7 +84,7 @@ fn entries(plan: &str) -> usize {
 }
 
 #[test]
-fn should_seek_the_inclusive_timestamp_bound_and_keep_the_id_tie_breaker() {
+fn should_seek_the_inclusive_timestamp_bound_with_an_id_tie_breaker() {
     // Arrange
     with_fixture("ordered_cursor", |cassie, session| {
         seed(cassie, session);
@@ -121,7 +121,7 @@ fn should_seek_the_inclusive_timestamp_bound_and_keep_the_id_tie_breaker() {
 }
 
 #[test]
-fn should_seek_past_a_deep_tie_with_reversed_operands_and_parameters() {
+fn should_seek_past_a_deep_tie_with_reversed_parameter_comparisons() {
     // Arrange
     with_fixture("tied_parameter", |cassie, session| {
         seed(cassie, session);
@@ -191,7 +191,7 @@ fn should_keep_a_pinned_page_when_another_session_writes_at_the_cursor() {
 }
 
 #[test]
-fn should_respect_extended_timestamp_order_and_refuse_a_malformed_cursor() {
+fn should_apply_only_valid_cursor_bounds_to_extended_timestamps() {
     // Arrange
     with_fixture("timestamp_order", |cassie, session| {
         sql(
@@ -262,7 +262,7 @@ fn should_return_a_complete_page_with_a_small_query_budget() {
 }
 
 #[test]
-fn should_return_the_same_tied_page_for_an_integer_row_cursor_and_its_disjunction() {
+fn should_match_the_disjunction_for_an_integer_row_cursor_with_ties() {
     // Arrange
     with_fixture("ordered_row_cursor", |cassie, session| {
         seed(cassie, session);
@@ -448,7 +448,7 @@ fn should_report_the_collection_scan_after_abandoning_a_sparse_ordered_walk() {
 }
 
 #[test]
-fn should_keep_distinct_bounds_and_other_or_branches_in_the_original_filter() {
+fn should_preserve_the_original_filter_for_disjunctions_with_distinct_bounds() {
     // Arrange
     with_fixture("different_bounds", |cassie, session| {
         seed(cassie, session);

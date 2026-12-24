@@ -169,6 +169,25 @@ fn should_sort_by_the_distinct_keys_that_order_by_leaves_out() {
 }
 
 #[test]
+fn should_read_a_repeated_output_name_in_a_listed_derived_table() {
+    // Arrange
+    let fixture = distinct_fixture("distinct_repeated_names");
+    let keys = "SELECT DISTINCT ON (a) w AS a, w AS a, k FROM l";
+
+    // Act
+    let first = fixture.rows(&format!(
+        "SELECT x, y, z FROM ({keys} ORDER BY a DESC, k LIMIT 1) q(x, y, z)"
+    ));
+    let sorted = fixture.rows(&format!(
+        "SELECT x, y, z FROM ({keys} ORDER BY a, k DESC) q(x, y, z) ORDER BY x"
+    ));
+
+    // Assert
+    assert_eq!(first, numbers(&[&[40, 40, 2]]));
+    assert_eq!(sorted, numbers(&[&[10, 10, 1], &[20, 20, 3], &[40, 40, 4]]));
+}
+
+#[test]
 fn should_refuse_distinct_on_keys_that_postgres_refuses() {
     // Arrange
     let fixture = distinct_fixture("distinct_refused");

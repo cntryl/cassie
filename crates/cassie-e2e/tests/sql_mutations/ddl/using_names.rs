@@ -258,17 +258,12 @@ fn should_read_the_values_of_a_column_that_the_statement_drops() {
 }
 
 #[test]
-fn should_know_the_names_of_the_transaction() {
+fn should_read_a_column_that_an_earlier_statement_renamed_or_added() {
     // Arrange
     let fixture = fixture("using-names-transaction");
     let changes = [
         ("RENAME COLUMN d TO e", "e", "100"),
         ("ADD COLUMN e INT DEFAULT 4", "e", "4"),
-    ];
-    let refused = [
-        ("RENAME COLUMN d TO e", "d"),
-        ("RENAME COLUMN d TO e", "t.d"),
-        ("DROP COLUMN d", "d"),
     ];
 
     for (change, name, expected) in changes {
@@ -286,7 +281,19 @@ fn should_know_the_names_of_the_transaction() {
         // Assert
         assert_eq!(stored, texts(&[expected]), "{change}, USING {name}");
     }
-    for (change, name) in refused {
+}
+
+#[test]
+fn should_refuse_a_column_that_an_earlier_statement_renamed_or_dropped() {
+    // Arrange
+    let fixture = fixture("using-names-transaction-refused");
+    let changes = [
+        ("RENAME COLUMN d TO e", "d"),
+        ("RENAME COLUMN d TO e", "t.d"),
+        ("DROP COLUMN d", "d"),
+    ];
+
+    for (change, name) in changes {
         // Act
         run(&fixture, "BEGIN");
         run(&fixture, &format!("ALTER TABLE t {change}"));

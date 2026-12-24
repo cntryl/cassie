@@ -62,26 +62,27 @@ impl Midge {
         &self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Vec<UnrepairedIndex>, CassieError> {
+        self.reconcile_or_retire_time_series_indexes(controls, |_| true)
+    }
+
+    /// Repairs the `selected` indexes that are behind their rows, and retires
+    /// and names those that a memory limit keeps from being repaired.
+    pub(super) fn reconcile_or_retire_time_series_indexes(
+        &self,
+        controls: &StorageRequestContext<'_>,
+        selected: impl Fn(&IndexMeta) -> bool,
+    ) -> Result<Vec<UnrepairedIndex>, CassieError> {
         let mut unrepaired = Vec::new();
         for index in self
             .list_indexes()?
             .into_iter()
-            .filter(Self::time_series_index_supports_storage)
+            .filter(|index| Self::time_series_index_supports_storage(index) && selected(index))
         {
             controls.check_interruption()?;
             let index = self.resolved_time_series_index(&index)?;
             let gate = self.collection_write_gate(&index.collection);
             let _guard = gate.lock();
-            let outcome = self
-                .validate_time_series_restart(&index, controls)
-                .and_then(|valid| {
-                    if valid {
-                        return Ok(());
-                    }
-                    controls.check_interruption()?;
-                    super::repair::repair_time_series_restart(self, &index, controls)
-                });
-            if let Err(error) = outcome {
+            if let Err(error) = self.repair_time_series_unless_current(&index, controls) {
                 let artifact = format!("time_series_repair:{}", index.name);
                 let refused = UnrepairedIndex::from_refusal(&index.collection, artifact, error)?;
                 // An index that could not be checked may lack entries as well.

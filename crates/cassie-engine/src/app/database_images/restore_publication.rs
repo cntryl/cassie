@@ -7,7 +7,9 @@ use crate::midge::adapter::PublicationControlScope;
 use cassie_core::catalog::object_identity::available_legacy_index_oid;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{QueryStorageRequest, RestoredDatabaseCatalog, StagedDatabaseFamily};
+use cassie_storage::adapter::{
+    QueryStorageRequest, RestoredDatabaseCatalog, StagedDatabaseFamily, UnrepairedIndex,
+};
 use std::time::Instant;
 
 impl Cassie {
@@ -18,13 +20,13 @@ impl Cassie {
         image_layout: &str,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), CassieError> {
-        let feedback = match self.prepare_and_publish_database_restore(
+        let (feedback, unrepaired) = match self.prepare_and_publish_database_restore(
             staged,
             source,
             image_layout,
             entries,
         ) {
-            Ok(feedback) => feedback,
+            Ok(published) => published,
             Err(error) => {
                 // Outcome-unknown publication latches recovery, which prevents
                 // cleanup from discarding a family that may have been published.
@@ -42,6 +44,14 @@ impl Cassie {
             .map_err(|error| CassieError::Storage(format!("clear operator feedback: {error}")))?;
         drop(feedback);
         self.report_outdated_indexes(&staged.metadata.name);
+        // The database is published, so a failed report must not fail RESTORE.
+        if let Err(error) = self.report_unrepaired_indexes(unrepaired) {
+            tracing::warn!(
+                database = %staged.metadata.name,
+                %error,
+                "the unused indexes of the restored database are not listed"
+            );
+        }
         self.run_deferred_schema_cleanup()
     }
 
@@ -51,7 +61,7 @@ impl Cassie {
         source: &str,
         image_layout: &str,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
-    ) -> Result<parking_lot::MutexGuard<'_, ()>, CassieError> {
+    ) -> Result<(parking_lot::MutexGuard<'_, ()>, Vec<UnrepairedIndex>), CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);
         let mut catalog = self
@@ -66,7 +76,8 @@ impl Cassie {
         // Like the maintenance at startup, their check has no statement deadline.
         let mut maintenance = controls.clone();
         maintenance.deadline = None;
-        self.midge
+        let unrepaired = self
+            .midge
             .reconcile_staged_time_series_indexes(staged, &maintenance.storage_request())?;
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::AfterLoading);
@@ -98,7 +109,7 @@ impl Cassie {
         self.runtime.set_schema_epoch(schema_epoch);
         self.invalidate_plan_cache();
         self.runtime.invalidate_execution_result_cache();
-        Ok(feedback)
+        Ok((feedback, unrepaired))
     }
 }
 

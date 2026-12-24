@@ -9,6 +9,7 @@ use super::{
 use crate::adapter::databases::staged_scope::with_staged_database;
 use crate::adapter::{
     AdapterTransaction, QueryMemoryReservation, StagedDatabaseFamily, StorageRequestContext,
+    UnrepairedIndex,
 };
 use crate::row_blob::RowSchema;
 
@@ -39,50 +40,52 @@ impl Midge {
         &self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
-        self.reconcile_time_series_indexes_where(controls, |_| true)
-    }
-
-    /// Reconciles the indexes of a database restored from an image, while
-    /// nothing else can see it. The image may be from a version that left rows
-    /// out of an index.
-    ///
-    /// # Errors
-    /// Returns the errors of [`Self::reconcile_time_series_indexes`]. The
-    /// caller then discards the staged database.
-    pub fn reconcile_staged_time_series_indexes(
-        &self,
-        staged: &StagedDatabaseFamily,
-        controls: &StorageRequestContext<'_>,
-    ) -> Result<(), CassieError> {
-        with_staged_database(staged, || {
-            let tx = self.begin_database_readonly_tx(&staged.metadata.name)?;
-            let collections = Self::load_collections(&tx)?;
-            self.reconcile_time_series_indexes_where(controls, |index| {
-                collections.contains(&index.collection)
-            })
-        })
-    }
-
-    fn reconcile_time_series_indexes_where(
-        &self,
-        controls: &StorageRequestContext<'_>,
-        selected: impl Fn(&IndexMeta) -> bool,
-    ) -> Result<(), CassieError> {
         for index in self
             .list_indexes()?
             .into_iter()
-            .filter(|index| Self::time_series_index_supports_storage(index) && selected(index))
+            .filter(Self::time_series_index_supports_storage)
         {
             controls.check_interruption()?;
             let index = self.resolved_time_series_index(&index)?;
             let gate = self.collection_write_gate(&index.collection);
             let _guard = gate.lock();
-            if !self.validate_time_series_restart(&index, controls)? {
-                controls.check_interruption()?;
-                super::repair::repair_time_series_restart(self, &index, controls)?;
-            }
+            self.repair_time_series_unless_current(&index, controls)?;
         }
         Ok(())
+    }
+
+    /// Reconciles the indexes of a database restored from an image, while
+    /// nothing else can see it. The image may be from a version that left rows
+    /// out of an index. An index whose check or repair a memory limit refuses
+    /// is left unused and returned, as at startup.
+    ///
+    /// # Errors
+    /// Returns every other error of the reconciliation. The caller then
+    /// discards the staged database.
+    pub fn reconcile_staged_time_series_indexes(
+        &self,
+        staged: &StagedDatabaseFamily,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Vec<UnrepairedIndex>, CassieError> {
+        with_staged_database(staged, || {
+            let tx = self.begin_database_readonly_tx(&staged.metadata.name)?;
+            let collections = Self::load_collections(&tx)?;
+            self.reconcile_or_retire_time_series_indexes(controls, |index| {
+                collections.contains(&index.collection)
+            })
+        })
+    }
+
+    pub(super) fn repair_time_series_unless_current(
+        &self,
+        index: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        if self.validate_time_series_restart(index, controls)? {
+            return Ok(());
+        }
+        controls.check_interruption()?;
+        super::repair::repair_time_series_restart(self, index, controls)
     }
 
     pub(super) fn validate_time_series_restart(

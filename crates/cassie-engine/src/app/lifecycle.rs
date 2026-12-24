@@ -403,7 +403,7 @@ impl Cassie {
         Ok(unrepaired)
     }
 
-    fn report_unrepaired_indexes(
+    pub(super) fn report_unrepaired_indexes(
         &self,
         unrepaired: Vec<UnrepairedIndex>,
     ) -> Result<(), CassieError> {
@@ -415,14 +415,15 @@ impl Cassie {
                 "the index is left unused: restart with a larger query memory budget, or drop and create it again"
             );
             let generation = self.midge.collection_generation(&index.collection)?;
-            self.catalog
-                .register_maintenance_debt(crate::catalog::MaintenanceDebtMeta::new(
+            self.publication_catalog.register_maintenance_debt(
+                crate::catalog::MaintenanceDebtMeta::new(
                     index.collection,
                     index.artifact,
                     generation,
                     1,
                     Some(index.reason),
-                ));
+                ),
+            );
         }
         Ok(())
     }

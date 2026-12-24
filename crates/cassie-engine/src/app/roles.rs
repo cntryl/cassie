@@ -1,6 +1,7 @@
 use super::auth::hash_password;
 use super::{normalize_role_name, Cassie, CassieSession, NetworkRole, RoleMeta};
 use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
+use cassie_core::catalog::quoted_legacy_role_name;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
 use std::collections::{BTreeSet, HashSet};
@@ -153,6 +154,24 @@ impl Cassie {
             .map_err(|error| CassieError::Storage(format!("load role '{normalized}': {error}")))
     }
 
+    /// The role that a name in SQL stands for: the role of exactly that name,
+    /// or one that an older version stored under the quoted form of it.
+    pub(crate) fn find_role(&self, name: &str) -> Result<Option<RoleMeta>, CassieError> {
+        if let Some(role) = self.lookup_role(name)? {
+            return Ok(Some(role));
+        }
+        self.lookup_role(&quoted_legacy_role_name(&normalize_role_name(name)))
+    }
+
+    /// The role that a client names when it logs in. A client may type
+    /// capitals for a name in lower case, as before; an exact name wins.
+    pub(super) fn find_login_role(&self, name: &str) -> Result<Option<RoleMeta>, CassieError> {
+        if let Some(role) = self.lookup_role(name)? {
+            return Ok(Some(role));
+        }
+        self.find_role(&name.to_ascii_lowercase())
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
@@ -238,7 +257,7 @@ impl Cassie {
                 "the pgwire workload startup selector is reserved".into(),
             ));
         }
-        if self.lookup_role(&normalized)?.is_some() {
+        if self.find_role(&normalized)?.is_some() {
             if if_not_exists {
                 return Ok(None);
             }
@@ -311,7 +330,7 @@ impl Cassie {
         password: Option<String>,
     ) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -421,7 +440,7 @@ impl Cassie {
             return Err(CassieError::InsufficientPrivilege);
         }
         let normalized = normalize_role_name(role_name);
-        let Some(role) = self.lookup_role(&normalized)? else {
+        let Some(role) = self.find_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -573,7 +592,7 @@ impl Cassie {
         }
         self.ensure_database_exists(database)?;
         let normalized = normalize_role_name(role_name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -607,7 +626,7 @@ impl Cassie {
     /// Returns an error when validation, storage, or execution fails.
     pub fn drop_role(&self, name: &str, if_exists: bool) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(observed) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.find_role(&normalized)? else {
             if if_exists {
                 return Ok(());
             }
@@ -624,11 +643,11 @@ impl Cassie {
                 ));
             }
             self.midge
-                .delete_role(&normalized)
+                .delete_role(&role.name)
                 .map_err(|error| CassieError::Storage(format!("delete role '{name}': {error}")))?;
             self.catalog
                 .unregister_role_object_grants_for_role(role.object_id);
-            self.catalog.unregister_role(&normalized);
+            self.catalog.unregister_role(&role.name);
             Ok(())
         });
         if if_exists

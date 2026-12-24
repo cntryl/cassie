@@ -187,7 +187,7 @@ pub(crate) fn session_is_unprivileged(
 ) -> bool {
     session.is_network_authenticated()
         && !session.catalog_role(catalog).map_or_else(
-            || !session.uses_aws_iam() && session.user.eq_ignore_ascii_case("root"),
+            || !session.uses_aws_iam() && session.user == "root",
             |role| role.is_admin,
         )
 }

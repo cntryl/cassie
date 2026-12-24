@@ -581,7 +581,9 @@ pub(super) fn domain_type_prefix() -> Vec<u8> {
 }
 
 pub(super) fn role_key(name: &str) -> Vec<u8> {
-    key(FAMILY_ROLE, &[name.to_ascii_lowercase().as_bytes()])
+    // Role names differ by case, as quoted names do. Keys that an older
+    // version wrote are all lower case and stay as they are.
+    key(FAMILY_ROLE, &[name.as_bytes()])
 }
 
 pub(super) fn role_prefix() -> Vec<u8> {

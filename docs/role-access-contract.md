@@ -9,6 +9,26 @@ privileges. `SET ROLE`, role membership, `PUBLIC` grants, grant options,
 ownership changes, row-level security, routines, sequences and default
 privileges are outside this profile and reject deterministically.
 
+### Role names
+
+A role name is read as PostgreSQL reads an identifier. Quotes only delimit a
+name and keep its spelling, so `"Reader"` and `reader` are two roles; an
+unquoted name is folded to lower case. A client that logs in with capitals
+reaches the role of the lower-case name when no role has the spelling it sent,
+as it did before.
+
+Versions before #2134 stored a quoted name in lower case with its quotes, so
+`CREATE ROLE "MixedRole"` made a role called `"mixedrole"`. Those records are
+not rewritten. Login, `GRANT`, `REVOKE`, `ALTER ROLE`, `DROP ROLE` and the
+`has_*_privilege` functions find such a role by its name without the quotes
+when no role of that exact name exists, and by the stored spelling with its
+quotes, as before. `pg_roles` and `current_user` show the stored spelling.
+`CREATE ROLE` refuses a name that a stored quoted role already answers to.
+Where both `"lower"` and `lower` exist, `lower` is only the unquoted record and
+the old one keeps its quotes; neither gets the other's password or privileges.
+To give an old role its plain name, drop it and create it again, then grant its
+privileges again.
+
 The selected privileges are database CONNECT, schema USAGE, and table SELECT,
 INSERT, UPDATE and DELETE. A GRANT or REVOKE names one role and one schema or
 table target; one statement may list several of the selected privileges for

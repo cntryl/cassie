@@ -160,7 +160,7 @@ pub(in crate::catalog) fn may_read(
         return true;
     };
     let Some(role) = session.catalog_role(catalog) else {
-        return !session.uses_aws_iam() && session.user.eq_ignore_ascii_case(ADMINISTRATOR);
+        return !session.uses_aws_iam() && session.user == ADMINISTRATOR;
     };
     if role.is_admin {
         return true;

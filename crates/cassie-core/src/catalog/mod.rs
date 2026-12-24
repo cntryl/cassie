@@ -40,7 +40,9 @@ pub use property_graph::{
 pub use retention::{
     RetentionEnforcementMode, RetentionPolicyMeta, RetentionPolicyState, RetentionScheduleState,
 };
-pub use role::{normalize_role_name, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta};
+pub use role::{
+    normalize_role_name, quoted_legacy_role_name, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta,
+};
 pub use sequence::{
     SequenceCursor, SequenceError, SequenceMeta, SequenceOwner, SequenceParameters,
 };

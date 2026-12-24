@@ -13,7 +13,7 @@ use super::{
     describe_prepared, run_pgwire_blocking, Cassie, CassieSession, ExtendedQueryError,
     PortalSuspended, PreparedStatement, SessionState,
 };
-use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
+use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage, RetainedPortal};
 
 #[cfg(test)]
 #[path = "portal_streaming/admission_tests.rs"]
@@ -343,25 +343,19 @@ async fn execute_cursor_portal_page(
         || registration.begin_query(),
         |handle| registration.resume_query(handle),
     );
-    let controls = cassie
-        .runtime()
-        .query_controls_with_cancellation(std::time::Instant::now(), cancellation.handle());
     let window = PortalFetchWindow::new(
-        controls.max_result_rows,
+        cassie.runtime().limits().max_result_rows,
         request.rows_emitted,
         request.max_rows,
     );
-    let requested_rows = window.page_rows();
-    let fetched = run_pgwire_blocking(Arc::clone(&cassie), "pgwire_portal_page", move |cassie| {
-        crate::app::transport::portal::fetch_portal_page(
-            &cassie,
-            page,
-            &parsed,
-            &columns,
-            requested_rows,
-            &controls,
-        )
-    })
+    let fetched = fetch_cursor_page(
+        &cassie,
+        request.session,
+        page,
+        (parsed, columns),
+        window.page_rows(),
+        cancellation.handle(),
+    )
     .await;
     let (cursor, result, remains_suspended, peak_bytes) = match fetched {
         Ok(fetched) => fetched,
@@ -392,6 +386,39 @@ async fn execute_cursor_portal_page(
         request.state.portal_cursors.insert(portal_name, cursor);
     }
     Ok(())
+}
+
+/// Waits for a worker and reads one page on it, as any other statement does.
+async fn fetch_cursor_page(
+    cassie: &Arc<Cassie>,
+    session: &CassieSession,
+    page: PortalReadPage,
+    (parsed, columns): (crate::sql::ParsedStatement, Vec<cassie_runtime::ColumnMeta>),
+    requested_rows: usize,
+    cancellation: cassie_runtime::controls::QueryCancellationHandle,
+) -> Result<(RetainedPortal, cassie_runtime::QueryResult, bool, usize), cassie_runtime::CassieError>
+{
+    let admission =
+        prepare_pgwire_worker(cassie, session, &parsed.statement, &cancellation).await?;
+    let session = session.clone();
+    run_pgwire_blocking(Arc::clone(cassie), "pgwire_portal_page", move |cassie| {
+        crate::app::transport::portal::run_portal_page(
+            &cassie,
+            &session,
+            (&cancellation, admission),
+            |controls| {
+                crate::app::transport::portal::fetch_portal_page(
+                    &cassie,
+                    page,
+                    &parsed,
+                    &columns,
+                    requested_rows,
+                    controls,
+                )
+            },
+        )
+    })
+    .await
 }
 
 pub(super) fn streamable_portal_query(prepared: &PreparedStatement, max_rows: usize) -> bool {

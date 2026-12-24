@@ -3,10 +3,11 @@
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
+use crate::runtime::PgwireQueryAdmission;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
 use cassie_runtime::QueryResult;
@@ -38,6 +39,21 @@ pub struct RetainedPortal {
 pub struct PortalReadPage {
     spec: PortalReadSpec,
     cursor: MidgeRowCursor,
+}
+
+/// Runs one cursor page as a statement: on the worker it waited for, under
+/// controls that carry the session's `statement_timeout`.
+///
+/// # Errors
+/// Returns admission, cancellation, deadline or page errors.
+pub fn run_portal_page<T>(
+    cassie: &Cassie,
+    session: &CassieSession,
+    admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+    page: impl FnOnce(&QueryExecutionControls) -> Result<T, CassieError>,
+) -> Result<T, CassieError> {
+    let (_running, controls) = cassie.claim_pgwire_statement(session, admission)?;
+    page(&controls)
 }
 
 /// The freshly resolved semantic plan for one portal Execute.
@@ -159,6 +175,8 @@ pub fn fetch_portal_page(
     requested_rows: usize,
     controls: &QueryExecutionControls,
 ) -> Result<(RetainedPortal, QueryResult, bool, usize), CassieError> {
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    test_hooks::before_cursor_page(cassie, controls);
     let documents = page.cursor.next_accounted_page(
         &cassie.midge,
         requested_rows,

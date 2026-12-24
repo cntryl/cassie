@@ -153,7 +153,7 @@ fn should_store_an_updated_value_as_its_text() {
         "UPDATE out SET n = abs(-4)",
         "UPDATE out SET n = (SELECT count(*) FROM src)",
         "UPDATE out SET n = src.i FROM src",
-        "UPDATE out SET n = f FROM src",
+        "UPDATE out SET n = src.f FROM src",
     ];
 
     // Act

@@ -11,9 +11,7 @@ use super::{
     encode_normalized_vector, retry_bulk_write_stall, vector_batch_size, CassieError, Midge, Query,
     VectorIndexRecord,
 };
-use crate::adapter::{key_encoding, StorageRequestContext};
-
-type SidecarRecord = (Vec<u8>, Vec<u8>);
+use crate::adapter::{key_encoding, RawStorageEntry, StorageRequestContext};
 
 impl Midge {
     /// Publishes the normalized vectors of `index` unless they are published
@@ -78,7 +76,7 @@ impl Midge {
     fn write_changed_records(
         &self,
         collection: &str,
-        records: &[SidecarRecord],
+        records: &[RawStorageEntry],
     ) -> Result<(), CassieError> {
         if records.is_empty() {
             return Ok(());

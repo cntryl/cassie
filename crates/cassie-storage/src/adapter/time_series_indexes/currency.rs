@@ -1,7 +1,7 @@
 //! Which time-series manifests a write, a schema change or startup may move on.
 
 use super::{key_encoding, metadata, CassieError, IndexMeta, Midge, TimeSeriesManifest};
-use crate::adapter::{AdapterTransaction, StorageRequestContext, UnrepairedIndex};
+use crate::adapter::{AdapterTransaction, RawStorageEntry, StorageRequestContext, UnrepairedIndex};
 
 impl Midge {
     /// The manifest to maintain in a write that raises the table to
@@ -35,7 +35,7 @@ impl Midge {
         tx: &AdapterTransaction,
         index: &IndexMeta,
         (previous, next): (u64, u64),
-    ) -> Result<Option<(Vec<u8>, Vec<u8>)>, CassieError> {
+    ) -> Result<Option<RawStorageEntry>, CassieError> {
         let Ok((relation_id, index_id)) = Self::time_series_storage_ids(index) else {
             return Ok(None);
         };

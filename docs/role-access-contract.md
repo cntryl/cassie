@@ -30,17 +30,29 @@ To give an old role its plain name, drop it and create it again, then grant its
 privileges again.
 
 The selected privileges are database CONNECT, schema USAGE, and table SELECT,
-INSERT, UPDATE and DELETE. A GRANT or REVOKE names one role and one schema or
-table target; one statement may list several of the selected privileges for
-that target. Multi-target statements and unselected privilege names reject
-before publication. Database CONNECT remains in `RoleMeta`.
+INSERT, UPDATE and DELETE. A GRANT or REVOKE names one role and one of these
+targets:
+
+- one schema, `ON SCHEMA s`;
+- one or more tables, with or without the word `TABLE`: `ON [TABLE] a, b`;
+- every table of one or more schemas, `ON ALL TABLES IN SCHEMA s, t`. It
+  covers the tables that exist when the statement runs, not later ones, views
+  or materialized views.
+
+One statement may list several of the selected privileges, or say
+`ALL [PRIVILEGES]` for every selected privilege of the target (SELECT, INSERT,
+UPDATE and DELETE on tables; USAGE on a schema). All grant records that a
+statement changes are written in one Schema-family transaction; a missing
+table or schema refuses the statement before anything changes. Several roles,
+`PUBLIC`, `WITH GRANT OPTION`, other object kinds and unselected privilege
+names reject before publication. Database CONNECT remains in `RoleMeta`.
 
 Object grants use separate typed grant records in Cassie's existing Midge
 Schema-family metadata. A record identifies one grantee role, the database's
 stable physical family, one privilege target and its selected privilege set.
 Use stable role, namespace and relation identities where the catalog already
-provides them; names remain display values. Updating one role/target grant is a
-single-record Midge write. It does not span database families or add a storage
+provides them; names remain display values. A statement writes its role/target records in
+one Midge transaction. It does not span database families or add a storage
 abstraction. Startup hydrates the records into the in-memory catalog; GRANT and
 REVOKE update that catalog only after the Midge commit succeeds.
 

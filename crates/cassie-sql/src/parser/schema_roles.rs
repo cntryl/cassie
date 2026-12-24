@@ -285,41 +285,144 @@ pub(in crate::parser) fn parse_object_privilege_statement(
         })
         .ok_or_else(|| SqlError::syntax(format!("expected {verb} privilege statement")))?
         .trim();
-    let (privileges_raw, target_clause) = split_top_level(raw, "on").ok_or_else(|| {
-        SqlError::unsupported(format!("{verb} supports only direct schema/table grants"))
-    })?;
+    let (privileges_raw, target_clause) =
+        split_top_level(raw, "on").ok_or_else(|| unsupported_target(verb))?;
     let (target_clause, role_raw) = split_top_level(target_clause, connector)
         .ok_or_else(|| SqlError::syntax(format!("{verb} requires one role after {connector}")))?;
-    let target_clause = target_clause.trim();
-    let lower_target = target_clause.to_ascii_lowercase();
-    let (target, target_raw, permitted) = if let Some(name) = lower_target.strip_prefix("schema ") {
-        (
-            ObjectPrivilegeTarget::Schema(parse_identifier(&target_clause[7..])?),
-            name.trim(),
-            &[RoleObjectPrivilege::Usage][..],
-        )
-    } else if let Some(name) = lower_target.strip_prefix("table ") {
-        (
-            // The name is read back as a path, so its quotes are kept.
-            ObjectPrivilegeTarget::Table(parse_relation_name(&target_clause[6..])?),
-            name.trim(),
-            &[
-                RoleObjectPrivilege::Select,
-                RoleObjectPrivilege::Insert,
-                RoleObjectPrivilege::Update,
-                RoleObjectPrivilege::Delete,
-            ][..],
-        )
-    } else {
-        return Err(SqlError::unsupported(format!(
-            "{verb} supports only schema USAGE and table SELECT/INSERT/UPDATE/DELETE grants"
-        )));
+    let target = parse_privilege_target(target_clause.trim(), verb)?;
+    let privileges = parse_privileges(privileges_raw, &target, verb)?;
+    if split_csv(role_raw).len() != 1 {
+        return Err(SqlError::unsupported(format!("{verb} names one role")));
+    }
+    let role = parse_role_name(role_raw.trim())?;
+    if role.is_empty() {
+        return Err(SqlError::syntax(format!("{verb} requires one grantee")));
+    }
+    if role.eq_ignore_ascii_case("public") {
+        return Err(SqlError::unsupported(
+            "PUBLIC object grants are not supported".to_string(),
+        ));
+    }
+    let statement = DatabaseConnectPrivilegeStatement {
+        database: String::new(),
+        role,
+        object: Some(ObjectPrivilegeStatement { target, privileges }),
     };
-    if target_raw.is_empty() {
-        return Err(SqlError::syntax(format!("{verb} requires a target object")));
+    Ok(ParsedStatement {
+        raw_sql: trimmed.to_owned(),
+        statement: if grant {
+            QueryStatement::GrantDatabaseConnect(statement)
+        } else {
+            QueryStatement::RevokeDatabaseConnect(statement)
+        },
+    })
+}
+
+fn unsupported_target(verb: &str) -> SqlError {
+    SqlError::unsupported(format!(
+        "{verb} supports only schema USAGE and table SELECT/INSERT/UPDATE/DELETE grants"
+    ))
+}
+
+/// The rest of `raw` after the keywords `words`, each followed by white space.
+fn after_words<'a>(raw: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.iter().try_fold(raw, |rest, word| {
+        let (first, rest) = rest.split_once(char::is_whitespace)?;
+        first.eq_ignore_ascii_case(word).then(|| rest.trim_start())
+    })
+}
+
+/// Reads what follows `ON`: a schema, all tables of some schemas, or tables
+/// with or without the word `TABLE`.
+fn parse_privilege_target(clause: &str, verb: &str) -> Result<ObjectPrivilegeTarget, SqlError> {
+    /// The words that name a kind of object other than a table.
+    const OTHER_KINDS: [&str; 13] = [
+        "all",
+        "database",
+        "domain",
+        "foreign",
+        "function",
+        "language",
+        "large",
+        "parameter",
+        "procedure",
+        "routine",
+        "sequence",
+        "tablespace",
+        "type",
+    ];
+    let missing = || SqlError::syntax(format!("{verb} requires a target object"));
+    if let Some(schema) = after_words(clause, &["schema"]) {
+        let schema = parse_identifier(schema)?;
+        if schema.is_empty() {
+            return Err(missing());
+        }
+        return Ok(ObjectPrivilegeTarget::Schema(schema));
+    }
+    if let Some(schemas) = after_words(clause, &["all", "tables", "in", "schema"]) {
+        let schemas = split_csv(schemas)
+            .into_iter()
+            .map(parse_identifier)
+            .collect::<Result<Vec<_>, _>>()?;
+        if schemas.iter().any(String::is_empty) {
+            return Err(missing());
+        }
+        return Ok(ObjectPrivilegeTarget::TablesInSchema(schemas));
+    }
+    let tables = if let Some(tables) = after_words(clause, &["table"]) {
+        tables
+    } else {
+        let another_kind = clause
+            .split_once(char::is_whitespace)
+            .is_some_and(|(first, _)| {
+                OTHER_KINDS
+                    .iter()
+                    .any(|kind| first.eq_ignore_ascii_case(kind))
+            });
+        if another_kind {
+            return Err(unsupported_target(verb));
+        }
+        clause
+    };
+    if tables.trim().is_empty() {
+        return Err(missing());
+    }
+    // The names are read back as paths, so their quotes are kept.
+    let tables = split_csv(tables)
+        .into_iter()
+        .map(parse_relation_name)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ObjectPrivilegeTarget::Tables(tables))
+}
+
+/// Reads the privileges before `ON`. `ALL` stands for every privilege that
+/// the target has here.
+fn parse_privileges(
+    raw: &str,
+    target: &ObjectPrivilegeTarget,
+    verb: &str,
+) -> Result<Vec<RoleObjectPrivilege>, SqlError> {
+    let permitted: &[RoleObjectPrivilege] = match target {
+        ObjectPrivilegeTarget::Schema(_) => &[RoleObjectPrivilege::Usage],
+        ObjectPrivilegeTarget::Tables(_) | ObjectPrivilegeTarget::TablesInSchema(_) => &[
+            RoleObjectPrivilege::Select,
+            RoleObjectPrivilege::Insert,
+            RoleObjectPrivilege::Update,
+            RoleObjectPrivilege::Delete,
+        ],
+    };
+    let all = match raw.split_whitespace().collect::<Vec<_>>().as_slice() {
+        [all] => all.eq_ignore_ascii_case("all"),
+        [all, privileges] => {
+            all.eq_ignore_ascii_case("all") && privileges.eq_ignore_ascii_case("privileges")
+        }
+        _ => false,
+    };
+    if all {
+        return Ok(permitted.to_vec());
     }
     let mut privileges = Vec::new();
-    for raw_privilege in split_csv(privileges_raw) {
+    for raw_privilege in split_csv(raw) {
         let privilege = match raw_privilege.trim().to_ascii_lowercase().as_str() {
             "usage" => RoleObjectPrivilege::Usage,
             "select" => RoleObjectPrivilege::Select,
@@ -348,26 +451,5 @@ pub(in crate::parser) fn parse_object_privilege_statement(
             "{verb} requires at least one privilege"
         )));
     }
-    let role = parse_role_name(role_raw.trim())?;
-    if role.is_empty() {
-        return Err(SqlError::syntax(format!("{verb} requires one grantee")));
-    }
-    if role.eq_ignore_ascii_case("public") {
-        return Err(SqlError::unsupported(
-            "PUBLIC object grants are not supported".to_string(),
-        ));
-    }
-    let statement = DatabaseConnectPrivilegeStatement {
-        database: String::new(),
-        role,
-        object: Some(ObjectPrivilegeStatement { target, privileges }),
-    };
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_owned(),
-        statement: if grant {
-            QueryStatement::GrantDatabaseConnect(statement)
-        } else {
-            QueryStatement::RevokeDatabaseConnect(statement)
-        },
-    })
+    Ok(privileges)
 }

@@ -68,6 +68,26 @@ pub const CONDITIONS: [(&str, &[i64]); 37] = [
     ("n > 1 OR m = 'ok'", &[1, 2, 3, 5, 6]),
 ];
 
+/// Conditions that run a subquery on the table of [`create_marks`].
+pub const SUBQUERIES: [(&str, &[i64]); 4] = [
+    ("n > (SELECT max(low) FROM marks)", &[1, 2, 5, 6]),
+    ("k IN (SELECT mark FROM marks)", &[1, 3]),
+    ("EXISTS (SELECT 1 FROM marks WHERE mark = k)", &[1, 3]),
+    (
+        "NOT EXISTS (SELECT 1 FROM marks WHERE low > n)",
+        &[1, 2, 4, 5, 6],
+    ),
+];
+
+pub fn create_marks(cassie: &Cassie, session: &CassieSession) {
+    for statement in [
+        "CREATE TABLE marks (mark INT, low NUMERIC(8,2))",
+        "INSERT INTO marks VALUES (1, 1), (3, 0.2)",
+    ] {
+        sql(cassie, session, statement);
+    }
+}
+
 pub fn create_types(cassie: &Cassie, session: &CassieSession) {
     sql(
         cassie,
@@ -131,15 +151,16 @@ fn integer(value: &Value) -> i64 {
     }
 }
 
-/// Runs every condition on every plan and describes the answers that differ
+/// Runs each of `conditions` on every plan and describes the answers that differ
 /// from PostgreSQL's. `{condition}` in a plan stands for the condition.
 pub fn wrong_answers(
     cassie: &Cassie,
     session: &CassieSession,
+    conditions: &[(&str, &[i64])],
     plans: &[(&TypedTable, String)],
 ) -> Vec<String> {
     let mut wrong = Vec::new();
-    for (condition, rows) in CONDITIONS {
+    for (condition, rows) in conditions {
         for (table, plan) in plans {
             let expected = rows
                 .iter()

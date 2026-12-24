@@ -1,4 +1,5 @@
 pub(crate) mod array_outputs;
+pub(crate) mod assignment_casts;
 #[path = "binder/bound_checks.rs"]
 mod bound_checks;
 #[path = "binder/database_commands.rs"]

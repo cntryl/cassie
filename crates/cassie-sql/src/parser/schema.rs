@@ -1,5 +1,5 @@
 use super::expr::split_csv;
-use super::lexical::strip_keyword_suffix;
+use super::lexical::{pattern_end, strip_keyword_suffix};
 use super::{
     find_matching_paren, find_top_level_keyword, parse_optional_role_password, strip_parentheses,
     AlterIndexOperation, AlterIndexStatement, AlterRoleStatement, AlterSchemaOperation,
@@ -410,8 +410,8 @@ pub(super) fn parse_alter_table_operation(
             constraints: definition.constraints,
         });
     }
-    if lower.starts_with("alter column") {
-        return parse_alter_column_operation(raw["alter column".len()..].trim());
+    if let Some(end) = alter_column_clause(raw) {
+        return parse_alter_column_operation(raw[end..].trim());
     }
     if lower.starts_with("add constraint")
         || starts_with_keyword(raw, "add primary key")
@@ -458,6 +458,15 @@ pub(super) fn parse_alter_table_operation(
     }
 
     Err(SqlError::new("unsupported ALTER TABLE operation".into()))
+}
+
+/// Where the column name starts in an action on one column. The word COLUMN is
+/// optional.
+fn alter_column_clause(raw: &str) -> Option<usize> {
+    if starts_with_keyword(raw, "alter constraint") {
+        return None;
+    }
+    pattern_end(raw, 0, "alter column").or_else(|| pattern_end(raw, 0, "alter"))
 }
 
 fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {

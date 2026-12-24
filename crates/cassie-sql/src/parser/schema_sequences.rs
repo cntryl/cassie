@@ -3,8 +3,8 @@ use super::schema_identifiers::{parse_column_reference, parse_identifier, parse_
 use super::sequence_options::{parse_sequence_clauses, SequenceClauseRules};
 use super::{
     parse_if_exists, parse_if_not_exists, split_first_token, AlterSequenceStatement,
-    AlterTableOperation, CreateSequenceStatement, DataType, DropSequenceStatement, FieldConstraint,
-    ParsedStatement, QueryStatement, SqlError,
+    AlterTableOperation, CreateSequenceStatement, DataType, DropSequenceStatement, Expr,
+    FieldConstraint, ParsedStatement, QueryStatement, SqlError,
 };
 use cassie_core::catalog::declarations::SequencePersistence;
 
@@ -22,19 +22,22 @@ pub(super) fn parse_alter_column_operation(raw: &str) -> Result<AlterTableOperat
     if let Some(type_offset) = type_clause {
         let clause = action[type_offset..].trim();
         let using_offset = super::find_top_level_keyword(clause, 0, "using");
-        let Some(using_offset) = using_offset else {
-            return Err(SqlError::unsupported(
-                "ALTER COLUMN TYPE requires an explicit USING expression".into(),
-            ));
-        };
-        let type_text = clause[..using_offset].trim();
+        let type_text = using_offset
+            .map_or(clause, |offset| &clause[..offset])
+            .trim();
         let data_type = super::parse_data_type(type_text)
             .map_err(|error| crate::parser::enum_scope::enum_column_type_error(type_text, error))?;
-        let expression = clause[using_offset + "using".len()..].trim();
-        if expression.is_empty() {
-            return Err(SqlError::new("USING requires an expression".into()));
-        }
-        let using = super::super::expr::parse_expression(expression)?;
+        // Without USING the column's own value is converted.
+        let using = match using_offset {
+            None => Expr::Column(field.clone()),
+            Some(offset) => {
+                let expression = clause[offset + "using".len()..].trim();
+                if expression.is_empty() {
+                    return Err(SqlError::new("USING requires an expression".into()));
+                }
+                super::super::expr::parse_expression(expression)?
+            }
+        };
         return Ok(AlterTableOperation::AlterColumnType {
             field,
             data_type,

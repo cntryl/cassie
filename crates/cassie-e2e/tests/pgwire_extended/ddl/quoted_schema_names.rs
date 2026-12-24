@@ -7,24 +7,20 @@ use crate::support_wire_sessions::{with_wire_fixture, Rows};
 #[test]
 fn should_use_a_schema_whose_name_holds_a_space() {
     // Arrange
-    let role = format!(
-        "CREATE ROLE schema_reader LOGIN PASSWORD '{}'",
-        test_root_password()
-    );
     let setup = [
-        role.clone(),
-        "CREATE SCHEMA \"My Schema\"".to_owned(),
-        "CREATE SCHEMA IF NOT EXISTS \"My Schema\"".to_owned(),
-        "CREATE TABLE \"My Schema\".t (id INT PRIMARY KEY)".to_owned(),
-        "INSERT INTO \"My Schema\".t VALUES (1)".to_owned(),
-        "GRANT USAGE ON SCHEMA \"My Schema\" TO schema_reader".to_owned(),
-        "GRANT SELECT ON ALL TABLES IN SCHEMA \"My Schema\" TO schema_reader".to_owned(),
+        "CREATE SCHEMA \"My Schema\"",
+        "CREATE SCHEMA IF NOT EXISTS \"My Schema\"",
+        "CREATE TABLE \"My Schema\".t (id INT PRIMARY KEY)",
+        "INSERT INTO \"My Schema\".t VALUES (1)",
+        "GRANT USAGE ON SCHEMA \"My Schema\" TO schema_reader",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA \"My Schema\" TO schema_reader",
     ];
 
     // Act
     let (read, renamed, left) = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        for sql in &setup {
+        admin.create_login_role("schema_reader").await;
+        for sql in setup {
             admin.rows(sql).await;
         }
         let mut reader = fixture

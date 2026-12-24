@@ -31,11 +31,7 @@ const REFUSED: [&str; 8] = [
 
 async fn prepare(fixture: &WireFixture) -> (WireSession, WireSession) {
     let mut admin = fixture.connect().await;
-    let role = format!(
-        "CREATE ROLE {ROLE} LOGIN PASSWORD '{}'",
-        test_root_password()
-    );
-    admin.rows(&role).await;
+    admin.create_login_role(ROLE).await;
     for sql in SETUP {
         admin.rows(sql).await;
     }

@@ -3,7 +3,6 @@
 //! expected rows follow PostgreSQL 18.6 on the same objects, with `root` as the
 //! owner and without the objects that only PostgreSQL has.
 
-use crate::support_sql::test_root_password;
 use crate::support_wire_sessions::{with_wire_fixture, Rows};
 
 const SETUP: &[&str] = &[
@@ -286,13 +285,9 @@ ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT', c.oid::pg_ca
 /// Runs `statements` as the administrator of a database that holds one object
 /// of every kind the list commands show.
 fn answers(statements: Vec<String>) -> Vec<Rows> {
-    let role = format!(
-        "CREATE ROLE catalog_reader LOGIN PASSWORD '{}'",
-        test_root_password()
-    );
     with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        admin.rows(&role).await;
+        admin.create_login_role("catalog_reader").await;
         for sql in SETUP {
             admin.rows(sql).await;
         }

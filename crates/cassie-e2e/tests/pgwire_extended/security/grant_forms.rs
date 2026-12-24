@@ -1,7 +1,6 @@
 //! The usual short forms of `GRANT` and `REVOKE` on tables (#2116).
 
 use crate::support_pgwire as wire;
-use crate::support_sql::test_root_password;
 use crate::support_wire_sessions::{with_wire_fixture, WireFixture, WireSession};
 
 const SETUP: [&str; 8] = [
@@ -19,8 +18,7 @@ const TABLES: [&str; 4] = ["app.plain", "app.other", "apart.kept", "\"Loose, nam
 
 async fn prepare(fixture: &WireFixture) -> WireSession {
     let mut admin = fixture.connect().await;
-    let role = format!("CREATE ROLE g1 LOGIN PASSWORD '{}'", test_root_password());
-    admin.rows(&role).await;
+    admin.create_login_role("g1").await;
     for sql in SETUP {
         admin.rows(sql).await;
     }

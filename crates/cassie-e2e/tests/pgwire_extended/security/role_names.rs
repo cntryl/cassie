@@ -12,8 +12,15 @@ fn other_password() -> String {
     format!("{}-other", test_root_password())
 }
 
-fn create_role(name: &str, password: &str) -> String {
-    format!("CREATE ROLE {name} LOGIN PASSWORD '{password}'")
+/// Runs a statement that holds a password and returns its `SQLSTATE`. The
+/// statement itself is never printed.
+async fn run_with_password(admin: &mut WireSession, statement: String) -> Option<String> {
+    wire::error_code(&admin.frames(&statement).await)
+}
+
+async fn create_role(admin: &mut WireSession, name: &str, password: &str) -> Option<String> {
+    let statement = format!("CREATE ROLE {name} LOGIN PASSWORD '{password}'");
+    run_with_password(admin, statement).await
 }
 
 /// The name of the role that `user` logs in as with `password`.
@@ -70,18 +77,13 @@ fn name(value: &str) -> Option<String> {
 #[test]
 fn should_store_a_quoted_role_name_without_its_quotes() {
     // Arrange
-    let statements = [
-        create_role("\"lower\"", test_root_password()),
-        create_role("\"MixedRole\"", test_root_password()),
-        create_role("\"we\"\"ird role\"", test_root_password()),
-        create_role("Folded", test_root_password()),
-    ];
+    let created = ["\"lower\"", "\"MixedRole\"", "\"we\"\"ird role\"", "Folded"];
 
     // Act
     let names = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        for sql in &statements {
-            admin.rows(sql).await;
+        for role in created {
+            admin.create_login_role(role).await;
         }
         role_names(&mut admin).await
     });
@@ -96,12 +98,12 @@ fn should_store_a_quoted_role_name_without_its_quotes() {
 #[test]
 fn should_log_in_a_quoted_role_under_its_name() {
     // Arrange
-    let create = create_role("\"MixedRole\"", test_root_password());
+    let created = "\"MixedRole\"";
 
     // Act
     let user = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        admin.rows(&create).await;
+        admin.create_login_role(created).await;
         let mut role = fixture.connect_as("MixedRole", test_root_password()).await;
         role.rows("SELECT current_user").await
     });
@@ -113,14 +115,12 @@ fn should_log_in_a_quoted_role_under_its_name() {
 #[test]
 fn should_find_a_quoted_role_in_grant_alter_drop() {
     // Arrange
-    let create = create_role("\"MixedRole\"", test_root_password());
-    let alter = format!("ALTER ROLE \"MixedRole\" PASSWORD '{}'", other_password());
     let privilege = "SELECT has_table_privilege('MixedRole', 'src', 'SELECT')";
 
     // Act
     let outcome = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        admin.rows(&create).await;
+        admin.create_login_role("\"MixedRole\"").await;
         admin.rows(TABLE).await;
         let mut failures = refused(
             &mut admin,
@@ -136,18 +136,20 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
         failures.extend(
             refused(
                 &mut admin,
-                &["REVOKE SELECT ON TABLE src FROM \"MixedRole\"", &alter],
+                &["REVOKE SELECT ON TABLE src FROM \"MixedRole\""],
             )
             .await,
         );
         let revoked = admin.rows(privilege).await;
+        let alter = format!("ALTER ROLE \"MixedRole\" PASSWORD '{}'", other_password());
+        let alter_error = run_with_password(&mut admin, alter).await;
         let altered = logs_in_as(&fixture, "MixedRole", &other_password());
         failures.extend(refused(&mut admin, &["DROP ROLE \"MixedRole\""]).await);
         (
             failures,
             granted,
             revoked,
-            altered,
+            (alter_error, altered),
             role_names(&mut admin).await,
         )
     });
@@ -159,7 +161,7 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
             Vec::new(),
             flags(&["t"]),
             flags(&["f"]),
-            name("MixedRole"),
+            (None, name("MixedRole")),
             vec!["root".to_owned()],
         )
     );
@@ -168,14 +170,13 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
 #[test]
 fn should_keep_roles_that_differ_in_case_apart() {
     // Arrange
-    let quoted = create_role("\"Reader\"", &other_password());
-    let folded = create_role("reader", test_root_password());
+    let quoted = "\"Reader\"";
 
     // Act
     let outcome = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        admin.rows(&folded).await;
-        admin.rows(&quoted).await;
+        admin.create_login_role("reader").await;
+        let refused = create_role(&mut admin, quoted, &other_password()).await;
         admin.rows(TABLE).await;
         admin.rows("GRANT SELECT ON TABLE src TO \"Reader\"").await;
         let privileges = admin
@@ -185,7 +186,7 @@ fn should_keep_roles_that_differ_in_case_apart() {
             )
             .await;
         (
-            privileges,
+            (refused, privileges),
             logs_in_as(&fixture, "Reader", &other_password()),
             logs_in_as(&fixture, "reader", test_root_password()),
             logs_in_as(&fixture, "reader", &other_password()),
@@ -195,7 +196,12 @@ fn should_keep_roles_that_differ_in_case_apart() {
     // Assert
     assert_eq!(
         outcome,
-        (flags(&["t", "f"]), name("Reader"), name("reader"), None)
+        (
+            (None, flags(&["t", "f"])),
+            name("Reader"),
+            name("reader"),
+            None
+        )
     );
 }
 
@@ -268,14 +274,14 @@ fn should_keep_a_role_stored_with_quotes_apart_from_its_namesake() {
     // Act
     let outcome = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
-        admin.rows(&create_role("lower", &other_password())).await;
+        let refused = create_role(&mut admin, "lower", &other_password()).await;
         create_stored_quoted_role(&fixture, stored, test_root_password());
         admin.rows(TABLE).await;
         admin.rows("GRANT USAGE ON SCHEMA public TO lower").await;
         admin.rows("GRANT SELECT ON TABLE src TO \"lower\"").await;
         let granted = admin.rows(privilege).await;
         (
-            granted,
+            (refused, granted),
             logs_in_as(&fixture, "lower", &other_password()),
             logs_in_as(&fixture, "lower", test_root_password()),
             logs_in_as(&fixture, stored, test_root_password()),
@@ -286,7 +292,13 @@ fn should_keep_a_role_stored_with_quotes_apart_from_its_namesake() {
     // Assert
     assert_eq!(
         outcome,
-        (flags(&["t", "f"]), name("lower"), None, name(stored), None)
+        (
+            (None, flags(&["t", "f"])),
+            name("lower"),
+            None,
+            name(stored),
+            None
+        )
     );
 }
 
@@ -294,19 +306,17 @@ fn should_keep_a_role_stored_with_quotes_apart_from_its_namesake() {
 fn should_refuse_a_new_role_under_the_name_of_a_stored_quoted_one() {
     // Arrange
     let stored = "\"lower\"";
-    let creates = [
-        create_role("lower", &other_password()),
-        create_role("\"Lower\"", &other_password()),
-    ];
+    let attempted = ["lower", "\"Lower\""];
 
     // Act
     let outcome = with_wire_fixture(|fixture| async move {
         create_stored_quoted_role(&fixture, stored, test_root_password());
         let mut admin = fixture.connect().await;
         let mut accepted = Vec::new();
-        for sql in &creates {
-            if wire::error_code(&admin.frames(sql).await).is_none() {
-                accepted.push(sql.clone());
+        for role in attempted {
+            let refused = create_role(&mut admin, role, &other_password()).await;
+            if refused.is_none() {
+                accepted.push(role);
             }
         }
         (accepted, role_names(&mut admin).await)
@@ -322,20 +332,20 @@ fn should_refuse_a_new_role_under_the_name_of_a_stored_quoted_one() {
 #[test]
 fn should_give_no_rights_to_a_role_named_like_the_administrator() {
     // Arrange
-    let create = create_role("\"Root\"", &other_password());
+    let created = "\"Root\"";
 
     // Act
     let outcome = with_wire_fixture(|fixture| async move {
         let mut admin = fixture.connect().await;
         admin.rows(TABLE).await;
-        admin.rows(&create).await;
+        let refused = create_role(&mut admin, created, &other_password()).await;
         let mut role = fixture.connect_as("Root", &other_password()).await;
         let before = wire::error_code(&role.frames("CREATE TABLE made (id INT)").await);
         let read = wire::error_code(&role.frames("SELECT id FROM src").await);
         admin.rows("DROP ROLE \"Root\"").await;
         let dropped = wire::error_code(&role.frames("SELECT id FROM src").await);
         (
-            before,
+            (refused, before),
             read,
             dropped,
             logs_in_as(&fixture, "root", test_root_password()),
@@ -346,6 +356,6 @@ fn should_give_no_rights_to_a_role_named_like_the_administrator() {
     let denied = name("42501");
     assert_eq!(
         outcome,
-        (denied.clone(), denied.clone(), denied, name("root"))
+        ((None, denied.clone()), denied.clone(), denied, name("root"))
     );
 }

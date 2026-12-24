@@ -185,3 +185,39 @@ fn should_compare_the_char_elements_of_an_array_without_their_blanks() {
     assert_eq!(found, expected);
     assert_eq!(text(&fixture, "SELECT string_agg(c, ',') FROM w"), "m");
 }
+
+#[test]
+fn should_give_bit_strings_or_networks_a_common_type() {
+    // Arrange
+    let fixture = sql_fixture(
+        "array-extended-types",
+        &[
+            "CREATE TABLE s (bits BIT(3), vb VARBIT, ip INET, cd CIDR)",
+            "INSERT INTO s VALUES (B'101', B'1011', '10.0.0.1', '10.0.0.0/8')",
+        ],
+    );
+    let arrays = [
+        ("bits, vb", "bit[]", "{101,1011}"),
+        ("vb, bits", "bit varying[]", "{1011,101}"),
+        ("ip, cd", "inet[]", "{10.0.0.1,10.0.0.0/8}"),
+        ("cd, ip", "inet[]", "{10.0.0.0/8,10.0.0.1}"),
+    ];
+
+    // Act
+    let found = arrays.map(|(elements, _, _)| {
+        let first = elements.split(',').next().unwrap_or(elements);
+        let queries = [
+            format!("SELECT pg_typeof(ARRAY[{elements}])::text FROM s"),
+            format!("SELECT ARRAY[{elements}]::text FROM s"),
+            format!("SELECT ({first} = ANY(ARRAY[{elements}]))::text FROM s"),
+        ];
+        (elements, queries.map(|query| text(&fixture, &query)))
+    });
+    let refused = fixture.error("SELECT ARRAY[bits, ip] FROM s");
+
+    // Assert
+    let expected = arrays
+        .map(|(elements, kind, array)| (elements, [kind, array, "true"].map(ToOwned::to_owned)));
+    assert_eq!(found, expected);
+    assert_eq!(refused.sql_state(), "42804", "{refused}");
+}

@@ -489,36 +489,32 @@ fn should_match_the_elements_of_an_array_of_a_joined_source() {
     assert_eq!(found, expected);
 }
 
-/// A selected `timestamp` or `time` array does not tell its type where it is
-/// written, and its stored elements are not `PostgreSQL`'s text.
+/// The query of the write names the type of a selected `timestamp` or `time` array,
+/// whose stored elements are not `PostgreSQL`'s text.
 #[test]
-fn should_refuse_a_selected_array_of_times_of_unknown_type() {
+fn should_store_a_selected_array_of_times_as_its_text() {
     // Arrange
     let fixture = arrays("text-assignment-times");
-    let refused = [
-        "INSERT INTO out (k, n) SELECT 2, ts FROM src",
-        "INSERT INTO out (k, n) SELECT 2, tm FROM src",
-        "UPDATE out SET (n) = (SELECT ts FROM src)",
-    ];
 
     // Act
-    let errors = refused.map(|sql| fixture.error(sql));
     run(
         &fixture,
         &[
-            "INSERT INTO out (k, n) SELECT 3, ts::text FROM src",
-            "INSERT INTO out (k, n) SELECT 4, d FROM src",
-            "INSERT INTO out (k, n) SELECT 5, t FROM src",
+            "UPDATE out SET (n) = (SELECT ts FROM src)",
+            "INSERT INTO out (k, n) SELECT 2, ts FROM src",
+            "INSERT INTO out (k, n) SELECT 3, tm FROM src",
+            "INSERT INTO out (k, n) SELECT 4, ts::text FROM src",
+            "INSERT INTO out (k, n) SELECT 5, d FROM src",
+            "INSERT INTO out (k, n) SELECT 6, t FROM src",
         ],
     );
     let rows = fixture.rows("SELECT n FROM out ORDER BY k");
 
     // Assert
-    for (sql, error) in refused.iter().zip(&errors) {
-        assert_eq!(error.sql_state(), "22P02", "{sql}: {error}");
-    }
     let expected = [
-        "o",
+        "{\"2026-01-02 03:04:05\"}",
+        "{\"2026-01-02 03:04:05\"}",
+        "{01:02:03.5}",
         "{\"2026-01-02 03:04:05\"}",
         "{2026-01-02}",
         "{a,\"b c\"}",

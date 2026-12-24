@@ -263,6 +263,121 @@ fn should_type_a_merged_insert_by_the_source_alone() {
     assert_eq!(text, vec![vec![Value::String("{1.5,0.1}".to_owned())]]);
 }
 
+/// A row that is inserted has only the columns of the source, one that no source
+/// row matches only those of the target.
+#[test]
+fn should_type_an_array_in_each_clause_of_a_merge() {
+    // Arrange
+    let fixture = sources("array-text-merge-clauses");
+    fixture
+        .execute(
+            "CREATE TABLE log (id INT PRIMARY KEY, n INT[], days DATE[], words TEXT[], \
+             nums NUMERIC[])",
+        )
+        .expect("create the target");
+    let writes = [
+        (
+            "INSERT (id, nums) VALUES (id, ARRAY[n, f])",
+            "nums",
+            "{1.5,0.1}",
+        ),
+        (
+            "INSERT (id, nums) VALUES (src.id, ARRAY[n])",
+            "nums",
+            "{1.50}",
+        ),
+        (
+            "INSERT (id, nums) VALUES (id, ARRAY[i, n])",
+            "nums",
+            "{42,1.50}",
+        ),
+        ("INSERT (id, n) VALUES (id, ARRAY[n])", "n", "{2}"),
+        ("INSERT (id, n) VALUES (id, ARRAY[i])", "n", "{42}"),
+        (
+            "INSERT (id, words) VALUES (id, ARRAY[n, f])",
+            "words",
+            "{1.5,0.1}",
+        ),
+        (
+            "INSERT (id, days) VALUES (id, ARRAY[d])",
+            "days",
+            "{2026-01-02}",
+        ),
+        (
+            "INSERT (id, nums) VALUES (id, ARRAY[n, (SELECT v FROM q)])",
+            "nums",
+            "{1.50,2.5}",
+        ),
+        ("UPDATE SET nums = ARRAY[src.n, i]", "nums", "{1.50,42}"),
+        ("UPDATE SET words = ARRAY[src.n, i]", "words", "{1.50,42}"),
+        ("BY SOURCE THEN UPDATE SET nums = log.n", "nums", "{7,8}"),
+        ("BY SOURCE THEN UPDATE SET words = log.n", "words", "{7,8}"),
+    ];
+
+    // Act
+    let found = writes.map(|(action, column, _)| {
+        fixture
+            .execute("DELETE FROM log")
+            .expect("empty the target");
+        let (join, clause) = if action.starts_with("INSERT") {
+            ("src.id", "WHEN NOT MATCHED THEN")
+        } else {
+            fixture
+                .execute("INSERT INTO log (id, n) VALUES (1, ARRAY[7, 8])")
+                .expect("a row to update");
+            if action.starts_with("BY SOURCE") {
+                ("src.id + 1", "WHEN NOT MATCHED")
+            } else {
+                ("src.id", "WHEN MATCHED THEN")
+            }
+        };
+        let write = format!(
+            "WITH q AS (SELECT 2.5 AS v) MERGE INTO log USING src ON log.id = {join} \
+             {clause} {action}"
+        );
+        let query = format!("SELECT {column}::text FROM log");
+        (action, outcome(&fixture, &write, &query))
+    });
+
+    // Assert
+    let expected = writes.map(|(action, _, stored)| (action, stored.to_owned()));
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_store_dates_that_are_appended_to_an_array_of_timestamps() {
+    // Arrange
+    let fixture = sources("array-text-append");
+    let values = [
+        (
+            "ARRAY[tz] || d",
+            "{\"2026-01-02 03:04:05+00\",\"2026-01-02 00:00:00+00\"}",
+        ),
+        (
+            "d || ARRAY[ts]",
+            "{\"2026-01-02 00:00:00\",\"2026-01-02 03:04:05\"}",
+        ),
+        (
+            "ARRAY[d] || ARRAY[ts]",
+            "{\"2026-01-02 00:00:00\",\"2026-01-02 03:04:05\"}",
+        ),
+        ("ARRAY[tm] || ttz", "{03:04:05+00,03:04:05+00}"),
+        ("ARRAY[n] || i", "{1.50,42}"),
+    ];
+
+    // Act
+    let found = values.map(|(value, _)| {
+        let write = format!("UPDATE doc SET txt = q.v FROM (SELECT {value} AS v FROM src) q");
+        (
+            value.to_owned(),
+            outcome(&fixture, &write, "SELECT txt FROM doc"),
+        )
+    });
+
+    // Assert
+    assert_eq!(found.to_vec(), owned(values));
+}
+
 #[test]
 fn should_refuse_a_source_array_of_types_that_do_not_match() {
     // Arrange

@@ -63,10 +63,13 @@ fn should_give_two_lengths_the_type_without_one() {
     // Arrange
     let bit = |length| DataType::Extended(ExtendedType::Bit { length });
     let varbit = |length| DataType::Extended(ExtendedType::VarBit { length });
+    let network = DataType::Extended;
     let pairs = [
         [timestamp(Some(3)), DataType::Timestamp],
         [bit(Some(3)), bit(Some(4))],
         [bit(Some(3)), varbit(Some(9))],
+        [varbit(Some(9)), bit(Some(3))],
+        [network(ExtendedType::Cidr), network(ExtendedType::Inet)],
         [DataType::Boolean, DataType::Int],
     ];
 
@@ -79,7 +82,9 @@ fn should_give_two_lengths_the_type_without_one() {
         [
             Some(DataType::Timestamp),
             Some(bit(None)),
+            Some(bit(None)),
             Some(varbit(None)),
+            Some(network(ExtendedType::Inet)),
             None,
         ]
     );

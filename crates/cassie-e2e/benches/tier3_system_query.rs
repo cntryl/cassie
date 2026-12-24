@@ -374,7 +374,7 @@ fn bench_indexed_vector_representatives(
         });
         let after = context.cassie.metrics();
         assert_metric_increased(&before, &after, "hybrid", "posting_reads_total");
-        assert_metric_increased(&before, &after, "hybrid", "ann_reads_total");
+        assert_metric_unchanged(&before, &after, "hybrid", "ann_reads_total");
         assert_metric_increased(&before, &after, "hybrid", "exact_reranks_total");
         assert_metric_unchanged(&before, &after, "hybrid", "prefilter_fallback_count_total");
     }

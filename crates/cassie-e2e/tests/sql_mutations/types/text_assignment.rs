@@ -395,3 +395,134 @@ fn should_cast_a_computed_document_to_its_text() {
         ["{\"k\": 1}", "\"x\"", "null", "{\"k\": 1}"].map(|value| vec![vec![text(value)]]);
     assert_eq!(found, expected);
 }
+
+fn arrays(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE src (a INT[], d DATE[], t TEXT[], b BOOLEAN[], ts TIMESTAMP[], tm TIME[], \
+             m NUMERIC, f DOUBLE PRECISION, j JSONB, s SMALLINT, at TIMESTAMP, day DATE, \"Qx\" INT[])",
+            "INSERT INTO src VALUES ('{1,2}', '{2026-01-02}', '{a,\"b c\"}', '{t,f}', \
+             '{\"2026-01-02 03:04:05\"}', '{01:02:03.5}', 12.50, 1e20, '{\"b\": [1, 2]}', 3, \
+             '2026-01-02 03:04:05', '2026-01-02', '{3,4}')",
+            "CREATE TABLE out (k INT PRIMARY KEY, n TEXT, na NUMERIC[])",
+            "INSERT INTO out (k, n) VALUES (1, 'o')",
+        ],
+    )
+}
+
+#[test]
+fn should_store_a_value_of_a_joined_source_as_its_text() {
+    // Arrange
+    let fixture = arrays("text-assignment-joined");
+    let values = [
+        ("a", "{1,2}"),
+        ("d", "{2026-01-02}"),
+        ("t", "{a,\"b c\"}"),
+        ("b", "{t,f}"),
+        ("ts", "{\"2026-01-02 03:04:05\"}"),
+        ("tm", "{01:02:03.5}"),
+        ("\"Qx\"", "{3,4}"),
+        ("ARRAY[m, 1]", "{12.50,1}"),
+        ("ARRAY[src.m, 1]", "{12.50,1}"),
+        ("(SELECT ARRAY[m, 1])", "{12.50,1}"),
+        ("f", "1e+20"),
+        ("j", "{\"b\": [1, 2]}"),
+        ("src.a", "{1,2}"),
+    ];
+
+    // Act
+    let found = values.map(|(value, _)| {
+        run(&fixture, &[&format!("UPDATE out SET n = {value} FROM src")]);
+        (value, fixture.rows("SELECT n FROM out"))
+    });
+
+    // Assert
+    let expected = values.map(|(value, stored)| (value, vec![vec![text(stored)]]));
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_the_scale_of_a_joined_number_in_an_array() {
+    // Arrange
+    let fixture = arrays("text-assignment-joined-number");
+
+    // Act
+    run(
+        &fixture,
+        &[
+            "UPDATE out SET na = ARRAY[m, 1] FROM src",
+            "DELETE FROM out USING src WHERE ARRAY[m, 1] = ARRAY[13, 1]::numeric[]",
+        ],
+    );
+    let rows = fixture.rows("SELECT na::text FROM out");
+
+    // Assert
+    assert_eq!(rows, vec![vec![text("{12.50,1}")]]);
+}
+
+#[test]
+fn should_match_the_elements_of_an_array_of_a_joined_source() {
+    // Arrange
+    let fixture = arrays("text-assignment-joined-elements");
+    let values = [
+        (
+            "ARRAY[at, day]",
+            "{\"2026-01-02 03:04:05\",\"2026-01-02 00:00:00\"}",
+        ),
+        ("ARRAY[ARRAY[s], ARRAY[1]]", "{{3},{1}}"),
+    ];
+
+    // Act
+    let found = values.map(|(value, _)| {
+        run(
+            &fixture,
+            &[&format!(
+                "UPDATE out SET n = {value} FROM src WHERE {value} IS NOT NULL"
+            )],
+        );
+        (value, fixture.rows("SELECT n FROM out"))
+    });
+
+    // Assert
+    let expected = values.map(|(value, stored)| (value, vec![vec![text(stored)]]));
+    assert_eq!(found, expected);
+}
+
+/// A selected `timestamp` or `time` array does not tell its type where it is
+/// written, and its stored elements are not `PostgreSQL`'s text.
+#[test]
+fn should_refuse_a_selected_array_of_times_of_unknown_type() {
+    // Arrange
+    let fixture = arrays("text-assignment-times");
+    let refused = [
+        "INSERT INTO out (k, n) SELECT 2, ts FROM src",
+        "INSERT INTO out (k, n) SELECT 2, tm FROM src",
+        "UPDATE out SET (n) = (SELECT ts FROM src)",
+    ];
+
+    // Act
+    let errors = refused.map(|sql| fixture.error(sql));
+    run(
+        &fixture,
+        &[
+            "INSERT INTO out (k, n) SELECT 3, ts::text FROM src",
+            "INSERT INTO out (k, n) SELECT 4, d FROM src",
+            "INSERT INTO out (k, n) SELECT 5, t FROM src",
+        ],
+    );
+    let rows = fixture.rows("SELECT n FROM out ORDER BY k");
+
+    // Assert
+    for (sql, error) in refused.iter().zip(&errors) {
+        assert_eq!(error.sql_state(), "22P02", "{sql}: {error}");
+    }
+    let expected = [
+        "o",
+        "{\"2026-01-02 03:04:05\"}",
+        "{2026-01-02}",
+        "{a,\"b c\"}",
+    ]
+    .map(|value| vec![text(value)]);
+    assert_eq!(rows, expected);
+}

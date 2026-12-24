@@ -52,6 +52,7 @@ fn run_within_small_budget(
 /// and `kind` in the names of the kinds 0 and 1.
 fn fixture() -> (Cassie, CassieSession) {
     let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     let labels = ["running shoes", "walking boots", "red hats"];
     let rows = (0..ROWS)

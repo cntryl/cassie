@@ -53,6 +53,9 @@ use cassie_test_support::support_sql_fixture;
 #[path = "support/wire_queries.rs"]
 mod support_type_metadata_contract;
 
+#[path = "sql_queries/expressions/boolean_array_literals.rs"]
+mod sql_boolean_array_literals;
+
 #[path = "sql_queries/expressions/boolean_contexts.rs"]
 mod sql_boolean_contexts;
 
@@ -78,6 +81,8 @@ mod integration_sql_aggregates;
 // Formerly tests/integration_sql_ctes.rs.
 #[path = "sql_queries/ctes/semantics.rs"]
 mod integration_sql_ctes;
+#[path = "sql_queries/ctes/later_query_results.rs"]
+mod later_with_query_results;
 
 // Formerly tests/integration_sql_explain.rs.
 #[path = "sql_queries/planning/explain.rs"]

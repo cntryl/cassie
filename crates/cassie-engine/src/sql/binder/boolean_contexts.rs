@@ -419,7 +419,25 @@ pub(super) fn validate_predicate(
     Ok(())
 }
 
+/// Validates an expression that is assigned to a column of `expected` and casts
+/// it where the assignment converts it.
 pub(super) fn validate_value(
+    expr: &mut Expr,
+    types: &ResultTypes,
+    expected: Option<&DataType>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    validate_selected_value(expr, types, expected, catalog, context)?;
+    if let Some(expected) = expected {
+        super::text_assignment::assignment(expr, types, expected);
+    }
+    Ok(())
+}
+
+/// [`validate_value`] for a value that a query of `INSERT` selects. It keeps
+/// its type, which the query may sort by.
+pub(super) fn validate_selected_value(
     expr: &mut Expr,
     types: &ResultTypes,
     expected: Option<&DataType>,

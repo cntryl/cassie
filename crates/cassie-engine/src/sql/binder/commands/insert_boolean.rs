@@ -262,16 +262,16 @@ fn validate_item(
         .flatten();
     match item {
         SelectItem::Expr { expr, .. } => {
-            boolean_contexts::validate_value(expr, types, expected, catalog, context)
+            boolean_contexts::validate_selected_value(expr, types, expected, catalog, context)
         }
-        SelectItem::Column { name, .. } => boolean_contexts::validate_value(
+        SelectItem::Column { name, .. } => boolean_contexts::validate_selected_value(
             &mut Expr::Column(name.clone()),
             types,
             expected,
             catalog,
             context,
         ),
-        SelectItem::Function { function, .. } => boolean_contexts::validate_value(
+        SelectItem::Function { function, .. } => boolean_contexts::validate_selected_value(
             &mut Expr::Function(Box::new(function.clone())),
             types,
             expected,
@@ -305,5 +305,5 @@ fn validate_known_type(
         source_type: None,
         identity: crate::sql::ast::CastIdentity::Scalar,
     };
-    boolean_contexts::validate_value(&mut expression, types, expected, catalog, context)
+    boolean_contexts::validate_selected_value(&mut expression, types, expected, catalog, context)
 }

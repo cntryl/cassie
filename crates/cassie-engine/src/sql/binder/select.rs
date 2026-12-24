@@ -109,7 +109,7 @@ pub(super) fn bind_select_with_lateral_fields(
     }
     super::boolean_contexts::validate_select(&mut select, catalog, context, outer_scope)?;
     validate_select_operand_families(&select, catalog)?;
-    super::coalesce_results::validate_select(&select, catalog, context)?;
+    super::coalesce_results::validate_select(&select, catalog, context, outer_scope)?;
 
     if let Some(set) = set {
         bind_set_operand(&mut select, *set, catalog, &scope, lateral_fields, context)?;

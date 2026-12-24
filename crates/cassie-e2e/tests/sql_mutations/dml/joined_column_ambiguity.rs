@@ -609,7 +609,7 @@ fn should_reject_a_plain_update_scalar_type_error_without_mutation() {
     let error = fixture.error("UPDATE scalar_update_type_target SET v = (SELECT 'not-an-int')");
 
     // Assert
-    assert_eq!(error.sql_state(), "22P02");
+    assert_eq!(error.sql_state(), "42804");
     assert_eq!(
         fixture.rows("SELECT id, v FROM scalar_update_type_target ORDER BY id"),
         vec![

@@ -45,8 +45,12 @@ fn should_resolve_a_quoted_table_name_qualifier_in_a_join() {
 fn should_keep_tables_apart_whose_names_differ_in_case() {
     // Arrange
     let fixture = sql_fixture("issue-2111-case-twins", SETUP);
-    fixture.rows("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)");
-    fixture.rows("INSERT INTO mix VALUES (9, 99)");
+    fixture
+        .execute("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)")
+        .expect("setup");
+    fixture
+        .execute("INSERT INTO mix VALUES (9, 99)")
+        .expect("setup");
 
     // Act
     let both = fixture.rows(r#"SELECT "Mix".u, mix.u FROM "Mix" CROSS JOIN mix"#);
@@ -100,8 +104,12 @@ fn should_compare_the_declared_id_of_a_with_query_to_an_aliased_table() {
 fn should_join_tables_that_differ_in_case_on_their_qualified_columns() {
     // Arrange
     let fixture = sql_fixture("issue-2111-case-join", SETUP);
-    fixture.rows("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)");
-    fixture.rows("INSERT INTO mix VALUES (1, 99)");
+    fixture
+        .execute("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)")
+        .expect("setup");
+    fixture
+        .execute("INSERT INTO mix VALUES (1, 99)")
+        .expect("setup");
     let pair = vec![vec![Value::Int64(7), Value::Int64(99)]];
 
     // Act
@@ -138,8 +146,12 @@ fn should_refuse_a_quoted_qualifier_of_another_case() {
 fn should_keep_a_quoted_table_apart_from_relations_of_its_folded_name() {
     // Arrange
     let fixture = sql_fixture("issue-2111-folded-name", SETUP);
-    fixture.rows("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)");
-    fixture.rows("INSERT INTO mix VALUES (1, 99)");
+    fixture
+        .execute("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)")
+        .expect("setup");
+    fixture
+        .execute("INSERT INTO mix VALUES (1, 99)")
+        .expect("setup");
     let statements = [
         r#"SELECT mix.u FROM "Mix" JOIN (SELECT 1 AS k, 99 AS u) mix ON mix.k = "Mix".k"#,
         r#"WITH mix AS (SELECT 1 AS k, 99 AS u) SELECT mix.u FROM "Mix" JOIN mix ON mix.k = "Mix".k"#,

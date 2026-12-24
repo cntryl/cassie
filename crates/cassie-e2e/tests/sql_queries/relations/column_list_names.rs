@@ -99,9 +99,15 @@ fn should_refuse_more_names_than_declared_columns() {
 fn should_keep_listed_values_through_joins_views_new_tables() {
     // Arrange
     let fixture = sql_fixture("issue-2113-join-view", IDENTITY_SETUP);
-    fixture.rows("CREATE VIEW vx AS SELECT a, b FROM n1 x(a, b)");
-    fixture.rows("CREATE VIEW vy (a, b) AS SELECT * FROM n1");
-    fixture.rows("CREATE TABLE ct AS SELECT a, b FROM (SELECT * FROM n1) x(a, b)");
+    fixture
+        .execute("CREATE VIEW vx AS SELECT a, b FROM n1 x(a, b)")
+        .expect("setup");
+    fixture
+        .execute("CREATE VIEW vy (a, b) AS SELECT * FROM n1")
+        .expect("setup");
+    fixture
+        .execute("CREATE TABLE ct AS SELECT a, b FROM (SELECT * FROM n1) x(a, b)")
+        .expect("setup");
 
     // Act
     let joined = fixture
@@ -131,16 +137,18 @@ fn should_keep_listed_values_in_data_modification_sources() {
     let fixture = sql_fixture("issue-2113-dml", IDENTITY_SETUP);
 
     // Act
-    fixture.rows(
+    fixture.execute(
         "UPDATE i1 SET email = 'bea' FROM (SELECT * FROM n1) q(a, b) WHERE i1.id = q.b AND q.a = 1",
-    );
+    ).expect("setup");
     let updated = fixture.rows("SELECT email FROM i1");
-    fixture.rows("DELETE FROM i1 USING n1 x(a, b) WHERE i1.id = x.b AND x.a = 1");
+    fixture
+        .execute("DELETE FROM i1 USING n1 x(a, b) WHERE i1.id = x.b AND x.a = 1")
+        .expect("setup");
     let remaining = fixture.rows("SELECT id FROM i1");
 
     // Assert
     assert_eq!(updated, vec![vec![Value::String("bea".to_owned())]]);
-    assert!(remaining.is_empty());
+    assert_eq!(remaining, Vec::<Vec<Value>>::new());
 }
 
 #[test]
@@ -199,7 +207,9 @@ fn should_give_each_repeated_cte_column_its_own_values() {
 fn should_read_repeated_names_of_a_with_query_through_a_list() {
     // Arrange
     let fixture = sql_fixture("issue-2107-reread", REPEATED_SETUP);
-    fixture.rows("INSERT INTO p1 VALUES (5, 6)");
+    fixture
+        .execute("INSERT INTO p1 VALUES (5, 6)")
+        .expect("setup");
 
     // Act
     let short = fixture.rows("WITH w AS (SELECT k, k FROM p1) SELECT a FROM w q(a) ORDER BY a");
@@ -257,8 +267,12 @@ fn should_keep_the_type_of_a_listed_id_beside_a_join() {
 fn should_show_only_the_declared_columns_of_a_listed_with_query() {
     // Arrange
     let fixture = sql_fixture("issue-2113-listed-star", IDENTITY_SETUP);
-    fixture.rows("CREATE TABLE n2 (k INT PRIMARY KEY, c INT)");
-    fixture.rows("INSERT INTO n2 VALUES (7, 3)");
+    fixture
+        .execute("CREATE TABLE n2 (k INT PRIMARY KEY, c INT)")
+        .expect("setup");
+    fixture
+        .execute("INSERT INTO n2 VALUES (7, 3)")
+        .expect("setup");
     let joined = "SELECT * FROM n1 p LEFT JOIN n2 q ON q.k = p.u";
 
     // Act

@@ -1,8 +1,7 @@
 use super::expr::{parse_expression, split_csv};
 use super::identifiers::{normalize_column_identifier, parse_relation_path_prefix};
 use super::{
-    find_top_level_keyword, parse_statement, Expr, InsertSource, ParsedStatement, QueryStatement,
-    SqlError,
+    find_top_level_keyword, Expr, InsertSource, ParsedStatement, QueryStatement, SqlError,
 };
 
 /// The rows of `INSERT ... VALUES`, checked against `column_count` named
@@ -57,15 +56,9 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
         return Ok(parsed);
     }
 
-    let values_pos = find_top_level_keyword(source, 0, "values");
-    if let Some(values_pos) = values_pos {
-        if values_pos != 0 {
-            return Err(SqlError::new(
-                "INSERT expects VALUES or SELECT at source position".into(),
-            ));
-        }
-
-        let values = parse_values_source(&source[values_pos + 6..], columns.len())?;
+    let source = super::insert_source::unwrapped(source);
+    if let Some(end) = super::lexical::pattern_end(source, 0, "values") {
+        let values = parse_values_source(&source[end..], columns.len())?;
 
         return Ok(ParsedStatement {
             raw_sql: trimmed.to_string(),
@@ -83,16 +76,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
         });
     }
 
-    let query_source = super::lexical::pattern_end(source, 0, "table").map_or_else(
-        || source.to_owned(),
-        |end| format!("SELECT * FROM {}", source[end..].trim()),
-    );
-    let parsed = parse_statement(&query_source)?;
-    let QueryStatement::Select(select) = parsed.statement else {
-        return Err(SqlError::new(
-            "INSERT source must be a SELECT statement".into(),
-        ));
-    };
+    let select = super::insert_source::parse_query(source)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -268,15 +252,7 @@ pub(super) fn parse_insert_target(
         return Err(SqlError::new("INSERT INTO requires a table name".into()));
     }
 
-    let values_pos = find_top_level_keyword(raw, 0, "values");
-    let select_pos = find_top_level_keyword(raw, 0, "select");
-    let table_pos = find_top_level_keyword(raw, 0, "table");
-    let source_pos = [values_pos, select_pos, table_pos]
-        .into_iter()
-        .flatten()
-        .min();
-
-    let source_pos = source_pos
+    let source_pos = super::insert_source::source_start(raw)
         .ok_or_else(|| SqlError::new("INSERT requires VALUES or SELECT source".to_string()))?;
 
     let (target, modifiers) =

@@ -7,6 +7,7 @@ use crate::catalog::CatalogQueryIndexes;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
+    ControlledTimeSeriesIndexScanReport,
 };
 use cassie_storage::adapter::DocumentRef;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -16,9 +17,11 @@ use super::projected_read::json_to_query_value;
 
 #[path = "time_series_read/memory.rs"]
 mod memory;
+mod range;
 mod rows;
 #[cfg(test)]
 mod sort_tests;
+use range::{RangeColumn, TimestampRange};
 use rows::{document_to_row, RowNames};
 
 pub(super) fn try_execute_time_series_read(
@@ -53,17 +56,20 @@ pub(super) fn try_execute_time_series_read(
     let scan_fields = scan_fields_with_index_fields(&spec.scan_fields, &index);
 
     let schema = cassie.catalog.get_schema(&spec.collection);
-    let range = plan
-        .filter
-        .as_ref()
-        .map_or_default(|filter| timestamp_range_from_filter(filter, &timestamp_field, params));
+    let range = time_series_range(
+        plan.filter.as_ref(),
+        &timestamp_field,
+        params,
+        schema.as_ref(),
+    );
     let partition_key = partition_key_from_filter(
         plan.filter.as_ref(),
         index.options.get("partition_by").map(String::as_str),
         params,
         schema.as_ref(),
     );
-    let (lower_bucket_seconds, upper_bucket_seconds) = time_series_bucket_bounds(&index, &range);
+    let (lower_bucket_seconds, upper_bucket_seconds) =
+        time_series_bucket_width(&index).map_or((None, None), |width| range.bucket_bounds(width));
     let scan_request = TimeSeriesScanRequest {
         session,
         collection: &spec.collection,
@@ -74,7 +80,10 @@ pub(super) fn try_execute_time_series_read(
         lower_bucket_seconds,
         upper_bucket_seconds,
     };
-    let selected = time_series_documents(cassie, &scan_request, controls)?;
+    let Some(selected) = time_series_documents(cassie, &scan_request, controls)? else {
+        return Ok(None);
+    };
+    let indexed = selected.bucket_native;
     let context = TimeSeriesExecutionContext {
         cassie,
         session,
@@ -87,7 +96,37 @@ pub(super) fn try_execute_time_series_read(
         index: &index,
         schema: schema.as_ref(),
     };
-    execute_time_series_rows(selected, &context)
+    match execute_time_series_rows(selected, &context) {
+        // The entries fit in the query memory but their rows do not.
+        Err(
+            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
+            | QueryError::SortRunWorkspaceRefused(_),
+        ) if indexed => Ok(None),
+        result => result,
+    }
+}
+
+/// The timestamps that the filter allows. Open when the schema does not name
+/// the column.
+fn time_series_range(
+    filter: Option<&Expr>,
+    field: &str,
+    params: &[Value],
+    schema: Option<&CollectionSchema>,
+) -> TimestampRange {
+    let column = schema.and_then(|schema| {
+        schema.fields.iter().find(|candidate| {
+            crate::sql::ColumnIdentifierPath::matches_stored_field(field, &candidate.name)
+        })
+    });
+    filter.zip(column).map_or_default(|(filter, column)| {
+        let column = RangeColumn {
+            field,
+            data_type: &column.data_type,
+            params,
+        };
+        TimestampRange::from_filter(filter, &column)
+    })
 }
 
 struct TimeSeriesExecutionContext<'a> {
@@ -329,115 +368,31 @@ struct TimeSeriesDocuments {
     memory: Vec<cassie_core::request::RequestMemoryReservation>,
 }
 
+/// The rows the query selects from, through the index where it can. `None`
+/// when reading through the index does not fit in the query memory: the row
+/// paths hold no more than they need.
 fn time_series_documents(
     cassie: &Cassie,
     request: &TimeSeriesScanRequest<'_>,
     controls: &QueryExecutionControls,
-) -> Result<TimeSeriesDocuments, QueryError> {
-    match cassie.midge.scan_time_series_index_controlled(
-        request.index,
-        request.partition_key,
-        request.lower_bucket_seconds,
-        request.upper_bucket_seconds,
-        &controls.storage_request(),
-    ) {
+) -> Result<Option<TimeSeriesDocuments>, QueryError> {
+    let reason = match cassie
+        .midge
+        .scan_time_series_index_controlled(
+            request.index,
+            request.partition_key,
+            request.lower_bucket_seconds,
+            request.upper_bucket_seconds,
+            &controls.storage_request(),
+        )
+        .map_err(cassie_runtime::CassieError::from)
+    {
         Ok(ControlledTimeSeriesIndexScanOutcome::Native(report)) => {
-            let indexed_total_buckets = Some(hit_bucket_count(report.hits.as_slice()));
-            let hits = prune_hits_for_range(report.hits, request.range);
-            if hits.is_empty() {
-                return Ok(TimeSeriesDocuments {
-                    documents: Vec::new(),
-                    index_entries_scanned: report.entries_scanned,
-                    row_point_fetches: 0,
-                    indexed_total_buckets,
-                    bucket_native: true,
-                    fallback_reason: None,
-                    memory: report.memory,
-                });
-            }
-            let documents = cassie
-                .midge
-                .scan_time_series_hit_documents_controlled(
-                    request.index,
-                    &hits,
-                    request.scan_fields,
-                    &controls.storage_request(),
-                )
-                .map_err(QueryError::from)?;
-            match documents {
-                ControlledTimeSeriesDocumentScanOutcome::Native(documents)
-                    if cassie
-                        .midge
-                        .collection_generation(request.collection)
-                        .map_err(QueryError::from)?
-                        == report.generation =>
-                {
-                    let mut memory = report.memory;
-                    memory.push(documents.memory);
-                    Ok(TimeSeriesDocuments {
-                        documents: documents.documents,
-                        index_entries_scanned: report.entries_scanned,
-                        row_point_fetches: hits.len(),
-                        indexed_total_buckets,
-                        bucket_native: true,
-                        fallback_reason: None,
-                        memory,
-                    })
-                }
-                ControlledTimeSeriesDocumentScanOutcome::Native(_) => scan_row_backed_documents(
-                    cassie,
-                    request.collection,
-                    request.scan_fields,
-                    request.session,
-                    controls,
-                    report.entries_scanned,
-                    "stale-bucket-metadata",
-                ),
-                ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => {
-                    scan_row_backed_documents(
-                        cassie,
-                        request.collection,
-                        request.scan_fields,
-                        request.session,
-                        controls,
-                        report.entries_scanned,
-                        reason,
-                    )
-                }
-            }
+            return indexed_documents(cassie, request, controls, report);
         }
-        Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(reason)) => scan_row_backed_documents(
-            cassie,
-            request.collection,
-            request.scan_fields,
-            request.session,
-            controls,
-            0,
-            reason,
-        ),
-        Err(error) => time_series_error_fallback(cassie, request, controls, error.into()),
-    }
-}
-
-fn time_series_error_fallback(
-    cassie: &Cassie,
-    request: &TimeSeriesScanRequest<'_>,
-    controls: &QueryExecutionControls,
-    error: cassie_runtime::CassieError,
-) -> Result<TimeSeriesDocuments, QueryError> {
-    if matches!(
-        error,
-        cassie_runtime::CassieError::QueryCanceled
-            | cassie_runtime::CassieError::DeadlineExceeded
-            | cassie_runtime::CassieError::RestDeadlineExceeded
-            | cassie_runtime::CassieError::ResourceLimit(_)
-    ) {
-        return Err(QueryError::from(error));
-    }
-    let reason = if matches!(error, cassie_runtime::CassieError::Unsupported(_)) {
-        "unsupported-bucket-width"
-    } else {
-        "corrupt-bucket-metadata"
+        Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(reason)) => reason,
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => return Ok(None),
+        Err(error) => index_error_reason(error)?,
     };
     scan_row_backed_documents(
         cassie,
@@ -448,6 +403,88 @@ fn time_series_error_fallback(
         0,
         reason,
     )
+    .map(Some)
+}
+
+/// The rows of the entries that the index returned.
+fn indexed_documents(
+    cassie: &Cassie,
+    request: &TimeSeriesScanRequest<'_>,
+    controls: &QueryExecutionControls,
+    report: ControlledTimeSeriesIndexScanReport,
+) -> Result<Option<TimeSeriesDocuments>, QueryError> {
+    let indexed_total_buckets =
+        Some(hit_bucket_count(report.hits.as_slice()).saturating_add(report.buckets_left_out));
+    let hits = request.range.prune(report.hits);
+    if hits.is_empty() {
+        return Ok(Some(TimeSeriesDocuments {
+            documents: Vec::new(),
+            index_entries_scanned: report.entries_scanned,
+            row_point_fetches: 0,
+            indexed_total_buckets,
+            bucket_native: true,
+            fallback_reason: None,
+            memory: report.memory,
+        }));
+    }
+    let documents = match cassie
+        .midge
+        .scan_time_series_hit_documents_controlled(
+            request.index,
+            &hits,
+            request.scan_fields,
+            &controls.storage_request(),
+        )
+        .map_err(cassie_runtime::CassieError::from)
+    {
+        Ok(documents) => documents,
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let reason = match documents {
+        ControlledTimeSeriesDocumentScanOutcome::Native(documents)
+            if cassie
+                .midge
+                .collection_generation(request.collection)
+                .map_err(QueryError::from)?
+                == report.generation =>
+        {
+            let mut memory = report.memory;
+            memory.push(documents.memory);
+            return Ok(Some(TimeSeriesDocuments {
+                documents: documents.documents,
+                index_entries_scanned: report.entries_scanned,
+                row_point_fetches: hits.len(),
+                indexed_total_buckets,
+                bucket_native: true,
+                fallback_reason: None,
+                memory,
+            }));
+        }
+        ControlledTimeSeriesDocumentScanOutcome::Native(_) => "stale-bucket-metadata",
+        ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => reason,
+    };
+    scan_row_backed_documents(
+        cassie,
+        request.collection,
+        request.scan_fields,
+        request.session,
+        controls,
+        report.entries_scanned,
+        reason,
+    )
+    .map(Some)
+}
+
+/// Why the rows are read after the index could not be.
+fn index_error_reason(error: cassie_runtime::CassieError) -> Result<&'static str, QueryError> {
+    match error {
+        cassie_runtime::CassieError::QueryCanceled
+        | cassie_runtime::CassieError::DeadlineExceeded
+        | cassie_runtime::CassieError::RestDeadlineExceeded => Err(QueryError::from(error)),
+        cassie_runtime::CassieError::Unsupported(_) => Ok("unsupported-bucket-width"),
+        _ => Ok("corrupt-bucket-metadata"),
+    }
 }
 
 fn batch_window(plan: &LogicalPlan) -> Option<(usize, Option<usize>)> {
@@ -457,42 +494,6 @@ fn batch_window(plan: &LogicalPlan) -> Option<(usize, Option<usize>)> {
         .unwrap_or_default();
     let limit = plan.limit_value().and_then(non_negative_usize);
     (offset > 0 || limit.is_some()).then_some((offset, limit))
-}
-
-fn time_series_bucket_bounds(
-    index: &catalog::IndexMeta,
-    range: &TimestampRange,
-) -> (Option<i64>, Option<i64>) {
-    let Some(width) = time_series_bucket_width(index) else {
-        return (None, None);
-    };
-    let lower = range.lower.as_deref().and_then(|value| {
-        crate::types::temporal::parse_timestamp_utc(value)
-            .ok()
-            .map(|timestamp| timestamp.unix_timestamp().div_euclid(width))
-            .map(|bucket| bucket.saturating_mul(width))
-    });
-    let upper = range.upper.as_deref().and_then(|value| {
-        crate::types::temporal::parse_timestamp_utc(value)
-            .ok()
-            .and_then(|timestamp| {
-                let seconds = timestamp.unix_timestamp();
-                let bucket = seconds.div_euclid(width);
-                // Midge end keys are exclusive. An exclusive predicate at a bucket boundary
-                // can end at that boundary; every other upper bound needs its containing
-                // bucket, followed by exact timestamp pruning.
-                if range.upper_exclusive
-                    && seconds.rem_euclid(width) == 0
-                    && timestamp.nanosecond() == 0
-                {
-                    Some(bucket)
-                } else {
-                    bucket.checked_add(1)
-                }
-            })
-            .map(|bucket| bucket.saturating_mul(width))
-    });
-    (lower, upper)
 }
 
 fn time_series_bucket_width(index: &catalog::IndexMeta) -> Option<i64> {
@@ -626,134 +627,6 @@ fn non_negative_usize(value: i64) -> Option<usize> {
     usize::try_from(value.max(0)).ok()
 }
 
-fn prune_hits_for_range(
-    hits: Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
-    range: &TimestampRange,
-) -> Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
-    let instant = |bound: &Option<String>| {
-        bound
-            .as_deref()
-            .and_then(crate::types::temporal::timestamp_instant)
-    };
-    let (lower, upper) = (instant(&range.lower), instant(&range.upper));
-    hits.into_iter()
-        .filter(|hit| {
-            lower.is_none_or(|lower| hit.instant >= lower)
-                && upper.is_none_or(|upper| hit.instant <= upper)
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone, Default)]
-struct TimestampRange {
-    lower: Option<String>,
-    upper: Option<String>,
-    upper_exclusive: bool,
-}
-
-fn timestamp_range_from_filter(
-    expr: &Expr,
-    timestamp_field: &str,
-    params: &[Value],
-) -> TimestampRange {
-    match expr {
-        Expr::Binary {
-            left,
-            op: BinaryOp::And,
-            right,
-        } => {
-            let left = timestamp_range_from_filter(left, timestamp_field, params);
-            let right = timestamp_range_from_filter(right, timestamp_field, params);
-            let upper_exclusive = min_bound_exclusive(
-                left.upper.as_deref(),
-                left.upper_exclusive,
-                right.upper.as_deref(),
-                right.upper_exclusive,
-            );
-            TimestampRange {
-                lower: max_bound(left.lower, right.lower),
-                upper: min_bound(left.upper, right.upper),
-                upper_exclusive,
-            }
-        }
-        Expr::Binary { left, op, right } => {
-            comparison_timestamp_range(left, op, right, timestamp_field, params).unwrap_or_default()
-        }
-        Expr::Between {
-            expr,
-            low,
-            high,
-            negated: false,
-            symmetric: false,
-        } if is_timestamp_column(expr, timestamp_field) => TimestampRange {
-            lower: timestamp_literal(low, params),
-            upper: timestamp_literal(high, params),
-            upper_exclusive: false,
-        },
-        _ => TimestampRange::default(),
-    }
-}
-
-fn comparison_timestamp_range(
-    left: &Expr,
-    op: &BinaryOp,
-    right: &Expr,
-    timestamp_field: &str,
-    params: &[Value],
-) -> Option<TimestampRange> {
-    if is_timestamp_column(left, timestamp_field) {
-        let value = timestamp_literal(right, params)?;
-        return match op {
-            BinaryOp::Gt | BinaryOp::Gte => Some(TimestampRange {
-                lower: Some(value),
-                upper: None,
-                ..TimestampRange::default()
-            }),
-            BinaryOp::Lt | BinaryOp::Lte => Some(TimestampRange {
-                lower: None,
-                upper: Some(value),
-                upper_exclusive: matches!(op, BinaryOp::Lt),
-            }),
-            _ => None,
-        };
-    }
-    if is_timestamp_column(right, timestamp_field) {
-        let value = timestamp_literal(left, params)?;
-        return match op {
-            BinaryOp::Gt | BinaryOp::Gte => Some(TimestampRange {
-                lower: None,
-                upper: Some(value),
-                upper_exclusive: matches!(op, BinaryOp::Gt),
-            }),
-            BinaryOp::Lt | BinaryOp::Lte => Some(TimestampRange {
-                lower: Some(value),
-                upper: None,
-                ..TimestampRange::default()
-            }),
-            _ => None,
-        };
-    }
-    None
-}
-
-fn is_timestamp_column(expr: &Expr, timestamp_field: &str) -> bool {
-    matches!(expr, Expr::Column(field) if crate::sql::ColumnIdentifierPath::matches_stored_field(field, timestamp_field))
-}
-
-/// Returns a range bound only for canonical-shaped timestamp text, widened to
-/// the fixed-width form. Bounds then order chronologically as text exactly as
-/// the filter operator compares them, so pruning never drops a row the
-/// residual filter would keep; any other literal leaves the range open.
-fn timestamp_literal(expr: &Expr, params: &[Value]) -> Option<String> {
-    let text = match expr {
-        Expr::StringLiteral(value) => value.clone(),
-        Expr::Param(index) => value_text(params.get(*index)?)?,
-        _ => return None,
-    };
-    crate::types::temporal::is_canonical_timestamp_text(&text)
-        .then(|| crate::types::temporal::timestamp_order_text(&text).into_owned())
-}
-
 fn value_text(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
@@ -765,38 +638,6 @@ fn value_text(value: &Value) -> Option<String> {
             crate::types::extended::temporal_legacy_text(value).or_else(|| Some(value.text()))
         }
         Value::Json(_) | Value::Vector(_) | Value::Array(_) => None,
-    }
-}
-
-fn max_bound(left: Option<String>, right: Option<String>) -> Option<String> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(left.max(right)),
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
-    }
-}
-
-fn min_bound(left: Option<String>, right: Option<String>) -> Option<String> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(left.min(right)),
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
-    }
-}
-
-fn min_bound_exclusive(
-    left: Option<&str>,
-    left_exclusive: bool,
-    right: Option<&str>,
-    right_exclusive: bool,
-) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) if left < right => left_exclusive,
-        (Some(left), Some(right)) if right < left => right_exclusive,
-        (Some(_), Some(_)) => left_exclusive || right_exclusive,
-        (Some(_), None) => left_exclusive,
-        (None, Some(_)) => right_exclusive,
-        (None, None) => false,
     }
 }
 

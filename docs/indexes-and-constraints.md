@@ -456,6 +456,11 @@ Current guarantee:
 - Insert/update/delete/restart correctness is preserved because row blobs remain authoritative.
 - Every non-NULL timestamp has an entry, so a range returns the same rows as the table: BC years,
   years after 9999, and `infinity` and `-infinity`, which are buckets of their own at the two ends.
+- A range on the timestamp limits the buckets that are read. A query that names no partition reads
+  every partition within the range. A constant that each session could read differently, such as a
+  `timestamptz` without a zone, does not limit them.
+- An index read that does not fit in the query memory budget leaves the query to the row paths,
+  which can filter and limit without holding every row of the range.
   Startup and database restore rebuild an index that lacks an entry for a row.
 - Retention enforcement uses normal document deletion, refreshes source rollups, and marks dependent materialized projections stale for re-verification.
 - The indexed field must be a timestamp, and unsupported unique, partial, expression, or INCLUDE forms are rejected.

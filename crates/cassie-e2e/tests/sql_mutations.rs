@@ -308,6 +308,10 @@ mod column_type_rules;
 #[path = "sql_mutations/ddl/sequence_owner_renames.rs"]
 mod sequence_owner_renames;
 
+// Detached sequences and sequences of another schema (#2174).
+#[path = "sql_mutations/ddl/sequence_detach.rs"]
+mod sequence_detach;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 

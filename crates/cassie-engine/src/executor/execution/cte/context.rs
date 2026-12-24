@@ -47,8 +47,12 @@ impl CteContext {
         controls: &QueryExecutionControls,
     ) -> Result<Option<CteRelation>, QueryError> {
         check_timeout(controls)?;
-        let growing =
-            !self.relations.contains_key(name) && self.relations.len() == self.relations.capacity();
+        if let Some(held) = self.relations.get_mut(name) {
+            // `HashMap::insert` makes room for one more entry before it looks
+            // for the key, which would grow the map past its reservation.
+            return Ok(Some(std::mem::replace(held, relation)));
+        }
+        let growing = self.relations.len() == self.relations.capacity();
         let slots = if growing {
             mul(self.relations.capacity().max(2), 2)?
         } else {

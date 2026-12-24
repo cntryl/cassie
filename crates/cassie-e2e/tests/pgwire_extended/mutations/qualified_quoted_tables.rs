@@ -38,7 +38,7 @@ fn cells(rows: &[&[&str]]) -> Rows {
 }
 
 #[test]
-fn should_name_a_column_by_schema_and_table_in_a_write() {
+fn should_name_a_column_by_its_full_name_in_a_write() {
     // Arrange
     let updated = cells(&[&["1", "z"]]);
     let joined = cells(&[&["2", "7"]]);

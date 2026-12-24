@@ -471,7 +471,7 @@ fn should_refuse_to_sample_a_view_or_a_with_query() {
 }
 
 #[test]
-fn should_sample_tables_and_materialized_views() {
+fn should_sample_every_stored_relation() {
     // Arrange
     let fixture = sampled_relations_fixture("sample-table-and-materialized-view");
     let statements = [

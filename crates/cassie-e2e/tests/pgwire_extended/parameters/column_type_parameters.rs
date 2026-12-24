@@ -240,14 +240,17 @@ fn forms(column: &Column) -> Vec<Form> {
     forms
 }
 
-/// Runs `sql` with no declared types and checks the described types and the returned ids.
-async fn check(
+/// The statement, the described parameter types and the returned ids.
+type Outcome = (String, Vec<i32>, Vec<String>);
+
+/// Runs `sql` with no declared types and gives the actual and the expected outcome.
+async fn outcome(
     session: &mut WireSession,
     sql: &str,
     parameters: &[String],
     types: &[i32],
     ids: &[&str],
-) {
+) -> (Outcome, Outcome) {
     let parameters = parameters.iter().map(String::as_str).collect::<Vec<_>>();
     let (described, rows) = session.described_rows(sql, &[], &parameters).await;
     let mut actual = rows
@@ -256,12 +259,17 @@ async fn check(
         .collect::<Vec<_>>();
     actual.sort();
     let case = format!("{sql} {parameters:?}");
-    assert_eq!(
-        (described.as_slice(), case.as_str()),
-        (types, case.as_str())
-    );
-    let expected = ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
-    assert_eq!((actual, case.as_str()), (expected, case.as_str()));
+    let expected = ids.iter().map(|id| (*id).to_owned()).collect();
+    (
+        (case.clone(), described, actual),
+        (case, types.to_vec(), expected),
+    )
+}
+
+fn assert_outcomes(outcomes: Vec<(Outcome, Outcome)>) {
+    for (actual, expected) in outcomes {
+        assert_eq!(actual, expected);
+    }
 }
 
 #[test]
@@ -272,13 +280,19 @@ fn should_type_a_parameter_compared_with_a_column_in_a_query() {
         let columns = columns();
         create(&mut session, &columns).await;
 
+        // Act
+        let mut outcomes = Vec::new();
         for (number, column) in columns.iter().enumerate() {
-            // Act and Assert
             for form in forms(column) {
                 let sql = format!("SELECT id FROM t{number} WHERE {}", form.predicate);
-                check(&mut session, &sql, &form.parameters, &form.types, form.ids).await;
+                outcomes.push(
+                    outcome(&mut session, &sql, &form.parameters, &form.types, form.ids).await,
+                );
             }
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 
@@ -290,21 +304,27 @@ fn should_type_a_parameter_compared_with_a_column_in_a_join() {
         let columns = columns();
         create(&mut session, &columns).await;
 
+        // Act
+        let mut outcomes = Vec::new();
         for (number, column) in columns.iter().enumerate() {
             let sql = format!(
                 "SELECT a.id FROM t{number} a JOIN t{number} b ON b.id = a.id AND b.v = $1"
             );
 
-            // Act and Assert
-            check(
-                &mut session,
-                &sql,
-                &[column.high.to_owned()],
-                &[column.compared],
-                &["2"],
-            )
-            .await;
+            outcomes.push(
+                outcome(
+                    &mut session,
+                    &sql,
+                    &[column.high.to_owned()],
+                    &[column.compared],
+                    &["2"],
+                )
+                .await,
+            );
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 
@@ -316,25 +336,33 @@ fn should_type_a_parameter_compared_with_a_column_in_a_write() {
         let columns = columns();
         create(&mut session, &columns).await;
 
+        // Act
+        let mut outcomes = Vec::new();
         for (number, column) in columns.iter().enumerate() {
-            // Act and Assert
             for form in forms(column) {
                 let sql = format!(
                     "UPDATE t{number} SET id = id WHERE {} RETURNING id",
                     form.predicate
                 );
-                check(&mut session, &sql, &form.parameters, &form.types, form.ids).await;
+                outcomes.push(
+                    outcome(&mut session, &sql, &form.parameters, &form.types, form.ids).await,
+                );
             }
             let delete = format!("DELETE FROM t{number} WHERE v = $1 RETURNING id");
-            check(
-                &mut session,
-                &delete,
-                &[column.high.to_owned()],
-                &[column.compared],
-                &["2"],
-            )
-            .await;
+            outcomes.push(
+                outcome(
+                    &mut session,
+                    &delete,
+                    &[column.high.to_owned()],
+                    &[column.compared],
+                    &["2"],
+                )
+                .await,
+            );
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 
@@ -350,6 +378,8 @@ fn should_store_a_parameter_written_to_a_column() {
             .collect::<Vec<_>>();
         create(&mut session, &columns).await;
 
+        // Act
+        let mut outcomes = Vec::new();
         for (number, column) in columns.iter().enumerate() {
             let writes = [
                 (
@@ -372,27 +402,33 @@ fn should_store_a_parameter_written_to_a_column() {
                 ),
             ];
 
-            // Act and Assert
             for (sql, value, id) in writes {
-                check(
-                    &mut session,
-                    &sql,
-                    &[value.to_owned()],
-                    &[column.stored],
-                    &[id],
-                )
-                .await;
+                outcomes.push(
+                    outcome(
+                        &mut session,
+                        &sql,
+                        &[value.to_owned()],
+                        &[column.stored],
+                        &[id],
+                    )
+                    .await,
+                );
             }
             let read = format!("SELECT id FROM t{number} WHERE v = $1");
-            check(
-                &mut session,
-                &read,
-                &[column.high.to_owned()],
-                &[column.compared],
-                &["1", "3"],
-            )
-            .await;
+            outcomes.push(
+                outcome(
+                    &mut session,
+                    &read,
+                    &[column.high.to_owned()],
+                    &[column.compared],
+                    &["1", "3"],
+                )
+                .await,
+            );
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 
@@ -460,6 +496,8 @@ fn should_type_a_parameter_compared_with_an_array_column_or_a_subquery() {
             ),
         ];
 
+        // Act
+        let mut outcomes = Vec::new();
         for (predicate, parameters, types, id) in cases {
             let parameters = parameters
                 .iter()
@@ -470,11 +508,13 @@ fn should_type_a_parameter_compared_with_an_array_column_or_a_subquery() {
                 format!("UPDATE t SET id = id WHERE {predicate} RETURNING id"),
             ];
 
-            // Act and Assert
             for sql in statements {
-                check(&mut session, &sql, &parameters, types, &[id]).await;
+                outcomes.push(outcome(&mut session, &sql, &parameters, types, &[id]).await);
             }
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 
@@ -495,11 +535,15 @@ fn should_type_a_parameter_compared_with_a_vector_column() {
             .await;
         let high = ["[4,5,6]".to_owned()];
 
-        // Act and Assert
+        // Act
+        let mut outcomes = Vec::new();
         for (predicate, id) in [("v = $1", "2"), ("v <> $1", "1"), ("v < $1", "1")] {
             let sql = format!("SELECT id FROM t WHERE {predicate}");
-            check(&mut session, &sql, &high, &vector, &[id]).await;
+            outcomes.push(outcome(&mut session, &sql, &high, &vector, &[id]).await);
         }
+
+        // Assert
+        assert_outcomes(outcomes);
     });
 }
 

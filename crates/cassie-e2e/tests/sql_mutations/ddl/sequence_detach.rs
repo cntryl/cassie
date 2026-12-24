@@ -180,3 +180,24 @@ fn should_keep_the_column_of_an_identity_sequence() {
     assert_eq!((detached, moved), ("0A000", "0A000"));
     assert_eq!(sequences(&fixture), 0);
 }
+
+#[test]
+fn should_keep_the_sequence_of_a_namesake_table() {
+    // Arrange
+    let fixture = sql_fixture(
+        "sequence-detach-namesake",
+        &[
+            "CREATE SCHEMA s1",
+            "CREATE TABLE a (id SERIAL, t INT)",
+            "CREATE TABLE s1.a (id SERIAL, t INT)",
+        ],
+    );
+
+    // Act
+    run(&fixture, &["DROP TABLE a"]);
+    let inserted = state(&fixture, "INSERT INTO s1.a (t) VALUES (1)");
+
+    // Assert
+    assert_eq!(inserted, "accepted");
+    assert_eq!(sequences(&fixture), 1);
+}

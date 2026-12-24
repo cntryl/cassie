@@ -1,0 +1,525 @@
+//! An unqualified `id` in a subquery is the nearest declared column of that
+//! name, looked up from the innermost query outwards, before it is any table's
+//! hidden row identity. Such a reference to an enclosing query is written with
+//! its relation before binding, so that nothing later has to decide again.
+
+#[path = "outer_id/columns.rs"]
+mod columns;
+
+use crate::catalog::Catalog;
+use crate::sql::ast::{
+    ArraySubscript, CastIdentity, CommonTableExpression, CteQuery, DeleteStatement, Expr,
+    IdentifierPath, InsertConflictAction, InsertSource, InsertStatement, MergeAction, MergeMatch,
+    MergeStatement, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    UpdateStatement,
+};
+use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::LEGACY_ID_COLUMN;
+use crate::types::DataType;
+use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+use columns::{label, same_qualifier, Relation, Sources};
+
+/// Writes each such `id` of `statement` with the relation that declares it.
+pub(super) fn qualify(
+    statement: &mut QueryStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    Walk::new(catalog, context, false).statement(statement)
+}
+
+/// A copy of `statement` for parameter typing, in which each such `id` is also
+/// cast to its column's type. `None` when there is none.
+pub(crate) fn typed_outer_ids(
+    statement: &ParsedStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<ParsedStatement> {
+    let mut typed = statement.clone();
+    let mut walk = Walk::new(catalog, context, true);
+    // Binding reports the errors.
+    walk.statement(&mut typed.statement).ok()?;
+    walk.changed.then_some(typed)
+}
+
+/// The `FROM` items a query level resolves names against.
+#[derive(Clone)]
+struct Level {
+    sources: Vec<QuerySource>,
+    /// How many `WITH` queries the level sees.
+    ctes: usize,
+    /// `ON CONFLICT DO UPDATE`, where the target's `id` is also the one of
+    /// `excluded`.
+    shared: bool,
+}
+
+/// A declared `id` column.
+struct Reference {
+    qualifier: String,
+    data_type: Option<DataType>,
+}
+
+impl Reference {
+    fn name(&self) -> String {
+        format!("{}.{LEGACY_ID_COLUMN}", self.qualifier)
+    }
+
+    fn expr(self, typed: bool) -> Expr {
+        let column = Expr::Column(self.name());
+        match self.data_type.filter(|_| typed) {
+            Some(data_type) => Expr::Cast {
+                expr: Box::new(column),
+                data_type,
+                source_type: None,
+                identity: CastIdentity::Scalar,
+            },
+            None => column,
+        }
+    }
+}
+
+struct Walk<'a> {
+    catalog: &'a Catalog,
+    context: &'a BindingContext,
+    typed: bool,
+    /// The enclosing query levels, outermost first.
+    enclosing: Vec<Level>,
+    /// The `WITH` queries in view, outer ones first.
+    ctes: Vec<CommonTableExpression>,
+    changed: bool,
+}
+
+impl<'a> Walk<'a> {
+    fn new(catalog: &'a Catalog, context: &'a BindingContext, typed: bool) -> Self {
+        Self {
+            catalog,
+            context,
+            typed,
+            enclosing: Vec::new(),
+            ctes: Vec::new(),
+            changed: false,
+        }
+    }
+
+    fn statement(&mut self, statement: &mut QueryStatement) -> Result<(), CassieError> {
+        match statement {
+            QueryStatement::Explain(explain) => self.statement(&mut explain.statement.statement),
+            QueryStatement::Select(select) => self.select(select),
+            QueryStatement::Insert(insert) => self.insert(insert),
+            QueryStatement::Update(update) => self.update(update),
+            QueryStatement::Delete(delete) => self.delete(delete),
+            QueryStatement::Merge(merge) => self.merge(merge),
+            QueryStatement::CreateTable(create) => match &mut create.as_query {
+                Some(clause) => self.statement(&mut clause.query.statement),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Walks a `WITH` list and puts its queries in view.
+    fn with_list(&mut self, list: &mut [CommonTableExpression]) -> Result<(), CassieError> {
+        for cte in list {
+            let definition = cte.clone();
+            match &mut cte.query {
+                CteQuery::Simple(body) => {
+                    self.statement(&mut body.statement)?;
+                    self.ctes.push(definition);
+                }
+                CteQuery::Recursive {
+                    base, recursive, ..
+                } => {
+                    self.statement(&mut base.statement)?;
+                    self.ctes.push(definition);
+                    self.statement(&mut recursive.statement)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn level(&self, sources: Vec<QuerySource>) -> Level {
+        Level {
+            sources,
+            ctes: self.ctes.len(),
+            shared: false,
+        }
+    }
+
+    fn select(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
+        let visible = self.ctes.len();
+        self.with_list(&mut select.ctes)?;
+        self.source(&mut select.source, &mut Vec::new())?;
+        let local = self.level(vec![select.source.clone()]);
+        // A bare `id` sort or group key names the output column of that label,
+        // unless that column is the bare `id` itself.
+        let relabelled = select.projection.iter().any(relabels_id);
+        for item in &mut select.projection {
+            self.item(item, &local)?;
+        }
+        for expr in select.filter.iter_mut().chain(&mut select.having) {
+            self.expr(expr, &local)?;
+        }
+        let keys = select
+            .group_by
+            .iter_mut()
+            .chain(&mut select.distinct_on)
+            .chain(select.order.iter_mut().map(|order| &mut order.expr));
+        for expr in keys {
+            if !(relabelled && matches!(expr, Expr::Column(name) if is_bare_id(name))) {
+                self.expr(expr, &local)?;
+            }
+        }
+        if let Some(set) = &mut select.set {
+            self.select(&mut set.right)?;
+        }
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    /// Walks the subqueries of a `FROM` item. `preceding` holds the items that
+    /// a lateral one also sees.
+    fn source(
+        &mut self,
+        source: &mut QuerySource,
+        preceding: &mut Vec<QuerySource>,
+    ) -> Result<(), CassieError> {
+        match source {
+            QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
+            QuerySource::Aliased { source, .. } => self.source(source, preceding),
+            QuerySource::Values { rows } => {
+                let level = self.level(preceding.clone());
+                rows.iter_mut()
+                    .flatten()
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
+            QuerySource::TableSample {
+                source,
+                rate,
+                repeatable,
+                ..
+            } => {
+                self.source(source, preceding)?;
+                let level = self.level(preceding.clone());
+                std::iter::once(rate)
+                    .chain(repeatable)
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
+            QuerySource::TableFunction { function, .. } => {
+                let level = self.level(preceding.clone());
+                function
+                    .expressions_mut()
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
+            QuerySource::Subquery {
+                select, lateral, ..
+            } => {
+                if !*lateral {
+                    return self.select(select);
+                }
+                let level = self.level(preceding.clone());
+                self.enclosing.push(level);
+                let walked = self.select(select);
+                self.enclosing.pop();
+                walked
+            }
+            QuerySource::Join {
+                left, right, on, ..
+            } => {
+                self.source(left, preceding)?;
+                preceding.push(left.as_ref().clone());
+                let walked = self.source(right, preceding);
+                preceding.pop();
+                walked?;
+                let level = self.level(vec![left.as_ref().clone(), right.as_ref().clone()]);
+                self.expr(on, &level)
+            }
+        }
+    }
+
+    fn item(&mut self, item: &mut SelectItem, local: &Level) -> Result<(), CassieError> {
+        match item {
+            SelectItem::Wildcard => Ok(()),
+            SelectItem::Column { name, alias } => {
+                if let Some(found) = self.resolve(name, local)? {
+                    if alias.is_none() {
+                        *alias = ColumnIdentifierPath::parse(name)
+                            .ok()
+                            .map(|path| path.implicit_output_label());
+                    }
+                    *name = found.name();
+                }
+                Ok(())
+            }
+            SelectItem::Expr { expr, .. } => self.expr(expr, local),
+            SelectItem::Function { function, .. } => function
+                .expressions_mut()
+                .try_for_each(|expr| self.expr(expr, local)),
+            SelectItem::WindowFunction { function, .. } => function
+                .args
+                .iter_mut()
+                .chain(function.filter.as_deref_mut())
+                .chain(&mut function.partition_by)
+                .chain(function.order_by.iter_mut().map(|order| &mut order.expr))
+                .try_for_each(|expr| self.expr(expr, local)),
+        }
+    }
+
+    fn expr(&mut self, expr: &mut Expr, local: &Level) -> Result<(), CassieError> {
+        if let Expr::Column(name) = expr {
+            if let Some(found) = self.resolve(name, local)? {
+                *expr = found.expr(self.typed);
+            }
+            return Ok(());
+        }
+        if let Some(statement) = expr.subquery_statement_mut() {
+            self.nested(&mut statement.statement, local)?;
+        }
+        expr.try_visit_children_mut(|child| self.expr(child, local))
+    }
+
+    fn nested(&mut self, statement: &mut QueryStatement, local: &Level) -> Result<(), CassieError> {
+        self.enclosing.push(local.clone());
+        let walked = self.statement(statement);
+        self.enclosing.pop();
+        walked
+    }
+
+    /// The column of an enclosing query that `name` reads when it is a bare
+    /// `id` that no relation of `local` declares.
+    fn resolve(&mut self, name: &str, local: &Level) -> Result<Option<Reference>, CassieError> {
+        if self.enclosing.is_empty() || !is_bare_id(name) || !self.declared(local).is_empty() {
+            return Ok(None);
+        }
+        let nearest = self
+            .enclosing
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(depth, level)| (depth, self.declared(level)))
+            .find(|(_, found)| !found.is_empty());
+        let Some((depth, mut found)) = nearest else {
+            return Ok(None);
+        };
+        if found.len() > 1 || self.enclosing[depth].shared {
+            return Err(CassieError::AmbiguousColumn(name.to_owned()));
+        }
+        let reference = found.remove(0);
+        let hidden = self.enclosing[depth + 1..]
+            .iter()
+            .chain(std::iter::once(local))
+            .flat_map(|level| self.relations(level))
+            .any(|relation| same_qualifier(&relation.qualifier, &reference.qualifier));
+        if hidden {
+            return Err(CassieError::Unsupported(format!(
+                "column \"{LEGACY_ID_COLUMN}\" of \"{}\" cannot be read where another relation has that name; give that relation another alias",
+                reference.qualifier
+            )));
+        }
+        self.changed = true;
+        Ok(Some(reference))
+    }
+
+    fn relations(&self, level: &Level) -> Vec<Relation> {
+        let sources = Sources {
+            catalog: self.catalog,
+            context: self.context,
+            ctes: &self.ctes[..level.ctes],
+        };
+        let mut found = Vec::new();
+        for source in &level.sources {
+            sources.relations(source, &mut found);
+        }
+        found
+    }
+
+    /// The declared `id` columns of a level.
+    fn declared(&self, level: &Level) -> Vec<Reference> {
+        let mut found = Vec::new();
+        for relation in self.relations(level) {
+            let ids = relation
+                .columns
+                .into_iter()
+                .filter(|column| column.is_named(LEGACY_ID_COLUMN));
+            found.extend(ids.map(|column| Reference {
+                qualifier: relation.qualifier.clone(),
+                data_type: column.data_type,
+            }));
+        }
+        found
+    }
+
+    fn update(&mut self, update: &mut UpdateStatement) -> Result<(), CassieError> {
+        let visible = self.ctes.len();
+        self.with_list(&mut update.ctes)?;
+        let mut sources = vec![target(&update.table, update.alias.as_deref())];
+        if let Some(from) = &mut update.from {
+            self.source(&mut from.source, &mut Vec::new())?;
+            sources.push(from.source.clone());
+        }
+        let level = self.level(sources);
+        for (_, expr) in &mut update.assignments {
+            self.expr(expr, &level)?;
+        }
+        for subscript in update
+            .array_targets
+            .iter_mut()
+            .flat_map(|target| &mut target.subscripts)
+        {
+            match subscript {
+                ArraySubscript::Index(index) => self.expr(index, &level)?,
+                ArraySubscript::Slice { lower, upper } => {
+                    for bound in lower.iter_mut().chain(upper) {
+                        self.expr(bound, &level)?;
+                    }
+                }
+            }
+        }
+        for row in &mut update.row_subqueries {
+            self.nested(&mut row.query.statement, &level)?;
+        }
+        if let Some(filter) = &mut update.filter {
+            self.expr(filter, &level)?;
+        }
+        for item in &mut update.returning {
+            self.item(item, &level)?;
+        }
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn delete(&mut self, delete: &mut DeleteStatement) -> Result<(), CassieError> {
+        let visible = self.ctes.len();
+        self.with_list(&mut delete.ctes)?;
+        let mut sources = vec![target(&delete.table, delete.alias.as_deref())];
+        if let Some(using) = &mut delete.using {
+            self.source(&mut using.source, &mut Vec::new())?;
+            sources.push(using.source.clone());
+        }
+        let level = self.level(sources);
+        if let Some(filter) = &mut delete.filter {
+            self.expr(filter, &level)?;
+        }
+        for item in &mut delete.returning {
+            self.item(item, &level)?;
+        }
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn insert(&mut self, insert: &mut InsertStatement) -> Result<(), CassieError> {
+        let visible = self.ctes.len();
+        self.with_list(&mut insert.ctes)?;
+        match &mut insert.source {
+            InsertSource::Values(rows) => {
+                let level = self.level(Vec::new());
+                for expr in rows.iter_mut().flatten() {
+                    self.expr(expr, &level)?;
+                }
+            }
+            InsertSource::Select(select) => self.select(select)?,
+        }
+        let target = target(&insert.table, insert.alias.as_deref());
+        if let Some(conflict) = &mut insert.on_conflict {
+            let level = Level {
+                shared: true,
+                ..self.level(vec![target.clone()])
+            };
+            if let InsertConflictAction::DoUpdate {
+                assignments,
+                filter,
+            } = &mut conflict.action
+            {
+                let exprs = assignments.iter_mut().map(|(_, expr)| expr);
+                for expr in exprs.chain(filter) {
+                    self.expr(expr, &level)?;
+                }
+            }
+            for row in &mut conflict.update_row_subqueries {
+                self.nested(&mut row.query.statement, &level)?;
+            }
+        }
+        let level = self.level(vec![target]);
+        for item in &mut insert.returning {
+            self.item(item, &level)?;
+        }
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+
+    fn merge(&mut self, merge: &mut MergeStatement) -> Result<(), CassieError> {
+        let visible = self.ctes.len();
+        self.with_list(&mut merge.ctes)?;
+        self.source(&mut merge.source.source, &mut Vec::new())?;
+        let target = target(&merge.table, merge.alias.as_deref());
+        let source = merge.source.source.clone();
+        let both = self.level(vec![target.clone(), source.clone()]);
+        let source_only = self.level(vec![source]);
+        let target_only = self.level(vec![target]);
+        self.expr(&mut merge.on, &both)?;
+        for clause in &mut merge.clauses {
+            let level = match clause.kind {
+                MergeMatch::Matched => &both,
+                MergeMatch::NotMatchedByTarget => &source_only,
+                MergeMatch::NotMatchedBySource => &target_only,
+            };
+            if let Some(condition) = &mut clause.condition {
+                self.expr(condition, level)?;
+            }
+            match &mut clause.action {
+                MergeAction::Update {
+                    assignments,
+                    row_subqueries,
+                } => {
+                    for (_, expr) in assignments {
+                        self.expr(expr, level)?;
+                    }
+                    for row in row_subqueries {
+                        self.nested(&mut row.query.statement, level)?;
+                    }
+                }
+                MergeAction::Insert { values, .. } => {
+                    for expr in values.iter_mut().flatten() {
+                        self.expr(expr, level)?;
+                    }
+                }
+                MergeAction::Delete | MergeAction::DoNothing => {}
+            }
+        }
+        for item in &mut merge.returning {
+            self.item(item, &both)?;
+        }
+        self.ctes.truncate(visible);
+        Ok(())
+    }
+}
+
+/// The target of a write as a `FROM` item.
+fn target(table: &IdentifierPath, alias: Option<&str>) -> QuerySource {
+    let table = QuerySource::Collection(table.clone());
+    match alias {
+        Some(alias) => QuerySource::Aliased {
+            source: Box::new(table),
+            alias: crate::catalog::canonical_identifier_component(alias),
+            column_aliases: Vec::new(),
+        },
+        None => table,
+    }
+}
+
+fn is_bare_id(name: &str) -> bool {
+    name.trim_matches('"')
+        .eq_ignore_ascii_case(LEGACY_ID_COLUMN)
+        && ColumnIdentifierPath::parse(name)
+            .is_ok_and(|path| !path.is_qualified() && path.field_lookup_key() == LEGACY_ID_COLUMN)
+}
+
+/// Whether `item` is an output column `id` that is not the bare `id` itself.
+fn relabels_id(item: &SelectItem) -> bool {
+    match item {
+        SelectItem::Wildcard => false,
+        SelectItem::Column { name, alias: None } if is_bare_id(name) => false,
+        item => label(item).trim_matches('"') == LEGACY_ID_COLUMN,
+    }
+}

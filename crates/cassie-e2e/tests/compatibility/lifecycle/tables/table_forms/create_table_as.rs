@@ -90,7 +90,7 @@ fn should_reject_create_table_as_when_column_names_do_not_match_query_width() {
         // Act
         let rejected = client
             .batch_execute(
-                "CREATE TABLE compat_ctas_wrong_width (only_name) AS \
+                "CREATE TABLE compat_ctas_wrong_width (first_name, second_name, third_name) AS \
                  SELECT 1 AS first_value, 2 AS second_value",
             )
             .await
@@ -387,5 +387,106 @@ fn should_report_the_query_error_of_create_table_as() {
             assert!(message.contains("missing"), "{message}");
             assert!(!message.contains("INSERT"), "{message}");
         }
+    });
+}
+
+#[test]
+fn should_name_the_first_columns_of_create_table_as() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("ctas_fewer_names").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_fewer_source (id INT PRIMARY KEY, v INT)",
+                "INSERT INTO compat_ctas_fewer_source VALUES (1, 10)",
+                "CREATE TABLE compat_ctas_keyless_source (w INT, v INT)",
+                "INSERT INTO compat_ctas_keyless_source VALUES (2, 20)",
+            ],
+        )
+        .await
+        .expect("create and seed CTAS sources");
+
+        // Act
+        let created = execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_ctas_fewer (a) AS \
+                 SELECT id, v FROM compat_ctas_fewer_source",
+                "CREATE TABLE compat_ctas_keyless (a) AS \
+                 SELECT * FROM compat_ctas_keyless_source",
+            ],
+        )
+        .await;
+        let declared = text_rows(&client, "SELECT a, v FROM compat_ctas_fewer").await;
+        let keyless = text_rows(&client, "SELECT a, v FROM compat_ctas_keyless").await;
+        let repeated = client
+            .batch_execute(
+                "CREATE TABLE compat_ctas_repeated (v) AS \
+                 SELECT id, v FROM compat_ctas_fewer_source",
+            )
+            .await
+            .map_err(|error| db_error(&error).code().code().to_owned());
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(created.is_ok(), "{created:?}");
+        assert_eq!(declared, ["1|10"]);
+        assert_eq!(keyless, ["2|20"]);
+        assert_eq!(repeated, Err("42701".to_owned()));
+    });
+}
+
+#[test]
+fn should_name_the_first_columns_of_a_materialized_view() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("materialized_view_fewer_names").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &[
+                "CREATE TABLE compat_mv_fewer_source (id INT PRIMARY KEY, v INT)",
+                "INSERT INTO compat_mv_fewer_source VALUES (1, 10)",
+                "CREATE TABLE compat_mv_keyless_source (w INT, v INT)",
+                "INSERT INTO compat_mv_keyless_source VALUES (2, 20)",
+            ],
+        )
+        .await
+        .expect("create and seed view sources");
+
+        // Act
+        let created = execute_statements(
+            &client,
+            &[
+                "CREATE MATERIALIZED VIEW compat_mv_fewer (a) AS \
+                 SELECT id, v FROM compat_mv_fewer_source",
+                "CREATE MATERIALIZED VIEW compat_mv_keyless (a) AS \
+                 SELECT * FROM compat_mv_keyless_source",
+                "REFRESH MATERIALIZED VIEW compat_mv_fewer",
+            ],
+        )
+        .await;
+        let declared = text_rows(&client, "SELECT a, v FROM compat_mv_fewer").await;
+        let keyless = text_rows(&client, "SELECT a, v FROM compat_mv_keyless").await;
+        let too_many = client
+            .batch_execute(
+                "CREATE MATERIALIZED VIEW compat_mv_too_many (a, b, c) AS \
+                 SELECT * FROM compat_mv_keyless_source",
+            )
+            .await
+            .map_err(|error| db_error(&error).code().code().to_owned());
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(created.is_ok(), "{created:?}");
+        assert_eq!(declared, ["1|10"]);
+        assert_eq!(keyless, ["2|20"]);
+        assert_eq!(too_many, Err("42601".to_owned()));
     });
 }

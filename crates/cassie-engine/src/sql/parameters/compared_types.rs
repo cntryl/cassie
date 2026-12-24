@@ -1,6 +1,7 @@
 //! The type PostgreSQL gives an undeclared parameter that is compared with a value, and the
 //! comparisons of a write. Queries apply the same types in the occurrence fold.
 
+use super::calculation_types::calculated_type;
 use super::inference::{
     infer_parameter_type_from_expected_expr, infer_parameter_type_oids_expr,
     record_operand_parameter_demand,
@@ -149,7 +150,9 @@ pub(super) fn infer_between(
 ) {
     let data_type = column_expr_type(expr, field_types)
         .or_else(|| bare_column_type([low, high], field_types))
-        .map(compared_type);
+        .cloned()
+        .or_else(|| calculated_type([expr, low, high], field_types, catalog, oids))
+        .map(|data_type| compared_type(&data_type));
     if let Some(data_type) = data_type {
         oids.without_context_demands(|oids| {
             for operand in [expr, low, high] {
@@ -182,13 +185,18 @@ pub(super) fn infer_in_list(
         .filter(|value| !matches!(value, ast::Expr::Column(_)))
         .count()
         > 1;
-    let data_type =
-        column_expr_type(expr, field_types).or_else(|| bare_column_type(values, field_types));
+    let data_type = column_expr_type(expr, field_types)
+        .or_else(|| bare_column_type(values, field_types))
+        .cloned()
+        .or_else(|| {
+            let operands = std::iter::once(expr).chain(values);
+            calculated_type(operands, field_types, catalog, oids)
+        });
     if let Some(data_type) = data_type {
         let data_type = if list {
             data_type.flattened().clone()
         } else {
-            compared_type(data_type)
+            compared_type(&data_type)
         };
         for operand in std::iter::once(expr).chain(values) {
             oids.without_context_demands(|oids| {

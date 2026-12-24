@@ -166,6 +166,16 @@ A parameter sent without a type takes the type PostgreSQL 18.6 gives it beside a
 
 An `oid` parameter in text format, and a `reg*` parameter written in digits, are read as numbers. A `reg*` parameter given as a name in text format is not resolved: cast it in SQL (`$1::regclass`). Composite columns do not type a parameter.
 
+## Parameters beside calculations and dates
+
+A parameter sent without a type also takes the type PostgreSQL 18.6 gives it beside a calculation (an operator, a function, `CASE` or a scalar subquery), in queries and writes. A declared type is kept.
+
+- `v + 1 = $1` gives the type of `v + 1`, `f + n > $1` `double precision`, `count(*) = $1` `bigint`, and `(v + 1) * $1` the number type of `v + 1`. `abs` keeps the type of its argument here.
+- In date, time and interval arithmetic the operator decides: `timestamp + $1`, `timestamptz + $1` and `time + $1` take `interval`; `date - $1`, `time - $1` and `timestamp - $1` take the other operand's type; `interval + $1` and `interval - $1` take `interval`; `interval * $1`, `interval / $1` and `time * $1` take `double precision`. `date + $1` is ambiguous in PostgreSQL; Cassie keeps the column's type.
+- In a write, `column ^ $1` is `double precision`, or `numeric` beside a `numeric`.
+
+A parameter that is a function argument, as in `abs($1)` or `mod(v, $1)`, is not typed by these rules. A calculation that reads a column of an outer query, or has a quoted literal as an operand of arithmetic, does not type a parameter either. Cassie does not execute `time * double precision`.
+
 ## Function parameter inference
 
 Unknown wire parameter OIDs 0 and 705 resolve to TEXT for `lower($1)`,

@@ -44,13 +44,17 @@ Use this order for feature close-out:
 
 ```sh
 cargo build --locked
-cargo test --locked
+cargo test --locked -p <package> --test <suite> <filter>   # the affected tests
+cargo test --locked -p cassie-e2e --test everyday_queries
 cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 cargo fmt --all -- --check
 cntryl-tools validate-tests -f <path>
 ```
 
 Run `cntryl-tools validate-tests -f <path>` for every touched test file.
+
+GitHub runs every other test suite on the pull request. That run on the final
+head decides; a full local `cargo test --locked` is optional.
 
 ## Feature Checklist
 

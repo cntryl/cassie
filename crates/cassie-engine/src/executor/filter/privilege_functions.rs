@@ -6,6 +6,7 @@ use crate::catalog::{
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use crate::types::ObjectIdKind;
 use cassie_binder::BindingContext;
+use cassie_core::catalog::quoted_legacy_role_name;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
 
@@ -137,7 +138,10 @@ fn parse_privileges(
 
 fn explicit_role(catalog: &Catalog, name: &str) -> Result<RoleMeta, QueryError> {
     let normalized = normalize_role_name(name);
-    catalog.get_role(&normalized).ok_or_else(|| {
+    let stored = catalog
+        .get_role(&normalized)
+        .or_else(|| catalog.get_role(&quoted_legacy_role_name(&normalized)));
+    stored.ok_or_else(|| {
         QueryError::Cassie(CassieError::CatalogObjectNotFound {
             kind: CatalogObjectKind::Role,
             name: normalized,
@@ -152,7 +156,7 @@ fn current_role(catalog: &Catalog, session: &CassieSession) -> Result<RoleMeta, 
     session
         .catalog_role(catalog)
         .or_else(|| {
-            (!session.uses_aws_iam() && session.user.eq_ignore_ascii_case("root"))
+            (!session.uses_aws_iam() && session.user == "root")
                 .then(|| RoleMeta::bootstrap_admin("root", None))
         })
         .ok_or_else(|| {

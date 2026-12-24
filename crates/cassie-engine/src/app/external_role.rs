@@ -55,7 +55,9 @@ impl Cassie {
         expires_at: u64,
     ) -> Result<Arc<ExternalRoleAuthority>, CassieError> {
         PublicationControlScope::check_current()?;
-        let stored = self.lookup_role(role)?.ok_or(CassieError::Unauthorized)?;
+        let stored = self
+            .find_login_role(role)?
+            .ok_or(CassieError::Unauthorized)?;
         if stored.is_admin || stored.object_id == 0 || stored.name == self.auth_user {
             return Err(CassieError::Unauthorized);
         }

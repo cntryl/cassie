@@ -21,11 +21,17 @@ mod ddl_cancellation;
 #[path = "pgwire_extended/ddl/extended_ddl_forms.rs"]
 mod extended_ddl_forms;
 
+#[path = "pgwire_extended/ddl/quoted_schema_names.rs"]
+mod quoted_schema_names;
+
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;
+
+#[path = "pgwire_extended/catalogs/psql_list_commands.rs"]
+mod psql_list_commands;
 
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
@@ -73,6 +79,15 @@ mod quoted_grant_targets;
 
 #[path = "pgwire_extended/security/with_query_privileges.rs"]
 mod with_query_privileges;
+
+#[path = "pgwire_extended/security/role_names.rs"]
+mod role_names;
+
+#[path = "pgwire_extended/security/prepare_privileges.rs"]
+mod prepare_privileges;
+
+#[path = "pgwire_extended/security/grant_forms.rs"]
+mod grant_forms;
 
 #[path = "pgwire_extended/protocol/statement_visibility.rs"]
 mod statement_visibility;

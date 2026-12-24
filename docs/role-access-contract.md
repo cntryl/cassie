@@ -9,18 +9,50 @@ privileges. `SET ROLE`, role membership, `PUBLIC` grants, grant options,
 ownership changes, row-level security, routines, sequences and default
 privileges are outside this profile and reject deterministically.
 
+### Role names
+
+A role name is read as PostgreSQL reads an identifier. Quotes only delimit a
+name and keep its spelling, so `"Reader"` and `reader` are two roles; an
+unquoted name is folded to lower case. A client that logs in with capitals
+reaches the role of the lower-case name when no role has the spelling it sent,
+as it did before.
+
+Versions before #2134 stored a quoted name in lower case with its quotes, so
+`CREATE ROLE "MixedRole"` made a role called `"mixedrole"`. Those records are
+not rewritten. Login, `GRANT`, `REVOKE`, `ALTER ROLE`, `DROP ROLE` and the
+`has_*_privilege` functions find such a role by its name without the quotes
+when no role of that exact name exists, and by the stored spelling with its
+quotes, as before. `pg_roles` and `current_user` show the stored spelling.
+`CREATE ROLE` refuses a name that a stored quoted role already answers to.
+Where both `"lower"` and `lower` exist, `lower` is only the unquoted record and
+the old one keeps its quotes; neither gets the other's password or privileges.
+To give an old role its plain name, drop it and create it again, then grant its
+privileges again.
+
 The selected privileges are database CONNECT, schema USAGE, and table SELECT,
-INSERT, UPDATE and DELETE. A GRANT or REVOKE names one role and one schema or
-table target; one statement may list several of the selected privileges for
-that target. Multi-target statements and unselected privilege names reject
-before publication. Database CONNECT remains in `RoleMeta`.
+INSERT, UPDATE and DELETE. A GRANT or REVOKE names one role and one of these
+targets:
+
+- one schema, `ON SCHEMA s`;
+- one or more tables, with or without the word `TABLE`: `ON [TABLE] a, b`;
+- every table of one or more schemas, `ON ALL TABLES IN SCHEMA s, t`. It
+  covers the tables that exist when the statement runs, not later ones, views
+  or materialized views.
+
+One statement may list several of the selected privileges, or say
+`ALL [PRIVILEGES]` for every selected privilege of the target (SELECT, INSERT,
+UPDATE and DELETE on tables; USAGE on a schema). All grant records that a
+statement changes are written in one Schema-family transaction; a missing
+table or schema refuses the statement before anything changes. Several roles,
+`PUBLIC`, `WITH GRANT OPTION`, other object kinds and unselected privilege
+names reject before publication. Database CONNECT remains in `RoleMeta`.
 
 Object grants use separate typed grant records in Cassie's existing Midge
 Schema-family metadata. A record identifies one grantee role, the database's
 stable physical family, one privilege target and its selected privilege set.
 Use stable role, namespace and relation identities where the catalog already
-provides them; names remain display values. Updating one role/target grant is a
-single-record Midge write. It does not span database families or add a storage
+provides them; names remain display values. A statement writes its role/target records in
+one Midge transaction. It does not span database families or add a storage
 abstraction. Startup hydrates the records into the in-memory catalog; GRANT and
 REVOKE update that catalog only after the Midge commit succeeds.
 
@@ -45,7 +77,9 @@ grant-cleanup boundary and do not qualify #833's broader acceptance.
 The role authenticated at connection startup remains the authorization
 principal for the session. Direct grants are checked at statement admission,
 including prepared Bind/Execute, pgwire COPY and every supported query or DML
-path. Schema USAGE is required to resolve relations in that schema. A table
+path. SQL `PREPARE` and `DECLARE CURSOR` check the privileges of their
+statement before anything is described, as `Parse` does; PostgreSQL checks a
+prepared statement only when it runs. Schema USAGE is required to resolve relations in that schema. A table
 operation requires its matching table privilege. SELECT is also required when
 the statement reads existing target-column values: UPDATE or DELETE predicates,
 assignments, sources, subqueries and returned target columns; INSERT query

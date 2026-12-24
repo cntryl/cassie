@@ -236,7 +236,7 @@ impl Cassie {
             return Err(CassieError::Unauthorized);
         }
 
-        if let Some(role) = self.lookup_role(&normalized)? {
+        if let Some(role) = self.find_login_role(&normalized)? {
             Self::validate_role_credentials(&role, password, allow_passwordless, hashes.dummy)?;
             let database = database.unwrap_or_else(|| self.default_database.clone());
             self.ensure_database_exists(&database)?;
@@ -294,7 +294,7 @@ impl Cassie {
         hashes: &PreparedAuthenticationHashes<'_>,
     ) -> Result<AuthenticatedPrincipal, CassieError> {
         let bootstrap_user = normalize_role_name(&self.auth_user);
-        if normalized_user != bootstrap_user {
+        if !normalized_user.eq_ignore_ascii_case(&bootstrap_user) {
             let candidate = password_candidate(password);
             let _ = verify_password(hashes.dummy, &candidate);
             return Err(CassieError::Unauthorized);

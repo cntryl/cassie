@@ -183,3 +183,43 @@ fn should_keep_the_hidden_identity_in_a_write_without_a_declared_id() {
     // Assert
     assert_eq!(left, "200");
 }
+
+#[test]
+fn should_read_the_hidden_identity_of_the_target_in_a_joined_write() {
+    // Arrange
+    // PostgreSQL has no such name; Cassie reads the row identity, as a SELECT does.
+    let cases = [
+        ("DELETE FROM child WHERE child.id IN (SELECT c.id FROM child c WHERE w = 100)", "200"),
+        ("DELETE FROM child WHERE id IS NOT NULL AND w IN (SELECT 100)", "200"),
+        ("DELETE FROM child WHERE w = 100 AND EXISTS (SELECT 1 FROM keys WHERE k = 1 AND child.id IS NOT NULL)", "200"),
+        ("DELETE FROM child USING keys WHERE child.id IS NOT NULL AND id IS NOT NULL AND k = 1 AND w = 100", "200"),
+        ("UPDATE child SET w = 1 WHERE id IN (SELECT id FROM child WHERE w = 100)", "1 200"),
+        ("UPDATE child SET w = length(id) WHERE parent_id IN (SELECT 1)", "36 200"),
+    ];
+
+    // Act
+    let actual = cases.map(|(statement, _)| {
+        (
+            statement,
+            run(statement, "SELECT w FROM child ORDER BY w").1,
+        )
+    });
+
+    // Assert
+    assert_eq!(
+        actual,
+        cases.map(|(statement, left)| (statement, left.to_owned()))
+    );
+}
+
+#[test]
+fn should_return_the_hidden_identity_of_a_row_a_joined_write_changed() {
+    // Arrange
+    let statement = "UPDATE child SET w = 1 WHERE parent_id IN (SELECT 1) RETURNING length(id)";
+
+    // Act
+    let (returned, _) = run(statement, "SELECT w FROM child");
+
+    // Assert
+    assert_eq!(returned, "36");
+}

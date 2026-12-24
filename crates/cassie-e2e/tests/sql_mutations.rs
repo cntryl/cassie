@@ -119,8 +119,14 @@ mod with_names_in_writes;
 #[path = "sql_mutations/dml/outer_id_in_writes.rs"]
 mod outer_id_in_writes;
 
+#[path = "sql_mutations/dml/outer_aggregate_writes.rs"]
+mod outer_aggregate_writes;
+
 #[path = "sql_mutations/dml/case_twin_outer_writes.rs"]
 mod case_twin_outer_writes;
+
+#[path = "sql_mutations/dml/aliased_returning_writes.rs"]
+mod aliased_returning_writes;
 
 #[path = "sql_mutations/sequences/drop_column_owned_sequence.rs"]
 mod drop_column_owned_sequence;

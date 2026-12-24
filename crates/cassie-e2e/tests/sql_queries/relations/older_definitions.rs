@@ -46,14 +46,14 @@ impl Drop for Directory {
 }
 
 /// Rewrites the record of the view `name` as an earlier version wrote it.
-fn age_view(cassie: &Cassie, name: &str) {
+pub(super) fn age_view(cassie: &Cassie, name: &str) {
     let mut view = cassie.catalog.get_view(name).expect("view");
     view.definition_semantics_version = EARLIER_VERSION;
     cassie.midge.put_view(&view).expect("store an earlier view");
     cassie.catalog.register_view(view);
 }
 
-fn age_projection(cassie: &Cassie, name: &str) {
+pub(super) fn age_projection(cassie: &Cassie, name: &str) {
     let mut metadata = cassie
         .catalog
         .get_materialized_projection(name)
@@ -91,7 +91,7 @@ fn age_function(cassie: &Cassie, name: &str) {
     cassie.catalog.register_function(function);
 }
 
-fn age_procedure(cassie: &Cassie, name: &str) {
+pub(super) fn age_procedure(cassie: &Cassie, name: &str) {
     let procedure = cassie.catalog.get_procedure(name).expect("procedure");
     let procedure: cassie::catalog::ProcedureMeta =
         serde_json::from_value(without_version(&procedure)).expect("earlier procedure");
@@ -102,18 +102,18 @@ fn age_procedure(cassie: &Cassie, name: &str) {
     cassie.catalog.register_procedure(procedure);
 }
 
-fn create_views(fixture: &SqlFixture, views: &[(&str, &str)]) {
+pub(super) fn create_views(fixture: &SqlFixture, views: &[(&str, &str)]) {
     for (name, query) in views {
         let sql = format!("CREATE VIEW {name} AS {query}");
         fixture.execute(&sql).expect(&sql);
     }
 }
 
-fn state(fixture: &SqlFixture, sql: &str) -> &'static str {
+pub(super) fn state(fixture: &SqlFixture, sql: &str) -> &'static str {
     fixture.error(sql).descriptor().sql_state
 }
 
-fn ints(values: &[i64]) -> Vec<Vec<Value>> {
+pub(super) fn ints(values: &[i64]) -> Vec<Vec<Value>> {
     values
         .iter()
         .copied()

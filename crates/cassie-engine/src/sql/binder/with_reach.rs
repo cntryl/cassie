@@ -139,10 +139,9 @@ pub(super) fn prepare(
     }
     let definitions = Definitions::new(list);
     let main = statement_reads(statement, &definitions.list);
-    let merges = matches!(statement, QueryStatement::Merge(_));
-    let unreadable = main.iter().find(|read| {
-        !definitions.copyable[read.index] && (!read.backed || (merges && read.in_source))
-    });
+    let unreadable = main
+        .iter()
+        .find(|read| !definitions.copyable[read.index] && !read.backed);
     if let Some(read) = unreadable {
         return Err(definitions.refuse(read.index, UNREADABLE));
     }

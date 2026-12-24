@@ -16,7 +16,7 @@ const REVOKE: &str = "REVOKE UPDATE, DELETE ON TABLE held FROM row_writer";
 /// Writes that need row 1 of `held`, with the value it holds afterwards when
 /// the owner rolls back (`v` was 1) and when it commits (`v` is 100). `None`
 /// stands for a deleted row.
-const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
+const WRITES: [(&str, Option<&str>, Option<&str>); 6] = [
     (
         "UPDATE held SET v = v + 10 WHERE id = 1",
         Some("11"),
@@ -37,6 +37,12 @@ const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
     ),
     (
         "UPDATE held SET v = held.v + s.v FROM source s WHERE s.id = held.id RETURNING held.*",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "INSERT INTO held VALUES (1, 50) ON CONFLICT (id) DO UPDATE \
+         SET v = (SELECT held.v + source.v FROM source WHERE source.id = held.id)",
         Some("10"),
         Some("109"),
     ),

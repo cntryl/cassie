@@ -284,6 +284,20 @@ impl Catalog {
         }
     }
 
+    /// Forgets the domain of a column that was given another type, so the
+    /// domain's default and checks no longer apply to it.
+    pub fn clear_collection_field_domain(&self, collection: &str, field: &str) {
+        let mut schemas = self.state.schemas().write();
+        let cleared = schemas
+            .get_mut(collection)
+            .and_then(|schema| schema.fields.iter_mut().find(|entry| entry.name == field))
+            .and_then(|entry| entry.domain.take());
+        drop(schemas);
+        if cleared.is_some() {
+            self.bump_version();
+        }
+    }
+
     /// Removes every domain of `database` from the catalog (database drop).
     pub fn unregister_domain_types_for_database(&self, database: &str) {
         self.state

@@ -92,6 +92,7 @@ fn should_answer_the_list_commands_of_psql() {
     let expected = (
         vec![
             vec![text("app"), text("root")],
+            vec![text("cassie_graph"), text("root")],
             vec![text("public"), text("root")],
         ],
         vec![vec![

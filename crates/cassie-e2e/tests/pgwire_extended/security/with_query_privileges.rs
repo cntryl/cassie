@@ -317,7 +317,7 @@ fn should_refuse_a_data_modifying_query_without_its_write_privilege() {
 #[test]
 fn should_run_a_prepared_with_query_for_a_role() {
     // Arrange
-    let sql = "WITH s AS (SELECT id, v FROM source) SELECT v FROM s WHERE id = $1";
+    let sql = "WITH s AS (SELECT id, v FROM source) SELECT v FROM s WHERE id = $1::int";
     let expected = vec![vec![Some("300".to_owned())]];
 
     // Act

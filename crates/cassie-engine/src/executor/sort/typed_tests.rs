@@ -28,6 +28,7 @@ fn order() -> Vec<OrderExpr> {
         expr: Expr::Column("n".into()),
         direction: SortDirection::Asc,
         nulls: Some(NullsOrder::First),
+        position: None,
     }]
 }
 
@@ -443,6 +444,7 @@ fn should_keep_qualified_input_order_separate_from_projected_alias() {
         expr: Expr::Column("p.score".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let projection = vec![SelectItem::Expr {
         expr: Expr::Column("p.payload".into()),

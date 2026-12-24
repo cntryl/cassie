@@ -1,9 +1,11 @@
 use super::{Expr, OrderExpr, SelectItem, SqlError};
+use crate::ast::OrderPosition;
 
 /// Rewrites each `ORDER BY <integer>` item to the output column at that
 /// 1-based position of `projection`, as PostgreSQL does. Any other ORDER BY
-/// expression is left unchanged, and so is a position that the binder has to
-/// resolve: one at or after a `*`, or one whose column another item's alias hides.
+/// expression is left unchanged. A position that the binder has to resolve, one
+/// at or after a `*` or one whose column another item's alias hides, is kept as
+/// a position, so that no constant item is taken for one later.
 ///
 /// # Errors
 ///
@@ -47,11 +49,11 @@ pub(super) fn resolve_order_ordinals(
                 return Ok(item);
             };
             if wildcard_columns.is_empty() && reaches_wildcard(position, projection) {
-                return Ok(item);
+                return Ok(positional(item, position));
             }
             let expr = output_column_at(position, projection, wildcard_columns)?;
             if !ordinal_survives_alias_capture(position, &expr, projection) {
-                return Ok(item);
+                return Ok(positional(item, position));
             }
             Ok(OrderExpr { expr, ..item })
         })
@@ -60,18 +62,34 @@ pub(super) fn resolve_order_ordinals(
 
 /// The compound sorter sees the output tuple after both operands have run.
 /// Keep validated positions instead of substituting a first-operand expression.
-pub(super) fn validate_set_order_ordinals(
-    order: &[OrderExpr],
+///
+/// # Errors
+///
+/// Returns an error when a position is outside the select list.
+pub(super) fn resolve_set_order_ordinals(
+    order: Vec<OrderExpr>,
     projection: &[SelectItem],
-) -> Result<(), SqlError> {
-    for item in order {
-        if let Expr::IntegerLiteral(position) = item.expr {
+) -> Result<Vec<OrderExpr>, SqlError> {
+    order
+        .into_iter()
+        .map(|item| {
+            let Expr::IntegerLiteral(position) = item.expr else {
+                return Ok(item);
+            };
             if !reaches_wildcard(position, projection) {
                 output_column_at(position, projection, &[])?;
             }
-        }
+            Ok(positional(item, position))
+        })
+        .collect()
+}
+
+/// `item` as the place in the output that it was written as.
+fn positional(item: OrderExpr, position: i64) -> OrderExpr {
+    OrderExpr {
+        position: Some(OrderPosition::Written(position)),
+        ..item
     }
-    Ok(())
 }
 
 /// ORDER BY column references resolve to the first select-list alias with

@@ -6,8 +6,12 @@
 //! A position stands for one output column, while a bare name in `ORDER BY`
 //! stands for the output of that name. So where another output takes the name of
 //! the column at a position, the position reads it behind a relation of the source.
+//!
+//! A position is resolved here once. What stands for it is then an expression,
+//! or a place in the result that the sort reads; neither is a position again.
 
 use super::{Catalog, CteScope, Expr, HashSet, QuerySource, SelectItem, SelectStatement};
+use crate::sql::ast::OrderPosition;
 use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
@@ -32,6 +36,13 @@ fn is_row_identity(name: &str) -> bool {
 /// The output columns of a query that has a position to resolve.
 pub(super) struct Outputs(Vec<Output>);
 
+/// What a key reads for the output column that its position counts to.
+enum Key {
+    Expression(Expr),
+    /// The column at this index of the result, which no expression names.
+    Output(usize),
+}
+
 /// The output columns of `select` when it has a position to resolve. Call this
 /// while each `*` still stands in its list.
 pub(super) fn written(
@@ -42,7 +53,7 @@ pub(super) fn written(
     if !select
         .order
         .iter()
-        .any(|order| matches!(order.expr, Expr::IntegerLiteral(_)))
+        .any(|order| matches!(order.position, Some(OrderPosition::Written(_))))
     {
         return Ok(None);
     }
@@ -115,7 +126,7 @@ impl Outputs {
             .collect::<Vec<_>>();
         let mut order = std::mem::take(&mut select.order);
         for item in &mut order {
-            let Expr::IntegerLiteral(position) = item.expr else {
+            let Some(OrderPosition::Written(position)) = item.position else {
                 continue;
             };
             let index = usize::try_from(position)
@@ -123,23 +134,29 @@ impl Outputs {
                 .and_then(|position| position.checked_sub(1))
                 .and_then(|position| shown.get(position).copied())
                 .ok_or_else(|| not_in_list(position))?;
-            item.expr = if set {
-                Expr::IntegerLiteral(i64::try_from(index + 1).unwrap_or(i64::MAX))
-            } else {
-                self.expression(index, select, fields)?
-            };
+            if set {
+                item.position = Some(OrderPosition::Output(index));
+                continue;
+            }
+            match self.key(index, select, fields)? {
+                Key::Expression(expr) => {
+                    item.expr = expr;
+                    item.position = None;
+                }
+                Key::Output(at) => item.position = Some(OrderPosition::Output(at)),
+            }
         }
         select.order = order;
         Ok(())
     }
 
-    /// The expression that orders by the output column `index`.
-    fn expression(
+    /// What orders by the output column `index`.
+    fn key(
         &self,
         index: usize,
         select: &mut SelectStatement,
         fields: &HashSet<String>,
-    ) -> Result<Expr, CassieError> {
+    ) -> Result<Key, CassieError> {
         let output = &self.0[index];
         // Lowering either spells out every `*` or leaves the list as written.
         let spelled_out =
@@ -147,23 +164,19 @@ impl Outputs {
         if let (false, Some(name)) = (spelled_out, &output.starred) {
             let items = &select.projection;
             let name = plain_name(name, &select.source, items);
-            return source_column(&name, items, items.len(), fields);
+            return source_column(&name, items, items.len(), fields).map(Key::Expression);
         }
         let at = if spelled_out { index } else { output.item };
         if let Some(SelectItem::WindowFunction { function, alias }) = select.projection.get_mut(at)
         {
             alias.get_or_insert_with(|| function.name.clone());
         }
-        item_expression(at, &select.projection, fields)
+        item_key(at, &select.projection, fields)
     }
 }
 
-/// The expression that orders by the item `at` of a bound list.
-fn item_expression(
-    at: usize,
-    items: &[SelectItem],
-    fields: &HashSet<String>,
-) -> Result<Expr, CassieError> {
+/// What orders by the item `at` of a bound list.
+fn item_key(at: usize, items: &[SelectItem], fields: &HashSet<String>) -> Result<Key, CassieError> {
     let item = items.get(at).ok_or_else(hidden_column)?;
     // The alias of the item, when no other item has it too.
     let own_alias = alias_of(item)
@@ -175,18 +188,19 @@ fn item_expression(
             expr: Expr::Column(name),
             ..
         } => match own_alias.filter(|_| is_taken(name, items, at)) {
-            Some(alias) => Ok(Expr::Column(alias)),
-            None => source_column(name, items, at, fields),
+            Some(alias) => Ok(Key::Expression(Expr::Column(alias))),
+            None => source_column(name, items, at, fields).map(Key::Expression),
         },
-        SelectItem::Function { function, .. } => {
-            Ok(own_alias.map_or_else(|| Expr::Function(Box::new(function.clone())), Expr::Column))
-        }
-        SelectItem::Expr { expr, .. } => Ok(own_alias.map_or_else(|| expr.clone(), Expr::Column)),
-        // The sort reads a window result by its place in the list.
-        SelectItem::WindowFunction { .. } => Ok(own_alias.map_or_else(
-            || Expr::IntegerLiteral(i64::try_from(at + 1).unwrap_or(i64::MAX)),
-            Expr::Column,
+        SelectItem::Function { function, .. } => Ok(Key::Expression(
+            own_alias.map_or_else(|| Expr::Function(Box::new(function.clone())), Expr::Column),
         )),
+        SelectItem::Expr { expr, .. } => Ok(Key::Expression(
+            own_alias.map_or_else(|| expr.clone(), Expr::Column),
+        )),
+        // The sort reads a window result by its place in the list.
+        SelectItem::WindowFunction { .. } => Ok(own_alias.map_or(Key::Output(at), |alias| {
+            Key::Expression(Expr::Column(alias))
+        })),
         SelectItem::Wildcard => Err(hidden_column()),
     }
 }

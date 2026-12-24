@@ -36,6 +36,7 @@ fn should_retain_bit_sort_key_at_measured_budget() {
         expr: Expr::Column("b".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {
@@ -87,6 +88,7 @@ fn should_preserve_search_lineage_error_before_bit_key_building() {
         expr: Expr::Column("b".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

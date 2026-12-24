@@ -34,6 +34,7 @@ fn should_build_extreme_bound_tie_with_owned_sort_key_at_measured_budget() {
         expr: Expr::IntegerLiteral(1),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

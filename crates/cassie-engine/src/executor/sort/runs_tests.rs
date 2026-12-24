@@ -36,6 +36,7 @@ fn sort(
         expr: Expr::Column("key".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

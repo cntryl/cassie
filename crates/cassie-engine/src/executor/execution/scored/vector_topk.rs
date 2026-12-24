@@ -809,6 +809,7 @@ mod tests {
                 expr: Expr::Function(Box::new(distance(Expr::StringLiteral("[1,0,0]".into())))),
                 direction: SortDirection::Asc,
                 nulls: None,
+                position: None,
             }],
             limit: Some(Expr::IntegerLiteral(1)),
             offset: None,

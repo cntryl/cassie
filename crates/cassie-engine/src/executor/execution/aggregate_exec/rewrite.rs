@@ -43,12 +43,13 @@ pub(in crate::executor::execution) fn rewrite_aggregate_order(
     order
         .iter()
         .map(|order| {
-            let expr = crate::executor::sort::alias_expr(&order.expr, projection)
+            let expr = crate::executor::sort::key_expr(order, projection)
                 .unwrap_or_else(|| order.expr.clone());
             OrderExpr {
                 expr: rewrite_aggregate_expr(&expr, group_by),
                 direction: order.direction.clone(),
                 nulls: order.nulls,
+                position: order.position,
             }
         })
         .collect()

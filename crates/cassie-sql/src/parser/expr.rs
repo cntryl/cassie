@@ -704,6 +704,7 @@ pub(super) fn parse_order_by(raw: &str) -> Result<Vec<OrderExpr>, SqlError> {
             expr: parse_expression(expr)?,
             direction,
             nulls,
+            position: None,
         });
     }
     Ok(items)

@@ -34,6 +34,7 @@ fn should_share_a_long_prior_alias_when_a_window_reads_its_rows() {
             expr: Expr::Column("n".into()),
             direction: SortDirection::Asc,
             nulls: None,
+            position: None,
         }],
         frame: None,
     };

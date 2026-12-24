@@ -51,11 +51,12 @@ pub(super) fn prepare_row_subqueries(
         .collect()
 }
 
+/// The names the relations of `select` itself are known by, as they are spelled.
 fn select_inner_qualifiers(select: &SelectStatement) -> HashSet<String> {
     let mut inner = HashSet::new();
     source_qualifiers(&select.source, &mut inner);
     for cte in &select.ctes {
-        inner.insert(crate::sql::cte_identity::folded_qualifier(&cte.name));
+        inner.insert(crate::catalog::canonical_identifier_component(&cte.name));
     }
     inner
 }
@@ -75,12 +76,10 @@ fn select_references_outer(
                 return false;
             };
             if column.is_qualified() {
-                let qualifier = column
-                    .lookup_key()
-                    .strip_suffix(&format!(".{}", column.field_lookup_key()))
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                !holds(inner, &qualifier) && holds(outer, &qualifier)
+                // Only a name spelled alike is certainly inner: the row decides
+                // between names that differ in case when it is substituted.
+                let qualifier = written_qualifier(&column);
+                !spells(inner, &qualifier) && holds(outer, &qualifier)
             } else {
                 bare_outer
             }
@@ -108,10 +107,26 @@ fn select_references_outer(
         .any(references)
 }
 
-/// Whether `qualifiers` has `qualifier`, quoted or not.
-fn holds(qualifiers: &HashSet<String>, qualifier: &str) -> bool {
+/// The qualifier of `column` as it is spelled.
+fn written_qualifier(column: &crate::sql::ColumnIdentifierPath) -> String {
+    let key = column.namespace_key();
+    key.strip_suffix(&format!(".{}", column.field_lookup_key()))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Whether `qualifiers` has `qualifier` as it is spelled, quoted or not.
+fn spells(qualifiers: &HashSet<String>, qualifier: &str) -> bool {
     let bare = qualifier.trim_matches('"');
     qualifiers.iter().any(|name| name.trim_matches('"') == bare)
+}
+
+/// Whether `qualifiers` has `qualifier` in any case.
+fn holds(qualifiers: &HashSet<String>, qualifier: &str) -> bool {
+    let bare = qualifier.trim_matches('"');
+    qualifiers
+        .iter()
+        .any(|name| name.trim_matches('"').eq_ignore_ascii_case(bare))
 }
 
 /// The statements that are run for each target row.
@@ -218,11 +233,7 @@ pub(super) fn evaluate_row_subquery(
 }
 
 fn substitute_select(select: &mut SelectStatement, outer: &BatchRow, params: &mut Vec<Value>) {
-    let mut inner = HashSet::new();
-    source_qualifiers(&select.source, &mut inner);
-    for cte in &select.ctes {
-        inner.insert(crate::sql::cte_identity::folded_qualifier(&cte.name));
-    }
+    let inner = select_inner_qualifiers(select);
     let bare_outer = matches!(select.source, QuerySource::SingleRow);
     let context = Substitution {
         outer,
@@ -281,17 +292,17 @@ fn output_label(name: &str) -> String {
 fn source_qualifiers(source: &QuerySource, out: &mut HashSet<String>) {
     match source {
         QuerySource::Collection(name) => {
-            out.insert(crate::catalog::local_name(name).to_ascii_lowercase());
-            out.insert(name.to_string().to_ascii_lowercase());
+            out.insert(crate::catalog::local_name(name));
+            out.insert(name.to_string());
         }
         QuerySource::Cte(name) => {
-            out.insert(crate::sql::cte_identity::folded_qualifier(name));
+            out.insert(crate::catalog::canonical_identifier_component(name));
         }
         QuerySource::TableFunction { name, .. } => {
-            out.insert(name.to_ascii_lowercase());
+            out.insert(name.clone());
         }
         QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
-            out.insert(alias.to_ascii_lowercase());
+            out.insert(alias.clone());
         }
         QuerySource::TableSample { source, .. } => source_qualifiers(source, out),
         QuerySource::Join { left, right, .. } => {
@@ -361,16 +372,27 @@ impl Substitution<'_> {
     fn outer_value(&self, name: &str) -> Option<Value> {
         let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
         if column.is_qualified() {
-            let field = column.field_lookup_key();
-            let lookup = column.lookup_key();
-            let qualifier = lookup.strip_suffix(&format!(".{field}"))?;
-            if holds(self.inner, &qualifier.to_ascii_lowercase()) {
+            // A relation spelled alike decides before one that differs only in
+            // case, inside the subquery first.
+            let qualifier = written_qualifier(&column);
+            if spells(self.inner, &qualifier)
+                || (holds(self.inner, &qualifier) && !self.outer_spells(&qualifier))
+            {
                 return None;
             }
         } else if !self.bare_outer {
             return None;
         }
         self.outer.get(name).cloned()
+    }
+
+    fn outer_spells(&self, qualifier: &str) -> bool {
+        let bare = qualifier.trim_matches('"');
+        self.outer.entries().iter().any(|(entry, _)| {
+            entry
+                .rsplit_once('.')
+                .is_some_and(|(written, _)| written.trim_matches('"') == bare)
+        })
     }
 }
 

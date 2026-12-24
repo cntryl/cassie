@@ -520,14 +520,18 @@ pub(super) fn schema_field_type(schema: &Schema, name: &str) -> Option<DataType>
     }
     let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     let field_key = column.field_lookup_key();
+    // A relation spelled alike comes before one that differs only in case.
     schema
         .fields
         .iter()
-        .find(|field| {
-            column.is_qualified()
-                && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(|candidate| {
-                    candidate.is_qualified() && candidate.lookup_key() == column.lookup_key()
-                })
+        .find(|field| column.is_qualified() && field.name == name)
+        .or_else(|| {
+            schema.fields.iter().find(|field| {
+                column.is_qualified()
+                    && crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(|candidate| {
+                        candidate.is_qualified() && candidate.lookup_key() == column.lookup_key()
+                    })
+            })
         })
         .or_else(|| {
             schema.fields.iter().find(|field| {

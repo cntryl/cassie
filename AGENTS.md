@@ -76,7 +76,9 @@ cargo test --locked should_reuse_cached_plan_arc
 cntryl-tools validate-tests -f <path>
 ```
 
-**Required order**: `cargo build` → `cargo test --locked` → `cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic` → `cargo fmt --all -- --check` → `cntryl-tools validate-tests -f <path>`
+**Local check**, in this order: `cargo build` → the affected tests, new ones first without the fix and then with it → `cargo test --locked -p cassie-e2e --test everyday_queries` → `cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic` → `cargo fmt --all -- --check` → `cntryl-tools validate-tests -f <path>`
+
+**Full test run**: GitHub runs every test suite except `everyday_queries` on every pull request, and that run on the final head decides. A full local `cargo test --locked` is optional. `everyday_queries` stays in the local check because `ci.yml` does not run it.
 
 ## Configuration
 
@@ -219,9 +221,10 @@ Follow [the assembly-line runbook](docs/agent-assembly-line.md) and use
   code, run the combined Cargo gate, or declare code defect-free.
 - `assembler` is the only integration and compilation owner. It collects the
   related changes into one branch and one PR, owns shared registrations and
-  inventories, obtains review of the integrated diff, then runs the complete
-  ordered local gate once the batch is frozen. Observed failures return to their
-  owner; affected checks and reviews repeat against the corrected source.
+  inventories, obtains review of the integrated diff, then runs the local check
+  once the batch is frozen and opens the PR for GitHub's full test run. Observed
+  failures return to their owner; affected checks and reviews repeat against the
+  corrected source.
 - A changed head or integration resolution invalidates earlier review for the
   affected diff. Record exact source identities and distinguish source-reviewed,
   locally qualified, hosted-green and merged states. Jev never replaces tests.
@@ -238,7 +241,7 @@ Midge, CI-edit authorization, strict-lint and final-head merge rules still apply
 
 ### Bundling and local validation
 
-Use parallel isolated worktrees for independent coding and one assembler-owned integration branch per selected batch. Bundle related issues when they share implementation context or observable behavior, define each bundle before coding, and collect its changes into a single PR. A child PR may start from its parent branch while the parent is still in review; complete or implement its prerequisites before dependent runtime work. Author focused regressions before each implementation increment, then use source review and Jev for interim validation. By user direction, defer compilation and test execution until substantial changes form a coherent bundle; do not run a separate build or test loop for each small edit. Run the complete validation for each coherent bundle, open its PR against the appropriate parent, and perform adversarial review. Merge in dependency order after final-head checks and review pass. Rebase children as needed, repeat affected validation and review on their final heads, and read back each merged commit and issue closure. Keep build artifacts isolated between worktrees.
+Use parallel isolated worktrees for independent coding and one assembler-owned integration branch per selected batch. Bundle related issues when they share implementation context or observable behavior, define each bundle before coding, and collect its changes into a single PR. A child PR may start from its parent branch while the parent is still in review; complete or implement its prerequisites before dependent runtime work. Author focused regressions before each implementation increment, then use source review and Jev for interim validation. By user direction, defer compilation and test execution until substantial changes form a coherent bundle; do not run a separate build or test loop for each small edit. Run the local check for each coherent bundle, open its PR as a draft against the appropriate parent, and perform adversarial review while GitHub runs the full test suite. Several bundles may have open PRs at the same time. Merge in dependency order after final-head checks and review pass. Rebase children as needed, repeat affected validation and review on their final heads, and read back each merged commit and issue closure. Keep build artifacts isolated between worktrees.
 
 Use source, primary semantic references, and focused Jev judgments during iteration; retain authored regressions for the deferred bundle gate. Jev is the interim reviewer and does not replace the final executable checks or establish that code is defect-free. Preserve existing red/green evidence and label newly authored, unexecuted probes accurately. Avoid repeatedly pushing tiny changes just to wait for GitHub workflows. If an issue is already fixed, verify the acceptance criteria locally and close it with evidence instead of opening a standalone PR that changes no runtime behavior. Track test-latency findings through the backlog and preserve required checks. GitHub Actions should remain enabled; use normal PR workflows for final-head hosted validation after the coherent local bundle is ready.
 
@@ -251,7 +254,7 @@ Required loop:
 5. Make the smallest code change that satisfies the failing test and issue requirements.
 6. Refactor only inside the slice scope and without broadening test coverage opportunistically.
 7. Update docs, diagnostics, benchmarks, or roadmap references required by the slice.
-8. Once substantial changes form a coherent bundle, freeze its source and run validation in the required order: `cargo build` -> `cargo test --locked` -> `cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic` -> `cargo fmt --all -- --check` -> `cntryl-tools validate-tests -f <path>` for touched test files. Fix observed failures and repeat the affected checks without starting new per-edit compile loops.
+8. Once substantial changes form a coherent bundle, freeze its source, run the local check from [Testing](#testing) in its order, and open the PR so that GitHub runs the full test suite. Fix observed failures and repeat the affected checks without starting new per-edit compile loops.
 9. Treat pedantic clippy findings as defects to fix, not lints to mute. Never add `#[allow(clippy::...)]`, never lower lint levels, and never bypass the requirement by narrowing the clippy invocation.
 10. Confirm every acceptance criterion and close-out step is complete.
 11. Commit the completed slice with only the files required for that slice when a commit is requested.

@@ -189,6 +189,41 @@ fn should_sort_a_nested_query_by_a_renamed_column_before_its_limit() {
 }
 
 #[test]
+fn should_pick_the_first_rows_of_a_view() {
+    // Arrange
+    let cases: [Case; 6] = [
+        ("SELECT a FROM seen ORDER BY a DESC LIMIT 1", &[&[40]]),
+        ("SELECT a AS x FROM seen ORDER BY x DESC LIMIT 1", &[&[40]]),
+        (
+            "SELECT s.a FROM seen s ORDER BY s.a LIMIT 2",
+            &[&[10], &[20]],
+        ),
+        ("SELECT id AS x FROM seen ORDER BY x DESC LIMIT 1", &[&[4]]),
+        ("SELECT a FROM seen_keys ORDER BY a DESC LIMIT 1", &[&[40]]),
+        (
+            "SELECT id FROM note WHERE w = (SELECT a FROM seen ORDER BY a DESC LIMIT 1)",
+            &[&[2]],
+        ),
+    ];
+    let fixture = fixture();
+    for sql in [
+        "CREATE VIEW seen AS SELECT id, w AS a FROM note",
+        "CREATE VIEW seen_keys AS SELECT w AS a FROM loose",
+    ] {
+        fixture.execute(sql).expect("view");
+    }
+
+    // Act
+    let actual = cases
+        .iter()
+        .map(|(sql, _)| (*sql, fixture.rows(sql)))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(actual, expected(&cases));
+}
+
+#[test]
 fn should_write_the_value_that_a_renamed_column_sorts_first() {
     // Arrange
     let fixture = fixture();

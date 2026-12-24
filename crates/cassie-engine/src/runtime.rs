@@ -101,6 +101,8 @@ mod time_series_metrics;
 mod vector_filtered_metrics;
 #[path = "runtime/vector_metrics.rs"]
 mod vector_metrics;
+#[path = "runtime/worker_returns.rs"]
+mod worker_returns;
 pub(crate) use vector_filtered_metrics::FilteredVectorWork;
 pub use vector_filtered_metrics::VectorFilteredSnapshot;
 
@@ -210,6 +212,7 @@ pub struct RuntimeState {
     index_feedback_epoch: AtomicU64,
     active_query_permits: AtomicU64,
     query_permit_released: tokio::sync::Notify,
+    worker_returns: worker_returns::WorkerReturns,
     active_operator_workers: Arc<AtomicU64>,
     password_auth_workers: Arc<tokio::sync::Semaphore>,
     rest_blocking_workers: Arc<tokio::sync::Semaphore>,
@@ -262,6 +265,7 @@ impl RuntimeState {
             index_feedback_epoch: AtomicU64::new(0),
             active_query_permits: AtomicU64::new(0),
             query_permit_released: tokio::sync::Notify::new(),
+            worker_returns: worker_returns::WorkerReturns::default(),
             active_operator_workers: Arc::new(AtomicU64::new(0)),
             password_auth_workers,
             rest_blocking_workers,

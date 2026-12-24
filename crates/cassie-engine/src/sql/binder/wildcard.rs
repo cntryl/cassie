@@ -65,7 +65,10 @@ pub(super) fn hidden_identities(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
 ) -> Vec<usize> {
-    let ids = positions(fields, |field| is_legacy_id_column(&field.name));
+    // The rows of a CTE hold the identity under its own name.
+    let ids = positions(fields, |field| {
+        is_legacy_id_column(&field.name) || is_row_identity_column(&field.name)
+    });
     if ids.len() < 2 {
         return Vec::new();
     }
@@ -188,6 +191,24 @@ pub(crate) fn wildcard_output_shape_with_parameters(
         })
         .collect();
     Ok((displayed, carries_identity))
+}
+
+/// The columns that a `*` in the list of `select` stands for, or `None` when
+/// they cannot be told from its source and the CTEs around it.
+pub(super) fn star_fields(
+    select: &SelectStatement,
+    outer: &super::CteScope<'_>,
+    catalog: &Catalog,
+) -> Option<Vec<FieldSchema>> {
+    let outer = outer
+        .iter()
+        .map(|(name, binding)| (name.clone(), binding.row_fields.clone()))
+        .collect();
+    let functions = HashMap::new();
+    let scope = cte_scope(&select.ctes, &outer, catalog, &functions, &[]).ok()?;
+    source_fields(&select.source, &scope, catalog, &functions, &[], None)
+        .ok()
+        .map(hide_shadowed_identity)
 }
 
 fn cte_scope(

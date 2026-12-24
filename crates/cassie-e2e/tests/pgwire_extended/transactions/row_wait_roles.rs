@@ -99,9 +99,23 @@ impl Contended {
 
     /// Runs `write` as the role, after `before`, while an owner holds row 1 of
     /// `table`. Then runs `meanwhile` and ends the owner with `end`. Returns
-    /// the error of the role's transaction and the stored value.
+    /// the error of the role's transaction and the stored values.
     async fn outcome(
         &self,
+        table: &str,
+        (before, write): (&[&str], &str),
+        meanwhile: &[&str],
+        end: &str,
+    ) -> (Option<String>, Rows) {
+        let hold = format!("UPDATE {table} SET v = 100 WHERE id = 1");
+        self.outcome_beside(&hold, table, (before, write), meanwhile, end)
+            .await
+    }
+
+    /// Like `outcome`, with an owner that ran `hold`.
+    async fn outcome_beside(
+        &self,
+        hold: &str,
         table: &str,
         (before, write): (&[&str], &str),
         meanwhile: &[&str],
@@ -117,9 +131,7 @@ impl Contended {
             .await;
         let mut owner = self.fixture.connect().await;
         owner.rows("BEGIN").await;
-        owner
-            .rows(&format!("UPDATE {table} SET v = 100 WHERE id = 1"))
-            .await;
+        owner.rows(hold).await;
         let mut writer = self.fixture.connect_as(ROLE, test_root_password()).await;
         for sql in before {
             writer.rows(sql).await;
@@ -136,7 +148,12 @@ impl Contended {
             let ended = writer.frames("COMMIT").await;
             error = error.or(wire::error_code(&ended));
         }
-        (error, admin.rows(&format!("SELECT v FROM {table}")).await)
+        (
+            error,
+            admin
+                .rows(&format!("SELECT v FROM {table} ORDER BY id"))
+                .await,
+        )
     }
 
     async fn wait_for_the_writer(&self, write: &str) {
@@ -211,6 +228,50 @@ fn should_report_a_conflict_to_a_role_under_repeatable_read() {
 
     // Assert
     assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_finish_the_insert_of_a_role_after_its_wait() {
+    // Arrange
+    let hold = "INSERT INTO held VALUES (7, 1)";
+    let inserts = [
+        "INSERT INTO held VALUES (7, 70)",
+        "INSERT INTO held (id, v) SELECT 7, max(v) + 61 FROM source RETURNING id",
+    ];
+    let duplicate = Some("23505".to_owned());
+    let expected = inserts.map(|insert| {
+        [
+            (
+                insert,
+                (None, [stored(Some("1")), stored(Some("70"))].concat()),
+            ),
+            (
+                insert,
+                (
+                    duplicate.clone(),
+                    [stored(Some("1")), stored(Some("1"))].concat(),
+                ),
+            ),
+        ]
+    });
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for insert in inserts {
+            for end in ["ROLLBACK", "COMMIT"] {
+                let outcome = contended
+                    .outcome_beside(hold, "held", (&[], insert), &[], end)
+                    .await;
+                outcomes.push((insert, outcome));
+            }
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected.concat());
 }
 
 #[test]

@@ -437,3 +437,36 @@ fn should_leave_the_identity_out_of_a_star_beside_a_derived_table() {
     let names = result.columns().iter().map(|column| column.name.as_str());
     assert_eq!(names.collect::<Vec<_>>(), ["k", "note"]);
 }
+
+#[test]
+fn should_leave_the_hidden_identity_of_a_cte_out_of_a_joined_row() {
+    // Arrange
+    let fixture = fixture("whole-row-json-cte-identity");
+    for sql in [
+        "CREATE TABLE n1 (k INT PRIMARY KEY, u BIGINT, note TEXT)",
+        "CREATE TABLE i1 (id INT PRIMARY KEY, email TEXT)",
+        "INSERT INTO n1 VALUES (1, 7, 'x')",
+        "INSERT INTO i1 VALUES (7, 'ann')",
+    ] {
+        fixture.execute(sql).expect(sql);
+    }
+    let sources = [
+        "c1 JOIN i1 ON i1.id = c1.u",
+        "i1 JOIN c1 ON i1.id = c1.u",
+        "c1 JOIN i1 i ON i.id = c1.u",
+        "c1 c JOIN i1 ON i1.id = c.u",
+    ];
+
+    // Act
+    let rows = sources.map(|from| {
+        let sql = format!(
+            "WITH c1 AS (SELECT * FROM n1) \
+             SELECT to_jsonb(q)::text FROM (SELECT * FROM {from}) q"
+        );
+        answer(&fixture, &sql)
+    });
+
+    // Assert
+    let whole = r#"{"k": 1, "u": 7, "id": 7, "note": "x", "email": "ann"}"#;
+    assert_eq!(rows, [whole; 4]);
+}

@@ -1,9 +1,11 @@
 use super::{Cassie, CassieSession, FieldConstraint};
+use crate::types::DataType;
 use cassie_runtime::CassieError;
 
 pub(super) fn apply_default_values(
     app: &Cassie,
     session: Option<&CassieSession>,
+    collection: &str,
     payload: &mut serde_json::Value,
     constraints: &[FieldConstraint],
 ) -> Result<(), CassieError> {
@@ -38,10 +40,12 @@ pub(super) fn apply_default_values(
                 history?;
                 Ok::<_, CassieError>(value)
             })?;
-            object.insert(
-                constraint.field.clone(),
-                serde_json::Value::Number(value.into()),
-            );
+            let value = if is_character_column(app, collection, &constraint.field) {
+                serde_json::Value::String(value.to_string())
+            } else {
+                serde_json::Value::Number(value.into())
+            };
+            object.insert(constraint.field.clone(), value);
         } else if let Some(default) = &constraint.default_value {
             object.insert(constraint.field.clone(), default.clone());
         } else if let Some(value) = constraint
@@ -54,6 +58,23 @@ pub(super) fn apply_default_values(
     }
 
     Ok(())
+}
+
+/// Whether a sequence value is stored as text in `field`, as after
+/// `ALTER COLUMN ... TYPE TEXT` on a serial column.
+fn is_character_column(app: &Cassie, collection: &str, field: &str) -> bool {
+    app.catalog.inspect_collection_schema(collection, |schema| {
+        schema.fields.iter().any(|entry| {
+            entry.name == field
+                && matches!(
+                    entry.data_type,
+                    DataType::Name
+                        | DataType::Text
+                        | DataType::Char { .. }
+                        | DataType::Varchar { .. }
+                )
+        })
+    }) == Some(true)
 }
 
 impl Cassie {
@@ -76,7 +97,7 @@ impl Cassie {
             .filter(|constraint| constraint.field == field)
             .collect::<Vec<_>>();
         let mut payload = serde_json::Value::Object(serde_json::Map::new());
-        apply_default_values(self, session, &mut payload, &constraints)?;
+        apply_default_values(self, session, collection, &mut payload, &constraints)?;
         Ok(payload
             .get(field)
             .cloned()
@@ -120,7 +141,7 @@ impl Cassie {
         }
         let constraints = self.catalog.get_constraints(collection);
         if !constraints.is_empty() {
-            apply_default_values(self, session, &mut payload, &constraints)?;
+            apply_default_values(self, session, collection, &mut payload, &constraints)?;
         }
         self.apply_domain_defaults(collection, &mut payload)?;
         if let Some(object) = payload.as_object_mut() {

@@ -69,6 +69,30 @@ impl ByKey {
         let mut rows = ByHash::<Vec<(Vec<Value>, BatchRow)>>::new();
         let mut kinds = vec![None; keyed.keys.len()];
         let expected = keyed.width + keyed.keys.len() + keyed.test_columns;
+        if let Some(plan) = &keyed.keys_with_rows {
+            // A key whose rows fail `HAVING` has no row, unlike a key without
+            // rows, for which `HAVING` is applied to no rows.
+            for row in run_rows(context, plan, context.params)? {
+                super::super::check_timeout(context.controls)?;
+                let key: Vec<Value> = row
+                    .into_entries()
+                    .into_iter()
+                    .map(|(_, value)| value)
+                    .collect();
+                if key.len() != kinds.len() || !of_known_kinds(&key, &mut kinds) {
+                    return Ok(None);
+                }
+                let Some(key) = semantic_key(&key) else {
+                    continue;
+                };
+                // Equal keys of different spelling would have been totalled apart.
+                if rows.get(&key).is_some() {
+                    return Ok(None);
+                }
+                memory.try_grow(hash_table_bytes::<(SemanticKey, Found)>(1)?)?;
+                rows.get_or_insert(key, Vec::new);
+            }
+        }
         for row in read {
             super::super::check_timeout(context.controls)?;
             let mut values: Vec<Value> = row
@@ -81,12 +105,8 @@ impl ByKey {
             }
             let tested = values.split_off(keyed.width + keyed.keys.len());
             let key = values.split_off(keyed.width);
-            for (value, known) in key.iter().zip(&mut kinds) {
-                let kind = Kind::of(value);
-                if !value.is_null() && (kind.is_none() || known.is_some() && *known != kind) {
-                    return Ok(None);
-                }
-                *known = kind.or(*known);
+            if !of_known_kinds(&key, &mut kinds) {
+                return Ok(None);
             }
             let Some(key) = semantic_key(&key) else {
                 continue;
@@ -194,6 +214,19 @@ impl ByKey {
         self.none = Some(Arc::clone(&none));
         Ok(none)
     }
+}
+
+/// Notes the kind of each value of a key, and tells whether it is the kind
+/// that the earlier keys have.
+fn of_known_kinds(key: &[Value], kinds: &mut [Option<Kind>]) -> bool {
+    key.iter().zip(kinds).all(|(value, known)| {
+        let kind = Kind::of(value);
+        if !value.is_null() && (kind.is_none() || known.is_some() && *known != kind) {
+            return false;
+        }
+        *known = kind.or(*known);
+        true
+    })
 }
 
 fn page(rows: impl Iterator<Item = Vec<Value>>, keyed: &Keyed) -> Arc<SubqueryRows> {

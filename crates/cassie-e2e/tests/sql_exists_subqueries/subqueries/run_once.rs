@@ -149,6 +149,32 @@ fn should_read_the_tables_of_a_correlated_value_once() {
 }
 
 #[test]
+fn should_read_the_tables_of_a_correlated_having_a_fixed_number_of_times() {
+    // Arrange
+    let fixture = people("subquery_once_having");
+    let pairs = [
+        (
+            "SELECT id, (SELECT count(*) FROM visit v WHERE v.person = p.id \
+             HAVING count(*) < 3) FROM person p",
+            "SELECT p.id, CASE WHEN count(v.id) < 3 THEN count(v.id) END FROM person p \
+             LEFT JOIN visit v ON v.person = p.id GROUP BY p.id",
+        ),
+        (
+            "SELECT id FROM person p WHERE EXISTS (SELECT 1 FROM visit v \
+             WHERE v.person = p.id HAVING count(*) = 0)",
+            "SELECT p.id FROM person p LEFT JOIN visit v ON v.person = p.id \
+             GROUP BY p.id HAVING count(v.id) = 0",
+        ),
+    ];
+
+    // Act
+    let failures = failures(&fixture, &pairs, 6);
+
+    // Assert
+    assert_eq!(failures, Vec::<String>::new());
+}
+
+#[test]
 fn should_order_by_a_correlated_value_with_one_read_of_its_table() {
     // Arrange
     let fixture = people("subquery_once_order");

@@ -92,6 +92,9 @@ mod using_conversions;
 #[path = "sql_mutations/transactions/repeatable_waits.rs"]
 mod repeatable_waits;
 
+#[path = "sql_mutations/transactions/row_wait_workers.rs"]
+mod row_wait_workers;
+
 #[path = "sql_mutations/mutations/statement_atomicity.rs"]
 mod postgresql18_mutation_inventory_wave4;
 
@@ -284,6 +287,9 @@ mod materialized_view_rename;
 
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;
+
+#[path = "sql_mutations/ddl/column_type_defaults.rs"]
+mod column_type_defaults;
 
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;

@@ -86,6 +86,9 @@ mod row_wait_roles;
 #[path = "pgwire_extended/transactions/open_writer_schema_change.rs"]
 mod open_writer_schema_change;
 
+#[path = "pgwire_extended/transactions/row_wait_workers.rs"]
+mod row_wait_workers;
+
 #[path = "pgwire_extended/protocol/vector_carriers.rs"]
 mod pgwire_type_vector_carriers;
 
@@ -139,6 +142,9 @@ mod projection_command_families_describe;
 
 #[path = "pgwire_extended/prepared_statements/prepared.rs"]
 mod pgwire_extended_prepared;
+
+#[path = "pgwire_extended/prepared_statements/parse_during_index_build.rs"]
+mod parse_during_index_build;
 
 #[path = "pgwire_extended/portals/portal_safety.rs"]
 mod pgwire_portal_safety;
@@ -213,6 +219,9 @@ mod support_fetch;
 
 #[path = "support/pagination_unary.rs"]
 mod support_pagination_unary;
+
+#[path = "support/waiting_sessions.rs"]
+mod support_waiting_sessions;
 
 #[path = "support/wire_sessions.rs"]
 mod support_wire_sessions;

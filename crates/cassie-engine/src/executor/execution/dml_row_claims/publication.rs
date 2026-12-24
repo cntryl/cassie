@@ -22,9 +22,9 @@ pub(in crate::executor::execution) enum RowMutation<'a> {
     Update(&'a UpdateStatement),
     Delete(&'a DeleteStatement),
     Merge(&'a MergeStatement),
-    /// `INSERT ... ON CONFLICT DO UPDATE`, whose inserted rows are evaluated
-    /// before the first wait.
-    Upsert(&'a InsertStatement),
+    /// `INSERT`, whose new rows are evaluated before the first wait, with the
+    /// update of its `ON CONFLICT` clause, if any.
+    Insert(&'a InsertStatement),
 }
 
 /// The parts of the update that an upsert applies to an existing row.
@@ -50,14 +50,14 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => &statement.table,
             Self::Delete(statement) => &statement.table,
             Self::Merge(statement) => &statement.table,
-            Self::Upsert(statement) => &statement.table,
+            Self::Insert(statement) => &statement.table,
         }
     }
 
     fn deletes_rows(self) -> bool {
         match self {
             Self::Delete(_) => true,
-            Self::Update(_) | Self::Upsert(_) => false,
+            Self::Update(_) | Self::Insert(_) => false,
             Self::Merge(statement) => statement
                 .clauses
                 .iter()
@@ -70,7 +70,7 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => (Some(statement), None, None),
             Self::Delete(_) => (None, None, None),
             Self::Merge(statement) => (None, Some(statement), None),
-            Self::Upsert(statement) => (None, None, Some(statement)),
+            Self::Insert(statement) => (None, None, Some(statement)),
         };
         let upsert_fields = upsert.into_iter().flat_map(|statement| {
             let (assignments, _, subqueries) = conflict_update(statement);
@@ -170,7 +170,7 @@ impl<'a> RowMutation<'a> {
                     })
                     || returning(&statement.returning)
             }
-            Self::Upsert(statement) => {
+            Self::Insert(statement) => {
                 let (assignments, filter, subqueries) = conflict_update(statement);
                 !subqueries.is_empty()
                     || filter.is_some_and(deferred)
@@ -178,6 +178,12 @@ impl<'a> RowMutation<'a> {
                     || returning(&statement.returning)
             }
         }
+    }
+
+    /// An `INSERT` without an `ON CONFLICT` clause evaluates its rows, their
+    /// checks and its `RETURNING` list before it waits, and never again.
+    fn is_evaluated_before_waiting(self) -> bool {
+        matches!(self, Self::Insert(statement) if statement.on_conflict.is_none())
     }
 
     fn may_evaluate_target_defaults(self) -> bool {
@@ -189,7 +195,7 @@ impl<'a> RowMutation<'a> {
         match self {
             Self::Update(statement) => uses_default(&statement.assignments),
             Self::Delete(_) => false,
-            Self::Upsert(statement) => uses_default(conflict_update(statement).0),
+            Self::Insert(statement) => uses_default(conflict_update(statement).0),
             Self::Merge(statement) => statement.clauses.iter().any(|clause| match &clause.action {
                 MergeAction::Update { assignments, .. } => uses_default(assignments),
                 // INSERT can use a column's default even without a DEFAULT expression.
@@ -204,7 +210,7 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => current.authorize_update(session, binding, statement),
             Self::Delete(statement) => current.authorize_delete(session, binding, statement),
             Self::Merge(statement) => current.authorize_merge(session, binding, statement),
-            Self::Upsert(statement) => current.authorize_insert(session, binding, statement),
+            Self::Insert(statement) => current.authorize_insert(session, binding, statement),
         })
     }
 }
@@ -257,6 +263,20 @@ impl RowWaitContext<'_> {
         })
     }
 
+    /// The published revision of each domain that a target column has. Every
+    /// change of a domain raises its revision.
+    fn published_domains(&self) -> Vec<Option<u64>> {
+        let published = &self.cassie.publication_catalog;
+        self.cassie
+            .catalog
+            .get_schema(self.mutation.table())
+            .into_iter()
+            .flat_map(|schema| schema.fields)
+            .filter_map(|field| field.domain)
+            .map(|domain| Some(published.get_domain_type_by_oid(domain.oid)?.revision))
+            .collect()
+    }
+
     fn target_encoding(&self) -> Result<(u64, u32), CassieError> {
         // Keep the waiter's transaction-local DDL, but never compare against
         // the old statement read view that owns its original expression rows.
@@ -280,6 +300,12 @@ impl RowWaitContext<'_> {
         let (expected_constraints, _retained_memory) =
             published.retain_row_constraints(table, controls)?;
         let published_references = self.capture_reference_proof(published, controls)?;
+        // Evaluated rows depend on no other binding than their domains, whose
+        // constraints they must still satisfy.
+        let checked_domains = self
+            .mutation
+            .is_evaluated_before_waiting()
+            .then(|| self.published_domains());
         let scoped_constraints = (!effective.shares_row_constraint_store(published))
             .then(|| {
                 let revisions = (effective.version(), effective.binding_revision());
@@ -288,7 +314,9 @@ impl RowWaitContext<'_> {
                 Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
-        let enclosing_statement = self.cassie.wait_without_statement_catalog(controls, wait)?;
+        let enclosing_statement = self
+            .cassie
+            .wait_without_statement_resources(controls, wait)?;
 
         if expected_target != self.published_target()?
             || expected_encoding != self.target_encoding()?
@@ -323,10 +351,16 @@ impl RowWaitContext<'_> {
                 .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
                     scoped.as_slice()
                 });
-            if (binding_changed
-                && (enclosing_statement
-                    || self.mutation.has_deferred_bindings(self.functions)
-                    || self.constraints_use_live_catalog(effective, active_constraints)))
+            let stale_bindings = checked_domains.as_ref().map_or_else(
+                || {
+                    binding_changed
+                        && (self.mutation.has_deferred_bindings(self.functions)
+                            || self.constraints_use_live_catalog(effective, active_constraints))
+                },
+                |domains| *domains != self.published_domains(),
+            );
+            if stale_bindings
+                || (binding_changed && enclosing_statement)
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
                 || !published_references.still_valid(
                     &self.capture_reference_proof(published, controls)?,

@@ -1,6 +1,10 @@
 // Integration suite: scalar, row, membership, EXISTS, and NOT EXISTS subqueries.
 
+use cassie_test_support::support_pgwire;
+use cassie_test_support::support_sql;
 use cassie_test_support::support_sql_fixture;
+#[path = "support/wire_queries.rs"]
+mod support_wire_queries;
 
 #[path = "sql_exists_subqueries/boolean_contexts.rs"]
 mod sql_boolean_exists;
@@ -26,3 +30,9 @@ mod alias_shadowing;
 
 #[path = "sql_exists_subqueries/subqueries/run_once.rs"]
 mod run_once;
+
+#[path = "sql_exists_subqueries/subqueries/own_table.rs"]
+mod own_table;
+
+#[path = "sql_exists_subqueries/subqueries/having_by_key.rs"]
+mod having_by_key;

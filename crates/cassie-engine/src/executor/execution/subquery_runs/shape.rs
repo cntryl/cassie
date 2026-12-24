@@ -163,6 +163,9 @@ pub(super) struct Keyed {
     pub(super) offset: usize,
     /// For aggregates over all rows of a key, which have a row for no rows.
     pub(super) without_rows: Option<LogicalPlan>,
+    /// The keys that have rows, when `HAVING` can leave such a key out of
+    /// `plan`. It then has no row, which is not what a key without rows has.
+    pub(super) keys_with_rows: Option<LogicalPlan>,
 }
 
 pub(super) const TEST_COLUMN: &str = "__cassie_test_";
@@ -350,6 +353,11 @@ impl<'s> Parts<'s> {
         } else {
             None
         };
+        let keys_with_rows = if without_rows.is_some() && all.having.is_some() {
+            Some(closed_plan(context, &parsed(keys_only(&all, width)))?)
+        } else {
+            None
+        };
         Some(Keyed {
             plan: closed_plan(context, &parsed(all))?,
             keys: self
@@ -363,8 +371,20 @@ impl<'s> Parts<'s> {
             limit,
             offset,
             without_rows,
+            keys_with_rows,
         })
     }
+}
+
+/// The keys of `all`, whose columns follow the first `width`.
+fn keys_only(all: &SelectStatement, width: usize) -> SelectStatement {
+    let mut keys = all.clone();
+    keys.projection.drain(..width);
+    keys.having = None;
+    keys.order.clear();
+    keys.distinct_on.clear();
+    keys.distinct = false;
+    keys
 }
 
 /// `test` over the columns that are read for it, whose names go into `read`.

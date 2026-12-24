@@ -8,7 +8,7 @@ use cassie_runtime::QueryResult;
 
 #[path = "dml_unique_wait.rs"]
 mod unique_wait;
-use unique_wait::{execute_atomic_dml, execute_atomic_row_dml};
+use unique_wait::{execute_atomic_insert, execute_atomic_row_dml};
 
 pub(super) fn execute_command(
     cassie: &Cassie,
@@ -712,13 +712,12 @@ fn execute_insert_command(
                 arbiter: arbiter.as_deref(),
             })?
         } else {
-            execute_atomic_dml(
+            execute_atomic_insert(
                 cassie,
                 session,
-                &statement.table,
+                statement,
+                user_functions,
                 controls,
-                statement.on_conflict.is_none(),
-                false,
                 |working_cassie, working, controls| {
                     super::dml::execute_insert(
                         working_cassie,

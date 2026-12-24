@@ -1,20 +1,23 @@
 //! Shared transaction unique-key arbitration for atomic DML commands.
 
-use super::{check_timeout, Cassie, CassieSession, QueryError};
+use super::super::dml::{RowMutation, RowWaitContext};
+use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
+use crate::sql::ast::InsertStatement;
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::QueryResult;
+use cassie_runtime::{CassieError, QueryResult};
 
 #[cfg(test)]
 #[path = "dml_unique_wait_tests.rs"]
 mod tests;
 
-pub(super) fn execute_atomic_dml(
+/// Runs an `INSERT` that updates no row. Without an `ON CONFLICT` clause it
+/// waits for another transaction that holds a unique key of its rows.
+pub(super) fn execute_atomic_insert(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    table: &str,
+    statement: &InsertStatement,
+    functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-    wait_for_unique_owner: bool,
-    include_preimages: bool,
     execute: impl FnMut(
         &Cassie,
         &CassieSession,
@@ -24,11 +27,14 @@ pub(super) fn execute_atomic_dml(
     Ok(execute_atomic_dml_attempt(
         cassie,
         session,
-        table,
+        &statement.table,
         controls,
         AtomicDmlOptions {
-            wait_for_unique_owner,
-            include_preimages,
+            insert_wait: statement.on_conflict.is_none().then_some(InsertWait {
+                statement,
+                functions,
+            }),
+            include_preimages: false,
             recheck_row_owners: false,
         },
         execute,
@@ -62,7 +68,7 @@ pub(super) fn execute_atomic_row_dml<A>(
             table,
             controls,
             AtomicDmlOptions {
-                wait_for_unique_owner: false,
+                insert_wait: None,
                 include_preimages: true,
                 recheck_row_owners: admitted.is_none() && !session.is_transaction_active(),
             },
@@ -76,9 +82,38 @@ pub(super) fn execute_atomic_row_dml<A>(
     }
 }
 
+/// An `INSERT` that waits for the owner of a unique key.
 #[derive(Clone, Copy)]
-struct AtomicDmlOptions {
-    wait_for_unique_owner: bool,
+struct InsertWait<'a> {
+    statement: &'a InsertStatement,
+    functions: &'a HashMap<String, FunctionMeta>,
+}
+
+impl InsertWait<'_> {
+    /// Runs `wait` without the query worker and the shared catalog guard, as a
+    /// wait for a row does. The rows were checked against the catalog before,
+    /// so the table must not have changed for them.
+    fn wait(
+        self,
+        cassie: &Cassie,
+        session: &CassieSession,
+        controls: &QueryExecutionControls,
+        wait: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        RowWaitContext {
+            cassie,
+            session,
+            mutation: RowMutation::Insert(self.statement),
+            functions: self.functions,
+            admission_owner: session.with_row_admission_owner(None, controls, Ok)?,
+        }
+        .wait(controls, wait)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AtomicDmlOptions<'a> {
+    insert_wait: Option<InsertWait<'a>>,
     include_preimages: bool,
     recheck_row_owners: bool,
 }
@@ -88,7 +123,7 @@ fn execute_atomic_dml_attempt(
     session: Option<&CassieSession>,
     table: &str,
     controls: &QueryExecutionControls,
-    options: AtomicDmlOptions,
+    options: AtomicDmlOptions<'_>,
     mut execute: impl FnMut(
         &Cassie,
         &CassieSession,
@@ -96,10 +131,11 @@ fn execute_atomic_dml_attempt(
     ) -> Result<QueryResult, QueryError>,
 ) -> Result<Option<QueryResult>, QueryError> {
     let AtomicDmlOptions {
-        wait_for_unique_owner,
+        insert_wait,
         include_preimages,
         recheck_row_owners,
     } = options;
+    let wait_for_unique_owner = insert_wait.is_some();
     let fallback = session
         .is_none()
         .then(|| cassie.create_session("root", None));
@@ -161,10 +197,17 @@ fn execute_atomic_dml_attempt(
                 wait_id,
             } => {
                 let pending = *pending;
-                cassie
-                    .transaction_unique_waits
-                    .wait_for_key(pending.owner, owner, &key, wait_id, controls)
-                    .map_err(QueryError::from)?;
+                let (insert, session) = insert_wait
+                    .zip(session)
+                    .expect("only an INSERT of a session waits for a unique key");
+                let waits = &cassie.transaction_unique_waits;
+                let waited = insert.wait(cassie, session, controls, || {
+                    waits.wait_for_key(pending.owner, owner, &key, wait_id, controls)
+                });
+                if waited.is_err() {
+                    waits.abandon_row_wait(pending.owner, owner, wait_id);
+                }
+                waited?;
                 pending_attempt = Some(pending);
             }
         }

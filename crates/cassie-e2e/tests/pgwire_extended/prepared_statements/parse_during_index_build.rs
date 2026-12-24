@@ -97,7 +97,7 @@ impl Server {
                 let _ = resumed.recv_timeout(BUILD_LIMIT);
             });
             let session = cassie.create_session("root", None);
-            session.begin_implicit_transaction()?;
+            session.begin_implicit_transaction_for_operation(None)?;
             cassie
                 .execute_pgwire_sql_with_cancellation(
                     &session,

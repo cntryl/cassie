@@ -193,15 +193,28 @@ fn should_find_nothing_to_repair_when_it_starts_after_failed_builds() {
     let path = support::data_dir("failed-index-build-restart");
     let open = || {
         let cassie = Cassie::new_with_data_dir(&path).expect("open Cassie");
-        support::install_vector_extension(&cassie);
         cassie.startup().expect("start Cassie");
         cassie
     };
+    let indexes = |cassie: &Cassie| {
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                "SELECT indexname FROM pg_catalog.pg_indexes WHERE tablename = 'b'",
+                vec![],
+            )
+            .expect("list the indexes")
+            .rows()
+            .len()
+    };
     let cassie = open();
+    support::install_vector_extension(&cassie);
     let session = cassie.create_session("tester", None);
     for sql in SETUP {
         cassie.execute_sql(&session, sql, vec![]).expect(sql);
     }
+    let before = indexes(&cassie);
     for build in BUILDS {
         Midge::observe_next_index_build_for_test(|| Err(StorageError::QueryCanceled));
         assert!(
@@ -214,23 +227,15 @@ fn should_find_nothing_to_repair_when_it_starts_after_failed_builds() {
 
     // Act
     let cassie = open();
+    let published = indexes(&cassie);
     let session = cassie.create_session("tester", None);
-    let published = cassie
-        .execute_sql(
-            &session,
-            "SELECT indexname FROM pg_catalog.pg_indexes WHERE indexname LIKE 'b\\_%'",
-            vec![],
-        )
-        .expect("list the indexes")
-        .rows()
-        .len();
     let rebuilt: Vec<bool> = BUILDS
         .iter()
         .map(|build| cassie.execute_sql(&session, build, vec![]).is_ok())
         .collect();
 
     // Assert
-    assert_eq!(published, 0);
+    assert_eq!(published, before);
     assert_eq!(rebuilt, vec![true; BUILDS.len()]);
 }
 

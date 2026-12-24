@@ -309,6 +309,14 @@ run against these additions:
 `information_schema.columns.ordinal_position` use one number for a column. A
 table column keeps it when an earlier column is dropped, as in PostgreSQL.
 
+### Constraint rows (#2084)
+
+`pg_constraint` has one row for each constraint; `conkey` of a primary key or
+unique constraint over several columns lists them in key order, which
+`pg_get_constraintdef` follows. A foreign key definition prints `ON UPDATE`
+and `ON DELETE` actions other than `NO ACTION`. Foreign keys over several
+columns are not supported.
+
 ## Retained client evidence
 
 | Client | Source revision | Workflow run | Certified catalog workflow |

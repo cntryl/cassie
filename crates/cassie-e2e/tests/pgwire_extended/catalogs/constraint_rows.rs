@@ -12,8 +12,8 @@ const SETUP: &[&str] = &[
     "CREATE TABLE pair (a INT, b INT, c INT, d INT, PRIMARY KEY (b, a), UNIQUE (d, c))",
 ];
 
-fn assert_rows(name: &str, query: &str, expected: &[&[Option<&str>]]) {
-    with_wire_fixture(name, |fixture| async move {
+fn assert_rows(query: &str, expected: &[&[Option<&str>]]) {
+    with_wire_fixture(|fixture| async move {
         // Arrange
         let mut admin = fixture.connect().await;
         for statement in SETUP {
@@ -35,7 +35,6 @@ fn assert_rows(name: &str, query: &str, expected: &[&[Option<&str>]]) {
 #[test]
 fn should_print_the_actions_of_a_foreign_key() {
     assert_rows(
-        "constraint_actions",
         "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
          WHERE conrelid = 'linked'::regclass AND contype = 'f' ORDER BY 1",
         &[
@@ -60,7 +59,6 @@ fn should_print_the_actions_of_a_foreign_key() {
 #[test]
 fn should_list_a_key_over_several_columns_once() {
     assert_rows(
-        "constraint_composite_rows",
         "SELECT conname, contype, conkey::text, pg_get_constraintdef(oid) FROM pg_constraint \
          WHERE conrelid = 'pair'::regclass AND contype IN ('p', 'u') ORDER BY 1",
         &[

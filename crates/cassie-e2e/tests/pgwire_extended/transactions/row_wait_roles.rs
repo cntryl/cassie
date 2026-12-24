@@ -43,7 +43,7 @@ const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
 ];
 
 /// Like `WRITES`, under a `WITH` name (#2122). Each reads `source`.
-const WITH_WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
+const WITH_WRITES: [(&str, Option<&str>, Option<&str>); 6] = [
     (
         "WITH s AS (SELECT id, v FROM source) \
          UPDATE held SET v = held.v + s.v FROM s WHERE s.id = held.id",
@@ -70,6 +70,12 @@ const WITH_WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
     (
         "WITH s AS (SELECT id, v FROM source) INSERT INTO held SELECT id, v FROM s \
          ON CONFLICT (id) DO UPDATE SET v = held.v + excluded.v",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT v FROM source) INSERT INTO held VALUES (1, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = held.v + (SELECT max(v) FROM s)",
         Some("10"),
         Some("109"),
     ),

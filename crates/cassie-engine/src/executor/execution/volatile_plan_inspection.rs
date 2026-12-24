@@ -190,6 +190,19 @@ pub(crate) fn plan_dependence_including_views(
     .map(|(_, reason)| reason)
 }
 
+/// Whether a `WITH` query calls a volatile function, in the views it reads too.
+pub(crate) fn cte_evaluates_volatile(
+    cte: &CommonTableExpression,
+    catalog: &crate::catalog::Catalog,
+) -> bool {
+    cte_uses_with_views(
+        cte,
+        catalog,
+        &mut HashSet::new(),
+        &mut VolatileCalls { catalog },
+    )
+}
+
 /// Whether `plan` evaluates something that can differ on every call.
 pub(super) fn evaluates_volatile(plan: &LogicalPlan, catalog: &crate::catalog::Catalog) -> bool {
     probe_plan(plan, catalog, &mut VolatileCalls { catalog })

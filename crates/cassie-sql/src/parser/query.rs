@@ -55,6 +55,17 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     let (ctes, main) = parse_cte_list(after_recursive, recursive)
         .map_err(|error| error.within(sql, after_recursive))?;
     let starts = |keyword| super::lexical::pattern_end(main, 0, keyword).is_some();
+    let writes = ["insert", "update", "delete", "merge"]
+        .into_iter()
+        .any(starts);
+    if recursive {
+        if let Some(name) = crate::with_reads::unsupported_recursive_read(&ctes, writes) {
+            return Err(SqlError::unsupported(format!(
+                "WITH query \"{name}\" cannot be read here: WITH RECURSIVE naming a later or \
+                 data-modifying query is not supported in a write"
+            )));
+        }
+    }
     if ["insert", "update", "delete"].into_iter().any(starts) {
         return super::with_statement::parse(ctes, main);
     }

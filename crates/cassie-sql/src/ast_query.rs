@@ -425,6 +425,31 @@ pub struct OrderExpr<A = ()> {
     pub expr: Expr<A>,
     pub direction: SortDirection,
     pub nulls: Option<NullsOrder>,
+    /// Set for a key that names a column of the result by its place, so that no
+    /// constant in `expr` is taken for one. `expr` then records what was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<OrderPosition>,
+}
+
+/// The column of the result that an `ORDER BY` key names by its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderPosition {
+    /// As written: the 1-based place among the columns that the query shows.
+    /// The binder resolves it.
+    Written(i64),
+    /// Resolved: the 0-based index of the column in the result.
+    Output(usize),
+}
+
+impl OrderPosition {
+    /// The 0-based index of the column in the result, when there can be one.
+    #[must_use]
+    pub fn index(self) -> Option<usize> {
+        match self {
+            Self::Written(number) => usize::try_from(number).ok()?.checked_sub(1),
+            Self::Output(index) => Some(index),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

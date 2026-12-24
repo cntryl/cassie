@@ -7,7 +7,7 @@ use std::hash::BuildHasher;
 
 mod rewrite;
 
-pub use rewrite::rewrite_expression;
+pub use rewrite::{may_miss_row, rewrite_expression};
 
 /// The visible and physical fields exposed by one relation in a binding scope.
 #[derive(Debug, Clone, PartialEq, Eq)]

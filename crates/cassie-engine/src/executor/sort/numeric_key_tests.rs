@@ -37,6 +37,7 @@ fn should_retain_numeric_sort_key_at_measured_budget() {
         expr: Expr::Column("n".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {
@@ -87,6 +88,7 @@ fn should_report_search_lineage_error_before_numeric_key_building() {
         expr: Expr::Column("n".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

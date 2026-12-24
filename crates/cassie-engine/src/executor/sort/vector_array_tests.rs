@@ -34,6 +34,7 @@ fn should_sort_wide_vector_array_at_measured_budget() {
         expr: Expr::Column("v".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {
@@ -84,6 +85,7 @@ fn should_preserve_search_lineage_error_before_vector_key_building() {
         expr: Expr::Column("v".into()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

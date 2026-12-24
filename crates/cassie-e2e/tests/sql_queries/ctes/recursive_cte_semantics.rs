@@ -285,3 +285,89 @@ fn should_reject_recursive_working_table_over_memory_budget() {
     );
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_type_an_anchor_column_from_the_with_query_that_it_reads() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "recursive_anchor_over_with",
+        &[
+            "CREATE TABLE src (id INT PRIMARY KEY, v INT, f FLOAT, t TEXT)",
+            "INSERT INTO src VALUES (1, 10, 1.5, 'a'), (2, 20, 2.5, 'b')",
+        ],
+    );
+    let integers = |values: &[i64]| values.iter().map(|n| vec![Value::Int64(*n)]).collect();
+    let counting = |columns: &str, first: &str, bound: i64| {
+        format!(
+            "WITH RECURSIVE a AS (SELECT {columns} FROM src), r(n) AS \
+             (SELECT {first} UNION ALL SELECT n + 1 FROM r WHERE n < {bound}) SELECT * FROM r"
+        )
+    };
+    let cases: [(String, Vec<Vec<Value>>); 9] = [
+        (counting("id", "min(id) FROM a", 3), integers(&[1, 2, 3])),
+        (counting("id", "max(id) FROM a", 4), integers(&[2, 3, 4])),
+        (counting("id", "sum(id) FROM a", 5), integers(&[3, 4, 5])),
+        (counting("id", "count(*) FROM a", 4), integers(&[2, 3, 4])),
+        (
+            counting("id", "(SELECT min(id) FROM a)", 3),
+            integers(&[1, 2, 3]),
+        ),
+        (
+            counting("id", "coalesce(min(id), 0) FROM a", 3),
+            integers(&[1, 2, 3]),
+        ),
+        (
+            counting("length(t) AS x", "min(x) FROM a", 3),
+            integers(&[1, 2, 3]),
+        ),
+        (
+            counting("f", "min(f) FROM a", 3),
+            [1.5, 2.5, 3.5].map(|n| vec![Value::Float64(n)]).to_vec(),
+        ),
+        (
+            "WITH RECURSIVE a AS (SELECT id, v FROM src), b AS (SELECT * FROM a), \
+             r(n, m) AS (SELECT min(id), max(v) FROM b UNION ALL \
+             SELECT n + 1, m FROM r WHERE n < 3) SELECT * FROM r"
+                .to_owned(),
+            [1, 2, 3]
+                .map(|n| vec![Value::Int64(n), Value::Int64(20)])
+                .to_vec(),
+        ),
+    ];
+
+    // Act
+    let answers = cases
+        .iter()
+        .map(|(sql, _)| {
+            fixture
+                .execute(sql)
+                .map(|result| result.rows().to_vec())
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    let expected = cases.map(|(_, rows)| Ok::<_, String>(rows));
+    assert_eq!(answers, expected);
+}
+
+#[test]
+fn should_reject_a_recursive_term_of_another_type_than_a_with_query_column() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "recursive_anchor_type_over_with",
+        &[
+            "CREATE TABLE src (id INT PRIMARY KEY)",
+            "INSERT INTO src VALUES (1)",
+        ],
+    );
+
+    // Act
+    let error = fixture.error(
+        "WITH RECURSIVE a AS (SELECT id FROM src), r(n) AS \
+         (SELECT id FROM a UNION ALL SELECT CAST(n AS TEXT) FROM r WHERE n < 2) SELECT * FROM r",
+    );
+
+    // Assert
+    assert!(error.to_string().contains("incompatible types"), "{error}");
+}

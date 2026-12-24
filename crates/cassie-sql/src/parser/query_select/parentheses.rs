@@ -7,7 +7,7 @@ use super::{
     SelectStatement, SqlError,
 };
 use crate::parser::lexical;
-use crate::parser::order_ordinals::{resolve_order_ordinals, validate_set_order_ordinals};
+use crate::parser::order_ordinals::{resolve_order_ordinals, resolve_set_order_ordinals};
 
 /// Each pair of parentheses adds one of only three clauses, so deeper nesting
 /// than this is never needed.
@@ -68,8 +68,7 @@ fn apply(select: &mut SelectStatement, clauses: &str) -> Result<(), SqlError> {
     }
     if !order.is_empty() {
         select.order = if select.set.is_some() {
-            validate_set_order_ordinals(&order, &select.projection)?;
-            order
+            resolve_set_order_ordinals(order, &select.projection)?
         } else {
             let wildcard_columns = graph_table_wildcard_columns(&select.source);
             resolve_order_ordinals(order, &select.projection, &wildcard_columns)?

@@ -179,6 +179,9 @@ mod clause_subqueries;
 #[path = "sql_queries/functions/scalar_functions/runtime.rs"]
 mod scalar_functions;
 
+#[path = "sql_queries/functions/function_body_scope.rs"]
+mod function_body_scope;
+
 // Formerly tests/sql_semantic_regressions.rs.
 #[path = "sql_queries/expressions/sql_semantic_regressions.rs"]
 mod sql_semantic_regressions;
@@ -246,6 +249,15 @@ mod order_by_ordinals;
 
 #[path = "sql_queries/ordering/order_by_star_positions.rs"]
 mod order_by_star_positions;
+
+#[path = "sql_queries/ordering/order_by_constant_positions.rs"]
+mod order_by_constant_positions;
+
+#[path = "sql_queries/ordering/order_by_shared_names.rs"]
+mod order_by_shared_names;
+
+#[path = "sql_queries/ordering/distinct_on_output_names.rs"]
+mod distinct_on_output_names;
 
 #[path = "sql_queries/ordering/qualified_order_names.rs"]
 mod qualified_order_names;

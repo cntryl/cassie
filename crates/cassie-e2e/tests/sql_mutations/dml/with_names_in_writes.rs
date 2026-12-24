@@ -138,6 +138,79 @@ const REFUSED: [(&str, &str); 6] = [
     ),
 ];
 
+/// Statements with a `WITH` list inside a data-changing `WITH` query, the rows
+/// PostgreSQL returns and those it leaves in `held`.
+type InnerCase = (
+    &'static str,
+    &'static [&'static [i64]],
+    &'static [&'static [i64]],
+);
+
+const INNER_LISTS: [InnerCase; 8] = [
+    (
+        "WITH u AS (WITH x AS (SELECT * FROM src) UPDATE held SET v = x.v + 5 FROM x \
+         WHERE x.id = held.id RETURNING held.id) SELECT count(*) FROM u",
+        &[&[2]],
+        &[&[1, 105], &[2, 205]],
+    ),
+    (
+        "WITH u AS (WITH x AS (SELECT * FROM src WHERE id = 2) DELETE FROM held USING x \
+         WHERE x.id = held.id RETURNING held.id) SELECT * FROM u",
+        &[&[2]],
+        &[&[1, 10]],
+    ),
+    (
+        "WITH u AS (WITH x (k, w) AS (SELECT * FROM src) UPDATE held SET v = x.w FROM x \
+         WHERE x.k = held.id RETURNING *) SELECT k + w FROM u ORDER BY k",
+        &[&[101], &[202]],
+        &[&[1, 100], &[2, 200]],
+    ),
+    // The inner name hides the table `s`.
+    (
+        "WITH u AS (WITH s AS (SELECT * FROM src) UPDATE held SET v = s.v FROM s \
+         WHERE s.id = held.id RETURNING s.v) SELECT v FROM u ORDER BY v",
+        &[&[100], &[200]],
+        &[&[1, 100], &[2, 200]],
+    ),
+    // The inner name hides an outer one of other column types.
+    (
+        "WITH x AS (SELECT 'no' AS id, 'no' AS v), u AS (WITH x AS (SELECT * FROM src) \
+         UPDATE held SET v = x.v FROM x WHERE x.id = held.id RETURNING x.v) \
+         SELECT v + 1 AS w FROM u ORDER BY w",
+        &[&[101], &[201]],
+        &[&[1, 100], &[2, 200]],
+    ),
+    (
+        "WITH u AS (WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r \
+         WHERE n < 2) UPDATE held SET v = r.n FROM r WHERE r.n = held.id RETURNING r.n) \
+         SELECT n FROM u ORDER BY n",
+        &[&[1], &[2]],
+        &[&[1, 1], &[2, 2]],
+    ),
+    (
+        "WITH u AS (WITH x AS (SELECT * FROM src), y AS (SELECT id AS k, v + 1 AS w FROM x) \
+         UPDATE held SET v = y.w FROM y WHERE y.k = held.id RETURNING y.*) \
+         SELECT w FROM u ORDER BY w",
+        &[&[101], &[201]],
+        &[&[1, 101], &[2, 201]],
+    ),
+    (
+        "WITH a AS (SELECT * FROM src WHERE id = 2), u AS (WITH x AS (SELECT * FROM a) \
+         UPDATE held SET v = x.v FROM x WHERE x.id = held.id RETURNING x.v) SELECT * FROM u",
+        &[&[200]],
+        &[&[1, 10], &[2, 200]],
+    ),
+];
+
+/// An inner `WITH` query with a volatile function and two readers. PostgreSQL
+/// runs it once, which is not supported here.
+const REFUSED_INNER: [&str; 2] = [
+    "WITH u AS (WITH x AS (SELECT nextval('q') AS n) UPDATE held SET v = (SELECT n FROM x) \
+     WHERE id = 1 RETURNING (SELECT n FROM x)) SELECT * FROM u",
+    "WITH u AS (WITH x AS (SELECT nextval('q') AS n) UPDATE held SET v = x.n FROM x \
+     WHERE held.id = 1 RETURNING (SELECT n FROM x)) SELECT * FROM u",
+];
+
 fn fixture(label: &str) -> SqlFixture {
     sql_fixture(label, &SETUP)
 }
@@ -193,6 +266,51 @@ fn should_refuse_a_write_that_cannot_read_a_with_query() {
                 fixture.rows("SELECT nextval('q')"),
             );
             (sql, error.sql_state(), named, state)
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_read_the_inner_with_list_of_a_data_changing_query() {
+    // Arrange
+    let expected = INNER_LISTS
+        .map(|(sql, returned, held)| (sql, Ok::<_, String>((ints(returned), ints(held)))))
+        .to_vec();
+
+    // Act
+    let actual = INNER_LISTS
+        .map(|(sql, _, _)| {
+            let fixture = fixture("with-names-inner-list");
+            let result = fixture
+                .execute(sql)
+                .map(|result| (result.rows().to_vec(), fixture.rows(HELD)))
+                .map_err(|error| error.to_string());
+            (sql, result)
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_refuse_an_inner_volatile_query_with_two_readers() {
+    // Arrange
+    let untouched = (ints(&[&[1, 10], &[2, 20]]), ints(&[&[1]]));
+    let expected = REFUSED_INNER
+        .map(|sql| (sql, "0A000", untouched.clone()))
+        .to_vec();
+
+    // Act
+    let actual = REFUSED_INNER
+        .map(|sql| {
+            let fixture = fixture("with-names-inner-volatile");
+            let error = fixture.error(sql);
+            let state = (fixture.rows(HELD), fixture.rows("SELECT nextval('q')"));
+            (sql, error.sql_state(), state)
         })
         .to_vec();
 

@@ -95,14 +95,19 @@ fn should_return_the_chosen_match_as_text() {
                regexp_substr('abc', '', 4), regexp_substr('abc', 'z'), \
                regexp_substr('abc', 'b', 10), regexp_substr('abc', '(b)', 1, 1, '', 2), \
                regexp_substr('abc', '^b', 2)";
+    // Without parentheses the first subexpression is the whole match.
+    let whole = "SELECT regexp_substr('abc', 'b', 1, 1, '', 1), \
+                 regexp_substr('abc', 'b', 1, 1, '', 2)";
 
     // Act
     let chosen = row(&fixture, sql);
+    let first_subexpression = row(&fixture, whole);
 
     // Assert
     let mut expected: Vec<Value> = ["bc", "22", "b", "22", "<b>", ""].map(text).into();
     expected.extend([Value::Null, Value::Null, Value::Null, Value::Null]);
     assert_eq!(chosen, expected);
+    assert_eq!(first_subexpression, [text("b"), Value::Null]);
 }
 
 #[test]

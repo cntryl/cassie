@@ -5,13 +5,17 @@
 use super::outer_id_references::answer;
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
 
-const SETUP: [&str; 6] = [
+const SETUP: [&str; 10] = [
     "CREATE TABLE a (id INT PRIMARY KEY, k INT)",
     "CREATE TABLE n (k INT, r INT)",
     "CREATE TABLE n1 (k INT)",
     "INSERT INTO a VALUES (1, 10), (2, 20), (3, 30)",
     "INSERT INTO n VALUES (1, 2), (2, 9), (3, 3)",
     "INSERT INTO n1 VALUES (7)",
+    "CREATE TABLE m (t INT, k INT)",
+    "INSERT INTO m VALUES (50, 1), (60, 3)",
+    "CREATE TABLE l (t INT, u INT)",
+    "INSERT INTO l VALUES (50, 8)",
 ];
 
 const ROWS: &str = "SELECT id, k FROM a ORDER BY id";
@@ -131,6 +135,45 @@ fn should_take_a_quoted_upper_case_column_for_another_name() {
             "DELETE FROM a WHERE EXISTS (SELECT 1 FROM (SELECT 2 AS \"ID\") q WHERE id = 2)",
             "1|10 3|30",
         ),
+    ];
+
+    // Act
+    let actual = left(&cases);
+
+    // Assert
+    assert_eq!(actual, expected(&cases));
+}
+
+#[test]
+fn should_read_the_listed_id_beside_every_column_of_a_join_with_using() {
+    // Arrange
+    let cases = [
+        ("SELECT * FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) q ORDER BY k", "1|2|50|2 3|3|60|2"),
+        ("SELECT * FROM (SELECT *, 2 AS id FROM n x LEFT JOIN m y USING (k)) q ORDER BY k", "1|2|50|2 2|9|-|2 3|3|60|2"),
+        ("SELECT * FROM (SELECT x.*, 2 AS id FROM n x JOIN m y USING (k)) q ORDER BY k", "1|2|2 3|3|2"),
+        ("SELECT * FROM (SELECT y.*, 2 AS id FROM n x JOIN m y USING (k)) q ORDER BY k", "50|1|2 60|3|2"),
+        ("SELECT * FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k) JOIN l z USING (t)) q", "50|1|2|8|2"),
+        ("SELECT * FROM (SELECT *, 2 AS id FROM m x JOIN m y USING (t, k)) q ORDER BY k", "50|1|2 60|3|2"),
+        ("SELECT * FROM (SELECT *, 2 AS id FROM n JOIN m USING (k)) q ORDER BY k", "1|2|50|2 3|3|60|2"),
+        ("SELECT id FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) q", "2 2"),
+        ("SELECT k FROM a WHERE id IN (SELECT id FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) q)", "20"),
+        ("WITH q AS (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) SELECT k FROM a WHERE id IN (SELECT id FROM q)", "20"),
+    ];
+
+    // Act
+    let actual = answers(&cases);
+
+    // Assert
+    assert_eq!(actual, expected(&cases));
+}
+
+#[test]
+fn should_delete_by_the_listed_id_of_a_join_with_using() {
+    // Arrange
+    let cases = [
+        ("DELETE FROM a WHERE id IN (SELECT id FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) q)", "1|10 3|30"),
+        ("DELETE FROM a WHERE id NOT IN (SELECT id FROM (SELECT *, 2 AS id FROM n x JOIN m y USING (k)) q)", "2|20"),
+        ("UPDATE a SET k = 0 WHERE id IN (SELECT id FROM (SELECT *, 2 AS id FROM n x LEFT JOIN m y USING (k)) q)", "1|10 2|0 3|30"),
     ];
 
     // Act

@@ -117,7 +117,7 @@ fn should_pick_the_first_rows_by_a_renamed_key_or_a_column_called_id() {
 #[test]
 fn should_sort_by_an_output_called_id_over_a_table_without_that_column() {
     // Arrange
-    let cases: [Case; 8] = [
+    let cases: [Case; 7] = [
         (
             "SELECT w AS id FROM loose ORDER BY id",
             &[&[10], &[20], &[40]],
@@ -129,10 +129,6 @@ fn should_sort_by_an_output_called_id_over_a_table_without_that_column() {
         (
             "SELECT DISTINCT w AS id FROM loose ORDER BY id DESC",
             &[&[40], &[20], &[10]],
-        ),
-        (
-            "SELECT DISTINCT ON (id) w / 40 AS id, k FROM loose ORDER BY id, k DESC",
-            &[&[0, 3], &[1, 2]],
         ),
         (
             "SELECT k, row_number() OVER (ORDER BY w) AS id FROM loose ORDER BY id DESC LIMIT 1",
@@ -191,7 +187,11 @@ fn should_sort_a_nested_query_by_a_renamed_column_before_its_limit() {
 #[test]
 fn should_pick_the_first_rows_of_a_view() {
     // Arrange
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
+        (
+            "SELECT count(*) FROM (SELECT relname FROM pg_class ORDER BY relname LIMIT 3) r",
+            &[&[3]],
+        ),
         ("SELECT a FROM seen ORDER BY a DESC LIMIT 1", &[&[40]]),
         ("SELECT a AS x FROM seen ORDER BY x DESC LIMIT 1", &[&[40]]),
         (

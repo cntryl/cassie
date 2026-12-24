@@ -399,7 +399,7 @@ fn require_sampled_table(source: &QuerySource, catalog: &Catalog) -> Result<(), 
         QuerySource::Aliased { source, .. } => require_sampled_table(source, catalog),
         QuerySource::Collection(name) if catalog.get_view(name).is_none() => Ok(()),
         _ => Err(cassie_runtime::DiagnosticError::new(
-            "42809",
+            "0A000",
             "TABLESAMPLE clause can only be applied to tables and materialized views",
         )
         .into()),

@@ -462,7 +462,7 @@ fn should_refuse_to_sample_a_view_or_a_with_query() {
 
     // Assert
     for (sql, state) in statements.iter().zip(states) {
-        assert_eq!(state, "42809", "{sql}");
+        assert_eq!(state, "0A000", "{sql}");
     }
 }
 

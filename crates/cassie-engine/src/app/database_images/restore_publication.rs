@@ -7,7 +7,7 @@ use crate::midge::adapter::PublicationControlScope;
 use cassie_core::catalog::object_identity::available_legacy_index_oid;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{RestoredDatabaseCatalog, StagedDatabaseFamily};
+use cassie_storage::adapter::{QueryStorageRequest, RestoredDatabaseCatalog, StagedDatabaseFamily};
 use std::time::Instant;
 
 impl Cassie {
@@ -59,12 +59,17 @@ impl Cassie {
             .prepare_staged_database_restore(staged, source, entries)?;
         // The image may predate the key forms that this store already uses.
         self.midge.upgrade_staged_index_keys(staged, image_layout)?;
-        #[cfg(test)]
-        super::publication_tests::pause_at(super::publication_tests::HydrationPoint::AfterLoading);
-
         let controls = PublicationControlScope::current_query_controls().unwrap_or_else(|| {
             QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now())
         });
+        // It may also hold time-series indexes without an entry for every row.
+        // Like the maintenance at startup, their check has no statement deadline.
+        let mut maintenance = controls.clone();
+        maintenance.deadline = None;
+        self.midge
+            .reconcile_staged_time_series_indexes(staged, &maintenance.storage_request())?;
+        #[cfg(test)]
+        super::publication_tests::pause_at(super::publication_tests::HydrationPoint::AfterLoading);
         let _intent = self.publication_intent.announce();
         let _publication = lock_publication(self, &controls, || {})?;
         if self

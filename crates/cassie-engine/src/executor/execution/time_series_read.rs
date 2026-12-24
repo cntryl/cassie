@@ -630,17 +630,16 @@ fn prune_hits_for_range(
     hits: Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit>,
     range: &TimestampRange,
 ) -> Vec<cassie_storage::adapter::time_series_indexes::TimeSeriesIndexScanHit> {
+    let instant = |bound: &Option<String>| {
+        bound
+            .as_deref()
+            .and_then(crate::types::temporal::timestamp_instant)
+    };
+    let (lower, upper) = (instant(&range.lower), instant(&range.upper));
     hits.into_iter()
         .filter(|hit| {
-            let timestamp = crate::types::temporal::timestamp_order_text(&hit.timestamp);
-            range
-                .lower
-                .as_ref()
-                .is_none_or(|lower| timestamp.as_ref() >= lower.as_str())
-                && range
-                    .upper
-                    .as_ref()
-                    .is_none_or(|upper| timestamp.as_ref() <= upper.as_str())
+            lower.is_none_or(|lower| hit.instant >= lower)
+                && upper.is_none_or(|upper| hit.instant <= upper)
         })
         .collect()
 }

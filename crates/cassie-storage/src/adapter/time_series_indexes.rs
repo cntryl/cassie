@@ -1,7 +1,7 @@
 use cntryl_midge::Query;
-use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, OffsetDateTime};
+use time::Duration as TimeDuration;
 
-use cassie_core::types::temporal::parse_timestamp_utc;
+use cassie_core::types::temporal::timestamp_instant;
 
 use super::{
     check_document_write_failure_point, encode_row, key_encoding, CassieError,
@@ -33,7 +33,9 @@ pub(crate) const CORRUPT_BUCKET_METADATA: &str = "corrupt-bucket-metadata";
 pub struct TimeSeriesIndexScanHit {
     pub id: String,
     pub bucket_key: String,
-    pub timestamp: String,
+    /// Seconds and nanoseconds since the Unix epoch, as
+    /// [`timestamp_instant`] reads the stored value.
+    pub instant: (i64, u32),
     entry_key: Vec<u8>,
 }
 
@@ -66,15 +68,9 @@ fn decode_time_series_hits(
             key_encoding::decode_time_series_entry_key(&key, data_prefix).ok_or_else(|| {
                 CassieError::Parse(format!("invalid time-series index key for '{index_name}'"))
             })?;
-        let bucket_start = OffsetDateTime::from_unix_timestamp(bucket_seconds)
-            .map_err(|error| CassieError::Parse(format!("invalid bucket time: {error}")))?
-            .format(&Rfc3339)
-            .map_err(|error| CassieError::Parse(format!("invalid bucket format: {error}")))?;
-        let timestamp = OffsetDateTime::from_unix_timestamp(timestamp_seconds)
-            .and_then(|value| value.replace_nanosecond(timestamp_nanos))
-            .map_err(|error| CassieError::Parse(format!("invalid timestamp: {error}")))?
-            .format(&Rfc3339)
-            .map_err(|error| CassieError::Parse(format!("invalid timestamp format: {error}")))?;
+        if timestamp_nanos >= 1_000_000_000 {
+            return Err(CassieError::Parse("invalid timestamp".to_string()));
+        }
         if !seen_ids.insert(id.clone()) {
             return Err(CassieError::Parse(
                 "duplicate time-series membership id".to_string(),
@@ -88,8 +84,8 @@ fn decode_time_series_hits(
         *count = count.saturating_add(1);
         hits.push(TimeSeriesIndexScanHit {
             id,
-            bucket_key: format!("{partition}\t{bucket_start}"),
-            timestamp,
+            bucket_key: format!("{partition}\t{bucket_seconds}"),
+            instant: (timestamp_seconds, timestamp_nanos),
             entry_key: key,
         });
     }
@@ -545,19 +541,14 @@ impl Midge {
         else {
             return Ok(None);
         };
-        let Some(bucket_key) = bucket_key_for_timestamp(index, payload, timestamp) else {
+        let Some(width) = bucket_width_duration(index) else {
             return Ok(None);
         };
-        let Some((partition_key, bucket_start)) = bucket_key.rsplit_once('\t') else {
+        let Some((seconds, nanos)) = timestamp_instant(timestamp) else {
             return Ok(None);
         };
-        let bucket_start_seconds = parse_timestamp_utc(bucket_start)
-            .ok()
-            .map(OffsetDateTime::unix_timestamp)
-            .ok_or_else(|| CassieError::Parse("invalid time-series bucket bound".to_string()))?;
-        let parsed_timestamp = parse_timestamp_utc(timestamp).map_err(|error| {
-            CassieError::Parse(format!("invalid time-series timestamp: {error}"))
-        })?;
+        let partition = partition_key(index, payload);
+        let bucket_start_seconds = time_series_bucket_start(seconds, width.whole_seconds());
         let key = key_encoding::time_series_index_entry_key(
             index.relation_id().ok_or_else(|| {
                 CassieError::Parse(format!("index '{}' is missing its relation id", index.name))
@@ -565,41 +556,31 @@ impl Midge {
             index.storage_id().ok_or_else(|| {
                 CassieError::Parse(format!("index '{}' is missing its storage id", index.name))
             })?,
-            partition_key,
+            &partition,
             bucket_start_seconds,
-            parsed_timestamp.unix_timestamp(),
-            parsed_timestamp.nanosecond(),
+            seconds,
+            nanos,
             id,
         );
         Ok(Some(TimeSeriesIndexEntry {
             key,
             bucket: BucketIdentity {
-                partition: partition_key.to_string(),
+                partition,
                 start_seconds: bucket_start_seconds,
             },
         }))
     }
 }
 
-fn bucket_key_for_timestamp(
-    index: &IndexMeta,
-    payload: &serde_json::Value,
-    timestamp: &str,
-) -> Option<String> {
-    let duration = bucket_width_duration(index)?;
-    let timestamp = parse_timestamp_utc(timestamp).ok()?;
-    let width_ns = duration.whole_nanoseconds();
-    if width_ns <= 0 {
-        return None;
+/// The start of the bucket of `width_seconds` that holds `seconds`. The
+/// infinities are buckets of their own at the ends of the range.
+fn time_series_bucket_start(seconds: i64, width_seconds: i64) -> i64 {
+    match seconds {
+        i64::MIN | i64::MAX => seconds,
+        _ => seconds
+            .div_euclid(width_seconds)
+            .saturating_mul(width_seconds),
     }
-    let timestamp_ns = timestamp.unix_timestamp_nanos();
-    let bucket_ns = timestamp_ns.div_euclid(width_ns).checked_mul(width_ns)?;
-    let bucket_start = OffsetDateTime::from_unix_timestamp_nanos(bucket_ns)
-        .ok()?
-        .format(&Rfc3339)
-        .ok()?;
-    let partition = partition_key(index, payload);
-    Some(format!("{partition}\t{bucket_start}"))
 }
 
 fn bucket_width_duration(index: &IndexMeta) -> Option<TimeDuration> {

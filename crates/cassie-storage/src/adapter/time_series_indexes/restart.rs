@@ -3,10 +3,14 @@
 use std::collections::HashSet;
 use std::mem::size_of;
 
-use super::{key_encoding, metadata, BucketIdentity, CassieError, IndexMeta, Midge, Query};
-use crate::adapter::{AdapterTransaction, QueryMemoryReservation, StorageRequestContext};
+use super::{
+    key_encoding, metadata, BucketIdentity, CassieError, IndexMeta, Midge, Query, RowDecode,
+};
+use crate::adapter::databases::staged_scope::with_staged_database;
+use crate::adapter::{
+    AdapterTransaction, QueryMemoryReservation, StagedDatabaseFamily, StorageRequestContext,
+};
 use crate::row_blob::RowSchema;
-use time::OffsetDateTime;
 
 struct TimeSeriesRestartRead<'a, 'request> {
     tx: &'a AdapterTransaction,
@@ -35,10 +39,39 @@ impl Midge {
         &self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
+        self.reconcile_time_series_indexes_where(controls, |_| true)
+    }
+
+    /// Reconciles the indexes of a database restored from an image, while
+    /// nothing else can see it. The image may be from a version that left rows
+    /// out of an index.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::reconcile_time_series_indexes`]. The
+    /// caller then discards the staged database.
+    pub fn reconcile_staged_time_series_indexes(
+        &self,
+        staged: &StagedDatabaseFamily,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        with_staged_database(staged, || {
+            let tx = self.begin_database_readonly_tx(&staged.metadata.name)?;
+            let collections = Self::load_collections(&tx)?;
+            self.reconcile_time_series_indexes_where(controls, |index| {
+                collections.contains(&index.collection)
+            })
+        })
+    }
+
+    fn reconcile_time_series_indexes_where(
+        &self,
+        controls: &StorageRequestContext<'_>,
+        selected: impl Fn(&IndexMeta) -> bool,
+    ) -> Result<(), CassieError> {
         for index in self
             .list_indexes()?
             .into_iter()
-            .filter(Self::time_series_index_supports_storage)
+            .filter(|index| Self::time_series_index_supports_storage(index) && selected(index))
         {
             controls.check_interruption()?;
             let index = self.resolved_time_series_index(&index)?;
@@ -85,7 +118,37 @@ impl Midge {
             column_store: self.collection_uses_column_store(&index.collection)?,
         };
         Ok(read.bucket_total()? == Some(manifest.total_membership)
-            && read.validate_memberships(manifest.total_membership)?)
+            && read.validate_memberships(manifest.total_membership)?
+            && self.time_series_rows_have_entries(index, manifest.total_membership, controls)?)
+    }
+
+    /// Whether every row with a timestamp has an entry. Entries that match
+    /// their rows do not show this: earlier versions gave no entry to the
+    /// infinities and to some years.
+    fn time_series_rows_have_entries(
+        &self,
+        index: &IndexMeta,
+        entries: u64,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<bool, CassieError> {
+        let mut rows = 0u64;
+        self.scan_rows_until::<CassieError, _>(
+            &index.collection,
+            RowDecode::Full,
+            controls,
+            |row| {
+                let _scratch = controls.reserve_query_memory(entry_scratch_bytes(
+                    index,
+                    &row.id,
+                    &row.payload,
+                )?)?;
+                if Self::time_series_index_entry(index, &row.id, &row.payload)?.is_some() {
+                    rows = rows.checked_add(1).ok_or_else(accounting_overflow)?;
+                }
+                Ok(rows <= entries)
+            },
+        )?;
+        Ok(rows == entries)
     }
 }
 
@@ -176,18 +239,16 @@ impl TimeSeriesRestartRead<'_, '_> {
                 "time-series index values must be empty".to_owned(),
             ));
         }
-        let (partition, bucket, seconds, nanos, id) =
+        let (partition, bucket, _, nanos, id) =
             key_encoding::decode_time_series_entry_key(key, prefix).ok_or_else(|| {
                 CassieError::Parse(format!(
                     "invalid time-series index key for '{}'",
                     self.index.name
                 ))
             })?;
-        OffsetDateTime::from_unix_timestamp(bucket)
-            .map_err(|error| CassieError::Parse(format!("invalid bucket time: {error}")))?;
-        OffsetDateTime::from_unix_timestamp(seconds)
-            .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
-            .map_err(|error| CassieError::Parse(format!("invalid timestamp: {error}")))?;
+        if nanos >= 1_000_000_000 {
+            return Err(CassieError::Parse("invalid timestamp".to_owned()));
+        }
         Ok((partition, bucket, id))
     }
 

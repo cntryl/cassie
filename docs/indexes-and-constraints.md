@@ -454,6 +454,9 @@ Current guarantee:
 - Row-backed time-series range execution remains the correctness fallback when planner proof selects a time-series index but bucket-native data is missing, corrupt, or unsupported.
 - Runtime metrics expose bucket-native hits, selected scans, rows, scanned buckets, skipped buckets, last index, and fallback reasons.
 - Insert/update/delete/restart correctness is preserved because row blobs remain authoritative.
+- Every non-NULL timestamp has an entry, so a range returns the same rows as the table: BC years,
+  years after 9999, and `infinity` and `-infinity`, which are buckets of their own at the two ends.
+  Startup and database restore rebuild an index that lacks an entry for a row.
 - Retention enforcement uses normal document deletion, refreshes source rollups, and marks dependent materialized projections stale for re-verification.
 - The indexed field must be a timestamp, and unsupported unique, partial, expression, or INCLUDE forms are rejected.
 

@@ -217,6 +217,28 @@ fn should_keep_a_child_update_made_beside_a_merge_delete() {
 }
 
 #[test]
+fn should_keep_a_child_update_made_beside_a_cascade_of_a_delete_inside_with() {
+    // Arrange
+    let tables = Tables::order_lines("ON DELETE SET NULL");
+    tables.run(&tables.first, "BEGIN");
+    tables.run(&tables.first, BUMP);
+
+    // Act
+    let delete = tables.beside(
+        &tables.first,
+        &tables.second,
+        "WITH gone AS (DELETE FROM products WHERE id = 1 RETURNING id) SELECT id FROM gone",
+        "COMMIT",
+    );
+
+    // Assert
+    assert_eq!(
+        (delete, tables.rows(LINES)),
+        ((true, Ok(())), vec![vec![int(5), Value::Null]])
+    );
+}
+
+#[test]
 fn should_keep_a_child_update_made_beside_a_cascading_upsert() {
     // Arrange
     let tables = Tables::new(&[

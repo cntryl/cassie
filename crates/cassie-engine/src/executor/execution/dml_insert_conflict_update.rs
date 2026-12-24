@@ -125,7 +125,7 @@ fn conflict_filter_holds(
     let Some(filter_expr) = conflict_filter else {
         return Ok(true);
     };
-    if filter_expr.contains_subquery() {
+    if super::super::dml_table_routines::runs_subqueries(filter_expr, context.user_functions) {
         return match action::evaluate(context, existing_row, excluded_args, filter_expr)? {
             Value::Bool(holds) => Ok(holds),
             Value::Null => Ok(false),
@@ -367,23 +367,24 @@ fn merged_conflict_payload(
             };
             continue;
         }
-        let value = if expr.contains_subquery() {
-            action::evaluate(
-                statement_context,
-                context.existing_row,
-                context.excluded_args,
-                expr,
-            )?
-        } else {
-            conflict_assignment_value(
-                expr,
-                context.existing_row,
-                context.excluded_args,
-                context.params,
-                context.user_functions,
-                context.session,
-            )?
-        };
+        let value =
+            if super::super::dml_table_routines::runs_subqueries(expr, context.user_functions) {
+                action::evaluate(
+                    statement_context,
+                    context.existing_row,
+                    context.excluded_args,
+                    expr,
+                )?
+            } else {
+                conflict_assignment_value(
+                    expr,
+                    context.existing_row,
+                    context.excluded_args,
+                    context.params,
+                    context.user_functions,
+                    context.session,
+                )?
+            };
         apply_update_value(
             &mut merged_payload,
             field,

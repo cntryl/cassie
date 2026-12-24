@@ -34,6 +34,8 @@ mod dml_row_claims;
 mod dml_row_subquery;
 #[path = "dml_subqueries.rs"]
 mod dml_subqueries;
+#[path = "dml_table_routines.rs"]
+mod dml_table_routines;
 #[path = "dml_truncate.rs"]
 mod dml_truncate;
 #[path = "dml_update.rs"]

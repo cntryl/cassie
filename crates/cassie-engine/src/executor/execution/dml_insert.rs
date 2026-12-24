@@ -43,8 +43,13 @@ pub(in crate::executor::execution) fn execute_insert(
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
-    let (has_exists_returning, returning_read_controls) =
-        prepare_insert_returning_read_controls(cassie, session, &statement.returning, controls)?;
+    super::dml_table_routines::check_insert(&cassie.catalog, user_functions, statement)?;
+    let (has_exists_returning, returning_read_controls) = prepare_insert_returning_read_controls(
+        cassie,
+        session,
+        (&statement.returning, user_functions),
+        controls,
+    )?;
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         QueryError::General(format!("collection '{}' not found", statement.table))
@@ -85,7 +90,10 @@ pub(in crate::executor::execution) fn execute_insert(
 fn conflict_update_snapshot_controls(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    statement: &crate::sql::ast::InsertStatement,
+    (statement, user_functions): (
+        &crate::sql::ast::InsertStatement,
+        &HashMap<String, FunctionMeta>,
+    ),
     controls: &QueryExecutionControls,
 ) -> Result<Option<QueryExecutionControls>, QueryError> {
     let Some(clause) = statement.on_conflict.as_ref() else {
@@ -101,8 +109,9 @@ fn conflict_update_snapshot_controls(
     let reads_data = !clause.update_row_subqueries.is_empty()
         || assignments
             .iter()
-            .any(|(_, value)| value.contains_subquery())
-        || filter.as_ref().is_some_and(Expr::contains_subquery);
+            .map(|(_, value)| value)
+            .chain(filter)
+            .any(|expr| super::dml_table_routines::runs_subqueries(expr, user_functions));
     if !reads_data {
         return Ok(None);
     }
@@ -138,7 +147,7 @@ fn execute_insert_payloads(
         payloads,
     } = inputs;
     let snapshot_controls =
-        conflict_update_snapshot_controls(cassie, session, statement, controls)?;
+        conflict_update_snapshot_controls(cassie, session, (statement, user_functions), controls)?;
     let controls = snapshot_controls.as_ref().unwrap_or(controls);
     let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
     let mut affected_count = 0usize;
@@ -215,10 +224,17 @@ fn execute_insert_payloads(
 fn prepare_insert_returning_read_controls(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    returning: &[crate::sql::ast::SelectItem],
+    (returning, user_functions): (
+        &[crate::sql::ast::SelectItem],
+        &HashMap<String, FunctionMeta>,
+    ),
     controls: &QueryExecutionControls,
 ) -> Result<(bool, Option<QueryExecutionControls>), QueryError> {
-    let has_exists_returning = crate::executor::execution::exists_projection::contains(returning);
+    let has_exists_returning =
+        crate::executor::execution::exists_projection::contains_routine_subquery(
+            returning,
+            user_functions,
+        );
     let returning_read_controls = if has_exists_returning {
         Some(
             crate::executor::execution::entrypoints::statement_read_controls(

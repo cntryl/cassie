@@ -658,10 +658,9 @@ pub(super) fn source_fields(
                 .into_iter()
                 .map(|(name, _)| name),
         )),
-        QuerySource::Subquery { alias, select, .. } => Ok(qualified_fields(
-            alias,
-            projected_column_names(&select.projection),
-        )),
+        QuerySource::Subquery { alias, select, .. } => {
+            Ok(cte_columns::derived_fields(alias, select, catalog, scope))
+        }
         QuerySource::Join { left, right, .. } => Ok(join_fields(
             source_fields(catalog, left, scope)?,
             source_fields(catalog, right, scope)?,

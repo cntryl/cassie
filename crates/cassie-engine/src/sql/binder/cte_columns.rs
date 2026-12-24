@@ -173,6 +173,51 @@ pub(super) fn binding(
     })
 }
 
+/// The names a derived table exposes. A `*` in its list stands for the columns
+/// of its source, so that a name which none of them has can belong to an
+/// enclosing query. It stays `*`, which admits every name, when they cannot be
+/// told here.
+pub(super) fn derived_fields(
+    alias: &str,
+    select: &super::SelectStatement,
+    catalog: &Catalog,
+    scope: &super::CteScope<'_>,
+) -> super::HashSet<String> {
+    use crate::types::row_identity::{
+        is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN,
+    };
+    let mut names = Vec::new();
+    let mut identity = false;
+    for item in &select.projection {
+        let columns = matches!(item, super::SelectItem::Wildcard)
+            .then(|| super::super::wildcard::star_fields(select, catalog, scope))
+            .flatten();
+        let Some(columns) = columns else {
+            names.extend(super::projected_column_names(std::slice::from_ref(item)));
+            continue;
+        };
+        for column in columns {
+            // Joined relations each have an identity, which is not ambiguous.
+            if is_row_identity_column(&column.name) {
+                if identity {
+                    continue;
+                }
+                identity = true;
+            }
+            names.push(column.name);
+        }
+    }
+    let identity_alias = identity && !names.iter().any(|name| is_legacy_id_column(name));
+    if identity_alias {
+        names.push(LEGACY_ID_COLUMN.to_owned());
+    }
+    let mut fields = super::qualified_fields(alias, names);
+    if identity_alias {
+        fields.insert(super::IDENTITY_ALIAS_MARKER.to_owned());
+    }
+    fields
+}
+
 /// Validation exposes the existing legacy identity alias until logical rewriting.
 pub(super) fn source_fields(
     name: &str,

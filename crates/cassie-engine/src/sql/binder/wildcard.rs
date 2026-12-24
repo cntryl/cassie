@@ -190,6 +190,24 @@ pub(crate) fn wildcard_output_shape_with_parameters(
     Ok((displayed, carries_identity))
 }
 
+/// The columns that a `*` in the list of `select` stands for, or `None` when
+/// they cannot be told from its source and the CTEs around it.
+pub(super) fn star_fields(
+    select: &SelectStatement,
+    outer: &super::CteScope<'_>,
+    catalog: &Catalog,
+) -> Option<Vec<FieldSchema>> {
+    let outer = outer
+        .iter()
+        .map(|(name, binding)| (name.clone(), binding.row_fields.clone()))
+        .collect();
+    let functions = HashMap::new();
+    let scope = cte_scope(&select.ctes, &outer, catalog, &functions, &[]).ok()?;
+    source_fields(&select.source, &scope, catalog, &functions, &[], None)
+        .ok()
+        .map(hide_shadowed_identity)
+}
+
 fn cte_scope(
     ctes: &[CommonTableExpression],
     outer: &WildcardScope,

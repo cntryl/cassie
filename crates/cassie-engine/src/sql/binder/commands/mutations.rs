@@ -10,10 +10,11 @@ use super::super::{
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
 use crate::sql::ast::{
-    CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
-    MutationSourceField, QuerySource, ReturningAliases, SelectStatement, TruncateStatement,
-    MERGE_ACTION_COLUMN,
+    CastIdentity, CommonTableExpression, FunctionCall, IdentifierPath, MergeAction, MergeStatement,
+    MutationSource, MutationSourceField, QuerySource, ReturningAliases, SelectStatement,
+    TruncateStatement, MERGE_ACTION_COLUMN, ROW_CONSTRUCTOR_FUNCTION,
 };
+use crate::types::composite::CompositeRef;
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::CassieError;
 
@@ -489,11 +490,172 @@ pub(super) fn bind_returning(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     super::ambiguity::check_returning(returning, &scope.ambiguous, catalog)?;
+    let rows = source.map_or_else(Vec::new, |source| {
+        source_rows(&source.source, &source.fields, target.0, catalog, context)
+    });
+    rewrite_whole_row_items(returning, &rows);
     expand_returning_wildcard(returning, target, source);
     for item in returning.iter() {
         scope.types.item(item)?;
     }
     super::super::boolean_bindings::validate_items(returning, &scope.types, catalog, context)
+}
+
+/// A catalog table of a joined mutation's source that `RETURNING` may name, by
+/// its table name or alias, as its whole row.
+struct SourceRow {
+    binding: String,
+    row_type: CompositeRef,
+    /// The qualified `binding.column` names of the row, in declared order.
+    columns: Vec<String>,
+}
+
+/// The source tables of `source` whose whole row a bare `RETURNING` name can
+/// stand for. A column of the same name wins, as in PostgreSQL, so such a
+/// table is left out.
+fn source_rows(
+    source: &QuerySource,
+    fields: &[MutationSourceField],
+    target: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Vec<SourceRow> {
+    let mut tables = Vec::new();
+    collect_source_tables(source, &mut tables);
+    tables
+        .into_iter()
+        .filter_map(|(path, alias)| source_row(path, alias, fields, target, catalog, context))
+        .collect()
+}
+
+fn collect_source_tables<'s>(
+    source: &'s QuerySource,
+    out: &mut Vec<(&'s IdentifierPath, Option<&'s str>)>,
+) {
+    match source {
+        QuerySource::Collection(path) => out.push((path, None)),
+        QuerySource::Aliased { source, alias, .. } => {
+            if let QuerySource::Collection(path) = source.as_ref() {
+                out.push((path, Some(alias.as_str())));
+            }
+        }
+        QuerySource::TableSample { source, .. } => collect_source_tables(source, out),
+        QuerySource::Join { left, right, .. } => {
+            collect_source_tables(left, out);
+            collect_source_tables(right, out);
+        }
+        _ => {}
+    }
+}
+
+fn source_row(
+    path: &IdentifierPath,
+    alias: Option<&str>,
+    fields: &[MutationSourceField],
+    target: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<SourceRow> {
+    let canonical = resolve_relation_path(path, catalog, context).ok()?;
+    let row_type =
+        cassie_catalog::user_types::relation_row_type_unconstrained(catalog, &canonical)?;
+    let schema = catalog.get_schema(&canonical)?;
+    let binding = alias
+        .map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned)
+        .to_ascii_lowercase();
+    let keys = schema
+        .fields
+        .iter()
+        .map(|field| crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key())
+        .collect::<Vec<_>>();
+    // The source must carry exactly this table's columns, which excludes a CTE
+    // that merely shares the name.
+    let carried = fields
+        .iter()
+        .filter(|field| field.qualifier == binding)
+        .map(|field| field.column.as_str());
+    if !carried.eq(keys.iter().map(String::as_str)) {
+        return None;
+    }
+    let shadowed = fields
+        .iter()
+        .any(|field| field.column.eq_ignore_ascii_case(&binding))
+        || target.fields.iter().any(|field| {
+            crate::sql::ColumnIdentifierPath::from_field_name(&field.name)
+                .lookup_key()
+                .eq_ignore_ascii_case(&binding)
+        });
+    if shadowed {
+        return None;
+    }
+    let columns = keys.iter().map(|key| format!("{binding}.{key}")).collect();
+    Some(SourceRow {
+        binding,
+        row_type,
+        columns,
+    })
+}
+
+/// The whole row of a source table as a cast of its qualified columns.
+fn whole_row_of(row: &SourceRow) -> Expr {
+    Expr::Cast {
+        expr: Box::new(Expr::Function(Box::new(FunctionCall {
+            name: ROW_CONSTRUCTOR_FUNCTION.into(),
+            args: row.columns.iter().cloned().map(Expr::Column).collect(),
+            ..FunctionCall::default()
+        }))),
+        data_type: DataType::Composite(row.row_type.clone()),
+        source_type: None,
+        identity: CastIdentity::Scalar,
+    }
+}
+
+fn rewrite_whole_row_expr(expr: &mut Expr, rows: &[SourceRow]) {
+    if let Expr::Column(name) = expr {
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.binding.eq_ignore_ascii_case(name.as_str()))
+        {
+            *expr = whole_row_of(row);
+            return;
+        }
+    }
+    let _ = expr.try_visit_children_mut::<()>(|child| {
+        rewrite_whole_row_expr(child, rows);
+        Ok(())
+    });
+}
+
+/// Replaces a bare source table name in `RETURNING` with that table's row.
+fn rewrite_whole_row_items(returning: &mut [SelectItem], rows: &[SourceRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    for item in returning.iter_mut() {
+        let replacement = match item {
+            SelectItem::Column { name, alias } => rows
+                .iter()
+                .find(|row| row.binding.eq_ignore_ascii_case(name.as_str()))
+                .map(|row| SelectItem::Expr {
+                    expr: whole_row_of(row),
+                    alias: Some(alias.clone().unwrap_or_else(|| name.clone())),
+                }),
+            SelectItem::Expr { expr, .. } => {
+                rewrite_whole_row_expr(expr, rows);
+                None
+            }
+            SelectItem::Function { function, .. } => {
+                for argument in function.expressions_mut() {
+                    rewrite_whole_row_expr(argument, rows);
+                }
+                None
+            }
+            SelectItem::WindowFunction { .. } | SelectItem::Wildcard => None,
+        };
+        if let Some(replacement) = replacement {
+            *item = replacement;
+        }
+    }
 }
 
 /// Whether `name` is the wildcard of `relation`, or a bare one whose qualifier

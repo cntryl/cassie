@@ -687,15 +687,7 @@ impl Fold<'_, '_> {
         frame: &Frame<'_>,
     ) -> Result<Summary, ParameterAdmissionError> {
         let base = frame.start + usize::from(operand.is_some());
-        let operand_oid = operand.and_then(|expr| {
-            self.summaries
-                .values
-                .get(frame.start)
-                .filter(|summary| summary.oid != 705)
-                .map(|summary| summary.oid)
-                .or_else(|| self.known_operand_oid(expr, frame.context))
-                .map(compared_oid)
-        });
+        let operand_oid = operand.and_then(|operand| self.case_operand_oid(operand, frame));
         if let Some(operand_oid) = operand_oid {
             if operand_oid == 16 {
                 for (when, _) in branches {

@@ -6,7 +6,7 @@ use super::super::compared_types::{
     array_oid, compared_oid, element_oid, is_comparison, listed_oid,
 };
 use super::check_controls;
-use super::{Fold, Frame, ParameterAdmissionError, Summary};
+use super::{Fold, Frame, Node, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
 use crate::types::DataType;
 
@@ -25,6 +25,45 @@ impl Fold<'_, '_> {
         } else {
             self.arithmetic_inputs(op, operands, frame)
         }
+    }
+
+    /// Makes the comparisons that `PostgreSQL` completes before it reads the child `next`:
+    /// `a BETWEEN x AND y` is `a >= x AND a <= y`, and `CASE a WHEN x ... WHEN y ...` compares
+    /// with each `WHEN` in turn. A parameter that is used again keeps the type of its first use.
+    pub(super) fn compare_finished_operands(
+        &mut self,
+        frame_index: usize,
+        next: usize,
+    ) -> Result<(), ParameterAdmissionError> {
+        let frame = self.frames.values[frame_index];
+        match frame.node {
+            Node::Expr(ast::Expr::Between { expr, low, .. }) if next == 2 => {
+                self.compared_inputs([expr.as_ref(), low.as_ref()], &frame, false)
+            }
+            Node::Expr(ast::Expr::Case {
+                operand: Some(operand),
+                branches,
+                ..
+            }) if next > 0 && next.is_multiple_of(2) && next <= branches.len() * 2 => {
+                let Some(target) = self.case_operand_oid(operand, &frame) else {
+                    return Ok(());
+                };
+                let when = &mut self.summaries.values[frame.start + next - 1];
+                self.occurrences.coerce(when, target, false)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The type that the operand of `CASE` is compared in, when it is known.
+    pub(super) fn case_operand_oid(&self, operand: &ast::Expr, frame: &Frame<'_>) -> Option<i32> {
+        self.summaries
+            .values
+            .get(frame.start)
+            .filter(|summary| summary.oid != 705)
+            .map(|summary| summary.oid)
+            .or_else(|| self.known_operand_oid(operand, frame.context))
+            .map(compared_oid)
     }
 
     /// Types the open `operands` of a comparison, which are those of the frame in order, by the

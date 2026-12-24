@@ -208,7 +208,13 @@ impl crate::app::Cassie {
         source: &MutationSource,
         names: &WithNames<'_>,
     ) -> Result<(), CassieError> {
-        self.authorize_query_source(session, context, &source.source, names)
+        // A bound statement keeps only its data-modifying `WITH` queries; the
+        // others are on the query that binding put over the source.
+        let names = match &source.query {
+            Some(query) => self.authorize_ctes(session, context, &query.ctes, names)?,
+            None => names.clone(),
+        };
+        self.authorize_query_source(session, context, &source.source, &names)
     }
 
     pub(super) fn authorize_expression(

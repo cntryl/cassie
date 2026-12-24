@@ -9,7 +9,7 @@ use super::{
     QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
-use crate::sql::ast::JoinKind;
+use crate::sql::ast::{Expr, JoinKind, TableSampleMethod};
 use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
@@ -362,6 +362,29 @@ impl<'a> LateralScope<'a> {
     }
 }
 
+/// Binds the relation that a `TABLESAMPLE` reads, and its arguments. Those
+/// name no column of that relation, only ones of the rows around it.
+fn bind_table_sample(
+    source: QuerySource,
+    (method, rate, repeatable): (TableSampleMethod, Expr, Option<Expr>),
+    (catalog, scope, context): (&Catalog, &CteScope<'_>, &BindingContext),
+    lateral_scope: LateralScope<'_>,
+) -> Result<QuerySource, CassieError> {
+    let visible = lateral_scope.visible();
+    let references = super::references::ReferenceScope::new(scope, catalog, context);
+    for argument in std::iter::once(&rate).chain(&repeatable) {
+        validate_expression_in_scope(argument, &visible, &HashSet::new(), false, references)?;
+    }
+    let source =
+        bind_query_source_with_lateral_fields(source, catalog, scope, lateral_scope, context)?;
+    Ok(QuerySource::TableSample {
+        source: Box::new(source),
+        method,
+        rate,
+        repeatable,
+    })
+}
+
 fn bind_query_source_with_lateral_fields(
     source: QuerySource,
     catalog: &Catalog,
@@ -414,21 +437,12 @@ fn bind_query_source_with_lateral_fields(
             method,
             rate,
             repeatable,
-        } => {
-            let source = bind_query_source_with_lateral_fields(
-                *source,
-                catalog,
-                scope,
-                lateral_scope,
-                context,
-            )?;
-            Ok(QuerySource::TableSample {
-                source: Box::new(source),
-                method,
-                rate,
-                repeatable,
-            })
-        }
+        } => bind_table_sample(
+            *source,
+            (method, rate, repeatable),
+            (catalog, scope, context),
+            lateral_scope,
+        ),
         QuerySource::Collection(name) => bind_collection_source(&name, catalog, scope, context),
         QuerySource::Cte(name) => Ok(QuerySource::Cte(name)),
         QuerySource::SingleRow => Ok(QuerySource::SingleRow),

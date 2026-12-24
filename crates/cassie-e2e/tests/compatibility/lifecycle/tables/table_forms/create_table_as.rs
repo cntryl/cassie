@@ -334,12 +334,27 @@ fn should_create_table_as_from_a_parenthesized_query() {
                 "CREATE TABLE compat_ctas_union AS \
                  (SELECT k FROM compat_ctas_paren_source) UNION ALL \
                  (SELECT k + 10 FROM compat_ctas_paren_source) WITH DATA",
+                "CREATE TABLE compat_ctas_paren_with (b) AS \
+                 (WITH c AS (SELECT k FROM compat_ctas_paren_source) SELECT * FROM c)",
+                "CREATE TABLE compat_ctas_nested_with AS \
+                 ((WITH c AS (SELECT k FROM compat_ctas_paren_source) SELECT k FROM c))",
             ],
         )
         .await;
         let single = text_rows(&client, "SELECT k FROM compat_ctas_paren ORDER BY k").await;
         let nested = text_rows(&client, "SELECT k FROM compat_ctas_nested ORDER BY k").await;
         let union = text_rows(&client, "SELECT count(*), sum(k) FROM compat_ctas_union").await;
+        let with = text_rows(&client, "SELECT b FROM compat_ctas_paren_with ORDER BY b").await;
+        let nested_with =
+            text_rows(&client, "SELECT k FROM compat_ctas_nested_with ORDER BY k").await;
+        let derived = text_rows(
+            &client,
+            "SELECT k FROM \
+             ((WITH c AS (SELECT k FROM compat_ctas_paren_source) SELECT k FROM c)) t \
+             ORDER BY k",
+        )
+        .await;
+        let alone = text_rows(&client, "(WITH c AS (SELECT 7 AS n) SELECT n FROM c)").await;
 
         // Assert
         drop(client);
@@ -348,6 +363,10 @@ fn should_create_table_as_from_a_parenthesized_query() {
         assert_eq!(single, ["1", "2"]);
         assert_eq!(nested, ["1", "2"]);
         assert_eq!(union, ["4|26"]);
+        assert_eq!(with, ["1", "2"]);
+        assert_eq!(nested_with, ["1", "2"]);
+        assert_eq!(derived, ["1", "2"]);
+        assert_eq!(alone, ["7"]);
     });
 }
 

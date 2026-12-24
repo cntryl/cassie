@@ -279,6 +279,12 @@ mod values_cast_text;
 #[path = "sql_queries/relations/values_cast_controls.rs"]
 mod values_cast_controls;
 
+#[path = "sql_queries/relations/column_list_names.rs"]
+mod column_list_names;
+
+#[path = "sql_queries/joins/qualified_names.rs"]
+mod qualified_join_names;
+
 #[path = "sql_queries/casts/varchar_scalar.rs"]
 mod varchar_scalar;
 

@@ -1,0 +1,196 @@
+//! A column alias list names the declared columns in their order (#2113), and
+//! each name reads the column at its position (#2107).
+
+use cassie::types::Value;
+
+use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+
+const IDENTITY_SETUP: &[&str] = &[
+    "CREATE TABLE n1 (k INT PRIMARY KEY, u BIGINT)",
+    "INSERT INTO n1 VALUES (1, 7), (2, 8)",
+    "CREATE TABLE i1 (id INT PRIMARY KEY, email TEXT)",
+    "INSERT INTO i1 VALUES (7, 'ann')",
+];
+
+const REPEATED_SETUP: &[&str] = &[
+    "CREATE TABLE p1 (k INT PRIMARY KEY, c INT)",
+    "CREATE TABLE p2 (k INT PRIMARY KEY, c INT)",
+    "CREATE TABLE p3 (k INT PRIMARY KEY, c INT)",
+    "INSERT INTO p1 VALUES (1, 2)",
+    "INSERT INTO p2 VALUES (2, 3)",
+    "INSERT INTO p3 VALUES (3, 4)",
+];
+
+const THREE_KEYS: &str = "SELECT p1.k, p2.k, p3.k FROM p1 JOIN p2 ON p2.k = p1.c \
+                          JOIN p3 ON p3.k = p2.c";
+
+fn ints(values: &[i64]) -> Vec<Value> {
+    values.iter().copied().map(Value::Int64).collect()
+}
+
+fn names(fixture: &SqlFixture, sql: &str) -> Vec<String> {
+    let result = fixture.execute(sql).expect(sql);
+    result
+        .columns()
+        .iter()
+        .map(|column| column.name.clone())
+        .collect()
+}
+
+#[test]
+fn should_give_listed_names_to_the_declared_columns_of_a_table_without_id() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-declared", IDENTITY_SETUP);
+
+    // Act
+    let aliased = fixture.rows("SELECT a, b FROM n1 x(a, b) ORDER BY b");
+    let cte = fixture.rows("WITH c(a, b) AS (SELECT * FROM n1) SELECT a, b FROM c ORDER BY b");
+    let derived = fixture.rows("SELECT a, b FROM (SELECT * FROM n1) x(a, b) ORDER BY b");
+    let filtered = fixture.rows("SELECT b FROM n1 x(a, b) WHERE a = 1");
+    let reread = fixture.rows("WITH c AS (SELECT * FROM n1) SELECT a, b FROM c y(a, b) ORDER BY b");
+
+    // Assert
+    let both = vec![ints(&[1, 7]), ints(&[2, 8])];
+    assert_eq!(aliased, both);
+    assert_eq!(cte, both);
+    assert_eq!(derived, both);
+    assert_eq!(filtered, vec![ints(&[7])]);
+    assert_eq!(reread, both);
+}
+
+#[test]
+fn should_name_the_leading_declared_columns_given_a_short_list() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-short", IDENTITY_SETUP);
+
+    // Act
+    let aliased = fixture.rows("SELECT a, u FROM n1 x(a) ORDER BY u");
+    let cte = fixture.rows("WITH c(a) AS (SELECT * FROM n1) SELECT a, u FROM c ORDER BY u");
+    let derived = fixture.rows("SELECT a, u FROM (SELECT * FROM n1) x(a) ORDER BY u");
+    let columns = names(&fixture, "SELECT * FROM n1 x(a)");
+
+    // Assert
+    let both = vec![ints(&[1, 7]), ints(&[2, 8])];
+    assert_eq!(aliased, both);
+    assert_eq!(cte, both);
+    assert_eq!(derived, both);
+    assert_eq!(columns, ["a", "u"]);
+}
+
+#[test]
+fn should_refuse_more_names_than_declared_columns() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-too-many", IDENTITY_SETUP);
+
+    // Act
+    let states = [
+        "SELECT * FROM n1 x(a, b, c)",
+        "SELECT * FROM (SELECT * FROM n1) x(a, b, c)",
+        "WITH q(a, b, c) AS (SELECT * FROM n1) SELECT * FROM q",
+        "WITH q AS (SELECT * FROM n1) SELECT * FROM q x(a, b, c)",
+    ]
+    .map(|sql| fixture.error(sql).descriptor().sql_state);
+
+    // Assert
+    assert_eq!(states, ["42P10"; 4]);
+}
+
+#[test]
+fn should_keep_listed_values_through_joins_views_new_tables() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-join-view", IDENTITY_SETUP);
+    fixture.rows("CREATE VIEW vx AS SELECT a, b FROM n1 x(a, b)");
+    fixture.rows("CREATE VIEW vy (a, b) AS SELECT * FROM n1");
+    fixture.rows("CREATE TABLE ct AS SELECT a, b FROM (SELECT * FROM n1) x(a, b)");
+
+    // Act
+    let joined = fixture
+        .rows("SELECT x.a, x.b, i.email FROM n1 x(a, b) JOIN i1 i ON i.id = x.b ORDER BY x.a");
+    let derived =
+        fixture.rows("SELECT x.a, i.email FROM i1 i JOIN (SELECT * FROM n1) x(a, b) ON i.id = x.b");
+    let view = fixture.rows("SELECT a, b FROM vx ORDER BY a");
+    let listed_view = fixture.rows("SELECT a, b FROM vy ORDER BY a");
+    let table = fixture.rows("SELECT a, b FROM ct ORDER BY a");
+
+    // Assert
+    let both = vec![ints(&[1, 7]), ints(&[2, 8])];
+    let ann = Value::String("ann".to_owned());
+    assert_eq!(
+        joined,
+        vec![vec![Value::Int64(1), Value::Int64(7), ann.clone()]]
+    );
+    assert_eq!(derived, vec![vec![Value::Int64(1), ann]]);
+    assert_eq!(view, both);
+    assert_eq!(listed_view, both);
+    assert_eq!(table, both);
+}
+
+#[test]
+fn should_keep_listed_values_in_data_modification_sources() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-dml", IDENTITY_SETUP);
+
+    // Act
+    fixture.rows(
+        "UPDATE i1 SET email = 'bea' FROM (SELECT * FROM n1) q(a, b) WHERE i1.id = q.b AND q.a = 1",
+    );
+    let updated = fixture.rows("SELECT email FROM i1");
+    fixture.rows("DELETE FROM i1 USING n1 x(a, b) WHERE i1.id = x.b AND x.a = 1");
+    let remaining = fixture.rows("SELECT id FROM i1");
+
+    // Assert
+    assert_eq!(updated, vec![vec![Value::String("bea".to_owned())]]);
+    assert!(remaining.is_empty());
+}
+
+#[test]
+fn should_give_each_repeated_derived_column_its_own_values() {
+    // Arrange
+    let fixture = sql_fixture("issue-2107-derived", REPEATED_SETUP);
+    let source = format!("({THREE_KEYS}) q(a, b, c)");
+
+    // Act
+    let all = fixture.rows(&format!("SELECT a, b, c FROM {source}"));
+    let star = fixture.rows(&format!("SELECT * FROM {source}"));
+    let filtered = fixture.rows(&format!("SELECT a, b, c FROM {source} WHERE b = 2"));
+    let grouped = fixture.rows(&format!(
+        "SELECT b, c, count(*) FROM {source} GROUP BY b, c ORDER BY c"
+    ));
+    let summed = fixture.rows(&format!("SELECT sum(c), max(b) FROM {source}"));
+    let joined = fixture.rows(&format!(
+        "SELECT q.c, p.c FROM {source} JOIN p3 p ON p.k = q.c"
+    ));
+    let short = fixture.rows("SELECT a, k FROM (SELECT k, k FROM p1) q(a)");
+    let starred =
+        fixture.rows("SELECT b, d FROM (SELECT * FROM p1 JOIN p2 ON p2.k = p1.c) q(a, b, c, d)");
+    let aliased_twice = fixture.rows("SELECT a, b FROM (SELECT k, c AS k FROM p1) q(a, b)");
+
+    // Assert
+    assert_eq!(all, vec![ints(&[1, 2, 3])]);
+    assert_eq!(star, vec![ints(&[1, 2, 3])]);
+    assert_eq!(filtered, vec![ints(&[1, 2, 3])]);
+    assert_eq!(grouped, vec![ints(&[2, 3, 1])]);
+    assert_eq!(summed, vec![ints(&[3, 2])]);
+    assert_eq!(joined, vec![ints(&[3, 4])]);
+    assert_eq!(short, vec![ints(&[1, 1])]);
+    assert_eq!(starred, vec![ints(&[2, 3])]);
+    assert_eq!(aliased_twice, vec![ints(&[1, 2])]);
+}
+
+#[test]
+fn should_give_each_repeated_cte_column_its_own_values() {
+    // Arrange
+    let fixture = sql_fixture("issue-2107-cte", REPEATED_SETUP);
+
+    // Act
+    let listed = fixture.rows(&format!(
+        "WITH q(a, b, c) AS ({THREE_KEYS}) SELECT a, b, c FROM q WHERE b = 2 ORDER BY c"
+    ));
+    let reread = fixture.rows(&format!(
+        "WITH q AS ({THREE_KEYS}) SELECT a, b, c FROM q x(a, b, c) WHERE c = 3"
+    ));
+
+    // Assert
+    assert_eq!(listed, vec![ints(&[1, 2, 3])]);
+    assert_eq!(reread, vec![ints(&[1, 2, 3])]);
+}

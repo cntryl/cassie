@@ -374,3 +374,6 @@ mod join_star_order;
 
 #[path = "sql_queries/joins/parenthesized_joins.rs"]
 mod join_parentheses;
+
+#[path = "sql_queries/joins/whole_row_conditions.rs"]
+mod join_whole_rows;

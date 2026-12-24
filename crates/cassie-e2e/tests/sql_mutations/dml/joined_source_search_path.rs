@@ -104,8 +104,14 @@ fn fixture() -> SqlFixture {
     }
     setup.push("CREATE TABLE b (id INT PRIMARY KEY, v BIGINT)".to_owned());
     setup.push("INSERT INTO b VALUES (2, 7777)".to_owned());
-    let setup = setup.iter().map(String::as_str).collect::<Vec<_>>();
-    sql_fixture("joined-source-search-path", &setup)
+    let mut fixture = sql_fixture("joined-source-search-path", &[]);
+    // Schemas are told apart only in a started database.
+    fixture.cassie.startup().expect("start Cassie");
+    fixture.session = fixture.cassie.create_session("tester", None);
+    for sql in &setup {
+        fixture.execute(sql).expect("setup");
+    }
+    fixture
 }
 
 type Rows = Vec<Vec<Value>>;

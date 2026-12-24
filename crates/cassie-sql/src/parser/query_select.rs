@@ -14,6 +14,8 @@ use crate::parser::order_ordinals::{resolve_order_ordinals, validate_set_order_o
 mod grouping_sets;
 #[path = "pagination.rs"]
 mod pagination;
+#[path = "query_select/parentheses.rs"]
+mod parentheses;
 #[path = "values.rs"]
 mod values;
 
@@ -33,6 +35,9 @@ pub(super) fn parse_select_statement(
         && crate::parser::lexical::pattern_end(trimmed, 0, "with").is_some()
     {
         return parse_parenthesized_with(trimmed);
+    }
+    if let Some(parts) = parentheses::split(trimmed) {
+        return parentheses::parse(trimmed, parts, withs, recursive);
     }
     parse_query_body(sql, trimmed, withs, recursive)
 }
@@ -261,6 +266,11 @@ fn parse_parenthesized_with(sql: &str) -> Result<ParsedStatement, SqlError> {
 
 fn parse_set_operand(sql: &str) -> Result<(SelectStatement, Vec<super::SelectItem>), SqlError> {
     let (sql, parenthesized) = strip_query_parentheses(sql)?;
+    if !parenthesized && parentheses::split(sql).is_some() {
+        return Err(SqlError::syntax(
+            "a set operand with its own ORDER BY or LIMIT needs parentheses around it".into(),
+        ));
+    }
     let parsed = if parenthesized && crate::parser::lexical::pattern_end(sql, 0, "with").is_some() {
         super::parse_with_statement(sql)?
     } else {
@@ -452,6 +462,12 @@ pub(super) fn split_set_right_and_global_clauses(
 
 pub(super) fn parse_global_result_clauses(rest: &str) -> Result<ResultClauses, SqlError> {
     let clauses = parse_clauses(rest)?;
+    // Text before the first clause belongs to nothing.
+    if clauses.first().is_none_or(|clause| clause.position > 0) {
+        return Err(SqlError::syntax(format!(
+            "syntax error at or near '{rest}'"
+        )));
+    }
     pagination::validate_fetch_order(&clauses)?;
     let mut order = Vec::new();
     let mut limit = None;

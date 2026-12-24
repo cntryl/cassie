@@ -98,7 +98,7 @@ impl Server {
     }
 
     /// Whether `pg_index` calls the index valid and ready.
-    fn is_valid(&self, index: &str) -> bool {
+    pub(super) fn is_valid(&self, index: &str) -> bool {
         let state = self.rows(&format!(
             "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi \
              JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid \
@@ -123,11 +123,10 @@ impl Server {
         }
     }
 
-    /// Changes the stored definition of `index` to one of an earlier release,
-    /// which keeps the entries that it has.
-    fn make_definition_old(&self, index: &str, change: impl FnOnce(&mut Json)) {
-        let midge = &self.cassie.midge;
-        let (key, mut definition) = midge
+    /// The stored definition of `index` and its key.
+    pub(super) fn definition(&self, index: &str) -> (Vec<u8>, Json) {
+        self.cassie
+            .midge
             .raw_scan_prefix(StorageFamily::Data, b"")
             .expect("scan the database")
             .into_iter()
@@ -137,13 +136,38 @@ impl Server {
                 (name.rsplit('.').next() == Some(index) && definition.get("expressions").is_some())
                     .then_some((key, definition))
             })
-            .expect("a stored index definition");
+            .expect("a stored index definition")
+    }
+
+    /// Changes the stored definition of `index` to one of an earlier release,
+    /// which keeps the entries that it has.
+    pub(super) fn make_definition_old(&self, index: &str, change: impl FnOnce(&mut Json)) {
+        let (key, mut definition) = self.definition(index);
         definition["definition_semantics_version"] = json!(1);
         change(&mut definition);
         let definition = serde_json::to_vec(&definition).expect("encode the definition");
-        midge
+        self.cassie
+            .midge
             .raw_put(StorageFamily::Data, &key, &definition)
             .expect("store the definition");
+    }
+
+    /// Leaves every stored row unreadable, so that a start which rebuilds an
+    /// index from the rows cannot do so.
+    pub(super) fn break_rows(&self) {
+        let midge = &self.cassie.midge;
+        let rows = midge
+            .raw_scan_prefix(StorageFamily::Data, b"")
+            .expect("scan the database")
+            .into_iter()
+            .filter(|(_, value)| value.starts_with(b"CRB1"))
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty());
+        for (key, _) in rows {
+            midge
+                .raw_put(StorageFamily::Data, &key, b"CRB1")
+                .expect("break a row");
+        }
     }
 
     /// The keys of all index entries of `table`.

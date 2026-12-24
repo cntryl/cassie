@@ -29,7 +29,7 @@ fn logs_in_as(fixture: &WireFixture, user: &str, password: &str) -> Option<Strin
         .cassie
         .authenticate_role(user, Some(password), None)
         .ok()
-        .map(|session| session.user)
+        .map(|session| session.user.clone())
 }
 
 /// Creates a role as an older version did for a quoted name: in lower case,

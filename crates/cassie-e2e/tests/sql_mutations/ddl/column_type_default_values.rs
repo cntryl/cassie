@@ -497,10 +497,12 @@ fn should_convert_a_column_without_a_default() {
         );
 
     // Act
-    let found = sources
-        .zip(["c"].iter().chain(&QUOTED).cycle())
-        .flat_map(|((value, targets), name)| differences(&fixture, name, false, value, &targets))
-        .collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for (value, targets) in sources {
+        for name in ["c"].iter().chain(&QUOTED) {
+            found.extend(differences(&fixture, name, false, value, &targets));
+        }
+    }
 
     // Assert
     assert_eq!(found, Vec::<String>::new());

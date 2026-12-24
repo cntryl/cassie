@@ -11,6 +11,9 @@ use cassie_runtime::controls::QueryMemoryReservation;
 #[path = "source_search_relations.rs"]
 mod relations;
 pub(super) use relations::join_condition_context;
+#[path = "source_search_write.rs"]
+mod write;
+pub(in crate::executor::execution) use write::WriteSearch;
 
 pub(super) fn snippet_context(
     env: &super::SourceExecutionEnv<'_>,

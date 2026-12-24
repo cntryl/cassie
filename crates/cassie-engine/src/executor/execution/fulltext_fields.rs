@@ -29,10 +29,16 @@ impl SearchFields {
         {
             fields.expression(expr, params);
         }
-        for item in &plan.projection {
+        fields.items(&plan.projection, params);
+        fields
+    }
+
+    /// Adds the requirements of a select or `RETURNING` list.
+    pub(in crate::executor::execution) fn items(&mut self, items: &[SelectItem], params: &[Value]) {
+        for item in items {
             match item {
-                SelectItem::Function { function, .. } => fields.function(function, params),
-                SelectItem::Expr { expr, .. } => fields.expression(expr, params),
+                SelectItem::Function { function, .. } => self.function(function, params),
+                SelectItem::Expr { expr, .. } => self.expression(expr, params),
                 SelectItem::WindowFunction { function, .. } => {
                     for expr in function
                         .args
@@ -41,13 +47,12 @@ impl SearchFields {
                         .chain(&function.partition_by)
                         .chain(function.order_by.iter().map(|order| &order.expr))
                     {
-                        fields.expression(expr, params);
+                        self.expression(expr, params);
                     }
                 }
                 _ => {}
             }
         }
-        fields
     }
 
     /// The requirements of one expression, such as a join condition.
@@ -71,7 +76,8 @@ impl SearchFields {
         self.calls_search
     }
 
-    fn expression(&mut self, expr: &Expr, params: &[Value]) {
+    /// Adds the requirements of one expression.
+    pub(in crate::executor::execution) fn expression(&mut self, expr: &Expr, params: &[Value]) {
         if let Expr::Function(call) = expr {
             self.function(call, params);
         } else {

@@ -2,6 +2,7 @@
 
 use super::super::exists_correlated::scoped_outer_row;
 use super::super::exists_target::{bounded_exists_logical, ExistsClauses};
+use super::super::plan_inspection::SearchFields;
 use super::super::volatile_plan_inspection::evaluates_volatile;
 use super::super::{filter, BatchRow, ExistsResolutionContext, Expr, LogicalPlan, QueryError};
 use super::super::{SelectItem, Value};
@@ -241,6 +242,10 @@ fn is_wildcard(item: &SelectItem) -> bool {
     matches!(item, SelectItem::Wildcard)
 }
 
+fn searches(term: &Expr) -> bool {
+    SearchFields::for_expression(term, &[]).uses_search()
+}
+
 /// The conditions of a subquery that runs once for all outer rows.
 struct Parts<'s> {
     /// Each compared expression of the subquery, and the outer one.
@@ -280,8 +285,13 @@ impl<'s> Parts<'s> {
                 parts.others.push(term);
             }
         }
+        // A condition that searches is checked by running the subquery, which
+        // has the settings of its column.
         let supported = !parts.keys.is_empty()
-            && !parts.others.iter().any(|term| term.contains_subquery())
+            && !parts
+                .others
+                .iter()
+                .any(|term| term.contains_subquery() || searches(term))
             && (parts.others.is_empty() || any_target || !parts.aggregates && !select.distinct)
             && (any_target || Self::other_clauses_are_own(select, outer));
         supported.then_some(parts)

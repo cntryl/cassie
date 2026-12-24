@@ -128,6 +128,8 @@ mod search;
 mod search_functions;
 #[path = "filter/search_prepared.rs"]
 mod search_prepared;
+#[path = "filter/search_scope.rs"]
+mod search_scope;
 #[path = "filter/statement_constants.rs"]
 pub(crate) mod statement_constants;
 #[path = "filter/temporal.rs"]
@@ -151,6 +153,7 @@ pub(crate) use search::{
     prepare_query_terms_with_analyzer, PersistedFieldStatistics, SearchContext, SearchTermStats,
 };
 pub(crate) use search_prepared::PreparedSearch;
+pub(crate) use search_scope::{ColumnSettings, SearchScope};
 
 #[derive(Clone, Copy)]
 pub(super) struct EvalContext<'a> {

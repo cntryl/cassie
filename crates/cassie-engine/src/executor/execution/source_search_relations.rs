@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::super::super::fulltext_options::{fulltext_base_collection, passes_columns_through};
 use super::super::plan_inspection::SearchFields;
-use super::super::source_shape::null_row;
+use super::super::source_shape::{null_row, unaliased};
 use super::super::source_view::view_source_plan;
 use super::super::{execute_query_source, CteContext, SourceExecutionEnv};
 use super::{table_search_options, QueryError};
@@ -88,9 +88,10 @@ pub(super) fn contexts(
         }
     }
     for (position, references) in searched {
+        let relation = &relations[position];
         let context = relation_context(
             env,
-            &relations[position],
+            (relation.source, &relation.table),
             cte_context,
             &references,
             statistics,
@@ -167,9 +168,11 @@ fn owns(template: &BatchRow, reference: &str) -> bool {
     declares(reference) || candidates.iter().any(|candidate| declares(candidate))
 }
 
-fn relation_context(
+/// The settings of the columns of `source`, whose full-text indexes are those
+/// of `table`.
+pub(super) fn relation_context(
     env: &SourceExecutionEnv<'_>,
-    relation: &Relation<'_>,
+    (source, table): (&QuerySource, &str),
     cte_context: &mut CteContext,
     references: &[&String],
     statistics: bool,
@@ -178,15 +181,12 @@ fn relation_context(
         .iter()
         .map(|reference| ColumnIdentifierPath::reference_field_key(reference))
         .collect::<HashSet<_>>();
-    let options = table_search_options(env.cassie, &relation.table, &fields)?;
+    let options = table_search_options(env.cassie, table, &fields)?;
     if !statistics {
         return Ok(SearchContext::with_analyzers(options.analyzer));
     }
-    let mut source = relation.source;
-    while let QuerySource::Aliased { source: inner, .. } = source {
-        source = inner;
-    }
-    let (batches, _) = execute_query_source(env, source, cte_context, false, None, None)?;
+    let (batches, _) =
+        execute_query_source(env, unaliased(source), cte_context, false, None, None)?;
     let text_fields = fields.into_iter().collect::<Vec<_>>();
     Ok(SearchContext::from_rows(
         batches.iter().flatten(),

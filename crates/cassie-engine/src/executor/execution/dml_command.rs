@@ -1,3 +1,5 @@
+use super::dml::RowMutation;
+use super::source::WriteSearch;
 use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
     ProcedureMeta, QueryError, Value, Volatility,
@@ -700,6 +702,8 @@ fn execute_insert_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let _search = WriteSearch::new(RowMutation::Insert(statement), params, user_functions)
+            .enter(cassie, session, controls)?;
         let arbiter = super::dml_upsert_wait::arbiter(cassie, statement);
         let result = if arbiter.is_some() || super::dml_upsert_wait::may_update(statement) {
             super::dml_upsert_wait::execute(super::dml_upsert_wait::UpsertRequest {
@@ -744,12 +748,14 @@ fn execute_update_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let search = WriteSearch::new(RowMutation::Update(statement), params, user_functions);
         execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
             |session| {
+                let _search = search.enter(cassie, Some(session), controls)?;
                 super::dml::admit_update_rows(
                     cassie,
                     Some(session),
@@ -760,6 +766,7 @@ fn execute_update_command(
                 )
             },
             |working_cassie, working, controls, admitted| {
+                let _search = search.enter(working_cassie, Some(working), controls)?;
                 super::dml::execute_update(
                     working_cassie,
                     Some(working),
@@ -784,12 +791,14 @@ fn execute_delete_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let search = WriteSearch::new(RowMutation::Delete(statement), params, user_functions);
         execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
             |session| {
+                let _search = search.enter(cassie, Some(session), controls)?;
                 super::dml::admit_delete_rows(
                     cassie,
                     Some(session),
@@ -800,6 +809,7 @@ fn execute_delete_command(
                 )
             },
             |working_cassie, working, controls, admitted| {
+                let _search = search.enter(working_cassie, Some(working), controls)?;
                 super::dml::execute_delete(
                     working_cassie,
                     Some(working),
@@ -824,12 +834,14 @@ fn execute_merge_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let search = WriteSearch::new(RowMutation::Merge(statement), params, user_functions);
         execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
             |session| {
+                let _search = search.enter(cassie, Some(session), controls)?;
                 super::dml::admit_merge_rows(
                     cassie,
                     Some(session),
@@ -840,6 +852,7 @@ fn execute_merge_command(
                 )
             },
             |working_cassie, working, controls, admitted| {
+                let _search = search.enter(working_cassie, Some(working), controls)?;
                 super::dml::execute_merge(
                     working_cassie,
                     Some(working),

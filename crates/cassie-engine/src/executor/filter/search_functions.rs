@@ -15,6 +15,15 @@ pub(super) fn evaluate(
     search_context: Option<&SearchContext>,
     controls: Option<&QueryExecutionControls>,
 ) -> Option<Result<Value, QueryError>> {
+    if !matches!(name, "search" | "search_score" | "snippet") {
+        return None;
+    }
+    // A write passes no context: the settings of its columns are in scope.
+    let written = match (search_context, source_field(function)) {
+        (None, Some(field)) => super::search_scope::settings_of(field),
+        _ => None,
+    };
+    let search_context = search_context.or(written.as_deref());
     match name {
         "search" | "search_score" => Some(evaluate_search_score(
             name,

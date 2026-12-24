@@ -4,6 +4,7 @@
 use super::support_sql as support;
 
 use cassie::app::{Cassie, CassieSession};
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
 use std::time::{Duration, Instant};
 
@@ -370,4 +371,72 @@ fn should_search_a_nested_query_with_its_own_settings() {
     assert_eq!(inserted[0][1], plain[0][0]);
     assert_eq!(updated[0][1], plain[0][0]);
     assert_eq!(updated[0][2], Value::Bool(true));
+}
+
+/// Room for the row that a write changes and the statistics of its searched
+/// column, but not for every row of `docs`.
+const WRITE_BUDGET: usize = 512 * 1024;
+
+/// `docs` with 200 rows whose unsearched column outgrows [`WRITE_BUDGET`].
+fn wide_docs(budget: Option<usize>) -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+    if let Some(bytes) = budget {
+        config.limits.query_memory_budget_bytes = bytes;
+    }
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("create Cassie");
+    let session = cassie.create_session("tester", None);
+    for statement in [
+        "CREATE TABLE docs (id INT PRIMARY KEY, body TEXT, filler TEXT, score DOUBLE PRECISION)",
+        "CREATE INDEX docs_body ON docs USING fulltext (body) WITH (stemming = 'english')",
+    ] {
+        run(&cassie, &session, statement);
+    }
+    let filler = "x".repeat(4096);
+    for id in 1..=200_i64 {
+        let body = if id % 7 == 0 {
+            "running shoes".to_string()
+        } else {
+            format!("apple pie {id}")
+        };
+        query(
+            &cassie,
+            &session,
+            "INSERT INTO docs (id, body, filler) VALUES ($1, $2, $3)",
+            vec![
+                Value::Int64(id),
+                Value::String(body),
+                Value::String(filler.clone()),
+            ],
+        );
+    }
+    (cassie, session)
+}
+
+#[test]
+fn should_score_in_a_write_over_more_rows_than_fit_in_memory() {
+    // Arrange
+    let (roomy, roomy_session) = wide_docs(None);
+    let (cassie, session) = wide_docs(Some(WRITE_BUDGET));
+    let selected = run(
+        &roomy,
+        &roomy_session,
+        "SELECT id, search_score(body, 'run') FROM docs WHERE id = 7",
+    );
+
+    // Act
+    let updated = run(
+        &cassie,
+        &session,
+        "UPDATE docs SET score = search_score(body, 'run') WHERE id = 7 RETURNING id, score",
+    );
+    let deleted = run(
+        &cassie,
+        &session,
+        "DELETE FROM docs WHERE id = 14 AND search(body, 'runn*', 'query') RETURNING id",
+    );
+
+    // Assert
+    assert_eq!(updated, selected);
+    assert_eq!(ids(&deleted), [14]);
 }

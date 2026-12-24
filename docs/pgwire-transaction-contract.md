@@ -415,13 +415,12 @@ row-conversion, sequence-lifecycle, or broader catalog-MVCC acceptance owned
 by #826, #839, and #819.
 #### Qualified `ALTER COLUMN ... TYPE ... USING` conversions
 
-`ALTER COLUMN c TYPE t USING expression` requires the `USING` clause. Cassie
-evaluates the expression once per row against the pre-change row, checks that
-each result can be stored in the target type, and only then deletes, retypes
-and rewrites rows. A result the target type cannot store (for example an
-uncast `INT` assigned to `TEXT`), or a cast that fails (`22P02`, `22003`),
-rejects the whole statement with the rows and column type unchanged. PostgreSQL applies an assignment cast to an uncast result; Cassie
-requires the explicit cast shown in the list. SQL NULL
+`ALTER COLUMN c TYPE t [USING expression]` evaluates the expression, or without
+`USING` the column itself, once per row against the pre-change row, converts each
+result to the target type with PostgreSQL's assignment cast, and only then
+deletes, retypes and rewrites rows. A type without that cast (`42804`), or a
+conversion that fails (`22P02`, `22003`), rejects the whole statement with the
+rows and column type unchanged. SQL NULL
 stays SQL NULL, including in `JSON` and `JSONB` columns. The conversion is
 atomic: it commits or rolls back with its transaction and survives local
 restart. Pairs below are the finite qualified set; each is exercised for row

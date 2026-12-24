@@ -118,6 +118,13 @@ impl Server {
             .expect("parsed statements")
     }
 
+    /// Bind messages that the server began to plan, which needs the catalog.
+    fn planned_binds(&self) -> u64 {
+        self.cassie.metrics()["pgwire"]["blocking_started_total"]["pgwire_bind_plan"]
+            .as_u64()
+            .unwrap_or(0)
+    }
+
     /// Two sessions whose Parse message has reached the server.
     async fn waiting_parses(&self) -> [WaitingSession; 2] {
         let mut sessions = [self.session().await, self.session().await];
@@ -191,17 +198,17 @@ fn should_serve_other_clients_while_two_parses_wait_for_an_index_build() {
     });
     let building = !build.build.is_finished();
     build.finish();
-    let (parsed, read) = server.run(async {
-        let parsed = tags(&parses[1].answer().await);
+    let (resumed, read) = server.run(async {
+        let resumed = tags(&parses[1].answer().await);
         parses[1].send(execute_read()).await;
-        (parsed, wire::data_rows(&parses[1].answer().await))
+        (resumed, wire::data_rows(&parses[1].answer().await))
     });
 
     // Assert
     assert_eq!(alive, 200);
     assert_eq!(canceled, Some("57014".to_owned()));
     assert!(building, "the build must still hold the catalog");
-    assert_eq!(parsed, b"1Z");
+    assert_eq!(resumed, b"1Z");
     assert_eq!(read, vec![vec![Some("41".to_owned())]]);
 }
 
@@ -250,15 +257,18 @@ fn should_answer_a_prepared_read_sent_during_an_index_build() {
         }
         sessions
     });
+    let before = server.planned_binds();
     let build = server.pause_build();
 
     // Act
-    let alive = server.run(async {
+    let (bound, alive) = server.run(async {
         for session in &mut sessions {
             session.send(execute_read()).await;
         }
-        server.livez().await
+        let bound = reaches(|| server.planned_binds() >= before + 2).await;
+        (bound, server.livez().await)
     });
+    let building = !build.build.is_finished();
     build.finish();
     let answers = server.run(async {
         let [first, second] = &mut sessions;
@@ -266,6 +276,8 @@ fn should_answer_a_prepared_read_sent_during_an_index_build() {
     });
 
     // Assert
+    assert!(bound, "both Bind messages must reach the server");
+    assert!(building, "the build must still hold the catalog");
     assert_eq!(alive, 200);
     for answer in answers {
         assert_eq!(tags(&answer), b"2TDCZ");

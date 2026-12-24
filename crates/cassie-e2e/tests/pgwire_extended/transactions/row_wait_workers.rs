@@ -12,6 +12,7 @@ const BUMP: &str = "UPDATE held SET v = v + 1 WHERE id = 1";
 const BUMP_OTHER: &str = "UPDATE other SET v = v + 1 WHERE id = 1";
 const TAKE_KEY: &str = "INSERT INTO held VALUES (7, 1)";
 const INSERT_KEY: &str = "INSERT INTO held VALUES (7, 5)";
+const DOMAIN_KEY: &str = "INSERT INTO priced VALUES (7, -5)";
 const UPSERT_KEY: &str = "INSERT INTO held VALUES (7, 5) \
      ON CONFLICT (id) DO UPDATE SET v = held.v + excluded.v";
 
@@ -21,10 +22,6 @@ fn run<Output>(scenario: impl Future<Output = Output>) -> Output {
         .build()
         .expect("wire runtime")
         .block_on(scenario)
-}
-
-fn code(sqlstate: &str) -> Option<String> {
-    Some(sqlstate.to_owned())
 }
 
 /// One open transaction, the owner, and the sessions that run into it.
@@ -56,6 +53,42 @@ impl Contention {
             ])
             .await;
         contention
+    }
+
+    /// Lets the owner hold key 7 of `held` and of `priced`, a table with a
+    /// domain column.
+    async fn start_with_domain() -> Self {
+        let mut contention = Self::start(1, TAKE_KEY).await;
+        contention
+            .owner_runs(&[
+                "ROLLBACK",
+                "CREATE DOMAIN amount AS INT CHECK (VALUE > -100)",
+                "CREATE TABLE priced (id INT PRIMARY KEY, v amount)",
+                "BEGIN",
+                TAKE_KEY,
+                "INSERT INTO priced VALUES (7, 1)",
+            ])
+            .await;
+        contention
+    }
+
+    /// Runs `insert` into a key of the owner, publishes `change` during its
+    /// wait and ends the owner. Returns the reply and the stored values.
+    async fn change_during_wait(
+        mut self,
+        insert: &str,
+        change: &str,
+    ) -> (Option<String>, [Option<String>; 2]) {
+        let mut waiter = self.blocked(insert, 1).await;
+        let changed = self.session().await.run(change).await;
+        assert_eq!(wire::error_code(&changed), None, "{change}");
+        self.owner_runs(&["ROLLBACK"]).await;
+        let reply = wire::error_code(&waiter.answer().await);
+        let stored = [
+            scalar(&self.owner.run("SELECT v FROM held WHERE id = 7").await),
+            scalar(&self.owner.run("SELECT v FROM priced").await),
+        ];
+        (reply, stored)
     }
 
     async fn owner_runs(&mut self, statements: &[&str]) {
@@ -183,14 +216,14 @@ fn should_answer_an_unrelated_read_while_sessions_wait_for_a_row() {
 fn should_let_the_owner_finish_while_a_session_waits_for_its_unique_key() {
     // Arrange
     let cases = [
-        (INSERT_KEY, "COMMIT", code("23505"), "1"),
+        (INSERT_KEY, "COMMIT", Some("23505"), "1"),
         (INSERT_KEY, "ROLLBACK", None, "5"),
         (UPSERT_KEY, "COMMIT", None, "6"),
         (UPSERT_KEY, "ROLLBACK", None, "5"),
     ];
 
     // Act
-    let outcomes = cases.clone().map(|(sql, end, _, _)| {
+    let outcomes = cases.map(|(sql, end, _, _)| {
         run(async {
             let mut contention = Contention::start(1, TAKE_KEY).await;
             let mut waiter = contention.blocked(sql, 1).await;
@@ -202,7 +235,8 @@ fn should_let_the_owner_finish_while_a_session_waits_for_its_unique_key() {
 
     // Assert
     for ((sql, end, reply, held), outcome) in cases.into_iter().zip(outcomes) {
-        assert_eq!(outcome, (reply, values(held, "0")), "{sql}; {end}");
+        let expected = (reply.map(str::to_owned), values(held, "0"));
+        assert_eq!(outcome, expected, "{sql}; {end}");
     }
 }
 
@@ -211,13 +245,13 @@ fn should_let_the_owner_publish_a_table_while_a_session_waits() {
     // Arrange
     let cases = [
         (BUMP, BUMP, 1, None, "2"),
-        (TAKE_KEY, INSERT_KEY, 7, code("23505"), "1"),
+        (TAKE_KEY, INSERT_KEY, 7, Some("23505"), "1"),
     ];
     let workers = [1, 2];
 
     // Act
     let outcomes = workers.map(|workers| {
-        cases.clone().map(|(write, sql, id, _, _)| {
+        cases.map(|(write, sql, id, _, _)| {
             run(async {
                 let mut contention = Contention::start(workers, write).await;
                 let mut waiter = contention.blocked(sql, 1).await;
@@ -233,12 +267,67 @@ fn should_let_the_owner_publish_a_table_while_a_session_waits() {
     // Assert
     for (workers, outcomes) in workers.iter().zip(outcomes) {
         for ((_, sql, _, reply, held), outcome) in cases.iter().zip(outcomes) {
-            assert_eq!(
-                outcome,
-                (reply.clone(), values(held, "0")),
-                "{workers} workers: {sql}"
-            );
+            let expected = (reply.map(str::to_owned), values(held, "0"));
+            assert_eq!(outcome, expected, "{workers} workers: {sql}");
         }
+    }
+}
+
+#[test]
+fn should_finish_a_waiting_insert_beside_an_unrelated_schema_change() {
+    // Arrange
+    let cases = [
+        (DOMAIN_KEY, [None, Some("-5")]),
+        (
+            "INSERT INTO held VALUES (7, 5) RETURNING EXISTS (SELECT 1 FROM other)",
+            [Some("5"), None],
+        ),
+    ];
+
+    // Act
+    let outcomes = cases.map(|(insert, _)| {
+        run(async {
+            let contention = Contention::start_with_domain().await;
+            contention
+                .change_during_wait(insert, "CREATE TABLE added (id INT)")
+                .await
+        })
+    });
+
+    // Assert
+    for ((insert, stored), outcome) in cases.into_iter().zip(outcomes) {
+        let expected = (None::<String>, stored.map(|value| value.map(str::to_owned)));
+        assert_eq!(outcome, expected, "{insert}");
+    }
+}
+
+#[test]
+fn should_refuse_a_waiting_insert_whose_table_or_domain_changed() {
+    // Arrange
+    let cases = [
+        (INSERT_KEY, "ALTER TABLE held ADD COLUMN added INT"),
+        (
+            DOMAIN_KEY,
+            "ALTER DOMAIN amount ADD CONSTRAINT positive CHECK (VALUE > 0)",
+        ),
+        (
+            INSERT_KEY,
+            "ALTER TABLE held ADD CONSTRAINT small CHECK (v < 5)",
+        ),
+    ];
+
+    // Act
+    let outcomes = cases.map(|(insert, change)| {
+        run(async {
+            let contention = Contention::start_with_domain().await;
+            contention.change_during_wait(insert, change).await
+        })
+    });
+
+    // Assert
+    for ((_, change), (reply, stored)) in cases.into_iter().zip(outcomes) {
+        assert_eq!(reply.as_deref(), Some("40001"), "{change}");
+        assert_eq!(stored, [None, None], "{change}");
     }
 }
 
@@ -292,7 +381,7 @@ fn should_report_a_deadlock_of_two_transactions_on_one_worker() {
     let (refused, reply, stored) = run(scenario);
 
     // Assert
-    assert_eq!(refused, code("40P01"));
+    assert_eq!(refused.as_deref(), Some("40P01"));
     assert_eq!(reply, None);
     assert_eq!(stored, values("1", "1"));
 }
@@ -312,7 +401,7 @@ fn should_keep_the_worker_usable_after_canceling_a_waiting_session() {
     let (canceled, stored) = run(scenario);
 
     // Assert
-    assert_eq!(canceled, code("57014"));
+    assert_eq!(canceled.as_deref(), Some("57014"));
     assert_eq!(stored, values("1", "1"));
 }
 
@@ -333,6 +422,6 @@ fn should_end_a_waiting_session_at_its_statement_timeout() {
     let (timed_out, stored) = run(scenario);
 
     // Assert
-    assert_eq!(timed_out, code("57014"));
+    assert_eq!(timed_out.as_deref(), Some("57014"));
     assert_eq!(stored, values("1", "1"));
 }

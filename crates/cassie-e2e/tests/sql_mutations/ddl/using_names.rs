@@ -131,6 +131,94 @@ fn should_refuse_a_name_that_is_no_column_of_the_table() {
     assert_eq!(found, Vec::<String>::new());
 }
 
+/// Ways to write the hidden identity of a row. `id` means it in a query on a
+/// table without that column.
+const IDENTITIES: [&str; 7] = [
+    "id::text",
+    "noid.id::text",
+    "public.noid.id::text",
+    "b || '-' || id",
+    "coalesce(id::text, 'none')",
+    "_id",
+    "noid._id",
+];
+
+#[test]
+fn should_refuse_the_hidden_identity_of_a_row() {
+    // Arrange
+    let fixture = fixture("using-names-identity");
+    let tables = [
+        vec!["CREATE TABLE noid (a INT, b TEXT)"],
+        vec![
+            "CREATE TABLE noid (id INT, b TEXT)",
+            "ALTER TABLE noid RENAME COLUMN id TO a",
+        ],
+        vec![
+            "CREATE TABLE noid (a INT, b TEXT, id INT)",
+            "ALTER TABLE noid DROP COLUMN id",
+        ],
+    ];
+    let rows = "SELECT a, b FROM noid ORDER BY a";
+    let mut found = Vec::new();
+
+    // Act
+    for table in &tables {
+        for sql in table {
+            run(&fixture, sql);
+        }
+        run(
+            &fixture,
+            "INSERT INTO noid (a, b) VALUES (1, 'x'), (2, 'y')",
+        );
+        let before = fixture.rows(rows);
+        for using in IDENTITIES {
+            let sql = format!("ALTER TABLE noid ALTER COLUMN b TYPE TEXT USING {using}");
+            let code = fixture.execute(&sql).err().map(|error| error.sql_state());
+            let kept = fixture.rows(rows) == before;
+            if code != Some(UNDEFINED_COLUMN) || !kept {
+                found.push(format!("{table:?}, {using}: {code:?}, rows kept: {kept}"));
+            }
+        }
+        run(&fixture, "DROP TABLE noid");
+    }
+
+    // Assert
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn should_refuse_the_hidden_identity_of_a_table_with_its_own_id() {
+    // Arrange
+    let fixture = fixture("using-names-own-id");
+
+    // Act
+    let refused = not_refused(
+        &fixture,
+        &[
+            (
+                "ALTER TABLE t ALTER COLUMN c TYPE TEXT USING _id".to_owned(),
+                UNDEFINED_COLUMN,
+            ),
+            (
+                "ALTER TABLE t ALTER COLUMN c TYPE TEXT USING t._id".to_owned(),
+                UNDEFINED_COLUMN,
+            ),
+        ],
+    );
+    prepare(&fixture);
+    run(
+        &fixture,
+        "ALTER TABLE t ALTER COLUMN c TYPE TEXT USING id::text || t.id",
+    );
+
+    // Assert
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(
+        fixture.rows("SELECT c FROM t ORDER BY id"),
+        texts(&["11", "22"])
+    );
+}
+
 #[test]
 fn should_refuse_an_unknown_name_for_an_empty_table() {
     // Arrange

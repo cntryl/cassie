@@ -202,12 +202,8 @@ fn converted_elements(
                 value_to_json_for_field(field, element, element_type, session).map(Value::Json)
             }
             Value::String(_) | Value::Typed(_) if !is_json => {
-                value_to_json_for_field(field, element, element_type, session).map(|stored| {
-                    match stored {
-                        serde_json::Value::String(text) => Value::String(text),
-                        _ => element.clone(),
-                    }
-                })
+                value_to_json_for_field(field, element, element_type, session)
+                    .map(|stored| stored_time(stored, element_type).unwrap_or(element.clone()))
             }
             other => Ok(other.clone()),
         })
@@ -215,6 +211,21 @@ fn converted_elements(
     SqlArray::new(array.dimensions().to_vec(), elements)
         .map(Some)
         .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
+}
+
+/// The array element that a row holds for a stored date or time, so that
+/// `RETURNING` shows it as a later query does: with a time zone it is the
+/// instant, otherwise its text. `None` for another document.
+fn stored_time(stored: serde_json::Value, element_type: &DataType) -> Option<Value> {
+    if let DataType::Extended(kind) = element_type {
+        if let Ok(typed) = kind.from_json(&stored) {
+            return Some(Value::Typed(typed));
+        }
+    }
+    match stored {
+        serde_json::Value::String(text) => Some(Value::String(text)),
+        _ => None,
+    }
 }
 
 /// The stored spelling of `text` assigned to a column of `data_type`, read

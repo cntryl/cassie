@@ -5,10 +5,14 @@ use crate::support_pgwire as wire;
 use crate::support_sql::test_root_password;
 use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture, WireSession};
 
+#[path = "with_query_privileges_scopes.rs"]
+mod scopes;
+
 const ROLE: &str = "with_reader";
 
-/// The role may read `source` and read and write `held`; `hidden` is not granted.
-const SETUP: [&str; 9] = [
+/// The role may read `source` and read and write `held` and `log`; `hidden` is
+/// not granted.
+const SETUP: [&str; 12] = [
     "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
     "CREATE TABLE source (id INT PRIMARY KEY, v INT)",
     "CREATE TABLE hidden (id INT PRIMARY KEY, v INT)",
@@ -18,6 +22,9 @@ const SETUP: [&str; 9] = [
     "GRANT CONNECT ON DATABASE postgres TO with_reader",
     "GRANT USAGE ON SCHEMA public TO with_reader",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE held TO with_reader",
+    "CREATE TABLE log (id INT PRIMARY KEY, v INT)",
+    "INSERT INTO log VALUES (2, 1002)",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE log TO with_reader",
 ];
 
 /// Statements that read `source` under a `WITH` name, with their rows.
@@ -207,15 +214,16 @@ async fn outcome(role: &mut WireSession, sql: &str) -> (Option<String>, Rows) {
 }
 
 /// Runs each statement as the role.
-fn outcomes(
+fn outcomes<Sql: AsRef<str>>(
     may_read_source: bool,
-    statements: Vec<&'static str>,
-) -> Vec<(&'static str, (Option<String>, Rows))> {
+    statements: Vec<Sql>,
+) -> Vec<(Sql, (Option<String>, Rows))> {
     with_wire_fixture(|fixture| async move {
         let mut role = prepare(&fixture, may_read_source).await;
         let mut outcomes = Vec::new();
         for sql in statements {
-            outcomes.push((sql, outcome(&mut role, sql).await));
+            let result = outcome(&mut role, sql.as_ref()).await;
+            outcomes.push((sql, result));
         }
         outcomes
     })

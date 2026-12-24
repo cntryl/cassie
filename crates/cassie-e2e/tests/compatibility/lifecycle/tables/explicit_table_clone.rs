@@ -376,13 +376,13 @@ fn should_create_table_like_with_including_constraints() {
 }
 
 #[test]
-fn should_reject_multiple_named_checks_on_the_same_field_until_supported() {
+fn should_apply_every_named_check_on_the_same_field() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
         let server = CompatibilityServer::start("like_multiple_named_checks").await;
         let (client, connection) = server.connect().await;
-        let create_error = client
+        client
             .batch_execute(
                 "CREATE TABLE compat_like_multiple_check_source (\
                    amount INT, \
@@ -391,22 +391,27 @@ fn should_reject_multiple_named_checks_on_the_same_field_until_supported() {
                  )",
             )
             .await
-            .expect_err("multiple CHECKs on one field remain unsupported");
+            .expect("create a column with two named CHECKs");
 
         // Act
-        let source_exists: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
-                 WHERE table_name = 'compat_like_multiple_check_source')",
-                &[],
-            )
+        let below = client
+            .batch_execute("INSERT INTO compat_like_multiple_check_source VALUES (0)")
             .await
-            .expect("check that rejected DDL did not publish the source relation")
-            .get(0);
+            .expect_err("the first CHECK applies");
+        let above = client
+            .batch_execute("INSERT INTO compat_like_multiple_check_source VALUES (10)")
+            .await
+            .expect_err("the second CHECK applies");
 
         // Assert
-        assert_eq!(db_error(&create_error).code().code(), "0A000");
-        assert!(!source_exists);
+        assert_eq!(
+            db_error(&below).constraint(),
+            Some("compat_like_amount_positive")
+        );
+        assert_eq!(
+            db_error(&above).constraint(),
+            Some("compat_like_amount_bounded")
+        );
 
         drop(client);
         server.shutdown(connection).await;
@@ -414,13 +419,13 @@ fn should_reject_multiple_named_checks_on_the_same_field_until_supported() {
 }
 
 #[test]
-fn should_reject_multiple_inline_checks_on_the_same_field_until_supported() {
+fn should_apply_every_inline_check_on_the_same_field() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
         let server = CompatibilityServer::start("like_multiple_inline_checks").await;
         let (client, connection) = server.connect().await;
-        let create_error = client
+        client
             .batch_execute(
                 "CREATE TABLE compat_like_multiple_inline_checks (\
                    amount INT CONSTRAINT compat_inline_amount_positive CHECK (amount > 0) \
@@ -428,22 +433,27 @@ fn should_reject_multiple_inline_checks_on_the_same_field_until_supported() {
                  )",
             )
             .await
-            .expect_err("multiple inline CHECKs on one field remain unsupported");
+            .expect("create a column with two inline CHECKs");
 
         // Act
-        let relation_exists: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
-                 WHERE table_name = 'compat_like_multiple_inline_checks')",
-                &[],
-            )
+        let below = client
+            .batch_execute("INSERT INTO compat_like_multiple_inline_checks VALUES (0)")
             .await
-            .expect("check that rejected DDL did not publish the relation")
-            .get(0);
+            .expect_err("the first CHECK applies");
+        let above = client
+            .batch_execute("INSERT INTO compat_like_multiple_inline_checks VALUES (10)")
+            .await
+            .expect_err("the second CHECK applies");
 
         // Assert
-        assert_eq!(db_error(&create_error).code().code(), "0A000");
-        assert!(!relation_exists);
+        assert_eq!(
+            db_error(&below).constraint(),
+            Some("compat_inline_amount_positive")
+        );
+        assert_eq!(
+            db_error(&above).constraint(),
+            Some("compat_inline_amount_bounded")
+        );
 
         drop(client);
         server.shutdown(connection).await;

@@ -208,6 +208,20 @@ pub(super) fn evaluates_volatile(plan: &LogicalPlan, catalog: &crate::catalog::C
     probe_plan(plan, catalog, &mut VolatileCalls { catalog })
 }
 
+/// Whether `expr` evaluates something that can differ on every call, in the
+/// views that its subqueries read too.
+pub(super) fn expression_evaluates_volatile(
+    expr: &Expr,
+    catalog: &crate::catalog::Catalog,
+) -> bool {
+    expr_uses_with_views(
+        expr,
+        catalog,
+        &mut HashSet::new(),
+        &mut VolatileCalls { catalog },
+    )
+}
+
 struct VolatileCalls<'a> {
     catalog: &'a crate::catalog::Catalog,
 }

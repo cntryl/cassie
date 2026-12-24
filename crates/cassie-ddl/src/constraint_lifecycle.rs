@@ -351,6 +351,24 @@ pub fn clear_foreign_keys_on_column<A>(
     changed
 }
 
+/// Removes the CHECKs declared on `field`, returning whether there was one.
+pub fn clear_checks_on_column<A>(field: &str, constraints: &mut Vec<FieldConstraint<A>>) -> bool {
+    let mut changed = false;
+    for constraint in constraints.iter_mut() {
+        if ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+            && constraint.check.is_some()
+        {
+            constraint.check = None;
+            constraint.check_name = None;
+            changed = true;
+        }
+    }
+    if changed {
+        constraints.retain(constraint_is_populated);
+    }
+    changed
+}
+
 /// Rewrites references to `table.from` within one relation's constraint set.
 pub fn rewrite_referenced_field<A>(
     constraints: &mut [FieldConstraint<A>],

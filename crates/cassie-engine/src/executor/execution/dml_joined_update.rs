@@ -2,9 +2,9 @@
 //! mutation (including `MERGE ... THEN UPDATE`) applies.
 
 use super::dml_joined::{
-    combined_row, current_target_rows, join_condition, joined_returning_schema, match_rows,
-    pair_matches, payload_row, row_image_entries, source_rows, target_rows, ExecutionScope,
-    JoinedTarget, PairCondition, SourceRows,
+    combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
+    payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
+    PairCondition, SourceRows,
 };
 use super::dml_missing_row::check_skipped_row;
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
@@ -248,14 +248,7 @@ pub(super) fn initial_update_join(
     );
     let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.from.as_ref())?;
-    let matches = match_rows(
-        &scope,
-        &target,
-        &targets,
-        &source,
-        statement.filter.as_ref(),
-    )?;
-    AdmittedJoin::new(source, &targets, matches, &controls)
+    AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }
 
 pub(super) fn execute_joined_update(
@@ -305,8 +298,7 @@ pub(super) fn execute_joined_update(
     };
     let fresh_source;
     let (source, matches) = if let Some(join) = admitted.and_then(|initial| initial.join.as_ref()) {
-        let matches =
-            recheck_join_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
+        let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (&join.source, matches)
     } else {
         fresh_source = joined_source(&scope, statement.from.as_ref())?;
@@ -515,8 +507,7 @@ pub(super) fn execute_joined_delete(
             &statement.table,
             &admitted.ids,
         )?;
-        let matches =
-            recheck_join_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
+        let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (targets, &join.source, matches)
     } else {
         let targets = target_rows(&scope, &statement.table)?;
@@ -607,11 +598,9 @@ fn recheck_join_pairs(
     target: &JoinedTarget<'_>,
     targets: &[BatchRow],
     join: &AdmittedJoin,
-    condition: Option<&Expr>,
 ) -> Result<Vec<Vec<usize>>, QueryError> {
     let indexes = join.current_indexes(targets, scope.controls)?;
-    let condition = join_condition(scope, target, &join.source, condition)?;
-    let shared = PairCondition::of(scope, condition.as_ref());
+    let shared = PairCondition::of(scope, join.condition.as_ref());
     join.matches
         .iter()
         .zip(&join.source.rows)
@@ -622,13 +611,15 @@ fn recheck_join_pairs(
                 let Some(current) = indexes[initial] else {
                     continue;
                 };
-                if pair_matches(
-                    scope,
-                    target,
-                    &join.source,
-                    (&targets[current], source_row),
-                    &shared,
-                )? {
+                if join.selected.still_holds(&targets[current])
+                    || pair_matches(
+                        scope,
+                        target,
+                        &join.source,
+                        (&targets[current], source_row),
+                        &shared,
+                    )?
+                {
                     retained.push(current);
                 }
             }

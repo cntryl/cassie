@@ -363,10 +363,20 @@ pub(super) fn match_rows(
     condition: Option<&Expr>,
 ) -> Result<Vec<Vec<usize>>, QueryError> {
     let condition = join_condition(scope, target, source, condition)?;
-    let candidates = condition
-        .as_ref()
-        .and_then(|condition| hashed_candidates(target, targets, source, condition));
-    let shared = PairCondition::of(scope, condition.as_ref());
+    matching_pairs(scope, target, targets, source, condition.as_ref())
+}
+
+/// As [`match_rows`], for a condition that [`join_condition`] already returned.
+pub(super) fn matching_pairs(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    targets: &[BatchRow],
+    source: &SourceRows,
+    condition: Option<&Expr>,
+) -> Result<Vec<Vec<usize>>, QueryError> {
+    let candidates =
+        condition.and_then(|condition| hashed_candidates(target, targets, source, condition));
+    let shared = PairCondition::of(scope, condition);
     let mut matches = Vec::with_capacity(source.rows.len());
     let mut evaluated = 0usize;
     for (source_index, source_row) in source.rows.iter().enumerate() {

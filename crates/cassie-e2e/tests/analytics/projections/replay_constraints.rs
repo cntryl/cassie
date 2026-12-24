@@ -571,3 +571,27 @@ fn should_replay_the_delete_of_an_unreferenced_row() {
         assert_eq!(applied.expect("replay"), 1);
     });
 }
+
+#[test]
+fn should_apply_every_check_of_a_column_to_a_replayed_row() {
+    // Arrange
+    with_tables(
+        &[
+            "CREATE TABLE stock (qty INT CHECK (qty > 0))",
+            "ALTER TABLE stock ADD CONSTRAINT stock_small CHECK (qty < 10)",
+        ],
+        |cassie, _session| {
+            let row = serde_json::json!({"qty": -5});
+
+            // Act
+            let refused = message(replay(
+                cassie,
+                "stock",
+                vec![event("e1", "stock-1", Some(row))],
+            ));
+
+            // Assert
+            assert!(refused.contains("stock_qty_check"), "{refused}");
+        },
+    );
+}

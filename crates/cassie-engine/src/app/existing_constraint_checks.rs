@@ -96,11 +96,7 @@ impl Cassie {
                         return Err(CassieError::CheckViolation {
                             table: collection.to_string(),
                             column: check.field.clone(),
-                            constraint: crate::catalog::generated_constraint_name(
-                                collection,
-                                &check.field,
-                                "CHECK",
-                            ),
+                            constraint: constraint.check_constraint_name(collection),
                         });
                     }
                 }

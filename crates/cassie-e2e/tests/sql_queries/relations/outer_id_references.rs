@@ -22,7 +22,7 @@ fn fixture() -> SqlFixture {
 }
 
 /// The rows as text, or the error's state.
-fn answer(fixture: &SqlFixture, sql: &str) -> String {
+pub(super) fn answer(fixture: &SqlFixture, sql: &str) -> String {
     let cell = |value: &Value| match value {
         Value::Null => "-".to_owned(),
         Value::Int64(value) => value.to_string(),

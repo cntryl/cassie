@@ -213,13 +213,7 @@ impl ResultTypes {
         context: &BindingContext,
         scope: &super::CteScope,
     ) -> Result<Self, CassieError> {
-        let schemas = scope
-            .iter()
-            .map(|(name, binding)| {
-                let fields = binding.row_fields.clone();
-                (name.clone(), Schema { fields })
-            })
-            .collect();
+        let schemas = cte_scope_schemas(scope);
         Ok(Self::for_scope(source, ctes, catalog, context, &schemas)?
             .with_controls(scope.controls()))
     }
@@ -462,15 +456,26 @@ pub(super) fn validate_select(
     select: &SelectStatement,
     catalog: &Catalog,
     context: &BindingContext,
+    scope: &super::CteScope,
 ) -> Result<(), CassieError> {
-    validate_parameter_select(
-        select,
-        catalog,
-        context,
-        &[],
-        false,
-        &std::collections::HashMap::new(),
-    )
+    let validate = |outer: std::collections::HashMap<String, Schema>| {
+        validate_parameter_select(select, catalog, context, &[], false, &outer)
+    };
+    // The columns of the queries in `scope` have no type in the first check, and
+    // an aggregate of one then counts as text. What it refuses is checked again
+    // with their types.
+    validate(std::collections::HashMap::new()).or_else(|_| validate(cte_scope_schemas(scope)))
+}
+
+/// The columns of the queries that `scope` names.
+fn cte_scope_schemas(scope: &super::CteScope) -> std::collections::HashMap<String, Schema> {
+    scope
+        .iter()
+        .map(|(name, binding)| {
+            let fields = binding.row_fields.clone();
+            (name.clone(), Schema { fields })
+        })
+        .collect()
 }
 
 fn validate_source(

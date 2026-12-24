@@ -2,7 +2,11 @@ use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Cassie, CassieSession, FieldConstraint};
+use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
+use cassie_storage::adapter::canonical_field_value;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
@@ -239,20 +243,225 @@ impl Cassie {
         else {
             return Ok(());
         };
-        Err(CassieError::ForeignKeyViolation {
-            table: collection.to_string(),
-            column: missing.column.clone(),
-            constraint: missing.constraint_name.clone().unwrap_or_else(|| {
-                crate::catalog::generated_constraint_name(
-                    collection,
-                    &missing.column,
-                    "FOREIGN KEY",
-                )
-            }),
-            referenced_table: missing.referenced_table.clone(),
-            referenced_column: missing.referenced_column.clone(),
-        })
+        Err(missing_reference_error(collection, missing))
     }
+}
+
+/// The FOREIGN KEY violation for `reference`, a child value of `collection`
+/// that has no referenced row.
+fn missing_reference_error(collection: &str, reference: &ForeignKeyReference) -> CassieError {
+    CassieError::ForeignKeyViolation {
+        table: collection.to_string(),
+        column: reference.column.clone(),
+        constraint: reference.constraint_name.clone().unwrap_or_else(|| {
+            crate::catalog::generated_constraint_name(collection, &reference.column, "FOREIGN KEY")
+        }),
+        referenced_table: reference.referenced_table.clone(),
+        referenced_column: reference.referenced_column.clone(),
+    }
+}
+
+impl Cassie {
+    /// Proves that an `ALTER COLUMN ... TYPE ... USING` rewrite leaves every
+    /// FOREIGN KEY reference that touches `table.field` satisfied.
+    ///
+    /// `rows` is the complete post-rewrite state of `table`, so it runs before
+    /// the rewrite deletes or retypes anything and a refusal leaves the values
+    /// unchanged. The rewritten rows replace the stored rows wherever the
+    /// referencing or referenced side is `table` itself, and the stored rows of
+    /// every other table are read as they are.
+    pub(crate) fn validate_foreign_keys_after_column_rewrite(
+        &self,
+        session: Option<&CassieSession>,
+        controls: &QueryExecutionControls,
+        table: &str,
+        field: &str,
+        data_type: &DataType,
+        rows: &[(Option<String>, serde_json::Value)],
+    ) -> Result<(), CassieError> {
+        let current = self
+            .catalog
+            .get_schema(table)
+            .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+        let mut altered = current;
+        for stored in &mut altered.fields {
+            if stored.name == field {
+                stored.data_type.clone_from(data_type);
+            }
+        }
+        self.validate_rewritten_child_references(session, controls, table, &altered, rows)?;
+        self.validate_rewritten_parent_references(
+            session, controls, table, field, &altered, rows,
+        )
+    }
+
+    /// Checks the references `table` makes, from its rewritten rows.
+    fn validate_rewritten_child_references(
+        &self,
+        session: Option<&CassieSession>,
+        controls: &QueryExecutionControls,
+        table: &str,
+        altered: &CollectionSchema,
+        rows: &[(Option<String>, serde_json::Value)],
+    ) -> Result<(), CassieError> {
+        let constraints = self.catalog.get_constraints(table);
+        if constraints
+            .iter()
+            .all(|constraint| constraint.references_table.is_none())
+        {
+            return Ok(());
+        }
+        let mut references = ForeignKeyReferences::default();
+        for (_, payload) in rows {
+            controls.check_interruption()?;
+            references.collect(table, &constraints, payload, Some(altered))?;
+        }
+        let self_columns = references
+            .references
+            .iter()
+            .filter(|reference| crate::catalog::name_matches(&reference.referenced_table, table))
+            .map(|reference| reference.referenced_column.clone())
+            .collect::<BTreeSet<_>>();
+        let mut own_keys = KeyedSet::new(Some(controls))?;
+        if !self_columns.is_empty() {
+            for (_, payload) in rows {
+                controls.check_interruption()?;
+                for column in &self_columns {
+                    let Some(value) = payload.get(column) else {
+                        continue;
+                    };
+                    if !super::field_value_is_sql_null(Some(value), Some(altered), column) {
+                        own_keys.insert((
+                            column.clone(),
+                            column_value_key(Some(altered), column, value),
+                        ))?;
+                    }
+                }
+            }
+        }
+        let mut external = ForeignKeyReferences::default();
+        for reference in references.references {
+            if !crate::catalog::name_matches(&reference.referenced_table, table) {
+                external.references.push(reference);
+                continue;
+            }
+            let value =
+                canonical_in_schema(altered, &reference.referenced_column, &reference.value);
+            let key = (
+                reference.referenced_column.clone(),
+                column_value_key(Some(altered), &reference.referenced_column, &value),
+            );
+            if !own_keys.contains(&key) {
+                return Err(missing_reference_error(table, &reference));
+            }
+        }
+        self.validate_foreign_key_references(session, table, &external)
+    }
+
+    /// Checks the references other tables make to `table.field`, against the
+    /// rewritten values of that column.
+    fn validate_rewritten_parent_references(
+        &self,
+        session: Option<&CassieSession>,
+        controls: &QueryExecutionControls,
+        table: &str,
+        field: &str,
+        altered: &CollectionSchema,
+        rows: &[(Option<String>, serde_json::Value)],
+    ) -> Result<(), CassieError> {
+        let referencing = self.constraints_referencing_column(table, field);
+        if referencing.is_empty() {
+            return Ok(());
+        }
+        let mut parent_keys = KeyedSet::new(Some(controls))?;
+        for (_, payload) in rows {
+            controls.check_interruption()?;
+            let Some(value) = payload.get(field) else {
+                continue;
+            };
+            if !super::field_value_is_sql_null(Some(value), Some(altered), field) {
+                parent_keys.insert(column_value_key(Some(altered), field, value))?;
+            }
+        }
+        for (child, constraint) in referencing {
+            let self_referencing = crate::catalog::name_matches(&child, table);
+            let (child_schema, stored) = if self_referencing {
+                (Some(altered.clone()), Vec::new())
+            } else {
+                let stored = self
+                    .scan_documents_batched_for_session(
+                        session,
+                        &child,
+                        REFERENCE_SCAN_BATCH_SIZE,
+                    )?
+                    .into_iter()
+                    .flatten()
+                    .map(|document| document.payload)
+                    .collect::<Vec<_>>();
+                (self.catalog.get_schema(&child), stored)
+            };
+            let child_payloads: Vec<&serde_json::Value> = if self_referencing {
+                rows.iter().map(|(_, payload)| payload).collect()
+            } else {
+                stored.iter().collect()
+            };
+            let mut references = ForeignKeyReferences::default();
+            for payload in child_payloads {
+                controls.check_interruption()?;
+                references.collect(
+                    &child,
+                    std::slice::from_ref(&constraint),
+                    payload,
+                    child_schema.as_ref(),
+                )?;
+            }
+            for reference in references.references {
+                let value = canonical_in_schema(altered, field, &reference.value);
+                if !parent_keys.contains(&column_value_key(Some(altered), field, &value)) {
+                    return Err(missing_reference_error(&child, &reference));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every FOREIGN KEY constraint, on any collection, that references
+    /// `table.field`.
+    fn constraints_referencing_column(
+        &self,
+        table: &str,
+        field: &str,
+    ) -> Vec<(String, FieldConstraint)> {
+        let mut out = Vec::new();
+        for candidate in self.catalog.list_collections_canonical() {
+            for constraint in self.catalog.get_constraints(&candidate.name) {
+                let references_column = constraint
+                    .references_table
+                    .as_deref()
+                    .is_some_and(|referenced| crate::catalog::name_matches(referenced, table))
+                    && constraint.references_field.as_deref() == Some(field);
+                if references_column {
+                    out.push((candidate.name.clone(), constraint));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `value` in the stored form of `column` in `schema`, so it compares equal to
+/// the keys the row encoder canonicalized on write.
+fn canonical_in_schema(
+    schema: &CollectionSchema,
+    column: &str,
+    value: &serde_json::Value,
+) -> serde_json::Value {
+    schema
+        .fields
+        .iter()
+        .find(|candidate| candidate.name == column)
+        .and_then(|candidate| canonical_field_value(&candidate.data_type, value))
+        .unwrap_or_else(|| value.clone())
 }
 
 /// The match key of a value stored in `column`: `numeric`, `real` and

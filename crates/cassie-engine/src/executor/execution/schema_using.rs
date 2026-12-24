@@ -177,6 +177,16 @@ impl Context<'_> {
             });
         }
         let indexes = self.indexes_with_type(table, field, data_type, &writes)?;
+        // A rewritten value that orphans a FOREIGN KEY reference, on either side,
+        // is refused while the stored rows still hold their old values.
+        self.cassie.validate_foreign_keys_after_column_rewrite(
+            self.session,
+            self.controls,
+            table,
+            field,
+            data_type,
+            &writes,
+        )?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie

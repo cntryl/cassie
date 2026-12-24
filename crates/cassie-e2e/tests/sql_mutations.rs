@@ -92,6 +92,9 @@ mod view_rename_dependencies;
 #[path = "sql_mutations/ddl/using_conversions.rs"]
 mod using_conversions;
 
+#[path = "sql_mutations/ddl/using_foreign_keys.rs"]
+mod using_foreign_keys;
+
 #[path = "sql_mutations/transactions/repeatable_waits.rs"]
 mod repeatable_waits;
 

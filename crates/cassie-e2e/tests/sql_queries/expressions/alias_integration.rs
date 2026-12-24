@@ -14,8 +14,8 @@ fn should_preserve_conditional_scalar_origin_under_alias_bounds() {
         ],
     );
     let queries = [
-        "SELECT COALESCE(r.n, r.f)-1 FROM records r(key,n,f) LIMIT $1",
-        "WITH first_scope AS (SELECT COALESCE(r.n,r.f) AS v FROM records r(key,n,f)), second_scope AS (SELECT GREATEST(c.value,0.0) AS v FROM first_scope c(value)) SELECT v-1 FROM second_scope LIMIT $1",
+        "SELECT COALESCE(r.n, r.f)-1 FROM records r(n,f) LIMIT $1",
+        "WITH first_scope AS (SELECT COALESCE(r.n,r.f) AS v FROM records r(n,f)), second_scope AS (SELECT GREATEST(c.value,0.0) AS v FROM first_scope c(value)) SELECT v-1 FROM second_scope LIMIT $1",
     ];
 
     // Act
@@ -27,7 +27,7 @@ fn should_preserve_conditional_scalar_origin_under_alias_bounds() {
     let nonfinite = fixture.cassie.execute_sql(&fixture.session,
         "WITH first_scope AS (SELECT GREATEST(CAST('Infinity' AS FLOAT8),0) AS value), second_scope AS (SELECT LEAST(c.v,c.v) AS value FROM first_scope c(v)) SELECT NULLIF(r.v,0) FROM second_scope r(v) LIMIT $1", vec![Value::Int64(1)]);
     let explicit_cast = fixture
-        .execute("SELECT COALESCE(CAST(r.n*1e308 AS FLOAT),r.f)-1 FROM records r(key,n,f) LIMIT 1");
+        .execute("SELECT COALESCE(CAST(r.n*1e308 AS FLOAT),r.f)-1 FROM records r(n,f) LIMIT 1");
 
     // Assert
     for (sql, result) in queries.iter().zip(results) {
@@ -61,7 +61,7 @@ fn should_preserve_typed_join_collection_identity_with_evaluated_alias_bounds() 
     ];
     let native = JoinFixture::new(true, &setup);
     let scalar = JoinFixture::new(false, &setup);
-    let alias_sql = "SELECT l.label AS tag,r.label AS tag FROM left_records l(key,value,label) JOIN right_records r(key,value,label) ON l.value=r.value ORDER BY l.label,r.label LIMIT $1 OFFSET $2";
+    let alias_sql = "SELECT l.label AS tag,r.label AS tag FROM left_records l(value,label) JOIN right_records r(value,label) ON l.value=r.value ORDER BY l.label,r.label LIMIT $1 OFFSET $2";
     let base_sql = "SELECT left_records.tag,right_records.tag FROM left_records JOIN right_records ON left_records.n=right_records.n ORDER BY left_records.tag,right_records.tag LIMIT $1 OFFSET $2";
 
     // Act

@@ -173,23 +173,28 @@ fn should_preserve_prefix_alias_identity_shape() {
         .expect("base");
 
     // Act
-    let renamed = fixture.execute("SELECT * FROM records r(key) ORDER BY r.score");
-    let explicit =
-        fixture.execute("SELECT r.key, r.score FROM records r(key, score) ORDER BY r.score");
-    let excess = fixture.execute("SELECT * FROM records r(key, score, excess)");
+    let renamed = fixture.execute("SELECT * FROM records r(key) ORDER BY r.key");
+    let explicit = fixture.execute("SELECT r._id, r.key FROM records r(key) ORDER BY r.key");
+    let excess = fixture.execute("SELECT * FROM records r(key, excess)");
 
     // Assert
     let renamed = renamed.expect("prefix aliases");
-    assert_eq!(renamed.rows(), original.rows());
+    assert_eq!(
+        renamed.rows(),
+        vec![vec![Value::Int64(10)], vec![Value::Int64(20)]]
+    );
     assert_eq!(
         renamed
             .columns()
             .iter()
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["key", "score"]
+        vec!["key"]
     );
-    assert_eq!(explicit.expect("complete aliases").rows(), original.rows());
+    assert_eq!(
+        explicit.expect("identity beside the list").rows(),
+        original.rows()
+    );
     assert!(excess.is_err());
 }
 
@@ -241,9 +246,8 @@ fn should_preserve_quoted_alias_identity_labels() {
 
     // Act
     let quoted = fixture.execute("SELECT \"R\".score, r.score FROM records \"R\" JOIN records r ON \"R\".score=r.score ORDER BY \"R\".score");
-    let payload_id =
-        fixture.execute("SELECT r.id, r.key, r._id FROM records r(key, id) ORDER BY r.id");
-    let wildcard = fixture.execute("SELECT * FROM records r(key, _id) ORDER BY r._id");
+    let payload_id = fixture.execute("SELECT r.id, r._id FROM records r(id) ORDER BY r.id");
+    let wildcard = fixture.execute("SELECT * FROM records r(_id)");
 
     // Assert
     assert_eq!(
@@ -255,12 +259,12 @@ fn should_preserve_quoted_alias_identity_labels() {
     );
     let expected: Vec<_> = original
         .iter()
-        .map(|row| vec![row[1].clone(), row[0].clone(), row[0].clone()])
+        .map(|row| vec![row[1].clone(), row[0].clone()])
         .collect();
     assert_eq!(payload_id.expect("ordinary id alias").rows(), expected);
     let mut actual = wildcard.expect("ordinary _id output label").rows().to_vec();
-    actual.sort_by(|left, right| left[1].as_i64().cmp(&right[1].as_i64()));
-    assert_eq!(actual, original);
+    actual.sort_by_key(|row| row[0].as_i64());
+    assert_eq!(actual, vec![vec![Value::Int64(10)], vec![Value::Int64(20)]]);
 }
 
 #[test]
@@ -280,13 +284,16 @@ fn should_preserve_identity_hiding_in_aliased_cte_wildcards() {
 
     // Act
     let cte = fixture.execute(
-        "WITH chosen AS (SELECT * FROM records) SELECT * FROM chosen r(key) ORDER BY r.score",
+        "WITH chosen AS (SELECT * FROM records) SELECT * FROM chosen r(key) ORDER BY r.key",
     );
     let aliased =
         fixture.execute("SELECT * FROM records r JOIN declared d ON r.score=d.id ORDER BY r.score");
 
     // Assert
-    assert_eq!(cte.expect("wildcard CTE prefix").rows(), original);
+    assert_eq!(
+        cte.expect("wildcard CTE prefix").rows(),
+        vec![vec![Value::Int64(10)], vec![Value::Int64(20)]]
+    );
     let aliased = aliased.expect("aliased mixed identity join");
     assert_eq!(aliased.rows(), joined.rows());
     assert_eq!(aliased.columns(), joined.columns());
@@ -296,9 +303,9 @@ fn should_preserve_identity_hiding_in_aliased_cte_wildcards() {
 fn should_preserve_indexed_alias_pagination_context() {
     // Arrange
     let (fixture, reader) = super::support_alias_fixture::indexed_pagination_fixture();
-    let dynamic = "SELECT r.key, r.score FROM public.records r(key) ORDER BY r.score, r._id LIMIT $1 OFFSET $2";
+    let dynamic = "SELECT r._id, r.amount FROM public.records r(amount) ORDER BY r.amount, r._id LIMIT $1 OFFSET $2";
     let literal =
-        "SELECT r.key, r.score FROM public.records r(key) ORDER BY r.score, r._id LIMIT 2";
+        "SELECT r._id, r.amount FROM public.records r(amount) ORDER BY r.amount, r._id LIMIT 2";
     let original = fixture.rows("SELECT id, score FROM public.records ORDER BY score, _id");
     let first_params = vec![Value::Int64(2), Value::Int64(1)];
 
@@ -376,7 +383,7 @@ fn should_preserve_indexed_alias_pagination_context() {
         .read
         .projected_scan_fields
         .iter()
-        .all(|field| field != "key"));
+        .all(|field| field != "amount"));
     assert_eq!(cached.expect("literal bounds").rows(), &original[..2]);
     assert!(literal_cache_hit);
     assert!(!dynamic_cache_hit);

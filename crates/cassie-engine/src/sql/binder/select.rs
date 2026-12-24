@@ -51,6 +51,7 @@ pub(super) fn bind_select_with_lateral_fields(
 
     super::values::validate_aliases(&select.source)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
+    super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context);
     super::aliases::allocate_scope(&mut select, catalog, &scope)?;
     let source = bind_query_source_with_lateral_fields(
         select.source.clone(),
@@ -381,6 +382,7 @@ fn bind_query_source_with_lateral_fields(
             alias,
             column_aliases,
         } => {
+            let starred = super::column_list::starred(&source);
             let source = bind_query_source_with_lateral_fields(
                 *source,
                 catalog,
@@ -388,6 +390,8 @@ fn bind_query_source_with_lateral_fields(
                 lateral_scope,
                 context,
             )?;
+            let (source, column_aliases) =
+                super::column_list::bind(source, &alias, column_aliases, starred, catalog, scope)?;
             super::aliases::columns(&source, &column_aliases, catalog, scope)?;
             Ok(QuerySource::Aliased {
                 source: Box::new(source),
@@ -565,7 +569,8 @@ fn validate_join_source(
             super::references::ReferenceScope::new(scope, catalog, context),
         )?;
     }
-    let field_types = crate::sql::source_field_type_map(joined, catalog);
+    let mut field_types = crate::sql::source_field_type_map(joined, catalog);
+    super::cte_field_types::add(joined, scope, &mut field_types);
     let types =
         super::coalesce_results::ResultTypes::for_cte_scope(joined, &[], catalog, context, scope)?;
     if let QuerySource::Join { on, .. } = joined {

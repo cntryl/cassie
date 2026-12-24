@@ -80,14 +80,7 @@ pub(crate) fn source_field_type_map_with_parameters(
             source_field_type_map_with_parameters(source, ctes, catalog, parameter_types)
         }
         ast::QuerySource::Join { left, right, .. } => {
-            let mut fields =
-                source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
-            qualify_collection_fields(left, &mut fields);
-            let mut right_fields =
-                source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
-            qualify_collection_fields(right, &mut right_fields);
-            fields.extend(right_fields);
-            fields
+            join_field_type_map(left, right, ctes, catalog, parameter_types)
         }
         ast::QuerySource::Subquery { select, .. } => {
             if let Some(schema) = binder::derived_source_schema_with_parameters(
@@ -144,6 +137,55 @@ fn with_query(
     ctes.iter()
         .any(|cte| cte.name == name)
         .then(|| ast::QuerySource::Cte(name.to_owned()))
+}
+
+/// The columns of both sides of a join, where the right side wins a bare name.
+fn join_field_type_map(
+    left: &ast::QuerySource,
+    right: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+    parameter_types: &[i32],
+) -> FieldTypeMap {
+    let mut fields = source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
+    qualify_collection_fields(left, &mut fields);
+    let mut right_fields =
+        source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
+    qualify_collection_fields(right, &mut right_fields);
+    // The hidden identity of one side must not type a bare `id` that
+    // names a declared column of the other.
+    let left_alone = holds_identity_alone(left, ctes, catalog);
+    let right_alone = holds_identity_alone(right, ctes, catalog);
+    if left_alone && !right_alone {
+        fields.remove("id");
+    }
+    if right_alone && !left_alone {
+        right_fields.remove("id");
+    }
+    fields.extend(right_fields);
+    fields
+}
+
+/// Whether the only `id` of `source` is the hidden identity of an aliased
+/// table that declares none.
+fn holds_identity_alone(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+) -> bool {
+    match source {
+        ast::QuerySource::Aliased { source, .. } if with_query(source, ctes).is_some() => false,
+        ast::QuerySource::Aliased { source, .. } => matches!(
+            source.as_ref(),
+            ast::QuerySource::Collection(name)
+                if catalog.get_schema(name).is_some_and(|schema| !schema.declares_id())
+        ),
+        ast::QuerySource::TableSample { source, .. } => holds_identity_alone(source, ctes, catalog),
+        ast::QuerySource::Join { left, right, .. } => {
+            holds_identity_alone(left, ctes, catalog) && holds_identity_alone(right, ctes, catalog)
+        }
+        _ => false,
+    }
 }
 
 /// Adds each column of a joined table under its qualified names too, so

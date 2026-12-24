@@ -187,11 +187,24 @@ impl Cassie {
         as_query: &CreateTableAsClause,
         columns: &[cassie_runtime::ColumnMeta],
     ) -> Result<Vec<FieldDefinition>, CassieError> {
-        if !as_query.column_names.is_empty() && as_query.column_names.len() != columns.len() {
+        // A column list names the declared columns, not a hidden row identity.
+        let hidden = if as_query.column_names.is_empty() {
+            Vec::new()
+        } else {
+            crate::sql::binder::hidden_output_positions(
+                &as_query.query,
+                &self.catalog,
+                &self.binding_context_for_session(Some(session)),
+                columns.len(),
+            )?
+        };
+        if !as_query.column_names.is_empty()
+            && as_query.column_names.len() + hidden.len() != columns.len()
+        {
             return Err(CassieError::Planner(format!(
                 "CREATE TABLE AS column list has {} names but query returns {} columns",
                 as_query.column_names.len(),
-                columns.len()
+                columns.len() - hidden.len()
             )));
         }
         let output_names = columns
@@ -204,14 +217,14 @@ impl Cassie {
             crate::sql::binder::validate_unique_output_column_names(&as_query.column_names)?;
         }
         let domains = self.ctas_output_domains(&as_query.query.statement, &output_names);
+        let mut listed = as_query.column_names.iter();
         columns
             .iter()
             .enumerate()
             .map(|(index, column)| {
-                let name = as_query
-                    .column_names
-                    .get(index)
-                    .cloned()
+                let name = (!hidden.contains(&index))
+                    .then(|| listed.next().cloned())
+                    .flatten()
                     .unwrap_or_else(|| {
                         if column.name.is_empty() {
                             format!("column{}", index + 1)

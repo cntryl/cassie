@@ -108,7 +108,7 @@ stored column or identity policy.
 
 | Source | Ordered columns counted by the alias list | Example prefix result |
 | --- | --- | --- |
-| Base table `(score BIGINT, label TEXT)` without declared id | Leading implicit SQL `id`, then `score`, `label` | `r(key)` exposes `key`, `score`, `label`; `key` carries the existing identity value. |
+| Base table `(score BIGINT, label TEXT)` without declared id | Declared `score`, `label`; the hidden row identity is not an alias-list slot | `r(key)` exposes `key`, `label`; `key` carries the `score` value. |
 | Base table `(id INT, score BIGINT)` with declared id | Declared `id`, `score` in schema order; reserved `_id` is not an extra wildcard column | `r(key)` exposes ordinary stored `key`, then `score`. |
 | CTE or derived relation | Exactly the body projection, in projection order | No additional identity column is invented; a projected id is an ordinary exposed output. |
 
@@ -116,8 +116,11 @@ A prefix rename hides the renamed visible name in that relation namespace.
 Internal `_id` storage and direct base-table reserved-identity access retain
 their existing role; the reserved accessor is not an additional alias-list slot.
 Preserve the distinction between a declared id and the legacy implicit id.
-For example, a no-id table's two-column alias list over `(score BIGINT)` is
-valid, while a third name rejects 42P10. The PostgreSQL preparation oracle used
+For example, a no-id table's one-column alias list over `(score BIGINT)` is
+valid, while a second name rejects 42P10, as in PostgreSQL. This replaces the
+earlier rule that let the list start at the hidden identity, which gave every
+name the value of the column before it (#2113). The same holds for `WITH` column
+lists, views and `CREATE TABLE AS` over `SELECT *`. The PostgreSQL preparation oracle used
 a table with declared id and cannot prove this Cassie-specific count.
 
 Visible names must not be used as a substitute for field identity. A renamed

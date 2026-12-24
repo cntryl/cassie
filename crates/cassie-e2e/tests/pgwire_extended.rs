@@ -299,5 +299,8 @@ mod pgwire_extended;
 #[path = "pgwire_extended/joins/star_order.rs"]
 mod join_star_order;
 
+#[path = "pgwire_extended/joins/column_names.rs"]
+mod join_column_names;
+
 #[path = "pgwire_extended/aggregates/constant_join_select.rs"]
 mod constant_join_select;

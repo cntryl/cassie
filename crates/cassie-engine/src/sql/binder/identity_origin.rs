@@ -49,6 +49,17 @@ pub(super) fn cte_positions(
     identities(held.as_deref(), width)
 }
 
+/// The positions of the row identities among the `width` columns of `select`.
+pub(super) fn select_positions(
+    select: &SelectStatement,
+    width: usize,
+    scope: &CteScope<'_>,
+    catalog: &Catalog,
+) -> Vec<usize> {
+    let held = output_columns(select, &outer_scope(scope), catalog);
+    identities(held.as_deref(), width)
+}
+
 fn identities(held: Option<&[Held]>, width: usize) -> Vec<usize> {
     held.filter(|held| held.len() == width)
         .into_iter()

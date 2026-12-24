@@ -105,10 +105,16 @@ mod references;
 #[path = "binder/scope.rs"]
 mod scope;
 use scope::CteScope;
+#[path = "binder/column_list.rs"]
+mod column_list;
+#[path = "binder/cte_field_types.rs"]
+mod cte_field_types;
 #[path = "binder/identity_origin.rs"]
 mod identity_origin;
 #[path = "binder/initial.rs"]
 mod initial;
+#[path = "binder/quoted_relations.rs"]
+mod quoted_relations;
 pub use initial::{bind, bind_with_context};
 pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_types};
 
@@ -194,6 +200,7 @@ mod validation;
 mod wildcard;
 
 use cassie_binder::BindingContext;
+pub(crate) use column_list::hidden_output_positions;
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,

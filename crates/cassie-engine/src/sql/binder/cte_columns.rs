@@ -20,6 +20,7 @@ pub(super) fn bind_declarations(
         let cte_key = register_cte_name(cte_name, &mut local_names)?;
 
         let declared_aliases = cte.aliases.clone();
+        let starred = has_star_body(&cte.query);
         let query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(recursive_with, cte_name, next.as_ref())?;
@@ -53,8 +54,14 @@ pub(super) fn bind_declarations(
             )?,
         };
 
-        let (_, stored_aliases) =
-            cte_column_aliases(&cte.name, &declared_aliases, &query, &bound_ctes, catalog)?;
+        let (_, stored_aliases) = cte_column_aliases(
+            &cte.name,
+            &declared_aliases,
+            (&query, starred),
+            &bound_ctes,
+            catalog,
+            scope,
+        )?;
         let bound_cte = crate::sql::ast::CommonTableExpression {
             name: cte.name,
             aliases: stored_aliases,
@@ -68,6 +75,16 @@ pub(super) fn bind_declarations(
         bound_ctes.push(bound_cte);
     }
     Ok(bound_ctes)
+}
+
+/// Whether the body as written has a `*` in its list.
+fn has_star_body(query: &CteQuery) -> bool {
+    let statement = match query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    super::super::cte_bodies::select_view(statement)
+        .is_some_and(|select| super::super::column_list::has_star(&select.projection))
 }
 
 fn register_cte_name(name: &str, local_names: &mut HashSet<String>) -> Result<String, CassieError> {
@@ -241,13 +258,15 @@ pub(super) fn source_fields(
 /// for a wildcard body). A declared list may be shorter than the body's
 /// output, as in PostgreSQL: it renames the leading columns and the rest keep
 /// their names. A longer list, or any mismatch for a recursive CTE, is an
-/// error.
+/// error. The hidden row identity that a `*` of the body passes on takes no
+/// name of the list.
 pub(super) fn cte_column_aliases(
     cte_name: &str,
     declared: &[String],
-    query: &CteQuery,
+    (query, starred): (&CteQuery, bool),
     bound_ctes: &[crate::sql::ast::CommonTableExpression],
     catalog: &Catalog,
+    scope: &CteScope<'_>,
 ) -> Result<(Vec<String>, Vec<String>), CassieError> {
     let visible = super::cte_output_fields(query)?;
     if declared.is_empty() {
@@ -259,21 +278,44 @@ pub(super) fn cte_column_aliases(
     } else {
         visible
     };
-    let known_width = !(visible.len() == 1 && visible[0] == "*");
-    if known_width
-        && (declared.len() > visible.len() || (recursive && declared.len() != visible.len()))
-    {
-        return Err(CassieError::Planner(format!(
-            "CTE '{cte_name}' alias count does not match output columns"
-        )));
+    if visible.len() == 1 && visible[0] == "*" {
+        return Ok((declared.to_vec(), declared.to_vec()));
     }
-    let rest: Vec<String> = if known_width && !recursive {
-        visible.into_iter().skip(declared.len()).collect()
-    } else {
-        Vec::new()
-    };
-    let stored: Vec<String> = declared.iter().cloned().chain(rest).collect();
+    let hidden = hidden_columns(query, starred, visible.len(), scope, catalog);
+    if super::super::column_list::is_spread(declared, visible.len(), &hidden) {
+        return Ok((declared.to_vec(), declared.to_vec()));
+    }
+    let named = visible.len().saturating_sub(hidden.len());
+    if declared.len() > named || (recursive && declared.len() != named) {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42P10",
+            format!("CTE '{cte_name}' alias count does not match output columns"),
+        )
+        .into());
+    }
+    let stored = super::super::column_list::spread(&visible, &hidden, declared, str::to_owned);
     Ok((stored.clone(), stored))
+}
+
+/// The positions of the hidden row identities among the `width` columns of the
+/// body of `query`.
+fn hidden_columns(
+    query: &CteQuery,
+    starred: bool,
+    width: usize,
+    scope: &CteScope<'_>,
+    catalog: &Catalog,
+) -> Vec<usize> {
+    let statement = match query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    super::super::cte_bodies::select_view(statement)
+        .filter(|_| starred)
+        .map(|select| {
+            super::super::identity_origin::select_positions(&select, width, scope, catalog)
+        })
+        .unwrap_or_default()
 }
 
 /// The output column names of a wildcard CTE body, in row order.

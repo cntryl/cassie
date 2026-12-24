@@ -127,7 +127,7 @@ pub(super) fn bind_mutation_source(
     source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
     if let Some(field) = fields
         .iter()
-        .find(|field| field.qualifier.eq_ignore_ascii_case(qualifier))
+        .find(|field| field.qualifier == relation_key(qualifier))
     {
         return Err(cassie_runtime::DiagnosticError::new(
             "42712",
@@ -229,6 +229,16 @@ fn source_leaves(
     }
 }
 
+/// The key that qualifies the columns of the relation `name`. A quoted name
+/// keeps its case.
+fn relation_key(name: &str) -> String {
+    if name.starts_with('"') {
+        crate::sql::ColumnIdentifierPath::reference_field_key(name)
+    } else {
+        name.to_ascii_lowercase()
+    }
+}
+
 /// The `columns` of `source` under the names of its column list, without the
 /// hidden row identities, which take no name.
 fn listed_columns(
@@ -271,7 +281,7 @@ fn push_leaf(
         columns
             .into_iter()
             .map(|(column, data_type)| MutationSourceField {
-                qualifier: qualifier.to_ascii_lowercase(),
+                qualifier: relation_key(qualifier),
                 column,
                 data_type,
             }),
@@ -541,6 +551,37 @@ pub(super) fn names_every_column(name: &str, relation: &str) -> bool {
         })
 }
 
+/// Whether `relation.*` lists the target, and which source columns it lists. A
+/// relation that is spelled as written comes before one that differs in case.
+fn wildcard_relations<'a>(
+    name: &str,
+    target: &str,
+    source_fields: &'a [MutationSourceField],
+) -> (bool, Vec<&'a MutationSourceField>) {
+    let written = name
+        .strip_suffix(".*")
+        .and_then(|written| crate::sql::ColumnIdentifierPath::parse(written).ok())
+        .filter(|path| !path.is_qualified())
+        .map(|path| path.field_lookup_key());
+    let spelled = |key: &str| written.as_deref() == Some(key);
+    let target = relation_key(target);
+    let exact = spelled(&target) || source_fields.iter().any(|field| spelled(&field.qualifier));
+    let names = |key: &str| {
+        if exact {
+            spelled(key)
+        } else {
+            names_every_column(name, key)
+        }
+    };
+    (
+        names(&target),
+        source_fields
+            .iter()
+            .filter(|field| names(&field.qualifier))
+            .collect(),
+    )
+}
+
 /// `RETURNING *` names every target column, then every source column, and
 /// `RETURNING relation.*` those of one relation.
 fn expand_returning_wildcard(
@@ -553,13 +594,9 @@ fn expand_returning_wildcard(
     for item in returning.drain(..) {
         let (of_target, of_source) = match &item {
             SelectItem::Wildcard => (true, source_fields.iter().collect::<Vec<_>>()),
-            SelectItem::Column { name, .. } if name.ends_with(".*") => (
-                names_every_column(name, qualifier),
-                source_fields
-                    .iter()
-                    .filter(|field| names_every_column(name, &field.qualifier))
-                    .collect(),
-            ),
+            SelectItem::Column { name, .. } if name.ends_with(".*") => {
+                wildcard_relations(name, qualifier, source_fields)
+            }
             _ => (false, Vec::new()),
         };
         if !of_target && of_source.is_empty() {

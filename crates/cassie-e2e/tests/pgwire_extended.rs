@@ -24,11 +24,20 @@ mod extended_ddl_forms;
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 
+#[path = "pgwire_extended/conflicts/update_subqueries.rs"]
+mod conflict_update_subqueries;
+
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;
 
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
+
+#[path = "pgwire_extended/parameters/write_parameters.rs"]
+mod write_parameters;
+
+#[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
+mod quoted_source_aliases;
 
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;

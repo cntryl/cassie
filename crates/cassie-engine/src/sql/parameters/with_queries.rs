@@ -23,21 +23,43 @@ pub(super) fn enter(
         return source_field_type_map_with_ctes(&statement.source, &statement.ctes, catalog);
     }
     for cte in &statement.ctes {
-        match &cte.query {
-            CteQuery::Simple(body) => {
-                infer_parameter_type_oids_query(&body.statement, catalog, oids);
-                oids.with_queries.push(cte.clone());
-            }
-            CteQuery::Recursive {
-                base, recursive, ..
-            } => {
-                infer_parameter_type_oids_query(&base.statement, catalog, oids);
-                oids.with_queries.push(cte.clone());
-                infer_parameter_type_oids_query(&recursive.statement, catalog, oids);
-            }
-        }
+        enter_query(cte, catalog, oids);
     }
     source_field_type_map_with_ctes(&statement.source, &oids.with_queries, catalog)
+}
+
+/// Puts the `WITH` list of a write in scope and infers the parameters of every
+/// query in it. The caller takes the list out of scope when it has read the
+/// whole statement.
+pub(super) fn enter_write(
+    list: &[CommonTableExpression],
+    catalog: &Catalog,
+    oids: &mut ParameterInference,
+) {
+    if oids.is_empty() {
+        return;
+    }
+    for cte in list {
+        enter_query(cte, catalog, oids);
+    }
+}
+
+/// Infers the parameters of one query of a `WITH` list, with the queries before
+/// it in scope, and puts it in scope.
+fn enter_query(cte: &CommonTableExpression, catalog: &Catalog, oids: &mut ParameterInference) {
+    match &cte.query {
+        CteQuery::Simple(body) => {
+            infer_parameter_type_oids_query(&body.statement, catalog, oids);
+            oids.with_queries.push(cte.clone());
+        }
+        CteQuery::Recursive {
+            base, recursive, ..
+        } => {
+            infer_parameter_type_oids_query(&base.statement, catalog, oids);
+            oids.with_queries.push(cte.clone());
+            infer_parameter_type_oids_query(&recursive.statement, catalog, oids);
+        }
+    }
 }
 
 /// Infers the parameters in the data-modifying queries of a `WITH` list, each

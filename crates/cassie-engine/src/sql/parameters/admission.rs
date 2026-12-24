@@ -18,6 +18,9 @@ use cassie_runtime::CassieError;
 // PostgreSQL 18.6 MaxAllocSize (0x3fff_ffff) / sizeof(Oid) (4).
 pub(super) const MAX_PARAMETER_COUNT: usize = 268_435_455;
 
+#[path = "admission_writes.rs"]
+mod writes;
+
 #[derive(Debug)]
 #[doc(hidden)]
 pub enum ParameterAdmissionError {
@@ -408,6 +411,11 @@ enum Node<'a> {
     Pair(&'a ast::Expr, &'a ast::Expr),
     InsertSource(&'a ast::InsertSource),
     Conflict(&'a ast::InsertConflictAction),
+    RowSubqueries(&'a [ast::RowSubqueryAssignment]),
+    ArrayTargets(&'a [ast::UpdateTarget]),
+    Subscripts(&'a [ast::ArraySubscript]),
+    MergeClauses(&'a [ast::MergeClause]),
+    MergeClause(&'a ast::MergeClause),
 }
 
 struct Frame<'a> {
@@ -480,6 +488,11 @@ impl Node<'_> {
                 ast::InsertConflictAction::DoNothing => 0,
                 ast::InsertConflictAction::DoUpdate { .. } => 2,
             },
+            Self::RowSubqueries(values) => values.len(),
+            Self::ArrayTargets(values) => values.len(),
+            Self::Subscripts(values) => subscript_count(values),
+            Self::MergeClauses(values) => values.len(),
+            Self::MergeClause(_) => 3,
         }
     }
 
@@ -528,6 +541,15 @@ impl Node<'_> {
                     _ => filter.as_ref().map(Self::Expr),
                 },
             },
+            Self::RowSubqueries(values) => values
+                .get(index)
+                .map(|value| Self::Query(&value.query.statement)),
+            Self::ArrayTargets(values) => values
+                .get(index)
+                .map(|value| Self::Subscripts(&value.subscripts)),
+            Self::Subscripts(values) => subscript_operand(values, index).map(Self::Expr),
+            Self::MergeClauses(values) => values.get(index).map(Self::MergeClause),
+            Self::MergeClause(clause) => writes::merge_clause_child(clause, index),
         }
     }
 }
@@ -537,13 +559,13 @@ fn query_children(query: &QueryStatement) -> usize {
         QueryStatement::Explain(_)
         | QueryStatement::Select(_)
         | QueryStatement::CallProcedure(_) => 1,
-        QueryStatement::Insert(_) | QueryStatement::Update(_) => 3,
-        QueryStatement::Delete(_) => 2,
+        QueryStatement::Insert(_) | QueryStatement::Merge(_) => 5,
+        QueryStatement::Update(_) => 7,
+        QueryStatement::Delete(_) => 4,
         QueryStatement::Show(_)
         | QueryStatement::Set(_)
         | QueryStatement::Copy(_)
         | QueryStatement::Truncate(_)
-        | QueryStatement::Merge(_)
         | QueryStatement::Transaction(_)
         | QueryStatement::SessionObject(_)
         | QueryStatement::CreateTable(_)
@@ -605,29 +627,15 @@ fn query_child(query: &QueryStatement, index: usize) -> Option<Node<'_>> {
         QueryStatement::Explain(explain) => Some(Node::Query(&explain.statement.statement)),
         QueryStatement::Select(select) => Some(Node::Select(select)),
         QueryStatement::CallProcedure(call) => Some(Node::Expressions(&call.args)),
-        QueryStatement::Insert(insert) => match index {
-            0 => Some(Node::InsertSource(&insert.source)),
-            1 => insert
-                .on_conflict
-                .as_ref()
-                .map(|clause| Node::Conflict(&clause.action)),
-            _ => Some(Node::Items(&insert.returning)),
-        },
-        QueryStatement::Update(update) => match index {
-            0 => Some(Node::Assignments(&update.assignments)),
-            1 => update.filter.as_ref().map(Node::Expr),
-            _ => Some(Node::Items(&update.returning)),
-        },
-        QueryStatement::Delete(delete) => match index {
-            0 => delete.filter.as_ref().map(Node::Expr),
-            _ => Some(Node::Items(&delete.returning)),
-        },
+        QueryStatement::Insert(insert) => writes::insert_child(insert, index),
+        QueryStatement::Update(update) => writes::update_child(update, index),
+        QueryStatement::Delete(delete) => writes::delete_child(delete, index),
+        QueryStatement::Merge(merge) => writes::merge_child(merge, index),
         // Preserve current count.rs ignored-DDL semantics exhaustively.
         QueryStatement::Show(_)
         | QueryStatement::Set(_)
         | QueryStatement::Copy(_)
         | QueryStatement::Truncate(_)
-        | QueryStatement::Merge(_)
         | QueryStatement::Transaction(_)
         | QueryStatement::SessionObject(_)
         | QueryStatement::CreateTable(_)
@@ -762,17 +770,7 @@ fn expr_children(expr: &ast::Expr) -> usize {
         | ast::Expr::Null => 0,
         ast::Expr::Case { .. } | ast::Expr::Between { .. } | ast::Expr::Like { .. } => 3,
         ast::Expr::RowCompare(comparison) => comparison.left.len() + comparison.right.len(),
-        ast::Expr::ArraySubscript { subscripts, .. } => {
-            1 + subscripts
-                .iter()
-                .map(|subscript| match subscript {
-                    ast::ArraySubscript::Index(_) => 1,
-                    ast::ArraySubscript::Slice { lower, upper } => {
-                        usize::from(lower.is_some()) + usize::from(upper.is_some())
-                    }
-                })
-                .sum::<usize>()
-        }
+        ast::Expr::ArraySubscript { subscripts, .. } => 1 + subscript_count(subscripts),
         ast::Expr::Binary { .. } | ast::Expr::InList { .. } | ast::Expr::Subquery(_) => 2,
         ast::Expr::IsNull { .. }
         | ast::Expr::TruthTest { .. }
@@ -857,6 +855,18 @@ fn expr_child(expr: &ast::Expr, index: usize) -> Option<Node<'_>> {
         | ast::Expr::BoolLiteral(_)
         | ast::Expr::Null => None,
     }
+}
+
+fn subscript_count(subscripts: &[ast::ArraySubscript]) -> usize {
+    subscripts
+        .iter()
+        .map(|subscript| match subscript {
+            ast::ArraySubscript::Index(_) => 1,
+            ast::ArraySubscript::Slice { lower, upper } => {
+                usize::from(lower.is_some()) + usize::from(upper.is_some())
+            }
+        })
+        .sum()
 }
 
 fn subscript_operand(subscripts: &[ast::ArraySubscript], mut index: usize) -> Option<&ast::Expr> {

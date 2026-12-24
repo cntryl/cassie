@@ -159,15 +159,9 @@ fn should_defer_correlated_resolution(error: &QueryError) -> bool {
 }
 
 /// Replaces every uncorrelated subquery of `expr` by its value, read from the
-/// data as it was when the statement began. An expression without a subquery
-/// is returned unchanged.
-pub(super) fn resolve_statement_subqueries(
-    scope: &super::dml_joined::ExecutionScope<'_>,
-    expr: &Expr,
-) -> Result<Expr, QueryError> {
-    resolve_statement_subqueries_with_outer(scope, expr, &HashSet::new())
-}
-
+/// data as it was when the statement began. One that names a relation of
+/// `outer_qualifiers` stays. An expression without a subquery is returned
+/// unchanged.
 pub(super) fn resolve_statement_subqueries_with_outer(
     scope: &super::dml_joined::ExecutionScope<'_>,
     expr: &Expr,
@@ -264,10 +258,15 @@ fn undefined_outer_qualifier(name: &str, outer_qualifiers: &HashSet<String>) -> 
     let parsed = crate::sql::ColumnIdentifierPath::parse(name)
         .ok()
         .and_then(|column| column.namespace_qualifier());
+    // The set keeps the quotes of a quoted alias, the parsed name does not.
     parsed
         .as_ref()
         .map(|qualifier| qualifier.to_ascii_lowercase())
-        .is_some_and(|qualifier| outer_qualifiers.contains(&qualifier))
+        .is_some_and(|qualifier| {
+            outer_qualifiers
+                .iter()
+                .any(|outer| outer.trim_matches('"') == qualifier)
+        })
         || (outer_qualifiers.contains("") && parsed.is_none())
 }
 

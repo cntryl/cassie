@@ -730,7 +730,7 @@ mod tests {
         assert_eq!(projection_bytes["version_high_water"], 0);
         assert_eq!(
             materialized_bytes["materialized"]["definition_semantics_version"],
-            1
+            3
         );
         assert_eq!(
             materialized_bytes["materialized"]["query"],

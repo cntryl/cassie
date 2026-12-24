@@ -146,3 +146,17 @@ fn should_write_jsonb_elements_as_jsonb_in_a_joined_text() {
     // Assert
     assert_eq!(joined, ["{\"a\": 1}", "{\"a\": 1}"].map(text));
 }
+
+#[test]
+fn should_find_a_key_computed_from_constant_documents() {
+    // Arrange
+    let fixture = documents("issue-2093-constant-key");
+    let sql = "SELECT id FROM documents \
+               WHERE id = array_position(ARRAY['1.0'::jsonb], '1'::jsonb)";
+
+    // Act
+    let found = ids(&fixture, sql);
+
+    // Assert
+    assert_eq!(found, [Value::Int64(1)]);
+}

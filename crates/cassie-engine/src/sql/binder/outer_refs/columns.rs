@@ -421,16 +421,14 @@ fn starred(item: &SelectItem, relations: &[Relation]) -> Option<Vec<SelectItem>>
 
 /// Whether the columns of `source` are made by a function or a `VALUES` list.
 fn is_produced(source: &QuerySource) -> bool {
-    let made = |source: &QuerySource| {
-        matches!(
-            source,
-            QuerySource::TableFunction { .. } | QuerySource::Values { .. }
-        )
+    let listed = match source {
+        QuerySource::Aliased { source, .. } => source.as_ref(),
+        source => source,
     };
-    match source {
-        QuerySource::Aliased { source, .. } => made(source),
-        source => made(source),
-    }
+    matches!(
+        listed,
+        QuerySource::TableFunction { .. } | QuerySource::Values { .. }
+    )
 }
 
 /// Whether a join of `source` merges key columns by name.

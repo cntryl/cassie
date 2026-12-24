@@ -368,8 +368,8 @@ impl<'a> Walk<'a> {
                 *expr = column(found.name(), found.data_type.filter(|_| self.typed));
             }
             self.rename_reference(expr, local)?;
-            let written: &Expr = match &*expr {
-                Expr::Cast { expr, .. } => expr,
+            let written = match &*expr {
+                Expr::Cast { expr, .. } => expr.as_ref(),
                 expr => expr,
             };
             if let Expr::Column(name) = written {

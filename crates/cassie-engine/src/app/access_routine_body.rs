@@ -64,7 +64,6 @@ impl crate::app::Cassie {
     pub(super) fn authorize_function_call(
         &self,
         session: &CassieSession,
-        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         reject_sequence_function(name)?;

@@ -36,7 +36,7 @@ fn texts(values: &[&str]) -> Vec<Value> {
 }
 
 #[test]
-fn should_join_arrays_and_elements_of_text_and_varchar() {
+fn should_join_character_arrays_with_elements() {
     // Arrange
     let fixture = joined("issue-2231-strings");
 

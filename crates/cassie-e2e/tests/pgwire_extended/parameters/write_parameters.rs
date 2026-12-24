@@ -49,12 +49,15 @@ type Case = (
     &'static str,
 );
 
-fn assert_writes(cases: &[Case]) {
-    for &(sql, parameters, types, held) in cases {
-        // Act
-        let outcome = run(sql, &[], parameters);
+fn run_all(cases: &[Case]) -> Vec<Outcome> {
+    cases
+        .iter()
+        .map(|(sql, parameters, _, _)| run(sql, &[], parameters))
+        .collect()
+}
 
-        // Assert
+fn assert_writes(cases: &[Case], outcomes: Vec<Outcome>) {
+    for ((sql, _, types, held), outcome) in cases.iter().zip(outcomes) {
         assert_eq!(
             (outcome.described, outcome.held),
             (types.to_vec(), rows(held)),
@@ -120,7 +123,11 @@ fn should_type_an_undeclared_parameter_in_every_clause_of_merge() {
         ),
     ];
 
-    assert_writes(&cases);
+    // Act
+    let outcomes = run_all(&cases);
+
+    // Assert
+    assert_writes(&cases, outcomes);
 }
 
 #[test]
@@ -216,7 +223,11 @@ fn should_type_a_parameter_in_the_sources_of_other_writes() {
         ),
     ];
 
-    assert_writes(&cases);
+    // Act
+    let outcomes = run_all(&cases);
+
+    // Assert
+    assert_writes(&cases, outcomes);
 }
 
 #[test]
@@ -307,5 +318,9 @@ fn should_type_a_parameter_in_the_select_list_of_an_insert() {
         ),
     ];
 
-    assert_writes(&cases);
+    // Act
+    let outcomes = run_all(&cases);
+
+    // Assert
+    assert_writes(&cases, outcomes);
 }

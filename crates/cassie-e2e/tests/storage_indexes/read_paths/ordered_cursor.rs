@@ -1,6 +1,6 @@
 //! Ordered pages using a partial index with a tenant prefix and a tied key.
 
-use super::support_read_equivalence::{sql, with_fixture};
+use super::support_read_equivalence::{sql, with_fixture, with_fixture_config};
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
 
@@ -15,7 +15,7 @@ fn seed(cassie: &Cassie, session: &CassieSession) {
          created_at TIMESTAMP NOT NULL, tick INT NOT NULL, payload TEXT NOT NULL)",
     );
     // The newest second alone exceeds the initial ordered walk's patience.
-    let rows = (1..=120)
+    let rows = (1..=132)
         .map(|id| {
             let tick = if id <= 30 {
                 1
@@ -36,8 +36,8 @@ fn seed(cassie: &Cassie, session: &CassieSession) {
         cassie,
         session,
         "INSERT INTO orders VALUES \
-        (121,99,'closed',TIMESTAMP '2026-01-01 00:00:02',2,'row'), \
-        (122,98,'open',TIMESTAMP '2026-01-01 00:00:02',2,'row')",
+        (133,99,'closed',TIMESTAMP '2026-01-01 00:00:02',2,'row'), \
+        (134,98,'open',TIMESTAMP '2026-01-01 00:00:02',2,'row')",
     );
 }
 
@@ -106,15 +106,156 @@ fn should_seek_the_inclusive_timestamp_bound_and_keep_the_id_tie_breaker() {
         let plan = analyze(cassie, session, &deep);
 
         // Assert
-        assert_eq!(recent, (96..=120).rev().collect::<Vec<_>>());
+        assert_eq!(recent, (108..=132).rev().collect::<Vec<_>>());
         assert_eq!(tail, (1..35).rev().collect::<Vec<_>>());
         assert!(
             plan.contains("actual_access_path=ordered_bounded_scan"),
             "{plan}"
         );
         assert!(plan.contains("actual_fallback_reason=none"), "{plan}");
-        assert!(entries(&plan) <= 64, "{plan}");
+        assert!(entries(&plan) <= 32, "{plan}");
     });
+}
+
+#[test]
+fn should_seek_past_a_deep_tie_with_reversed_operands_and_parameters() {
+    // Arrange
+    with_fixture("tied_parameter", |cassie, session| {
+        seed(cassie, session);
+        index(cassie, session, "created_at");
+        let query =
+            format!("{FEED} AND (($2 > id AND $1 = created_at) OR $1 > created_at) {ORDER}");
+        let params = vec![
+            Value::String("2026-01-01 00:00:03".into()),
+            Value::Int64(65),
+        ];
+
+        // Act
+        let result = cassie
+            .execute_sql(session, &query, params.clone())
+            .expect("bound page");
+        let explain = cassie
+            .execute_sql(session, &format!("EXPLAIN ANALYZE {query}"), params)
+            .expect("bound plan");
+
+        // Assert
+        assert_eq!(
+            result.rows(),
+            (40..65)
+                .rev()
+                .map(|id| vec![Value::Int64(id)])
+                .collect::<Vec<_>>()
+        );
+        let Value::String(plan) = &explain.rows()[0][0] else {
+            panic!("expected text plan")
+        };
+        assert!(
+            plan.contains("actual_access_path=ordered_bounded_scan"),
+            "{plan}"
+        );
+        assert!(entries(plan) <= 32, "{plan}");
+    });
+}
+
+#[test]
+fn should_keep_a_pinned_page_when_another_session_writes_at_the_cursor() {
+    // Arrange
+    with_fixture("cursor_snapshot", |cassie, session| {
+        seed(cassie, session);
+        index(cassie, session, "created_at");
+        let writer = cassie.create_session("writer", None);
+        let query = format!(
+            "{FEED} AND (created_at < TIMESTAMP '2026-01-01 00:00:02' \
+             OR (created_at = TIMESTAMP '2026-01-01 00:00:02' AND id < 35)) {ORDER}"
+        );
+        sql(cassie, session, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        let expected = ids(cassie, session, &query);
+
+        // Act
+        sql(
+            cassie,
+            &writer,
+            "UPDATE orders SET status = 'closed' WHERE id = 34",
+        );
+        let pinned = ids(cassie, session, &query);
+        sql(cassie, session, "COMMIT");
+        let current = ids(cassie, session, &query);
+
+        // Assert
+        assert_eq!(pinned, expected);
+        assert_eq!(current, (9..34).rev().collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn should_respect_extended_timestamp_order_and_refuse_a_malformed_cursor() {
+    // Arrange
+    with_fixture("timestamp_order", |cassie, session| {
+        sql(
+            cassie,
+            session,
+            "CREATE TABLE orders (id INT PRIMARY KEY, tenant INT NOT NULL, \
+             status TEXT NOT NULL, created_at TIMESTAMP NOT NULL)",
+        );
+        sql(
+            cassie,
+            session,
+            "INSERT INTO orders VALUES \
+            (1,99,'open','0002-01-01 00:00:00 BC'),(2,99,'open','0001-01-01 00:00:00 BC'), \
+            (3,99,'open','9999-12-31 00:00:00'),(4,99,'open','10000-01-01 00:00:00'), \
+            (5,99,'open','10000-01-01 00:00:00')",
+        );
+        let page = format!(
+            "{FEED} AND (created_at < TIMESTAMP '10000-01-01' \
+             OR (created_at = TIMESTAMP '10000-01-01' AND id < 5)) {ORDER}"
+        );
+        let malformed = page.replace("10000-01-01", "invalid");
+        index(cassie, session, "created_at");
+
+        // Act
+        let result = ids(cassie, session, &page);
+        let error = cassie.execute_sql(session, &malformed, vec![]);
+
+        // Assert
+        assert_eq!(result, [4, 3, 2, 1]);
+        assert!(error.is_err(), "{error:?}");
+    });
+}
+
+#[test]
+fn should_return_a_complete_page_with_a_small_query_budget() {
+    // Arrange
+    with_fixture_config(
+        "cursor_budget",
+        |config| config.limits.query_memory_budget_bytes = 64 * 1024,
+        |cassie, session| {
+            sql(
+                cassie,
+                session,
+                "CREATE TABLE orders (id INT PRIMARY KEY, tenant INT NOT NULL, \
+                status TEXT NOT NULL, created_at TIMESTAMP NOT NULL)",
+            );
+            for id in 1..=36 {
+                sql(
+                    cassie,
+                    session,
+                    &format!("INSERT INTO orders VALUES ({id},99,'open','2026-01-01')"),
+                );
+            }
+            index(cassie, session, "created_at");
+            let query = format!(
+                "{FEED} AND (created_at < TIMESTAMP '2026-01-01' \
+                 OR (created_at = TIMESTAMP '2026-01-01' AND id < 4)) \
+                 ORDER BY created_at DESC, id DESC LIMIT 2"
+            );
+
+            // Act
+            let page = ids(cassie, session, &query);
+
+            // Assert
+            assert_eq!(page, [3, 2]);
+        },
+    );
 }
 
 #[test]

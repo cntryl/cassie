@@ -2,12 +2,12 @@ use super::{Expr, OrderExpr, SelectItem, SqlError};
 
 /// Rewrites each `ORDER BY <integer>` item to the output column at that
 /// 1-based position of `projection`, as PostgreSQL does. Any other ORDER BY
-/// expression is left unchanged.
+/// expression is left unchanged, and so is a position that the binder has to
+/// resolve: one at or after a `*`, or one whose column another item's alias hides.
 ///
 /// # Errors
 ///
-/// Returns an error when a position is outside the select list, or when it
-/// cannot be resolved because the select list contains `*`.
+/// Returns an error when a position is outside the select list.
 pub(super) fn resolve_order_ordinals(
     order: Vec<OrderExpr>,
     projection: &[SelectItem],
@@ -46,6 +46,9 @@ pub(super) fn resolve_order_ordinals(
                 }
                 return Ok(item);
             };
+            if wildcard_columns.is_empty() && reaches_wildcard(position, projection) {
+                return Ok(item);
+            }
             let expr = output_column_at(position, projection, wildcard_columns)?;
             if !ordinal_survives_alias_capture(position, &expr, projection) {
                 return Ok(item);
@@ -63,7 +66,9 @@ pub(super) fn validate_set_order_ordinals(
 ) -> Result<(), SqlError> {
     for item in order {
         if let Expr::IntegerLiteral(position) = item.expr {
-            output_column_at(position, projection, &[])?;
+            if !reaches_wildcard(position, projection) {
+                output_column_at(position, projection, &[])?;
+            }
         }
     }
     Ok(())
@@ -114,15 +119,25 @@ fn alias_of(item: &SelectItem) -> Option<&str> {
     }
 }
 
+/// Whether a `*` stands at or before the 1-based `position` of `projection`,
+/// so that only the columns it stands for tell what stands there.
+fn reaches_wildcard(position: i64, projection: &[SelectItem]) -> bool {
+    usize::try_from(position)
+        .ok()
+        .filter(|position| *position > 0)
+        .is_some_and(|position| projection.iter().take(position).any(is_wildcard))
+}
+
 fn output_column_at(
     position: i64,
     projection: &[SelectItem],
     wildcard_columns: &[String],
 ) -> Result<Expr, SqlError> {
     let not_in_list = || {
-        SqlError::syntax(format!(
-            "ORDER BY position {position} is not in select list"
-        ))
+        SqlError::diagnostic(
+            "42P10",
+            format!("ORDER BY position {position} is not in select list"),
+        )
     };
     let index = usize::try_from(position)
         .ok()
@@ -148,9 +163,6 @@ fn output_column_at(
             remaining -= 1;
         }
         return Err(not_in_list());
-    }
-    if projection.iter().take(index).any(is_wildcard) {
-        return Err(wildcard_error());
     }
     output_column(projection.get(index).ok_or_else(not_in_list)?)
 }

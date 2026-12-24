@@ -413,6 +413,9 @@ pub(super) fn alter_table(
         Some(cassie.table_alteration.alter(controls)?)
     };
     execute_alter_table_operation(cassie, session, statement, controls)?;
+    // The change has taken effect, so nothing that follows may report it as
+    // canceled or timed out.
+    let _completion = crate::midge::adapter::PublicationControlScope::terminal_completion();
     if let Some(storage_id) = row_type_identity {
         super::type_alter::refresh_relation_row_type(cassie, storage_id)?;
     }
@@ -692,11 +695,12 @@ fn alter_table_add_constraint(
                 cassie.catalog.unregister_index(table, &source_index_name);
                 cassie.catalog.register_index(adopted_index);
             } else {
-                build_indexes_with_held_gate(cassie, &mut unique_indexes)?;
-                cassie
-                    .midge
-                    .save_constraints_with_unique_reservations(table, merged.as_slice())
-                    .map_err(|error| QueryError::General(error.to_string()))?;
+                schema_constraint_helpers::publish_constraints(
+                    cassie,
+                    table,
+                    merged.as_slice(),
+                    &mut unique_indexes,
+                )?;
             }
             cassie.catalog.register_constraints(table, merged);
             for index in unique_indexes {

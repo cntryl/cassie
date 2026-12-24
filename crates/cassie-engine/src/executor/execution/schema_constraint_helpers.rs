@@ -76,6 +76,46 @@ pub(super) fn alter_table_drop_constraint(
     Ok(())
 }
 
+/// Builds the indexes that back new constraints, then saves the constraints with
+/// the reservations of their values. A statement that cannot finish keeps
+/// neither.
+pub(super) fn publish_constraints(
+    cassie: &Cassie,
+    table: &str,
+    constraints: &[FieldConstraint],
+    indexes: &mut [crate::catalog::IndexMeta],
+) -> Result<(), QueryError> {
+    let mut added = Vec::new();
+    for index in indexes.iter() {
+        let existing = cassie
+            .midge
+            .get_index(table, &index.name)
+            .map_err(QueryError::from)?;
+        if existing.is_none() {
+            added.push(index.name.clone());
+        }
+    }
+    let published = super::build_indexes_with_held_gate(cassie, indexes).and_then(|()| {
+        cassie
+            .midge
+            .save_constraints_with_unique_reservations(table, constraints)
+            .map_err(QueryError::from)
+    });
+    if published.is_err() {
+        cassie
+            .midge
+            .discard_failed_unique_constraint_publication(table)
+            .map_err(QueryError::from)?;
+        for name in &added {
+            cassie
+                .midge
+                .discard_built_index(table, name)
+                .map_err(QueryError::from)?;
+        }
+    }
+    published
+}
+
 /// Drops the index that backed a dropped PRIMARY KEY or UNIQUE constraint, when it exists.
 fn drop_constraint_index(cassie: &Cassie, table: &str, index: &str) -> Result<(), QueryError> {
     if cassie.catalog.get_index(table, index).is_none() {

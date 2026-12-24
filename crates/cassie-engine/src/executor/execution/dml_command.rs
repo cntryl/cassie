@@ -53,6 +53,12 @@ pub(super) fn execute_command_for_operation(
     );
 
     if outcome.invalidate_plan_cache {
+        // A command that took effect is not reported as canceled or timed out
+        // by the bookkeeping that follows it.
+        let _completion = outcome
+            .result
+            .is_ok()
+            .then(crate::midge::adapter::PublicationControlScope::terminal_completion);
         let bumped = cassie.bump_schema_epoch_and_invalidate_query_cache();
         // A command that already failed (for example canceled) keeps its own
         // error; the invalidation failure must not replace it.

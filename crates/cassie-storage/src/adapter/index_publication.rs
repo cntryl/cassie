@@ -358,7 +358,10 @@ impl Midge {
 
     /// Removes what an attempt to build `index` stored. An index that was already
     /// published keeps its data. A vector index has its own publication.
-    fn delete_unpublished_index_data(&self, index: &IndexMeta) -> Result<(), CassieError> {
+    pub(super) fn delete_unpublished_index_data(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<(), CassieError> {
         if index.kind == IndexKind::Scalar {
             return self.delete_unpublished_scalar_index_data(index);
         }

@@ -31,6 +31,40 @@ impl Midge {
         })
     }
 
+    /// Removes what a publication that its statement could not finish left for
+    /// `collection`, so that no later start finishes it: the reservations of its
+    /// newly unique fields and the record. The write gate of the collection is
+    /// held. Neither the deadline nor the cancel request of the statement stops
+    /// this.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record cannot be read or storage cannot remove it.
+    pub fn discard_failed_unique_constraint_publication(
+        &self,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let _cleanup = super::NativePublicationControlScope::terminal_completion();
+        let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
+        let collection = self.canonical_collection_name(collection);
+        let record = key_encoding::unique_constraint_publication_key(&collection);
+        // The commit that saves the constraints removes the record.
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let Some(raw) = tx.get(&record).map_err(CassieError::from)? else {
+            return Ok(());
+        };
+        drop(tx);
+        let publication = serde_json::from_slice::<PendingUniqueConstraintPublication>(&raw)?;
+        for constraint in &publication.fields {
+            let prefix = key_encoding::unique_constraint_reservation_field_prefix(
+                &collection,
+                &constraint.field,
+            );
+            self.delete_data_keys_with_prefix_in_batches(&collection, &prefix)?;
+        }
+        self.discard_unique_constraint_publication(&collection)
+    }
+
     /// Replays durable unique-constraint backfills before the database begins serving writes.
     ///
     /// # Errors

@@ -153,7 +153,7 @@ fn fixture(label: &str) -> SqlFixture {
     sql_fixture(label, &SETUP)
 }
 
-fn ints(rows: Rows) -> Vec<Vec<Value>> {
+fn ints(rows: &[&[i64]]) -> Vec<Vec<Value>> {
     rows.iter()
         .map(|row| row.iter().map(|value| Value::Int64(*value)).collect())
         .collect()

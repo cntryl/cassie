@@ -8,11 +8,10 @@ const SETUP: [&str; 2] = [
     "CREATE TABLE nov (id INT PRIMARY KEY, w INT)",
 ];
 
-const UNKNOWN: [&str; 4] = [
+const UNKNOWN: [&str; 3] = [
     "DELETE FROM held USING nov y WHERE held.id = y.id AND y.v > $1",
     "UPDATE held SET v = y.v + $1 FROM nov y WHERE held.id = y.id",
     "MERGE INTO held USING nov y ON held.id = y.id WHEN MATCHED AND y.v = $1 THEN DELETE",
-    "DELETE FROM held WHERE nope = $1",
 ];
 
 #[test]

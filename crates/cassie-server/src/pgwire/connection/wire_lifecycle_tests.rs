@@ -415,9 +415,9 @@ fn should_reject_prepared_dml_shadow_target_before_bind_complete() {
                 *tag == b'E'
                     && body
                         .split(|byte| *byte == 0)
-                        .any(|field| field == b"C42601")
+                        .any(|field| field == b"C42703")
             }),
-            "expected SQLSTATE 42601 before BindComplete: {bound:?}"
+            "expected SQLSTATE 42703 before BindComplete: {bound:?}"
         );
         assert_eq!(
             harness

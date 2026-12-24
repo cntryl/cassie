@@ -83,6 +83,9 @@ mod projection_repair;
 #[path = "analytics/projections/projection_verification.rs"]
 mod projection_verification;
 
+#[path = "analytics/projections/replay_ledger.rs"]
+mod replay_ledger;
+
 // Formerly tests/read_model_bounded_join_selection.rs.
 #[path = "analytics/read_models/bounded_joins.rs"]
 mod read_model_bounded_join_selection;

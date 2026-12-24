@@ -294,3 +294,32 @@ fn should_finish_a_vector_index_once_its_rows_hold_their_embeddings() {
     assert_eq!(next, "ok");
     assert_eq!(index, 1);
 }
+
+#[test]
+fn should_keep_the_primary_key_of_a_table_whose_creation_is_canceled() {
+    // Arrange
+    let fixture = sql_fixture("canceled-table-index", &["CREATE TABLE o (v INT)"]);
+    let cancellation = QueryCancellationHandle::new();
+    let canceled = cancellation.clone();
+    Midge::observe_next_index_build_for_test(move || {
+        canceled.cancel();
+        Ok(())
+    });
+
+    // Act
+    let _ = fixture.cassie.execute_sql_with_cancellation(
+        &fixture.session,
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        vec![],
+        &cancellation,
+    );
+    let results = [
+        "CREATE INDEX o_v ON o (v)",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO t VALUES (1)",
+    ]
+    .map(|sql| outcome(&fixture, sql));
+
+    // Assert
+    assert_eq!(results, ["ok", "ok", "23505"]);
+}

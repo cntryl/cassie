@@ -28,12 +28,15 @@ pub(super) fn infer_parameter_type_oids_query(
             infer_select_parameter_type_oids(statement, catalog, oids);
         }
         QueryStatement::Insert(statement) => {
+            super::with_queries::infer_modifying(&statement.ctes, catalog, oids);
             infer_insert_parameter_type_oids(statement, catalog, oids);
         }
         QueryStatement::Update(statement) => {
+            super::with_queries::infer_modifying(&statement.ctes, catalog, oids);
             infer_update_parameter_type_oids(statement, catalog, oids);
         }
         QueryStatement::Delete(statement) => {
+            super::with_queries::infer_modifying(&statement.ctes, catalog, oids);
             infer_delete_parameter_type_oids(statement, catalog, oids);
         }
         QueryStatement::CallProcedure(statement) => {

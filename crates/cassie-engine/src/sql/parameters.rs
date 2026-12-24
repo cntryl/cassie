@@ -362,7 +362,14 @@ fn checked_parameter_types_in_scope_with_wire_contract(
     {
         return Err(ParameterAdmissionError::LegacyConflict(message));
     }
-    let slots = result.into_slots();
+    let mut slots = result.into_slots();
+    with_queries::fill_open_slots(
+        &statement.statement,
+        &mut slots.values,
+        catalog,
+        controls,
+        scope,
+    )?;
     check_controls(controls)?;
     Ok(
         AdmittedParameterTypes::new(slots.values, slots.reservation, controls)

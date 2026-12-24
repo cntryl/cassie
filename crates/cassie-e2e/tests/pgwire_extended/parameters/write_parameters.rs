@@ -242,3 +242,57 @@ fn should_prepare_merge_as_a_session_statement() {
     // Assert
     assert_eq!(held, rows("1:3"));
 }
+
+#[test]
+fn should_type_a_parameter_in_the_select_list_of_an_insert() {
+    // Arrange
+    let cases: [Case; 7] = [
+        (
+            "INSERT INTO held (id, v, t) SELECT $1, v, $2 FROM src WHERE id = 1",
+            &["77", "n"],
+            &[INT4, TEXT],
+            "1:10:a 2:20:b 3:30:c 77:100:n",
+        ),
+        (
+            "INSERT INTO held SELECT $1, $2, $3",
+            &["40", "41", "k"],
+            &[INT4, INT4, TEXT],
+            "1:10:a 2:20:b 3:30:c 40:41:k",
+        ),
+        (
+            "INSERT INTO held (t, id, v) SELECT $1, $2, v FROM src WHERE id = 2",
+            &["r", "50"],
+            &[TEXT, INT4],
+            "1:10:a 2:20:b 3:30:c 50:200:r",
+        ),
+        (
+            "WITH w AS (SELECT * FROM src WHERE id = $1) \
+             INSERT INTO held (id, v, t) SELECT $2, v, t FROM w",
+            &["4", "78"],
+            &[INT4, INT4],
+            "1:10:a 2:20:b 3:30:c 78:400:z",
+        ),
+        (
+            "INSERT INTO held (id, v, t) SELECT $1, v, t FROM src WHERE id = $1",
+            &["4"],
+            &[INT4],
+            "1:10:a 2:20:b 3:30:c 4:400:z",
+        ),
+        (
+            "INSERT INTO held (id, v, t) SELECT $1, v, t FROM src WHERE id = 1 \
+             ON CONFLICT (id) DO UPDATE SET v = $2",
+            &["2", "7"],
+            &[INT4, INT4],
+            "1:10:a 2:7:b 3:30:c",
+        ),
+        (
+            "WITH a AS (INSERT INTO held (id, v, t) SELECT $1, v, t FROM src \
+             WHERE id = 1 RETURNING id) SELECT id FROM a",
+            &["60"],
+            &[INT4],
+            "1:10:a 2:20:b 3:30:c 60:100:x",
+        ),
+    ];
+
+    assert_writes(&cases);
+}

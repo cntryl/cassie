@@ -42,6 +42,39 @@ const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
     ),
 ];
 
+/// Like `WRITES`, under a `WITH` name (#2122). Each reads `source`.
+const WITH_WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
+    (
+        "WITH s AS (SELECT id, v FROM source) \
+         UPDATE held SET v = held.v + s.v FROM s WHERE s.id = held.id",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT v FROM source) \
+         UPDATE held SET v = held.v + (SELECT max(v) FROM s) WHERE id = 1",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT id FROM source) DELETE FROM held USING s WHERE held.id = s.id",
+        None,
+        None,
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM source) MERGE INTO held USING s ON held.id = s.id \
+         WHEN MATCHED THEN UPDATE SET v = held.v + s.v",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM source) INSERT INTO held SELECT id, v FROM s \
+         ON CONFLICT (id) DO UPDATE SET v = held.v + excluded.v",
+        Some("10"),
+        Some("109"),
+    ),
+];
+
 struct Contended {
     fixture: WireFixture,
 }
@@ -410,4 +443,64 @@ fn should_check_the_tables_of_a_called_function_after_the_wait() {
             (Some("42501".to_owned()), stored(Some("1")))
         )
     );
+}
+
+#[test]
+fn should_finish_the_with_write_of_a_role_after_its_wait() {
+    // Arrange
+    let data_modifying =
+        "WITH b AS (UPDATE held SET v = v + 10 WHERE id = 1 RETURNING v) SELECT v FROM b";
+    let writes = [
+        &WITH_WRITES[..],
+        &[(data_modifying, Some("11"), Some("110"))],
+    ]
+    .concat();
+    let mut expected = Vec::new();
+    for (write, rolled_back, committed) in writes.clone() {
+        expected.push((write, "ROLLBACK", (None, stored(rolled_back))));
+        expected.push((write, "COMMIT", (None, stored(committed))));
+    }
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for (write, ..) in writes {
+            for end in ["ROLLBACK", "COMMIT"] {
+                let outcome = contended.outcome("held", (&[], write), &[], end).await;
+                outcomes.push((write, end, outcome));
+            }
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_refuse_a_with_write_whose_source_was_revoked_during_the_wait() {
+    // Arrange
+    let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
+    let writes = WITH_WRITES.map(|(write, ..)| write);
+    let refused = (Some("42501".to_owned()), stored(Some("1")));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            let outcome = contended
+                .outcome("held", (&[], write), &revoke, "ROLLBACK")
+                .await;
+            contended
+                .admin(&["GRANT SELECT ON TABLE source TO row_writer"])
+                .await;
+            outcomes.push((write, outcome));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, writes.map(|write| (write, refused.clone())));
 }

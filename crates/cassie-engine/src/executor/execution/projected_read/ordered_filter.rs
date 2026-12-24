@@ -27,12 +27,15 @@ pub(super) fn try_execute(
     let plan = finalization.plan;
     let cassie = finalization.cassie;
     // Preserve legacy predicate pushdown, selected index paths, column tables
-    // and alias qualification. This path uses only the plain RowStore cursor.
+    // and alias qualification. This path reads the stored rows, which a table
+    // with a column index has too.
     let column_type = |field: &str| cassie.catalog.field_type(&spec.collection, field);
     if plan.order.is_empty()
         || !matches!(plan.source, QuerySource::Collection(_))
-        || cassie.catalog.collection_storage_mode(&spec.collection)
-            != Some(CollectionStorageMode::RowStore)
+        || cassie
+            .catalog
+            .collection_storage_mode(&spec.collection)
+            .is_none_or(CollectionStorageMode::uses_column_store_storage)
         || !scan::uses_controlled_row_scan(cassie, &spec.collection)
         || plan.filter.as_ref().is_some_and(|expression| {
             projected_scan_pushdown_filter(expression, &column_type).is_some()

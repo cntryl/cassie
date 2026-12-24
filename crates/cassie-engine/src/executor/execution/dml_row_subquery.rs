@@ -80,7 +80,7 @@ fn select_references_outer(
                     .strip_suffix(&format!(".{}", column.field_lookup_key()))
                     .unwrap_or_default()
                     .to_ascii_lowercase();
-                !inner.contains(&qualifier) && outer.contains(&qualifier)
+                !holds(inner, &qualifier) && holds(outer, &qualifier)
             } else {
                 bare_outer
             }
@@ -106,6 +106,12 @@ fn select_references_outer(
         .chain(select.distinct_on.iter())
         .chain(select.order.iter().map(|order| &order.expr))
         .any(references)
+}
+
+/// Whether `qualifiers` has `qualifier`, quoted or not.
+fn holds(qualifiers: &HashSet<String>, qualifier: &str) -> bool {
+    let bare = qualifier.trim_matches('"');
+    qualifiers.iter().any(|name| name.trim_matches('"') == bare)
 }
 
 /// The statements that are run for each target row.
@@ -358,7 +364,7 @@ impl Substitution<'_> {
             let field = column.field_lookup_key();
             let lookup = column.lookup_key();
             let qualifier = lookup.strip_suffix(&format!(".{field}"))?;
-            if self.inner.contains(&qualifier.to_ascii_lowercase()) {
+            if holds(self.inner, &qualifier.to_ascii_lowercase()) {
                 return None;
             }
         } else if !self.bare_outer {

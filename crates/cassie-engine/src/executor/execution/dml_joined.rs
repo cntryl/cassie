@@ -628,20 +628,42 @@ fn collect_key_pairs(
     }
 }
 
+/// A column reference as the key of its relation, if it names one, and of its
+/// column. The key of a quoted relation keeps its case.
 fn reference(name: &str) -> Option<(Option<String>, String)> {
     let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     let field = column.field_lookup_key();
-    let lookup = column.lookup_key();
-    let qualifier = lookup
-        .strip_suffix(&format!(".{field}"))
-        .map(str::to_string);
-    Some((qualifier, field))
+    if !column.is_qualified() {
+        return Some((None, field));
+    }
+    let qualifier = column.namespace_qualifier()?;
+    let qualifier = crate::sql::ColumnIdentifierPath::stored_field_key(&qualifier);
+    Some((Some(qualifier), field))
+}
+
+/// The relation among the target and the sources that `written` means: the one
+/// spelled alike, else the only one that differs in case, as the key of a
+/// quoted table name does.
+fn meant_relation<'a>(target: &'a str, source: &'a SourceRows, written: &str) -> Option<&'a str> {
+    let sources = source.fields.iter().map(|field| field.qualifier.as_str());
+    let relations = std::iter::once(target).chain(sources);
+    if let Some(exact) = relations.clone().find(|name| *name == written) {
+        return Some(exact);
+    }
+    let folded = |name: &str| name.trim_matches('"').to_ascii_lowercase();
+    let mut alike = relations.filter(|name| folded(name) == folded(written));
+    let first = alike.next()?;
+    alike.all(|name| name == first).then_some(first)
 }
 
 fn target_field(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> Option<String> {
     let (qualifier, column) = reference(name)?;
     match qualifier {
-        Some(qualifier) if !qualifier.eq_ignore_ascii_case(target.qualifier) => return None,
+        Some(qualifier)
+            if meant_relation(target.qualifier, source, &qualifier) != Some(target.qualifier) =>
+        {
+            return None
+        }
         None if source.fields.iter().any(|field| field.column == column) => return None,
         _ => {}
     }
@@ -664,11 +686,15 @@ fn source_index(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> O
     {
         return None;
     }
+    let relation = match qualifier.as_deref() {
+        Some(written) => Some(
+            meant_relation(target.qualifier, source, written)
+                .filter(|relation| *relation != target.qualifier)?,
+        ),
+        None => None,
+    };
     let mut candidates = source.fields.iter().enumerate().filter(|(_, field)| {
-        field.column == column
-            && qualifier
-                .as_deref()
-                .is_none_or(|qualifier| field.qualifier.eq_ignore_ascii_case(qualifier))
+        field.column == column && relation.is_none_or(|relation| field.qualifier == relation)
     });
     let (index, _) = candidates.next()?;
     candidates.next().is_none().then_some(index)

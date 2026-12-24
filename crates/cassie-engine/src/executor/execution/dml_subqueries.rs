@@ -258,10 +258,15 @@ fn undefined_outer_qualifier(name: &str, outer_qualifiers: &HashSet<String>) -> 
     let parsed = crate::sql::ColumnIdentifierPath::parse(name)
         .ok()
         .and_then(|column| column.namespace_qualifier());
+    // The set keeps the quotes of a quoted alias, the parsed name does not.
     parsed
         .as_ref()
         .map(|qualifier| qualifier.to_ascii_lowercase())
-        .is_some_and(|qualifier| outer_qualifiers.contains(&qualifier))
+        .is_some_and(|qualifier| {
+            outer_qualifiers
+                .iter()
+                .any(|outer| outer.trim_matches('"') == qualifier)
+        })
         || (outer_qualifiers.contains("") && parsed.is_none())
 }
 

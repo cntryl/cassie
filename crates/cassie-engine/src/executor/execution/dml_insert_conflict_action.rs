@@ -33,7 +33,7 @@ pub(super) fn evaluate(
         &outer_qualifiers,
     )?;
     let hidden = alias
-        .is_some_and(|alias| !alias.eq_ignore_ascii_case(&table))
+        .is_some_and(|alias| !alias.trim_matches('"').eq_ignore_ascii_case(&table))
         .then_some(table.as_str());
     refuse_unreadable_names(context, &expr, hidden)?;
     super::super::super::dml_subqueries::evaluate_joined(

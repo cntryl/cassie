@@ -9,7 +9,6 @@
 
 use cassie_core::types::extended::temporal::calendar::USECS_PER_DAY;
 use cassie_core::types::extended::temporal::TemporalSession;
-use cassie_core::types::extended::temporal_legacy_text;
 use cassie_core::types::stored_text::stored_text;
 use cassie_core::types::typed::TypedValue;
 use cassie_core::types::DataType;
@@ -25,7 +24,7 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
     let Some(default) = VolatileDefault::parse(expression) else {
         return false;
     };
-    let textual = matches!(data_type, DataType::Text | DataType::Varchar { .. });
+    let textual = is_textual(data_type);
     match default {
         VolatileDefault::Now
         | VolatileDefault::CurrentTimestamp
@@ -43,6 +42,14 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
         VolatileDefault::CurrentDate => textual || matches!(data_type, DataType::Date),
         VolatileDefault::RandomUuid => textual || matches!(data_type, DataType::Uuid),
     }
+}
+
+/// Whether an assignment to `data_type` stores the text of any value.
+fn is_textual(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Text | DataType::Varchar { .. } | DataType::Char { .. } | DataType::Name
+    )
 }
 
 /// Evaluates a stored volatile default for one row of a column of `data_type`,
@@ -76,8 +83,9 @@ fn stored_clock(
     data_type: &DataType,
     session: &TemporalSession,
 ) -> Option<String> {
-    if matches!(data_type, DataType::Text | DataType::Varchar { .. }) {
-        return temporal_legacy_text(&clock);
+    // The text that a cast of the clock gives.
+    if is_textual(data_type) {
+        return Some(clock.text_in(session));
     }
     let clock = cassie_core::types::Value::Typed(clock);
     let assigned = crate::executor::filter::temporal::assign(&clock, data_type, session)

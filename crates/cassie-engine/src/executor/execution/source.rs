@@ -256,9 +256,9 @@ pub(super) fn execute_query_source_in_scope(
             env,
             source,
             *method,
-            rate,
-            repeatable.as_ref(),
+            (rate, repeatable.as_ref()),
             cte_context,
+            scope.enclosing,
             qualify,
         ),
         QuerySource::SingleRow => execute_single_row_source(env),
@@ -491,8 +491,8 @@ mod source_rows;
 pub(crate) use source_rows::{aggregate_signature, expr_key, group_expr_name};
 use source_rows::{
     apply_set_operation, attach_outer_scope, distinct_batches, distinct_on_batches,
-    materialize_virtual_rows, plan_uses_aggregate, qualify_batches, schema_text_fields,
-    source_row_budget,
+    distinct_on_resolving, materialize_virtual_rows, plan_uses_aggregate, qualify_batches,
+    schema_text_fields, source_row_budget,
 };
 pub(super) use source_rows::{
     combine_rows, qualify_row, row_lookup_columns, slice_rows, source_contains_lateral,

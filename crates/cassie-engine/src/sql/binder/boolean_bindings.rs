@@ -57,7 +57,11 @@ pub(crate) fn bind_boolean_parameters(
                     context,
                 )?;
             }
-            validate_items(&mut update.returning, &types, catalog, context)?;
+            if !update.returning.is_empty() {
+                let images = (&update.table, update.returning_aliases.as_ref(), false);
+                let types = returning_types(types, images, catalog)?;
+                validate_items(&mut update.returning, &types, catalog, context)?;
+            }
         }
         QueryStatement::Delete(delete) => {
             let types = mutation_types(
@@ -80,7 +84,11 @@ pub(crate) fn bind_boolean_parameters(
                     context,
                 )?;
             }
-            validate_items(&mut delete.returning, &types, catalog, context)?;
+            if !delete.returning.is_empty() {
+                let images = (&delete.table, delete.returning_aliases.as_ref(), false);
+                let types = returning_types(types, images, catalog)?;
+                validate_items(&mut delete.returning, &types, catalog, context)?;
+            }
         }
         QueryStatement::Explain(explain) => {
             bind_boolean_parameters(&mut explain.statement, catalog, context, parameter_types)?;
@@ -186,6 +194,19 @@ fn with_source_fields(types: ResultTypes, fields: &[MutationSourceField]) -> Res
                 .collect(),
         )
         .with_bare_source_fields(fields)
+}
+
+/// `types` with the columns of the row before and after the write, which
+/// `RETURNING` can name.
+pub(super) fn returning_types(
+    types: ResultTypes,
+    (table, aliases, merge): (&IdentifierPath, Option<&ReturningAliases>, bool),
+    catalog: &Catalog,
+) -> Result<ResultTypes, CassieError> {
+    let schema = catalog
+        .get_schema(table)
+        .ok_or_else(|| CassieError::CollectionNotFound(table.to_string()))?;
+    Ok(types.with_extra_fields(row_image_fields(&schema, aliases, merge)))
 }
 
 /// Fields a mutation row carries beyond its relations.

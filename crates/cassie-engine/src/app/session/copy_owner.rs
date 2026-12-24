@@ -363,6 +363,7 @@ fn copy_binding_context(
             enforce_database_scope: scoped,
             unqualified_database: None,
             temporal: None,
+            older_definitions: Vec::new(),
         },
         memory,
     ))

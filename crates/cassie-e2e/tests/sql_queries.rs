@@ -282,6 +282,12 @@ mod values_cast_controls;
 #[path = "sql_queries/relations/column_list_names.rs"]
 mod column_list_names;
 
+#[path = "sql_queries/relations/column_list_rows.rs"]
+mod column_list_rows;
+
+#[path = "sql_queries/relations/older_definitions.rs"]
+mod older_definitions;
+
 #[path = "sql_queries/joins/qualified_names.rs"]
 mod qualified_join_names;
 

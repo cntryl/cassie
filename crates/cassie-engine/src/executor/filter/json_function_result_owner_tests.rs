@@ -114,6 +114,7 @@ fn should_preserve_user_json_function_with_null_or_error_once() {
         let functions = HashMap::from([(
             "f".into(),
             crate::catalog::FunctionMeta {
+                definition_semantics_version: 0,
                 name: "f".into(),
                 args: vec![],
                 return_type: crate::types::DataType::Jsonb,

@@ -260,6 +260,7 @@ pub(super) fn bind_call_procedure(
     }
 
     crate::sql::definition_guard::legacy_query_sql(&metadata.body)?;
+    super::stored_definitions::check_procedure(&metadata, catalog, context)?;
     let mut bound = statement;
     bound.name = name;
     Ok(bound)

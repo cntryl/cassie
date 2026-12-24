@@ -533,7 +533,8 @@ impl ProjectionMeta {
             freshness: ProjectionFreshness::Rebuilding,
             last_error: None,
             materialized: Some(MaterializedProjectionMeta {
-                definition_semantics_version: 1,
+                definition_semantics_version:
+                    crate::definition_guard::DECLARED_COLUMN_LISTS_VERSION,
                 name: name.clone(),
                 query: spec.query,
                 options: spec.options,
@@ -730,7 +731,7 @@ mod tests {
         assert_eq!(projection_bytes["version_high_water"], 0);
         assert_eq!(
             materialized_bytes["materialized"]["definition_semantics_version"],
-            1
+            3
         );
         assert_eq!(
             materialized_bytes["materialized"]["query"],

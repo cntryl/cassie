@@ -224,6 +224,7 @@ fn register_relation(catalog: &Catalog, schema: &str, name: &str, id: u32) {
 
 fn register_routine(catalog: &Catalog, schema: &str, variant: u32, data_type: DataType, id: u32) {
     catalog.register_function(FunctionMeta {
+        definition_semantics_version: 0,
         name: format!("{DATABASE}.{schema}.rate_{variant}"),
         args: vec![FunctionArgMeta {
             name: "x".to_owned(),

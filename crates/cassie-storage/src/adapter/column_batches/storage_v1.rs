@@ -17,7 +17,7 @@ use alp_scan::{
     alp_selection_for_filter, load_alp_field_chunk, materialize_selected_alp_rows,
     selected_alp_json_values, single_alp_predicate_field,
 };
-use cassie_core::types::semantic::compare_values;
+use cassie_core::types::extended::index_key::compare_stored_values;
 
 pub struct EncodedSegment {
     pub(super) metadata: ColumnBatchSegmentMeta,
@@ -841,8 +841,11 @@ fn predicate_matches(
             let Some(expected) = predicate.value.as_ref() else {
                 return false;
             };
-            let ordering =
-                compare_values(&json_to_typed_value(value), &json_to_typed_value(expected));
+            let ordering = compare_stored_values(
+                &json_to_typed_value(value),
+                &json_to_typed_value(expected),
+                predicate.dated,
+            );
             match predicate.op {
                 ColumnBatchScanOp::Eq => ordering.is_eq(),
                 ColumnBatchScanOp::Lt => ordering.is_lt(),

@@ -6,8 +6,8 @@ use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
     IndexMeta,
 };
+use crate::types::extended::index_key::{compare_stored_values, is_keyed_by_date};
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
-use crate::types::semantic::compare_values;
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -118,13 +118,14 @@ fn execute_summary_aggregate(
             .record_aggregate_acceleration_row_blob_fallback();
         return Ok(None);
     }
+    let column_type = |spec: &AggregateSummarySpec| {
+        spec.field
+            .as_deref()
+            .and_then(|field| cassie.catalog.field_type(collection, field))
+    };
     if specs.iter().any(|spec| {
         matches!(spec.function.as_str(), "min" | "max")
-            && !spec
-                .field
-                .as_deref()
-                .and_then(|field| cassie.catalog.field_type(collection, field))
-                .is_some_and(|data_type| stored_form_sorts_as_values(&data_type))
+            && !column_type(spec).is_some_and(|data_type| stored_form_sorts_as_values(&data_type))
     }) {
         cassie
             .runtime
@@ -158,7 +159,8 @@ fn execute_summary_aggregate(
 
     let mut values = Vec::with_capacity(specs.len());
     for spec in specs {
-        let value = match aggregate_value(spec, &metadata)? {
+        let dated = column_type(spec).is_some_and(|data_type| is_keyed_by_date(&data_type));
+        let value = match aggregate_value(spec, &metadata, dated)? {
             AggregateSummaryValue::Ready(value) => value,
             AggregateSummaryValue::Fallback(reason) => {
                 cassie.runtime.record_column_batch_fallback(reason);
@@ -325,6 +327,7 @@ fn covering_column_index(
 fn aggregate_value(
     spec: &AggregateSummarySpec,
     metadata: &ColumnBatchMetadata,
+    dated: bool,
 ) -> Result<AggregateSummaryValue, QueryError> {
     match spec.function.as_str() {
         "count" => count_value(spec, metadata).map(AggregateSummaryValue::Ready),
@@ -340,13 +343,13 @@ fn aggregate_value(
                 AggregateSummaryValue::Ready,
             )
         }),
-        "min" => minmax_value(spec, metadata, false).map(|value| {
+        "min" => minmax_value(spec, metadata, false, dated).map(|value| {
             value.map_or(
                 AggregateSummaryValue::Fallback("typed_summary_requires_rows"),
                 AggregateSummaryValue::Ready,
             )
         }),
-        "max" => minmax_value(spec, metadata, true).map(|value| {
+        "max" => minmax_value(spec, metadata, true, dated).map(|value| {
             value.map_or(
                 AggregateSummaryValue::Fallback("typed_summary_requires_rows"),
                 AggregateSummaryValue::Ready,
@@ -488,11 +491,9 @@ fn avg_value(
     Ok(Some(Value::Float64(sum / usize_to_f64(count))))
 }
 
-/// Whether the summaries order the stored values of `data_type` as SQL orders
-/// the values. A type that is not listed reads the rows: `numeric`, `real` and
-/// `interval` are stored as text, and so are network addresses. Dates and
-/// timestamps are too, where text misplaces years beyond 9999 and before
-/// Christ.
+/// Whether the summaries can order the stored values of `data_type`. `numeric`,
+/// `real`, enum and `interval` are stored as text, and so are network addresses.
+/// Dates and timestamps are text too, but the summaries order them by time.
 fn stored_form_sorts_as_values(data_type: &DataType) -> bool {
     matches!(
         data_type.flattened(),
@@ -507,6 +508,8 @@ fn stored_form_sorts_as_values(data_type: &DataType) -> bool {
             | DataType::Varchar { .. }
             | DataType::Uuid
             | DataType::Bytea
+            | DataType::Date
+            | DataType::Timestamp
     )
 }
 
@@ -514,6 +517,7 @@ fn minmax_value(
     spec: &AggregateSummarySpec,
     metadata: &ColumnBatchMetadata,
     max: bool,
+    dated: bool,
 ) -> Result<Option<Value>, QueryError> {
     let field = spec
         .field
@@ -532,7 +536,7 @@ fn minmax_value(
             return Ok(None);
         }
         let replace = selected.as_ref().is_none_or(|current| {
-            let ordering = compare_values(candidate, current);
+            let ordering = compare_stored_values(candidate, current, dated);
             if max {
                 ordering.is_gt()
             } else {

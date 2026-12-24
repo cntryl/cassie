@@ -72,6 +72,9 @@ pub struct ColumnBatchScanPredicate {
     pub field: String,
     pub op: ColumnBatchScanOp,
     pub value: Option<serde_json::Value>,
+    /// The column holds dates or timestamps, which compare by time: their text
+    /// does not sort that way for every year.
+    pub dated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

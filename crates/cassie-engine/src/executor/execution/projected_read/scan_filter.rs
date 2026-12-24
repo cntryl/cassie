@@ -7,7 +7,7 @@
 //! and a constant that already has that form can be compared.
 
 use super::{is_row_id_column, scan, BinaryOp, Expr, Value};
-use crate::types::extended::index_key::is_canonical_timestamptz;
+use crate::types::extended::index_key::{is_canonical_timestamptz, is_keyed_by_date};
 use crate::types::DataType;
 
 /// The type of a column of the scanned table.
@@ -49,6 +49,10 @@ fn compares_as_stored(
                     | DataType::Jsonb
             )
         })
+}
+
+fn holds_dates(field: &str, column_type: ColumnType<'_>) -> bool {
+    column_type(field).is_some_and(|data_type| is_keyed_by_date(&data_type))
 }
 
 fn is_stored_as_number(data_type: &DataType) -> bool {
@@ -132,10 +136,12 @@ fn collect_column_batch_predicates(
             if !compares_as_stored(&field, &value, column_type) {
                 return None;
             }
+            let dated = holds_dates(&field, column_type);
             predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field,
                 op,
                 value: Some(value),
+                dated,
             });
             Some(())
         }
@@ -161,15 +167,18 @@ fn collect_column_batch_predicates(
             {
                 return None;
             }
+            let dated = holds_dates(field, column_type);
             predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field: field.clone(),
                 op: cassie_storage::adapter::ColumnBatchScanOp::Gte,
                 value: Some(low),
+                dated,
             });
             predicates.push(cassie_storage::adapter::ColumnBatchScanPredicate {
                 field: field.clone(),
                 op: cassie_storage::adapter::ColumnBatchScanOp::Lte,
                 value: Some(high),
+                dated,
             });
             Some(())
         }
@@ -188,6 +197,7 @@ fn collect_column_batch_predicates(
                     cassie_storage::adapter::ColumnBatchScanOp::IsNull
                 },
                 value: None,
+                dated: false,
             });
             Some(())
         }

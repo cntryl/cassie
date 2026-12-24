@@ -508,7 +508,7 @@ fn should_validate_manifest_roundtrips_against_truncation_or_checksum_failure() 
     // Arrange
     let metadata = ColumnBatchMetadata {
         metadata_format_version: 1,
-        summary_format_version: 1,
+        summary_format_version: 2,
         manifest_revision: 9,
         next_segment_id: 0,
         collection: "postgres.public.events".to_string(),

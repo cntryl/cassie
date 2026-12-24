@@ -190,6 +190,7 @@ mod tests {
                 field: "score".to_string(),
                 op,
                 value,
+                dated: false,
             }],
         };
         alp_selection_for_filter(&[None, Some(-100), Some(0), Some(100)], 2, &filter)
@@ -240,6 +241,7 @@ mod tests {
                 field: "score".to_string(),
                 op: ColumnBatchScanOp::Gt,
                 value: Some(serde_json::json!(0.333)),
+                dated: false,
             }],
         };
 

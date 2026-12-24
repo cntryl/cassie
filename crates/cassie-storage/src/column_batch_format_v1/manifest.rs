@@ -17,7 +17,9 @@ use super::chunk::{Codec, LogicalType};
 
 const MAGIC: &[u8; 4] = b"CBM1";
 pub const FORMAT_VERSION: u16 = 1;
-pub const SUMMARY_VERSION: u16 = 1;
+/// Version 1 ordered dates and timestamps as text. It still decodes, so that
+/// its index can be rebuilt, but its summaries do not answer queries.
+pub const SUMMARY_VERSION: u16 = 2;
 const CHECKSUM_LEN: usize = 32;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STRING_BYTES: usize = 1024 * 1024;
@@ -96,7 +98,8 @@ pub fn decode(bytes: &[u8]) -> Result<ColumnBatchMetadata, StorageCodecError> {
     if reader.read_u16()? != FORMAT_VERSION {
         return Err(invalid("unsupported column-batch manifest version"));
     }
-    if reader.read_u16()? != SUMMARY_VERSION {
+    let summary_version = reader.read_u16()?;
+    if !(1..=SUMMARY_VERSION).contains(&summary_version) {
         return Err(invalid("unsupported column-batch summary version"));
     }
     let manifest_revision = reader.read_u64()?;
@@ -123,7 +126,7 @@ pub fn decode(bytes: &[u8]) -> Result<ColumnBatchMetadata, StorageCodecError> {
     reader.finish()?;
     Ok(ColumnBatchMetadata {
         metadata_format_version: u32::from(FORMAT_VERSION),
-        summary_format_version: u32::from(SUMMARY_VERSION),
+        summary_format_version: u32::from(summary_version),
         manifest_revision,
         next_segment_id,
         collection,

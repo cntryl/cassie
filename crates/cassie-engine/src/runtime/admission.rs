@@ -27,12 +27,20 @@ pub(crate) enum PgwireWorkerAdmission {
 /// It does not enter the schema epoch until SQL execution starts.
 pub(crate) struct QueryWorkerPermit(Arc<RuntimeState>);
 
+impl QueryWorkerPermit {
+    /// Owns a worker that `runtime` already counts as active.
+    pub(super) fn of_active_worker(runtime: Arc<RuntimeState>) -> Self {
+        Self(runtime)
+    }
+
+    pub(super) fn belongs_to(&self, runtime: &Arc<RuntimeState>) -> bool {
+        Arc::ptr_eq(&self.0, runtime)
+    }
+}
+
 impl Drop for QueryWorkerPermit {
     fn drop(&mut self) {
-        self.0.active_query_permits.fetch_sub(1, Ordering::SeqCst);
-        // Only admitted sockets can wait. Wake all so a woken waiter that is
-        // canceled cannot strand unused capacity behind its peers.
-        self.0.query_permit_released.notify_waiters();
+        self.0.release_query_worker();
     }
 }
 
@@ -190,6 +198,7 @@ impl RuntimeState {
             }
         };
         let ready = async {
+            let mut queued = None;
             loop {
                 let released = self.query_permit_released.notified();
                 tokio::pin!(released);
@@ -198,6 +207,9 @@ impl RuntimeState {
                 released.as_mut().enable();
                 if let Some(permit) = self.try_reserve_query_worker() {
                     return Some(permit);
+                }
+                if queued.is_none() {
+                    queued = Some(self.worker_returns.queue_new_statement());
                 }
                 released.await;
             }

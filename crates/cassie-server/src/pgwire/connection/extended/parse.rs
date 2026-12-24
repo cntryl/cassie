@@ -5,6 +5,9 @@ use super::{
     unsupported_sql_error, write_parse_complete, Arc, AsyncWrite, Cassie, CassieSession,
     ExtendedQueryError, PreparedStatement, RuntimeState, SessionState,
 };
+use crate::runtime::PgwireQueryCancellationGuard;
+use crate::sql::ParsedStatement;
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::CassieError;
 
 const MAX_PREPARED_STATEMENTS_PER_CONNECTION: usize = 1_024;
@@ -13,7 +16,7 @@ pub(super) struct ParseRequest {
     pub(super) name: String,
     pub(super) query: String,
     pub(super) parameter_type_oids: Vec<i32>,
-    pub(super) input_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
+    pub(super) input_memory: Option<Arc<QueryMemoryReservation>>,
 }
 
 pub(super) async fn handle_parse(
@@ -66,7 +69,7 @@ pub(super) async fn handle_parse(
     }
 
     runtime.record_sql_parse();
-    let parsed = cassie.parse_statement_for_session(Some(session), &query)?;
+    let mut parsed = cassie.parse_statement_for_session(Some(session), &query)?;
     Cassie::ensure_transaction_recovery(session, &parsed)?;
     session
         .authorize_statement(&parsed.statement)
@@ -74,39 +77,31 @@ pub(super) async fn handle_parse(
     cassie
         .authorize_role_object_access(session, &parsed.statement)
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    let (parsed, parameter_types) = if session.repeatable_read_capture_generation().is_some() {
-        let registration = state
+    let controls = runtime.query_controls(std::time::Instant::now());
+    let admitted = admit_without_waiting(
+        &cassie,
+        session,
+        &mut parsed,
+        &parameter_type_oids,
+        &controls,
+    )?;
+    let (parsed, parameter_types) = if let Some(parameter_types) = admitted {
+        (parsed, parameter_types)
+    } else {
+        let cancellation = state
             .backend_registration
             .as_ref()
-            .ok_or_else(|| ExtendedQueryError::protocol("backend is not registered"))?;
-        let cancellation = registration.begin_query();
-        let handle = cancellation.handle();
-        let session = session.clone();
-        let worker_input_memory = input_memory.clone();
-        run_pgwire_blocking(
-            Arc::clone(&cassie),
-            "pgwire_parse_snapshot",
-            move |cassie| {
-                let _input_memory = worker_input_memory;
-                let started = std::time::Instant::now();
-                let mut controls = cassie
-                    .runtime()
-                    .query_controls_with_cancellation(started, handle);
-                session.apply_statement_timeout(&mut controls, started);
-                let result = (|| {
-                    cassie
-                        .prepare_transaction_analysis_view(&session, &parsed, false, &controls)?;
-                    admit(&cassie, &session, parsed, &parameter_type_oids, &controls)
-                })();
-                cassie.runtime().record_query_memory(&controls);
-                Ok(result)
-            },
+            .ok_or_else(|| ExtendedQueryError::protocol("backend is not registered"))?
+            .begin_query();
+        admit_on_worker(
+            &cassie,
+            session,
+            cancellation,
+            parsed,
+            parameter_type_oids,
+            input_memory.clone(),
         )
-        .await
-        .map_err(|error| ExtendedQueryError::cassie(&error))??
-    } else {
-        let controls = runtime.query_controls(std::time::Instant::now());
-        admit(&cassie, session, parsed, &parameter_type_oids, &controls)?
+        .await?
     };
     let sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
     let prepared = retain_prepared(
@@ -170,11 +165,10 @@ async fn store_empty_parse(
 fn retain_prepared(
     state: &mut SessionState,
     (name, query): (String, String),
-    parsed: Option<crate::sql::ParsedStatement>,
+    parsed: Option<ParsedStatement>,
     parameter_types: Vec<i32>,
     sql_fingerprint: u64,
 ) -> Result<PreparedStatement, ExtendedQueryError> {
-    use cassie_runtime::controls::QueryMemoryReservation;
     use cassie_runtime::memory::retained::{add, mul};
     use std::mem::size_of;
 
@@ -232,17 +226,78 @@ fn validate_prepared_name(
     Ok(())
 }
 
+/// Admits the statement on this network thread, unless it must first capture
+/// its view or wait for a schema change. A schema change can hold the catalog
+/// for a whole index build (#2075).
+fn admit_without_waiting(
+    cassie: &Cassie,
+    session: &CassieSession,
+    parsed: &mut ParsedStatement,
+    parameter_type_oids: &[i32],
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<i32>>, ExtendedQueryError> {
+    if session.repeatable_read_capture_generation().is_some() {
+        return Ok(None);
+    }
+    // The admission takes the same guard again, which cannot block then.
+    let Some(_catalog) = cassie.try_hold_catalog_publication() else {
+        return Ok(None);
+    };
+    admit(cassie, session, parsed, parameter_type_oids, controls).map(Some)
+}
+
+/// Admits the statement on a blocking thread, where it can wait until it is
+/// canceled or its statement timeout ends.
+async fn admit_on_worker(
+    cassie: &Arc<Cassie>,
+    session: &CassieSession,
+    cancellation: PgwireQueryCancellationGuard,
+    mut parsed: ParsedStatement,
+    parameter_type_oids: Vec<i32>,
+    input_memory: Option<Arc<QueryMemoryReservation>>,
+) -> Result<(ParsedStatement, Vec<i32>), ExtendedQueryError> {
+    let operation = if session.repeatable_read_capture_generation().is_some() {
+        "pgwire_parse_snapshot"
+    } else {
+        "pgwire_parse_wait"
+    };
+    let handle = cancellation.handle();
+    let session = session.clone();
+    run_pgwire_blocking(Arc::clone(cassie), operation, move |cassie| {
+        let _input_memory = input_memory;
+        let started = std::time::Instant::now();
+        let mut controls = cassie
+            .runtime()
+            .query_controls_with_cancellation(started, handle);
+        session.apply_statement_timeout(&mut controls, started);
+        let result = cassie
+            .prepare_transaction_analysis_view(&session, &parsed, false, &controls)
+            .map_err(ExtendedQueryError::from)
+            .and_then(|()| {
+                admit(
+                    &cassie,
+                    &session,
+                    &mut parsed,
+                    &parameter_type_oids,
+                    &controls,
+                )
+            })
+            .map(|parameter_types| (parsed, parameter_types));
+        cassie.runtime().record_query_memory(&controls);
+        Ok(result)
+    })
+    .await
+    .map_err(|error| ExtendedQueryError::cassie(&error))?
+}
+
 fn admit(
     cassie: &Cassie,
     session: &CassieSession,
-    mut parsed: crate::sql::ParsedStatement,
+    parsed: &mut ParsedStatement,
     parameter_type_oids: &[i32],
-    controls: &cassie_runtime::controls::QueryExecutionControls,
-) -> Result<(crate::sql::ParsedStatement, Vec<i32>), ExtendedQueryError> {
-    let admitted =
-        parse_analysis::admit(cassie, session, &mut parsed, parameter_type_oids, controls)?;
-    let parameter_types = admitted
+    controls: &QueryExecutionControls,
+) -> Result<Vec<i32>, ExtendedQueryError> {
+    parse_analysis::admit(cassie, session, parsed, parameter_type_oids, controls)?
         .into_vec()
-        .map_err(|error| ExtendedQueryError::parameter_admission(error, controls))?;
-    Ok((parsed, parameter_types))
+        .map_err(|error| ExtendedQueryError::parameter_admission(error, controls))
 }

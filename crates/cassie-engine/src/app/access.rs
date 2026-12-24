@@ -79,7 +79,10 @@ impl super::Cassie {
         if role.is_admin {
             return Ok(());
         }
-        let context = current.binding_context_for_session(Some(session));
+        let mut context = current.binding_context_for_session(Some(session));
+        // The statement is bound: its relations carry their database, which a
+        // scoped lookup refuses in the text of a query.
+        context.enforce_database_scope = false;
         authorize(&current, &context)
     }
 

@@ -8,7 +8,7 @@
 //! the first.
 
 use super::{
-    BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, ParsedStatement,
+    BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, Expr, ParsedStatement,
     QuerySource, QueryStatement, Schema, SelectItem, SelectStatement,
 };
 use crate::sql::ColumnIdentifierPath;
@@ -357,16 +357,38 @@ fn rename_repeated(
     if select.projection.len() != columns.len() {
         return Ok(false);
     }
+    let own_name = |index: usize| format!("__cassie_column_{index}");
+    for order in &mut select.order {
+        if let Some(&index) = repeated
+            .iter()
+            .find(|&&index| names_output(&order.expr, &columns[index]))
+        {
+            order.expr = Expr::Column(own_name(index));
+        }
+    }
     for index in repeated {
         if let SelectItem::Column { alias, .. }
         | SelectItem::Expr { alias, .. }
         | SelectItem::Function { alias, .. }
         | SelectItem::WindowFunction { alias, .. } = &mut select.projection[index]
         {
-            *alias = Some(format!("__cassie_column_{index}"));
+            *alias = Some(own_name(index));
         }
     }
     Ok(true)
+}
+
+/// Whether a sort key is the bare name of the output `column`. Such a name
+/// means the output, also where a column of the source has it. Binding has
+/// refused a name that outputs of different values share.
+fn names_output(key: &Expr, column: &str) -> bool {
+    let Expr::Column(name) = key else {
+        return false;
+    };
+    ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+        !path.is_qualified()
+            && path.field_lookup_key() == ColumnIdentifierPath::stored_field_key(column)
+    })
 }
 
 /// A list over a `WITH` query with repeated names reads it through a derived

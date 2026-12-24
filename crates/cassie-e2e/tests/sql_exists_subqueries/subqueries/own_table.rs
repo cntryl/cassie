@@ -77,7 +77,7 @@ fn should_compare_derived_tables_of_the_outer_table_through_an_index() {
 }
 
 #[test]
-fn should_compare_the_outer_row_through_a_cte_and_two_levels() {
+fn should_compare_the_outer_row_through_nested_queries() {
     // Arrange
     let fixture = sql_fixture("own-table-nested", &SETUP);
     let cases = [

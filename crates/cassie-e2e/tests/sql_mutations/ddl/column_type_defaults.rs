@@ -253,7 +253,7 @@ fn should_keep_a_volatile_default_the_new_type_can_hold() {
 }
 
 #[test]
-fn should_keep_serial_and_identity_columns_working_after_a_wider_type() {
+fn should_keep_sequence_columns_working_after_a_wider_type() {
     // Arrange
     let fixture = fixture(
         "type-default-identity",
@@ -353,7 +353,7 @@ fn should_change_the_type_when_the_default_is_dropped_or_null() {
 }
 
 #[test]
-fn should_apply_a_converted_default_to_default_cells_copy_and_added_columns() {
+fn should_apply_a_converted_default_wherever_defaults_apply() {
     // Arrange
     let fixture = fixture(
         "type-default-adapters",

@@ -9,6 +9,9 @@ pub(super) fn scalar(
     source: Option<&DataType>,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
+    if *target == DataType::Name {
+        return name(value, source, controls);
+    }
     if let Some(value) = super::temporal::arrays::cast(value, target, source, controls) {
         return value;
     }
@@ -38,6 +41,20 @@ pub(super) fn scalar(
         return Ok(value);
     }
     cast_scalar(value, target, controls)
+}
+
+/// The text of the value, cut to the length of a name. A boolean has a cast of
+/// its own to `TEXT` but not to a name, which gets its output form.
+fn name(
+    value: &ScalarValue,
+    source: Option<&DataType>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<ScalarValue, QueryError> {
+    let text = match value {
+        ScalarValue::Bool(value) => ScalarValue::Str(if *value { "t" } else { "f" }.to_owned()),
+        value => scalar(value, &DataType::Text, source, controls)?,
+    };
+    cast_scalar(&text, &DataType::Name, controls)
 }
 
 fn text_cast(

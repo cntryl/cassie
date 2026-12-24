@@ -59,7 +59,9 @@ while direct array text results retain Cassie's existing JSON-array spelling;
 binary NAME[] values use PostgreSQL array framing. Explicit casts from NAME[]
 to text use PostgreSQL array text. Text NAME input clips to the longest UTF-8
 prefix of at most 63 bytes, matching PostgreSQL's `namein`; binary NAME input
-rejects values longer than 63 bytes, matching `namerecv`. NAME binary output
+rejects values longer than 63 bytes, matching `namerecv`. A cast to NAME, and
+`ALTER COLUMN ... TYPE NAME`, write the text of the value in the time zone of the
+session and clip it the same way; a boolean becomes `t` or `f`. NAME binary output
 sends the unpadded text bytes, matching `namesend`. Locale-sensitive PostgreSQL
 catalog ordering and wider `name[]` bounds/assignment semantics remain outside
 this finite carrier contract.

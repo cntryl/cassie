@@ -49,11 +49,14 @@ pub(super) fn cast_source_type(
     }
     if !matches!(
         target,
-        DataType::Text | DataType::Varchar { .. } | DataType::Char { .. }
+        DataType::Text | DataType::Name | DataType::Varchar { .. } | DataType::Char { .. }
     ) {
         return None;
     }
-    if matches!(target, DataType::Text | DataType::Varchar { .. }) {
+    if matches!(
+        target,
+        DataType::Text | DataType::Name | DataType::Varchar { .. }
+    ) {
         if let Some(source @ DataType::Array(_)) = types.expression_type(expr) {
             return Some(if assignment_casts::timestamp_array(&source) {
                 timestamps()

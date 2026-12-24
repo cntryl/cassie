@@ -369,3 +369,78 @@ fn should_write_a_timestamp_array_as_text_without_a_zone() {
         vec![vec![text("{\"2024-07-02 03:04:05.123\"}")]]
     );
 }
+
+/// 62 bytes: a 32nd letter would end after the 63 bytes of a `NAME`.
+const LONG_NAME: &str = "ééééééééééééééééééééééééééééééé";
+
+/// A value of each type, and its text as a `NAME` in the time zone of Berlin.
+const NAMES: [(&str, &str, &str); 9] = [
+    ("DOUBLE PRECISION", "1e300", "1e+300"),
+    ("INT[]", "'{1,NULL}'", "{1,NULL}"),
+    ("BOOLEAN", "false", "f"),
+    (
+        "TIMESTAMPTZ",
+        "'2026-01-02 03:04:05+00'",
+        "2026-01-02 04:04:05+01",
+    ),
+    (
+        "TIMESTAMPTZ[]",
+        "'{\"2026-01-02 03:04:05+00\"}'",
+        "{\"2026-01-02 04:04:05+01\"}",
+    ),
+    ("INTERVAL", "'1 day 2 hours'", "1 day 02:00:00"),
+    ("BYTEA", "'\\x0102'", "\\x0102"),
+    ("NUMERIC(6,2)", "1.5", "1.50"),
+    ("TEXT", "repeat('é', 40)", LONG_NAME),
+];
+
+#[test]
+fn should_change_a_column_to_a_name_that_holds_the_text_of_the_value() {
+    for (declared, literal, expected) in NAMES {
+        for using in ["", " USING c", " USING c::name"] {
+            // Arrange
+            let fixture = table(declared, literal);
+            fixture
+                .execute("SET TIME ZONE 'Europe/Berlin'")
+                .expect("set the time zone");
+
+            // Act
+            let altered = state(
+                &fixture,
+                &format!("ALTER TABLE converted ALTER COLUMN c TYPE NAME{using}"),
+            );
+
+            // Assert
+            assert_eq!(altered, "accepted", "{declared}{using}");
+            assert_eq!(
+                observed(&fixture),
+                vec![
+                    vec![text(expected), text("name")],
+                    vec![Value::Null, text("name")],
+                ],
+                "{declared}{using}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_cast_a_value_to_a_name_that_holds_its_text() {
+    for (declared, literal, expected) in NAMES {
+        // Arrange
+        let fixture = table(declared, literal);
+        fixture
+            .execute("SET TIME ZONE 'Europe/Berlin'")
+            .expect("set the time zone");
+
+        // Act
+        let names = fixture.rows("SELECT c::name, CAST(c AS name) FROM converted ORDER BY id");
+
+        // Assert
+        assert_eq!(
+            names,
+            vec![vec![text(expected); 2], vec![Value::Null; 2]],
+            "{declared}"
+        );
+    }
+}

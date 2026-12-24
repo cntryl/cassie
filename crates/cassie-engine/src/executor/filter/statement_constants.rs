@@ -51,7 +51,7 @@ pub(crate) fn statement_constant(
     if let Some(constant) = constant {
         return Ok(Some((constant.into_value(), memory)));
     }
-    if !calls_stable_function(expression) {
+    if !calls_stable_function(expression) || builds_documents(expression) {
         return Ok(None);
     }
     let mut operands = Vec::new();
@@ -99,6 +99,12 @@ pub(crate) fn statement_constant(
     Ok(value.map(|value| (value.into_value(), memory)))
 }
 
+/// A `jsonb` array keeps the kind of its elements only when it is evaluated as
+/// written, not from the values of its operands.
+fn builds_documents(expression: &Expr) -> bool {
+    matches!(expression, Expr::Function(call) if super::document_elements::builds_documents(call))
+}
+
 fn calls_stable_function(expression: &Expr) -> bool {
     is_stable_call(expression) || expression.any_child(calls_stable_function)
 }
@@ -107,9 +113,6 @@ fn is_stable_call(expression: &Expr) -> bool {
     let Expr::Function(call) = expression else {
         return false;
     };
-    if super::document_elements::builds_documents(call) {
-        return false;
-    }
     let name = call.name.strip_prefix("pg_catalog.").unwrap_or(&call.name);
     STABLE_FUNCTIONS
         .iter()

@@ -16,8 +16,8 @@ pub(super) fn of_constructor(argument: &Expr, value: Value) -> Value {
     }
 }
 
-/// Whether `call` is `ARRAY[...]` with `jsonb` elements. Their kind shows in
-/// the expressions, so such a call is evaluated as written.
+/// Whether `call` is `ARRAY[...]` with `jsonb` elements, as its expressions
+/// show.
 pub(super) fn builds_documents(call: &FunctionCall) -> bool {
     call.name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION && call.args.iter().any(gives_jsonb)
 }

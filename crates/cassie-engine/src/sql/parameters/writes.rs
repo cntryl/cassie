@@ -56,6 +56,8 @@ pub(super) fn infer_insert_parameter_type_oids(
         ast::InsertSource::Select(select) => {
             infer_insert_select_boolean_parameter_type_oids(select, &fields, oids);
             infer_select_parameter_type_oids(select, catalog, oids);
+            // What the query itself says about a parameter comes first.
+            infer_inserted_output_parameter_type_oids(select, &fields, oids);
         }
     }
 
@@ -112,6 +114,36 @@ fn infer_insert_select_boolean_parameter_type_oids(
     }
     if let Some(set) = &select.set {
         infer_insert_select_boolean_parameter_type_oids(&set.right, fields, oids);
+    }
+}
+
+/// A parameter that is itself a column of the inserted query takes the type of
+/// the column it is written to. `DISTINCT` and set operations compare rows, so
+/// there `PostgreSQL` gives it a type before that.
+fn infer_inserted_output_parameter_type_oids(
+    select: &ast::SelectStatement,
+    fields: &[FieldMeta],
+    oids: &mut ParameterInference,
+) {
+    // A wildcard can expand to several slots; leave its output mapping to the binder.
+    if select.set.is_some()
+        || select.distinct
+        || !select.distinct_on.is_empty()
+        || select.projection.iter().any(|item| {
+            matches!(item, ast::SelectItem::Wildcard)
+                || matches!(item, ast::SelectItem::Column { name, .. } if name.ends_with('*'))
+        })
+    {
+        return;
+    }
+    for (item, field) in select.projection.iter().zip(fields) {
+        if let ast::SelectItem::Expr {
+            expr: expr @ ast::Expr::Param(_),
+            ..
+        } = item
+        {
+            infer_parameter_type_from_expected_expr(expr, &field.data_type, oids);
+        }
     }
 }
 

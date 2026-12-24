@@ -157,7 +157,7 @@ A parameter sent without a type takes the type PostgreSQL 18.6 gives it beside a
 - `=`, `<>`, `<`, `<=`, `>`, `>=`, `BETWEEN`, a one-item `IN` list and `CASE column WHEN $1` give the column's type, with `text` for `varchar`, `inet` for `cidr`, `oid` for a `reg*` column and the base type for a domain.
 - `IN` lists of two or more parameters give the column's own type. Beside a `reg*` column of a query such a list is left untyped (`42P18`): its parameters would be names, which are not resolved.
 - `column = ANY($1)` and `column <> ALL($1)` give an array of the comparison type, and `$1 = ANY(array_column)` the element type.
-- `INSERT ... VALUES`, `UPDATE ... SET` and `ON CONFLICT DO UPDATE SET` give the column's type.
+- `INSERT ... VALUES`, `UPDATE ... SET` and `ON CONFLICT DO UPDATE SET` give the column's type, and so does `INSERT ... SELECT` for a parameter that is a column of the query, unless the query uses `DISTINCT` or a set operation or the rest of it already types the parameter.
 
 An `oid` parameter in text format, and a `reg*` parameter written in digits, are read as numbers. A `reg*` parameter given as a name in text format is not resolved: cast it in SQL (`$1::regclass`). Composite columns do not type a parameter.
 

@@ -121,17 +121,19 @@ pub(in crate::executor::execution) fn rows_to_read(
             if reader == Reader::Rows {
                 if let Some(query) = FirstRows::of(search, plan, filter, params) {
                     let few = query.needed.saturating_mul(2).max(FEW).min(search.most);
-                    let rows = search.rows_of_all(conditions, &[], few)?.rows();
-                    if rows.is_some() {
-                        return Ok(rows);
-                    }
-                    let rows = search.first_rows(&query, conditions)?;
+                    let rows = search.first_rows(&query, conditions, few)?;
                     if rows.is_some() {
                         return Ok(rows);
                     }
                 }
             }
-            Ok(search.rows_of_all(conditions, &[], search.most)?.rows())
+            let rows = search.rows_of_all(conditions, &[], search.most)?.rows();
+            if let Some(rows) = &rows {
+                if let Some(page) = controls.ordered_page() {
+                    controls.record_page_path("index_candidates", rows.ids.len(), page.fallback);
+                }
+            }
+            Ok(rows)
         },
     )?;
     let Some(candidates) = candidates else {

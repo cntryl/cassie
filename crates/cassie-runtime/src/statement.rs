@@ -15,10 +15,20 @@ pub struct OrderedJoinCounts {
     pub joined_rows: usize,
 }
 
+/// Logical entry visits and the path that ultimately supplied a page.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OrderedPage {
+    pub entries: usize,
+    pub rows: usize,
+    pub path: &'static str,
+    pub fallback: &'static str,
+}
+
 #[derive(Debug, Default)]
 struct OrderedReadObservation {
     join: Option<OrderedJoinCounts>,
     proof: Option<(usize, &'static str)>,
+    page: Option<OrderedPage>,
     column_vector_top_k: bool,
 }
 
@@ -95,6 +105,42 @@ impl StatementControlState {
         self.ordered_join
             .as_ref()
             .and_then(|slot| slot.lock().proof)
+    }
+
+    pub fn begin_ordered_page(&self) {
+        if let Some(slot) = &self.ordered_join {
+            let mut observation = slot.lock();
+            let (entries, fallback) = observation.proof.unwrap_or((0, "none"));
+            observation.page = Some(OrderedPage {
+                entries,
+                path: "collection_scan",
+                fallback,
+                ..OrderedPage::default()
+            });
+        }
+    }
+
+    pub fn record_page_entries(&self, entries: usize) {
+        if let Some(slot) = &self.ordered_join {
+            if let Some(page) = &mut slot.lock().page {
+                page.entries = page.entries.saturating_add(entries);
+            }
+        }
+    }
+
+    pub fn record_page_path(&self, path: &'static str, rows: usize, fallback: &'static str) {
+        if let Some(slot) = &self.ordered_join {
+            if let Some(page) = &mut slot.lock().page {
+                page.path = path;
+                page.rows = rows;
+                page.fallback = fallback;
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn ordered_page(&self) -> Option<OrderedPage> {
+        self.ordered_join.as_ref().and_then(|slot| slot.lock().page)
     }
 
     pub fn record_column_vector_top_k(&self) {

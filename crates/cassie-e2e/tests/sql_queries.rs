@@ -235,6 +235,9 @@ mod order_by_ordinals;
 #[path = "sql_queries/ordering/order_by_star_positions.rs"]
 mod order_by_star_positions;
 
+#[path = "sql_queries/ordering/qualified_order_names.rs"]
+mod qualified_order_names;
+
 #[path = "sql_queries/grammar/identifiers/case_resolution.rs"]
 mod identifier_case_resolution;
 

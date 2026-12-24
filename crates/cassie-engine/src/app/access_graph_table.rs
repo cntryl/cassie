@@ -9,28 +9,33 @@ impl crate::app::Cassie {
     /// read, exactly as querying those tables directly would.
     ///
     /// A bound pattern names its graph and tables itself; the graph may have changed since,
-    /// so the tables it maps now count too. An unknown graph or label is left to binding,
-    /// or to the execution of a bound pattern, to report.
+    /// so the tables it maps now count too. The source of a mutation keeps the pattern as
+    /// written, whose graph is found as in the text of a query.
+    ///
+    /// # Errors
+    ///
+    /// `42501` for a table that `session` may not read, and `42704` for an unknown graph or
+    /// label, as binding reports it.
     pub(super) fn authorize_graph_table(
         &self,
         session: &CassieSession,
         context: &cassie_binder::BindingContext,
         table: &GraphTable,
     ) -> Result<(), CassieError> {
-        let (graph, mut tables) = match &table.binding {
-            Some(binding) => (
-                self.catalog.get_property_graph(&binding.graph),
-                binding.tables.clone(),
-            ),
-            None => (
-                crate::sql::binder::resolve_graph(&self.catalog, context, &table.graph).ok(),
-                Vec::new(),
-            ),
+        let mut tables = Vec::new();
+        let graph = if let Some(binding) = &table.binding {
+            tables.clone_from(&binding.tables);
+            self.catalog.get_property_graph(&binding.graph)
+        } else {
+            let written = self.binding_context_for_session(Some(session));
+            Some(crate::sql::binder::resolve_graph(
+                &self.catalog,
+                &written,
+                &table.graph,
+            )?)
         };
-        if let Some(Ok(mapped)) =
-            graph.map(|graph| crate::sql::binder::graph_table_tables_read(&graph, table))
-        {
-            tables.extend(mapped);
+        if let Some(graph) = graph {
+            tables.extend(crate::sql::binder::graph_table_tables_read(&graph, table)?);
         }
         for mapped in &tables {
             require_table_read(&self.catalog, session, context, mapped)?;

@@ -360,6 +360,17 @@ and
 Existing `RESTRICT` rejection and table/schema cascade cases remain documented
 in the tables-and-constraints support row above.
 
+### Column type changes
+
+`ALTER TABLE ... ALTER [COLUMN] name [SET DATA] TYPE type [USING expression]`
+converts the column, or the result of `USING`, with PostgreSQL's assignment cast.
+A type without such a cast is refused with `42804` before a row is read, and a
+value too long for a new character length with `22001`. The type of a `USING`
+expression is proven only for a column, a cast and a literal other than a string;
+other expressions are converted where their inferred type allows it and are not
+refused for their type. Evidence:
+[`column_type_without_using.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/column_type_without_using.rs).
+
 ### Table schema moves
 
 `ALTER TABLE ... SET SCHEMA` moves column-owned sequences with the table,

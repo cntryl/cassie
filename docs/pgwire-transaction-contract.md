@@ -287,7 +287,8 @@ it has found them, before it publishes. When another transaction owns one, the s
 waits for it without the write gates and then runs again on the committed rows; the rows
 that its `WHERE` or join matched stay the same, but its `SET`, `DEFAULT` and `RETURNING`
 expressions are evaluated again, so a sequence can advance twice. A REPEATABLE READ
-statement fails with `40001` when the owner committed a change of that child row. Claims
+statement fails with `40001` when the owner committed a change of that child row. An
+upsert is the exception: its statement succeeds and its `COMMIT` fails with `40001`. Claims
 of child rows end like other row claims, also with `ROLLBACK TO SAVEPOINT`, and a wait
 cycle through them returns `40P01`. A REST document delete and a retention enforcement
 do not claim child rows: a transaction that holds one of them fails its foreign key check

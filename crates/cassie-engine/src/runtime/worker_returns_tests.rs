@@ -154,6 +154,9 @@ fn should_keep_the_worker_limit_while_many_statements_return() {
 
     // Assert
     assert!(most.load(Ordering::SeqCst) <= 2);
-    assert!(runtime.worker_returns.state.lock().handed.is_empty());
+    assert_eq!(
+        runtime.worker_returns.state.lock().handed,
+        Vec::<u64>::new()
+    );
     assert_eq!(runtime.active_query_permits.load(Ordering::SeqCst), 0);
 }

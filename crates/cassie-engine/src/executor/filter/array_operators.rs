@@ -31,7 +31,10 @@ pub(super) fn concatenate_operand(
         (ScalarValue::Array(array), ScalarValue::Null) if right_typed_scalar => {
             extend_scalar(array, Value::Null, false).map(ScalarValue::Array)
         }
-        (ScalarValue::Null, ScalarValue::Null) if left_typed_array && right_typed_scalar => {
+        (ScalarValue::Null, ScalarValue::Null)
+            if (left_typed_array && right_typed_scalar)
+                || (left_typed_scalar && right_typed_array) =>
+        {
             one_element(Value::Null).map(ScalarValue::Array)
         }
         (ScalarValue::Null, ScalarValue::Array(array)) if left_typed_scalar => {

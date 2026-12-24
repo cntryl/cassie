@@ -323,6 +323,15 @@ impl Fold<'_, '_> {
         else {
             return Ok(None);
         };
+        // `jsonb[] || jsonb` appends an element to the array.
+        if args.iter().any(|argument| {
+            matches!(
+                binder::parameter_data_type_for_oid(argument.oid),
+                Some(crate::types::DataType::Array(_))
+            )
+        }) {
+            return Ok(None);
+        }
         // `text || jsonb` concatenates text.
         if args.iter().any(|argument| is_text_oid(argument.oid)) {
             return Ok(None);

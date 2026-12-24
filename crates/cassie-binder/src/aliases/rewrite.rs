@@ -1,6 +1,7 @@
 use super::{is_relation_row, resolve_reference_with_outer, AliasResolutionError, Namespace};
 use cassie_sql::ast::{
-    Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp, NAMED_ROW_FUNCTION,
+    BinaryOp, Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp,
+    NAMED_ROW_FUNCTION,
 };
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 use cassie_sql::projection_slot;
@@ -74,33 +75,25 @@ where
         return Ok(());
     }
     if let Expr::Binary { left, op, right } = expr {
-        let rows = |side: &Expr<A>| match side {
-            Expr::Column(name) if is_relation_row(name, namespaces, outer_fields) => {
-                relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)
-                    .map(|fields| fields.map(values_of))
-            }
-            _ => Ok(None),
-        };
         // Whole rows compare as values, in which a NULL field equals a NULL
-        // one. A derived row that an outer join may not find has no such
-        // value, so it compares column by column.
-        let has_no_value = |side: &Expr<A>| {
-            matches!(side, Expr::Column(name) if namespaces.iter().any(|namespace| {
-                namespace.nullable && !namespace.reserved_identity && namespace.is_called(name)
-            }))
-        };
-        if RowComparisonOp::from_binary(op).is_some() && (has_no_value(left) || has_no_value(right))
+        // one. An outer join may find no row of a derived table, which has no
+        // identity to tell that by.
+        let may_miss =
+            |side: &Expr<A>| matches!(side, Expr::Column(name) if may_miss_row(name, namespaces));
+        if let Some(comparison) =
+            RowComparisonOp::from_binary(op).filter(|_| may_miss(left) || may_miss(right))
         {
-            if let (Some(left_fields), Some(right_fields)) = (
-                rows(left).map_err(convert_error)?,
-                rows(right).map_err(convert_error)?,
+            let row_side = |side: &Expr<A>| {
+                compared_row(side, namespaces, single, outer_fields, is_projection_slot)
+            };
+            if let (Some(left_row), Some(right_row)) = (
+                row_side(left).map_err(convert_error)?,
+                row_side(right).map_err(convert_error)?,
             ) {
-                if let Some(op) = RowComparisonOp::from_binary(op) {
-                    *expr = Expr::RowCompare(Box::new(RowComparison::<A> {
-                        left: left_fields,
-                        op,
-                        right: right_fields,
-                    }));
+                if let Some(compared) =
+                    compare_missable_rows(&left_row, (op.clone(), comparison), &right_row)
+                {
+                    *expr = compared;
                     return Ok(());
                 }
             }
@@ -200,6 +193,135 @@ fn values_of<A>(fields: RowFields<A>) -> Vec<Expr<A>> {
     fields.into_iter().map(|(_, value)| value).collect()
 }
 
+/// Whether `name` is a derived relation of which an outer join may find no row.
+/// Nothing but its columns tells whether one of its rows was found.
+#[must_use]
+pub fn may_miss_row(name: &str, namespaces: &[Namespace]) -> bool {
+    namespaces.iter().any(|namespace| {
+        namespace.nullable && !namespace.reserved_identity && namespace.is_called(name)
+    })
+}
+
+/// One side of a comparison of two rows.
+struct RowSide<A> {
+    fields: RowFields<A>,
+    /// The row as one value, unless an outer join may find no row of it.
+    value: Option<Expr<A>>,
+}
+
+/// The row that `side` names, if it names one.
+fn compared_row<A: Clone>(
+    side: &Expr<A>,
+    namespaces: &[Namespace],
+    single: bool,
+    outer_fields: &HashSet<String, impl BuildHasher>,
+    is_projection_slot: &impl Fn(&str) -> bool,
+) -> Result<Option<RowSide<A>>, AliasResolutionError> {
+    let Expr::Column(name) = side else {
+        return Ok(None);
+    };
+    if !is_relation_row(name, namespaces, outer_fields) {
+        return Ok(None);
+    }
+    let Some(fields) =
+        relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)?
+    else {
+        return Ok(None);
+    };
+    let value = if may_miss_row(name, namespaces) {
+        None
+    } else {
+        Some(named_row(
+            name,
+            namespaces,
+            outer_fields,
+            single,
+            is_projection_slot,
+        )?)
+    };
+    Ok(Some(RowSide { fields, value }))
+}
+
+/// Compares two rows of which an outer join may find one or none. A row with a
+/// value in some column was found, and found rows compare as values. Otherwise
+/// they compare column by column, which gives what a missing row gives.
+fn compare_missable_rows<A: Clone>(
+    left: &RowSide<A>,
+    (op, comparison): (BinaryOp, RowComparisonOp),
+    right: &RowSide<A>,
+) -> Option<Expr<A>> {
+    let missable = [left, right]
+        .into_iter()
+        .filter(|side| side.value.is_none());
+    let found = joined(
+        &BinaryOp::And,
+        missable
+            .clone()
+            .filter_map(|side| joined(&BinaryOp::Or, null_tests(&side.fields, true))),
+    )?;
+    let missing = joined(
+        &BinaryOp::Or,
+        missable.filter_map(|side| joined(&BinaryOp::And, null_tests(&side.fields, false))),
+    )?;
+    let value = |side: &RowSide<A>| {
+        side.value
+            .clone()
+            .unwrap_or_else(|| row_value(side.fields.clone()))
+    };
+    let as_values = binary(value(left), op, value(right));
+    let by_column = Expr::RowCompare(Box::new(RowComparison::<A> {
+        left: values_of(left.fields.clone()),
+        op: comparison,
+        right: values_of(right.fields.clone()),
+    }));
+    Some(binary(
+        binary(found, BinaryOp::And, as_values),
+        BinaryOp::Or,
+        binary(missing, BinaryOp::And, by_column),
+    ))
+}
+
+fn binary<A>(left: Expr<A>, op: BinaryOp, right: Expr<A>) -> Expr<A> {
+    Expr::Binary {
+        left: Box::new(left),
+        op,
+        right: Box::new(right),
+    }
+}
+
+fn joined<A>(op: &BinaryOp, terms: impl IntoIterator<Item = Expr<A>>) -> Option<Expr<A>> {
+    terms
+        .into_iter()
+        .reduce(|left, right| binary(left, op.clone(), right))
+}
+
+/// `IS NULL` of each column of a row, or `IS NOT NULL` when `negated`.
+fn null_tests<A: Clone>(
+    fields: &[(String, Expr<A>)],
+    negated: bool,
+) -> impl Iterator<Item = Expr<A>> + '_ {
+    fields.iter().map(move |(_, value)| Expr::IsNull {
+        expr: Box::new(value.clone()),
+        negated,
+    })
+}
+
+/// The value of a row with these `fields`.
+fn row_value<A>(fields: RowFields<A>) -> Expr<A> {
+    Expr::Function(Box::new(FunctionCall {
+        name: NAMED_ROW_FUNCTION.into(),
+        args: fields
+            .into_iter()
+            .flat_map(|(name, value)| {
+                let path = ColumnIdentifierPath::parse(&name);
+                let name = path.map_or(name, |path| path.declared_name());
+                [Expr::StringLiteral(name), value]
+            })
+            .collect(),
+        ..FunctionCall::default()
+    }))
+}
+
 /// The row of the relation `name`, which is `NULL` where an outer join found
 /// no row of it.
 fn named_row<A>(
@@ -211,18 +333,7 @@ fn named_row<A>(
 ) -> Result<Expr<A>, AliasResolutionError> {
     let fields = relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)?
         .unwrap_or_default();
-    let row = Expr::Function(Box::new(FunctionCall {
-        name: NAMED_ROW_FUNCTION.into(),
-        args: fields
-            .into_iter()
-            .flat_map(|(name, value)| {
-                let path = ColumnIdentifierPath::parse(&name);
-                let name = path.map_or(name, |path| path.declared_name());
-                [Expr::StringLiteral(name), value]
-            })
-            .collect(),
-        ..FunctionCall::default()
-    }));
+    let row = row_value(fields);
     let Some(namespace) = namespaces
         .iter()
         .find(|namespace| namespace.nullable && namespace.is_called(name))

@@ -310,14 +310,32 @@ pub(super) fn lower_join_on(
         return Ok(());
     }
     let mut spaces = Vec::new();
-    namespaces(source, catalog, scope, &mut spaces)?;
+    condition_namespaces(source, catalog, scope, &mut spaces)?;
     if spaces.is_empty() {
         return Ok(());
     }
     if let QuerySource::Join { on, .. } = source {
+        relation_row::refuse_missing_rows(on, &spaces, outer_fields)?;
         rewrite_with_outer(on, &spaces, false, outer_fields)?;
     }
     Ok(())
+}
+
+/// The relations that the condition of the join `source` reads. It has rows of
+/// both sides, so that only the joins within them can leave a row out.
+fn condition_namespaces(
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+    result: &mut Vec<Namespace>,
+) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Join { left, right, .. } => {
+            namespaces(left, catalog, scope, result)?;
+            namespaces(right, catalog, scope, result)
+        }
+        _ => namespaces(source, catalog, scope, result),
+    }
 }
 
 pub(super) fn lower_select(

@@ -1,6 +1,7 @@
 //! Bare names of relations, which stand for their rows.
 
 use super::{Catalog, CteScope, Expr, Namespace, QuerySource, SelectItem, SelectStatement};
+use crate::sql::ast::RowComparisonOp;
 use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::CassieError;
 use std::collections::HashSet;
@@ -57,13 +58,38 @@ pub(in crate::sql::binder) fn lower_join_condition(
         return Ok(());
     }
     let mut spaces = Vec::new();
-    super::namespaces(source, catalog, scope, &mut spaces)?;
+    super::condition_namespaces(source, catalog, scope, &mut spaces)?;
     let is_row = |name: &str| cassie_binder::aliases::is_relation_row(name, &spaces, outer_fields);
     if let QuerySource::Join { on, .. } = source {
         if on.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(name) if is_row(name)))
         {
+            refuse_missing_rows(on, &spaces, outer_fields)?;
             super::rewrite_with_outer(on, &spaces, false, outer_fields)?;
         }
+    }
+    Ok(())
+}
+
+/// Refuses a comparison, in the condition of a join, of the row of a derived
+/// table that a join within it may not find.
+pub(super) fn refuse_missing_rows(
+    on: &Expr,
+    spaces: &[Namespace],
+    outer_fields: &HashSet<String>,
+) -> Result<(), CassieError> {
+    let missing = |side: &Expr| {
+        matches!(side, Expr::Column(name)
+            if cassie_binder::aliases::may_miss_row(name, spaces)
+                && cassie_binder::aliases::is_relation_row(name, spaces, outer_fields))
+    };
+    let compares = on.any_descendant_or_self(&mut |node| {
+        matches!(node, Expr::Binary { left, op, right }
+            if RowComparisonOp::from_binary(op).is_some() && (missing(left) || missing(right)))
+    });
+    if compares {
+        return Err(CassieError::Unsupported(
+            "comparing, in a join condition, a row that a join within it may not find".into(),
+        ));
     }
     Ok(())
 }

@@ -40,6 +40,8 @@ mod unique_validation_errors;
 
 #[path = "pgwire_extended/conflicts/update_subqueries.rs"]
 mod conflict_update_subqueries;
+#[path = "pgwire_extended/conflicts/excluded_types.rs"]
+mod excluded_types;
 
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;

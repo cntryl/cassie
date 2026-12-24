@@ -112,3 +112,31 @@ fn should_reserve_numeric_key_workspace_beyond_a_copy_of_the_row() {
     assert!(admitted_bytes > copy_bytes);
     assert_eq!(ample.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_decode_an_excluded_number_within_the_reserved_memory() {
+    // Arrange
+    let mut schema = schema();
+    schema.fields[0].data_type = DataType::Extended(ExtendedType::Numeric(None));
+    let digits = "7".repeat(5000);
+    let payload = serde_json::json!({ "nullable": digits });
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+
+    // Act
+    let excluded = excluded_local_args(&payload, &schema, &controls).expect("admitted scope");
+
+    // Assert
+    let value = excluded
+        .values
+        .get("excluded.nullable")
+        .expect("the column");
+    let decoded = ExtendedType::Numeric(None)
+        .parse_text(&digits)
+        .expect("a number");
+    assert_eq!(value, &Value::Typed(decoded));
+    assert!(
+        controls.current_query_memory_bytes()
+            >= cassie_runtime::memory::retained::value_clone_bytes(value).expect("its size")
+    );
+}

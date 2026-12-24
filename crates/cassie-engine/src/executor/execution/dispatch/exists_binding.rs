@@ -8,14 +8,17 @@ pub(in crate::executor::execution) fn build_exists_logical_plan_with_fields(
 ) -> Result<LogicalPlan, QueryError> {
     let binding_context = super::exists_binding_context(context);
     // Relation names resolve against the enclosing statement's CTEs first.
-    let outer_ctes: HashMap<String, Vec<String>> = context
+    let outer_ctes: HashMap<String, Vec<crate::types::FieldSchema>> = context
         .cte_context
         .iter()
         .map(|(name, rows)| {
             let columns = rows
                 .fields
                 .iter()
-                .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
+                .map(|field| crate::types::FieldSchema {
+                    name: crate::sql::ColumnIdentifierPath::stored_field_key(&field.name),
+                    ..field.clone()
+                })
                 .collect();
             (name.clone(), columns)
         })

@@ -282,6 +282,17 @@ const FAILING_MERGES: [(&str, &str); 3] = [
     ),
 ];
 
+/// A data-changing query inside a data-changing `WITH` query, which
+/// PostgreSQL refuses.
+const NESTED_CHANGES: [&str; 3] = [
+    "WITH u AS (WITH x AS (DELETE FROM src RETURNING *) UPDATE held SET v = 1 WHERE id = 1 \
+     RETURNING id) SELECT * FROM u",
+    "WITH u AS (WITH x AS (DELETE FROM src RETURNING *) INSERT INTO log VALUES (5) \
+     RETURNING id) SELECT * FROM u",
+    "WITH u AS (WITH x AS (DELETE FROM src RETURNING *) DELETE FROM held WHERE id = 1 \
+     RETURNING id) SELECT * FROM u",
+];
+
 fn fixture(label: &str) -> SqlFixture {
     sql_fixture(label, &SETUP)
 }
@@ -436,6 +447,39 @@ fn should_keep_every_row_when_a_merge_over_a_data_changing_query_fails() {
                 fixture.rows("SELECT id, v FROM src ORDER BY id"),
             );
             (sql, error.sql_state().to_string(), state)
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_refuse_a_data_changing_query_below_the_top_level() {
+    // Arrange
+    let untouched = (
+        ints(&[&[1, 10], &[2, 20]]),
+        ints(&[&[1, 100], &[2, 200]]),
+        ints(&[&[0]]),
+    );
+    let expected = NESTED_CHANGES
+        .map(|sql| (sql, "0A000".to_string(), untouched.clone()))
+        .to_vec();
+
+    // Act
+    let actual = NESTED_CHANGES
+        .map(|sql| {
+            let fixture = fixture("with-names-nested-changes");
+            let code = match fixture.execute(sql) {
+                Ok(_) => "accepted".to_string(),
+                Err(error) => error.sql_state().to_string(),
+            };
+            let state = (
+                fixture.rows(HELD),
+                fixture.rows("SELECT id, v FROM src ORDER BY id"),
+                fixture.rows("SELECT count(*) FROM log"),
+            );
+            (sql, code, state)
         })
         .to_vec();
 

@@ -279,10 +279,11 @@ fn should_reconcile_invalid_summary_formats_after_restart() {
     let repaired = restart_fixture(fixture);
     let repaired_rows = sum_amount_as(&repaired, "column_batch_summary_recovery", "repaired_total")
         .expect("old format rebuilt");
-    let (key, _) = metadata_entry(&repaired);
-    let mut malformed = b"CBM1".to_vec();
-    malformed.extend_from_slice(&1_u16.to_le_bytes());
-    malformed.extend_from_slice(&1_u16.to_le_bytes());
+    let (key, current) = metadata_entry(&repaired);
+    // The versions stay the current ones, so that only the contents are wrong.
+    let mut malformed =
+        encode_column_batch_manifest_for_test(&current).expect("encode current manifest");
+    malformed.truncate(8);
     malformed.extend_from_slice(&[0_u8; 8]);
     malformed.extend_from_slice(Sha256::digest(malformed.as_slice()).as_slice());
     write_raw_value(&repaired, key, malformed);

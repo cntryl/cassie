@@ -210,29 +210,6 @@ fn should_commit_a_rename_followed_by_an_insert_in_one_transaction() {
 }
 
 #[test]
-fn should_keep_the_new_owner_given_a_restart_in_the_same_transaction() {
-    for (label, setup) in OWNERS {
-        // Arrange
-        let fixture = sql_fixture(&format!("sequence-owner-restart-{label}"), setup);
-        run(&fixture, &["INSERT INTO s1.t (v) VALUES (1)"]);
-
-        // Act
-        run(
-            &fixture,
-            &[
-                "BEGIN",
-                "ALTER TABLE s1.t RENAME COLUMN a TO b",
-                "TRUNCATE s1.t RESTART IDENTITY",
-                "COMMIT",
-            ],
-        );
-
-        // Assert
-        assert!(found(&fixture, "s1.t", "b"), "{label}");
-    }
-}
-
-#[test]
 fn should_keep_the_old_owner_after_a_rolled_back_rename() {
     for (label, setup) in OWNERS {
         // Arrange

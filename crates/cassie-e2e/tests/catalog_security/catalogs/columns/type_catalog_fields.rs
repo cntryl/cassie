@@ -217,7 +217,7 @@ const PG_CLASS_COLUMN_NAMES: [&str; 24] = [
     "relpartbound",
 ];
 
-const PG_TYPE_COLUMN_NAMES: [&str; 15] = [
+const PG_TYPE_COLUMN_NAMES: [&str; 16] = [
     "oid",
     "typname",
     "typnamespace",
@@ -225,6 +225,7 @@ const PG_TYPE_COLUMN_NAMES: [&str; 15] = [
     "typbyval",
     "typtype",
     "typcategory",
+    "typdelim",
     "typelem",
     "typarray",
     "typbasetype",

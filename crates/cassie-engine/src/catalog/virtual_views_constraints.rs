@@ -81,22 +81,23 @@ pub(super) fn table_constraints(
         {
             continue;
         }
-        for constraint in catalog.get_constraints(&collection.name) {
+        let constraints = catalog.get_constraints(&collection.name);
+        for constraint in &constraints {
             if constraint.primary_key {
                 push_table_constraint(
                     &mut rows,
                     &mut seen,
                     &collection.name,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::PrimaryKey),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::PrimaryKey),
                     "PRIMARY KEY",
                 );
             }
-            if constraint.unique && !constraint.primary_key {
+            if lists_unique(&constraints, &collection.name, constraint) {
                 push_table_constraint(
                     &mut rows,
                     &mut seen,
                     &collection.name,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::Unique),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::Unique),
                     "UNIQUE",
                 );
             }
@@ -105,7 +106,7 @@ pub(super) fn table_constraints(
                     &mut rows,
                     &mut seen,
                     &collection.name,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::Check),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::Check),
                     "CHECK",
                 );
             }
@@ -114,7 +115,7 @@ pub(super) fn table_constraints(
                     &mut rows,
                     &mut seen,
                     &collection.name,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::ForeignKey),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::ForeignKey),
                     "FOREIGN KEY",
                 );
             }
@@ -135,21 +136,22 @@ pub(super) fn key_column_usage(
         {
             continue;
         }
-        for constraint in catalog.get_constraints(&collection.name) {
+        let constraints = catalog.get_constraints(&collection.name);
+        for constraint in &constraints {
             if constraint.primary_key {
                 rows.push(key_column_usage_row(
                     &collection.name,
                     &constraint.field,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::PrimaryKey),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::PrimaryKey),
                     constraint.primary_key_ordinal.unwrap_or(1),
                     None,
                 ));
             }
-            if constraint.unique && !constraint.primary_key {
+            if lists_unique(&constraints, &collection.name, constraint) {
                 rows.push(key_column_usage_row(
                     &collection.name,
                     &constraint.field,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::Unique),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::Unique),
                     constraint.unique_ordinal.unwrap_or(1),
                     None,
                 ));
@@ -159,7 +161,7 @@ pub(super) fn key_column_usage(
                 rows.push(key_column_usage_row(
                     &collection.name,
                     &constraint.field,
-                    &constraint_name(&collection.name, &constraint, ConstraintKind::ForeignKey),
+                    &constraint_name(&collection.name, constraint, ConstraintKind::ForeignKey),
                     ordinal,
                     Some(ordinal),
                 ));
@@ -258,7 +260,7 @@ fn push_table_rows(
             (ConstraintKind::Check, "c"),
             (ConstraintKind::ForeignKey, "f"),
         ] {
-            let Some(name) = constraint_kind_name(collection, constraint, kind) else {
+            let Some(name) = constraint_kind_name(constraints, collection, constraint, kind) else {
                 continue;
             };
             let members = if matches!(kind, ConstraintKind::Check) {
@@ -295,7 +297,7 @@ fn constraint_members<'a>(
     let mut members = constraints
         .iter()
         .filter(|constraint| {
-            constraint_kind_name(collection, constraint, kind).as_deref() == Some(name)
+            constraint_kind_name(constraints, collection, constraint, kind).as_deref() == Some(name)
         })
         .collect::<Vec<_>>();
     members.sort_by_key(|constraint| {
@@ -365,7 +367,9 @@ pub(super) fn definition_by_oid(
                 ConstraintKind::Check,
                 ConstraintKind::ForeignKey,
             ] {
-                let Some(name) = constraint_kind_name(&collection.name, constraint, kind) else {
+                let Some(name) =
+                    constraint_kind_name(&constraints, &collection.name, constraint, kind)
+                else {
                     continue;
                 };
                 if super::virtual_views_pg::constraint_oid(&collection.name, &name) == oid {
@@ -389,7 +393,46 @@ pub(super) fn definition_by_oid(
         })
 }
 
+/// Whether the UNIQUE flag of a column belongs to a constraint of its own. A
+/// UNIQUE over the primary key's columns in the key's order is the key itself,
+/// as PostgreSQL merges the two; any other one is listed, also when it shares
+/// columns with the key.
+fn lists_unique(
+    constraints: &[FieldConstraint],
+    collection: &str,
+    constraint: &FieldConstraint,
+) -> bool {
+    if !(constraint.unique && constraint.primary_key) {
+        return constraint.unique;
+    }
+    let name = pg_constraint_name(collection, constraint, ConstraintKind::Unique);
+    let unique = columns_in_key_order(
+        constraints.iter().filter(|other| {
+            other.unique && pg_constraint_name(collection, other, ConstraintKind::Unique) == name
+        }),
+        |member| member.unique_ordinal,
+    );
+    let primary_key = columns_in_key_order(
+        constraints.iter().filter(|other| other.primary_key),
+        |member| member.primary_key_ordinal,
+    );
+    unique != primary_key
+}
+
+fn columns_in_key_order<'a>(
+    members: impl Iterator<Item = &'a FieldConstraint>,
+    ordinal: impl Fn(&FieldConstraint) -> Option<u32>,
+) -> Vec<&'a str> {
+    let mut members = members.collect::<Vec<_>>();
+    members.sort_by_key(|member| ordinal(member));
+    members
+        .into_iter()
+        .map(|member| member.field.as_str())
+        .collect()
+}
+
 fn constraint_kind_name(
+    constraints: &[FieldConstraint],
     collection: &str,
     constraint: &FieldConstraint,
     kind: ConstraintKind,
@@ -398,7 +441,7 @@ fn constraint_kind_name(
         ConstraintKind::PrimaryKey => constraint
             .primary_key
             .then(|| pg_constraint_name(collection, constraint, ConstraintKind::PrimaryKey)),
-        ConstraintKind::Unique => (constraint.unique && !constraint.primary_key)
+        ConstraintKind::Unique => lists_unique(constraints, collection, constraint)
             .then(|| pg_constraint_name(collection, constraint, ConstraintKind::Unique)),
         ConstraintKind::Check => constraint
             .check
@@ -644,10 +687,16 @@ fn not_null_constraint_name(collection: &str, field: &str) -> String {
     format!("{}_{}_not_null", local_name(collection), field)
 }
 
+/// The number of the column that `field` names: the one stored exactly so,
+/// else the one it refers to as an identifier.
 fn field_number(numbers: &ColumnNumbers<'_>, collection: &str, field: &str) -> Option<i64> {
-    numbers.find(collection, |candidate| {
-        crate::sql::ColumnIdentifierPath::reference_matches_stored(field, candidate)
-    })
+    numbers
+        .find(collection, |candidate| candidate == field)
+        .or_else(|| {
+            numbers.find(collection, |candidate| {
+                crate::sql::ColumnIdentifierPath::reference_matches_stored(field, candidate)
+            })
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -715,26 +764,30 @@ fn referenced_unique_constraint_name(catalog: &Catalog, constraint: &FieldConstr
         return String::new();
     };
 
-    for candidate in catalog.get_constraints(table) {
-        if crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.field)
-            && candidate.primary_key
-        {
-            return constraint_name(table, &candidate, ConstraintKind::PrimaryKey);
+    let candidates = catalog.get_constraints(table);
+    // As in `field_number`: a column stored exactly so is the only one named.
+    let exact = candidates.iter().any(|candidate| candidate.field == field);
+    let names = |stored: &str| {
+        if exact {
+            stored == field
+        } else {
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(field, stored)
+        }
+    };
+    for candidate in &candidates {
+        if names(&candidate.field) && candidate.primary_key {
+            return constraint_name(table, candidate, ConstraintKind::PrimaryKey);
         }
     }
-    for candidate in catalog.get_constraints(table) {
-        if crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.field)
-            && candidate.unique
-        {
-            return constraint_name(table, &candidate, ConstraintKind::Unique);
+    for candidate in &candidates {
+        if names(&candidate.field) && candidate.unique {
+            return constraint_name(table, candidate, ConstraintKind::Unique);
         }
     }
     for index in catalog.list_indexes(table) {
         if index.unique && index.kind == IndexKind::Scalar {
             let fields = index.normalized_fields();
-            if fields.len() == 1
-                && crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &fields[0])
-            {
+            if fields.len() == 1 && names(&fields[0]) {
                 return index.name;
             }
         }

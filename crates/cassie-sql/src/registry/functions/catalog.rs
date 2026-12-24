@@ -1,5 +1,23 @@
 //! Scalar catalog helpers using existing primitive input and result types.
 use super::{FunctionArity, FunctionId, FunctionReturnType, ScalarFunction};
+
+/// The declared result type of a system catalog function, which does not
+/// depend on its arguments.
+#[must_use]
+pub fn result_type(id: FunctionId) -> Option<crate::types::DataType> {
+    [
+        FUNCTIONS,
+        super::session_catalog::FUNCTIONS,
+        super::object_identity::FUNCTIONS,
+        super::sequences::FUNCTIONS,
+        super::runtime::FUNCTIONS,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|function| function.id == id)
+    .and_then(|function| function.return_type.fixed_type())
+}
+
 pub(super) const FUNCTIONS: &[ScalarFunction] = &[
     ScalarFunction {
         id: FunctionId::PgTypeIsVisible,

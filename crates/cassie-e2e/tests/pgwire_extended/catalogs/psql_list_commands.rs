@@ -71,6 +71,27 @@ WHERE c.relkind IN ('r','p','')
   AND pg_catalog.pg_table_is_visible(c.oid)
 ORDER BY 1,2"#;
 
+const LIST_INDEXES: &str = r#"SELECT n.nspname as "Schema",
+  c.relname as "Name",
+  CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as "Type",
+  pg_catalog.pg_get_userbyid(c.relowner) as "Owner",
+  c2.relname as "Table",
+  CASE c.relpersistence WHEN 'p' THEN 'permanent' WHEN 't' THEN 'temporary' WHEN 'u' THEN 'unlogged' END as "Persistence",
+  am.amname as "Access method",
+  pg_catalog.pg_size_pretty(pg_catalog.pg_table_size(c.oid)) as "Size",
+  pg_catalog.obj_description(c.oid, 'pg_class') as "Description"
+FROM pg_catalog.pg_class c
+     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam
+     LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+     LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid
+WHERE c.relkind IN ('i','I','')
+      AND n.nspname <> 'pg_catalog'
+      AND n.nspname !~ '^pg_toast'
+      AND n.nspname <> 'information_schema'
+  AND pg_catalog.pg_table_is_visible(c.oid)
+ORDER BY 1,2"#;
+
 const LIST_PRIVILEGES: &str = r#"SELECT n.nspname as "Schema",
   c.relname as "Name",
   CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' END as "Type",
@@ -462,6 +483,70 @@ fn should_list_tables_with_their_details() {
         None,
     ];
     assert_eq!(listed, rows(&[&table]));
+}
+
+#[test]
+fn should_list_indexes_with_their_details() {
+    // Arrange
+    let statement = LIST_INDEXES;
+
+    // Act
+    let listed = answer(statement);
+
+    // Assert
+    let index = [
+        Some("public"),
+        Some("items_pkey"),
+        Some("index"),
+        Some("root"),
+        Some("items"),
+        Some("permanent"),
+        Some("btree"),
+        None,
+        None,
+    ];
+    assert_eq!(listed, rows(&[&index]));
+}
+
+/// The declared result type of a catalog function does not depend on how its
+/// argument is typed, so a function that takes the result resolves (#2135).
+#[test]
+fn should_print_the_result_of_a_size_function() {
+    // Arrange
+    let statements = [
+        "SELECT pg_size_pretty(pg_table_size('pg_class'))",
+        "SELECT pg_size_pretty(pg_table_size(oid)) FROM pg_class WHERE relname = 'items'",
+        "SELECT pg_size_pretty((SELECT pg_table_size('items')))",
+    ]
+    .map(str::to_owned);
+
+    // Act
+    let sizes = answers(statements.into());
+
+    // Assert
+    assert_eq!(sizes, vec![rows(&[&[None]]); 3]);
+}
+
+/// A `reg*` result is an object identifier wherever one is expected.
+#[test]
+fn should_describe_the_object_that_a_lookup_function_names() {
+    // Arrange
+    let statements = [
+        "COMMENT ON TABLE items IS 'kept'",
+        "COMMENT ON COLUMN items.name IS 'label'",
+        "COMMENT ON SCHEMA public IS 'home'",
+        "SELECT obj_description(to_regclass('items'), 'pg_class'), \
+         col_description(to_regclass('items'), 2), \
+         obj_description(to_regnamespace('public'), 'pg_namespace')",
+    ]
+    .map(str::to_owned);
+
+    // Act
+    let described = answers(statements.into()).pop();
+
+    // Assert
+    let comments = [Some("kept"), Some("label"), Some("home")];
+    assert_eq!(described, Some(rows(&[&comments])));
 }
 
 #[test]

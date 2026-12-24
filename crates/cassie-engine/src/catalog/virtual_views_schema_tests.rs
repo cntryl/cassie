@@ -110,6 +110,7 @@ fn should_retain_every_existing_virtual_schema_name() {
         "pg_catalog.pg_publication",
         "pg_catalog.pg_publication_namespace",
         "pg_catalog.pg_publication_rel",
+        "pg_catalog.pg_range",
         "pg_catalog.pg_replication_origin",
         "pg_catalog.pg_retention_policies",
         "pg_catalog.pg_roles",

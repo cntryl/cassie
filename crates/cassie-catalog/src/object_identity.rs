@@ -527,6 +527,16 @@ impl<'a> ObjectScope<'a> {
         }
     }
 
+    /// The OID of the schema that is stored as `name`, for a text argument that
+    /// names it as it is and is not parsed as an identifier.
+    #[must_use]
+    pub fn exact_namespace_oid(&self, name: &str) -> Option<u32> {
+        self.namespace_oid(name).filter(|oid| {
+            self.namespace_name(*oid)
+                .is_none_or(|stored| stored == name)
+        })
+    }
+
     fn namespace_name(&self, oid: u32) -> Option<String> {
         match oid {
             PG_CATALOG_NAMESPACE_OID => Some("pg_catalog".to_string()),

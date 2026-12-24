@@ -29,6 +29,14 @@ fn fixed_result_oid(name: &str) -> Option<i32> {
     functions::hashing::return_type(name).and_then(|kind| i32::try_from(kind.type_oid()).ok())
 }
 
+/// The result of a call without an input signature: a catalog function keeps
+/// its declared type, so that a function taking the result resolves.
+fn declared_output(metadata: Option<&functions::ScalarFunction>) -> Summary {
+    metadata
+        .and_then(|metadata| functions::catalog::result_type(metadata.id))
+        .map_or_else(Summary::unqualified, |kind| Summary::known(oid(&kind)))
+}
+
 impl Fold<'_, '_> {
     pub(super) fn function(
         &mut self,
@@ -386,7 +394,7 @@ impl Fold<'_, '_> {
                 self.aggregated_string_inputs(metadata, function.args.len(), frame)?;
                 self.occurrences
                     .unqualify_since(frame.occurrence_start, self.controls)?;
-                Ok(Summary::unqualified())
+                Ok(declared_output(metadata))
             }
         }
     }
@@ -562,7 +570,7 @@ impl Fold<'_, '_> {
             if argument.oid == 1700 {
                 self.occurrences
                     .unqualify_since(frame.occurrence_start, self.controls)?;
-                return Ok(Some(Summary::unqualified()));
+                return Ok(Some(declared_output(Some(metadata))));
             }
         }
         Ok(None)
@@ -667,6 +675,9 @@ impl Fold<'_, '_> {
         if metadata.id == functions::FunctionId::Json(functions::json::JsonFunction::VariadicArray)
         {
             return Ok(Summary::known(1009));
+        }
+        if let Some(kind) = functions::catalog::result_type(metadata.id) {
+            return Ok(Summary::known(oid(&kind)));
         }
         Ok(Summary::known(match metadata.return_type {
             functions::FunctionReturnType::Float => 701,

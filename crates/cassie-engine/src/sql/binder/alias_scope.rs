@@ -127,43 +127,48 @@ fn generated_column_names(source: &QuerySource, names: &mut HashSet<String>) {
     }
 }
 
+/// `expr` with the private carriers in place of the aliases that it names.
+fn with_carriers(
+    expr: &Expr,
+    aliases: &HashMap<String, String>,
+    scalar_names: &HashSet<String>,
+) -> Expr {
+    if let Expr::Column(name) = expr {
+        if let Some(carrier) = name
+            .strip_suffix(".*")
+            .and_then(|qualifier| aliases.get(qualifier))
+        {
+            return Expr::Column(format!("{carrier}.*"));
+        }
+        if !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name)) {
+            if let Some(carrier) = aliases.get(name) {
+                return Expr::Column(carrier.clone());
+            }
+        }
+        if let Ok(path) = ColumnIdentifierPath::parse(name) {
+            if let Some(qualifier) = path.namespace_qualifier() {
+                if let Some(carrier) = aliases.get(&qualifier) {
+                    return Expr::Column(format!("{carrier}.{}", path.field_lookup_key()));
+                }
+            }
+        }
+    }
+    expr.map_children(|child| with_carriers(child, aliases, scalar_names))
+}
+
 fn rename_alias_references(
     select: &mut SelectStatement,
     aliases: &HashMap<String, String>,
     scalar_names: &HashSet<String>,
 ) {
-    let rewrite = |expr: &mut Expr| {
-        fn visit(
-            expr: &Expr,
-            aliases: &HashMap<String, String>,
-            scalar_names: &HashSet<String>,
-        ) -> Expr {
-            if let Expr::Column(name) = expr {
-                let (qualifier, field) = name
-                    .strip_suffix(".*")
-                    .map_or((None, None), |qualifier| (Some(qualifier), Some("*")));
-                if let Some((qualifier, field)) = qualifier.zip(field) {
-                    if let Some(carrier) = aliases.get(qualifier) {
-                        return Expr::Column(format!("{carrier}.{field}"));
-                    }
-                }
-                if !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name)) {
-                    if let Some(carrier) = aliases.get(name) {
-                        return Expr::Column(carrier.clone());
-                    }
-                }
-                if let Ok(path) = ColumnIdentifierPath::parse(name) {
-                    if let Some(qualifier) = path.namespace_qualifier() {
-                        if let Some(carrier) = aliases.get(&qualifier) {
-                            return Expr::Column(format!("{carrier}.{}", path.field_lookup_key()));
-                        }
-                    }
-                }
-            }
-            expr.map_children(|child| visit(child, aliases, scalar_names))
-        }
-        *expr = visit(expr, aliases, scalar_names);
+    let outputs = super::super::collect_projection_aliases(select);
+    // An output has precedence over the row of a relation of its name.
+    let names_output = |expr: &Expr| {
+        matches!(expr, Expr::Column(name)
+            if ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
+                && outputs.contains(&ColumnIdentifierPath::reference_field_key(name)))
     };
+    let rewrite = |expr: &mut Expr| *expr = with_carriers(expr, aliases, scalar_names);
     for item in &mut select.projection {
         match item {
             SelectItem::Column { name, .. } => {
@@ -205,15 +210,19 @@ fn rename_alias_references(
         .filter
         .iter_mut()
         .chain(&mut select.having)
-        .chain(&mut select.group_by)
-        .chain(&mut select.distinct_on)
         .chain(&mut select.limit)
         .chain(&mut select.offset)
     {
         rewrite(expr);
     }
-    for order in &mut select.order {
-        rewrite(&mut order.expr);
+    for expr in select
+        .group_by
+        .iter_mut()
+        .chain(&mut select.distinct_on)
+        .chain(select.order.iter_mut().map(|order| &mut order.expr))
+        .filter(|expr| !names_output(expr))
+    {
+        rewrite(expr);
     }
 }
 

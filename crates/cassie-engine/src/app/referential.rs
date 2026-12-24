@@ -138,33 +138,45 @@ impl Cassie {
         session: &CassieSession,
     ) -> Result<(), CassieError> {
         for collection in session.transaction_write_collections() {
-            let removed = self.removed_parent_keys(session, &collection)?;
-            if removed.is_empty() {
+            self.validate_staged_parent_rows(session, &collection, None)?;
+        }
+        Ok(())
+    }
+
+    /// The check of [`Self::validate_staged_parent_references`] for the staged
+    /// rows of `collection`, or for one of them.
+    pub(super) fn validate_staged_parent_rows(
+        &self,
+        session: &CassieSession,
+        collection: &str,
+        only: Option<&str>,
+    ) -> Result<(), CassieError> {
+        let removed = self.removed_parent_keys(session, collection, only)?;
+        if removed.is_empty() {
+            return Ok(());
+        }
+        let remaining = self.session_parent_keys(session, collection, &removed)?;
+        for ((child_table, _), (constraint, values)) in removed {
+            let Some(referenced_column) = constraint.references_field.as_deref() else {
+                continue;
+            };
+            let mut orphaned = ParentKeys::new(session.statement_execution_controls())?;
+            for (key, value) in values.iter() {
+                if !remaining.contains(&(referenced_column.to_string(), key.clone())) {
+                    orphaned.insert(key.clone(), value.clone())?;
+                }
+            }
+            if orphaned.is_empty() {
                 continue;
             }
-            let remaining = self.session_parent_keys(session, &collection, &removed)?;
-            for ((child_table, _), (constraint, values)) in removed {
-                let Some(referenced_column) = constraint.references_field.as_deref() else {
-                    continue;
-                };
-                let mut orphaned = ParentKeys::new(session.statement_execution_controls())?;
-                for (key, value) in values.iter() {
-                    if !remaining.contains(&(referenced_column.to_string(), key.clone())) {
-                        orphaned.insert(key.clone(), value.clone())?;
-                    }
-                }
-                if orphaned.is_empty() {
-                    continue;
-                }
-                if self.child_references_any(session, &child_table, &constraint.field, &orphaned)? {
-                    return Err(CassieError::ForeignKeyViolation {
-                        constraint: constraint.foreign_key_constraint_name(&child_table),
-                        table: child_table,
-                        column: constraint.field.clone(),
-                        referenced_table: collection,
-                        referenced_column: referenced_column.to_string(),
-                    });
-                }
+            if self.child_references_any(session, &child_table, &constraint.field, &orphaned)? {
+                return Err(CassieError::ForeignKeyViolation {
+                    constraint: constraint.foreign_key_constraint_name(&child_table),
+                    table: child_table,
+                    column: constraint.field.clone(),
+                    referenced_table: collection.to_string(),
+                    referenced_column: referenced_column.to_string(),
+                });
             }
         }
         Ok(())
@@ -196,6 +208,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         collection: &str,
+        only: Option<&str>,
     ) -> Result<RemovedParentKeys, CassieError> {
         let referencing = self.referencing_constraints(collection);
         let schema = self.catalog.get_schema(collection);
@@ -205,6 +218,9 @@ impl Cassie {
         }
         let snapshot = session.exact_current_write_snapshot(collection);
         for (row_id, change) in snapshot.ordered_changes().iter() {
+            if only.is_some_and(|only| only != row_id.as_str()) {
+                continue;
+            }
             let Some(committed) = self.midge.get_document(collection, row_id)? else {
                 continue;
             };

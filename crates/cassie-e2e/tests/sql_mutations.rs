@@ -355,6 +355,9 @@ mod graph_column_names;
 mod index_column_names;
 #[path = "sql_mutations/ddl/interrupted_index_build.rs"]
 mod interrupted_index_build;
+
+#[path = "sql_mutations/ddl/interrupted_unique_constraint.rs"]
+mod interrupted_unique_constraint;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
 #[path = "sql_mutations/ddl/staged_drop_columns.rs"]

@@ -177,6 +177,8 @@ impl Midge {
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        publication_observation::after_backfill()?;
 
         let mut tx = self.begin_data_rw_tx_for(&publication.collection)?;
         tx.put(
@@ -191,7 +193,10 @@ impl Midge {
         ))
         .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
+            .map_err(CassieError::from)?;
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        publication_observation::after_save();
+        Ok(())
     }
 
     fn validate_unique_constraint_rows<A>(
@@ -252,6 +257,22 @@ impl Midge {
         )
     }
 
+    /// Runs `observer` once, after the next publication on this thread has
+    /// reserved the values of its rows. An error of it ends the publication.
+    #[doc(hidden)]
+    pub fn observe_next_unique_backfill_for_test(
+        observer: impl FnOnce() -> Result<(), CassieError> + 'static,
+    ) {
+        publication_observation::observe_backfill(Box::new(observer));
+    }
+
+    /// Runs `observer` once, after the next publication on this thread has
+    /// saved its constraints.
+    #[doc(hidden)]
+    pub fn observe_next_unique_publication_for_test(observer: impl FnOnce() + 'static) {
+        publication_observation::observe_save(Box::new(observer));
+    }
+
     /// Returns the number of prepared uniqueness records in the test database.
     ///
     /// # Errors
@@ -263,6 +284,45 @@ impl Midge {
             &key_encoding::unique_constraint_publication_prefix(),
         )
         .map(|records| records.len())
+    }
+}
+
+#[cfg(any(test, feature = "storage-test-hooks"))]
+mod publication_observation {
+    use super::CassieError;
+
+    type Backfill = Box<dyn FnOnce() -> Result<(), CassieError>>;
+    type Saved = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static BACKFILL: std::cell::RefCell<Option<Backfill>> = const {
+            std::cell::RefCell::new(None)
+        };
+        static SAVED: std::cell::RefCell<Option<Saved>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
+
+    #[cfg(feature = "storage-test-hooks")]
+    pub(super) fn observe_backfill(observer: Backfill) {
+        BACKFILL.with(|slot| *slot.borrow_mut() = Some(observer));
+    }
+
+    #[cfg(feature = "storage-test-hooks")]
+    pub(super) fn observe_save(observer: Saved) {
+        SAVED.with(|slot| *slot.borrow_mut() = Some(observer));
+    }
+
+    pub(super) fn after_backfill() -> Result<(), CassieError> {
+        BACKFILL
+            .with(|slot| slot.borrow_mut().take())
+            .map_or(Ok(()), |observer| observer())
+    }
+
+    pub(super) fn after_save() {
+        if let Some(observer) = SAVED.with(|slot| slot.borrow_mut().take()) {
+            observer();
+        }
     }
 }
 

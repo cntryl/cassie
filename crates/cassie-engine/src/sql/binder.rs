@@ -273,7 +273,7 @@ pub(crate) fn collect_functions(
     validation::collect_functions(statement, functions);
 }
 pub(crate) use wildcard::{
-    cte_row_fields, source_row_fields, wildcard_output_fields_and_identity,
+    cte_row_fields, source_row_fields, star_row_fields, wildcard_output_fields_and_identity,
     wildcard_output_shape_with_parameters,
 };
 

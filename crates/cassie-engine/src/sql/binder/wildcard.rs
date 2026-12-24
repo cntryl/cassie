@@ -34,6 +34,16 @@ pub(crate) fn source_row_fields(
     source_fields(source, scope, catalog, user_functions, &[], None)
 }
 
+/// The fields of the rows that a `*` over `source` returns.
+pub(crate) fn star_row_fields(
+    source: &QuerySource,
+    scope: &HashMap<String, Vec<FieldSchema>>,
+    catalog: &Catalog,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+) -> Result<Vec<FieldSchema>, CassieError> {
+    source_row_fields(source, scope, catalog, user_functions).map(hide_shadowed_identity)
+}
+
 /// The positions of the row identities among the output columns `names` of the
 /// derived table `source`. Its rows hold them as `_id`, whatever they are called.
 pub(super) fn identities(

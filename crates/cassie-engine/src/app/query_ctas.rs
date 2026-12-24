@@ -3,8 +3,8 @@ use std::mem::size_of;
 
 use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::sql::ast::{
-    CreateTableAsClause, CreateTableStatement, FieldDefinition, ParsedStatement,
-    SessionObjectStatement,
+    CreateTableAsClause, CreateTableStatement, FieldDefinition, InsertSource, ParsedStatement,
+    QuerySource, SelectStatement, SessionObjectStatement,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -162,8 +162,7 @@ impl Cassie {
                     (controls, authority),
                 )?
             } else {
-                let insert_sql = format!("INSERT INTO {} {}", target.table, as_query.query.raw_sql);
-                let insert = self.parse_statement_for_session(Some(session), &insert_sql)?;
+                let insert = self.ctas_insert(session, target, &as_query.query)?;
                 let inserted = self.execute_bound_statement_for_operation(
                     session,
                     insert.clone(),
@@ -179,6 +178,32 @@ impl Cassie {
         };
 
         command_result(&format!("SELECT {row_count}"), controls)
+    }
+
+    /// The `INSERT` that fills the new table. The text of an `INSERT` does not
+    /// read `WITH` or parentheses, so a query goes over as it was parsed.
+    fn ctas_insert(
+        &self,
+        session: &CassieSession,
+        target: &CreateTableStatement,
+        query: &ParsedStatement,
+    ) -> Result<ParsedStatement, CassieError> {
+        let sql = format!("INSERT INTO {} {}", target.table, query.raw_sql);
+        let select = match &query.statement {
+            QueryStatement::Select(select) if !is_values_list(select, &query.raw_sql) => select,
+            _ => return self.parse_statement_for_session(Some(session), &sql),
+        };
+        let mut insert = self.parse_statement_for_session(
+            Some(session),
+            &format!("INSERT INTO {} SELECT 1", target.table),
+        )?;
+        if let QueryStatement::Insert(statement) = &mut insert.statement {
+            statement.source = InsertSource::Select(select.clone());
+            // As `WITH ... INSERT` does.
+            statement.ctes.clone_from(&select.ctes);
+        }
+        insert.raw_sql = sql;
+        Ok(insert)
     }
 
     fn ctas_target_fields(
@@ -328,6 +353,14 @@ impl Cassie {
         }
         Ok(inserted)
     }
+}
+
+/// Whether `sql` is a bare `VALUES` list, which `INSERT` reads as its rows.
+fn is_values_list(select: &SelectStatement, sql: &str) -> bool {
+    matches!(select.source, QuerySource::Values { .. })
+        && select.ctes.is_empty()
+        && select.set.is_none()
+        && !sql.starts_with('(')
 }
 
 fn command_result(

@@ -433,7 +433,7 @@ fn should_score_in_a_write_over_more_rows_than_fit_in_memory() {
     let deleted = run(
         &cassie,
         &session,
-        "DELETE FROM docs WHERE id = 14 AND search(body, 'runn*', 'query') RETURNING id",
+        "DELETE FROM docs WHERE id = 14 AND search(body, 'run*', 'query') RETURNING id",
     );
 
     // Assert

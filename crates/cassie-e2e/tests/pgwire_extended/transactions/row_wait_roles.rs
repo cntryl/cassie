@@ -2,11 +2,11 @@
 //! another transaction, as an administrator does.
 
 use crate::support_pgwire as wire;
+use crate::support_sql::test_root_password;
 use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture};
 use std::time::{Duration, Instant};
 
 const ROLE: &str = "row_writer";
-const PASSWORD: &str = "writer-secret";
 const REPEATABLE_READ: [&str; 2] = [
     "BEGIN ISOLATION LEVEL REPEATABLE READ",
     "SELECT count(*) FROM held",
@@ -49,14 +49,18 @@ struct Contended {
 impl Contended {
     async fn new(fixture: WireFixture) -> Self {
         let mut admin = fixture.connect().await;
+        let role = format!(
+            "CREATE ROLE {ROLE} LOGIN PASSWORD '{}'",
+            test_root_password()
+        );
         for sql in [
+            role.as_str(),
             "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
             "CREATE TABLE source (id INT PRIMARY KEY, v INT)",
             "INSERT INTO source VALUES (1, 9)",
             "CREATE SCHEMA app",
             "CREATE TABLE app.\"HeldRows\" (id INT PRIMARY KEY, v INT)",
             "INSERT INTO app.\"HeldRows\" VALUES (1, 1)",
-            "CREATE ROLE row_writer LOGIN PASSWORD 'writer-secret'",
             "GRANT CONNECT ON DATABASE postgres TO row_writer",
             "GRANT USAGE ON SCHEMA public TO row_writer",
             "GRANT USAGE ON SCHEMA app TO row_writer",
@@ -91,7 +95,7 @@ impl Contended {
         owner
             .rows(&format!("UPDATE {table} SET v = 100 WHERE id = 1"))
             .await;
-        let mut writer = self.fixture.connect_as(ROLE, PASSWORD).await;
+        let mut writer = self.fixture.connect_as(ROLE, test_root_password()).await;
         for sql in before {
             writer.rows(sql).await;
         }

@@ -304,23 +304,22 @@ fn should_describe_result_columns_through_object_identifier_values_casts() {
 }
 
 #[test]
-fn should_reject_order_ordinals_with_qualified_stars() {
+fn should_order_by_a_position_of_a_qualified_star() {
     // Arrange
     let fixture = sql_fixture(
         "issue-800-qualified-star-order-ordinal",
         &[
             "CREATE TABLE issue_800_star_ordinal_source (id BIGINT)",
-            "INSERT INTO issue_800_star_ordinal_source VALUES (1)",
+            "INSERT INTO issue_800_star_ordinal_source VALUES (2), (1)",
         ],
     );
 
     // Act
-    let error = fixture
-        .execute("SELECT source.* FROM issue_800_star_ordinal_source AS source ORDER BY 1")
-        .expect_err("the ordinal must not address an unexpanded wildcard slot");
+    let rows =
+        fixture.rows("SELECT source.* FROM issue_800_star_ordinal_source AS source ORDER BY 1");
 
     // Assert
-    assert!(error.to_string().contains("not supported with SELECT *"));
+    assert_eq!(rows, vec![vec![Value::Int64(1)], vec![Value::Int64(2)]]);
 }
 
 #[test]

@@ -171,9 +171,13 @@ pub(super) fn source_types(
     context: &BindingContext,
     parameter_types: &[i32],
 ) -> Result<ResultTypes, CassieError> {
+    let ctes = source
+        .query
+        .as_ref()
+        .map_or(&[][..], |query| query.ctes.as_slice());
     let types = ResultTypes::for_source_with_parameters(
         &QuerySource::SingleRow,
-        &[],
+        ctes,
         catalog,
         context,
         parameter_types,

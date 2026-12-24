@@ -583,10 +583,7 @@ impl Fold<'_, '_> {
                 kind => kind,
             };
             // `timestamptz[] || timestamp` is a `timestamptz[]`.
-            let Some(common) =
-                crate::executor::filter::temporal::arrays::common_type(&element, &kind)
-                    .or_else(|| cassie_binder::conditional::common_case_type(element, kind))
-            else {
+            let Some(common) = binder::common_element::concatenated(element, kind) else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };

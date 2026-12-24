@@ -1,5 +1,6 @@
 //! Array-producing expressions export native array summaries to surrounding sources.
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
+use crate::sql::binder::common_element;
 use crate::sql::{ast, binder, functions};
 use crate::types::DataType;
 
@@ -29,7 +30,8 @@ impl Fold<'_, '_> {
             for kind in types {
                 let left = i32::try_from(element.type_oid()).unwrap_or(705);
                 let right = i32::try_from(kind.type_oid()).unwrap_or(705);
-                let Some(common) = cassie_binder::conditional::common_case_type(element, kind)
+                let Some(common) =
+                    common_element::pair(element, kind, common_element::Use::Elements)
                 else {
                     self.occurrences.array_types(left, right)?;
                     return Ok(Some(Summary::unqualified()));

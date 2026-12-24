@@ -68,7 +68,7 @@ mod bytea_functions;
 mod character_comparison;
 #[path = "binder/comments.rs"]
 mod comments;
-mod common_element;
+pub(crate) mod common_element;
 #[path = "binder/extended_inference.rs"]
 mod extended_inference;
 mod power_coercion;

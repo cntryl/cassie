@@ -228,7 +228,7 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some((left, right)) = elements {
-            if let Some(element) = cassie_binder::conditional::common_case_type(left, right) {
+            if let Some(element) = common_element::concatenated(left, right) {
                 return Ok(Some(OutputType::fixed(DataType::Array(Box::new(element)))));
             }
         }

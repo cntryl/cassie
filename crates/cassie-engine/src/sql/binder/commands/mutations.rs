@@ -5,7 +5,7 @@
 //! source column under its qualified `relation.column` name; its expressions are
 //! validated against the target joined to that source.
 
-use super::super::boolean_bindings::row_image_fields;
+use super::super::boolean_bindings::{row_image_fields, source_types};
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
@@ -742,9 +742,9 @@ pub(in crate::sql::binder) fn bind_merge(
             } => bind_merge_insert(
                 columns,
                 values.as_mut(),
-                &schema,
-                &table,
-                &scope,
+                (&schema, &table),
+                // A source row without a target row has no column of the target.
+                &source_types(&statement.source, catalog, context, &[])?,
                 catalog,
                 context,
             )?,
@@ -768,9 +768,8 @@ pub(in crate::sql::binder) fn bind_merge(
 fn bind_merge_insert(
     columns: &mut [String],
     values: Option<&mut Vec<Expr>>,
-    schema: &CollectionSchema,
-    table: &str,
-    scope: &JoinedScope,
+    (schema, table): (&CollectionSchema, &str),
+    source: &ResultTypes,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
@@ -820,7 +819,7 @@ fn bind_merge_insert(
         });
         super::super::boolean_contexts::validate_value(
             value,
-            &scope.types,
+            source,
             expected.as_ref(),
             catalog,
             context,

@@ -12,7 +12,7 @@ use crate::types::DataType;
 
 /// What becomes of an array that is constructed.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Use {
+pub(crate) enum Use {
     /// Its elements are read. A `char` value beside a `text` value is a text
     /// without its trailing blanks.
     Elements,
@@ -56,7 +56,8 @@ pub(super) fn array_of(mut element: DataType) -> DataType {
     DataType::Array(Box::new(element))
 }
 
-fn pair(left: DataType, right: DataType, usage: Use) -> Option<DataType> {
+/// The type that two elements of the types `left` and `right` have in common.
+pub(crate) fn pair(left: DataType, right: DataType, usage: Use) -> Option<DataType> {
     if left == right {
         return Some(left);
     }
@@ -79,8 +80,18 @@ fn pair(left: DataType, right: DataType, usage: Use) -> Option<DataType> {
         return Some(bare);
     }
     if is_bit_string(&left) && is_bit_string(&right) {
-        return Some(DataType::Extended(ExtendedType::VarBit { length: None }));
+        // Here too each type casts to the other.
+        return Some(bare);
     }
+    if is_network(&left) && is_network(&right) {
+        return Some(DataType::Extended(ExtendedType::Inet));
+    }
+    concatenated(left, right)
+}
+
+/// The element type of `left || right`, where one is an array of its type and
+/// the other an array or an element.
+pub(crate) fn concatenated(left: DataType, right: DataType) -> Option<DataType> {
     arrays::common_type(&left, &right)
         .or_else(|| cassie_binder::conditional::common_case_type(left, right))
 }
@@ -118,6 +129,13 @@ fn is_bit_string(kind: &DataType) -> bool {
     matches!(
         kind.flattened(),
         DataType::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. })
+    )
+}
+
+fn is_network(kind: &DataType) -> bool {
+    matches!(
+        kind.flattened(),
+        DataType::Extended(ExtendedType::Inet | ExtendedType::Cidr)
     )
 }
 

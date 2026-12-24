@@ -135,7 +135,6 @@ fn validate_bound_select_references(
     scope: super::references::ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     validate_projection_references(&select.projection, known_fields, scope)?;
-    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
     validate_expression_references(
         select.filter.as_ref(),
         known_fields,
@@ -164,6 +163,8 @@ fn validate_bound_select_references(
     )?;
     super::pagination_references::validate(select, known_fields, projection_aliases)?;
     validate_order_by_references(&select.order, known_fields, projection_aliases, scope)?;
+    // Grouping is checked once every name is known, so an unknown one is 42703.
+    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
     validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
     Ok(())
 }

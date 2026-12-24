@@ -160,7 +160,9 @@ pub(super) fn validate_order_by_references(
     scope: ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     for item in order {
-        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, true, scope)?;
+        // Only a bare name sorts by an output. In an expression it is a column.
+        let bare = matches!(item.expr, Expr::Column(_));
+        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, bare, scope)?;
     }
     Ok(())
 }

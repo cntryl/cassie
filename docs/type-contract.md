@@ -537,7 +537,9 @@ The code and its regressions are authored; they have not been compiled or execut
     an otherwise equal pair yields NULL, as `ROW(...) = ROW(...)` does;
   - in `ORDER BY` and `GROUP BY` a bare name that matches an output alias is that output
     column, even when it is also the table's name; `DISTINCT ON` still reports `0A000`. A
-    whole-row name inside a window's arguments, `PARTITION BY` or `ORDER BY` is `0A000`;
+    whole-row name inside a window's arguments, `PARTITION BY` or `ORDER BY` is `0A000`.
+    Inside an `ORDER BY` expression a name is never an output column: it is a column of the
+    `FROM` items or else of an enclosing query, and `42703` when neither has it;
   - the alias of a derived table is its row: `SELECT x FROM (SELECT a, b FROM t) x` returns
     the record `(a,b)`, whose fields are `a` and `b`. A derived column named like the alias
     wins;

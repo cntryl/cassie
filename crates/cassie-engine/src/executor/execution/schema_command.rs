@@ -662,7 +662,8 @@ fn alter_table_add_constraint(
             {
                 return Err(QueryError::General(message));
             }
-            schema_constraint_helpers::name_foreign_keys(table, &existing, &mut additions)?;
+            schema_constraint_helpers::reject_second_unique(table, &existing, &additions)?;
+            schema_constraint_helpers::name_constraints(table, &existing, &mut additions)?;
             cassie.validate_existing_check_and_not_null_rows(table, &additions)?;
             cassie.validate_existing_foreign_key_rows(table, &additions)?;
             let attached_index_name =
@@ -850,7 +851,7 @@ fn alter_table_drop_column(
     // column's storage strategy and compression method.
     super::column_storage_command::reset_column_storage(cassie, table, field)?;
     unregister_indexes_on_column(cassie, table, field);
-    schema_foreign_keys::drop_foreign_keys_on_column(cassie, table, field)?;
+    schema_foreign_keys::drop_column_rules(cassie, table, field)?;
     cassie
         .bump_schema_epoch_and_invalidate_query_cache()
         .map_err(QueryError::from)?;

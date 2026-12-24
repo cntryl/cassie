@@ -155,9 +155,9 @@ fn reject_unverifiable_legacy_default(
     Ok(())
 }
 
-/// The table's constraints with those of the added column, whose foreign keys
-/// are named. The column's own records are left out of the naming, so that a
-/// resumed statement gives its keys the names that it gave them before.
+/// The table's constraints with those of the added column, whose CHECKs and
+/// foreign keys are named. The column's own records are left out of the naming,
+/// so that a resumed statement gives them the names that it gave them before.
 fn merged_column_constraints(
     cassie: &Cassie,
     context: &AddColumnContext<'_>,
@@ -173,8 +173,11 @@ fn merged_column_constraints(
         })
         .cloned()
         .collect::<Vec<_>>();
+    // A CHECK stored for this column is this statement's own from an earlier
+    // run, or one left by a dropped column. Neither is kept beside the new ones.
+    cassie_ddl::constraint_lifecycle::clear_checks_on_column(context.column.field, &mut merged);
     let mut additions = context.column.constraints.to_vec();
-    super::schema_constraint_helpers::name_foreign_keys(
+    super::schema_constraint_helpers::name_constraints(
         context.table,
         &other_columns,
         &mut additions,

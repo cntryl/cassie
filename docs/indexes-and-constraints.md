@@ -557,6 +557,13 @@ Compatibility notes:
 - Primary key, unique, not-null, check, and default behavior should stay PostgreSQL-like for supported syntax.
 - Foreign key and generated-column behavior should be documented with explicit limits because Cassie is a projection/read-model database, not a full OLTP PostgreSQL replacement.
 
+CHECK constraints:
+
+- A column can have several CHECKs, declared on the column, as table constraints, by `ALTER TABLE ... ADD [CONSTRAINT name] CHECK` or by `ADD COLUMN`. Each one is listed and applied to every written row. An unnamed CHECK is called `<table>_<column>_check`, and a further one of the same column `<table>_<column>_check1`, `2` and so on. A declared name that another constraint of the table has is refused with `42710`. Names are compared without regard to case, also quoted ones.
+- `DROP CONSTRAINT` removes the named CHECK only. `DROP COLUMN` removes every CHECK of the column.
+- The first unnamed CHECK of a column is named after the current table and column names, so a rename changes its name, where PostgreSQL keeps it.
+- A column holds one UNIQUE constraint. In `CREATE TABLE`, a repeated one is the same constraint under its first name, as in PostgreSQL. `ALTER TABLE ... ADD CONSTRAINT name UNIQUE` on a column that has one under another name is refused with `0A000`, where PostgreSQL adds a second constraint.
+
 Multi-column UNIQUE constraints:
 
 - `UNIQUE (a, b)` and `CONSTRAINT name UNIQUE (a, b)` reject a row only when the whole tuple `(a, b)` already exists. A row that shares only one of the columns is accepted, and a tuple that contains a NULL never conflicts. An unnamed constraint is named `<table>_<a>_<b>_key`, as in PostgreSQL.

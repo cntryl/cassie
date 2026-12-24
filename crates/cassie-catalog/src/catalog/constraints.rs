@@ -1,6 +1,6 @@
 pub use cassie_core::catalog::declarations::{IdentityGeneration, UniqueNullPolicy};
 pub use cassie_sql::declarations::{
-    generated_constraint_name, merge_constraint_set, name_new_foreign_keys, ConstraintOperator,
+    generated_constraint_name, merge_constraint_set, name_new_constraints, ConstraintOperator,
     DefaultSequenceOwnership, NotNullOwnership,
 };
 pub type ConstraintCheck =

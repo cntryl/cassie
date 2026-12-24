@@ -317,6 +317,34 @@ impl<A> FieldConstraint<A> {
             .unwrap_or_else(|| generated_constraint_name(collection, &self.field, "FOREIGN KEY"))
     }
 
+    #[must_use]
+    pub fn check_constraint_name(&self, collection: &str) -> String {
+        self.check_name
+            .clone()
+            .unwrap_or_else(|| generated_constraint_name(collection, &self.field, "CHECK"))
+    }
+
+    /// Whether a constraint of this record goes by `name`.
+    fn holds_name(&self, collection: &str, name: &str) -> bool {
+        let check = self
+            .check
+            .is_some()
+            .then(|| self.check_constraint_name(collection));
+        let key = self
+            .references_table
+            .is_some()
+            .then(|| self.foreign_key_constraint_name(collection));
+        [
+            self.primary_key_name.clone(),
+            self.unique_name.clone(),
+            check,
+            key,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|held| held.eq_ignore_ascii_case(name))
+    }
+
     pub fn clear_foreign_key(&mut self) {
         self.references_table = None;
         self.references_field = None;
@@ -397,13 +425,14 @@ fn unique_name<A>(collection: &str, constraint: &FieldConstraint<A>) -> String {
 }
 
 /// Adds what `additions` declare to the record of each column. A record holds
-/// one foreign key, so a further key of a column gets a record of its own,
-/// after the first record, which keeps what else the column declares.
+/// one CHECK and one foreign key, so a further one of a column gets a record of
+/// its own, after the first record, which keeps what else the column declares.
 pub fn merge_constraint_set<A>(
     existing: &mut Vec<FieldConstraint<A>>,
     additions: impl IntoIterator<Item = FieldConstraint<A>>,
 ) {
     for mut addition in additions {
+        let further_check = take_further_check(existing, &mut addition);
         let further_key = take_further_foreign_key(existing, &mut addition);
         if is_constraint_populated(&addition) {
             if let Some(current) = existing
@@ -415,8 +444,29 @@ pub fn merge_constraint_set<A>(
                 existing.push(addition);
             }
         }
+        existing.extend(further_check);
         existing.extend(further_key);
     }
+}
+
+/// Takes the CHECK out of `addition` when its column has one already, as a
+/// record of its own. Two checks with the same rule stay two.
+fn take_further_check<A>(
+    existing: &[FieldConstraint<A>],
+    addition: &mut FieldConstraint<A>,
+) -> Option<FieldConstraint<A>> {
+    addition.check.as_ref()?;
+    if !existing
+        .iter()
+        .any(|entry| entry.check.is_some() && same_column(entry, addition))
+    {
+        return None;
+    }
+    let mut further = FieldConstraint::new(addition.field.clone());
+    further.definition_semantics_version = addition.definition_semantics_version;
+    further.check = addition.check.take();
+    further.check_name = addition.check_name.take();
+    Some(further)
 }
 
 /// Takes the foreign key out of `addition` when its column has one already, as
@@ -447,14 +497,60 @@ fn take_further_foreign_key<A>(
     Some(further)
 }
 
-/// Names the foreign keys that `additions` bring to the table `collection` with
-/// the `existing` constraints, before the two are merged. No two keys of a
-/// table share a name: an unnamed key whose generated name is taken gets a
-/// numbered one, which is stored with it.
+/// Names the CHECKs and foreign keys that `additions` bring to the table
+/// `collection` with the `existing` constraints, before the two are merged. An
+/// unnamed one whose generated name is taken gets a numbered one, which is
+/// stored with it.
 ///
 /// # Errors
-/// Returns a declared name that another key of the table has.
-pub fn name_new_foreign_keys<A>(
+/// Returns a declared name that is taken: for a CHECK by any constraint of the
+/// table, for a foreign key by another foreign key.
+pub fn name_new_constraints<A>(
+    collection: &str,
+    existing: &[FieldConstraint<A>],
+    additions: &mut [FieldConstraint<A>],
+) -> Result<(), String> {
+    name_new_foreign_keys(collection, existing, additions)?;
+    name_new_checks(collection, existing, additions)
+}
+
+fn name_new_checks<A>(
+    collection: &str,
+    existing: &[FieldConstraint<A>],
+    additions: &mut [FieldConstraint<A>],
+) -> Result<(), String> {
+    for index in 0..additions.len() {
+        let (earlier, rest) = additions.split_at_mut(index);
+        let Some(addition) = rest.first_mut() else {
+            break;
+        };
+        if addition.check.is_none() {
+            continue;
+        }
+        let taken = |name: &str| {
+            existing
+                .iter()
+                .chain(earlier.iter())
+                .any(|entry| entry.holds_name(collection, name))
+        };
+        if let Some(name) = &addition.check_name {
+            if taken(name) {
+                return Err(name.clone());
+            }
+            continue;
+        }
+        let generated = generated_constraint_name(collection, &addition.field, "CHECK");
+        if taken(&generated) {
+            // A record holds at most four names, so one of these is free.
+            addition.check_name = (1..=(existing.len() + index) * 4)
+                .map(|number| format!("{generated}{number}"))
+                .find(|name| !taken(name));
+        }
+    }
+    Ok(())
+}
+
+fn name_new_foreign_keys<A>(
     collection: &str,
     existing: &[FieldConstraint<A>],
     additions: &mut [FieldConstraint<A>],
@@ -552,7 +648,8 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
     if next.primary_key_ordinal.is_some() {
         existing.primary_key_ordinal = next.primary_key_ordinal;
     }
-    if next.unique_name.is_some() {
+    // A column holds one UNIQUE constraint, which keeps the name it has.
+    if existing.unique_name.is_none() {
         existing.unique_name = next.unique_name;
     }
     if next.unique_ordinal.is_some() {

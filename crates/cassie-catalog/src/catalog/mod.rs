@@ -62,7 +62,7 @@ pub use consistency::{
     ProjectionManifestRowHashSummary, ProjectionVerificationManifest,
 };
 pub use constraints::{
-    generated_constraint_name, merge_constraint_set, name_new_foreign_keys, ConstraintCheck,
+    generated_constraint_name, merge_constraint_set, name_new_constraints, ConstraintCheck,
     ConstraintOperator, DefaultSequenceOwnership, FieldConstraint, IdentityGeneration,
     NotNullOwnership, UniqueNullPolicy,
 };

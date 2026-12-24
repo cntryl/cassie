@@ -7,14 +7,14 @@ pub(super) fn name_composite_primary_key(table: &str, additions: &mut [FieldCons
     ddl::assign_composite_primary_key_name(table, additions);
 }
 
-/// Names the foreign keys that a statement adds to `table`, and refuses a name
-/// that another key of the table has (`42710`).
-pub(in crate::executor::execution) fn name_foreign_keys(
+/// Names the CHECKs and foreign keys that a statement adds to `table`, and
+/// refuses a declared name that is taken (`42710`).
+pub(in crate::executor::execution) fn name_constraints(
     table: &str,
     existing: &[FieldConstraint],
     additions: &mut [FieldConstraint],
 ) -> Result<(), QueryError> {
-    crate::catalog::name_new_foreign_keys(table, existing, additions).map_err(|name| {
+    crate::catalog::name_new_constraints(table, existing, additions).map_err(|name| {
         let relation = crate::catalog::local_name(table);
         cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
             "42710",
@@ -22,6 +22,49 @@ pub(in crate::executor::execution) fn name_foreign_keys(
         ))
         .into()
     })
+}
+
+/// Refuses a second UNIQUE constraint on a column (`0A000`): the record of the
+/// column holds one, and a second would only rename it.
+pub(super) fn reject_second_unique(
+    table: &str,
+    existing: &[FieldConstraint],
+    additions: &[FieldConstraint],
+) -> Result<(), QueryError> {
+    for addition in additions
+        .iter()
+        .filter(|addition| addition.unique && !addition.primary_key)
+    {
+        let added = addition.unique_constraint_name(table);
+        // A primary key column holds a UNIQUE constraint when one has a name.
+        let held = existing
+            .iter()
+            .filter(|entry| {
+                entry.unique
+                    && (!entry.primary_key || entry.unique_name.is_some())
+                    && crate::sql::ColumnIdentifierPath::same_stored_field(
+                        &entry.field,
+                        &addition.field,
+                    )
+            })
+            .map(|entry| {
+                entry.unique_name.clone().unwrap_or_else(|| {
+                    crate::catalog::generated_constraint_name(table, &entry.field, "UNIQUE")
+                })
+            })
+            .find(|held| !held.eq_ignore_ascii_case(&added));
+        if let Some(held) = held {
+            return Err(cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
+                "0A000",
+                format!(
+                    "column \"{}\" already has the UNIQUE constraint \"{held}\": a second UNIQUE constraint on one column is not supported",
+                    addition.field
+                ),
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn validate_constraint_index_attachment(

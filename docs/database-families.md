@@ -154,6 +154,9 @@ prepares the catalog. Final publication validates the exact staged physical
 family and commits the durable owner, imported allocator boundary, and schema
 epoch together. Cassie installs that database's live records and invalidates
 query caches under the catalog publication guard.
+Restore writes the staged entries in commits of at most 5,000 entries or 1 MiB;
+a larger entry has a commit of its own. After an error the session accepts no
+more data and can only be aborted.
 Abort uses Midge's discard-unflushed drop for the unpublished staging family
 and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
 for finite witnesses and explicit deployment boundaries.

@@ -512,15 +512,15 @@ impl Midge {
     pub fn write_staged_database_entries(
         &self,
         staged: &StagedDatabaseFamily,
-        entries: &[(Vec<u8>, Vec<u8>)],
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), CassieError> {
         if entries.is_empty() {
             return Ok(());
         }
+        super::check_document_write_storage_failure_injection()?;
         let mut tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadWrite)?;
         for (key, value) in entries {
-            tx.put(key.clone(), value.clone(), None)
-                .map_err(CassieError::from)?;
+            tx.put(key, value, None).map_err(CassieError::from)?;
         }
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)

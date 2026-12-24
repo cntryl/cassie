@@ -8,6 +8,7 @@ use cassie_runtime::CassieError;
 use cassie_storage::adapter::StagedDatabaseFamily;
 
 mod restore_publication;
+mod staged_writes;
 
 /// Legacy image version emitted for a v1 storage layout.
 pub const DATABASE_IMAGE_VERSION: u16 = 1;
@@ -61,6 +62,8 @@ enum RestorePhase {
     Catalog,
     Data,
     Footer,
+    /// A frame was refused or its data could not be written. Only `abort` is left.
+    Failed,
     Closed,
 }
 
@@ -263,6 +266,7 @@ pub struct DatabaseRestoreSession {
     phase: RestorePhase,
     header: Option<DatabaseImageHeader>,
     catalog_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    writes: staged_writes::StagedWrites,
     hasher: Sha256,
     catalog_count: u64,
     data_count: u64,
@@ -274,66 +278,89 @@ impl DatabaseRestoreSession {
     /// # Errors
     ///
     /// Returns an error for malformed, truncated, incompatible, or corrupt
-    /// frames. An error leaves the staged target invisible and abortable.
+    /// frames, and when staged data cannot be written. An error leaves the
+    /// staged target invisible, and the session can only be aborted.
     pub fn push_chunk(&mut self, chunk: &[u8]) -> Result<(), CassieError> {
-        if matches!(self.phase, RestorePhase::Closed) {
-            return Err(CassieError::Execution(
-                "database restore session is already closed".to_string(),
-            ));
+        match self.phase {
+            RestorePhase::Closed => {
+                return Err(CassieError::Execution(
+                    "database restore session is already closed".to_string(),
+                ))
+            }
+            RestorePhase::Failed => {
+                return Err(CassieError::Execution(
+                    "database restore failed; abort it and begin a new restore".to_string(),
+                ))
+            }
+            _ => {}
         }
-        self.input.extend_from_slice(chunk);
+        let mut input = std::mem::take(&mut self.input);
+        input.extend_from_slice(chunk);
+        match self.accept_frames(&input) {
+            Ok(accepted) => {
+                input.drain(..accepted);
+                self.input = input;
+                Ok(())
+            }
+            Err(error) => {
+                self.phase = RestorePhase::Failed;
+                Err(error)
+            }
+        }
+    }
+
+    /// Accepts each complete frame of `input` and returns the bytes they take.
+    fn accept_frames(&mut self, input: &[u8]) -> Result<usize, CassieError> {
+        let mut rest = input;
         loop {
             if matches!(self.phase, RestorePhase::Magic) {
-                if self.input.len() < DATABASE_IMAGE_MAGIC.len() {
-                    return Ok(());
-                }
-                if self.input[..DATABASE_IMAGE_MAGIC.len()] != *DATABASE_IMAGE_MAGIC {
+                let Some((magic, frames)) = rest.split_at_checked(DATABASE_IMAGE_MAGIC.len())
+                else {
+                    break;
+                };
+                if magic != DATABASE_IMAGE_MAGIC {
                     return Err(CassieError::Parse(
                         "invalid database image magic".to_string(),
                     ));
                 }
-                self.input.drain(..DATABASE_IMAGE_MAGIC.len());
+                rest = frames;
                 self.phase = RestorePhase::Header;
             }
             if matches!(self.phase, RestorePhase::Footer) {
-                return if self.input.is_empty() {
-                    Ok(())
-                } else {
-                    Err(CassieError::Parse(
-                        "database image contains data after footer".to_string(),
-                    ))
-                };
+                if rest.is_empty() {
+                    break;
+                }
+                return Err(CassieError::Parse(
+                    "database image contains data after footer".to_string(),
+                ));
             }
-            if self.input.len() < 4 {
-                return Ok(());
-            }
-            let body_len =
-                u32::from_be_bytes(self.input[..4].try_into().map_err(|_| {
-                    CassieError::Parse("invalid database image frame length".into())
-                })?) as usize;
-            if body_len == 0 || body_len > MAX_IMAGE_FRAME_BYTES {
+            let Some((length, frames)) = rest.split_first_chunk::<4>() else {
+                break;
+            };
+            let length = u32::from_be_bytes(*length) as usize;
+            if length == 0 || length > MAX_IMAGE_FRAME_BYTES {
                 return Err(CassieError::Parse(
                     "database image frame length is invalid".to_string(),
                 ));
             }
-            if self.input.len() < body_len.saturating_add(4) {
-                return Ok(());
-            }
-            let body = self.input[4..4 + body_len].to_vec();
-            self.input.drain(..4 + body_len);
-            let tag = body[0];
-            let payload = &body[1..];
-            match tag {
-                FRAME_HEADER => self.accept_header(payload)?,
-                FRAME_CATALOG => self.accept_catalog(payload)?,
-                FRAME_DATA => self.accept_data(payload)?,
-                FRAME_FOOTER => self.accept_footer(payload)?,
-                _ => {
-                    return Err(CassieError::Parse(
-                        "unknown database image frame".to_string(),
-                    ))
-                }
-            }
+            let Some((body, frames)) = frames.split_at_checked(length) else {
+                break;
+            };
+            self.accept_frame(body[0], &body[1..])?;
+            rest = frames;
+        }
+        Ok(input.len() - rest.len())
+    }
+
+    fn accept_frame(&mut self, tag: u8, payload: &[u8]) -> Result<(), CassieError> {
+        match tag {
+            FRAME_HEADER => self.accept_header(payload),
+            FRAME_CATALOG => self.accept_catalog(payload),
+            FRAME_DATA => self.accept_data(payload),
+            FRAME_FOOTER => self.accept_footer(payload),
+            _ => Err(CassieError::Parse(
+                "unknown database image frame".to_string(),
+            )),
         }
     }
 
@@ -459,23 +486,20 @@ impl DatabaseRestoreSession {
             ));
         }
         let (key, value) = decode_entry_frame(payload)?;
-        let staged = self.staged.as_ref().ok_or_else(|| {
-            CassieError::Parse("database image data appeared before a valid header".to_string())
-        })?;
+        self.hasher
+            .update(frame_integrity_bytes(FRAME_DATA, &key, &value));
+        self.data_count = self.data_count.saturating_add(1);
+        self.phase = RestorePhase::Data;
         if !cassie_storage::adapter::graph_catalog_entries::is_clone_excluded_identity_entry(&key) {
+            let staged = staged_family(self.staged.as_ref())?;
             let stored = cassie_storage::adapter::rewrite_database_data_entry(
                 &key,
                 &value,
                 &staged.metadata.name,
             )?;
-            self.cassie
-                .midge
-                .write_staged_database_entries(staged, &[(key.clone(), stored)])?;
+            self.writes
+                .push(&self.cassie.midge, staged, (key, stored))?;
         }
-        self.hasher
-            .update(frame_integrity_bytes(FRAME_DATA, &key, &value));
-        self.data_count = self.data_count.saturating_add(1);
-        self.phase = RestorePhase::Data;
         Ok(())
     }
 
@@ -496,9 +520,19 @@ impl DatabaseRestoreSession {
                 "database image checksum or entry count mismatch".to_string(),
             ));
         }
+        self.writes
+            .flush(&self.cassie.midge, staged_family(self.staged.as_ref())?)?;
         self.phase = RestorePhase::Footer;
         Ok(())
     }
+}
+
+fn staged_family(
+    staged: Option<&StagedDatabaseFamily>,
+) -> Result<&StagedDatabaseFamily, CassieError> {
+    staged.ok_or_else(|| {
+        CassieError::Execution("database restore staging is unavailable".to_string())
+    })
 }
 
 impl Drop for DatabaseRestoreSession {
@@ -569,6 +603,7 @@ impl Cassie {
             phase: RestorePhase::Magic,
             header: None,
             catalog_entries: Vec::new(),
+            writes: staged_writes::StagedWrites::default(),
             hasher: Sha256::new(),
             catalog_count: 0,
             data_count: 0,
@@ -647,3 +682,7 @@ mod compatibility_tests;
 #[cfg(test)]
 #[path = "database_images/publication_tests.rs"]
 pub(super) mod publication_tests;
+
+#[cfg(test)]
+#[path = "database_images/staged_write_tests.rs"]
+mod staged_write_tests;

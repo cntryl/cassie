@@ -194,3 +194,61 @@ fn should_give_each_repeated_cte_column_its_own_values() {
     assert_eq!(listed, vec![ints(&[1, 2, 3])]);
     assert_eq!(reread, vec![ints(&[1, 2, 3])]);
 }
+
+#[test]
+fn should_read_repeated_names_of_a_with_query_through_a_list() {
+    // Arrange
+    let fixture = sql_fixture("issue-2107-reread", REPEATED_SETUP);
+    fixture.rows("INSERT INTO p1 VALUES (5, 6)");
+
+    // Act
+    let short = fixture.rows("WITH w AS (SELECT k, k FROM p1) SELECT a FROM w q(a) ORDER BY a");
+    let filtered =
+        fixture.rows("WITH w AS (SELECT k, k FROM p1) SELECT a, b FROM w q(a, b) WHERE a = 5");
+    let grouped = fixture
+        .rows("WITH w AS (SELECT k, c AS k FROM p1) SELECT b, count(*) FROM w q(a, b) GROUP BY b ORDER BY b");
+    let starred = fixture
+        .rows("WITH w AS (SELECT * FROM p1 JOIN p2 ON p2.k = p1.c) SELECT * FROM w q(a, b, c, d)");
+    let derived = fixture
+        .rows("WITH w AS (SELECT k, c AS k FROM p1) SELECT a, b FROM (SELECT * FROM w) z(a, b) ORDER BY a");
+
+    // Assert
+    assert_eq!(short, vec![ints(&[1]), ints(&[5])]);
+    assert_eq!(filtered, vec![ints(&[5, 5])]);
+    assert_eq!(grouped, vec![ints(&[2, 1]), ints(&[6, 1])]);
+    assert_eq!(starred, vec![ints(&[1, 2, 2, 3])]);
+    assert_eq!(derived, vec![ints(&[1, 2]), ints(&[5, 6])]);
+}
+
+#[test]
+fn should_keep_table_names_in_the_whole_row_given_a_column_list() {
+    // Arrange
+    let fixture = sql_fixture("issue-2113-whole-row", IDENTITY_SETUP);
+    let row = "to_jsonb(x) ->> 'k', to_jsonb(x) ->> 'u'";
+    let text = |value: &str| Value::String(value.to_owned());
+
+    // Act
+    let short = fixture.rows(&format!("SELECT {row} FROM n1 x(a) WHERE a = 1"));
+    let full = fixture.rows(&format!("SELECT {row} FROM n1 x(a, b) WHERE b = 8"));
+
+    // Assert
+    assert_eq!(short, vec![vec![text("1"), text("7")]]);
+    assert_eq!(full, vec![vec![text("2"), text("8")]]);
+}
+
+#[test]
+fn should_keep_the_type_of_a_listed_id_beside_a_join() {
+    // Arrange
+    let fixture = sql_fixture("issue-2110-listed-id", IDENTITY_SETUP);
+
+    // Act
+    let joined = fixture.rows("SELECT id, email FROM n1 x(id, b) JOIN i1 o(n, email) ON o.n = x.b");
+    let compared = fixture.rows("SELECT o.email FROM n1 x(id, b) JOIN i1 o(n, email) ON id = 1");
+
+    // Assert
+    assert_eq!(
+        joined,
+        vec![vec![Value::Int64(1), Value::String("ann".to_owned())]]
+    );
+    assert_eq!(compared, vec![vec![Value::String("ann".to_owned())]]);
+}

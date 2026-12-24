@@ -43,9 +43,14 @@ fn shadows(source: &QuerySource, name: &str) -> bool {
         QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
             ColumnIdentifierPath::parse(alias).is_ok_and(|path| path.declared_name() == name)
         }
-        QuerySource::Collection(path) => {
-            crate::catalog::local_name(path).eq_ignore_ascii_case(name)
-        }
+        // Tables whose names differ only in case are different relations.
+        QuerySource::Collection(path) => path.local_component().is_some_and(|table| {
+            table.value() == name
+                // An unquoted spelling folds to lower case.
+                || (!table.is_delimited()
+                    && table.value().eq_ignore_ascii_case(name)
+                    && !name.bytes().any(|byte| byte.is_ascii_uppercase()))
+        }),
         QuerySource::Cte(alias) | QuerySource::TableFunction { name: alias, .. } => {
             alias.eq_ignore_ascii_case(name)
         }

@@ -387,7 +387,7 @@ pub(crate) fn bind_with_outer_ctes(
     statement: ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    outer_ctes: &HashMap<String, Vec<String>>,
+    outer_ctes: &HashMap<String, Vec<FieldSchema>>,
     outer_fields: &HashSet<String>,
 ) -> Result<BoundStatement, CassieError> {
     let outer_ctes = outer_ctes
@@ -396,15 +396,8 @@ pub(crate) fn bind_with_outer_ctes(
             (
                 name.clone(),
                 CteBinding {
-                    visible: fields.clone(),
-                    row_fields: fields
-                        .iter()
-                        .map(|name| FieldSchema {
-                            name: name.clone(),
-                            data_type: DataType::Text,
-                            nullable: true,
-                        })
-                        .collect(),
+                    visible: fields.iter().map(|field| field.name.clone()).collect(),
+                    row_fields: fields.clone(),
                     identities: Vec::new(),
                 },
             )

@@ -175,6 +175,12 @@ fn holds_identity_alone(
 ) -> bool {
     match source {
         ast::QuerySource::Aliased { source, .. } if with_query(source, ctes).is_some() => false,
+        // A list that names a column `id` declares one.
+        ast::QuerySource::Aliased { column_aliases, .. }
+            if column_aliases.iter().any(|name| name == "id") =>
+        {
+            false
+        }
         ast::QuerySource::Aliased { source, .. } => matches!(
             source.as_ref(),
             ast::QuerySource::Collection(name)

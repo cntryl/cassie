@@ -198,7 +198,11 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
         relation.path[start..]
             .iter()
             .zip(qualifier)
-            .all(|(own, written)| own.eq_ignore_ascii_case(written.value()))
+            .all(|(own, written)| {
+                // Only an unquoted spelling may differ in case.
+                own == written.value()
+                    || (!written.is_delimited() && own.eq_ignore_ascii_case(written.value()))
+            })
     });
     // An unquoted spelling of another case still finds the only table it can
     // mean, as it did before.

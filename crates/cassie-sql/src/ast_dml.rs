@@ -77,6 +77,10 @@ pub struct MutationSourceField {
     pub qualifier: String,
     pub column: String,
     pub data_type: cassie_core::types::DataType,
+    /// The row identity of a stored source table, which only a reference to it
+    /// reads: no `*` lists it and no bare name means it.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 impl MutationSourceField {

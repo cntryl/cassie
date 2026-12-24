@@ -103,7 +103,7 @@ const JOINS: [(&str, &str, &str); 7] = [
 
 /// Subqueries that name a quoted relation around them, and a quoted relation of
 /// their own.
-const SUBQUERIES: [(&str, &str, &str); 7] = [
+const SUBQUERIES: [(&str, &str, &str); 9] = [
     (
         "UPDATE source t SET v = (SELECT count(*) FROM other x WHERE x.sid <= \"N\".source_id) \
          FROM note AS \"N\" WHERE \"N\".source_id = t.id RETURNING t.id, t.v",
@@ -147,6 +147,18 @@ const SUBQUERIES: [(&str, &str, &str); 7] = [
          SET (v) = (SELECT \"X\".id FROM other AS \"X\" WHERE \"X\".sid = source.id) RETURNING v",
         "10",
         "1=10 3=300",
+    ),
+    (
+        "UPDATE source SET (v) = (SELECT source.id * length(\"Source\".body) \
+         FROM note AS \"Source\" WHERE \"Source\".source_id = source.id)",
+        "",
+        "1=1 3=6",
+    ),
+    (
+        "UPDATE \"Held\" AS held SET (v) = (SELECT held.id * 100 FROM note AS \"Held\" \
+         WHERE \"Held\".source_id = held.id) RETURNING held.id, v",
+        "1,100 3,300",
+        "1=100 3=300",
     ),
 ];
 

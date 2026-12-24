@@ -154,6 +154,29 @@ fn conflict_filter_holds(
     .is_true()
 }
 
+/// What one `SET (...) = (SELECT ...)` returns for the row. It runs once for
+/// the statement when it takes nothing from the rows.
+fn row_values(
+    context: &InsertExecutionContext<'_>,
+    scope: &super::super::dml_joined::ExecutionScope<'_>,
+    position: usize,
+    assignment: &crate::sql::ast::RowSubqueryAssignment,
+    outer: &BatchRow,
+) -> Result<super::SharedValues, QueryError> {
+    if let Some(Some(values)) = context.run_once.rows.borrow().get(&position) {
+        return Ok(std::rc::Rc::clone(values));
+    }
+    let values = std::rc::Rc::new(super::super::dml_row_subquery::evaluate_row_subquery(
+        scope, assignment, outer,
+    )?);
+    let mut run_once = context.run_once.rows.borrow_mut();
+    run_once.entry(position).or_insert_with(|| {
+        action::takes_nothing_from_rows(context, &assignment.query)
+            .then(|| std::rc::Rc::clone(&values))
+    });
+    Ok(values)
+}
+
 /// Assigns each `SET (...) = (SELECT ...)` result into `payload`.
 fn apply_row_subqueries(
     context: &InsertExecutionContext<'_>,
@@ -166,11 +189,10 @@ fn apply_row_subqueries(
     }
     let children = dml_referential_actions::ChildRows::default();
     let scope = write_scope(context, &children);
-    for assignment in row_subqueries {
-        let mut values =
-            super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?;
-        for (column, value) in assignment.columns.iter().zip(values.take_values()) {
-            apply_update_value(payload, column, &value, context.schema, context.session)?;
+    for (position, assignment) in row_subqueries.iter().enumerate() {
+        let values = row_values(context, &scope, position, assignment, outer)?;
+        for (column, value) in assignment.columns.iter().zip(values.values()) {
+            apply_update_value(payload, column, value, context.schema, context.session)?;
         }
     }
     Ok(())
@@ -198,7 +220,7 @@ fn subquery_outer_row(
 }
 
 /// The conflicting row's payload with the `SET` assignments applied. Their
-/// subqueries read the data as it was when the statement began.
+/// subqueries read one view of the data, which a wait for a row renews.
 fn resolved_conflict_payload(
     context: &InsertExecutionContext<'_>,
     current: &serde_json::Value,

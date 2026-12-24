@@ -37,6 +37,22 @@ impl WireSession {
         wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await
     }
 
+    /// The SQLSTATE that preparing and describing `sql` reports, if any.
+    pub async fn prepare_error(&mut self, sql: &str) -> Option<String> {
+        wire::write_frames(
+            &mut self.writer,
+            vec![
+                wire::parse_frame("", sql),
+                wire::describe_statement_frame(""),
+                wire::sync_frame(),
+            ],
+        )
+        .await;
+        let frames =
+            wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await;
+        wire::error_code(&frames)
+    }
+
     /// # Panics
     /// Panics if any statement in the message reports an error.
     pub async fn rows(&mut self, sql: &str) -> Rows {

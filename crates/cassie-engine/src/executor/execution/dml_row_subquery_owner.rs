@@ -20,6 +20,10 @@ pub(in crate::executor::execution) struct OwnedAssignmentValues {
 }
 
 impl OwnedAssignmentValues {
+    pub(in crate::executor::execution) fn values(&self) -> &[Value] {
+        &self.values
+    }
+
     pub(in crate::executor::execution) fn take_values(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.values)
     }

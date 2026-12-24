@@ -218,10 +218,12 @@ fn catalog_source_declares(source: Option<&QuerySource>, name: &str, catalog: &C
             catalog_source_declares(Some(left.as_ref()), name, catalog)
                 || catalog_source_declares(Some(right.as_ref()), name, catalog)
         }
-        QuerySource::Subquery { select, .. } => select
-            .projection
-            .iter()
-            .any(|item| item.output_name().eq_ignore_ascii_case(name)),
+        QuerySource::Subquery { select, .. } => {
+            super::star_columns::declares(select, name, |relation| {
+                // A name of its own `WITH` list is not the table of that name.
+                select.ctes.is_empty() && catalog_source_declares(Some(relation), name, catalog)
+            })
+        }
         _ => false,
     }
 }

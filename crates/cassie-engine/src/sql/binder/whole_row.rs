@@ -15,6 +15,9 @@ use crate::types::composite::CompositeRef;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
+#[path = "whole_row_returning.rs"]
+mod returning;
+
 /// The table a single-table SELECT reads and the name its row is referenced by.
 struct RowScope {
     binding: String,
@@ -558,6 +561,7 @@ pub(super) fn rewrite(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    returning::rewrite(&mut statement.statement, catalog, context);
     let QueryStatement::Select(select) = &mut statement.statement else {
         return Ok(());
     };

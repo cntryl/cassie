@@ -54,8 +54,14 @@ mod utility_values;
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 
+#[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
+mod prepared_joined_unknown_columns;
+
 #[path = "pgwire_extended/mutations/write_table_functions.rs"]
 mod write_table_functions;
+
+#[path = "pgwire_extended/mutations/returning_whole_rows.rs"]
+mod returning_whole_rows;
 
 #[path = "pgwire_extended/parameters/case_twin_parameters.rs"]
 mod case_twin_parameters;

@@ -18,6 +18,10 @@ mod insert_boolean;
 mod joined;
 #[path = "commands/mutations.rs"]
 mod mutations;
+#[path = "commands/star_columns.rs"]
+mod star_columns;
+#[path = "commands/write_names.rs"]
+mod write_names;
 use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
 
@@ -165,6 +169,7 @@ pub(super) fn bind_update(
     if joined::update_needs_joined_binding(&statement) {
         return joined::bind_joined_update(statement, catalog, context);
     }
+    write_names::check_target_only(write_names::Write::Update(&statement), (catalog, context))?;
     normalize_update_alias(&mut statement);
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {
@@ -299,6 +304,7 @@ pub(super) fn bind_delete(
     if joined::delete_needs_joined_binding(&statement) {
         return joined::bind_joined_delete(statement, catalog, context);
     }
+    write_names::check_target_only(write_names::Write::Delete(&statement), (catalog, context))?;
     if let Some(alias) = statement.alias.take() {
         super::nested_qualifiers::rename_delete_alias(&mut statement, &alias);
         super::own_qualifier::strip_delete_qualifiers(&mut statement, &[alias]);

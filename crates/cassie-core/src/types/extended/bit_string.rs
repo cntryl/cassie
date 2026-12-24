@@ -328,7 +328,8 @@ pub fn text_capacity(text: &str) -> usize {
 /// exactly `n` bits and `bit varying(n)` at most `n`.
 ///
 /// # Errors
-/// Returns `22026` for a length mismatch.
+/// Returns `22026` for a `bit(n)` of another length and `22001` for a string
+/// that is too long for `bit varying(n)`.
 pub fn check_length(
     value: BitString,
     length: Option<u32>,
@@ -339,7 +340,7 @@ pub fn check_length(
     };
     if varying && value.len() > length {
         return Err(TypeInputError::new(
-            "22026",
+            "22001",
             format!("bit string too long for type bit varying({length})"),
         ));
     }

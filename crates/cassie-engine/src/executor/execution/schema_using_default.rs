@@ -9,10 +9,12 @@ use crate::app::Cassie;
 use crate::catalog::{
     volatile_default_accepts, FieldConstraint, SequenceOptions, SequenceParameters,
 };
-use crate::executor::filter::cast_value_in;
+use crate::executor::filter::{cast_value_in, temporal::session_of};
 use crate::executor::QueryError;
-use crate::sql::binder::assignment_casts::{assignable, family, Family};
-use crate::types::{DataType, Value};
+use crate::sql::binder::assignment_casts::{
+    assignable, character_array, family, timestamp_array, without_lengths, Family,
+};
+use crate::types::{array_value::format_text_in, DataType, Value};
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// What the type change does to the column default. It is worked out, and can
@@ -130,13 +132,21 @@ impl Context<'_> {
             }
             _ => crate::executor::scan::try_json_to_typed_value(default, source)?,
         };
-        let value = match target {
-            // The assignment below checks the length; a cast would truncate.
-            DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } => {
-                cast_value_in(&value, &DataType::Text, Some(self.controls))?
+        // A timestamp array holds the text a column stores, which names UTC.
+        let value = match value {
+            Value::Array(array) if timestamp_array(source) => {
+                let session = session_of(Some(self.controls));
+                format_text_in(&array, &DataType::Timestamp, &session)
+                    .map_or(Value::Array(array), Value::String)
             }
+            value => value,
+        };
+        let value = match target {
+            // The check below refuses a long value; a cast to the length would
+            // cut it off.
             DataType::Json | DataType::Jsonb | DataType::Vector(_) => value,
-            _ => cast_value_in(&value, target, Some(self.controls))?,
+            _ if character_array(target) => cast_value_in(&value, target, Some(self.controls))?,
+            _ => cast_value_in(&value, &without_lengths(target), Some(self.controls))?,
         };
         let stored = match value {
             Value::Array(array) => array.to_storage_json(),

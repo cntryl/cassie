@@ -8,7 +8,7 @@ use crate::catalog::IndexMeta;
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::{scan, QueryError};
 use crate::sql::ast::{AlterTableOperation, Expr};
-use crate::sql::binder::IndexDefinition;
+use crate::sql::binder::{assignment_casts, IndexDefinition};
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::accounted::{json, AccountedVec};
@@ -106,6 +106,15 @@ impl Context<'_> {
                     // SQL NULL in a JSON column is an absent member, never JSON null.
                     let sql_null_json = matches!(data_type, DataType::Json | DataType::Jsonb)
                         && matches!(value, Value::Null);
+                    // A character array takes its lengths as an assignment
+                    // applies them: trailing spaces may go, nothing else.
+                    let value = match value {
+                        value @ Value::Array(_) if assignment_casts::character_array(data_type) => {
+                            filter::cast_value_in(&value, data_type, Some(self.controls))
+                                .map_err(CassieError::from)?
+                        }
+                        value => value,
+                    };
                     let value = match value {
                         Value::Array(array) => array.to_storage_json(),
                         value => crate::executor::execution::dml::value_to_json_for_field(
@@ -118,7 +127,7 @@ impl Context<'_> {
                     };
                     // Reject a result the target column cannot store before the
                     // rewrite deletes or retypes anything.
-                    if matches!(data_type, DataType::Char { .. } | DataType::Varchar { .. }) {
+                    if assignment_casts::has_modifier(data_type) {
                         Cassie::validate_value_against_data_type(field, data_type, &value)?;
                     }
                     crate::midge::row_blob::encode_compact_value(data_type, &value)?;

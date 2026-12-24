@@ -1,5 +1,11 @@
 //! Source identities for selected explicit CAST families.
 use super::{Catalog, DataType, Expr, ResultTypes};
+use crate::sql::binder::assignment_casts;
+
+/// The recorded source of a timestamp array, whatever its precision.
+fn timestamps() -> DataType {
+    DataType::Array(Box::new(DataType::Timestamp))
+}
 
 pub(super) fn cast_source_type(
     expr: &Expr,
@@ -11,14 +17,21 @@ pub(super) fn cast_source_type(
         return types.expression_type(expr).filter(DataType::is_json);
     }
     if let DataType::Array(element) = target {
-        return types.expression_type(expr).filter(|source| {
-            matches!(source, DataType::Array(_))
-                && (source == target
-                    || matches!(
-                        element.as_ref(),
-                        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-                    ))
-        });
+        let source = types
+            .expression_type(expr)
+            .filter(|source| matches!(source, DataType::Array(_)))?;
+        if source == *target {
+            return Some(source);
+        }
+        // Every conversion of a timestamp array reads its elements by type.
+        if assignment_casts::timestamp_array(&source) {
+            return Some(timestamps());
+        }
+        return matches!(
+            element.as_ref(),
+            DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+        )
+        .then_some(source);
     }
     if *target == DataType::Date {
         return types
@@ -41,7 +54,11 @@ pub(super) fn cast_source_type(
     }
     if matches!(target, DataType::Text | DataType::Varchar { .. }) {
         if let Some(source @ DataType::Array(_)) = types.expression_type(expr) {
-            return Some(source);
+            return Some(if assignment_casts::timestamp_array(&source) {
+                timestamps()
+            } else {
+                source
+            });
         }
     }
     // These selected output conversions need source identity. Unresolved

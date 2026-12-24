@@ -88,12 +88,8 @@ struct Contended {
 impl Contended {
     async fn new(fixture: WireFixture) -> Self {
         let mut admin = fixture.connect().await;
-        let role = format!(
-            "CREATE ROLE {ROLE} LOGIN PASSWORD '{}'",
-            test_root_password()
-        );
+        admin.create_login_role(ROLE).await;
         for sql in [
-            role.as_str(),
             "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
             "CREATE TABLE source (id INT PRIMARY KEY, v INT)",
             "INSERT INTO source VALUES (1, 9)",

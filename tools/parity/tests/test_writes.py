@@ -1,16 +1,22 @@
 import contextlib
 import csv
+import dataclasses
 import io
 import json
 from pathlib import Path
 import queue
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from psycopg import errors, pq
+from psycopg._queries import PostgresQuery
+
 from tools.parity import __main__ as command
 from tools.parity import writes
-from tools.parity.write_cases import (CASES, CHECKPOINT, LINE, MIN_SAMPLES, Copy, Patch, Put, Remove,
+from tools.parity.write_cases import (CASES, CHECKPOINT, LINE, MIN_SAMPLES, Case, Copy, Patch, Put, Remove,
                                       Statement, expected)
 from tools.parity.workloads import sales
 
@@ -27,6 +33,102 @@ def effects(case, connection=0, pairs=FULL_PAIRS):
 def trial(cassie, off, on, problems=None):
     return {"samples": {"cassie": cassie, "postgres_off": off, "postgres_default": on},
             "problems": problems or {}}
+
+
+class Stand:
+    """A connection stand-in that records what happens, and in which order.
+
+    It offers both ways of sending: psycopg's cursor, which converts Python
+    values inside the call, and the libpq calls, which take ready bytes.
+    """
+
+    def __init__(self, rows, refuse=False):
+        self.events, self.refuse = [], refuse
+        self.rows = self.rowcount = rows
+        self.pgconn = self.connection = self
+        self.nonblocking = 1
+        self.pending = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, params=None, prepare=None):
+        if sql.startswith("SET search_path"):
+            return self
+        if params is not None:
+            if self.refuse:
+                raise errors.FeatureNotSupported("nope")
+            self.events.append("convert")
+        self.events.append("send")
+        return self
+
+    @contextlib.contextmanager
+    def copy(self, sql):
+        self.events.append("send")
+        yield SimpleNamespace(write=lambda data: self.events.append("convert"))
+
+    def result(self, status):
+        return mock.Mock(status=status, command_tuples=self.rows, error_field=lambda field: b"0A000",
+                         get_error_message=lambda encoding: "nope")
+
+    def prepare(self, name, command, param_types=None):
+        return self.result(pq.ExecStatus.COMMAND_OK)
+
+    def exec_(self, command):
+        self.events.append("send")
+        if command.startswith(b"COPY"):
+            self.pending = [self.result(pq.ExecStatus.COMMAND_OK)]
+            return self.result(pq.ExecStatus.COPY_IN)
+        return self.result(pq.ExecStatus.COMMAND_OK)
+
+    def exec_prepared(self, name, values, formats=None, result_format=0):
+        assert all(isinstance(value, (bytes, bytearray, memoryview)) for value in values), "values were not converted"
+        self.events.append("send")
+        return self.result(pq.ExecStatus.FATAL_ERROR if self.refuse else pq.ExecStatus.COMMAND_OK)
+
+    def put_copy_data(self, data):
+        assert isinstance(data, bytes), "COPY data was not encoded"
+        return 1
+
+    def put_copy_end(self, error=None):
+        return 1
+
+    def get_result(self):
+        return self.pending.pop() if self.pending else None
+
+    def drive(self, case, samples):
+        """Run one connection of `case` against this stand-in, recording clock, conversions and builds."""
+        convert, build = PostgresQuery.convert, Case.request
+
+        def converted(query, sql, params):
+            if params is not None:
+                self.events.append("convert")
+            return convert(query, sql, params)
+
+        def built(case, connection, number):
+            self.events.append("build")
+            return build(case, connection, number)
+
+        with mock.patch.object(writes.Connection, "connect", return_value=self), \
+                mock.patch.object(writes, "perf_counter_ns", lambda: self.events.append("clock") or 0), \
+                mock.patch.object(PostgresQuery, "convert", converted), \
+                mock.patch.object(Case, "request", built):
+            return writes.drive("", writes.ARMS[0], "schema", case, 0, samples)
+
+
+def small(name):
+    """A case of each kind of exchange, with few rows and one warm-up."""
+    case = BY_NAME[name]
+    return dataclasses.replace(case, rows=min(case.rows, 3), warmups=1)
+
+
+KINDS = ("event_1_connection", "insert_100_rows", "copy_10000_rows")
 
 
 class CaseTests(unittest.TestCase):
@@ -169,16 +271,59 @@ class CaseTests(unittest.TestCase):
 class RunTests(unittest.TestCase):
     def test_should_reject_a_server_that_reports_another_row_count(self):
         # Arrange
-        cursor = mock.Mock()
-        cursor.rowcount = 0
-        request = BY_NAME["update_by_key"].request(0, 0)
+        stand = Stand(rows=0)
 
         # Act
         with self.assertRaises(AssertionError) as raised:
-            writes.perform(cursor, request)
+            stand.drive(small("update_by_key"), samples=1)
 
         # Assert
         self.assertIn("reported 0 rows, expected 1", str(raised.exception))
+
+    def test_should_name_the_sqlstate_of_a_refused_statement(self):
+        # Arrange
+        stand = Stand(rows=3, refuse=True)
+
+        # Act
+        with self.assertRaises(errors.Error) as raised:
+            stand.drive(small("insert_100_rows"), samples=1)
+
+        # Assert
+        self.assertTrue(writes.describe(raised.exception).startswith("0A000: "))
+
+    def test_should_not_convert_parameters_while_the_clock_runs(self):
+        for name in KINDS:
+            with self.subTest(name):
+                # Arrange
+                case = small(name)
+                stand = Stand(rows=case.rows)
+
+                # Act
+                times = stand.drive(case, samples=2)
+                marks = [index for index, event in enumerate(stand.events) if event == "clock"]
+                windows = [stand.events[start + 1:stop] for start, stop in zip(marks[::2], marks[1::2])]
+
+                # Assert
+                self.assertEqual(len(times), 2)
+                self.assertEqual(len(windows), case.warmups + 2)
+                for window in windows:
+                    self.assertIn("send", window)
+                    self.assertNotIn("convert", window)
+
+    def test_should_build_every_request_before_the_first_one_is_sent(self):
+        for name in KINDS:
+            with self.subTest(name):
+                # Arrange
+                case = small(name)
+                stand = Stand(rows=case.rows)
+
+                # Act
+                stand.drive(case, samples=3)
+                first_send = stand.events.index("send")
+
+                # Assert
+                self.assertEqual(stand.events[:first_send].count("build"), case.warmups + 3)
+                self.assertNotIn("build", stand.events[first_send:])
 
     def test_should_stop_waiting_for_a_connection_that_ended_without_a_result(self):
         # Arrange
@@ -319,7 +464,7 @@ class ReportTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     """The command with its servers replaced; no Docker."""
 
-    def run_command(self, results, *arguments):
+    def run_command(self, results, *arguments, during_writes=None):
         reads = {"cpu2-mem4096": {"queries": {"cash_flow": {
             "postgres": {"p50": 2.0, "p95": 3.0}, "cassie": {"p50": 1.0, "p95": 2.0}, "pass": True}},
             "samples": []}}
@@ -331,7 +476,8 @@ class CommandTests(unittest.TestCase):
                                     architecture=mock.MagicMock(return_value="amd64"),
                                     correctness=mock.MagicMock(return_value=correct),
                                     performance=mock.MagicMock(return_value=reads),
-                                    write_comparison=mock.MagicMock(return_value=results)):
+                                    write_comparison=mock.MagicMock(
+                                        side_effect=lambda *a: during_writes() if during_writes else results)):
             status = command.main()
             reports = {path.name: json.loads(path.read_text()) for path in Path(folder).iterdir()}
         return status, reports, output.getvalue()
@@ -353,6 +499,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reports["report.json"]["writes"]["insert_1_row"]["problems"],
                          {"cassie": "0A000: unsupported"})
         self.assertLess(printed.index("parity PASS"), printed.index("write case"))
+
+    def test_should_not_report_parity_as_passed_before_the_write_cases_have_run(self):
+        # Arrange
+        interim = {}
+        results = self.refused()
+
+        def read_the_report():
+            folder = Path(sys.argv[sys.argv.index("--output") + 1])
+            interim.update(json.loads((folder / "report.json").read_text()))
+            return results
+
+        # Act
+        status, reports, _ = self.run_command(results, during_writes=read_the_report)
+
+        # Assert
+        self.assertIsNot(interim.get("parity"), True)
+        self.assertIn("performance", interim)
+        self.assertTrue(reports["report.json"]["parity"])
 
     def test_should_fail_parity_on_a_failed_write_case_once_writes_decide(self):
         # Arrange

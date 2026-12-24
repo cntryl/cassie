@@ -501,3 +501,27 @@ fn should_rank_columns_whose_names_need_quotes_as_plain_ones() {
         }
     }
 }
+
+#[test]
+fn should_score_joined_columns_whose_names_need_quotes_as_plain_ones() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(uncached_config()).expect("cassie");
+    support_sql::install_vector_extension(&cassie);
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    create_quoted_table(&cassie, &session);
+    run(&cassie, &session, "CREATE TABLE marks (mark TEXT)");
+    run(&cassie, &session, "INSERT INTO marks VALUES ('keep')");
+    let statement = "SELECT t._id, hybrid_score(search_score(t.body, 'alpha'), \
+                     vector_score(t.embedding, '[1,0]')) AS score \
+                     FROM plain t JOIN marks ON t.status = marks.mark \
+                     WHERE search(t.body, 'alpha') ORDER BY score DESC LIMIT 5";
+    let expected = page(&cassie, &session, statement);
+
+    // Act
+    let actual = page(&cassie, &session, &quoted(statement));
+
+    // Assert
+    assert_eq!(ids(&expected), ["near", "far"]);
+    assert_same_page(&actual, &expected, statement);
+}

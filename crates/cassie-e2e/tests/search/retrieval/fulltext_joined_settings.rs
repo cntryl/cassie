@@ -351,3 +351,90 @@ fn should_count_matches_with_the_index_options() {
         assert_eq!(actual, expected, "{sql}");
     }
 }
+
+/// Forty rows that each look for a word in the group they name, and the same
+/// few bodies in a table with a stemming index and one without.
+fn seed_wanted_words(cassie: &Cassie, session: &CassieSession) {
+    run(
+        cassie,
+        session,
+        "CREATE TABLE wanted (id INT, grp INT, word TEXT)",
+    );
+    run(
+        cassie,
+        session,
+        "INSERT INTO wanted SELECT n, n % 5, \
+         CASE n % 3 WHEN 0 THEN 'run' WHEN 1 THEN 'apple' ELSE 'running' END \
+         FROM generate_series(1, 40) AS s(n)",
+    );
+    for name in ["stemmed_words", "plain_words"] {
+        run(
+            cassie,
+            session,
+            &format!("CREATE TABLE {name} (id INT, grp INT, body TEXT)"),
+        );
+        run(
+            cassie,
+            session,
+            &format!(
+                "INSERT INTO {name} VALUES (1, 1, 'running shoes'), (2, 2, 'runs fast'), \
+                 (3, 3, 'apple pie'), (4, 4, 'walking'), (5, 0, 'run'), (6, 1, 'apples')"
+            ),
+        );
+    }
+    run(
+        cassie,
+        session,
+        "CREATE INDEX stemmed_words_body ON stemmed_words USING fulltext (body) \
+         WITH (stemming = 'english')",
+    );
+}
+
+fn collection_scans(cassie: &Cassie) -> u64 {
+    cassie.metrics()["read_paths"]["collection_scans"]
+        .as_u64()
+        .expect("scan counter")
+}
+
+#[test]
+fn should_read_the_table_of_a_search_for_an_outer_word_once() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    seed_wanted_words(&cassie, &session);
+    let mut answers = Vec::new();
+
+    for table in ["stemmed_words", "plain_words"] {
+        let joined = run(
+            &cassie,
+            &session,
+            &format!(
+                "SELECT DISTINCT w.id FROM wanted w JOIN {table} d ON d.grp = w.grp \
+                 WHERE search(d.body, w.word) ORDER BY w.id"
+            ),
+        );
+        let before = collection_scans(&cassie);
+
+        // Act
+        let existing = run(
+            &cassie,
+            &session,
+            &format!(
+                "SELECT w.id FROM wanted w WHERE EXISTS (SELECT 1 FROM {table} d \
+                 WHERE d.grp = w.grp AND search(d.body, w.word)) ORDER BY w.id"
+            ),
+        );
+
+        // Assert
+        let scans = collection_scans(&cassie) - before;
+        assert!(scans <= 4, "{table}: {scans} scans");
+        assert!(!joined.is_empty(), "{table}");
+        assert_eq!(existing, joined, "{table}");
+        answers.push(existing);
+    }
+    assert_ne!(
+        answers[0], answers[1],
+        "the index settings change the answer"
+    );
+}

@@ -102,6 +102,9 @@ mod storage_integrity;
 #[path = "storage_indexes/indexes/scalar_index_redundant_bounds.rs"]
 mod scalar_index_redundant_bounds;
 
+#[path = "storage_indexes/indexes/column_index_date_extremes.rs"]
+mod column_index_date_extremes;
+
 // A user-declared `id` column is an ordinary stored field: only `_id` names
 // the internal row identity, so column-index coverage and projection must
 // treat a declared `id` like any other column.

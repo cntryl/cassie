@@ -1,6 +1,9 @@
 //! Finding the existing row an `INSERT ... ON CONFLICT` proposal conflicts with.
 
-use super::{json_to_value, Cassie, CassieSession, CollectionSchema, HashMap, QueryError, Value};
+use super::{
+    json_to_value, stored_field_value, Cassie, CassieSession, CollectionSchema, HashMap,
+    QueryError, Value,
+};
 use crate::app::UniqueRule;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 
@@ -139,24 +142,12 @@ pub(super) fn excluded_local_args(
         &schema.fields,
         |field| field.name.as_str(),
         |field| &field.data_type,
-        |value, declared| match declared {
-            // A composite column keeps its typed record, so `EXCLUDED.c`
-            // assigns and `(EXCLUDED.c).field` selects like the stored row. A
-            // date or time keeps its type, so it converts like the stored one.
-            Some(data_type)
-                if matches!(
-                    data_type.flattened(),
-                    crate::types::DataType::Composite(_) | crate::types::DataType::Array(_)
-                ) || crate::types::stored_text::follows_session(data_type) =>
-            {
-                crate::executor::scan::json_to_typed_value(value, data_type.flattened())
-            }
-            Some(data_type)
-                if data_type.is_json() && crate::types::json::requires_document_carrier(value) =>
-            {
-                Value::Json(value.clone())
-            }
-            _ => json_to_value(value),
+        // `EXCLUDED.c` converts and compares like the stored column.
+        |value, declared| {
+            declared.map_or_else(
+                || json_to_value(value),
+                |data_type| stored_field_value(value, data_type.flattened()),
+            )
         },
     );
     Ok(ExcludedArgs {

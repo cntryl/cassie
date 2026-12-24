@@ -158,3 +158,23 @@ fn should_build_a_lookup_once_a_row_has_more_names_than_a_scan_covers() {
     );
     assert!(row.lookup_initialized());
 }
+
+#[test]
+fn should_read_a_repeated_qualified_entry_by_its_place() {
+    // Arrange
+    let slot = |place| cassie_sql::projection_slot::encode("s.x", place);
+    let row = BatchRow::with_aliases(
+        vec![
+            ("t.x".into(), Value::Int64(1)),
+            ("s.x".into(), Value::Int64(2)),
+            ("s.x".into(), Value::Int64(3)),
+        ],
+        vec![("x".into(), 0), ("x".into(), 1), ("x".into(), 2)],
+    );
+
+    // Act
+    let found = [0, 1, 2].map(|place| row.get(&slot(place)).cloned());
+
+    // Assert
+    assert_eq!(found, [Some(Value::Int64(2)), Some(Value::Int64(3)), None]);
+}

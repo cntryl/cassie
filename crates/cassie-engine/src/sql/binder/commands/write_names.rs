@@ -37,6 +37,16 @@ impl Relation {
             .any(|name| column.matches_field_name(name.trim_matches('"')))
     }
 
+    /// Whether two of its columns have the name `column`, as those of a derived
+    /// table can.
+    fn repeats(&self, column: &ColumnIdentifierPath) -> bool {
+        self.columns
+            .iter()
+            .filter(|name| column.matches_field_name(name))
+            .nth(1)
+            .is_some()
+    }
+
     /// Whether `column` is the hidden row identity of a stored table.
     fn identifies(&self, column: &ColumnIdentifierPath) -> bool {
         self.declares_id
@@ -500,7 +510,7 @@ fn source_relations(
 }
 
 /// The stored spelling of a column name that may be quoted as SQL writes it.
-fn stored_spelling(name: &str) -> String {
+pub(super) fn stored_spelling(name: &str) -> String {
     name.strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .map_or_else(|| name.to_string(), |rest| rest.replace("\"\"", "\""))
@@ -594,13 +604,22 @@ impl Relations<'_> {
             return Ok(());
         };
         let unknown = || CassieError::UndefinedColumn(name.to_string());
+        let ambiguous = || CassieError::AmbiguousColumn(name.to_string());
         let Some(qualifier) = qualifier(&column) else {
             // A subquery reads its own relations first; running it refuses a
             // name that no relation has.
-            let found = reference.nested
-                || self
-                    .visible(reference.reach)
-                    .any(|relation| relation.declares(&column))
+            if reference.nested {
+                return Ok(());
+            }
+            let repeated = self
+                .visible(reference.reach)
+                .any(|relation| relation.repeats(&column));
+            if repeated {
+                return Err(ambiguous());
+            }
+            let found = self
+                .visible(reference.reach)
+                .any(|relation| relation.declares(&column))
                 || (reference.reach.sees_target() && self.target.identifies(&column));
             return found.then_some(()).ok_or_else(unknown);
         };
@@ -612,10 +631,14 @@ impl Relations<'_> {
             .filter(|relation| relation.names.contains(&qualifier))
             .peekable();
         if named.peek().is_some() {
-            return named
-                .any(|relation| relation.declares(&column) || relation.identifies(&column))
-                .then_some(())
-                .ok_or_else(unknown);
+            let relation = named
+                .find(|relation| relation.declares(&column) || relation.identifies(&column))
+                .ok_or_else(unknown)?;
+            return if relation.repeats(&column) {
+                Err(ambiguous())
+            } else {
+                Ok(())
+            };
         }
         let problem = if self.unseen(reference.reach, &qualifier) {
             "invalid reference to"

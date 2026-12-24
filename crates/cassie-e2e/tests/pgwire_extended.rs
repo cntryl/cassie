@@ -80,6 +80,9 @@ mod role_names;
 #[path = "pgwire_extended/security/prepare_privileges.rs"]
 mod prepare_privileges;
 
+#[path = "pgwire_extended/security/grant_forms.rs"]
+mod grant_forms;
+
 #[path = "pgwire_extended/protocol/statement_visibility.rs"]
 mod statement_visibility;
 

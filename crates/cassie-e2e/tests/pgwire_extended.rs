@@ -182,10 +182,14 @@ mod pgwire_result_framing;
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;
 
+#[path = "pgwire_extended/copy/worker_admission.rs"]
+mod copy_worker_admission;
 #[path = "pgwire_extended/portals/cursor_page_statement.rs"]
 mod cursor_page_statement;
 #[path = "pgwire_extended/portals/materialized_portal.rs"]
 mod pgwire_materialized_portal;
+#[path = "pgwire_extended/single_worker.rs"]
+mod single_worker;
 
 #[path = "pgwire_extended/portals/portal_wire_sequences.rs"]
 mod pgwire_portal_wire_sequences;

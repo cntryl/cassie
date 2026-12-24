@@ -245,6 +245,8 @@ mod foreign_key_ddl_lifecycle;
 
 #[path = "sql_mutations/constraints/foreign_keys/foreign_key_integrity.rs"]
 mod foreign_key_integrity;
+#[path = "sql_mutations/constraints/foreign_keys/incomparable_types.rs"]
+mod incomparable_key_types;
 
 #[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
 mod referencing_row_lookup;

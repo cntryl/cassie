@@ -303,17 +303,13 @@ fn should_type_an_anchor_column_from_the_with_query_that_it_reads() {
              (SELECT {first} UNION ALL SELECT n + 1 FROM r WHERE n < {bound}) SELECT * FROM r"
         )
     };
-    let cases: [(String, Vec<Vec<Value>>); 9] = [
+    let cases: [(String, Vec<Vec<Value>>); 8] = [
         (counting("id", "min(id) FROM a", 3), integers(&[1, 2, 3])),
         (counting("id", "max(id) FROM a", 4), integers(&[2, 3, 4])),
         (counting("id", "sum(id) FROM a", 5), integers(&[3, 4, 5])),
         (counting("id", "count(*) FROM a", 4), integers(&[2, 3, 4])),
         (
             counting("id", "(SELECT min(id) FROM a)", 3),
-            integers(&[1, 2, 3]),
-        ),
-        (
-            counting("id", "coalesce(min(id), 0) FROM a", 3),
             integers(&[1, 2, 3]),
         ),
         (

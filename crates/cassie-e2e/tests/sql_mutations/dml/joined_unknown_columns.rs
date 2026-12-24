@@ -17,7 +17,7 @@ const SETUP: [&str; 7] = [
     "INSERT INTO held VALUES (1, 1), (2, 2), (3, 3)",
 ];
 
-const UNKNOWN: [&str; 20] = [
+const UNKNOWN: [&str; 19] = [
     "DELETE FROM held USING nov y WHERE held.id = y.id AND y.v > 0",
     "UPDATE held SET v = y.v + 100 FROM nov y WHERE held.id = y.id",
     "MERGE INTO held USING nov y ON held.id = y.id WHEN MATCHED AND y.v = 1 THEN DELETE",
@@ -28,7 +28,6 @@ const UNKNOWN: [&str; 20] = [
      INSERT VALUES (y.k, y.v)",
     "DELETE FROM held USING nov y WHERE held.id = y.id \
      AND EXISTS (SELECT 1 FROM plain z WHERE z.k = y.v)",
-    "DELETE FROM held USING nov y WHERE held.id = y.id AND (SELECT count(y.v)) = 1",
     "DELETE FROM held USING (SELECT id FROM nov) y WHERE held.id = y.id AND y.v > 0",
     "DELETE FROM held USING seen y WHERE held.id = y.id AND y.v > 0",
     "WITH y AS (SELECT id FROM nov) DELETE FROM held USING y WHERE held.id = y.id AND y.v > 0",

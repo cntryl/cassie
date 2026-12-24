@@ -412,9 +412,9 @@ fn output_aliases(select: &SelectStatement) -> Vec<&str> {
         .collect()
 }
 
-/// A bare name in `ORDER BY` or `GROUP BY` that matches an output alias names
-/// that output column, not the table's row (PostgreSQL resolves the alias
-/// first for `ORDER BY` and before the row for `GROUP BY`).
+/// A bare name in `ORDER BY`, `DISTINCT ON` or `GROUP BY` that matches an output
+/// alias names that output column, not the table's row (PostgreSQL resolves the
+/// alias first for the first two and before the row for `GROUP BY`).
 fn names_output_alias(expr: &Expr, aliases: &[&str]) -> bool {
     let Expr::Column(name) = expr else {
         return false;
@@ -432,11 +432,11 @@ fn mentions_in_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {
             .filter
             .iter()
             .chain(select.having.iter())
-            .chain(&select.distinct_on)
             .any(|expr| mentions_whole_row(expr, bindings))
         || select
             .group_by
             .iter()
+            .chain(&select.distinct_on)
             .chain(select.order.iter().map(|order| &order.expr))
             .filter(|expr| !names_output_alias(expr, &aliases))
             .any(|expr| mentions_whole_row(expr, bindings))
@@ -456,9 +456,9 @@ fn mentions_in_unsupported_clauses(select: &SelectStatement, bindings: &Bindings
     select
         .group_by
         .iter()
+        .chain(&select.distinct_on)
         .filter(|expr| !names_output_alias(expr, &aliases))
         .chain(select.having.iter())
-        .chain(&select.distinct_on)
         .any(|expr| mentions_whole_row(expr, bindings))
         || select.projection.iter().any(|item| {
             // A window's arguments, PARTITION BY and ORDER BY are not rewritten.

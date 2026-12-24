@@ -149,6 +149,34 @@ fn validate_bound_select_references(
     scope: super::references::ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     validate_projection_references(&select.projection, known_fields, scope)?;
+    // Grouping is checked once every name is known, so an unknown one is 42703.
+    // A name of an outer relation is not unknown: the query is bound again
+    // with the outer row, and must be grouped whatever that holds.
+    match validate_clause_references(select, known_fields, projection_aliases, scope) {
+        Err(CassieError::UndefinedColumn(name)) if names_other_relation(&name, known_fields) => {
+            let own_fields = own_fields.or(Some(known_fields));
+            super::grouped_projection::validate(select, projection_aliases, own_fields)?;
+            Err(CassieError::UndefinedColumn(name))
+        }
+        Err(error) => Err(error),
+        Ok(()) => super::grouped_projection::validate(select, projection_aliases, own_fields),
+    }
+}
+
+/// Whether `name` is qualified by a relation that has none of `fields`.
+fn names_other_relation(name: &str, fields: &HashSet<String>) -> bool {
+    name.rfind('.').is_some_and(|dot| {
+        let qualifier = &name[..=dot];
+        !fields.iter().any(|field| field.starts_with(qualifier))
+    })
+}
+
+fn validate_clause_references(
+    select: &SelectStatement,
+    known_fields: &HashSet<String>,
+    projection_aliases: &HashSet<String>,
+    scope: super::references::ReferenceScope<'_, '_>,
+) -> Result<(), CassieError> {
     validate_expression_references(
         select.filter.as_ref(),
         known_fields,
@@ -176,10 +204,7 @@ fn validate_bound_select_references(
         scope,
     )?;
     super::pagination_references::validate(select, known_fields, projection_aliases)?;
-    validate_order_by_references(&select.order, known_fields, projection_aliases, scope)?;
-    // Grouping is checked once every name is known, so an unknown one is 42703.
-    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
-    Ok(())
+    validate_order_by_references(&select.order, known_fields, projection_aliases, scope)
 }
 
 pub(super) fn validate_recursive_cte_shape(

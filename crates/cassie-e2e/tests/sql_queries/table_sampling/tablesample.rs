@@ -437,6 +437,10 @@ fn sampled_relations_fixture(label: &str) -> SqlFixture {
             "INSERT INTO s VALUES (1), (2), (3)",
             "CREATE VIEW sv AS SELECT * FROM s",
             "CREATE MATERIALIZED VIEW sm AS SELECT * FROM s",
+            "CREATE SCHEMA app",
+            "CREATE TABLE app.s (id INT PRIMARY KEY)",
+            "INSERT INTO app.s VALUES (1), (2), (3)",
+            "CREATE VIEW app.sv AS SELECT * FROM app.s",
         ],
     )
 }
@@ -447,7 +451,7 @@ fn should_refuse_to_sample_a_view_or_a_with_query() {
     let fixture = sampled_relations_fixture("sample-view-refusals");
     let statements = [
         "SELECT count(*) FROM sv TABLESAMPLE SYSTEM (100)",
-        "SELECT count(*) FROM public.sv TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM app.sv TABLESAMPLE SYSTEM (100)",
         "SELECT count(*) FROM sv x TABLESAMPLE BERNOULLI (100)",
         "SELECT count(*) FROM s, sv TABLESAMPLE SYSTEM (100)",
         "SELECT count(*) FROM (SELECT * FROM sv TABLESAMPLE SYSTEM (100)) q",
@@ -472,7 +476,7 @@ fn should_sample_tables_and_materialized_views() {
     let fixture = sampled_relations_fixture("sample-table-and-materialized-view");
     let statements = [
         "SELECT count(*) FROM s TABLESAMPLE SYSTEM (100)",
-        "SELECT count(*) FROM public.s TABLESAMPLE SYSTEM (100)",
+        "SELECT count(*) FROM app.s TABLESAMPLE SYSTEM (100)",
         "SELECT count(*) FROM \"s\" TABLESAMPLE BERNOULLI (100)",
         "SELECT count(*) FROM s x TABLESAMPLE BERNOULLI (100)",
         "SELECT count(*) FROM sm TABLESAMPLE SYSTEM (100)",

@@ -693,7 +693,7 @@ pub(in crate::sql::binder) fn bind_merge(
         &qualifier,
     );
     let ctes = std::mem::take(&mut statement.ctes);
-    let wanted = write_names::identity_references(Write::Merge(&statement))?;
+    let wanted = write_names::identity_references(Write::Merge(&mut statement))?;
     let scope = bind_mutation_source(
         &mut statement.source,
         ctes,
@@ -701,11 +701,13 @@ pub(in crate::sql::binder) fn bind_merge(
         catalog,
         context,
     )?;
-    write_names::check(
-        Write::Merge(&statement),
-        write_names::target(&table, statement.alias.as_deref(), &schema),
+    let target = write_names::target(&table, statement.alias.as_deref(), &schema);
+    let images = statement.returning_aliases.clone();
+    write_names::resolve(
+        Write::Merge(&mut statement),
+        target,
         &scope.sources,
-        statement.returning_aliases.as_ref(),
+        images.as_ref(),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

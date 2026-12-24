@@ -169,7 +169,10 @@ pub(super) fn bind_update(
     if crate::executor::update_is_joined(&statement) {
         return joined::bind_joined_update(statement, catalog, context);
     }
-    write_names::check_target_only(write_names::Write::Update(&statement), (catalog, context))?;
+    write_names::check_target_only(
+        write_names::Write::Update(&mut statement),
+        (catalog, context),
+    )?;
     normalize_update_alias(&mut statement);
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {
@@ -304,7 +307,10 @@ pub(super) fn bind_delete(
     if crate::executor::delete_is_joined(&statement) {
         return joined::bind_joined_delete(statement, catalog, context);
     }
-    write_names::check_target_only(write_names::Write::Delete(&statement), (catalog, context))?;
+    write_names::check_target_only(
+        write_names::Write::Delete(&mut statement),
+        (catalog, context),
+    )?;
     if let Some(alias) = statement.alias.take() {
         super::nested_qualifiers::rename_delete_alias(&mut statement, &alias);
         super::own_qualifier::strip_delete_qualifiers(&mut statement, &[alias]);

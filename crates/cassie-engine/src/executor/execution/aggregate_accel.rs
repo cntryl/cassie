@@ -8,6 +8,7 @@ use crate::catalog::{
 };
 use crate::types::extended::index_key::{compare_stored_values, is_keyed_by_date};
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
+use crate::types::temporal::{is_canonical_timestamp_text, timestamp_text};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::QueryStorageRequest;
@@ -161,6 +162,7 @@ fn execute_summary_aggregate(
     for spec in specs {
         let dated = column_type(spec).is_some_and(|data_type| is_keyed_by_date(&data_type));
         let value = match aggregate_value(spec, &metadata, dated)? {
+            AggregateSummaryValue::Ready(value) if dated => read_date(value),
             AggregateSummaryValue::Ready(value) => value,
             AggregateSummaryValue::Fallback(reason) => {
                 cassie.runtime.record_column_batch_fallback(reason);
@@ -190,6 +192,17 @@ fn execute_summary_aggregate(
         .runtime
         .record_aggregate_acceleration(metadata.segments.len());
     Ok(Some(vec![BatchRow::new(values)]))
+}
+
+/// A summary holds a timestamp as the text that a column stores. An aggregate
+/// over the rows gives the text that a query sees.
+fn read_date(value: Value) -> Value {
+    match value {
+        Value::String(stored) if is_canonical_timestamp_text(&stored) => {
+            Value::String(timestamp_text(&stored).unwrap_or(stored))
+        }
+        value => value,
+    }
 }
 
 #[derive(Debug)]

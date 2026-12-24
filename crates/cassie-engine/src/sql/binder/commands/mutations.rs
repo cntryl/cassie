@@ -81,18 +81,10 @@ pub(crate) fn target_qualifier(table: &str, alias: Option<&str>) -> String {
 /// Refuses a source relation that is known by the target's name.
 fn refuse_repeated_target(
     fields: &[MutationSourceField],
-    table: &str,
     qualifier: &str,
 ) -> Result<(), CassieError> {
     let written = relation_key(qualifier);
-    // A table that is a source without an alias keys its columns in lowercase.
-    let own = crate::catalog::local_name(table);
-    let folded = (qualifier == crate::catalog::canonical_identifier_component(&own))
-        .then(|| crate::catalog::canonical_identifier_component(&own.to_ascii_lowercase()));
-    let Some(field) = fields
-        .iter()
-        .find(|field| field.qualifier == written || folded.as_ref() == Some(&field.qualifier))
-    else {
+    let Some(field) = fields.iter().find(|field| field.qualifier == written) else {
         return Ok(());
     };
     Err(cassie_runtime::DiagnosticError::new(
@@ -167,7 +159,7 @@ pub(super) fn bind_mutation_source(
         (catalog, context),
         &mut fields,
     )?;
-    refuse_repeated_target(&fields, table, qualifier)?;
+    refuse_repeated_target(&fields, qualifier)?;
     let ambiguous = catalog
         .get_schema(table)
         .map_or_else(HashSet::new, |schema| {
@@ -281,7 +273,7 @@ fn source_leaves(
 
 /// The name that qualifies the columns of the table, view or `WITH` query
 /// `name` where no alias hides it. A table name that is only valid in quotes
-/// keeps them, as a reference to one of its columns does.
+/// keeps them and its case, as a reference to one of its columns does.
 pub(super) fn collection_qualifier(
     name: &IdentifierPath,
     ctes: &[CommonTableExpression],
@@ -289,8 +281,7 @@ pub(super) fn collection_qualifier(
     if names_cte(ctes, name) {
         return name.to_string();
     }
-    let folded = crate::catalog::local_name(name).to_ascii_lowercase();
-    crate::catalog::canonical_identifier_component(&folded)
+    crate::catalog::canonical_identifier_component(&crate::catalog::local_name(name))
 }
 
 /// The key that qualifies the columns of the relation `name`. A quoted name

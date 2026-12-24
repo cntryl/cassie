@@ -281,6 +281,66 @@ fn should_return_the_same_tied_page_for_an_integer_row_cursor_and_its_disjunctio
 }
 
 #[test]
+fn should_keep_both_signs_of_zero_in_a_tenant_prefix() {
+    // Arrange
+    with_fixture("ordered_zero", |cassie, session| {
+        sql(cassie, session, "CREATE TABLE zero_tenants (id INT PRIMARY KEY, tenant FLOAT NOT NULL, tick INT NOT NULL)");
+        for (id, tenant) in [(1, -0.0), (2, 0.0), (3, -0.0), (4, 0.0)] {
+            cassie
+                .execute_sql(
+                    session,
+                    "INSERT INTO zero_tenants VALUES ($1, $2, 3)",
+                    vec![Value::Int64(id), Value::Float64(tenant)],
+                )
+                .expect("insert tenant");
+        }
+        let query = "SELECT id FROM zero_tenants WHERE tenant = $1 AND \
+             (tick < 3 OR (tick = 3 AND id < 4)) ORDER BY tick DESC, id DESC LIMIT 3";
+        sql(
+            cassie,
+            session,
+            "CREATE INDEX zero_feed ON zero_tenants (tenant, tick, id)",
+        );
+
+        // Act
+        let pages = [-0.0, 0.0].map(|zero| {
+            cassie
+                .execute_sql(session, query, vec![Value::Float64(zero)])
+                .expect("query zero prefix")
+        });
+
+        // Assert
+        for page in pages {
+            assert_eq!(
+                page.rows(),
+                [[Value::Int64(3)], [Value::Int64(2)], [Value::Int64(1)]]
+            );
+        }
+    });
+}
+
+#[test]
+fn should_report_the_actual_index_work_for_a_direct_first_page() {
+    // Arrange
+    with_fixture("ordered_first_page", |cassie, session| {
+        seed(cassie, session);
+        index(cassie, session, "tick");
+        let query = format!("{FEED} ORDER BY tick DESC, id DESC LIMIT 25");
+
+        // Act
+        let plan = analyze(cassie, session, &query);
+
+        // Assert
+        assert!(
+            plan.contains("actual_access_path=ordered_bounded_scan"),
+            "{plan}"
+        );
+        assert!(plan.contains("actual_fallback_reason=none"), "{plan}");
+        assert_eq!(entries(&plan), 25, "{plan}");
+    });
+}
+
+#[test]
 fn should_report_the_collection_scan_after_abandoning_a_sparse_ordered_walk() {
     // Arrange
     with_fixture("sparse_cursor", |cassie, session| {

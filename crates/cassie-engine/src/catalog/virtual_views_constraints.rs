@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use crate::app::CassieSession;
 use crate::catalog::{
-    local_name, relation_belongs_to_database, relation_schema_name, Catalog, FieldConstraint,
-    IndexKind,
+    local_name, relation_belongs_to_database, relation_schema_name, Catalog, DomainTypeMeta,
+    FieldConstraint, IndexKind,
 };
-use crate::types::{ColumnName, DataType, Value};
+use crate::types::{ColumnName, DataType, SqlArray, Value};
 
 use super::VirtualRow;
 
@@ -51,16 +51,20 @@ pub(super) fn pg_constraint_schema() -> Vec<(String, DataType)> {
         super::virtual_views_pg::oid("conindid"),
         int("conindid_oid"),
         int("connamespace_oid"),
-        text("conkey"),
+        key_array("conkey"),
         super::virtual_views_pg::oid("confrelid"),
         int("confrelid_oid"),
-        text("confkey"),
+        key_array("confkey"),
         bool("conenforced"),
         bool("convalidated"),
         bool("condeferrable"),
         bool("condeferred"),
         super::virtual_views_pg::oid("conparentid"),
         bool("conperiod"),
+        super::virtual_views_pg::oid("contypid"),
+        bool("connoinherit"),
+        bool("conislocal"),
+        int("coninhcount"),
     ]
 }
 
@@ -283,8 +287,42 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
             }
         }
     }
+    push_domain_constraints(catalog, current_database, &mut rows);
     rows.sort_by_key(row_sort_key);
     rows
+}
+
+fn domain_types(catalog: &Catalog, current_database: Option<&str>) -> Vec<DomainTypeMeta> {
+    current_database.map_or_else(
+        || catalog.list_domain_types(),
+        |database| catalog.list_domain_types_for_database(database),
+    )
+}
+
+fn push_domain_constraints(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    rows: &mut Vec<VirtualRow>,
+) {
+    for domain in domain_types(catalog, current_database) {
+        let namespace =
+            crate::catalog::canonical_schema_name(&domain.database, &domain.schema_name());
+        for check in &domain.checks {
+            rows.push(constraint_cells(&ConstraintCells {
+                oid: super::virtual_views_pg::constraint_oid(&domain.name, &check.name),
+                name: &check.name,
+                kind: "c",
+                relation: 0,
+                domain: i64::from(domain.type_oid()),
+                index: 0,
+                namespace: super::virtual_views_pg::namespace_oid(catalog, &namespace),
+                key: None,
+                referenced: 0,
+                referenced_key: None,
+                validated: check.validated,
+            }));
+        }
+    }
 }
 
 pub(super) fn definition_by_oid(
@@ -323,7 +361,14 @@ pub(super) fn definition_by_oid(
             }
         }
     }
-    None
+    domain_types(catalog, Some(current_database))
+        .iter()
+        .find_map(|domain| {
+            domain.checks.iter().find_map(|check| {
+                (super::virtual_views_pg::constraint_oid(&domain.name, &check.name) == oid)
+                    .then(|| format!("CHECK ({})", check.sql))
+            })
+        })
 }
 
 fn constraint_kind_name(
@@ -464,108 +509,107 @@ fn pg_constraint_row(
     referenced_field: Option<&str>,
 ) -> VirtualRow {
     let referenced_table = referenced_table.unwrap_or_default();
-    let schema_name = relation_schema_name(collection);
+    let index = if matches!(constraint_type, "p" | "u") {
+        catalog
+            .get_index(collection, constraint_name)
+            .map_or(0, |index| super::virtual_views_pg::index_oid(&index))
+    } else {
+        0
+    };
+    let namespace = crate::catalog::RelationId::parse_canonical(collection).map_or_else(
+        || relation_schema_name(collection),
+        |relation| crate::catalog::canonical_schema_name(&relation.database, &relation.schema),
+    );
+    constraint_cells(&ConstraintCells {
+        oid: super::virtual_views_pg::constraint_oid(collection, constraint_name),
+        name: constraint_name,
+        kind: constraint_type,
+        relation: super::virtual_views_pg::relation_oid(catalog, collection),
+        domain: 0,
+        index,
+        namespace: super::virtual_views_pg::namespace_oid(catalog, &namespace),
+        key: field_number(catalog, collection, field),
+        referenced: if referenced_table.is_empty() {
+            0
+        } else {
+            super::virtual_views_pg::relation_oid(catalog, referenced_table)
+        },
+        referenced_key: referenced_field
+            .and_then(|field| field_number(catalog, referenced_table, field)),
+        validated: true,
+    })
+}
+
+/// The values of one `pg_constraint` row.
+struct ConstraintCells<'a> {
+    oid: i64,
+    name: &'a str,
+    kind: &'a str,
+    relation: i64,
+    domain: i64,
+    index: i64,
+    namespace: i64,
+    key: Option<i64>,
+    referenced: i64,
+    referenced_key: Option<i64>,
+    validated: bool,
+}
+
+fn constraint_cells(cells: &ConstraintCells<'_>) -> VirtualRow {
     vec![
-        int_value(
-            "oid",
-            super::virtual_views_pg::constraint_oid(collection, constraint_name),
-        ),
-        string("conname", constraint_name.to_string()),
-        int_value(
-            "conrelid",
-            super::virtual_views_pg::relation_oid(catalog, collection),
-        ),
-        int_value(
-            "conrelid_oid",
-            super::virtual_views_pg::relation_oid(catalog, collection),
-        ),
-        string("contype", constraint_type),
-        (
-            "conindid".into(),
-            if matches!(constraint_type, "p" | "u") {
-                catalog
-                    .get_index(collection, constraint_name)
-                    .map_or(Value::Int64(0), |index| {
-                        Value::Int64(super::virtual_views_pg::index_oid(&index))
-                    })
-            } else {
-                Value::Int64(0)
-            },
-        ),
-        (
-            "conindid_oid".into(),
-            if matches!(constraint_type, "p" | "u") {
-                catalog
-                    .get_index(collection, constraint_name)
-                    .map_or(Value::Int64(0), |index| {
-                        Value::Int64(super::virtual_views_pg::index_oid(&index))
-                    })
-            } else {
-                Value::Int64(0)
-            },
-        ),
-        int_value(
-            "connamespace_oid",
-            super::virtual_views_pg::namespace_oid(
-                catalog,
-                &crate::catalog::RelationId::parse_canonical(collection).map_or_else(
-                    || schema_name.clone(),
-                    |relation| {
-                        crate::catalog::canonical_schema_name(&relation.database, &relation.schema)
-                    },
-                ),
-            ),
-        ),
-        string("conkey", field_number(catalog, collection, field)),
-        int_value(
-            "confrelid",
-            if referenced_table.is_empty() {
-                0
-            } else {
-                super::virtual_views_pg::relation_oid(catalog, referenced_table)
-            },
-        ),
-        int_value(
-            "confrelid_oid",
-            if referenced_table.is_empty() {
-                0
-            } else {
-                super::virtual_views_pg::relation_oid(catalog, referenced_table)
-            },
-        ),
-        string(
-            "confkey",
-            referenced_field.map_or_default(|field| field_number(catalog, referenced_table, field)),
-        ),
+        int_value("oid", cells.oid),
+        string("conname", cells.name),
+        int_value("conrelid", cells.relation),
+        int_value("conrelid_oid", cells.relation),
+        string("contype", cells.kind),
+        int_value("conindid", cells.index),
+        int_value("conindid_oid", cells.index),
+        int_value("connamespace_oid", cells.namespace),
+        key_value("conkey", cells.key),
+        int_value("confrelid", cells.referenced),
+        int_value("confrelid_oid", cells.referenced),
+        key_value("confkey", cells.referenced_key),
         bool_value("conenforced", true),
-        bool_value("convalidated", true),
+        bool_value("convalidated", cells.validated),
         bool_value("condeferrable", false),
         bool_value("condeferred", false),
         int_value("conparentid", 0),
         bool_value("conperiod", false),
+        int_value("contypid", cells.domain),
+        bool_value("connoinherit", false),
+        bool_value("conislocal", true),
+        int_value("coninhcount", 0),
     ]
+}
+
+fn key_array(name: &str) -> (String, DataType) {
+    (
+        name.to_string(),
+        DataType::Array(Box::new(DataType::SmallInt)),
+    )
+}
+
+/// A `smallint[]` of column numbers; `NULL` when the constraint has none.
+fn key_value(name: &str, key: Option<i64>) -> (ColumnName, Value) {
+    let value = key
+        .and_then(|key| SqlArray::from_elements(vec![Value::Int64(key)]).ok())
+        .map_or(Value::Null, Value::Array);
+    (name.to_string().into(), value)
 }
 
 fn not_null_constraint_name(collection: &str, field: &str) -> String {
     format!("{}_{}_not_null", local_name(collection), field)
 }
 
-fn field_number(catalog: &Catalog, collection: &str, field: &str) -> String {
-    catalog
-        .get_schema(collection)
-        .and_then(|schema| {
-            schema
-                .fields
-                .iter()
-                .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::reference_matches_stored(
-                        field,
-                        &candidate.name,
-                    )
-                })
-                .map(|index| (index + 1).to_string())
-        })
-        .unwrap_or_default()
+fn field_number(catalog: &Catalog, collection: &str, field: &str) -> Option<i64> {
+    let position = catalog
+        .get_schema(collection)?
+        .fields
+        .iter()
+        .position(|candidate| {
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.name)
+        })?;
+    i64::try_from(position + 1).ok()
 }
 
 #[derive(Clone, Copy)]

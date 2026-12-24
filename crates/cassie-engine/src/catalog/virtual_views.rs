@@ -1,7 +1,7 @@
 use crate::app::CassieSession;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_database_name, relation_schema_name,
-    schema_belongs_to_database, Catalog, DatabaseMeta, FieldConstraint,
+    schema_belongs_to_database, Catalog, FieldConstraint,
 };
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
@@ -424,7 +424,9 @@ fn pg_catalog_core_rows(
     current_database: Option<&str>,
 ) -> Option<Vec<VirtualRow>> {
     match name {
-        "pg_catalog.pg_database" => Some(pg_database_rows(catalog)),
+        "pg_catalog.pg_database" => {
+            Some(virtual_views_pg::account_catalogs::database_rows(catalog))
+        }
         "pg_catalog.pg_extension" => Some(virtual_views_extensions::installed_rows(
             catalog,
             current_database,
@@ -476,7 +478,7 @@ fn pg_catalog_core_rows(
         )),
         "pg_catalog.pg_depend" => Some(virtual_views_dependencies::rows(catalog, current_database)),
         "pg_catalog.pg_shdepend" => Some(virtual_views_shared_dependencies::rows(catalog)),
-        "pg_catalog.pg_roles" => Some(pg_roles_rows(catalog)),
+        "pg_catalog.pg_roles" => Some(virtual_views_pg::account_catalogs::role_rows(catalog)),
         "pg_catalog.pg_rollups" => Some(pg_rollups_rows(catalog)),
         "pg_catalog.pg_maintenance_debt" => Some(pg_maintenance_debt_rows(catalog)),
         "pg_catalog.pg_type" => Some(virtual_views_pg::pg_type(catalog, current_database)),
@@ -496,25 +498,6 @@ fn pg_catalog_runtime_rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualR
         "pg_catalog.pg_retention_policies" => Some(pg_retention_policies_rows(catalog)),
         _ => None,
     }
-}
-
-fn pg_roles_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_roles()
-        .into_iter()
-        .map(|role| {
-            let oid = crate::catalog::object_identity::catalog_role_oid(&role);
-            vec![
-                string("rolname", role.name),
-                bool_value("rolcanlogin", role.can_login),
-                bool_value("rolsuper", role.is_admin),
-                (
-                    "oid".into(),
-                    oid.map_or(Value::Null, |oid| Value::Int64(i64::from(oid))),
-                ),
-            ]
-        })
-        .collect()
 }
 
 fn pg_rollups_rows(catalog: &Catalog) -> Vec<VirtualRow> {
@@ -611,27 +594,6 @@ fn pg_retention_policies_rows(catalog: &Catalog) -> Vec<VirtualRow> {
 
 fn normalize_name(name: &str) -> String {
     name.trim().to_ascii_lowercase()
-}
-
-fn pg_database_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    let mut rows = catalog
-        .list_databases()
-        .into_iter()
-        .map(database_row)
-        .collect::<Vec<_>>();
-    rows.sort_by_key(row_sort_key);
-    rows
-}
-
-fn database_row(database: DatabaseMeta) -> VirtualRow {
-    vec![
-        int_value("oid", virtual_views_pg::database_oid(&database.name)),
-        string("datname", database.name),
-        int_value("datdba", virtual_views_pg::postgres_role_oid()),
-        string("encoding", "UTF8"),
-        string("datcollate", "C"),
-        string("datctype", "C"),
-    ]
 }
 
 fn information_schema_tables(

@@ -1,5 +1,5 @@
 use cassie::app::{Cassie, CassieSession};
-use cassie::types::Value;
+use cassie::types::{SqlArray, Value};
 
 use super::support_catalog as support;
 use super::support_data_dir as data_dir;
@@ -175,21 +175,21 @@ fn assert_pgadmin_constraints(rows: &PgAdminCatalogRows, table_oid: i64) {
     assert_eq!(
         rows.constraints,
         vec![
-            pgadmin_constraint_row("catalog_pgadmin_docs_id_not_null", "n", "1", table_oid),
-            pgadmin_constraint_row("catalog_pgadmin_docs_pkey", "p", "1", table_oid),
-            pgadmin_constraint_row("catalog_pgadmin_docs_score_check", "c", "3", table_oid),
-            pgadmin_constraint_row("catalog_pgadmin_docs_title_not_null", "n", "2", table_oid),
+            pgadmin_constraint_row("catalog_pgadmin_docs_id_not_null", "n", 1, table_oid),
+            pgadmin_constraint_row("catalog_pgadmin_docs_pkey", "p", 1, table_oid),
+            pgadmin_constraint_row("catalog_pgadmin_docs_score_check", "c", 3, table_oid),
+            pgadmin_constraint_row("catalog_pgadmin_docs_title_not_null", "n", 2, table_oid),
         ]
     );
 }
 
-fn pgadmin_constraint_row(name: &str, kind: &str, key: &str, table_oid: i64) -> Vec<Value> {
+fn pgadmin_constraint_row(name: &str, kind: &str, key: i64, table_oid: i64) -> Vec<Value> {
     vec![
         Value::String(name.to_string()),
         Value::String("catalog_pgadmin_docs".to_string()),
         Value::Int64(table_oid),
         Value::String(kind.to_string()),
-        Value::String(key.to_string()),
+        Value::Array(SqlArray::from_elements(vec![Value::Int64(key)]).expect("constraint key")),
         Value::Bool(true),
     ]
 }

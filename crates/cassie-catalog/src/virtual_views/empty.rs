@@ -16,6 +16,19 @@ pub fn build_fields(fields: Fields) -> Vec<(String, DataType)> {
 
 const REGISTRIES: &[(&str, Fields)] = &[
     (
+        "pg_catalog.pg_conversion",
+        &[
+            ("oid", 26),
+            ("conname", 19),
+            ("connamespace", 26),
+            ("conowner", 26),
+            ("conforencoding", 23),
+            ("contoencoding", 23),
+            ("conproc", 24),
+            ("condefault", 16),
+        ],
+    ),
+    (
         "pg_catalog.pg_auth_members",
         &[
             ("oid", 26),

@@ -2,6 +2,38 @@
 use super::{FunctionArity, FunctionId, FunctionReturnType, ScalarFunction};
 pub(super) const FUNCTIONS: &[ScalarFunction] = &[
     ScalarFunction {
+        id: FunctionId::PgTypeIsVisible,
+        name: "pg_type_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgFunctionIsVisible,
+        name: "pg_function_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgConversionIsVisible,
+        name: "pg_conversion_is_visible",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::Boolean,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgTableSize,
+        name: "pg_table_size",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::BigInt,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::PgCharToEncoding,
         name: "pg_char_to_encoding",
         arity: FunctionArity::Exact(1),

@@ -77,6 +77,14 @@ pub(super) fn execute(
         // Native plugin loading is absent from the current Cassie profile.
         return finalize_source_batches(env, Vec::new(), Vec::new(), qualify, name);
     }
+    if crate::sql::functions::is_available_extensions(&function.name) {
+        let rows = cassie_catalog::virtual_views::extensions::available_function_rows()
+            .into_iter()
+            .map(BatchRow::new)
+            .collect();
+        let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
+        return finalize_source_batches(env, batches, Vec::new(), qualify, name);
+    }
     if crate::sql::functions::is_identify_object(&function.name) {
         return super::source_identify_object::execute(env, name, function, outer, qualify, ctes);
     }

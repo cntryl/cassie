@@ -10,9 +10,6 @@ pub fn is_immutable_scalar(id: FunctionId) -> bool {
             FunctionId::UnicodeVersion
                 | FunctionId::PgSizeBytes
                 | FunctionId::PgSizePretty
-                | FunctionId::PgGetFunctionArguments
-                | FunctionId::PgGetFunctionIdentityArguments
-                | FunctionId::PgGetFunctionResult
                 | FunctionId::PgInputIsValid
                 | FunctionId::Coalesce
                 | FunctionId::Length

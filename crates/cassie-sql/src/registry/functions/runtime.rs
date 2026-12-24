@@ -189,6 +189,10 @@ pub const fn is_runtime_helper(id: FunctionId) -> bool {
             | FunctionId::PgFilenodeRelation
             | FunctionId::PgMyTempSchema
             | FunctionId::PgIsOtherTempSchema
+            | FunctionId::PgTypeIsVisible
+            | FunctionId::PgFunctionIsVisible
+            | FunctionId::PgConversionIsVisible
+            | FunctionId::PgTableSize
     )
 }
 #[must_use]

@@ -95,16 +95,7 @@ fn information_schema_schema(name: &str) -> Option<SchemaFactory> {
 
 fn pg_catalog_core_schema(name: &str) -> Option<SchemaFactory> {
     match name {
-        "pg_catalog.pg_database" => Some(|| {
-            vec![
-                int("oid"),
-                text("datname"),
-                int("datdba"),
-                text("encoding"),
-                text("datcollate"),
-                text("datctype"),
-            ]
-        }),
+        "pg_catalog.pg_database" => Some(virtual_views_pg::account_catalogs::database_schema),
         "pg_catalog.pg_extension" => Some(virtual_views_extensions::installed_schema),
         "pg_catalog.pg_available_extensions" => Some(virtual_views_extensions::available_schema),
         "pg_catalog.pg_namespace" => Some(virtual_views_pg::namespace_schema),
@@ -126,14 +117,7 @@ fn pg_catalog_core_schema(name: &str) -> Option<SchemaFactory> {
         "pg_catalog.pg_constraint" => Some(virtual_views_constraints::pg_constraint_schema),
         "pg_catalog.pg_depend" => Some(virtual_views_dependencies::schema),
         "pg_catalog.pg_shdepend" => Some(virtual_views_shared_dependencies::schema),
-        "pg_catalog.pg_roles" => Some(|| {
-            vec![
-                text("rolname"),
-                bool("rolcanlogin"),
-                bool("rolsuper"),
-                virtual_views_pg::oid("oid"),
-            ]
-        }),
+        "pg_catalog.pg_roles" => Some(virtual_views_pg::account_catalogs::role_schema),
         "pg_catalog.pg_settings" => Some(|| {
             vec![
                 text("name"),

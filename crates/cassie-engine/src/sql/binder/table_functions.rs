@@ -112,6 +112,7 @@ fn validate_table_function(
         match function.name.to_ascii_lowercase().as_str() {
             "pg_input_error_info" | "pg_catalog.pg_input_error_info" => 2,
             "pg_show_all_settings" | "pg_catalog.pg_show_all_settings" => 0,
+            name if crate::sql::functions::is_available_extensions(name) => 0,
             name if crate::sql::functions::is_identify_object(name) => 3,
             name if crate::sql::functions::graph_types::is_table_function(name) => {
                 crate::sql::functions::graph_types::table_arity(name)

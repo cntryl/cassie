@@ -18,6 +18,8 @@ pub(super) use cassie_catalog::virtual_views::pg::{
 pub(super) use cassie_catalog::virtual_views::row::{
     bool, bool_value, int, int_value, oid, string, text,
 };
+#[path = "virtual_views_pg/account_catalogs.rs"]
+pub(super) mod account_catalogs;
 #[path = "virtual_views_pg/composite_catalogs.rs"]
 mod composite_catalogs;
 #[path = "virtual_views_pg/domain_catalogs.rs"]
@@ -31,12 +33,16 @@ pub(super) use index_definitions::{index_definition_by_name, index_definition_by
 mod type_rows;
 use type_rows::{builtin_type_rows, type_row_with_oid};
 
+fn text_array(name: &str) -> (String, DataType) {
+    (name.to_owned(), DataType::Array(Box::new(DataType::Text)))
+}
+
 pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         ("nspname".to_owned(), DataType::Name),
         int("nspowner"),
-        text("nspacl"),
+        text_array("nspacl"),
     ]
 }
 
@@ -54,7 +60,7 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
         bool("relhasindex"),
         text("relpersistence"),
         int("reltuples"),
-        text("relacl"),
+        text_array("relacl"),
         text("reloptions"),
         ("relchecks".to_owned(), DataType::SmallInt),
         bool("relhasrules"),
@@ -89,6 +95,8 @@ pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
         text("attstorage"),
         text("attcompression"),
         oid("attcollation"),
+        int("attstattarget"),
+        text_array("attacl"),
     ]
 }
 
@@ -149,6 +157,7 @@ pub(super) fn type_schema() -> Vec<(String, DataType)> {
         int("typtypmod"),
         oid("typrelid"),
         oid("typcollation"),
+        text("typdefault"),
     ]
 }
 

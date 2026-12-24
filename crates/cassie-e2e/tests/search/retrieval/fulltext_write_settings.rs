@@ -267,7 +267,7 @@ fn should_score_an_assignment_as_a_query_does() {
 
 /// Runs `statement` while another transaction holds the rows that `held`
 /// changed, and commits that transaction once the statement waits. Returns
-/// whether it waited and what it returned.
+/// whether it blocked and what it returned.
 fn after_the_owner(
     cassie: &Cassie,
     owner: &CassieSession,
@@ -282,13 +282,13 @@ fn after_the_owner(
     std::thread::scope(|scope| {
         let worker = scope.spawn(|| run(cassie, &waiter, statement));
         let started = Instant::now();
-        let mut waited = false;
-        while !waited && !worker.is_finished() && started.elapsed() < HANG_GUARD {
-            waited = cassie.metrics()["transactions"]["unique_waiters"].as_u64() == Some(1);
+        let mut blocked = false;
+        while !blocked && !worker.is_finished() && started.elapsed() < HANG_GUARD {
+            blocked = cassie.metrics()["transactions"]["unique_waiters"].as_u64() == Some(1);
             std::thread::yield_now();
         }
         run(cassie, owner, "COMMIT");
-        (waited, worker.join().expect("waiting session"))
+        (blocked, worker.join().expect("waiting session"))
     })
 }
 
@@ -302,7 +302,7 @@ fn should_search_a_row_again_with_the_column_settings_after_a_wait() {
     ];
 
     // Act
-    let (waited, updated) = after_the_owner(
+    let (blocked, updated) = after_the_owner(
         &cassie,
         &owner,
         &held,
@@ -310,7 +310,7 @@ fn should_search_a_row_again_with_the_column_settings_after_a_wait() {
     );
 
     // Assert
-    assert!(waited, "the writer must wait for the owner of its rows");
+    assert!(blocked, "the writer must wait for the owner of its rows");
     assert_eq!(ids(&updated), [2]);
 }
 
@@ -321,7 +321,7 @@ fn should_check_a_conflict_condition_with_the_column_settings_after_a_wait() {
     let held = ["UPDATE docs SET body = 'running late' WHERE id = 1"];
 
     // Act
-    let (waited, updated) = after_the_owner(
+    let (blocked, updated) = after_the_owner(
         &cassie,
         &owner,
         &held,
@@ -330,7 +330,7 @@ fn should_check_a_conflict_condition_with_the_column_settings_after_a_wait() {
     );
 
     // Assert
-    assert!(waited, "the upsert must wait for the owner of the row");
+    assert!(blocked, "the upsert must wait for the owner of the row");
     assert_eq!(ids(&updated), [1]);
 }
 

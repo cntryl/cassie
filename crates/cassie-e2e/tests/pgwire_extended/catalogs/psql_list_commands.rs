@@ -31,14 +31,14 @@ WHERE pg_catalog.pg_function_is_visible(p.oid)
       AND n.nspname <> 'information_schema'
 ORDER BY 1, 2, 4"#;
 
-const LIST_ROLES: &str = r#"SELECT r.rolname, r.rolsuper, r.rolinherit,
+const LIST_ROLES: &str = r"SELECT r.rolname, r.rolsuper, r.rolinherit,
   r.rolcreaterole, r.rolcreatedb, r.rolcanlogin,
   r.rolconnlimit, r.rolvaliduntil
 , r.rolreplication
 , r.rolbypassrls
 FROM pg_catalog.pg_roles r
 WHERE r.rolname !~ '^pg_'
-ORDER BY 1"#;
+ORDER BY 1";
 
 const LIST_DATABASES: &str = r#"SELECT
   d.datname as "Name",
@@ -165,7 +165,7 @@ WHERE true
   AND pg_catalog.pg_conversion_is_visible(c.oid)
 ORDER BY 1, 2"#;
 
-const TABLE_COLUMNS: &str = r#"SELECT a.attname,
+const TABLE_COLUMNS: &str = r"SELECT a.attname,
   pg_catalog.format_type(a.atttypid, a.atttypmod),
   (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true)
    FROM pg_catalog.pg_attrdef d
@@ -181,9 +181,9 @@ const TABLE_COLUMNS: &str = r#"SELECT a.attname,
   pg_catalog.col_description(a.attrelid, a.attnum)
 FROM pg_catalog.pg_attribute a
 WHERE a.attrelid = '{oid}' AND a.attnum > 0 AND NOT a.attisdropped
-ORDER BY a.attnum"#;
+ORDER BY a.attnum";
 
-const TABLE_NOT_NULL: &str = r#"SELECT c.conname, a.attname, c.connoinherit,
+const TABLE_NOT_NULL: &str = r"SELECT c.conname, a.attname, c.connoinherit,
   c.conislocal, c.coninhcount <> 0,
   c.convalidated
 FROM pg_catalog.pg_constraint c JOIN
@@ -191,40 +191,40 @@ FROM pg_catalog.pg_constraint c JOIN
     (a.attrelid = c.conrelid AND a.attnum = c.conkey[1])
 WHERE c.contype = 'n' AND
   c.conrelid = '{oid}'::pg_catalog.regclass
-ORDER BY a.attnum"#;
+ORDER BY a.attnum";
 
 const TABLE_OTHERS: &[&str] = &[
-    r#"SELECT c.relchecks, c.relkind, c.relhasindex, c.relhasrules, c.relhastriggers, c.relrowsecurity, c.relforcerowsecurity, false AS relhasoids, c.relispartition, pg_catalog.array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ')
+    r"SELECT c.relchecks, c.relkind, c.relhasindex, c.relhasrules, c.relhastriggers, c.relrowsecurity, c.relforcerowsecurity, false AS relhasoids, c.relispartition, pg_catalog.array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ')
 , c.reltablespace, CASE WHEN c.reloftype = 0 THEN '' ELSE c.reloftype::pg_catalog.regtype::pg_catalog.text END, c.relpersistence, c.relreplident, am.amname
 FROM pg_catalog.pg_class c
  LEFT JOIN pg_catalog.pg_class tc ON (c.reltoastrelid = tc.oid)
 LEFT JOIN pg_catalog.pg_am am ON (c.relam = am.oid)
-WHERE c.oid = '{oid}'"#,
-    r#"SELECT c2.relname, i.indisprimary, i.indisunique, i.indisclustered, i.indisvalid, pg_catalog.pg_get_indexdef(i.indexrelid, 0, true),
+WHERE c.oid = '{oid}'",
+    r"SELECT c2.relname, i.indisprimary, i.indisunique, i.indisclustered, i.indisvalid, pg_catalog.pg_get_indexdef(i.indexrelid, 0, true),
   pg_catalog.pg_get_constraintdef(con.oid, true), contype, condeferrable, condeferred, i.indisreplident, c2.reltablespace, false AS conperiod
 FROM pg_catalog.pg_class c, pg_catalog.pg_class c2, pg_catalog.pg_index i
   LEFT JOIN pg_catalog.pg_constraint con ON (conrelid = i.indrelid AND conindid = i.indexrelid AND contype IN ('p','u','x'))
 WHERE c.oid = '{oid}' AND c.oid = i.indrelid AND i.indexrelid = c2.oid
-ORDER BY i.indisprimary DESC, c2.relname"#,
-    r#"SELECT r.conname, pg_catalog.pg_get_constraintdef(r.oid, true)
+ORDER BY i.indisprimary DESC, c2.relname",
+    r"SELECT r.conname, pg_catalog.pg_get_constraintdef(r.oid, true)
 FROM pg_catalog.pg_constraint r
 WHERE r.conrelid = '{oid}' AND r.contype = 'c'
-ORDER BY 1"#,
-    r#"SELECT true as sametable, conname,
+ORDER BY 1",
+    r"SELECT true as sametable, conname,
   pg_catalog.pg_get_constraintdef(r.oid, true) as condef,
   conrelid::pg_catalog.regclass AS ontable
 FROM pg_catalog.pg_constraint r
 WHERE r.conrelid = '{oid}' AND r.contype = 'f'
      AND conparentid = 0
-ORDER BY conname"#,
-    r#"SELECT conname, conrelid::pg_catalog.regclass AS ontable,
+ORDER BY conname",
+    r"SELECT conname, conrelid::pg_catalog.regclass AS ontable,
        pg_catalog.pg_get_constraintdef(oid, true) AS condef
   FROM pg_catalog.pg_constraint c
  WHERE confrelid IN (SELECT pg_catalog.pg_partition_ancestors('{oid}')
                      UNION ALL VALUES ('{oid}'::pg_catalog.regclass))
        AND contype = 'f' AND conparentid = 0
-ORDER BY conname"#,
-    r#"SELECT pol.polname, pol.polpermissive,
+ORDER BY conname",
+    r"SELECT pol.polname, pol.polpermissive,
   CASE WHEN pol.polroles = '{0}' THEN NULL ELSE pg_catalog.array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1),',') END,
   pg_catalog.pg_get_expr(pol.polqual, pol.polrelid),
   pg_catalog.pg_get_expr(pol.polwithcheck, pol.polrelid),
@@ -235,8 +235,8 @@ ORDER BY conname"#,
     WHEN 'd' THEN 'DELETE'
     END AS cmd
 FROM pg_catalog.pg_policy pol
-WHERE pol.polrelid = '{oid}' ORDER BY 1"#,
-    r#"SELECT oid, stxrelid::pg_catalog.regclass, stxnamespace::pg_catalog.regnamespace::pg_catalog.text AS nsp, stxname,
+WHERE pol.polrelid = '{oid}' ORDER BY 1",
+    r"SELECT oid, stxrelid::pg_catalog.regclass, stxnamespace::pg_catalog.regnamespace::pg_catalog.text AS nsp, stxname,
 pg_catalog.pg_get_statisticsobjdef_columns(oid) AS columns,
   'd' = any(stxkind) AS ndist_enabled,
   'f' = any(stxkind) AS deps_enabled,
@@ -244,8 +244,8 @@ pg_catalog.pg_get_statisticsobjdef_columns(oid) AS columns,
 stxstattarget
 FROM pg_catalog.pg_statistic_ext
 WHERE stxrelid = '{oid}'
-ORDER BY nsp, stxname"#,
-    r#"SELECT pubname
+ORDER BY nsp, stxname",
+    r"SELECT pubname
      , NULL
      , NULL
 FROM pg_catalog.pg_publication p
@@ -270,16 +270,16 @@ SELECT pubname
      , NULL
 FROM pg_catalog.pg_publication p
 WHERE p.puballtables AND pg_catalog.pg_relation_is_publishable('{oid}')
-ORDER BY 1"#,
-    r#"SELECT c.oid::pg_catalog.regclass
+ORDER BY 1",
+    r"SELECT c.oid::pg_catalog.regclass
 FROM pg_catalog.pg_class c, pg_catalog.pg_inherits i
 WHERE c.oid = i.inhparent AND i.inhrelid = '{oid}'
   AND c.relkind != 'p' AND c.relkind != 'I'
-ORDER BY inhseqno"#,
-    r#"SELECT c.oid::pg_catalog.regclass, c.relkind, inhdetachpending, pg_catalog.pg_get_expr(c.relpartbound, c.oid)
+ORDER BY inhseqno",
+    r"SELECT c.oid::pg_catalog.regclass, c.relkind, inhdetachpending, pg_catalog.pg_get_expr(c.relpartbound, c.oid)
 FROM pg_catalog.pg_class c, pg_catalog.pg_inherits i
 WHERE c.oid = i.inhrelid AND i.inhparent = '{oid}'
-ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT', c.oid::pg_catalog.regclass::pg_catalog.text"#,
+ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT', c.oid::pg_catalog.regclass::pg_catalog.text",
 ];
 
 /// Runs `statements` as the administrator of a database that holds one object

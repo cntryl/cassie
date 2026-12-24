@@ -113,3 +113,55 @@ fn should_type_a_parameter_by_the_with_query_that_hides_a_table() {
     // Assert
     assert_eq!(actual, (row("300"), row("1")));
 }
+
+#[test]
+fn should_type_a_parameter_inside_a_data_modifying_with_query() {
+    // Arrange
+    let statements: [(&'static str, &'static [&'static str], &'static str); 7] = [
+        (
+            "WITH i AS (INSERT INTO source SELECT id + 10, v FROM source WHERE id = $1 \
+             RETURNING v) SELECT v FROM i",
+            &["3"],
+            "300",
+        ),
+        (
+            "WITH i AS (INSERT INTO source VALUES ($1, $2) RETURNING v) SELECT v FROM i",
+            &["9", "900"],
+            "900",
+        ),
+        (
+            "WITH u AS (UPDATE source SET v = $1 WHERE id = $2 RETURNING v) SELECT v FROM u",
+            &["7", "3"],
+            "7",
+        ),
+        (
+            "WITH d AS (DELETE FROM source WHERE id = $1 RETURNING v) SELECT v FROM d",
+            &["3"],
+            "300",
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM source), \
+             i AS (INSERT INTO source SELECT id + 10, v FROM s WHERE id = $1 RETURNING v) \
+             SELECT v FROM i",
+            &["3"],
+            "300",
+        ),
+        (
+            "WITH d AS (DELETE FROM source RETURNING id, v) SELECT v FROM d WHERE id = $1",
+            &["3"],
+            "300",
+        ),
+        (
+            "WITH d AS (DELETE FROM source WHERE id = $1 RETURNING id, v) \
+             INSERT INTO source SELECT id + 10, v FROM d RETURNING v",
+            &["3"],
+            "300",
+        ),
+    ];
+
+    // Act
+    let actual = statements.map(|(sql, parameters, _)| (sql, run(&[], sql, parameters)));
+
+    // Assert
+    assert_eq!(actual, statements.map(|(sql, _, value)| (sql, row(value))));
+}

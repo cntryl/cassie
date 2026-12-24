@@ -137,6 +137,9 @@ mod case_twin_outer_writes;
 #[path = "sql_mutations/dml/aliased_returning_writes.rs"]
 mod aliased_returning_writes;
 
+#[path = "sql_mutations/dml/write_condition_once.rs"]
+mod write_condition_once;
+
 #[path = "sql_mutations/sequences/drop_column_owned_sequence.rs"]
 mod drop_column_owned_sequence;
 

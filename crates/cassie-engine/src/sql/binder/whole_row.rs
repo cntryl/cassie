@@ -29,7 +29,11 @@ fn scope_for(
 ) -> Option<RowScope> {
     let (path, alias) = match &select.source {
         QuerySource::Collection(path) => (path, None),
-        QuerySource::Aliased { source, alias, .. } => match source.as_ref() {
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } if column_aliases.is_empty() => match source.as_ref() {
             QuerySource::Collection(path) => (path, Some(alias.as_str())),
             _ => return None,
         },

@@ -9,8 +9,33 @@ use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
 use cassie_runtime::CassieError;
 
-/// Ordered visible-to-physical fields, including the existing implicit id.
+/// Ordered visible-to-physical fields, including the existing implicit id. A
+/// column the list keeps as hidden row identity has no name and is left out.
 pub(super) fn columns(
+    source: &QuerySource,
+    aliases: &[String],
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<Vec<(String, String)>, CassieError> {
+    let mut fields = all_columns(source, aliases, catalog, scope)?;
+    if !aliases.is_empty() && aliases.len() == fields.len() {
+        let identities = match source {
+            QuerySource::Cte(name) => scope.get(name).map(|binding| &binding.identities),
+            _ => None,
+        };
+        let mut index = 0;
+        fields.retain(|(_, physical)| {
+            let hidden = aliases[index] == "_id"
+                && (physical == "_id"
+                    || identities.is_some_and(|identities| identities.contains(&index)));
+            index += 1;
+            !hidden
+        });
+    }
+    Ok(fields)
+}
+
+fn all_columns(
     source: &QuerySource,
     aliases: &[String],
     catalog: &Catalog,
@@ -63,7 +88,7 @@ pub(super) fn columns(
             .map_err(alias_resolution_error);
         }
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-            return columns(source, aliases, catalog, scope);
+            return all_columns(source, aliases, catalog, scope);
         }
         QuerySource::Subquery { select, .. } => {
             let names = subquery_names(select, catalog, scope)?;
@@ -720,6 +745,39 @@ fn expand_wildcard_item(
     Ok(true)
 }
 
+/// Spells out each `*` in the list of the bound `select` as the columns it
+/// stands for.
+pub(super) fn expand_star(
+    select: &mut SelectStatement,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<(), CassieError> {
+    if !select
+        .projection
+        .iter()
+        .any(|item| matches!(item, SelectItem::Wildcard))
+    {
+        return Ok(());
+    }
+    let mut spaces = Vec::new();
+    namespaces(&select.source, catalog, scope, &mut spaces)?;
+    if spaces.is_empty() {
+        return Ok(());
+    }
+    let single = !matches!(select.source, QuerySource::Join { .. });
+    let has_declared_id = declares_id(&spaces);
+    let mut projection = Vec::new();
+    for item in std::mem::take(&mut select.projection) {
+        if matches!(item, SelectItem::Wildcard) {
+            expand_wildcard(&mut projection, &spaces, single, has_declared_id);
+        } else {
+            projection.push(item);
+        }
+    }
+    select.projection = projection;
+    Ok(())
+}
+
 pub(super) fn qualified_wildcard_projection_items(
     name: &str,
     source: &QuerySource,
@@ -740,7 +798,7 @@ pub(super) fn qualified_wildcard_projection_items(
     Ok(projection)
 }
 
-fn subquery_names(
+pub(super) fn subquery_names(
     select: &SelectStatement,
     catalog: &Catalog,
     scope: &CteScope<'_>,

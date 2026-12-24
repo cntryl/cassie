@@ -382,6 +382,7 @@ fn bind_query_source_with_lateral_fields(
             alias,
             column_aliases,
         } => {
+            let starred = super::column_list::starred(&source);
             let source = bind_query_source_with_lateral_fields(
                 *source,
                 catalog,
@@ -389,6 +390,8 @@ fn bind_query_source_with_lateral_fields(
                 lateral_scope,
                 context,
             )?;
+            let (source, column_aliases) =
+                super::column_list::bind(source, &alias, column_aliases, starred, catalog, scope)?;
             super::aliases::columns(&source, &column_aliases, catalog, scope)?;
             Ok(QuerySource::Aliased {
                 source: Box::new(source),

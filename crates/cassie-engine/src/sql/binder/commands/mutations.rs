@@ -195,8 +195,8 @@ fn source_leaves(
             column_aliases,
         } => {
             let mut columns = leaf_columns(inner, ctes, catalog)?;
-            for (column, alias) in columns.iter_mut().zip(column_aliases) {
-                column.0.clone_from(alias);
+            if !column_aliases.is_empty() {
+                columns = listed_columns(inner, columns, column_aliases, ctes, catalog);
             }
             push_leaf(out, alias, columns);
             Ok(())
@@ -227,6 +227,39 @@ fn source_leaves(
         )),
         QuerySource::SingleRow => Ok(()),
     }
+}
+
+/// The `columns` of `source` under the names of its column list, without the
+/// hidden row identities, which take no name.
+fn listed_columns(
+    source: &QuerySource,
+    columns: Vec<(String, DataType)>,
+    names: &[String],
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<(String, DataType)> {
+    let functions = HashMap::new();
+    let mut scope = HashMap::new();
+    for cte in ctes {
+        if let Ok(fields) = wildcard::cte_row_fields(cte, &scope, catalog, &functions) {
+            scope.insert(cte.name.clone(), fields);
+        }
+    }
+    let held = wildcard::source_row_fields(source, &scope, catalog, &functions)
+        .ok()
+        .filter(|held| held.len() == columns.len())
+        .unwrap_or_default();
+    let mut names = names.iter().filter(|name| *name != "_id");
+    columns
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            !held
+                .get(*index)
+                .is_some_and(|field| field.name.eq_ignore_ascii_case("_id"))
+        })
+        .map(|(_, (column, data_type))| (names.next().cloned().unwrap_or(column), data_type))
+        .collect()
 }
 
 fn push_leaf(

@@ -7,7 +7,7 @@ use super::{
     accounted_ordered_projection, batch, check_timeout, compare_ordered_column_candidates,
     ordered_accounting_overflow, ordered_column_heap, ordered_projection_row,
     push_ordered_column_top_k, scan, BatchRow, BinaryHeap, Cassie, CassieSession, CollectionSchema,
-    DocumentRef, OrderedColumnCandidate, OrderedColumnTopKSpec, OrderedProjectionColumn,
+    DataType, DocumentRef, OrderedColumnCandidate, OrderedColumnTopKSpec, OrderedProjectionColumn,
     QueryError, RowDecode, SelectItem, Value,
 };
 use cassie_runtime::controls::QueryExecutionControls;
@@ -18,6 +18,7 @@ pub(super) mod typed;
 
 struct PreparedRead {
     schema: Option<CollectionSchema>,
+    order_type: Option<DataType>,
     projection: AccountedVec<OrderedProjectionColumn>,
     cursor: SessionRowCursor,
     _schema_memory: Option<QueryMemoryReservation>,
@@ -87,6 +88,7 @@ fn prepare_read(
         // `numeric` and `real`, whose stored carriers are text.
         return Ok(None);
     }
+    let order_type = scan::field_data_type(schema.as_ref(), spec.order_column).cloned();
     let projection = accounted_ordered_projection(spec.projection, controls)?;
     let (scan_fields, scan_field_memory) = spec.accounted_scan_fields(controls)?.into_parts();
     let Some(cursor) = cassie
@@ -102,6 +104,7 @@ fn prepare_read(
     };
     Ok(Some(PreparedRead {
         schema,
+        order_type,
         projection,
         cursor,
         _schema_memory: schema_memory,
@@ -176,10 +179,10 @@ fn build_candidate(
         .payload
         .as_object()
         .and_then(|object| scan::projected_field_value(object, spec.order_column))
-        .map_or(
-            Value::Null,
-            super::super::projected_read::json_to_query_value,
-        );
+        .map_or(Value::Null, |stored| match &read.order_type {
+            Some(data_type) => scan::json_to_typed_value(stored, data_type),
+            None => super::super::projected_read::json_to_query_value(stored),
+        });
     projection_probe()?;
     let values = ordered_projection_row(
         document,

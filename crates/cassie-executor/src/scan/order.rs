@@ -2,8 +2,10 @@
 
 use cassie_core::types::DataType;
 
-/// Whether comparing the stored carrier of a column of this type orders rows
-/// by value. A type that is not listed uses the shared typed top-k instead.
+/// Whether the top-k over stored rows orders a column of this type by value.
+/// It compares the carriers of these types, and those of dates, times and
+/// timestamps as values, because their text does not sort by time for every
+/// year. A type that is not listed uses the shared typed top-k instead.
 #[must_use]
 pub const fn carrier_order_is_value_order(data_type: &DataType) -> bool {
     matches!(

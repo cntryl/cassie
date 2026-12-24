@@ -258,12 +258,12 @@ fn plan_catalog_statement<A: Clone>(
         ),
         CatalogStatementRef::CreateView(statement) => plan_create_view(statement),
         CatalogStatementRef::DropView(statement) => plan_drop_view(statement),
-        CatalogStatementRef::CreateRole(statement) => plan_named_command(
+        CatalogStatementRef::CreateRole(statement) => plan_role_command(
             &statement.name,
             "CREATE ROLE requires a name",
             LogicalCommand::CreateRole(statement.clone()),
         ),
-        CatalogStatementRef::AlterRole(statement) => plan_named_command(
+        CatalogStatementRef::AlterRole(statement) => plan_role_command(
             &statement.name,
             "ALTER ROLE requires a name",
             LogicalCommand::AlterRole(statement.clone()),
@@ -363,7 +363,7 @@ fn plan_drop_view<A: Clone>(
 fn plan_drop_role<A: Clone>(
     statement: &DropRoleStatement,
 ) -> Result<LogicalPlan<A>, LogicalPlanError> {
-    plan_named_command(
+    plan_role_command(
         &statement.name,
         "DROP ROLE requires a name",
         LogicalCommand::DropRole(statement.clone()),
@@ -385,7 +385,7 @@ fn plan_database_connect_command<A: Clone>(
             LogicalCommand::RevokeDatabaseConnect(statement.clone()),
         )
     };
-    plan_named_command(&statement.role, message, command)
+    plan_role_command(&statement.role, message, command)
 }
 
 fn plan_projection_statement<A: Clone>(
@@ -559,6 +559,22 @@ fn plan_named_command<A: Clone>(
         command,
         QuerySource::Collection(collection),
         name.to_string(),
+        Some(0),
+    ))
+}
+
+/// Plans a command on a role. Its name is already read from the statement and
+/// is no path: a quote or a dot in it belongs to the name.
+fn plan_role_command<A: Clone>(
+    role: &str,
+    missing_message: &'static str,
+    command: LogicalCommand<A>,
+) -> Result<LogicalPlan<A>, LogicalPlanError> {
+    require_name(role, missing_message)?;
+    Ok(command_plan(
+        command,
+        QuerySource::Collection(IdentifierPath::from_field_name(role)),
+        role.to_owned(),
         Some(0),
     ))
 }

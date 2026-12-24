@@ -48,6 +48,7 @@ impl Column {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Relation {
     /// How a reference names the relation.
     pub(super) qualifier: String,
@@ -56,6 +57,30 @@ pub(super) struct Relation {
     pub(super) hidden: bool,
     /// Its columns are made by a function or a `VALUES` list.
     pub(super) produced: bool,
+}
+
+/// A column that a `*` stands for.
+struct Listed {
+    /// The relation that has the column; the left one for a `USING` key.
+    qualifier: String,
+    column: Column,
+    /// Whether it is the key of a `USING` join.
+    key: bool,
+}
+
+impl Listed {
+    /// The item that selects the column out of `all`. A plain key has the type
+    /// that both sides share, but it is ambiguous beside a column of its name.
+    fn item(&self, all: &[Self]) -> SelectItem {
+        let key = self.column.key();
+        let same = all.iter().filter(|other| other.column.is_named(&key));
+        let name = if self.key && same.count() == 1 {
+            key
+        } else {
+            format!("{}.{key}", self.qualifier)
+        };
+        SelectItem::Column { name, alias: None }
+    }
 }
 
 /// The relations that the qualifier of `name` means: those of exactly that
@@ -125,13 +150,52 @@ impl Sources<'_> {
         }
     }
 
+    /// Adds the relations of a `FROM` item with all their columns.
+    fn sides(&self, source: &QuerySource, found: &mut Vec<Relation>) {
+        match source {
+            QuerySource::Join { left, right, .. } => {
+                self.sides(left, found);
+                self.sides(right, found);
+            }
+            QuerySource::TableSample { source, .. } => self.sides(source, found),
+            source => self.relations(source, found),
+        }
+    }
+
     /// The columns of a `FROM` item, and whether its rows carry a row identity.
     fn columns(&self, source: &QuerySource) -> (Vec<Column>, bool) {
         let mut found = Vec::new();
         self.relations(source, &mut found);
         let hidden = found.iter().any(|relation| relation.hidden);
-        let columns = found.into_iter().flat_map(|relation| relation.columns);
-        (columns.collect(), hidden)
+        let listed = self.listed(source).into_iter();
+        (listed.map(|listed| listed.column).collect(), hidden)
+    }
+
+    /// The columns of a `FROM` item in the order of `*`: the keys of a `USING`
+    /// join, then the other columns of its left and of its right side.
+    fn listed(&self, source: &QuerySource) -> Vec<Listed> {
+        let QuerySource::Join {
+            left, right, using, ..
+        } = source
+        else {
+            let mut relations = Vec::new();
+            self.relations(source, &mut relations);
+            return relations.into_iter().flat_map(listed_columns).collect();
+        };
+        let position = |listed: &Listed| using.iter().position(|key| listed.column.is_named(key));
+        let (mut keys, others): (Vec<_>, Vec<_>) = self
+            .listed(left)
+            .into_iter()
+            .partition(|listed| position(listed).is_some());
+        keys.sort_by_key(position);
+        for listed in &mut keys {
+            listed.key = true;
+        }
+        let right = self.listed(right).into_iter();
+        keys.into_iter()
+            .chain(others)
+            .chain(right.filter(|listed| position(listed).is_none()))
+            .collect()
     }
 
     fn relation(&self, source: &QuerySource) -> Relation {
@@ -247,15 +311,30 @@ impl Sources<'_> {
         (columns.collect(), hidden)
     }
 
-    /// The relations that `select` reads.
-    fn selected(&self, select: &SelectStatement) -> Vec<Relation> {
+    /// What `read` finds with the `WITH` queries of `select` in view.
+    fn within<T>(&self, select: &SelectStatement, read: impl FnOnce(Sources<'_>) -> T) -> T {
         let ctes = [self.ctes, select.ctes.as_slice()].concat();
-        let mut relations = Vec::new();
-        Sources {
+        read(Sources {
             ctes: &ctes,
             ..*self
-        }
-        .relations(&select.source, &mut relations);
+        })
+    }
+
+    /// The relations that `select` reads.
+    fn selected(&self, select: &SelectStatement) -> Vec<Relation> {
+        let mut relations = Vec::new();
+        self.within(select, |sources| {
+            sources.relations(&select.source, &mut relations);
+        });
+        relations
+    }
+
+    /// The relations that a qualified `*` of `select` can name.
+    fn starred_sides(&self, select: &SelectStatement) -> Vec<Relation> {
+        let mut relations = Vec::new();
+        self.within(select, |sources| {
+            sources.sides(&select.source, &mut relations);
+        });
         relations
     }
 
@@ -289,23 +368,32 @@ impl Sources<'_> {
     }
 
     fn spell_stars(&self, select: &mut SelectStatement) -> bool {
-        if joins_by_key(&select.source) {
-            return false;
-        }
-        let relations = self.selected(select);
+        let relations = self.starred_sides(select);
         let mut spelled = false;
         let mut projection = Vec::with_capacity(select.projection.len());
         for item in std::mem::take(&mut select.projection) {
-            match starred(&item, &relations) {
-                Some(columns) => {
-                    spelled = true;
-                    projection.extend(columns);
+            let columns = match starred(&item, &relations) {
+                None => {
+                    projection.push(item);
+                    continue;
                 }
-                None => projection.push(item),
-            }
+                Some(_) if matches!(item, SelectItem::Wildcard) => self.all(select),
+                Some(covered) => covered
+                    .into_iter()
+                    .cloned()
+                    .flat_map(listed_columns)
+                    .collect(),
+            };
+            spelled = true;
+            projection.extend(columns.iter().map(|column| column.item(&columns)));
         }
         select.projection = projection;
         spelled
+    }
+
+    /// The columns that a bare `*` of `select` stands for.
+    fn all(&self, select: &SelectStatement) -> Vec<Listed> {
+        self.within(select, |sources| sources.listed(&select.source))
     }
 
     /// The columns that `select` returns, and whether a `*` of it passes a row
@@ -318,16 +406,13 @@ impl Sources<'_> {
             match item {
                 SelectItem::Wildcard => {
                     hidden |= relations.iter().any(|relation| relation.hidden);
-                    columns.extend(
-                        relations
-                            .iter()
-                            .flat_map(|relation| relation.columns.iter().cloned()),
-                    );
+                    columns.extend(self.all(select).into_iter().map(|listed| listed.column));
                 }
                 SelectItem::Column { name, alias: None }
                     if ColumnIdentifierPath::is_qualified_wildcard(name) =>
                 {
-                    let starred = named(&relations, name);
+                    let sides = self.starred_sides(select);
+                    let starred = named(&sides, name);
                     hidden |= starred.iter().any(|relation| relation.hidden);
                     columns.extend(
                         starred
@@ -397,10 +482,21 @@ fn lists_id(item: &SelectItem, relations: &[Relation]) -> bool {
         })
 }
 
-/// The declared columns that a `*` item stands for, where it would pass on a
+fn listed_columns(relation: Relation) -> impl Iterator<Item = Listed> {
+    let Relation {
+        qualifier, columns, ..
+    } = relation;
+    columns.into_iter().map(move |column| Listed {
+        qualifier: qualifier.clone(),
+        column,
+        key: false,
+    })
+}
+
+/// The relations whose columns a `*` item stands for, where it would pass on a
 /// row identity and all of them are known.
-fn starred(item: &SelectItem, relations: &[Relation]) -> Option<Vec<SelectItem>> {
-    let covered = match item {
+fn starred<'r>(item: &SelectItem, relations: &'r [Relation]) -> Option<Vec<&'r Relation>> {
+    let covered: Vec<_> = match item {
         SelectItem::Wildcard => relations.iter().collect(),
         SelectItem::Column { name, alias: None }
             if ColumnIdentifierPath::is_qualified_wildcard(name) =>
@@ -412,19 +508,7 @@ fn starred(item: &SelectItem, relations: &[Relation]) -> Option<Vec<SelectItem>>
     let known = covered
         .iter()
         .all(|relation| !relation.qualifier.is_empty() && !relation.columns.is_empty());
-    if !known || !covered.iter().any(|relation| relation.hidden) {
-        return None;
-    }
-    let listed = covered.into_iter().flat_map(|relation| {
-        relation
-            .columns
-            .iter()
-            .map(move |column| SelectItem::Column {
-                name: format!("{}.{}", relation.qualifier, column.key()),
-                alias: None,
-            })
-    });
-    Some(listed.collect())
+    (known && covered.iter().any(|relation| relation.hidden)).then_some(covered)
 }
 
 /// Whether the columns of `source` are made by a function or a `VALUES` list.

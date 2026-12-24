@@ -1,7 +1,7 @@
 use super::{
-    batch, check_timeout, compare_query_values, scan, BatchRow, BinaryHeap, BinaryOp, Cassie,
-    CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, SelectItem, SortDirection, Value,
+    batch, check_timeout, compare_query_values, scan, virtual_views, BatchRow, BinaryHeap,
+    BinaryOp, Cassie, CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta,
+    HashMap, LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
 use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -80,7 +80,9 @@ fn execute_ordered_column_top_k_with_projection_probe(
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if let Some(collection) = crate::sql::physical_collection(&plan.source) {
         // A view has no rows of its own to read in this way.
-        if cassie.catalog.get_view(collection).is_some() {
+        if virtual_views::schema(collection).is_some()
+            || cassie.catalog.get_view(collection).is_some()
+        {
             return Ok(None);
         }
         if cassie

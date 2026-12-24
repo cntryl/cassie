@@ -95,18 +95,16 @@ pub fn rewrite_reserved_id_references(plan: &mut LogicalPlan, catalog: &Catalog)
     if let Some(having) = &mut plan.having {
         rewrite_expr(having);
     }
-    // `ORDER BY id` and `DISTINCT ON (id)` mean an output of that name first.
+    // `ORDER BY id` means an output of that name first.
     let renamed = names_another_output_id(&plan.projection);
-    let keeps = |expr: &Expr| renamed && matches!(expr, Expr::Column(name) if is_reserved_id(name));
     for order in &mut plan.order {
-        if !keeps(&order.expr) {
+        let output = matches!(&order.expr, Expr::Column(name) if is_reserved_id(name));
+        if !(renamed && output) {
             rewrite_order_expr(order);
         }
     }
     for expr in &mut plan.distinct_on {
-        if !keeps(expr) {
-            rewrite_expr(expr);
-        }
+        rewrite_expr(expr);
     }
 }
 

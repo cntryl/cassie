@@ -428,29 +428,34 @@ fn inserted_row_to_batch_row(
 
     for field in &schema.fields {
         let value = payload.get(&field.name).map_or(Value::Null, |value| {
-            // JSON document-only scalars stay exact. A missing key remains
-            // SQL NULL, as INSERT/UPDATE omit SQL-null JSON fields.
-            if matches!(field.data_type, DataType::Json | DataType::Jsonb)
-                && crate::types::json::requires_document_carrier(value)
-            {
-                Value::Json(value.clone())
-            } else if matches!(
-                field.data_type,
-                DataType::Array(_) | DataType::Composite(_) | DataType::Enum(_)
-            ) {
-                crate::executor::scan::json_to_typed_value(value, &field.data_type)
-            } else if let DataType::Extended(kind) = &field.data_type {
-                kind.from_json(value)
-                    .map_or_else(|_| json_to_value(value), Value::Typed)
-            } else {
-                crate::types::extended::temporal_column_value(value, &field.data_type)
-                    .map_or_else(|| json_to_value(value), Value::Typed)
-            }
+            stored_field_value(value, &field.data_type)
         });
         row.push((field.name.as_str().into(), value));
     }
 
     BatchRow::new(row)
+}
+
+/// The SQL value of a column of `data_type` that a row holds as `value`.
+fn stored_field_value(value: &serde_json::Value, data_type: &DataType) -> Value {
+    // JSON document-only scalars stay exact. A missing key remains SQL NULL, as
+    // INSERT/UPDATE omit SQL-null JSON fields.
+    if data_type.is_json() && crate::types::json::requires_document_carrier(value) {
+        return Value::Json(value.clone());
+    }
+    if matches!(
+        data_type,
+        DataType::Array(_) | DataType::Composite(_) | DataType::Enum(_)
+    ) {
+        return crate::executor::scan::json_to_typed_value(value, data_type);
+    }
+    if let DataType::Extended(kind) = data_type {
+        return kind
+            .from_json(value)
+            .map_or_else(|_| json_to_value(value), Value::Typed);
+    }
+    crate::types::extended::temporal_column_value(value, data_type)
+        .map_or_else(|| json_to_value(value), Value::Typed)
 }
 
 fn dml_returning_columns(

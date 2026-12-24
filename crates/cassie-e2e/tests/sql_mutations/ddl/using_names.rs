@@ -160,15 +160,15 @@ fn should_refuse_an_unknown_name_for_an_empty_table() {
 fn should_read_a_column_by_every_spelling_of_its_name() {
     // Arrange
     let fixture = fixture("using-names-known");
-    for sql in [
-        "CREATE SCHEMA s2",
+    run(&fixture, "CREATE SCHEMA s2");
+    let tables = [
+        "DROP TABLE IF EXISTS s2.t",
         "CREATE TABLE s2.t (c INT, d INT)",
         "INSERT INTO s2.t VALUES (30, 300)",
+        "DROP TABLE IF EXISTS \"T.x\"",
         "CREATE TABLE \"T.x\" (c INT, \"Num\" INT, \"a.b\" INT, \"q\"\"t\" INT, \"e\"\"\" INT)",
         "INSERT INTO \"T.x\" VALUES (40, 41, 42, 43, 44)",
-    ] {
-        run(&fixture, sql);
-    }
+    ];
     let cases = [
         ("t", "c", "10"),
         ("t", "C", "10"),
@@ -194,17 +194,23 @@ fn should_read_a_column_by_every_spelling_of_its_name() {
     ];
 
     for (table, using, expected) in cases {
+        prepare(&fixture);
+        for sql in tables {
+            run(&fixture, sql);
+        }
+
         // Act
-        run(&fixture, "BEGIN");
         run(
             &fixture,
             &format!("ALTER TABLE {table} ALTER COLUMN c TYPE TEXT USING ({using})::text"),
         );
-        let stored = fixture.rows(&format!("SELECT c FROM {table} ORDER BY c LIMIT 1"));
-        run(&fixture, "ROLLBACK");
 
         // Assert
-        assert_eq!(stored, texts(&[expected]), "{table}, USING {using}");
+        assert_eq!(
+            fixture.rows(&format!("SELECT c FROM {table} ORDER BY c LIMIT 1")),
+            texts(&[expected]),
+            "{table}, USING {using}"
+        );
     }
 }
 

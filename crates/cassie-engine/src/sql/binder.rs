@@ -173,6 +173,8 @@ mod schema_sequences;
 mod vector_dependencies;
 #[path = "binder/whole_row.rs"]
 mod whole_row;
+#[path = "binder/with_reach.rs"]
+mod with_reach;
 pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_extension};
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;

@@ -3,7 +3,8 @@
 //! reference resolves to the CTE wherever the statement reads it.
 use super::SqlError;
 use super::{parse_statement, CommonTableExpression, Expr, ParsedStatement, QueryStatement};
-use crate::ast::{InsertSource, SelectItem, SelectStatement};
+use crate::ast::{InsertSource, SelectItem};
+use crate::with_reads::inherit_definitions as prepend;
 
 pub(super) fn parse(
     ctes: Vec<CommonTableExpression>,
@@ -92,17 +93,4 @@ fn statement(query: &mut ParsedStatement, ctes: &[CommonTableExpression]) {
     if let QueryStatement::Select(select) = &mut query.statement {
         prepend(select, ctes);
     }
-}
-
-/// An inner definition of the same name shadows the outer one.
-fn prepend(select: &mut SelectStatement, ctes: &[CommonTableExpression]) {
-    let inherited = ctes
-        .iter()
-        .filter(|cte| !select.ctes.iter().any(|inner| inner.name == cte.name))
-        .cloned()
-        .collect::<Vec<_>>();
-    select.recursive |= inherited
-        .iter()
-        .any(|cte| matches!(cte.query, crate::ast::CteQuery::Recursive { .. }));
-    select.ctes.splice(0..0, inherited);
 }

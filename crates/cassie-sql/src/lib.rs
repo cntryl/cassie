@@ -20,6 +20,7 @@ pub mod rollup_declarations;
 pub mod routine_declarations;
 pub mod sequence_default;
 pub mod type_publication;
+pub mod with_reads;
 
 #[cfg(test)]
 mod ast_attachment_tests;

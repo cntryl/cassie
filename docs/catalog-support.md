@@ -302,6 +302,13 @@ run against these additions:
   version and comment.
 - `pg_table_size` returns NULL: relation sizes are not tracked.
 
+### One column number (#2083)
+
+`pg_attribute.attnum`, `pg_attrdef.adnum`, `pg_index.indkey`,
+`pg_constraint.conkey` and `confkey`, `pg_depend.refobjsubid` and
+`information_schema.columns.ordinal_position` use one number for a column. A
+table column keeps it when an earlier column is dropped, as in PostgreSQL.
+
 ## Retained client evidence
 
 | Client | Source revision | Workflow run | Certified catalog workflow |

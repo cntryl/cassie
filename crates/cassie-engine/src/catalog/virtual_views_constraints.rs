@@ -7,6 +7,7 @@ use crate::catalog::{
 };
 use crate::types::{ColumnName, DataType, SqlArray, Value};
 
+use super::virtual_views_pg::column_numbers::ColumnNumbers;
 use super::VirtualRow;
 
 pub(super) fn table_constraints_schema() -> Vec<(String, DataType)> {
@@ -221,7 +222,11 @@ pub(super) fn referential_constraints(
     rows
 }
 
-pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub(super) fn pg_constraint(
+    numbers: &ColumnNumbers<'_>,
+    current_database: Option<&str>,
+) -> Vec<VirtualRow> {
+    let catalog = numbers.catalog();
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
         if current_database
@@ -232,7 +237,7 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
         for constraint in catalog.get_constraints(&collection.name) {
             if constraint.primary_key {
                 rows.push(pg_constraint_row(
-                    catalog,
+                    numbers,
                     &collection.name,
                     &constraint.field,
                     &pg_constraint_name(&collection.name, &constraint, ConstraintKind::PrimaryKey),
@@ -243,7 +248,7 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
             }
             if constraint.unique && !constraint.primary_key {
                 rows.push(pg_constraint_row(
-                    catalog,
+                    numbers,
                     &collection.name,
                     &constraint.field,
                     &pg_constraint_name(&collection.name, &constraint, ConstraintKind::Unique),
@@ -254,7 +259,7 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
             }
             if constraint.check.is_some() {
                 rows.push(pg_constraint_row(
-                    catalog,
+                    numbers,
                     &collection.name,
                     &constraint.field,
                     &pg_constraint_name(&collection.name, &constraint, ConstraintKind::Check),
@@ -265,7 +270,7 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
             }
             if constraint.not_null {
                 rows.push(pg_constraint_row(
-                    catalog,
+                    numbers,
                     &collection.name,
                     &constraint.field,
                     &not_null_constraint_name(&collection.name, &constraint.field),
@@ -276,7 +281,7 @@ pub(super) fn pg_constraint(catalog: &Catalog, current_database: Option<&str>) -
             }
             if constraint.references_table.is_some() && constraint.references_field.is_some() {
                 rows.push(pg_constraint_row(
-                    catalog,
+                    numbers,
                     &collection.name,
                     &constraint.field,
                     &pg_constraint_name(&collection.name, &constraint, ConstraintKind::ForeignKey),
@@ -500,7 +505,7 @@ fn key_column_usage_row(
 }
 
 fn pg_constraint_row(
-    catalog: &Catalog,
+    numbers: &ColumnNumbers<'_>,
     collection: &str,
     field: &str,
     constraint_name: &str,
@@ -508,6 +513,7 @@ fn pg_constraint_row(
     referenced_table: Option<&str>,
     referenced_field: Option<&str>,
 ) -> VirtualRow {
+    let catalog = numbers.catalog();
     let referenced_table = referenced_table.unwrap_or_default();
     let index = if matches!(constraint_type, "p" | "u") {
         catalog
@@ -528,14 +534,14 @@ fn pg_constraint_row(
         domain: 0,
         index,
         namespace: super::virtual_views_pg::namespace_oid(catalog, &namespace),
-        key: field_number(catalog, collection, field),
+        key: field_number(numbers, collection, field),
         referenced: if referenced_table.is_empty() {
             0
         } else {
             super::virtual_views_pg::relation_oid(catalog, referenced_table)
         },
         referenced_key: referenced_field
-            .and_then(|field| field_number(catalog, referenced_table, field)),
+            .and_then(|field| field_number(numbers, referenced_table, field)),
         validated: true,
     })
 }
@@ -601,15 +607,10 @@ fn not_null_constraint_name(collection: &str, field: &str) -> String {
     format!("{}_{}_not_null", local_name(collection), field)
 }
 
-fn field_number(catalog: &Catalog, collection: &str, field: &str) -> Option<i64> {
-    let position = catalog
-        .get_schema(collection)?
-        .fields
-        .iter()
-        .position(|candidate| {
-            crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.name)
-        })?;
-    i64::try_from(position + 1).ok()
+fn field_number(numbers: &ColumnNumbers<'_>, collection: &str, field: &str) -> Option<i64> {
+    numbers.find(collection, |candidate| {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(field, candidate)
+    })
 }
 
 #[derive(Clone, Copy)]

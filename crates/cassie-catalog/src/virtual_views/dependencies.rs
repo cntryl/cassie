@@ -23,14 +23,24 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+/// The `pg_depend` rows. `column_number` gives the `pg_attribute.attnum` of a
+/// table's column.
 #[must_use]
-pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
-    let mut rows = sequence_rows(catalog, current_database);
+pub fn rows(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    column_number: &dyn Fn(&str, &str) -> Option<i64>,
+) -> Vec<VirtualRow> {
+    let mut rows = sequence_rows(catalog, current_database, column_number);
     rows.extend(extension_members::rows(catalog, current_database));
     rows
 }
 
-fn sequence_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+fn sequence_rows(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    column_number: &dyn Fn(&str, &str) -> Option<i64>,
+) -> Vec<VirtualRow> {
     catalog
         .list_sequences()
         .into_iter()
@@ -38,7 +48,7 @@ fn sequence_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Virtu
             current_database
                 .is_none_or(|database| relation_belongs_to_database(&sequence.name, database))
         })
-        .filter_map(|sequence| dependency_row(catalog, &sequence, current_database))
+        .filter_map(|sequence| dependency_row(catalog, &sequence, current_database, column_number))
         .collect()
 }
 
@@ -46,6 +56,7 @@ fn dependency_row(
     catalog: &Catalog,
     sequence: &SequenceMeta,
     current_database: Option<&str>,
+    column_number: &dyn Fn(&str, &str) -> Option<i64>,
 ) -> Option<VirtualRow> {
     let owner = sequence.owned_by.as_ref()?;
     if current_database
@@ -55,13 +66,7 @@ fn dependency_row(
     }
 
     catalog.get_collection(&owner.table)?;
-    let schema = catalog.get_schema(&owner.table)?;
-    let field_ordinal = schema
-        .fields
-        .iter()
-        .position(|field| field.name == owner.column)?
-        .checked_add(1)?;
-    let field_ordinal = i64::try_from(field_ordinal).ok()?;
+    let field_ordinal = column_number(&owner.table, &owner.column)?;
     let owner_oid = crate::virtual_views::pg::relation_oid(catalog, &owner.table);
     let sequence_oid = crate::virtual_views::pg::relation_oid(catalog, &sequence.name);
     let identity = catalog

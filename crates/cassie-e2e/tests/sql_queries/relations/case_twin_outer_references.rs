@@ -50,6 +50,8 @@ fn should_read_a_quoted_outer_table_beside_an_inner_one_of_another_case() {
         ("SELECT \"Mix\".v, x.w FROM \"Mix\" CROSS JOIN LATERAL (SELECT w FROM mix WHERE mix.u = \"Mix\".u) x ORDER BY \"Mix\".v", "10|100"),
         ("SELECT v FROM \"Mix\" WHERE EXISTS (SELECT 1 FROM oth WHERE EXISTS (SELECT 1 FROM mix WHERE mix.u = \"Mix\".u)) ORDER BY v", "10"),
         ("SELECT \"Mix\".u, \"Mix\".v FROM \"Mix\" WHERE EXISTS (SELECT 1 FROM mix WHERE mix.u = \"Mix\".u)", "1|10"),
+        ("SELECT \"Mix\".* FROM \"Mix\" WHERE EXISTS (SELECT 1 FROM mix WHERE mix.u = \"Mix\".u)", "1|10"),
+        ("SELECT x.v FROM \"Mix\" CROSS JOIN (SELECT \"Mix\".v FROM \"Mix\" WHERE EXISTS (SELECT 1 FROM mix WHERE mix.u = \"Mix\".u)) x ORDER BY x.v", "10 10"),
         ("SELECT v FROM \"Mix\" WHERE EXISTS (WITH mix AS (SELECT u FROM oth) SELECT 1 FROM mix WHERE mix.u = \"Mix\".u) ORDER BY v", "10"),
         ("SELECT v FROM \"Mix\" WHERE EXISTS (SELECT 1 FROM public.mix WHERE mix.u = \"Mix\".u) ORDER BY v", "10"),
         ("SELECT v FROM public.\"Mix\" WHERE EXISTS (SELECT 1 FROM mix WHERE mix.u = \"Mix\".u) ORDER BY v", "10"),

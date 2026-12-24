@@ -5,7 +5,7 @@
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
 use cassie::types::Value;
 
-const SETUP: [&str; 9] = [
+const SETUP: [&str; 11] = [
     "CREATE TABLE parent (id INT PRIMARY KEY, v INT)",
     "CREATE TABLE child (parent_id INT, w INT)",
     "CREATE TABLE tag (id INT, parent_id INT)",
@@ -15,6 +15,8 @@ const SETUP: [&str; 9] = [
     "INSERT INTO tag VALUES (7, 1)",
     "INSERT INTO other VALUES (1, 1), (2, 2), (4, 4)",
     "CREATE VIEW parents AS SELECT id, v FROM parent",
+    "CREATE TABLE upper_child (\"ID\" INT, parent_id INT)",
+    "INSERT INTO upper_child VALUES (7, 1), (8, 2)",
 ];
 
 fn fixture() -> SqlFixture {
@@ -118,6 +120,7 @@ fn should_read_the_outer_id_of_each_kind_of_relation() {
         ("SELECT p.v FROM parent p LEFT JOIN child c ON c.parent_id = p.id WHERE EXISTS (SELECT 1 FROM child x WHERE x.parent_id = id) ORDER BY p.v", "10 20"),
         ("SELECT v FROM parent JOIN other USING (id) WHERE EXISTS (SELECT 1 FROM child WHERE parent_id = id) ORDER BY v", "10 20"),
         ("SELECT v, w FROM parent LEFT JOIN child ON child.parent_id = parent.id AND EXISTS (SELECT 1 FROM child c WHERE c.parent_id = id AND c.w = 100) ORDER BY v", "10|100 20|- 30|-"),
+        ("SELECT v FROM parent WHERE EXISTS (SELECT 1 FROM upper_child WHERE parent_id = id) ORDER BY v", "10 20"),
     ];
 
     // Act

@@ -103,12 +103,11 @@ fn begin_field_schema_change_maintenance(
     let generation = current_generation.max(target_generation);
     let mut tx = midge.begin_data_rw_tx_for(collection)?;
     if current_generation < target_generation {
-        tx.put(
-            Midge::collection_generation_key(collection),
-            generation.to_be_bytes().to_vec(),
-            None,
-        )
-        .map_err(CassieError::from)?;
+        midge.advance_generation_keeping_indexes_in_tx(
+            &mut tx,
+            collection,
+            (current_generation, generation),
+        )?;
     }
     Midge::record_column_batch_maintenance_debt_in_tx(&mut tx, collection, generation)?;
     Midge::record_projection_hash_maintenance_debt_in_tx(&mut tx, collection, generation)?;

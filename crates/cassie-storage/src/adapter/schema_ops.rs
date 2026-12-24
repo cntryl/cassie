@@ -719,13 +719,11 @@ impl Midge {
         let generation = current_generation.max(pending.target_generation);
         let mut data_tx = self.begin_data_rw_tx_for(&pending.collection)?;
         if current_generation < pending.target_generation {
-            data_tx
-                .put(
-                    Self::collection_generation_key(&pending.collection),
-                    generation.to_be_bytes().to_vec(),
-                    None,
-                )
-                .map_err(CassieError::from)?;
+            self.advance_generation_keeping_indexes_in_tx(
+                &mut data_tx,
+                &pending.collection,
+                (current_generation, generation),
+            )?;
         }
         Self::delete_normalized_vector_keys_with_prefix(&mut data_tx, {
             let (relation_id, field_id) =

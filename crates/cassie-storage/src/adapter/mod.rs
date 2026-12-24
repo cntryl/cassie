@@ -38,6 +38,7 @@ mod startup_open;
 #[doc(hidden)]
 pub use startup_open::EnvironmentOpenFailure;
 pub mod fulltext_retrieval;
+pub use index_currency::UnrepairedIndex;
 mod iam_role_bindings;
 #[cfg(feature = "replay-benchmark-observation")]
 mod native_metrics;
@@ -470,6 +471,7 @@ use layout::{
     FamilyScope, RawStorageEntry, DEFAULT_FAMILY_NAME, SCHEMA_FAMILY_NAME, TEMP_FAMILY_NAME,
 };
 pub use layout::{StorageFamily, StorageLayout};
+mod index_currency;
 mod index_publication;
 mod maintenance;
 pub use maintenance::MaintenanceDebt;

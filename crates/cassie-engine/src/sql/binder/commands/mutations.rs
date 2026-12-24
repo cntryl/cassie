@@ -66,10 +66,41 @@ pub(super) fn resolve_target(
     Ok((resolved, schema))
 }
 
-/// The qualifier target columns carry in a joined mutation row.
+/// The qualifier target columns carry in a joined mutation row: the alias, or
+/// else the table's own name. The parser takes the quotes off a target, so a
+/// name that needs them gets them back and a reference written with them
+/// finds it.
 #[must_use]
 pub(crate) fn target_qualifier(table: &str, alias: Option<&str>) -> String {
-    alias.map_or_else(|| crate::catalog::local_name(table), str::to_string)
+    let name = alias.map_or_else(|| crate::catalog::local_name(table), str::to_string);
+    crate::catalog::canonical_identifier_component(&name)
+}
+
+/// Refuses a source relation that is known by the target's name.
+fn refuse_repeated_target(
+    fields: &[MutationSourceField],
+    table: &str,
+    qualifier: &str,
+) -> Result<(), CassieError> {
+    let written = relation_key(qualifier);
+    // A table that is a source without an alias keys its columns in lowercase.
+    let own = crate::catalog::local_name(table);
+    let folded = (qualifier == crate::catalog::canonical_identifier_component(&own))
+        .then(|| own.to_ascii_lowercase());
+    let Some(field) = fields
+        .iter()
+        .find(|field| field.qualifier == written || folded.as_ref() == Some(&field.qualifier))
+    else {
+        return Ok(());
+    };
+    Err(cassie_runtime::DiagnosticError::new(
+        "42712",
+        format!(
+            "table name \"{}\" specified more than once",
+            field.qualifier.trim_matches('"')
+        ),
+    )
+    .into())
 }
 
 fn select_over(source: QuerySource, ctes: Vec<CommonTableExpression>) -> SelectStatement {
@@ -125,19 +156,7 @@ pub(super) fn bind_mutation_source(
     )?;
     let mut fields = Vec::new();
     source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
-    if let Some(field) = fields
-        .iter()
-        .find(|field| field.qualifier == relation_key(qualifier))
-    {
-        return Err(cassie_runtime::DiagnosticError::new(
-            "42712",
-            format!(
-                "table name \"{}\" specified more than once",
-                field.qualifier
-            ),
-        )
-        .into());
-    }
+    refuse_repeated_target(&fields, table, qualifier)?;
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
@@ -785,9 +804,11 @@ pub(in crate::sql::binder) fn infer_row_image_aliases(
     target_qualifier: &str,
 ) {
     if aliases.is_some()
-        || ["old", "new"]
-            .iter()
-            .any(|name| target_qualifier.eq_ignore_ascii_case(name))
+        || ["old", "new"].iter().any(|name| {
+            target_qualifier
+                .trim_matches('"')
+                .eq_ignore_ascii_case(name)
+        })
     {
         return;
     }

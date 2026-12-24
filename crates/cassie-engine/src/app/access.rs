@@ -824,16 +824,27 @@ impl TargetRowReadContext {
                 });
         }
         let qualifiers = path.namespace_prefix_keys();
-        self.aliases.iter().any(|alias| {
-            qualifiers
-                .iter()
-                .any(|qualifier| alias.eq_ignore_ascii_case(qualifier))
-        }) || self.relation_qualifiers.iter().any(|relation| {
-            qualifiers
-                .iter()
-                .any(|qualifier| relation.eq_ignore_ascii_case(qualifier))
-        })
+        self.aliases
+            .iter()
+            .chain(&self.relation_qualifiers)
+            .any(|relation| {
+                qualifiers
+                    .iter()
+                    .any(|qualifier| may_name(qualifier, relation))
+            })
     }
+}
+
+/// Whether `written` may name `relation`. Quotes and case are ignored: a write
+/// accepts more spellings of its target than PostgreSQL does, and each of them
+/// reads the target row.
+fn may_name(written: &str, relation: &str) -> bool {
+    fn letters(name: &str) -> impl Iterator<Item = char> + '_ {
+        name.chars()
+            .filter(|character| *character != '"')
+            .map(|character| character.to_ascii_lowercase())
+    }
+    letters(written).eq(letters(relation))
 }
 
 /// Whether `written`, an exact column name or the SQL reference key of one, names

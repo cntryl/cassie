@@ -156,6 +156,14 @@ normalization uses the corpus average directly.
 
 `search(..., 'query')` is true when the expression is satisfied.
 
+A column of a view, derived table or CTE that passes a table's columns through
+unrenamed searches with that table's full-text index options. In a join each
+searched column uses the options of its own table, and its statistics are those
+of its own relation, not of the joined rows: a score is the one a query of that
+relation alone returns, however often the join repeats the row. A join condition
+searches with the same options, except that a CTE's columns use the default
+settings there.
+
 ## Snippets
 
 `snippet(body, q)` and `snippet(body, q, 'terms')` mark source tokens that

@@ -15,6 +15,9 @@ pub(crate) struct SearchContext {
     /// clones so a statement resolves each query once; never serialized.
     #[serde(skip)]
     pub(super) prepared_queries: super::search_prepared::PreparedQueryCache,
+    /// Joined columns that search their own relation, keyed by the column as written.
+    #[serde(default)]
+    relations: HashMap<String, SearchContext>,
 }
 
 pub(crate) struct PersistedFieldStatistics<'a> {
@@ -288,7 +291,19 @@ impl SearchContext {
             field_b: statistics.field_b.clone(),
             field_analyzer: statistics.field_analyzer.clone(),
             prepared_queries: super::search_prepared::PreparedQueryCache::default(),
+            relations: HashMap::new(),
         }
+    }
+
+    /// `self`, with the columns of `relations` searching their own context.
+    pub(crate) fn with_relations(mut self, relations: HashMap<String, SearchContext>) -> Self {
+        self.relations = relations;
+        self
+    }
+
+    /// The context that `field` searches with.
+    pub(crate) fn of_field(&self, field: &str) -> &Self {
+        self.relations.get(field).unwrap_or(self)
     }
 
     pub(crate) fn from_rows<'a, I, R>(
@@ -478,7 +493,8 @@ impl SearchContext {
     }
 
     pub(crate) fn analyzer_for_field(&self, field: &str) -> AnalyzerConfig {
-        self.field_analyzer
+        self.of_field(field)
+            .field_analyzer
             .get(&crate::sql::ColumnIdentifierPath::reference_field_key(
                 field,
             ))
@@ -494,6 +510,9 @@ impl SearchContext {
     ) -> f64 {
         if query_terms.is_empty() || !source_stats.has_text || source_stats.doc_length == 0 {
             return 0.0;
+        }
+        if let Some(relation) = field.and_then(|field| self.relations.get(field)) {
+            return relation.score_term_stats(field, source_stats, query_terms);
         }
         let dl = usize_to_f64(source_stats.doc_length);
         let docs = usize_to_f64(self.total_documents.max(1));

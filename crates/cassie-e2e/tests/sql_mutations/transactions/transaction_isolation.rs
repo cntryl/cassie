@@ -243,12 +243,7 @@ fn should_keep_the_row_fence_after_repeatable_writes_are_tightened_to_read_only(
     fixture
         .execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE")
         .expect("begin");
-    fixture
-        .execute("UPDATE tightened_conflict SET v = 2 WHERE id = 1")
-        .expect("staged row");
-    fixture
-        .execute("SET transaction_read_only = on")
-        .expect("legal tightening");
+    fixture.execute("SELECT 1").expect("first snapshot");
     let writer = fixture.cassie.create_session("writer", None);
     fixture
         .cassie
@@ -258,6 +253,12 @@ fn should_keep_the_row_fence_after_repeatable_writes_are_tightened_to_read_only(
             Vec::new(),
         )
         .expect("same-payload competing publication");
+    fixture
+        .execute("UPDATE tightened_conflict SET v = 2 WHERE id = 1")
+        .expect("staged row");
+    fixture
+        .execute("SET transaction_read_only = on")
+        .expect("legal tightening");
 
     // Act
     let failure = fixture.execute("COMMIT");

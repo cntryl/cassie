@@ -8,6 +8,7 @@ use crate::catalog::{
 };
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
 use crate::types::semantic::compare_values;
+use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{
@@ -109,6 +110,22 @@ fn execute_summary_aggregate(
         .midge
         .column_batch_request_uses_json_fields(collection, fields, None, None)?
     {
+        cassie
+            .runtime
+            .record_column_batch_fallback("typed_summary_requires_rows");
+        cassie
+            .runtime
+            .record_aggregate_acceleration_row_blob_fallback();
+        return Ok(None);
+    }
+    if specs.iter().any(|spec| {
+        matches!(spec.function.as_str(), "min" | "max")
+            && !spec
+                .field
+                .as_deref()
+                .and_then(|field| cassie.catalog.field_type(collection, field))
+                .is_some_and(|data_type| stored_form_sorts_as_values(&data_type))
+    }) {
         cassie
             .runtime
             .record_column_batch_fallback("typed_summary_requires_rows");
@@ -469,6 +486,28 @@ fn avg_value(
         return Ok(None);
     }
     Ok(Some(Value::Float64(sum / usize_to_f64(count))))
+}
+
+/// Whether the summaries order the stored values of `data_type` as SQL orders
+/// the values. A type that is not listed reads the rows: `numeric`, `real` and
+/// `interval` are stored as text, and so are network addresses. Dates and
+/// timestamps are too, where text misplaces years beyond 9999 and before
+/// Christ.
+fn stored_form_sorts_as_values(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::Boolean
+            | DataType::Name
+            | DataType::Text
+            | DataType::Char { .. }
+            | DataType::Varchar { .. }
+            | DataType::Uuid
+            | DataType::Bytea
+    )
 }
 
 fn minmax_value(

@@ -17,6 +17,8 @@ pub(super) struct TransactionReadSnapshot {
     history: Option<Arc<RetainedRowHistory>>,
     data: Arc<StatementDataRead>,
     catalog: Arc<ControlledCatalogSnapshot>,
+    /// The truncations this view was captured after.
+    truncations: u64,
     _memory: QueryMemoryReservation,
 }
 
@@ -31,6 +33,10 @@ impl TransactionReadSnapshot {
 
     pub(super) fn catalog_owner(&self) -> Arc<ControlledCatalogSnapshot> {
         Arc::clone(&self.catalog)
+    }
+
+    pub(super) const fn truncations(&self) -> u64 {
+        self.truncations
     }
 }
 
@@ -96,6 +102,8 @@ impl CassieSession {
             history,
             data,
             catalog,
+            // The capture still excludes every other publication.
+            truncations: self.truncation_mark(),
             _memory: memory,
         });
         let mut transaction = self.transaction.lock();

@@ -751,7 +751,7 @@ fn execute_update_command(
             &statement.table,
             controls,
             |session| {
-                super::dml::admit_read_committed_update_rows(
+                super::dml::admit_update_rows(
                     cassie,
                     Some(session),
                     statement,

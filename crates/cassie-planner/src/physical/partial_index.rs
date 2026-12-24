@@ -5,7 +5,7 @@ use super::{BinaryOp, Expr, IndexMeta, LogicalPlan};
 
 pub(super) fn matches<A: Clone + std::fmt::Debug>(
     filter: Option<&Expr<A>>,
-    predicate: Option<&String>,
+    predicate: Option<&str>,
 ) -> bool {
     let Some(predicate) = predicate else {
         return true;
@@ -56,13 +56,13 @@ pub fn access_plan<'a, A: Clone + std::fmt::Debug>(
     plan: &'a LogicalPlan<A>,
     index: &IndexMeta,
 ) -> Cow<'a, LogicalPlan<A>> {
-    let residual = index.predicate.as_deref().and_then(|predicate| {
+    let residual = index.predicate_in_sql().and_then(|predicate| {
         // Keep a predicate on an index key available for prefix or range construction.
         let Expr::Binary {
             left,
             op: BinaryOp::Eq,
             right,
-        } = serde_json::from_str::<Expr<A>>(predicate).ok()?
+        } = serde_json::from_str::<Expr<A>>(&predicate).ok()?
         else {
             return None;
         };
@@ -77,7 +77,7 @@ pub fn access_plan<'a, A: Clone + std::fmt::Debug>(
         }) {
             return None;
         }
-        without_conjunct(plan.filter.as_ref()?, predicate)
+        without_conjunct(plan.filter.as_ref()?, &predicate)
     });
     if let Some(filter) = residual {
         let mut plan = plan.clone();

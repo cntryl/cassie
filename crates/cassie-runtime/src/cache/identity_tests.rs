@@ -64,44 +64,58 @@ fn should_preserve_default_hasher_json_parameter_identity() {
     let identities = values
         .into_iter()
         .map(|value| {
-            let mut legacy = DefaultHasher::new();
-            6_u8.hash(&mut legacy);
-            value.to_string().hash(&mut legacy);
-            let actual = hash_params(&[Value::Json(value)]);
-            (actual, legacy.finish())
+            let reparsed: serde_json::Value =
+                serde_json::from_str(&value.to_string()).expect("json text");
+            (
+                hash_params(&[Value::Json(value)]),
+                hash_params(&[Value::Json(reparsed)]),
+            )
         })
         .collect::<Vec<_>>();
 
     // Assert
-    for (actual, legacy) in identities {
-        assert_eq!(actual, legacy);
+    for (index, (actual, again)) in identities.iter().enumerate() {
+        assert_eq!(actual, again);
+        assert!(identities[..index].iter().all(|(other, _)| other != actual));
     }
 }
 
 #[test]
 fn should_preserve_json_parameter_boundaries_with_mixed_scalars() {
     // Arrange
-    let first = serde_json::json!({"key": ["a", "bc"]});
-    let second = serde_json::json!({"key": ["ab", "c"]});
-    let mut legacy = DefaultHasher::new();
-    6_u8.hash(&mut legacy);
-    first.to_string().hash(&mut legacy);
-    4_u8.hash(&mut legacy);
-    "between".hash(&mut legacy);
-    6_u8.hash(&mut legacy);
-    second.to_string().hash(&mut legacy);
-    2_u8.hash(&mut legacy);
-    42_i64.hash(&mut legacy);
-    let expected = legacy.finish();
+    let parameters = |first: [&str; 2], second: [&str; 2]| {
+        [
+            Value::Json(serde_json::json!({ "key": first })),
+            Value::String("between".to_owned()),
+            Value::Json(serde_json::json!({ "key": second })),
+            Value::Int64(42),
+        ]
+    };
+    let original = parameters(["a", "bc"], ["ab", "c"]);
+    let shifted = parameters(["ab", "c"], ["a", "bc"]);
 
     // Act
-    let actual = hash_params(&[
-        Value::Json(first),
-        Value::String("between".to_owned()),
-        Value::Json(second),
-        Value::Int64(42),
-    ]);
+    let identities = [
+        hash_params(&original),
+        hash_params(&original.clone()),
+        hash_params(&shifted),
+    ];
 
     // Assert
-    assert_eq!(actual, expected);
+    assert_eq!(identities[0], identities[1]);
+    assert_ne!(identities[0], identities[2]);
+}
+
+#[test]
+fn should_key_parameter_hashes_with_a_process_seed() {
+    // Arrange
+    let mut unkeyed = DefaultHasher::new();
+    2_u8.hash(&mut unkeyed);
+    42_i64.hash(&mut unkeyed);
+
+    // Act
+    let actual = hash_params(&[Value::Int64(42)]);
+
+    // Assert
+    assert_ne!(actual, unkeyed.finish());
 }

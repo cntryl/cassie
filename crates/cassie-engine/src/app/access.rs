@@ -79,7 +79,10 @@ impl super::Cassie {
         if role.is_admin {
             return Ok(());
         }
-        let context = current.binding_context_for_session(Some(session));
+        let mut context = current.binding_context_for_session(Some(session));
+        // The statement is bound: its relations carry their database, which a
+        // scoped lookup refuses in the text of a query.
+        context.enforce_database_scope = false;
         authorize(&current, &context)
     }
 
@@ -311,7 +314,7 @@ impl super::Cassie {
             }
             let Some(index) = target_columns
                 .iter()
-                .position(|column| column.eq_ignore_ascii_case(&constraint.field))
+                .position(|column| names_column(&schema.fields, column, &constraint.field))
             else {
                 return Err(CassieError::InsufficientPrivilege);
             };
@@ -333,12 +336,16 @@ impl super::Cassie {
             return Ok(());
         }
         let resolved = crate::sql::binder::resolve_relation_name(relation, &self.catalog, context)?;
+        let fields = self
+            .catalog
+            .get_schema(&resolved)
+            .map_or_else(Default::default, |schema| schema.fields);
         if self
             .catalog
             .get_constraints(&resolved)
             .iter()
             .any(|constraint| {
-                constraint.field.eq_ignore_ascii_case(field)
+                names_column(&fields, field, &constraint.field)
                     && constraint.default_sequence.is_some()
             })
         {
@@ -556,13 +563,13 @@ impl super::Cassie {
     ) -> Result<(), CassieError> {
         match item {
             SelectItem::Function { function, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 for expression in function.expressions() {
                     self.authorize_expression(session, context, expression)?;
                 }
             }
             SelectItem::WindowFunction { function, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 for expression in function
                     .args
                     .iter()
@@ -641,7 +648,7 @@ impl super::Cassie {
             }
             QuerySource::Subquery { select, .. } => self.authorize_select(session, context, select),
             QuerySource::TableFunction { function, form, .. } => {
-                self.authorize_function_call(session, context, &function.name)?;
+                self.authorize_function_call(session, &function.name)?;
                 if let Some(TableFunctionForm::GraphTable(table)) = form.as_deref() {
                     return self.authorize_graph_table(session, context, table);
                 }
@@ -676,7 +683,7 @@ impl super::Cassie {
         expression: &Expr,
     ) -> Result<(), CassieError> {
         if let Expr::Function(function) = expression {
-            self.authorize_function_call(session, context, &function.name)?;
+            self.authorize_function_call(session, &function.name)?;
         }
         if let Some(statement) = expression.subquery_statement() {
             self.authorize_non_admin_statement(session, context, &statement.statement)?;
@@ -866,12 +873,10 @@ impl TargetRowReadContext {
         })
     }
 
+    /// Only the source as written counts: the query that binding adds names the
+    /// columns of a single source without a qualifier, like those of the target.
     fn mutation_source_reads_target(&self, source: &MutationSource) -> bool {
-        source
-            .query
-            .as_deref()
-            .is_some_and(|query| self.select_statement_reads_target(query))
-            || self.query_source_reads_target(&source.source)
+        self.query_source_reads_target(&source.source)
     }
 
     fn query_source_reads_target(&self, source: &QuerySource) -> bool {
@@ -934,6 +939,16 @@ impl TargetRowReadContext {
                 .iter()
                 .any(|qualifier| relation.eq_ignore_ascii_case(qualifier))
         })
+    }
+}
+
+/// Whether `written`, an exact column name or the SQL reference key of one, names
+/// `stored`, a column among `fields`.
+fn names_column(fields: &[cassie_catalog::FieldMeta], written: &str, stored: &str) -> bool {
+    if fields.iter().any(|field| field.name == written) {
+        written == stored
+    } else {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(written, stored)
     }
 }
 

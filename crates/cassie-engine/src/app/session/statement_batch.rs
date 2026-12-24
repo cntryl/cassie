@@ -122,9 +122,9 @@ impl CassieSession {
                 None
             },
             catalog_views: if active {
-                current.catalog_views.clone()
+                current.catalog_views.for_statement(self.truncation_mark())
             } else {
-                super::catalog_overlay::TransactionCatalogViews::default()
+                super::catalog_overlay::TransactionCatalogViews::for_autocommit()
             },
             unique_owner_id: current.unique_owner_id,
             writes: if active {
@@ -295,7 +295,9 @@ impl CassieSession {
             .as_ref()
             .map(Catalog::detached_transaction_snapshot);
         transaction.catalog_base_version = batch_transaction.catalog_base_version;
-        transaction.catalog_views = batch_transaction.catalog_views.clone();
+        transaction
+            .catalog_views
+            .adopt(&batch_transaction.catalog_views);
         *transaction.storage_overlay.lock() = published;
         transaction
             .private_outputs

@@ -1,4 +1,5 @@
-//! A sorted list whose copies share every part that neither has changed.
+//! A sorted list, or one in the order of arrival, whose copies share every part
+//! that neither has changed.
 //!
 //! A transaction keeps several versions of its staged rows at once: the current
 //! one, one per savepoint and one per running statement. Copying this list
@@ -44,6 +45,11 @@ impl<E> SharedList<E> {
         + size_of::<Vec<E>>()
         + 2 * size_of::<usize>()
         + 3 * size_of::<Chunk<E>>();
+
+    /// `directory_bytes` of a list to which `entries` entries were pushed.
+    pub(super) const fn pushed_bytes(entries: usize) -> usize {
+        entries.div_ceil(CHUNK_ENTRIES) * Self::CHUNK_BYTES
+    }
 
     pub(super) const fn len(&self) -> usize {
         self.len
@@ -187,6 +193,20 @@ impl<E> SharedList<E> {
 }
 
 impl<E: Clone> SharedList<E> {
+    /// Adds an entry behind the last one.
+    pub(super) fn push(&mut self, entry: E) {
+        self.len += 1;
+        let chunks = Arc::make_mut(&mut self.chunks);
+        match chunks.last_mut() {
+            Some(chunk) if chunk.len() < CHUNK_ENTRIES => own_chunk(chunk).push(entry),
+            _ => {
+                let mut entries = Vec::with_capacity(CHUNK_ENTRIES);
+                entries.push(entry);
+                chunks.push(Arc::new(entries));
+            }
+        }
+    }
+
     /// Adds an entry where `search` said a missing one belongs.
     pub(super) fn insert(&mut self, at: Position, entry: E) {
         self.len += 1;

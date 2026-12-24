@@ -400,11 +400,6 @@ impl PendingUpsert<'_> {
         Ok(Publication::Done { result, unused })
     }
 
-    /// Repeatable Read finds a changed row when it commits, as its `UPDATE` does.
-    fn claims_rows(&self) -> bool {
-        !self.session.is_repeatable_read_write()
-    }
-
     fn claim_row(&self, id: &str) -> Result<RowKeyClaim, cassie_runtime::CassieError> {
         let UpsertRequest {
             cassie,
@@ -412,9 +407,6 @@ impl PendingUpsert<'_> {
             controls,
             ..
         } = self.request;
-        if !self.claims_rows() {
-            return Ok(RowKeyClaim::Claimed);
-        }
         let ids = BTreeSet::from([id.to_owned()]);
         self.session
             .with_row_admission_owner(Some(self.identity), controls, |_| {
@@ -425,12 +417,13 @@ impl PendingUpsert<'_> {
     }
 
     /// Claims every unique key of the written rows, not only the arbiter's.
+    /// Repeatable Read finds a key that is taken when it commits, as its `UPDATE` does.
     fn claim_written_keys(
         &self,
         batch: &crate::app::StatementMutationBatch,
     ) -> Result<UniqueKeyClaim, QueryError> {
         let cassie = self.request.cassie;
-        if !self.claims_rows() {
+        if self.session.is_repeatable_read_write() {
             return Ok(UniqueKeyClaim::Claimed(BTreeSet::new()));
         }
         // Current data decides, whatever the statement itself may read.

@@ -4,6 +4,7 @@ use super::boolean;
 use super::state::{AvgSum, NumericSum};
 use super::QueryError;
 use crate::app::{Cassie, CassieSession};
+use crate::catalog::FunctionMeta;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
@@ -217,12 +218,13 @@ fn consume(
 fn consume_spec(
     spec: &mut Spec,
     batch: &TypedBatch,
-    params: &[Value],
+    scope: predicate::Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
+    let params = scope.params;
     let filtered;
     let input = if let Some(filter) = spec.filter.as_ref() {
-        filtered = predicate::filter_batch(batch, filter, params, controls)?;
+        filtered = predicate::filter_batch(batch, filter, scope, controls)?;
         &filtered
     } else {
         batch
@@ -266,8 +268,8 @@ fn consume_spec(
                 alias: None,
             }],
             params,
-            &std::collections::HashMap::new(),
-            None,
+            scope.functions,
+            scope.session,
         )?;
         (&projected, Some(0))
     } else {
@@ -430,11 +432,17 @@ pub(in crate::executor::execution) fn try_execute(
     session: Option<&CassieSession>,
     plan: &LogicalPlan,
     params: &[Value],
+    functions: &std::collections::HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    if !eligible(plan) {
+    if !eligible(plan) || calls_routine_subquery(plan, functions) {
         return Ok(None);
     }
+    let scope = predicate::Scope {
+        params,
+        session,
+        functions,
+    };
     check_controls(controls)?;
     let floor = mul(DEFAULT_BATCH_SIZE, size_of::<Value>())?;
     if controls
@@ -460,7 +468,7 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     };
     if !plan.group_by.is_empty() {
-        return grouped::execute(cassie, session, plan, &schema, params, controls);
+        return grouped::execute(cassie, plan, &schema, scope, controls);
     }
     let Some(mut prepared) = prepare_specs(plan, &schema, controls)? else {
         return Ok(None);
@@ -484,7 +492,7 @@ pub(in crate::executor::execution) fn try_execute(
         stream,
         &mut prepared.specs,
         plan.filter.as_ref(),
-        params,
+        scope,
         controls,
     )?;
     check_controls(controls)?;
@@ -516,6 +524,31 @@ pub(in crate::executor::execution) fn try_execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+/// A routine that reads a subquery needs the row path's resolver.
+fn calls_routine_subquery(
+    plan: &LogicalPlan,
+    functions: &std::collections::HashMap<String, FunctionMeta>,
+) -> bool {
+    input_calls_routine_subquery(plan, functions)
+        || plan.having.iter().any(|having| {
+            crate::executor::filter::expression_contains_routine_subquery(having, functions)
+        })
+}
+
+/// [`calls_routine_subquery`] for WHERE and the select list alone. A grouped
+/// join runs HAVING and ORDER BY on its group rows, with a resolver.
+fn input_calls_routine_subquery(
+    plan: &LogicalPlan,
+    functions: &std::collections::HashMap<String, FunctionMeta>,
+) -> bool {
+    plan.filter.iter().any(|filter| {
+        crate::executor::filter::expression_contains_routine_subquery(filter, functions)
+    }) || crate::executor::execution::exists_projection::contains_routine_subquery(
+        &plan.projection,
+        functions,
+    )
 }
 
 /// The one result row of an aggregate without groups.
@@ -894,7 +927,22 @@ mod grouped_tests;
 mod having_tests;
 
 #[cfg(test)]
+mod having_key_tests;
+
+#[cfg(test)]
+mod session_filter_tests;
+
+#[cfg(test)]
+mod star_constant_tests;
+
+#[cfg(test)]
+mod star_decline_tests;
+
+#[cfg(test)]
 mod encoded_tests;
+
+#[cfg(test)]
+mod fallback_tests;
 
 #[cfg(test)]
 mod null_safe_tests;

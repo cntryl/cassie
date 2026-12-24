@@ -42,7 +42,12 @@ pub(super) fn refresh_materialized_view_versioned(
     require_unique_index: bool,
 ) -> Result<(), QueryError> {
     let current = sql_materialized_view_metadata(cassie, name)?;
-    let indexes = cassie.catalog.list_indexes(name);
+    let indexes = cassie
+        .catalog
+        .list_indexes(name)
+        .iter()
+        .map(|index| cassie.current_index_definition(index))
+        .collect::<Result<Vec<_>, _>>()?;
     if require_unique_index {
         if current.active_version.is_none() {
             return Err(not_ready(format!(

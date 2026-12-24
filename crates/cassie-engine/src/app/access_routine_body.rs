@@ -64,17 +64,15 @@ impl crate::app::Cassie {
     pub(super) fn authorize_function_call(
         &self,
         session: &CassieSession,
-        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         reject_sequence_function(name)?;
-        self.authorize_user_routine_body(session, context, name)
+        self.authorize_user_routine_body(session, name)
     }
 
     fn authorize_user_routine_body(
         &self,
         session: &CassieSession,
-        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         let lookup = name.to_ascii_lowercase();
@@ -94,6 +92,9 @@ impl crate::app::Cassie {
         let Ok(body) = crate::sql::parser::parse_expression(&routine.body) else {
             return Ok(());
         };
-        self.authorize_expression(session, context, &body)
+        // The body is stored as written, so its names are found as in the text
+        // of a query, also when the statement that calls it is already bound.
+        let context = self.binding_context_for_session(Some(session));
+        self.authorize_expression(session, &context, &body)
     }
 }

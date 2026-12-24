@@ -20,6 +20,8 @@ pub struct Namespace {
     pub fields: Vec<(String, String)>,
     /// Whether the source has the reserved implicit `_id` identity field.
     pub reserved_identity: bool,
+    /// Positions in `fields` of the row identities that a `*` passed on as `id`.
+    pub identities: Vec<usize>,
     /// Physical qualifiers hidden by a relation alias.
     pub hidden: Vec<String>,
     /// Whether an outer join can put `NULL`s in the place of its rows.
@@ -301,6 +303,7 @@ mod tests {
                 .map(|(visible, physical)| (visible.to_string(), physical.to_string()))
                 .collect(),
             reserved_identity,
+            identities: Vec::new(),
             hidden: Vec::new(),
             nullable: false,
             qualifier_only: false,

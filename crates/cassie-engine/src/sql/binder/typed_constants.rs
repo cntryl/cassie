@@ -70,7 +70,7 @@ pub(super) fn rewrite_arguments(
     Ok(())
 }
 
-const fn is_comparison(op: &BinaryOp) -> bool {
+pub(super) const fn is_comparison(op: &BinaryOp) -> bool {
     matches!(
         op,
         BinaryOp::Eq

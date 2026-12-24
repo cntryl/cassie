@@ -22,7 +22,9 @@ mod schema_defaults;
 mod schema_index_options;
 #[path = "schema_indexes.rs"]
 mod schema_indexes;
-pub(crate) use schema_indexes::existing_index_skip;
+pub(crate) use schema_indexes::{
+    existing_index_skip, unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
+};
 #[path = "schema_using.rs"]
 mod schema_using;
 use super::context::normalize_schema_name;
@@ -556,23 +558,21 @@ fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterT
             }
         }
         AlterTableOperation::DropColumn { field, .. } => {
-            schema.fields.retain(|stored| {
-                !crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-            });
+            schema.fields.retain(|stored| stored.name != *field);
         }
         AlterTableOperation::RenameColumn { from, to } => {
-            if let Some(stored) = schema.fields.iter_mut().find(|stored| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(from, &stored.name)
-            }) {
+            if let Some(stored) = schema.fields.iter_mut().find(|stored| stored.name == *from) {
                 stored.name.clone_from(to);
             }
         }
         AlterTableOperation::AlterColumnType {
             field, data_type, ..
         } => {
-            if let Some(stored) = schema.fields.iter_mut().find(|stored| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-            }) {
+            if let Some(stored) = schema
+                .fields
+                .iter_mut()
+                .find(|stored| stored.name == *field)
+            {
                 stored.data_type.clone_from(data_type);
             }
         }

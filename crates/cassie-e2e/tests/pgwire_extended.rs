@@ -30,6 +30,9 @@ mod pgwire_upsert_destination;
 #[path = "pgwire_extended/parameters/cache_identity.rs"]
 mod parameter_cache_identity;
 
+#[path = "pgwire_extended/parameters/cache_value_identity.rs"]
+mod parameter_cache_value_identity;
+
 #[path = "pgwire_extended/transactions/table_result_versions.rs"]
 mod table_result_versions;
 
@@ -76,6 +79,12 @@ mod transaction_errors;
 
 #[path = "pgwire_extended/transactions/projector_visibility.rs"]
 mod projector_visibility;
+
+#[path = "pgwire_extended/transactions/row_wait_roles.rs"]
+mod row_wait_roles;
+
+#[path = "pgwire_extended/transactions/open_writer_schema_change.rs"]
+mod open_writer_schema_change;
 
 #[path = "pgwire_extended/protocol/vector_carriers.rs"]
 mod pgwire_type_vector_carriers;
@@ -265,3 +274,9 @@ use cassie_test_support::support_unary_numeric;
 
 #[path = "pgwire_extended/mod.rs"]
 mod pgwire_extended;
+
+#[path = "pgwire_extended/joins/star_order.rs"]
+mod join_star_order;
+
+#[path = "pgwire_extended/aggregates/constant_join_select.rs"]
+mod constant_join_select;

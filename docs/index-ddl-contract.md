@@ -209,7 +209,9 @@ rejected if the table contains a non-scalar index. The only accepted explicit
 option set is `(VERBOSE FALSE, CONCURRENTLY FALSE)`. Schema, database, system,
 concurrent, and verbose rebuilds are unsupported. REINDEX does not refresh
 materialized rows. FullText and Vector indexes do not have a selected SQL
-REINDEX path.
+REINDEX path. REINDEX also rebuilds an index of an earlier version that startup
+could not rebuild; see "Indexes of earlier versions" in
+`indexes-and-constraints.md`.
 
 The scalar behavior is covered by
 [`should_drop_only_the_schema_qualified_index_without_an_on_clause`](../tests/compatibility/lifecycle/indexes/index.rs),

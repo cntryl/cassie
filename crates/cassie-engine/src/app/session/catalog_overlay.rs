@@ -16,6 +16,10 @@ pub(super) struct TransactionCatalogViews {
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
     untracked_ddl_dependencies: bool,
     row_dependent_ddl: bool,
+    /// The statement publishes its own rows, so no COMMIT checks their tables.
+    autocommit: bool,
+    /// The truncations committed before the running statement staged a row.
+    statement_truncations: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -32,6 +36,48 @@ enum TransactionCatalogBase {
 }
 
 impl TransactionCatalogViews {
+    /// The views of a statement that runs outside any transaction.
+    pub(super) fn for_autocommit() -> Self {
+        Self {
+            autocommit: true,
+            ..Self::default()
+        }
+    }
+
+    /// The views of a statement that starts now in this transaction. A nested
+    /// statement keeps the start of the one around it.
+    pub(super) fn for_statement(&self, truncations: u64) -> Self {
+        Self {
+            statement_truncations: self.statement_truncations.or(Some(truncations)),
+            ..self.clone()
+        }
+    }
+
+    /// Takes over the catalog changes of a finished `statement`.
+    pub(super) fn adopt(&mut self, statement: &Self) {
+        *self = Self {
+            statement_truncations: self.statement_truncations,
+            ..statement.clone()
+        };
+    }
+
+    pub(super) const fn is_autocommit(&self) -> bool {
+        self.autocommit
+    }
+
+    pub(super) const fn statement_truncations(&self) -> Option<u64> {
+        self.statement_truncations
+    }
+
+    /// The published catalog that a READ COMMITTED transaction has built its
+    /// own schema changes on. Its statements no longer see a later one.
+    pub(super) fn read_committed_base(&self) -> Option<&Catalog> {
+        match self.base.as_deref()? {
+            TransactionCatalogBase::ReadCommitted { snapshot, .. } => Some(snapshot),
+            TransactionCatalogBase::RepeatableRead { .. } => None,
+        }
+    }
+
     fn repeatable_snapshot(&self) -> Option<&ControlledCatalogSnapshot> {
         match self.base.as_deref()? {
             TransactionCatalogBase::RepeatableRead { snapshot, .. } => Some(snapshot),

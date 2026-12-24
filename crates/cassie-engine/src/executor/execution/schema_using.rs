@@ -4,9 +4,11 @@ use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
 use crate::app::{Cassie, CassieSession};
+use crate::catalog::IndexMeta;
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::{scan, QueryError};
 use crate::sql::ast::{AlterTableOperation, Expr};
+use crate::sql::binder::IndexDefinition;
 use crate::types::{DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::accounted::{json, AccountedVec};
@@ -170,21 +172,28 @@ impl Context<'_> {
                 }
             });
         }
+        let indexes = self.indexes_with_type(table, field, data_type, &writes)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
                 .midge
                 .delete_document(table, id.as_deref().expect("prepared rewrite ID"))?;
         }
-        self.cassie
-            .midge
-            .alter_collection_column_type(table, field, data_type.clone())?;
+        self.cassie.midge.alter_collection_column_type(
+            table,
+            field,
+            data_type.clone(),
+            &indexes,
+        )?;
         if !writes.is_empty() {
             self.cassie.midge.put_documents(table, writes)?;
         }
         self.cassie
             .catalog
             .set_collection_field_type(table, field, data_type.clone());
+        for index in indexes {
+            self.cassie.catalog.register_index(index);
+        }
         // PostgreSQL resets the strategy to the new type's default and clears
         // the compression method whenever the column type is replaced.
         super::super::column_storage_command::reset_column_storage(self.cassie, table, field)?;
@@ -192,6 +201,47 @@ impl Context<'_> {
         drop(write_memory);
         drop(prepared_memory);
         refresh_table_cardinality_stats(self.cassie, table)
+    }
+}
+
+impl Context<'_> {
+    /// The evaluated indexes of `table` as they compute their keys from the new
+    /// type of `field`. Fails, while the rows still have their old values, for a
+    /// type that an index refuses and for a new value without a key.
+    fn indexes_with_type(
+        &self,
+        table: &str,
+        field: &str,
+        data_type: &DataType,
+        rows: &[(Option<String>, serde_json::Value)],
+    ) -> Result<Vec<IndexMeta>, QueryError> {
+        let catalog = &self.cassie.catalog;
+        let mut indexes = catalog.list_indexes(table);
+        indexes.retain(|index| index.is_evaluated() && !index.is_outdated());
+        if indexes.is_empty() {
+            return Ok(indexes);
+        }
+        let schema = catalog
+            .get_schema(table)
+            .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+        let mut altered = schema.clone();
+        for stored in &mut altered.fields {
+            if stored.name == field {
+                stored.data_type.clone_from(data_type);
+            }
+        }
+        let context = self.cassie.binding_context_for_session(self.session);
+        for index in &mut indexes {
+            *index = IndexDefinition::with_types(index, &schema, &altered, catalog, &context)?;
+            let keys = self
+                .cassie
+                .index_key_definition_with_type(table, index, field, data_type)?;
+            for (_, payload) in rows {
+                self.controls.check_interruption()?;
+                keys.key_of(payload)?;
+            }
+        }
+        Ok(indexes)
     }
 }
 

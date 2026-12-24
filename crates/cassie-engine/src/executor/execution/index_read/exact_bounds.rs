@@ -3,8 +3,8 @@
 
 use super::super::index_probe_canonicalization::probe_comparison_is_exact;
 use super::{
-    concrete_constraints, expression_index_constraints, BoundForm, Cassie, ConcreteConstraint,
-    DataType, Expr, FieldBoundEncoding, IndexMeta, LogicalPlan, Value,
+    concrete_constraints, BoundForm, Cassie, ConcreteConstraint, DataType, Expr,
+    FieldBoundEncoding, IndexMeta, LogicalPlan, Value,
 };
 
 /// Whether an index of the column that `condition` compares can answer it.
@@ -67,31 +67,6 @@ pub(super) fn scalar_index_reads_float_zero(
     })
 }
 
-pub(super) fn scalar_index_reads_unsafe_expression_bounds(
-    cassie: &Cassie,
-    collection: &str,
-    index: &IndexMeta,
-    plan: &LogicalPlan,
-    params: &[Value],
-) -> bool {
-    let encoding = FieldBoundEncoding {
-        cassie,
-        collection,
-        form: BoundForm::Original,
-    };
-    !index.expressions.is_empty()
-        && expression_index_constraints(plan.filter.as_ref(), params, encoding).is_some_and(
-            |constraints| {
-                index.normalized_expressions().iter().any(|expression| {
-                    constraints
-                        .expressions
-                        .get(expression)
-                        .is_some_and(constraint_contains_unsafe_expression_bound)
-                })
-            },
-        )
-}
-
 fn constraint_contains_zero(constraint: &ConcreteConstraint) -> bool {
     constraint
         .equality
@@ -99,15 +74,6 @@ fn constraint_contains_zero(constraint: &ConcreteConstraint) -> bool {
         .chain(constraint.lower.iter().map(|bound| &bound.value))
         .chain(constraint.upper.iter().map(|bound| &bound.value))
         .any(is_zero_number)
-}
-
-fn constraint_contains_unsafe_expression_bound(constraint: &ConcreteConstraint) -> bool {
-    constraint
-        .equality
-        .iter()
-        .chain(constraint.lower.iter().map(|bound| &bound.value))
-        .chain(constraint.upper.iter().map(|bound| &bound.value))
-        .any(serde_json::Value::is_number)
 }
 
 pub(super) fn is_zero_number(value: &serde_json::Value) -> bool {

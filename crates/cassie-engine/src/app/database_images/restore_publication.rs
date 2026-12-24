@@ -41,6 +41,7 @@ impl Cassie {
         cleared
             .map_err(|error| CassieError::Storage(format!("clear operator feedback: {error}")))?;
         drop(feedback);
+        self.report_outdated_indexes(&staged.metadata.name);
         self.run_deferred_schema_cleanup()
     }
 

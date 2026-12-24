@@ -191,11 +191,23 @@ pub(super) fn column_rename_bytes(
         }
     }
     if let Some(clause) = &source.statement.on_conflict {
+        let key_len = ColumnIdentifierPath::stored_field_key(next).len();
         let mut count = 0;
+        let mut references = 0;
         for field in &clause.target_fields {
             count = add(
                 count,
-                usize::from(ColumnIdentifierPath::reference_field_key(field) == current),
+                usize::from(ColumnIdentifierPath::stored_field_key(field) == current),
+            )?;
+        }
+        for column in clause
+            .update_row_subqueries
+            .iter()
+            .flat_map(|assignment| &assignment.columns)
+        {
+            count = add(
+                count,
+                usize::from(ColumnIdentifierPath::stored_field_key(column) == current),
             )?;
         }
         for expr in clause
@@ -203,7 +215,7 @@ pub(super) fn column_rename_bytes(
             .iter()
             .chain(clause.target_predicate.iter())
         {
-            count = add(count, renamed_expression_columns(expr, current)?)?;
+            references = add(references, renamed_reference_bytes(expr, current, key_len)?)?;
         }
         if let InsertConflictAction::DoUpdate {
             assignments,
@@ -213,29 +225,40 @@ pub(super) fn column_rename_bytes(
             for (field, expr) in assignments {
                 count = add(
                     count,
-                    usize::from(ColumnIdentifierPath::reference_field_key(field) == current),
+                    usize::from(ColumnIdentifierPath::stored_field_key(field) == current),
                 )?;
-                count = add(count, renamed_expression_columns(expr, current)?)?;
+                references = add(references, renamed_reference_bytes(expr, current, key_len)?)?;
             }
             if let Some(filter) = filter {
-                count = add(count, renamed_expression_columns(filter, current)?)?;
+                references = add(
+                    references,
+                    renamed_reference_bytes(filter, current, key_len)?,
+                )?;
             }
         }
-        bytes = add(bytes, mul(count, next.len())?)?;
+        bytes = add(bytes, add(mul(count, next.len())?, references)?)?;
     }
     Ok(bytes)
 }
 
-fn renamed_expression_columns(expr: &Expr, current: &str) -> Result<usize, CassieError> {
+/// The bytes of every reference in `expr` that the rename rewrites: its kept
+/// qualifier and the new name's key.
+fn renamed_reference_bytes(
+    expr: &Expr,
+    current: &str,
+    key_len: usize,
+) -> Result<usize, CassieError> {
     if let Expr::Column(column) = expr {
-        return Ok(usize::from(
-            crate::sql::ColumnIdentifierPath::reference_field_key(column) == current,
-        ));
+        let key = crate::sql::ColumnIdentifierPath::reference_field_key(column);
+        if key != current {
+            return Ok(0);
+        }
+        return add(column.len().saturating_sub(key.len()), key_len);
     }
-    let mut count = 0;
+    let mut bytes = 0;
     expr.try_visit_children(|child| {
-        count = add(count, renamed_expression_columns(child, current)?)?;
+        bytes = add(bytes, renamed_reference_bytes(child, current, key_len)?)?;
         Ok::<_, CassieError>(())
     })?;
-    Ok(count)
+    Ok(bytes)
 }

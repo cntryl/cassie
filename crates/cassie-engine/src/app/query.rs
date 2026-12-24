@@ -476,7 +476,7 @@ impl Cassie {
         self.runtime.record_sql_parse();
         let (parsed, sql_fingerprint) =
             self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
-        self.execute_parsed_statement_with_view_rename_transaction(
+        self.execute_parsed_statement_with_ddl_transaction(
             session,
             parsed,
             sql_fingerprint,

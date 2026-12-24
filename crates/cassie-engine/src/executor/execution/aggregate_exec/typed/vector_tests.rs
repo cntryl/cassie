@@ -76,6 +76,7 @@ fn served(
         Some(session),
         &plan(cassie, session, sql),
         &[],
+        &std::collections::HashMap::new(),
         controls,
     )
 }

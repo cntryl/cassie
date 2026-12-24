@@ -9,7 +9,10 @@
 use super::Cassie;
 use super::CassieSession;
 use super::QueryStatement;
-use crate::sql::ast::{IdentifierPath, ParsedStatement};
+use crate::sql::ast::{Expr, IdentifierPath, ParsedStatement};
+use crate::types::extended::ExtendedType;
+use crate::types::stored_text::{is_value_in_some_session, stored_text_in_every_session};
+use crate::types::DataType;
 use cassie_runtime::cache::{DmlPlanIdentity, ExecutionMode, PlanCacheKey};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -29,6 +32,38 @@ fn same_prepared_dml_authority(describe: &PlanCacheKey, live: &PlanCacheKey) -> 
         _ => false,
     };
     same_target && describe.database == live.database && describe.search_path == live.search_path
+}
+
+/// Whether the index that `ON CONFLICT` infers can depend on the session. The
+/// condition `at > '2024-01-01'` means another one in another time zone, so that
+/// sessions cannot share the plan.
+fn infers_index_by_session(statement: &QueryStatement) -> bool {
+    let QueryStatement::Insert(insert) = statement else {
+        return false;
+    };
+    let is_dependent = |text: &str| {
+        [
+            ExtendedType::TimestampTz { precision: None },
+            ExtendedType::Interval { typmod: -1 },
+        ]
+        .into_iter()
+        .map(DataType::Extended)
+        .any(|data_type| {
+            is_value_in_some_session(text, &data_type)
+                && stored_text_in_every_session(text, &data_type).is_none()
+        })
+    };
+    insert.on_conflict.as_ref().is_some_and(|conflict| {
+        let mut target = conflict
+            .target_expressions
+            .iter()
+            .chain(&conflict.target_predicate);
+        target.any(|expression| {
+            expression.any_descendant_or_self(
+                &mut |part| matches!(part, Expr::StringLiteral(text) if is_dependent(text)),
+            )
+        })
+    })
 }
 
 impl Cassie {
@@ -94,6 +129,7 @@ impl Cassie {
             || self.catalog_owner.is_some()
             || session.transaction_catalog_overlay().is_some()
             || session.transaction_catalog_snapshot().is_some()
+            || infers_index_by_session(&parsed.statement)
         {
             return None;
         }

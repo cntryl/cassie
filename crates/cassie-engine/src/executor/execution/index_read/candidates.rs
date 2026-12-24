@@ -5,6 +5,7 @@
 //! when that leaves fewer rows to fetch.
 
 use super::constant_bounds::indexable_filter;
+use super::expression_keys::with_session_constants;
 use super::{
     check_timeout, is_zero_number, selected_scalar_spec, Cassie, CassieSession, DataType, Expr,
     IndexChoice, IndexMeta, IndexUse, LogicalPlan, QueryError, QueryExecutionControls,
@@ -96,6 +97,14 @@ pub(super) fn search<T>(
         .approximate_row_count(session, table)
         .and_then(|rows| usize::try_from(rows / cost.scanned_rows).ok())
         .map_or(cost.most, |rows| rows.max(cost.least));
+    // The condition of an index holds the instant that a date stood for.
+    let has_conditions = indexes
+        .iter()
+        .any(|searched| searched.index.predicate.is_some());
+    let fixed = has_conditions
+        .then(|| with_session_constants(cassie, table, filter, controls))
+        .flatten();
+    let filter = fixed.as_ref().unwrap_or(filter);
     let indexable = indexable_filter(cassie, table, filter, params, controls)?;
     let search = CandidateSearch {
         cassie,

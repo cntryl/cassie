@@ -15,12 +15,16 @@ pub(in crate::executor::execution) type ColumnType<'a> = &'a dyn Fn(&str) -> Opt
 
 /// Whether comparing the stored value of `field` with a constant as it is
 /// written gives the answer SQL gives. The binder already rewrote a constant of
-/// the listed types to the one text its type stores.
+/// the listed types to the one text its type stores. A number is compared as a
+/// number only with a column stored as one: `numeric` and `real` are text.
 fn compares_as_stored(
     field: &str,
     constant: &serde_json::Value,
     column_type: ColumnType<'_>,
 ) -> bool {
+    if constant.is_number() {
+        return column_type(field).is_some_and(|data_type| is_stored_as_number(&data_type));
+    }
     !constant.is_string()
         || column_type(field).is_some_and(|data_type| {
             let is_timestamptz = matches!(
@@ -45,6 +49,17 @@ fn compares_as_stored(
                     | DataType::Jsonb
             )
         })
+}
+
+fn is_stored_as_number(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::ObjectId(_)
+    )
 }
 
 pub(in crate::executor::execution) fn projected_scan_pushdown_filter(

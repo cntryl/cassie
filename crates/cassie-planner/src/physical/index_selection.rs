@@ -137,7 +137,7 @@ fn scalar_candidates<S: BuildHasher, A: Clone + std::fmt::Debug>(
         .iter()
         .filter(|index| collection == index.collection && index.kind == IndexKind::Scalar)
         .filter(|index| {
-            super::partial_index::matches(plan.filter.as_ref(), index.predicate.as_ref())
+            super::partial_index::matches(plan.filter.as_ref(), index.predicate_in_sql().as_deref())
         })
         .filter(|index| {
             scalar_index_matches_plan(
@@ -190,7 +190,7 @@ fn scalar_index_matches_plan<A: Clone + std::fmt::Debug>(
             .contains(&cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field))
     });
     let expression_match = index
-        .normalized_expressions()
+        .expressions_in_sql()
         .iter()
         .all(|expression| equality_expressions.contains(expression));
     scalar_index_plan_shape(plan, index, not_null_fields).is_some()

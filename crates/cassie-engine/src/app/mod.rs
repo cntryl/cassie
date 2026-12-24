@@ -94,9 +94,10 @@ pub(crate) use session::PrivateOutputs;
 #[doc(hidden)]
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
-    CollectionChanges, CommandCatalogScope, CopyBindingContext, SessionRandom, SessionReadScope,
-    SharedConflictSource, StagedIndexScan, StagedRowCursor, StagedWriteSnapshot, StatementDataRead,
-    StatementMutationBatch, StatementReadControls, StatementReadScope, TransactionRowChange,
+    CollectionChanges, CommandCatalogScope, ConflictIntents, CopyBindingContext,
+    OwnedConflictIntent, SessionRandom, SessionReadScope, SharedConflictSource, StagedIndexScan,
+    StagedRowCursor, StagedWriteSnapshot, StatementDataRead, StatementMutationBatch,
+    StatementReadControls, StatementReadScope, TransactionRowChange,
 };
 #[doc(hidden)]
 pub use session::{CopyCommandOwner, FailureAuthority, FailureAuthorityIdentity};
@@ -186,12 +187,14 @@ mod referential;
 mod registry;
 mod replay;
 mod roles;
+mod row_owner_waits;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
+mod table_alteration;
 mod transaction_unique_waits;
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
@@ -199,6 +202,7 @@ pub(crate) use transaction_unique_waits::{
     RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
 };
 mod index_scans;
+mod outdated_indexes;
 mod storage_recovery;
 mod transaction_semantics;
 mod transaction_snapshot;

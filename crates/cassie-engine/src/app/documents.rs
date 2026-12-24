@@ -19,6 +19,8 @@ mod validation;
 mod validation_tests;
 
 impl Cassie {
+    /// Writes a new row. An `INSERT ... ON CONFLICT` only proposes it: COMMIT
+    /// can still resolve it against a row that was committed in the meantime.
     pub(crate) fn write_document_for_session(
         &self,
         session: Option<&CassieSession>,
@@ -26,13 +28,11 @@ impl Cassie {
         id: Option<String>,
         payload: serde_json::Value,
         apply_defaults: bool,
-        exclude_id: Option<&str>,
+        is_proposal: bool,
     ) -> Result<String, CassieError> {
-        self.write_document_for_session_with_cancellation(
-            session,
-            collection,
-            controlled::DocumentWriteRequest::new(id, payload, apply_defaults, exclude_id),
-        )
+        let mut request = controlled::DocumentWriteRequest::new(id, payload, apply_defaults, None);
+        request.is_proposal = is_proposal;
+        self.write_document_for_session_with_cancellation(session, collection, request)
     }
 
     fn write_document_for_session_with_cancellation(
@@ -66,6 +66,7 @@ impl Cassie {
             payload,
             apply_defaults,
             exclude_id,
+            is_proposal,
             cancellation,
         } = request;
         let payload = self.prepare_document_write_for_session(
@@ -81,7 +82,11 @@ impl Cassie {
             if session.is_transaction_active() {
                 // Time-ordered identities keep scans in insertion order.
                 let id = id.unwrap_or_else(|| Uuid::now_v7().to_string());
-                session.stage_document_write(collection, id.clone(), payload)?;
+                if is_proposal {
+                    session.stage_proposed_row(collection, id.clone(), payload)?;
+                } else {
+                    session.stage_document_write(collection, id.clone(), payload)?;
+                }
                 return Ok(id);
             }
         }
@@ -244,6 +249,13 @@ impl Cassie {
         })
     }
 
+    /// Deletes one document with its referential actions, after the transactions
+    /// that own the row have ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the wait times out or is canceled, or when a
+    /// referential action or storage fails.
     #[doc(hidden)]
     pub fn delete_document_with_referential_actions(
         &self,
@@ -256,20 +268,33 @@ impl Cassie {
             &self.runtime.limits(),
             Some(cancellation),
         );
-        let collections = self.referential_write_collections(collection);
-        self.midge.with_collection_write_gates(&collections, || {
-            controlled::check_document_cancellation(Some(cancellation))?;
-            let Some(document) = self.get_document_for_session(None, collection, id)? else {
-                return Ok(false);
-            };
-            crate::executor::delete_document_with_referential_actions(
-                self,
-                collection,
-                id,
-                &document.payload,
-                cancellation.clone(),
-            )
-        })
+        loop {
+            // A row owner needs the gates to commit, so the wait comes first.
+            let claim = self.claim_unsessioned_rows(collection, || {
+                std::collections::BTreeSet::from([id.to_owned()])
+            })?;
+            let collections = self.referential_write_collections(collection);
+            let deleted = self.midge.with_collection_write_gates(&collections, || {
+                controlled::check_document_cancellation(Some(cancellation))?;
+                if self.needs_row_claim(claim.as_ref()) {
+                    return Ok(None);
+                }
+                let Some(document) = self.get_document_for_session(None, collection, id)? else {
+                    return Ok(Some(false));
+                };
+                crate::executor::delete_document_with_referential_actions(
+                    self,
+                    collection,
+                    id,
+                    &document.payload,
+                    cancellation.clone(),
+                )
+                .map(Some)
+            })?;
+            if let Some(deleted) = deleted {
+                return Ok(deleted);
+            }
+        }
     }
 
     fn delete_document_for_session_with_held_collection_gates(

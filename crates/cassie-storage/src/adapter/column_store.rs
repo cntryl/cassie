@@ -375,7 +375,7 @@ impl Midge {
                 &index.expressions,
                 index.predicate.as_deref(),
             )?;
-            self.require_definition_version(index.definition_semantics_version)?;
+            self.require_index_definition_version(index.definition_semantics_version)?;
         }
         Ok(())
     }

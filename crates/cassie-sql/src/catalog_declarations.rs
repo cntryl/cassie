@@ -315,7 +315,7 @@ impl IndexMeta {
             return Ok(column_references_field);
         }
 
-        let field_key = crate::column_identifier::ColumnIdentifierPath::stored_field_key(field);
+        // Stored expressions hold exact column names, so no folding applies.
         for raw in self.expressions.iter().chain(self.predicate.iter()) {
             let expression = serde_json::from_str::<crate::ast::Expr>(raw).map_err(|error| {
                 format!(
@@ -323,13 +323,9 @@ impl IndexMeta {
                     self.name
                 )
             })?;
-            if expression.any_descendant_or_self(&mut |node| {
-                matches!(
-                    node,
-                    crate::ast::Expr::Column(column)
-                        if crate::column_identifier::ColumnIdentifierPath::reference_field_key(column) == field_key
-                )
-            }) {
+            if expression.any_descendant_or_self(
+                &mut |node| matches!(node, crate::ast::Expr::Column(column) if column == field),
+            ) {
                 return Ok(true);
             }
         }
@@ -382,21 +378,21 @@ impl IndexMeta {
             }
         }
         for expression in &mut self.expressions {
-            changed |= Self::rename_expression_json(expression, &current_key, next);
+            changed |= Self::rename_expression_json(expression, current, next);
         }
         if let Some(predicate) = self.predicate.as_mut() {
-            changed |= Self::rename_expression_json(predicate, &current_key, next);
+            changed |= Self::rename_expression_json(predicate, current, next);
         }
         changed
     }
 
     /// Rewrites column references inside a serialized expression; text that
     /// does not parse as an expression is left as stored.
-    fn rename_expression_json(raw: &mut String, current_key: &str, next: &str) -> bool {
+    fn rename_expression_json(raw: &mut String, current: &str, next: &str) -> bool {
         let Ok(mut expression) = serde_json::from_str::<crate::ast::Expr>(raw) else {
             return false;
         };
-        expression.rename_column_references(current_key, next);
+        expression.rename_column_references(current, next);
         match serde_json::to_string(&expression) {
             Ok(renamed) if renamed != *raw => {
                 *raw = renamed;
@@ -669,6 +665,10 @@ impl IndexMeta {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "catalog_declarations_rename_tests.rs"]
+mod rename_tests;
 
 #[cfg(test)]
 mod tests {

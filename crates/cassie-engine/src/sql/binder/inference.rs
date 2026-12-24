@@ -199,6 +199,7 @@ pub(super) fn select_schema(
                 super::CteBinding {
                     visible,
                     row_fields,
+                    identities: Vec::new(),
                 },
             )
         })
@@ -207,6 +208,8 @@ pub(super) fn select_schema(
         source: &select.source,
         catalog,
         cte_scope: &cte_scope,
+        ctes: &select.ctes,
+        outer_ctes,
         lookup: &lookup,
     };
     let mut fields = infer_select_projection_schema(
@@ -441,6 +444,8 @@ struct QualifiedWildcardContext<'a, 'scope> {
     source: &'a QuerySource,
     catalog: &'a Catalog,
     cte_scope: &'a super::CteScope<'scope>,
+    ctes: &'a [CommonTableExpression],
+    outer_ctes: &'a HashMap<String, Schema>,
     lookup: &'a Schema,
 }
 
@@ -456,7 +461,20 @@ fn infer_select_projection_schema(
     for item in projection {
         let expanded = match item {
             SelectItem::Wildcard => {
-                fields.extend(source_schema.fields.iter().cloned());
+                let hidden = super::wildcard::hidden_identities(
+                    &source_schema.fields,
+                    wildcard_context.source,
+                    wildcard_context.ctes,
+                    wildcard_context.outer_ctes,
+                    wildcard_context.catalog,
+                    user_functions,
+                );
+                let shown = source_schema.fields.iter().enumerate();
+                fields.extend(
+                    shown
+                        .filter(|(index, _)| !hidden.contains(index))
+                        .map(|(_, field)| field.clone()),
+                );
                 continue;
             }
             SelectItem::Column { name, .. }

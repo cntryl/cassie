@@ -266,6 +266,12 @@ fn reindex_scalar(
     logical_collection: &str,
     index: &catalog::IndexMeta,
 ) -> Result<(), StorageError> {
+    if index.is_outdated() {
+        let logical = cassie.catalog.get_index(logical_collection, &index.name);
+        return cassie
+            .rebuild_outdated_index(logical.as_ref().unwrap_or(index))
+            .map_err(|error| StorageError::EngineCallback(Box::new(error)));
+    }
     cassie.midge.reindex_scalar_index_for_index(index)?;
     if index.unique
         && index.jsonb_key_version().is_none()

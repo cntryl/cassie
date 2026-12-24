@@ -242,10 +242,11 @@ impl Walker<'_> {
             })
     }
 
+    /// `column` is the exact stored name, so no folding applies.
     fn has_column(&self, relation: &str, column: &str) -> bool {
         self.columns_of(relation)
             .iter()
-            .any(|stored| ColumnIdentifierPath::matches_stored_field(column, stored))
+            .any(|stored| stored == column)
     }
 
     fn target_has_column(&self) -> bool {
@@ -459,7 +460,7 @@ impl Walker<'_> {
             .schema
             .fields
             .iter()
-            .any(|field| ColumnIdentifierPath::matches_stored_field(self.column, &field.name));
+            .any(|field| field.name == self.column);
         if exposed || self.depth > 0 {
             self.found = true;
         }

@@ -33,7 +33,7 @@ fn document_error(column_type: &str, invalid_value: &serde_json::Value) -> Cassi
             None,
             json!({"field": invalid_value}),
             true,
-            None,
+            false,
         )
         .expect_err("reject invalid document field")
 }

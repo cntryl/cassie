@@ -91,10 +91,15 @@ impl<'a> Input<'a> {
                         }
                         _ => unreachable!("flat projection"),
                     });
-                bindings.insert(
+                let repeated = bindings.insert(
                     ColumnIdentifierPath::stored_field_key(&name),
                     Value::Item(item),
                 );
+                // A name cannot stand for two columns: the body stays a
+                // derived table, which keeps every column of its own.
+                if repeated.is_some() {
+                    return Ok(None);
+                }
             }
         }
         Ok(Some(Self {

@@ -16,9 +16,10 @@ use super::{Cassie, CassieSession, QueryExplainOutput};
 use cassie_runtime::CassieError;
 
 impl Cassie {
-    /// Embedded standalone dependent renames use the existing transactional
-    /// DDL overlay, matching the PostgreSQL wire's implicit transaction owner.
-    pub(super) fn execute_parsed_statement_with_view_rename_transaction(
+    /// Embedded standalone dependent renames and column type changes use the
+    /// existing transactional DDL overlay, matching the PostgreSQL wire's
+    /// implicit transaction owner.
+    pub(super) fn execute_parsed_statement_with_ddl_transaction(
         &self,
         session: &CassieSession,
         parsed: ParsedStatement,
@@ -28,8 +29,8 @@ impl Cassie {
         scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
     ) -> Result<QueryResult, CassieError> {
         let (controls, authority) = scope;
-        let owns_transaction = !session.is_transaction_active()
-            && Self::requires_view_rename_publication(&parsed.statement);
+        let owns_transaction =
+            !session.is_transaction_active() && Self::requires_ddl_transaction(&parsed.statement);
         if owns_transaction {
             session.begin_implicit_transaction_for_operation(authority)?;
         }
@@ -56,12 +57,22 @@ impl Cassie {
         }
     }
 
-    fn requires_view_rename_publication(statement: &QueryStatement) -> bool {
+    /// Whether a failure halfway through `statement` would leave other
+    /// definitions behind, or, once a type change deleted the old rows, no rows.
+    fn requires_ddl_transaction(statement: &QueryStatement) -> bool {
+        let is_staged = |operation: &AlterTableOperation| {
+            matches!(
+                operation,
+                AlterTableOperation::RenameTo { .. }
+                    | AlterTableOperation::RenameColumn { .. }
+                    | AlterTableOperation::AlterColumnType { .. }
+            )
+        };
         match statement {
-            QueryStatement::AlterTable(alter) => matches!(
-                &alter.operation,
-                AlterTableOperation::RenameTo { .. } | AlterTableOperation::RenameColumn { .. }
-            ),
+            QueryStatement::AlterTable(alter) => match &alter.operation {
+                AlterTableOperation::Multiple { operations } => operations.iter().any(is_staged),
+                operation => is_staged(operation),
+            },
             QueryStatement::AlterSchema(alter) => {
                 matches!(&alter.operation, AlterSchemaOperation::RenameTo { .. })
             }

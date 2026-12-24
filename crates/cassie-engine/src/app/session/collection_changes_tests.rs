@@ -150,6 +150,38 @@ fn should_copy_only_the_written_row_when_a_version_is_shared() {
 }
 
 #[test]
+fn should_count_how_often_a_proposed_row_was_staged() {
+    // Arrange
+    let mut rows = staged(2, None);
+    let mut other = staged(2, None);
+    let own = CollectionChanges::make_mut(&mut rows, None).expect("own version");
+    own.insert_proposal("row-0005".to_owned(), json!({"code": 5}), None)
+        .expect("stage proposal");
+    own.insert("row-0001".to_owned(), row(7), None)
+        .expect("stage another row");
+    let proposed = own.proposal_version("row-0005");
+
+    // Act
+    own.insert("row-0005".to_owned(), row(6), None)
+        .expect("stage change");
+    let changed = own.proposal_version("row-0005");
+    CollectionChanges::make_mut(&mut other, None)
+        .expect("other version")
+        .copy_row_from(&rows, "row-0005", None)
+        .expect("copy row");
+    CollectionChanges::make_mut(&mut rows, None)
+        .expect("own version")
+        .insert("row-0005".to_owned(), TransactionRowChange::Delete, None)
+        .expect("stage delete");
+
+    // Assert
+    assert_eq!((proposed, changed), (1, 2));
+    assert_eq!(rows.proposal_version("row-0005"), 3);
+    assert_eq!(other.proposal_version("row-0005"), 2);
+    assert_eq!(rows.proposal_version("row-0001"), 0);
+}
+
+#[test]
 fn should_reserve_what_each_version_can_keep_alive() {
     // Arrange
     let controls = controls(64 * 1024 * 1024);

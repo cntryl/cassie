@@ -337,56 +337,38 @@ fn should_keep_repeatable_read_serialization_failure_for_row_contention() {
             Vec::new(),
         )
         .expect("first update");
-    let (updated, updated_rx) = std::sync::mpsc::channel();
-    let (allow_commit, allow_commit_rx) = std::sync::mpsc::channel();
+    let (wait_reached, wait_reached_rx) = std::sync::mpsc::channel();
+    let _wait_observer = crate::app::install_row_wait_observer(wait_reached);
     let worker_cassie = cassie.clone();
 
     // Act
     let worker = std::thread::spawn(move || {
-        let update = worker_cassie.execute_sql(
+        worker_cassie.execute_sql(
             &second,
             "UPDATE rr_row_guard SET b = 20 WHERE id = 1",
             Vec::new(),
-        );
-        updated.send(update.is_ok()).expect("report update");
-        if allow_commit_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .is_err()
-        {
-            return Err(CassieError::Execution(
-                "second commit was not released".to_owned(),
-            ));
-        }
-        worker_cassie.execute_sql(&second, "COMMIT", Vec::new())
+        )
     });
-    let worker = match updated_rx.recv_timeout(std::time::Duration::from_secs(1)) {
-        Ok(updated) => {
-            let guard = arm_row_wait_worker(&cassie, &first, worker, None);
-            if !updated {
-                drop(guard);
-                panic!("second update should stage before first commit");
-            }
-            guard
-        }
-        Err(error) => {
-            let guard = arm_row_wait_worker(&cassie, &first, worker, None);
-            drop(guard);
-            panic!("second update did not report: {error}");
-        }
-    };
+    let worker = wait_for_row_or_cleanup(&wait_reached_rx, &cassie, &first, worker, None);
     cassie
         .execute_sql(&first, "COMMIT", Vec::new())
         .expect("first commit");
-    allow_commit.send(()).expect("release second commit");
-    let second_commit = worker.join().expect("second worker");
+    let second_update = worker.join().expect("second worker");
+    let row = cassie
+        .execute_sql(&setup, "SELECT id, a, b FROM rr_row_guard", Vec::new())
+        .expect("first writer's row");
 
     // Assert
     assert_eq!(
-        second_commit
-            .expect_err("stale RR commit")
+        second_update
+            .expect_err("stale RR update")
             .descriptor()
             .sql_state,
         "40001"
+    );
+    assert_eq!(
+        row.rows(),
+        &[vec![Value::Int64(1), Value::Int64(10), Value::Int64(0)]]
     );
 }
 

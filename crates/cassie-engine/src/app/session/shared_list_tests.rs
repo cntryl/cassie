@@ -210,6 +210,34 @@ fn should_fill_chunks_when_entries_arrive_in_order() {
 }
 
 #[test]
+fn should_copy_only_the_last_chunk_when_an_entry_is_pushed() {
+    // Arrange
+    let mut list = SharedList::<Pair>::default();
+    let mut versions = vec![list.clone()];
+
+    // Act
+    for key in 0..200 {
+        list.push((key, key));
+        versions.push(list.clone());
+    }
+
+    // Assert
+    for (entries, version) in versions.iter().enumerate() {
+        let expected = (0..200_u32).map(|key| (key, key)).take(entries);
+        assert_eq!(contents(version), expected.collect::<Vec<_>>());
+        assert_eq!(version.len(), entries);
+        assert_eq!(
+            version.directory_bytes(),
+            SharedList::<Pair>::pushed_bytes(entries)
+        );
+        let full = version.chunks.iter().zip(list.chunks.iter());
+        assert!(full
+            .take(entries / CHUNK_ENTRIES)
+            .all(|(old, new)| std::sync::Arc::ptr_eq(old, new)));
+    }
+}
+
+#[test]
 fn should_drop_a_chunk_that_loses_its_last_entry() {
     // Arrange
     let mut list = filled(500);

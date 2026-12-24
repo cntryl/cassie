@@ -774,15 +774,7 @@ impl Catalog {
         let mut constraints = self.state.objects().constraints.write();
         if let Some(entries) = constraints.get_mut(collection) {
             for constraint in entries {
-                if cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
-                    &constraint.field,
-                    current_name,
-                ) {
-                    constraint.field = next_name.to_string();
-                }
-                if let Some(check) = constraint.check.as_mut() {
-                    check.rename_field(current_name, next_name);
-                }
+                constraint.rename_column(current_name, next_name);
             }
         }
 

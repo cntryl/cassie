@@ -57,6 +57,19 @@ pub fn version(version: u32) -> Result<(), DefinitionError> {
     }
 }
 
+/// Checks that the semantics version of a persisted index is readable. Version 2
+/// belongs to indexes alone: `IndexMeta::EVALUATED_VERSION`.
+///
+/// # Errors
+///
+/// Returns a definition error for an unknown semantics version.
+pub fn index_version(semantics_version: u32) -> Result<(), DefinitionError> {
+    if semantics_version == crate::catalog_declarations::IndexMeta::EVALUATED_VERSION {
+        return Ok(());
+    }
+    version(semantics_version)
+}
+
 /// One selected comparison of scalar literals. Binding, coercion and folding
 /// belong to the ordinary binder, rather than a parser-specific equality law.
 #[must_use]
@@ -187,7 +200,7 @@ pub fn index(
     expressions: &[String],
     predicate: Option<&str>,
 ) -> Result<(), DefinitionError> {
-    version(semantics_version)?;
+    index_version(semantics_version)?;
     let policy = Policy(semantics_version);
     for expression in expressions.iter().map(String::as_str).chain(predicate) {
         policy.encoded_expression(expression)?;

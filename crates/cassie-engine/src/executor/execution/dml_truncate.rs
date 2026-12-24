@@ -148,6 +148,9 @@ fn delete_every_row(
     let mut overlay = overlay.lock();
     overlay.stage_ranges(ranges);
     overlay.record_truncate_generation(&collection, generation);
+    if let Some(storage_id) = cassie.catalog.collection_storage_id(table) {
+        overlay.record_truncated_relation(storage_id);
+    }
     Ok(())
 }
 

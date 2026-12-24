@@ -333,3 +333,53 @@ fn should_require_an_explicit_using_expression_for_a_type_change() {
     assert!(matches!(rejected, Err(CassieError::Unsupported(_))));
     assert_eq!(rows, vec![vec![text("22"), text("integer")]]);
 }
+
+#[test]
+fn should_keep_every_row_when_the_converted_values_break_a_unique_key() {
+    // Arrange
+    let statements = [
+        "ALTER TABLE halved ALTER COLUMN a TYPE BIGINT USING (a / 2)::BIGINT",
+        "ALTER TABLE halved DROP COLUMN note, ALTER COLUMN a TYPE BIGINT USING (a / 2)::BIGINT",
+    ];
+    let directory = CatalogDirectory::new("using-unique-failure");
+    let (cassie, session) = open(&directory);
+    for sql in [
+        "CREATE TABLE halved (id INT PRIMARY KEY, a INT UNIQUE, note TEXT)",
+        "INSERT INTO halved VALUES (1, 10, 'x'), (2, 11, 'y')",
+    ] {
+        execute(&cassie, &session, sql);
+    }
+    let contents = |cassie: &Cassie, session: &CassieSession| {
+        cassie
+            .execute_sql(
+                session,
+                "SELECT id, a, note, pg_typeof(a)::text FROM halved ORDER BY id",
+                vec![],
+            )
+            .expect("read the table")
+            .rows()
+            .to_vec()
+    };
+    let before = contents(&cassie, &session);
+
+    // Act
+    let failures = statements.map(|sql| {
+        let error = cassie
+            .execute_sql(&session, sql, vec![])
+            .expect_err("two rows get one key");
+        (error.sql_state().to_owned(), contents(&cassie, &session))
+    });
+    execute(&cassie, &session, "INSERT INTO halved VALUES (3, 12, 'z')");
+    cassie.shutdown();
+    drop((session, cassie));
+    let (cassie, session) = open(&directory);
+    let restarted = contents(&cassie, &session);
+
+    // Assert
+    assert_eq!(before.len(), 2);
+    for (state, rows) in failures {
+        assert_eq!((state.as_str(), &rows), ("23505", &before));
+    }
+    assert_eq!(restarted[..2], before);
+    assert_eq!(restarted.len(), 3);
+}

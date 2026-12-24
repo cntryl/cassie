@@ -13,6 +13,12 @@ mod index_generated_name;
 #[path = "schema_index_duplicate.rs"]
 mod duplicate;
 
+#[path = "schema_index_definition.rs"]
+mod definition;
+pub(crate) use definition::{
+    unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
+};
+
 #[path = "schema_index_fulltext.rs"]
 mod fulltext;
 
@@ -81,8 +87,7 @@ pub(super) fn bind_create_index(
     }
 
     let fields = normalize_fields(&statement.fields);
-    let expressions = statement.expressions.clone();
-    if fields.is_empty() && expressions.is_empty() {
+    if fields.is_empty() && statement.expressions.is_empty() {
         return Err(CassieError::Planner(
             "CREATE INDEX requires at least one indexed field".into(),
         ));
@@ -93,16 +98,24 @@ pub(super) fn bind_create_index(
         .ok_or_else(|| CassieError::CollectionNotFound(table.clone()))?;
     let fields = declared_field_names(&schema, fields);
     reject_composite_index_columns(&schema, &fields)?;
-    let expressions = declared_index_expressions(&schema, &expressions);
     if name.is_empty() {
         name =
             index_generated_name::generate(&table, &fields, catalog, &context.database, controls)?;
     }
-    validate_index_shape(&statement, &fields, &expressions)?;
+    validate_index_shape(&statement, &fields)?;
 
     let include_fields = declared_field_names(&schema, normalize_fields(&statement.include_fields));
     validate_include_fields(&statement, &schema, &fields, &include_fields)?;
-    validate_index_fields_and_expressions(&schema, &fields, &expressions)?;
+    validate_index_fields(&schema, &fields)?;
+    let IndexDefinition {
+        expressions,
+        predicate,
+    } = IndexDefinition {
+        expressions: std::mem::take(&mut statement.expressions),
+        predicate: statement.predicate.take(),
+    }
+    .bind(&schema, catalog, context)?;
+    statement.predicate = predicate;
     let search_path = context
         .relation_search_order()
         .into_iter()
@@ -122,10 +135,6 @@ pub(super) fn bind_create_index(
             include_fields: &include_fields,
         },
     )?;
-
-    if let Some(predicate) = &mut statement.predicate {
-        bind_index_predicate(predicate, &schema, &table, catalog, context)?;
-    }
 
     if !statement.if_not_exists
         && catalog.index_relation_name_occupied(&name, &context.database, false, controls)?
@@ -151,8 +160,7 @@ fn reject_composite_index_columns(
 ) -> Result<(), CassieError> {
     for field in fields {
         if schema.fields.iter().any(|entry| {
-            entry.name.eq_ignore_ascii_case(field)
-                && matches!(entry.data_type, crate::types::DataType::Composite(_))
+            entry.name == *field && matches!(entry.data_type, crate::types::DataType::Composite(_))
         }) {
             return Err(CassieError::Unsupported(format!(
                 "indexes on composite column \"{field}\" are not supported in this version"
@@ -312,13 +320,6 @@ fn reject_unsupported_scalar_access_method(
     Ok(())
 }
 
-fn declared_index_expressions(schema: &CollectionSchema, expressions: &[Expr]) -> Vec<Expr> {
-    expressions
-        .iter()
-        .map(|expression| declared_expression_columns(schema, expression))
-        .collect()
-}
-
 pub(super) fn resolve_drop_index_name(
     raw: &str,
     catalog: &Catalog,
@@ -451,37 +452,6 @@ fn index_name_matches_scope(
         }
 }
 
-fn bind_index_predicate(
-    predicate: &mut Expr,
-    schema: &CollectionSchema,
-    table: &str,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<(), CassieError> {
-    *predicate = declared_expression_columns(schema, predicate);
-    let known_fields = schema
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<HashSet<_>>();
-    validate_index_expression(predicate, &known_fields)?;
-    let types = super::super::coalesce_results::ResultTypes::for_source(
-        &crate::sql::ast::QuerySource::Collection(
-            IdentifierPath::parse(table).map_err(CassieError::Planner)?,
-        ),
-        &[],
-        catalog,
-        context,
-    )?;
-    super::super::boolean_contexts::validate_predicate(
-        predicate,
-        &types,
-        "INDEX WHERE",
-        catalog,
-        context,
-    )
-}
-
 pub(super) fn validate_index_expression(
     expr: &Expr,
     known_fields: &HashSet<String>,
@@ -603,8 +573,8 @@ fn declared_expression_columns(schema: &CollectionSchema, expr: &Expr) -> Expr {
 fn validate_index_shape(
     statement: &CreateIndexStatement,
     fields: &[String],
-    expressions: &[Expr],
 ) -> Result<(), CassieError> {
+    let expressions = &statement.expressions;
     if matches!(
         statement.kind,
         crate::catalog::IndexKind::FullText | crate::catalog::IndexKind::Vector
@@ -683,24 +653,11 @@ fn validate_include_fields(
     Ok(())
 }
 
-fn validate_index_fields_and_expressions(
-    schema: &CollectionSchema,
-    fields: &[String],
-    expressions: &[Expr],
-) -> Result<(), CassieError> {
+fn validate_index_fields(schema: &CollectionSchema, fields: &[String]) -> Result<(), CassieError> {
     for field in fields {
         if !schema.fields.iter().any(|entry| entry.name == *field) {
             return Err(CassieError::UndefinedColumn(field.clone()));
         }
-    }
-
-    let known_fields = schema
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<HashSet<_>>();
-    for expression in expressions {
-        validate_index_expression(expression, &known_fields)?;
     }
     Ok(())
 }

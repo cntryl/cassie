@@ -1,6 +1,6 @@
 //! Bounded streaming waves; each worker owns one contiguous input batch.
 use super::grouped::{Groups, Shape};
-use super::predicate::WhereFilter;
+use super::predicate::{Scope, WhereFilter};
 use super::{consume, consume_spec, Spec, State};
 use crate::app::Cassie;
 use crate::executor::batch::DEFAULT_BATCH_SIZE;
@@ -30,7 +30,7 @@ pub(super) fn consume_stream(
     mut stream: TypedScanStream<'_>,
     specs: &mut [Spec],
     predicate: Option<&crate::sql::ast::Expr>,
-    params: &[Value],
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Diagnostics, QueryError> {
     let requested = cassie.runtime.limits().parallel_aggregation_workers.max(1);
@@ -38,7 +38,7 @@ pub(super) fn consume_stream(
     match stream.partitioning(requested)? {
         Some(Partitioning::Parallel(scan)) => {
             return super::vector_waves::consume_ungrouped(
-                &scan, specs, predicate, params, controls,
+                &scan, specs, predicate, scope, controls,
             );
         }
         // A column-vector scan that stays serial is not also folded in waves.
@@ -71,7 +71,7 @@ pub(super) fn consume_stream(
         rows: 0,
         fallback,
     };
-    let mut input = WhereFilter::new(Scan::new(stream), predicate, params, controls);
+    let mut input = WhereFilter::new(Scan::new(stream), predicate, scope, controls);
     loop {
         let wave = read_wave(&mut input, workers, &mut diagnostic)?;
         if wave.is_empty() {
@@ -79,7 +79,7 @@ pub(super) fn consume_stream(
         }
         if wave.len() == 1 {
             for spec in &mut *specs {
-                consume_spec(spec, &wave[0], params, controls)?;
+                consume_spec(spec, &wave[0], scope, controls)?;
             }
         } else {
             merge_wave(specs, wave, controls)?;
@@ -96,7 +96,7 @@ pub(super) fn consume_grouped(
     input: &mut dyn Operator,
     shape: &Shape,
     groups: &mut Groups,
-    params: &[Value],
+    scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Diagnostics, QueryError> {
     let requested = cassie.runtime.limits().parallel_aggregation_workers.max(1);
@@ -154,11 +154,11 @@ pub(super) fn consume_grouped(
         let wave = read_wave(input, workers, &mut diagnostic)?;
         match wave.as_slice() {
             [] => break,
-            [batch] => shape.fold(batch, groups, params, controls)?,
+            [batch] => shape.fold(batch, groups, scope, controls)?,
             _ => {
                 let partials = fold_wave(wave, |batch| {
                     let mut local = Groups::new(controls)?;
-                    shape.fold(&batch, &mut local, params, controls)?;
+                    shape.fold(&batch, &mut local, scope, controls)?;
                     Ok(local)
                 });
                 for partial in partials {

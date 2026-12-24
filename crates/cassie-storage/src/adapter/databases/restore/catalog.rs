@@ -277,7 +277,6 @@ impl RestoredDatabaseCatalog {
             }
         }
         for index in &self.indexes {
-            definition_guard::version(index.definition_semantics_version)?;
             definition_guard::index(
                 index.definition_semantics_version,
                 &index.expressions,

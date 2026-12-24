@@ -371,6 +371,12 @@ pub(crate) fn project_batches_charging(
 pub(crate) use json_object_keys::cancel_expand_once as cancel_object_key_expansion_once;
 pub(crate) use json_object_keys::{OwnedExpanded, OwnedExpandedIter};
 
+/// Whether [`expand_json_object_keys`] turns each row of `projection` into
+/// one row per key.
+pub(crate) fn expands_json_object_keys(projection: &[SelectItem]) -> bool {
+    json_object_keys::requires_owner(projection)
+}
+
 pub(crate) fn expand_json_object_keys(
     batches: Vec<Batch>,
     projection: &[SelectItem],

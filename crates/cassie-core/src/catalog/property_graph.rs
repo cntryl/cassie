@@ -88,7 +88,8 @@ impl PropertyGraphMeta {
     /// Whether `column` of `table` is a key or endpoint column of a mapping.
     #[must_use]
     pub fn references_key_column(&self, table: &str, column: &str) -> bool {
-        let same = |candidate: &str| candidate.eq_ignore_ascii_case(column);
+        // Mappings store exact column names.
+        let same = |candidate: &str| candidate == column;
         let vertex_key = self
             .vertices
             .iter()

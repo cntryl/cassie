@@ -112,7 +112,7 @@ fn should_not_serve_cached_vector_result_after_storage_commit_before_metadata_re
                 Some("newcomer".to_owned()),
                 serde_json::json!({"id": "newcomer", "content": "new", "embedding": [1.0, 0.0, 0.0]}),
                 false,
-                None,
+                false,
             )
         })
     };

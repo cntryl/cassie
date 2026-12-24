@@ -38,12 +38,19 @@ fn groups(cassie: &Cassie, session: &CassieSession, having: &str) -> Vec<Value> 
         super::super::super::build_logical_plan_in_session(cassie, Some(session), &statement)
             .expect("plan");
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
-    try_execute(cassie, Some(session), &plan, &[], &controls)
-        .expect("having query")
-        .expect("typed grouped output")
-        .iter()
-        .map(|row| row.entries()[0].1.clone())
-        .collect()
+    try_execute(
+        cassie,
+        Some(session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("having query")
+    .expect("typed grouped output")
+    .iter()
+    .map(|row| row.entries()[0].1.clone())
+    .collect()
 }
 
 #[test]

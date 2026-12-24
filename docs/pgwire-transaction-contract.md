@@ -124,9 +124,12 @@ of them, the statement gives up its own key claims, waits outside the write
 gates and starts again from its evaluated rows. Upserts in opposite order
 therefore report `40P01` for one of them. An open transaction keeps the row even
 when the action's `WHERE` is false, as PostgreSQL does. A REPEATABLE READ
-transaction does not claim rows: it finds a changed row when it commits. A new row is not claimed for
-a plain `CREATE UNIQUE INDEX`, and an `UPDATE` to a key that another transaction
-owns reports `40001` instead of waiting. Evidence is in
+transaction claims the existing row in the same way
+([mixed isolation levels](#mixed-isolation-levels-on-one-row-2013)). Of the unique
+keys it claims only the selected arbiter: it finds any other key that is taken when
+it commits. A new row is not claimed for a plain `CREATE UNIQUE INDEX`, and an
+`UPDATE` to a key that another transaction owns reports `40001` instead of waiting.
+Evidence is in
 [`upsert_row_claims.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_row_claims.rs).
 
 The ownership registry is private and in-memory. This slice does not select
@@ -162,8 +165,10 @@ An autocommit `UPDATE` waits for any transaction that already owns a target row
 and holds only a temporary claim for the statement. Its ownerless fast path
 rechecks the registry under the collection gates. If an owner has appeared,
 the statement releases the gates before entering row admission.
-REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
-first-committer-wins check and returns SQLSTATE `40001` with
+REPEATABLE READ waits for the same owners but does not reapply its statement to a
+newer row. [Mixed isolation levels](#mixed-isolation-levels-on-one-row-2013)
+describes what follows its wait. Its retained row fence remains the
+first-committer-wins check at `COMMIT` and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`.
 A row waiter releases its statement's shared catalog publication guard during
 the owner wait. This lets a mixed DDL and DML owner publish its catalog changes
@@ -212,6 +217,57 @@ Claims are retained until the transaction resolves. An autocommit DELETE or
 MERGE uses the same temporary claim and fast-path recheck as autocommit UPDATE.
 Focused regressions are in
 `crates/cassie-engine/src/app/query_transactions/row_claim_dml_tests.rs`.
+
+### Mixed isolation levels on one row (#2013)
+
+READ COMMITTED and REPEATABLE READ transactions, and autocommit statements, use one
+row ownership registry. `UPDATE`, `UPDATE ... FROM`, `DELETE`, `DELETE ... USING`,
+`MERGE` and `INSERT ... ON CONFLICT DO UPDATE` claim the rows they change at either
+level, and wait while another transaction owns one of them. None of these statements
+overwrites a change that another transaction committed, whichever transaction writes
+first and whichever commits first.
+
+| First writer, still open | Second writer | First writer commits a change of the row | First writer rolls back |
+| --- | --- | --- | --- |
+| READ COMMITTED or REPEATABLE READ | READ COMMITTED or autocommit | Reads the committed row again and applies its change to it | Applies its change |
+| READ COMMITTED or REPEATABLE READ | REPEATABLE READ | The waiting statement fails with `40001`, except an upsert whose row was deleted | Applies its change to its retained view |
+
+"Reads the committed row again" includes that the row may be gone or may no longer
+match: the second writer then leaves it alone, and an upsert inserts its proposed row.
+A REPEATABLE READ upsert that waited for a deleted row does the same: it looks for the
+conflict again, finds none and inserts its proposed row, as PostgreSQL does.
+
+The statement of a REPEATABLE READ transaction reads its retained view before and after
+the wait, so it never sees the other transaction's change. Its filter is evaluated once
+for a plain `UPDATE` or `DELETE`. After a wait only the awaited row is compared with the
+retained view.
+
+A change that was committed after the snapshot but before the statement ran needs no
+wait. `INSERT ... ON CONFLICT` reports an updated row with `40001` at once, and inserts
+its proposed row when the row was deleted. `UPDATE`, `DELETE` and `MERGE` report a deleted
+row that they would change with `40001` at once, also when they join another table or use a
+subquery, and an updated row at `COMMIT`. They skip a row that the same transaction
+deleted, for example through `ON DELETE CASCADE`.
+
+Claims have the same life at both levels. They end with `COMMIT`, `ROLLBACK`,
+`ROLLBACK TO SAVEPOINT` for rows claimed after the savepoint, and a lost connection. A
+wait that is canceled or reaches `statement_timeout` returns `57014` and claims nothing.
+A wait cycle returns `40P01` to the statement that closes it, also when the two
+transactions use different isolation levels.
+
+A REPEATABLE READ `UPDATE`, `DELETE` or `MERGE` does not claim unique keys, and referential
+actions do not claim the child rows they change at either level.
+
+Two writes outside SQL follow the rules of an autocommit statement: a REST document
+delete and an event replay batch. The delete waits for the owner of its row. The batch
+waits for the owners of all its rows and claims them together, so it owns nothing while it
+waits. Both wait before they take write gates, and read the current row, and for replay the
+checkpoint, after the wait. The wait ends at `CASSIE_QUERY_TIMEOUT_MS`, at the REST
+deadline or by cancellation; the write then changes nothing and leaves no claim. REST
+ingest only inserts new rows, so it waits for no row.
+
+Focused regressions are in `mixed_isolation_tests.rs` and `unsessioned_row_write_tests.rs`
+in `crates/cassie-engine/src/app/query_transactions/`.
 
 ## Projector concurrency boundary for v0.1.0
 
@@ -500,6 +556,36 @@ of a transaction with staged DDL, Cassie still commits that DDL in its owning
 database before reporting success. Published tables and indexes must survive
 restart even when the transaction ultimately inserts no rows.
 
+A key that no transaction claims before the insert, such as a composite key
+with a `DATE` column or a plain `CREATE UNIQUE INDEX`, can be taken by another
+transaction between an upsert and its COMMIT. For
+[#2012](https://github.com/cntryl/cassie/issues/2012), a READ COMMITTED COMMIT
+then resolves only the proposed rows whose key a committed row holds, and
+writes every other row as the transaction last left it:
+
+- The upserts of such a row run again, in their order, on the committed row.
+  `DO NOTHING` discards the proposed row. A `DO UPDATE ... WHERE` condition is
+  evaluated against the committed row, also when it was false for the proposed
+  one. What the transaction read from the proposed row before, including
+  `RETURNING` values, stays provisional and is not computed again.
+- COMMIT returns `40001` and publishes nothing when repeating the upserts cannot
+  give the result of any serial order: another statement or a referential action
+  changed the proposed row, the transaction deleted a proposed row or gave it
+  another key while its first key was taken and another row has to be repeated,
+  a child row refers to the proposed row's key that the committed row does not
+  have, or another open transaction owns the committed row. The same holds when
+  the action has a subquery and the transaction changed any schema after the
+  upsert: names in the subquery may stand for other columns by then.
+- A conflict on a key that no upsert of the row proposed, or that its
+  `ON CONFLICT` clause does not name, returns `23505`.
+- An upsert can also find the committed row while the transaction still holds
+  its own proposal of that key. If its `WHERE` is false for the committed row,
+  it returns no row, and COMMIT runs it again after the earlier upserts of the
+  key. If it would update the committed row, it returns `40001` at once.
+
+Evidence is in
+[`upsert_commit_retry.rs`](../crates/cassie-e2e/tests/sql_mutations/conflicts/upsert_commit_retry.rs).
+
 A staged `TRUNCATE` deletes a range that could include a concurrent insert.
 While that deletion is pending, transactional DDL cannot rebase over a change
 to the owning database's catalog. Commit returns `40001` whether the truncate
@@ -567,6 +653,53 @@ Cassie does not replay explicit user transactions. The concurrent
 cold/warm, no-op, conflict, cancellation and nested CTAS probes belong to the
 coherent bundle's executable gate; executed results are recorded in its PR.
 This contract selection alone does not claim container publication.
+
+For [#2011](https://github.com/cntryl/cassie/issues/2011), COMMIT publishes
+staged rows only into the table they were staged for. A transaction holds no
+table lock. PostgreSQL makes another session's `ALTER TABLE` or `TRUNCATE` wait
+for an open writer; in Cassie it succeeds, and the open writer fails. The first
+row a transaction stages for a table records the table's identity, its row
+layout and the `NOT NULL` and `CHECK` rules the row was checked against. COMMIT
+returns `40001` and publishes nothing, in any table, if another session has
+since:
+
+- renamed, replaced, dropped or re-created the table;
+- added, dropped or renamed a column, or changed a column's type;
+- added a `NOT NULL`, `CHECK` or primary key rule;
+- truncated the table, in autocommit or in a transaction. A REPEATABLE READ
+  transaction counts from its snapshot instead of its first write.
+
+This holds in both isolation levels, for rows written by `INSERT`, `UPDATE`,
+`DELETE`, `MERGE` and `COPY`, and with or without a primary key. A retry sees the
+new table. Rolling back to a savepoint taken before the first write to a table
+removes its record with the rows. The transaction's own schema changes, and
+changes of other tables, do not fail the commit. Neither do another session's
+new or dropped indexes, defaults, comments and dropped rules on the same table:
+COMMIT maintains the indexes, unique keys and foreign keys that exist when it
+publishes. A staged row that breaks a new unique index returns `23505`, and one
+that breaks a new foreign key returns `23503`.
+
+Claims on rows and unique keys are kept by table name. Until the open writer
+ends, another transaction that writes the same key to a table that has taken over
+the name waits for it, as it would have waited on the old table.
+
+A pgwire statement outside `BEGIN` is a transaction of its own. Its COMMIT runs
+after the statement has released the catalog, so an `ALTER TABLE` that was waiting
+can publish first. A single `INSERT`, `UPDATE` or `DELETE` in autocommit can
+therefore return `40001` too. PostgreSQL does not do that, so a client that
+retries only its explicit transactions must also retry these statements.
+
+An `ALTER TABLE` that runs outside a transaction over REST or in an embedded
+process changes storage before the catalog. While it runs, every COMMIT with
+staged rows waits, on all tables and in all databases, and so do pgwire autocommit
+writes. The wait can last as long as the table takes to rewrite. A COMMIT that
+reaches its own timeout first returns `57014` and is rolled back. An `ALTER TABLE`
+over pgwire or inside `BEGIN` does not cause this wait. Neither does a rename or a
+change of a column type, which run in a transaction of their own on every
+interface.
+
+Evidence:
+[`open_writer_schema_change.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/open_writer_schema_change.rs).
 
 ## Startup negotiation
 

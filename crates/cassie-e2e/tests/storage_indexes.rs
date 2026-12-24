@@ -47,6 +47,9 @@ mod index_field_case;
 #[path = "storage_indexes/indexes/composite_scalar_index_correctness.rs"]
 mod composite_scalar_index_correctness;
 
+#[path = "storage_indexes/indexes/evaluated_indexes/mod.rs"]
+mod evaluated_indexes;
+
 // Column-authoritative storage: no-row-blob invariant, corruption and cross-mode atomicity.
 #[path = "storage_indexes/column_store/mod.rs"]
 mod column_store_authority;
@@ -105,6 +108,9 @@ mod scalar_index_redundant_bounds;
 #[path = "storage_indexes/indexes/column_index_declared_id.rs"]
 mod column_index_declared_id;
 
+#[path = "storage_indexes/indexes/column_index_minmax.rs"]
+mod column_index_minmax;
+
 #[path = "storage_indexes/indexes/uuid_bytea_scalar_indexes.rs"]
 mod uuid_bytea_scalar_indexes;
 
@@ -142,3 +148,6 @@ mod constraint_namespace_backing;
 mod support_catalog_directory;
 #[path = "support/constraint_namespace.rs"]
 mod support_constraint_namespace;
+
+#[path = "storage_indexes/indexes/index_column_rename_restart.rs"]
+mod index_column_rename_restart;

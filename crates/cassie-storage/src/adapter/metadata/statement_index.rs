@@ -193,7 +193,6 @@ impl Midge {
             return Ok(None);
         };
         let actual = &record.value;
-        cassie_sql::definition_guard::version(actual.definition_semantics_version)?;
         cassie_sql::definition_guard::index(
             actual.definition_semantics_version,
             &actual.expressions,

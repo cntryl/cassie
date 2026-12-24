@@ -3,6 +3,7 @@ use cassie_sql::ast::{
     Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp, NAMED_ROW_FUNCTION,
 };
 use cassie_sql::column_identifier::ColumnIdentifierPath;
+use cassie_sql::projection_slot;
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
@@ -132,12 +133,41 @@ fn relation_row_fields<A>(
     else {
         return Ok(None);
     };
-    namespace
-        .fields
+    let fields = &namespace.fields;
+    let named = |physical: &str, until: usize| {
+        let same = |(_, other): &&(String, String)| other == physical;
+        fields[..until].iter().filter(same).count()
+    };
+    let is_identity = |index: usize| namespace.identities.contains(&index);
+    let has_declared_id = fields
         .iter()
-        // The identity of a table without an `id` is no column of its row.
-        .filter(|(_, physical)| !(namespace.reserved_identity && physical == "_id"))
-        .map(|(visible, _)| {
+        .enumerate()
+        .any(|(index, (visible, physical))| {
+            visible == "id" && physical != "_id" && !is_identity(index)
+        });
+    fields
+        .iter()
+        .enumerate()
+        // The identity of a table without an `id` is no column of its row, also
+        // after the `*` of a derived table has passed it on as `id`.
+        .filter(|(index, (visible, physical))| {
+            let held_as_identity =
+                physical == "_id" && (namespace.reserved_identity || visible == "id");
+            let passed_on = has_declared_id && visible == "id" && is_identity(*index);
+            !(held_as_identity || passed_on)
+        })
+        .map(|(index, (visible, physical))| {
+            // A name that repeats in a derived table finds only one of its
+            // columns, so each of them goes by its position.
+            if named(physical, fields.len()) > 1 {
+                let column = if single {
+                    physical.clone()
+                } else {
+                    format!("{}.{physical}", namespace.qualifier)
+                };
+                let slot = projection_slot::encode(&column, named(physical, index));
+                return Ok((visible.clone(), Expr::Column(slot)));
+            }
             let qualified = format!("{}.{visible}", namespace.name);
             let field = if is_projection_slot(&qualified) {
                 qualified

@@ -56,7 +56,7 @@ impl super::Catalog {
     }
 
     /// `collection`'s indexes that queries can read: all but scalar indexes
-    /// over JSONB keys, by index name.
+    /// over JSONB keys and outdated ones, by index name.
     pub fn list_query_indexes_with(
         &self,
         collection: &str,
@@ -64,10 +64,24 @@ impl super::Catalog {
     ) -> std::sync::Arc<[IndexMeta]> {
         self.memoized_query_indexes(collection, || {
             let mut indexes = self.list_indexes(collection);
-            indexes.retain(|index| !self.index_has_jsonb_keys_with(index, &expression_is_jsonb));
+            indexes.retain(|index| {
+                !is_unused(index) && !self.index_has_jsonb_keys_with(index, &expression_is_jsonb)
+            });
             indexes
         })
     }
+}
+
+/// Whether the entries of `index` cannot be trusted. An index whose definition
+/// this version does not admit stays listed, so that binding reports it.
+fn is_unused(index: &IndexMeta) -> bool {
+    index.is_outdated()
+        && cassie_sql::definition_guard::index(
+            index.definition_semantics_version,
+            &index.expressions,
+            index.predicate.as_deref(),
+        )
+        .is_ok()
 }
 
 /// The catalog OID of an index, preserving the assigned identity across a rename.

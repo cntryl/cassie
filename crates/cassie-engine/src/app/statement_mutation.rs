@@ -6,6 +6,7 @@ use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::DocumentWriteBatchReport;
 
 use super::{Cassie, CassieSession, StatementMutationBatch};
+use crate::executor::resolve_transaction_conflict_intents;
 use cassie_runtime::CassieError;
 
 #[cfg(test)]
@@ -72,6 +73,7 @@ impl Cassie {
         database: &str,
         overlay: &cassie_storage::adapter::StorageOverlay,
     ) {
+        self.midge.record_truncations(overlay);
         if overlay.advances_data_epoch() {
             match self.midge.data_epoch_for_database(database) {
                 Ok(epoch) => self.runtime.set_data_epoch(epoch),
@@ -246,8 +248,7 @@ impl Cassie {
                 retry_policy_tests::resolver_entered();
                 drop(writes);
                 drop(snapshot);
-                crate::executor::resolve_transaction_conflict_intents(self, staging, controls)
-                    .map_err(CassieError::from)?;
+                resolve_transaction_conflict_intents(self, staging, error, controls)?;
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
                 retry_policy_tests::resolved(self);
                 let snapshot = staging.transaction_write_snapshot();

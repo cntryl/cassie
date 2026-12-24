@@ -14,8 +14,7 @@ pub(crate) use publication_fence::PublicationFenceScope;
 mod command_catalog;
 mod conflict_intents;
 pub(crate) use command_catalog::CommandCatalogScope;
-use conflict_intents::ConflictIntents;
-pub(crate) use conflict_intents::SharedConflictSource;
+pub(crate) use conflict_intents::{ConflictIntents, OwnedConflictIntent, SharedConflictSource};
 mod failure_authority;
 #[cfg(test)]
 mod local_search_path_tests;
@@ -40,6 +39,7 @@ mod shared_list;
 mod staged_discard;
 mod staged_index;
 mod staged_keys;
+mod staged_target;
 mod transaction_snapshot;
 use transaction_snapshot::TransactionReadSnapshot;
 
@@ -765,18 +765,90 @@ impl CassieSession {
         Ok(())
     }
 
+    /// `DROP COLUMN` discards the column's value from the staged rows, so that
+    /// a column added later under the same name starts without it. The rows are
+    /// staged again, which counts as a change of each of them.
+    pub(crate) fn drop_staged_column(
+        &self,
+        collection: &str,
+        field: &str,
+    ) -> Result<(), CassieError> {
+        use crate::sql::ColumnIdentifierPath;
+        if !self.is_transaction_active() {
+            return Ok(());
+        }
+
+        let key = ColumnIdentifierPath::stored_field_key(field);
+        let snapshot = self.transaction_write_snapshot();
+        let controls = write_memory::controls();
+        for (staged_collection, changes) in snapshot.iter() {
+            if !crate::catalog::name_matches(staged_collection, collection) {
+                continue;
+            }
+            for (id, change) in changes.iter() {
+                let TransactionRowChange::Upsert(payload) = change else {
+                    continue;
+                };
+                let Some(object) = payload.as_object() else {
+                    continue;
+                };
+                let Some(name) = object
+                    .keys()
+                    .find(|name| ColumnIdentifierPath::stored_field_key(name) == key)
+                else {
+                    continue;
+                };
+                let _scratch = controls
+                    .as_ref()
+                    .map(|controls| {
+                        let null = serde_json::Value::Null;
+                        write_memory::reserve_default_clone(controls, payload, name, &null)
+                    })
+                    .transpose()?;
+                let mut object = object.clone();
+                object.remove(name);
+                self.stage_document_write(
+                    staged_collection,
+                    id.clone(),
+                    serde_json::Value::Object(object),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn stage_conflict_intent(
         &self,
         source: &Arc<SharedConflictSource>,
         provisional_id: &str,
         payload: &serde_json::Value,
+        versions: std::ops::Range<u64>,
         controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        transaction
-            .conflict_intents
-            .stage(source, provisional_id, payload, controls)
+        let catalog_version = transaction.catalog_overlay.as_ref().map(Catalog::version);
+        transaction.conflict_intents.stage(
+            source,
+            provisional_id,
+            payload,
+            versions,
+            catalog_version,
+            controls,
+        )
+    }
+
+    /// How often row `id` has been staged since this transaction proposed it,
+    /// or 0 if it did not. `None` when COMMIT has no proposal to resolve.
+    pub(crate) fn proposal_version(&self, collection: &str, id: &str) -> Option<u64> {
+        let transaction = self.transaction.lock();
+        if transaction.conflict_intents.is_empty()
+            || transaction.isolation == Some(TransactionIsolation::RepeatableRead)
+        {
+            return None;
+        }
+        let staged = StagedWriteSnapshot::matching(&transaction.writes, collection);
+        Some(staged.ordered_changes().proposal_version(id))
     }
 
     pub(crate) fn transaction_conflict_intents(&self) -> ConflictIntents {
@@ -832,10 +904,28 @@ fn replace_owned_name(name: &mut String, next: &str) {
     drop(std::mem::replace(name, next.to_owned()));
 }
 
-fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
-    if crate::sql::ColumnIdentifierPath::reference_field_key(column) == current_key {
+/// Renames a stored column name, which `current_key` identifies exactly.
+fn rename_stored_column(column: &mut String, current_key: &str, next: &str) {
+    if crate::sql::ColumnIdentifierPath::stored_field_key(column) == current_key {
         replace_owned_name(column, next);
     }
+}
+
+/// Renames an SQL column reference, folding it as SQL does. Its qualifier stays,
+/// and the new name takes the spelling a reference needs, quoted if necessary.
+fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
+    use crate::sql::ColumnIdentifierPath;
+    let key = ColumnIdentifierPath::reference_field_key(column);
+    if key != current_key {
+        return;
+    }
+    // A reference ends with the key of its column, after any qualifier.
+    let qualifier = column.strip_suffix(key.as_str()).unwrap_or_default();
+    let renamed = format!(
+        "{qualifier}{}",
+        ColumnIdentifierPath::stored_field_key(next)
+    );
+    *column = renamed;
 }
 
 fn rename_expression_column(expression: &mut crate::sql::ast::Expr, current_key: &str, next: &str) {
@@ -852,6 +942,10 @@ fn rename_expression_column(expression: &mut crate::sql::ast::Expr, current_key:
 #[cfg(test)]
 #[path = "session/savepoint_fork_epoch_tests.rs"]
 mod savepoint_fork_epoch_tests;
+
+#[cfg(test)]
+#[path = "session/rename_reference_tests.rs"]
+mod rename_reference_tests;
 
 #[cfg(test)]
 #[path = "session/tests.rs"]

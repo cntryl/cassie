@@ -404,9 +404,20 @@ pub(super) fn alter_table(
         .get_collection(&statement.table)
         .map(|collection| collection.storage_id);
     super::type_alter::reject_drop_column_in_use(cassie, &statement.table, &statement.operation)?;
+    // Without a transaction the change reaches storage before the catalog.
+    // Keep a COMMIT that compares its rows with the catalog out of that gap.
+    let _alteration = if session.is_some_and(CassieSession::is_transaction_active) {
+        None
+    } else {
+        Some(cassie.table_alteration.alter(controls)?)
+    };
     execute_alter_table_operation(cassie, session, statement, controls)?;
     if let Some(storage_id) = row_type_identity {
         super::type_alter::refresh_relation_row_type(cassie, storage_id)?;
+    }
+    if let Some(session) = session {
+        follow_staged_columns(session, &statement.table, &statement.operation)
+            .map_err(QueryError::from)?;
     }
     if let (Some(session), Some((field, default_value))) = (session, staged_default) {
         session
@@ -539,6 +550,52 @@ fn execute_alter_table_operation(
     }
 }
 
+/// Applies to the staged rows what `ALTER TABLE` did to their columns. A
+/// single `ADD COLUMN` is covered by [`staged_add_column_default`].
+fn follow_staged_columns(
+    session: &CassieSession,
+    table: &str,
+    operation: &AlterTableOperation,
+) -> Result<(), cassie_runtime::CassieError> {
+    match operation {
+        AlterTableOperation::DropColumn { field, .. } => session.drop_staged_column(table, field),
+        AlterTableOperation::Multiple { operations } => {
+            for operation in operations {
+                follow_staged_columns(session, table, operation)?;
+                if let AlterTableOperation::AddColumn {
+                    field,
+                    constraints,
+                    if_not_exists: false,
+                    ..
+                } = operation
+                {
+                    if let Some(default_value) = literal_default(field, constraints) {
+                        session.apply_literal_default_to_staged_rows(
+                            table,
+                            field,
+                            &default_value,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn literal_default(
+    field: &str,
+    constraints: &[crate::catalog::FieldConstraint],
+) -> Option<serde_json::Value> {
+    constraints
+        .iter()
+        .find(|constraint| {
+            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+        })
+        .and_then(|constraint| constraint.default_value.clone())
+}
+
 fn staged_add_column_default(
     cassie: &Cassie,
     session: &CassieSession,
@@ -568,13 +625,7 @@ fn staged_add_column_default(
     {
         return None;
     }
-    constraints
-        .iter()
-        .find(|constraint| {
-            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-        })
-        .and_then(|constraint| constraint.default_value.clone())
-        .map(|default_value| (field.clone(), default_value))
+    literal_default(field, constraints).map(|default_value| (field.clone(), default_value))
 }
 
 fn alter_table_add_constraint(
@@ -718,10 +769,7 @@ fn alter_table_drop_column(
     let dropped_field_id = row_schema
         .fields
         .iter()
-        .find(|stored| {
-            !stored.retired
-                && crate::sql::ColumnIdentifierPath::matches_stored_field(field, &stored.name)
-        })
+        .find(|stored| !stored.retired && stored.name == field)
         .map(|stored| stored.field_id);
     if dropped_field_id.is_some() {
         cassie

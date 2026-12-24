@@ -1,11 +1,12 @@
 //! `INSERT ... ON CONFLICT` target inference and `DO UPDATE` validation.
 
 use super::super::{
-    validate_expression, validate_function_calls, BindingContext, Catalog, CollectionSchema, Expr,
-    HashSet,
+    unique_index_without_keys, validate_expression, validate_function_calls, BindingContext,
+    Catalog, CollectionSchema, Expr, HashSet, IndexDefinition,
 };
 use crate::sql::ast::IdentifierPath;
 use cassie_runtime::CassieError;
+use cassie_sql::index_sql_spelling::columns_in_sql;
 
 pub(super) fn bind_on_conflict(
     on_conflict: Option<&mut crate::sql::ast::InsertConflictClause>,
@@ -34,7 +35,7 @@ pub(super) fn bind_on_conflict(
             normalized_target.push(declared.name.clone());
         }
         on_conflict.target_fields = normalized_target;
-        infer_arbiter(on_conflict, table, catalog)?;
+        infer_arbiter(on_conflict, table, schema, catalog, context)?;
 
         if matches!(
             on_conflict.action,
@@ -236,7 +237,9 @@ fn conflict_target_supported(catalog: &Catalog, table: &str, target_fields: &[St
 fn infer_arbiter(
     on_conflict: &mut crate::sql::ast::InsertConflictClause,
     table: &str,
+    schema: &CollectionSchema,
     catalog: &Catalog,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     if let Some(name) = on_conflict.constraint.take() {
         match named_arbiter(catalog, table, &name)? {
@@ -248,21 +251,28 @@ fn infer_arbiter(
     if on_conflict.target_expressions.is_empty() && on_conflict.target_predicate.is_none() {
         return Ok(());
     }
-    let index = catalog
-        .list_indexes(table)
-        .into_iter()
-        .filter(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar)
-        .find(|index| index_matches_inference(index, on_conflict))
+    let target = target_definition(on_conflict, schema, catalog, context);
+    let mut indexes = catalog.list_indexes(table);
+    indexes.retain(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar);
+    let index = indexes
+        .iter()
+        .find(|index| index_matches_inference(index, &on_conflict.target_fields, &target))
         .ok_or_else(|| {
-            CassieError::from(cassie_runtime::DiagnosticError::new(
-                "42P10",
-                "there is no unique or exclusion constraint matching the ON CONFLICT specification",
-            ))
+            // The definition of an outdated index is not bound, so it can be the
+            // one that the statement means.
+            match indexes.iter().find(|index| index.is_outdated()) {
+                Some(outdated) => unique_index_without_keys(outdated),
+                None => cassie_runtime::DiagnosticError::new(
+                    "42P10",
+                    "there is no unique or exclusion constraint matching the ON CONFLICT specification",
+                )
+                .into(),
+            }
         })?;
     if index.expressions.is_empty() && index.predicate.is_none() {
         on_conflict.target_fields = index.normalized_fields();
     } else {
-        on_conflict.constraint = Some(index.name);
+        on_conflict.constraint = Some(index.name.clone());
     }
     Ok(())
 }
@@ -315,15 +325,37 @@ fn named_arbiter(catalog: &Catalog, table: &str, name: &str) -> Result<Arbiter, 
     .into())
 }
 
+/// The expressions and the condition of the conflict target, bound as those of
+/// an index are. No index has a target that cannot be bound.
+fn target_definition(
+    on_conflict: &crate::sql::ast::InsertConflictClause,
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> IndexDefinition {
+    let target = IndexDefinition {
+        expressions: on_conflict.target_expressions.clone(),
+        predicate: on_conflict.target_predicate.clone(),
+    };
+    match target.bind(schema, catalog, context) {
+        Ok(bound) => IndexDefinition {
+            expressions: bound.expressions.iter().map(columns_in_sql).collect(),
+            predicate: bound.predicate.as_ref().map(columns_in_sql),
+        },
+        Err(_) => target,
+    }
+}
+
 fn index_matches_inference(
     index: &crate::catalog::IndexMeta,
-    on_conflict: &crate::sql::ast::InsertConflictClause,
+    target_fields: &[String],
+    target: &IndexDefinition,
 ) -> bool {
     let mut fields = index.normalized_fields();
     if !index.expressions.is_empty() && index.fields.is_empty() {
         fields.clear();
     }
-    let mut requested = on_conflict.target_fields.clone();
+    let mut requested = target_fields.to_vec();
     fields.sort();
     requested.sort();
     if fields != requested {
@@ -337,8 +369,8 @@ fn index_matches_inference(
     else {
         return false;
     };
-    if expressions.len() != on_conflict.target_expressions.len()
-        || !on_conflict.target_expressions.iter().all(|target| {
+    if expressions.len() != target.expressions.len()
+        || !target.expressions.iter().all(|target| {
             expressions
                 .iter()
                 .any(|expression| expression.structurally_eq(target))
@@ -346,7 +378,7 @@ fn index_matches_inference(
     {
         return false;
     }
-    match (&index.predicate, &on_conflict.target_predicate) {
+    match (&index.predicate, &target.predicate) {
         (None, _) => true,
         (Some(raw), Some(requested)) => {
             stored_expression(raw).is_some_and(|predicate| predicate.structurally_eq(requested))
@@ -357,7 +389,19 @@ fn index_matches_inference(
 
 /// An index expression as the catalog stores it: serialized, or SQL text.
 fn stored_expression(raw: &str) -> Option<Expr> {
-    serde_json::from_str(raw)
+    serde_json::from_str::<Expr>(raw)
         .ok()
+        .map(|expression| sql_column_keys(&expression))
         .or_else(|| crate::sql::parser::parse_expression(raw).ok())
+}
+
+/// A serialized expression holds exact column names, while a statement holds
+/// the SQL reference key of each column.
+fn sql_column_keys(expression: &Expr) -> Expr {
+    match expression {
+        Expr::Column(name) => {
+            Expr::Column(crate::sql::ColumnIdentifierPath::from_field_name(name).lookup_key())
+        }
+        _ => expression.map_children(sql_column_keys),
+    }
 }

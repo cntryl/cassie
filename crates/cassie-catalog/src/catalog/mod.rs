@@ -36,6 +36,7 @@ pub mod rollups;
 pub use cassie_core::catalog::scope;
 pub mod sequence_state;
 pub mod sequences;
+pub mod table_definition;
 pub mod user_type_resolution;
 
 pub use collections::is_sql_materialized_view;

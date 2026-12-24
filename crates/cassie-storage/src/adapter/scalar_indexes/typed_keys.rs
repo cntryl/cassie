@@ -221,14 +221,13 @@ impl Midge {
             .chunks(SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE)
             .enumerate()
         {
-            let mut tx = self.begin_data_rw_tx_for(collection)?;
-            for item in items {
-                stage(&mut tx, item).map_err(CassieError::from)?;
-            }
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
+            self.commit_index_build_batch(collection, |tx| {
+                items
+                    .iter()
+                    .try_for_each(|item| stage(tx, item).map_err(CassieError::from))
+            })?;
             if (batch + 1) % SCALAR_INDEX_FLUSH_INTERVAL_BATCHES == 0 {
-                self.flush_data_family_for_collection(collection)?;
+                self.flush_index_build(collection)?;
             }
         }
         Ok(())

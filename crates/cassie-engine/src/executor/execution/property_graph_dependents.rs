@@ -146,9 +146,7 @@ pub(super) fn rename_column(
 ) -> Result<(), QueryError> {
     let canonical = cassie.midge.canonical_collection_name(table);
     let renamed = |column: &mut String| {
-        ddl::rewrite(column, |current| {
-            current.eq_ignore_ascii_case(from).then(|| to.to_owned())
-        })
+        ddl::rewrite(column, |current| (current == from).then(|| to.to_owned()))
     };
     update_graphs(cassie, |graph| {
         let mut changed = false;

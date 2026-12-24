@@ -18,6 +18,17 @@ impl StorageOverlay {
             .insert(collection.to_owned(), generation);
     }
 
+    /// Records that this transaction truncated the table with `storage_id`,
+    /// whatever name the transaction gives it before COMMIT.
+    pub fn record_truncated_relation(&mut self, storage_id: u64) {
+        self.truncated_relations.insert(storage_id);
+    }
+
+    /// Storage identities of the tables cleared by a pending truncate.
+    pub(crate) fn truncated_relations(&self) -> impl Iterator<Item = u64> + '_ {
+        self.truncated_relations.iter().copied()
+    }
+
     /// Whether a staged range deletion already covers `key`.
     ///
     /// Such a key's first change in this transaction was the range deletion,

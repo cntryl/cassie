@@ -14,6 +14,7 @@ use cassie_runtime::CassieError;
 
 use super::shared_list::{Position, SharedList};
 use super::staged_keys::{KeyedRow, StagedKeys};
+use super::staged_target::{PublishedTarget, StagedTarget};
 use super::{CassieSession, Mutex, StagedWriteSnapshot, TransactionRowChange};
 use crate::app::unique_rules::{KeyDefinition, UniqueKey};
 
@@ -23,13 +24,30 @@ type Rows = SharedList<Arc<StagedRow>>;
 pub(super) struct StagedRow {
     pub(super) id: String,
     pub(super) change: TransactionRowChange,
+    /// How often the transaction has staged this row since an
+    /// `INSERT ... ON CONFLICT` proposed it; 0 for every other row.
+    proposal: u64,
     bytes: usize,
 }
 
 impl StagedRow {
-    fn new(id: String, change: TransactionRowChange) -> Result<Self, CassieError> {
+    fn new(id: String, change: TransactionRowChange, proposal: u64) -> Result<Self, CassieError> {
         let bytes = Self::retained_bytes(id.capacity(), &change)?;
-        Ok(Self { id, change, bytes })
+        Ok(Self {
+            id,
+            change,
+            proposal,
+            bytes,
+        })
+    }
+
+    /// The `proposal` of what the transaction stages in place of this row.
+    const fn next_proposal(&self) -> u64 {
+        if self.proposal == 0 {
+            0
+        } else {
+            self.proposal.saturating_add(1)
+        }
     }
 
     /// The row with its shared header, its id and its payload.
@@ -48,7 +66,8 @@ impl StagedRow {
     }
 
     fn is_unchanged(before: &Arc<Self>, after: &Arc<Self>) -> bool {
-        Arc::ptr_eq(before, after) || before.change == after.change
+        Arc::ptr_eq(before, after)
+            || (before.proposal == after.proposal && before.change == after.change)
     }
 }
 
@@ -59,9 +78,33 @@ pub(crate) struct CollectionChanges {
     row_bytes: usize,
     keys: Mutex<StagedKeys>,
     memory: Option<QueryMemoryReservation>,
+    /// The table that the first of these rows was staged for.
+    target: StagedTarget,
 }
 
 impl CollectionChanges {
+    pub(super) const fn lacks_target(&self) -> bool {
+        matches!(self.target, StagedTarget::Unrecorded)
+    }
+
+    pub(super) fn record_target(&mut self, target: StagedTarget) {
+        self.target = target;
+    }
+
+    /// The table that COMMIT must still find published, if there is one.
+    pub(crate) fn published_target(&self) -> Option<&PublishedTarget> {
+        match &self.target {
+            StagedTarget::Published(target) => Some(target),
+            StagedTarget::Unrecorded | StagedTarget::Private => None,
+        }
+    }
+
+    fn adopt_target(&mut self, other: &Self) {
+        if self.lacks_target() {
+            self.target = other.target.clone();
+        }
+    }
+
     pub(crate) const fn len(&self) -> usize {
         self.rows.len()
     }
@@ -80,6 +123,12 @@ impl CollectionChanges {
 
     pub(crate) fn contains_key(&self, id: &str) -> bool {
         self.row(id).is_some()
+    }
+
+    /// How often row `id` has been staged since an `INSERT ... ON CONFLICT` of
+    /// this transaction proposed it; 0 when none did.
+    pub(crate) fn proposal_version(&self, id: &str) -> u64 {
+        self.row(id).map_or(0, |row| row.proposal)
     }
 
     /// The staged rows in id order.
@@ -161,7 +210,10 @@ impl CollectionChanges {
 
     fn fork(&self, controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         if self.is_empty() {
-            return Ok(Self::default());
+            return Ok(Self {
+                target: self.target.clone(),
+                ..Self::default()
+            });
         }
         let memory = self.sibling_memory(self.retained_bytes()?, controls)?;
         let keys = self.keys.lock().fork(memory.as_ref())?;
@@ -170,6 +222,7 @@ impl CollectionChanges {
             row_bytes: self.row_bytes,
             keys: Mutex::new(keys),
             memory,
+            target: self.target.clone(),
         })
     }
 
@@ -191,28 +244,19 @@ impl CollectionChanges {
         change: TransactionRowChange,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let row = StagedRow::new(id, change)?;
+        let row = StagedRow::new(id, change, 0)?;
         self.put(row.bytes, controls, || Arc::new(row))
     }
 
-    /// Stages a copy of `payload`, made once its memory is admitted.
-    pub(super) fn insert_copy(
+    /// Stages a new row that an `INSERT ... ON CONFLICT` proposes.
+    pub(super) fn insert_proposal(
         &mut self,
-        id: &str,
-        payload: &serde_json::Value,
+        id: String,
+        payload: serde_json::Value,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let bytes = sum(&[
-            StagedRow::retained_bytes(id.len(), &TransactionRowChange::Delete)?,
-            StagedRow::payload_bytes(payload)?,
-        ])?;
-        self.put(bytes, controls, || {
-            Arc::new(StagedRow {
-                id: id.to_owned(),
-                change: TransactionRowChange::Upsert(payload.clone()),
-                bytes,
-            })
-        })
+        let row = StagedRow::new(id, TransactionRowChange::Upsert(payload), 1)?;
+        self.put(row.bytes, controls, || Arc::new(row))
     }
 
     /// Stages `id` as `other` has it.
@@ -222,6 +266,7 @@ impl CollectionChanges {
         id: &str,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
+        self.adopt_target(other);
         match other.row(id) {
             Some(row) => self.put(row.bytes, controls, || Arc::clone(row)),
             None => self.remove(id),
@@ -234,6 +279,7 @@ impl CollectionChanges {
         other: &Self,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
+        self.adopt_target(other);
         for row in other.rows.iter() {
             if !self.contains_key(&row.id) {
                 self.put(row.bytes, controls, || Arc::clone(row))?;
@@ -250,8 +296,12 @@ impl CollectionChanges {
     ) -> Result<(), CassieError> {
         // A full chunk splits before the replaced row is released.
         self.reserve(sum(&[bytes, Rows::CHUNK_BYTES])?, controls)?;
-        let row = row();
+        let mut row = row();
         let position = self.rows.search(|other| other.id.cmp(&row.id));
+        // A row that another version shares already has its count.
+        if let (Ok(at), Some(row)) = (position, Arc::get_mut(&mut row)) {
+            row.proposal = self.rows.at(at).next_proposal();
+        }
         let keys = self.keys.get_mut().prepare(
             position.ok().map(|at| self.rows.at(at)),
             Some(&row),
@@ -298,6 +348,7 @@ impl CollectionChanges {
                     Arc::new(StagedRow::new(
                         row.id.clone(),
                         TransactionRowChange::Upsert(payload),
+                        row.proposal,
                     )?)
                 }
                 TransactionRowChange::Delete => Arc::clone(row),
@@ -310,6 +361,7 @@ impl CollectionChanges {
             row_bytes,
             keys: Mutex::default(),
             memory,
+            target: self.target.clone(),
         };
         renamed.release()?;
         Ok(renamed)

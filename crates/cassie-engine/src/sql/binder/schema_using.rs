@@ -1,5 +1,5 @@
 //! Bind USING cast provenance against the current per-operation schema.
-use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema};
+use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
 use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes};
 use crate::types::FieldSchema;
 use cassie_runtime::CassieError;
@@ -41,5 +41,39 @@ pub(super) fn bind(
     )?
     .with_extra_fields(fields)
     .with_resolved_coalesce_domains(true);
-    boolean_contexts::validate_value(using, &types, None, catalog, context)
+    boolean_contexts::validate_value(using, &types, None, catalog, context)?;
+    let mut altered = schema.clone();
+    super::apply_bound_alter_to_schema(&mut altered, operation);
+    check_indexes(table, &altered, catalog, context)
+}
+
+/// Fails when an index of `table` cannot compute its keys from the types of
+/// `altered`, the columns as this action and the ones before it leave them.
+fn check_indexes(
+    table: &str,
+    altered: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let Some(stored) = catalog.get_schema(table) else {
+        return Ok(());
+    };
+    // An earlier action of the statement drops an index with one of these, or
+    // gives it another name for the column. The rewrite checks every index again.
+    let removed = stored
+        .fields
+        .iter()
+        .filter(|field| altered.fields.iter().all(|kept| kept.name != field.name))
+        .collect::<Vec<_>>();
+    for index in catalog.list_indexes(table) {
+        let is_checked = index.is_evaluated()
+            && !index.is_outdated()
+            && !removed
+                .iter()
+                .any(|field| index.references_field(&field.name));
+        if is_checked {
+            IndexDefinition::with_types(&index, &stored, altered, catalog, context)?;
+        }
+    }
+    Ok(())
 }

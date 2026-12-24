@@ -42,19 +42,25 @@ impl<A: std::fmt::Debug> PartialEq for ConstraintCheck<A> {
 }
 
 impl<A> ConstraintCheck<A> {
-    /// Follows a column rename in the checked field and its bound expression.
-    pub fn rename_field(&mut self, current: &str, next: &str) -> bool {
-        let current_key = crate::column_identifier::ColumnIdentifierPath::stored_field_key(current);
-        if crate::column_identifier::ColumnIdentifierPath::stored_field_key(&self.field)
-            != current_key
-        {
-            return false;
+    /// Follows a rename of the column that owns this check.
+    ///
+    /// A check reads only its own column, but `field` and the bound expression
+    /// can keep the spelling the statement used, so both take the new name.
+    fn follow_rename(&mut self, next: &str) {
+        fn rename_all<A>(expression: &mut Expr<A>, next: &str) {
+            if let Expr::Column(column) = expression {
+                next.clone_into(column);
+                return;
+            }
+            let _ = expression.try_visit_children_mut(|child| {
+                rename_all(child, next);
+                Ok::<(), std::convert::Infallible>(())
+            });
         }
-        self.field = next.to_string();
+        next.clone_into(&mut self.field);
         if let Some(expression) = self.bound_expression.as_mut() {
-            expression.rename_column_references(&current_key, next);
+            rename_all(expression, next);
         }
-        true
     }
 }
 
@@ -259,6 +265,19 @@ impl<A> FieldConstraint<A> {
             storage: None,
             compression: None,
         }
+    }
+
+    /// Follows a rename of the column stored as `current`, returning whether
+    /// this constraint belongs to it.
+    pub fn rename_column(&mut self, current: &str, next: &str) -> bool {
+        if self.field != current {
+            return false;
+        }
+        next.clone_into(&mut self.field);
+        if let Some(check) = self.check.as_mut() {
+            check.follow_rename(next);
+        }
+        true
     }
 
     pub fn use_declared_field_spelling(&mut self, declared: &str) {

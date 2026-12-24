@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::WhereFilter;
+use super::{Scope, WhereFilter};
 use crate::config::CassieRuntimeLimits;
 use crate::executor::operator::testing::scripted;
 use crate::executor::operator::{Demand, Operator};
@@ -23,7 +23,13 @@ fn should_keep_the_rows_of_each_input_batch_that_satisfy_the_parameterized_predi
         right: Box::new(Expr::Param(0)),
     };
     let params = [Value::Int64(4)];
-    let mut filter = WhereFilter::new(source, Some(&predicate), &params, &controls);
+    let functions = std::collections::HashMap::new();
+    let scope = Scope {
+        params: &params,
+        session: None,
+        functions: &functions,
+    };
+    let mut filter = WhereFilter::new(source, Some(&predicate), scope, &controls);
 
     // Act
     let batch = filter
@@ -43,7 +49,13 @@ fn should_pass_the_consumer_demand_to_its_input() {
     // Arrange
     let controls = controls();
     let (source, demands) = scripted(&controls, &[&[1]]);
-    let mut filter = WhereFilter::new(source, None, &[], &controls);
+    let functions = std::collections::HashMap::new();
+    let scope = Scope {
+        params: &[],
+        session: None,
+        functions: &functions,
+    };
+    let mut filter = WhereFilter::new(source, None, scope, &controls);
 
     // Act
     filter.next_batch(Demand::up_to(256)).expect("batch");

@@ -555,12 +555,12 @@ impl Midge {
         indexes.retain(|index| index.collection == collection);
         let scalar_indexes = indexes
             .iter()
-            .filter(|index| index.kind == IndexKind::Scalar)
+            .filter(|index| index.kind == IndexKind::Scalar && !index.is_outdated())
             .cloned()
             .collect::<Vec<_>>();
         let unique_scalar_indexes = indexes
             .iter()
-            .filter(|index| index.kind == IndexKind::Scalar && index.unique)
+            .filter(|index| index.kind == IndexKind::Scalar && index.unique && !index.is_outdated())
             .cloned()
             .collect::<Vec<_>>();
         for index in &unique_scalar_indexes {

@@ -21,6 +21,7 @@ use super::{
 use crate::catalog::{CatalogQueryIndexes, IndexKind, IndexMeta, UniqueNullPolicy};
 use crate::midge::adapter::PublicationControlScope;
 use crate::midge::scalar_expression;
+use crate::sql::binder::{unique_index_without_keys, unique_keys_of_another_form};
 use crate::types::DataType;
 
 /// How a rule derives a row's key.
@@ -289,11 +290,23 @@ fn may_name_column(expression: &str, column: &str) -> bool {
 
 /// Every unique rule of one table, resolved once for the rows of a statement.
 #[derive(Debug, Default)]
-pub(crate) struct UniqueRules(Vec<UniqueRule>);
+pub(crate) struct UniqueRules {
+    rules: Vec<UniqueRule>,
+    /// A unique index that startup could not rebuild. It has no keys, so that
+    /// nothing tells whether a new row repeats one.
+    without_keys: Option<IndexMeta>,
+}
 
 impl UniqueRules {
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, UniqueRule> {
-        self.0.iter()
+        self.rules.iter()
+    }
+
+    /// Fails while the table has a unique index without keys.
+    fn check_keys(&self) -> Result<(), CassieError> {
+        self.without_keys
+            .as_ref()
+            .map_or(Ok(()), |index| Err(unique_index_without_keys(index)))
     }
 }
 
@@ -308,6 +321,29 @@ impl Cassie {
             source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
             row_schema: Arc::new(self.midge.row_schema(collection)?),
         }))
+    }
+
+    /// [`Self::index_key_definition`] once the column `field` is a `data_type`.
+    pub(crate) fn index_key_definition_with_type(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+        field: &str,
+        data_type: &DataType,
+    ) -> Result<KeyDefinition, CassieError> {
+        let mut row_schema = self.midge.row_schema(collection)?;
+        for stored in &mut row_schema.fields {
+            if !stored.retired && stored.name == field {
+                stored.data_type.clone_from(data_type);
+            }
+        }
+        if self.midge.legacy_jsonb_unique_index(index, &row_schema)? {
+            return Err(unique_keys_of_another_form(index, field));
+        }
+        Ok(KeyDefinition {
+            source: KeySource::of_index(index, self.catalog.index_has_jsonb_keys(index)),
+            row_schema: Arc::new(row_schema),
+        })
     }
 
     /// The rules that a write to `collection` has to keep.
@@ -325,10 +361,26 @@ impl Cassie {
         }
     }
 
+    /// Fails while `collection` has a unique index without keys, for a writer
+    /// that leaves the check of its rows to storage.
+    pub(crate) fn check_unique_index_keys(&self, collection: &str) -> Result<(), CassieError> {
+        let indexes = self.catalog.list_indexes(collection);
+        indexes
+            .iter()
+            .find(|index| index.unique && index.is_outdated())
+            .map_or(Ok(()), |index| Err(unique_index_without_keys(index)))
+    }
+
     fn resolve_unique_rules(&self, collection: &str) -> Result<UniqueRules, CassieError> {
         let constraints = self.catalog.get_constraints(collection);
         let mut indexes = self.catalog.list_indexes(collection);
         indexes.retain(|index| index.unique && index.kind == IndexKind::Scalar);
+        if let Some(at) = indexes.iter().position(IndexMeta::is_outdated) {
+            return Ok(UniqueRules {
+                rules: Vec::new(),
+                without_keys: Some(indexes.swap_remove(at)),
+            });
+        }
         let enforced = constraints
             .iter()
             .filter(|constraint| {
@@ -379,7 +431,10 @@ impl Cassie {
                 rules.push(rule);
             }
         }
-        Ok(UniqueRules(rules))
+        Ok(UniqueRules {
+            rules,
+            without_keys: None,
+        })
     }
 
     /// Fails when another row already holds one of `payload`'s keys.
@@ -390,7 +445,9 @@ impl Cassie {
         payload: &serde_json::Value,
         except: Option<&str>,
     ) -> Result<(), CassieError> {
-        for rule in self.unique_rules(session, collection)?.iter() {
+        let rules = self.unique_rules(session, collection)?;
+        rules.check_keys()?;
+        for rule in rules.iter() {
             let Some(key) = rule.key_of(payload)? else {
                 continue;
             };

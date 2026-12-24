@@ -176,7 +176,7 @@ fn should_preserve_versioned_definition_behavior_after_restart() {
         .expect("indexes")
         .iter()
         .any(|index| index.name.ends_with("persisted_predicate")
-            && index.definition_semantics_version == 1));
+            && index.definition_semantics_version == 2));
     restored.shutdown();
 }
 

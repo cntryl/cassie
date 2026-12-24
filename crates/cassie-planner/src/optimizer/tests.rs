@@ -579,3 +579,16 @@ fn should_exclude_single_row_sources_from_reorderable_inputs() {
     // Assert
     assert!(terms.is_none());
 }
+
+#[test]
+fn should_keep_the_order_of_a_join_that_names_a_relation_twice() {
+    // Arrange
+    let source = fixture::source("SELECT 1 FROM c JOIN a ON a.id=c.ak JOIN c ON c.bk=a.id");
+    let stats = fixture::star_stats(true);
+
+    // Act
+    let after = super::optimize_inner_joins(source, &stats);
+
+    // Assert
+    assert_eq!(super::join_order(&after), ["c", "a", "c"]);
+}

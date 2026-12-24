@@ -22,6 +22,9 @@ pub enum StorageError {
     LegacyJsonbIndex(String),
     #[error("unsupported feature: {0}")]
     Unsupported(String),
+    /// A stored row gives an index a value that no key can hold.
+    #[error("unsupported feature: {0}")]
+    UnsupportedIndexValue(String),
     #[error("invalid vector: {0}")]
     InvalidVector(String),
     #[error("resource limit exceeded: {0}")]

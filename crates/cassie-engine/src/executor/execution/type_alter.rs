@@ -544,15 +544,16 @@ pub(super) fn refresh_relation_row_type(
     else {
         return Ok(());
     };
-    // The persisted schema version is bumped by every column change.
-    if let Some(projection) = cassie
+    // The persisted schema version is bumped by every column change. This
+    // catalog can be older than storage, where another table may have the name.
+    if let Some(version) = cassie
         .midge
-        .projection_metadata(&collection.name)
+        .relation_schema_version(&collection.name, storage_id)
         .map_err(QueryError::from)?
     {
         cassie
             .catalog
-            .set_row_type_revision(&collection.name, u64::from(projection.schema_version));
+            .raise_row_type_revision(&collection.name, storage_id, u64::from(version));
     }
     let Some(row_type) = cassie_catalog::user_types::relation_row_type_unconstrained(
         &cassie.catalog,

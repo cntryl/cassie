@@ -4,18 +4,27 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
 use super::Cassie;
+use crate::app::table_alteration::CommitPermit;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 pub(super) enum CatalogCommitGuard<'a> {
-    Read(parking_lot::RecursiveRwLockReadGuard<'a, ()>),
+    /// Readers share the catalog with an `ALTER TABLE` that publishes as it
+    /// runs, so they also exclude its half-published state.
+    Read(
+        parking_lot::RecursiveRwLockReadGuard<'a, ()>,
+        CommitPermit<'a>,
+    ),
     Write(parking_lot::RecursiveRwLockWriteGuard<'a, ()>),
 }
 
 impl CatalogCommitGuard<'_> {
     pub(super) fn retire(self) {
         match self {
-            Self::Read(guard) => drop(guard),
+            Self::Read(catalog, commit) => {
+                drop(commit);
+                drop(catalog);
+            }
             Self::Write(guard) => drop(guard),
         }
     }
@@ -25,14 +34,14 @@ impl Cassie {
     pub(super) fn acquire_commit_catalog_guard<'a>(
         &'a self,
         write: bool,
-        repeatable_write: bool,
+        read: bool,
         held: Option<parking_lot::RecursiveRwLockWriteGuard<'a, ()>>,
         controls: &QueryExecutionControls,
     ) -> Result<Option<CatalogCommitGuard<'a>>, CassieError> {
         if let Some(held) = held {
             return Ok(Some(CatalogCommitGuard::Write(held)));
         }
-        if !write && !repeatable_write {
+        if !write && !read {
             return Ok(None);
         }
         loop {
@@ -45,7 +54,12 @@ impl Cassie {
             } else {
                 self.catalog_publication
                     .try_read_for(Duration::from_millis(2))
-                    .map(CatalogCommitGuard::Read)
+                    .and_then(|catalog| {
+                        let commit = self
+                            .table_alteration
+                            .try_commit_for(Duration::from_millis(2))?;
+                        Some(CatalogCommitGuard::Read(catalog, commit))
+                    })
             };
             if let Some(guard) = guard {
                 crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;

@@ -34,7 +34,9 @@ impl From<crate::StorageError> for CassieError {
                 format!("JSONB index '{name}' uses legacy keys; REINDEX it before writing"),
             )
             .into(),
-            StorageError::Unsupported(message) => Self::Unsupported(message),
+            StorageError::Unsupported(message) | StorageError::UnsupportedIndexValue(message) => {
+                Self::Unsupported(message)
+            }
             StorageError::InvalidVector(message) => Self::InvalidVector(message),
             StorageError::ResourceLimit(message) => Self::ResourceLimit(message),
             StorageError::QueryCanceled => Self::QueryCanceled,

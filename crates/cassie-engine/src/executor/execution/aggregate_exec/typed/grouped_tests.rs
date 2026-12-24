@@ -70,9 +70,16 @@ fn controls_with_budget(cassie: &Cassie, budget: usize) -> QueryExecutionControl
 fn peak_for(cassie: &Cassie, session: &CassieSession, sql: &str) -> usize {
     let plan = plan(cassie, session, sql);
     let controls = controls(cassie);
-    let rows = try_execute(cassie, Some(session), &plan, &[], &controls)
-        .expect("grouped run")
-        .expect("grouped kernel serves the query");
+    let rows = try_execute(
+        cassie,
+        Some(session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("grouped run")
+    .expect("grouped kernel serves the query");
     assert_eq!(rows.len(), GROUPS);
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -117,17 +124,38 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
         .expect("rows");
     let plan = plan(&cassie, &session, SUMMARY);
     let measured = controls(&cassie);
-    let rows = try_execute(&cassie, Some(&session), &plan, &[], &measured)
-        .expect("grouped run")
-        .expect("grouped kernel serves the query");
+    let rows = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &measured,
+    )
+    .expect("grouped run")
+    .expect("grouped kernel serves the query");
     assert_eq!(rows.len(), WIDE_GROUPS);
     drop(rows);
     let needed = measured.peak_query_memory_bytes();
     let below = controls_with_budget(&cassie, needed - 1);
     let exact = controls_with_budget(&cassie, needed);
     // Act
-    let rejected = try_execute(&cassie, Some(&session), &plan, &[], &below);
-    let admitted = try_execute(&cassie, Some(&session), &plan, &[], &exact);
+    let rejected = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &below,
+    );
+    let admitted = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &exact,
+    );
     // Assert
     assert!(matches!(
         rejected,
@@ -159,8 +187,15 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
     let _probe = workers::WaveCancellationProbe::arm(cancellation);
     let before = cassie.runtime.snapshot().parallel_aggregation;
     // Act
-    let failure = try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect_err("cancellation after the first batch");
+    let failure = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect_err("cancellation after the first batch");
     // Assert
     let after = cassie.runtime.snapshot().parallel_aggregation;
     assert!(failure.to_string().contains("cancel"));
@@ -354,9 +389,16 @@ fn should_order_nullable_groups_descending_with_nulls_first() {
     let controls = controls(&cassie);
 
     // Act
-    let rows = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
-        .expect("ordered query")
-        .expect("typed grouped output");
+    let rows = try_execute(
+        &cassie,
+        Some(&session),
+        &ordered,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("ordered query")
+    .expect("typed grouped output");
 
     // Assert
     assert_eq!(
@@ -384,7 +426,14 @@ fn should_decline_ordered_grouping_with_a_shadowed_key() {
     let controls = controls(&cassie);
 
     // Act
-    let declined = try_execute(&cassie, Some(&session), &ambiguous, &[], &controls);
+    let declined = try_execute(
+        &cassie,
+        Some(&session),
+        &ambiguous,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    );
 
     // Assert
     assert!(declined.expect("ambiguous query").is_none());
@@ -409,9 +458,16 @@ fn should_fold_the_ordered_row_groups_serially_when_worker_permits_are_held() {
     let controls = controls(&cassie);
 
     // Act
-    let rows = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
-        .expect("serial query")
-        .expect("typed grouped output");
+    let rows = try_execute(
+        &cassie,
+        Some(&session),
+        &ordered,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("serial query")
+    .expect("typed grouped output");
     let after = cassie.runtime.snapshot().parallel_aggregation;
     drop(held);
 
@@ -450,8 +506,15 @@ fn should_release_ordered_row_group_workers_when_canceled_after_a_wave() {
     let before = cassie.runtime.snapshot().parallel_aggregation;
 
     // Act
-    let failure = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
-        .expect_err("cancellation after the first wave");
+    let failure = try_execute(
+        &cassie,
+        Some(&session),
+        &ordered,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect_err("cancellation after the first wave");
 
     // Assert
     let after = cassie.runtime.snapshot();
@@ -504,7 +567,14 @@ fn should_release_ordered_row_groups_when_a_later_batch_exceeds_the_budget() {
         .expect("data read count");
 
     // Act
-    let refused = try_execute(&cassie, Some(&session), &ordered, &[], &controls);
+    let refused = try_execute(
+        &cassie,
+        Some(&session),
+        &ordered,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    );
 
     // Assert
     let after = cassie.runtime.snapshot();
@@ -542,8 +612,15 @@ fn should_decline_ordered_aggregates_with_heap_owned_states() {
             &session,
             &format!("SELECT g, {function} FROM heap_groups GROUP BY g ORDER BY g"),
         );
-        let result = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
-            .expect("heap-owned aggregate uses the existing path");
+        let result = try_execute(
+            &cassie,
+            Some(&session),
+            &ordered,
+            &[],
+            &std::collections::HashMap::new(),
+            &controls,
+        )
+        .expect("heap-owned aggregate uses the existing path");
 
         // Assert
         assert!(
@@ -573,7 +650,14 @@ fn should_preserve_the_session_in_an_ordered_aggregate_filter() {
     let controls = controls(&cassie);
 
     // Act
-    let typed = try_execute(&cassie, Some(&session), &ordered, &[], &controls);
+    let typed = try_execute(
+        &cassie,
+        Some(&session),
+        &ordered,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    );
     let result = cassie.execute_sql(&session, sql, vec![]);
 
     // Assert
@@ -607,12 +691,26 @@ fn should_order_groups_that_pass_a_having_on_a_hidden_aggregate() {
     let controls = controls(&cassie);
 
     // Act
-    let every = try_execute(&cassie, Some(&session), &every, &[], &controls)
-        .expect("ordered having query")
-        .expect("typed grouped output");
-    let repeated = try_execute(&cassie, Some(&session), &repeated, &[], &controls)
-        .expect("filtered having query")
-        .expect("typed grouped output");
+    let every = try_execute(
+        &cassie,
+        Some(&session),
+        &every,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("ordered having query")
+    .expect("typed grouped output");
+    let repeated = try_execute(
+        &cassie,
+        Some(&session),
+        &repeated,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("filtered having query")
+    .expect("typed grouped output");
 
     // Assert
     let keys = |rows: &[BatchRow]| {
@@ -676,9 +774,16 @@ fn should_fold_runs_of_repeated_keys_into_the_groups_they_revisit() {
     let controls = controls(&cassie);
 
     // Act
-    let rows = try_execute(&cassie, Some(&session), &summed, &[], &controls)
-        .expect("grouped runs")
-        .expect("typed grouped output");
+    let rows = try_execute(
+        &cassie,
+        Some(&session),
+        &summed,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("grouped runs")
+    .expect("typed grouped output");
 
     // Assert
     let groups = rows

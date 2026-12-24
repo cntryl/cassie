@@ -152,6 +152,16 @@ impl Midge {
         Ok(())
     }
 
+    /// The same fence for an index. A reader that does not know version 2
+    /// refuses the record itself.
+    pub(in crate::adapter) fn require_index_definition_version(
+        &self,
+        version: u32,
+    ) -> Result<(), CassieError> {
+        cassie_sql::definition_guard::index_version(version)?;
+        self.require_definition_version(version.min(1))
+    }
+
     /// A column-authoritative table requires a reader that knows the `\x18` layout.
     /// Row tables never raise the level. Call before the publishing transaction.
     pub(crate) fn require_collection_storage_layout(

@@ -7,6 +7,8 @@ pub(super) struct DocumentWriteRequest<'a> {
     pub(super) payload: serde_json::Value,
     pub(super) apply_defaults: bool,
     pub(super) exclude_id: Option<&'a str>,
+    /// Whether an `INSERT ... ON CONFLICT` proposes the row.
+    pub(super) is_proposal: bool,
     pub(super) cancellation: Option<&'a QueryCancellationHandle>,
 }
 
@@ -22,6 +24,7 @@ impl<'a> DocumentWriteRequest<'a> {
             payload,
             apply_defaults,
             exclude_id,
+            is_proposal: false,
             cancellation: None,
         }
     }

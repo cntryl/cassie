@@ -191,6 +191,7 @@ impl StorageOverlay {
             sequence_epochs: self.sequence_epochs.clone(),
             sequence_fork: None,
             truncate_generations: self.truncate_generations.clone(),
+            truncated_relations: self.truncated_relations.clone(),
         };
         overlay.attach_sequence_fork_lease(Some(controls))?;
         controls.check_interruption()?;

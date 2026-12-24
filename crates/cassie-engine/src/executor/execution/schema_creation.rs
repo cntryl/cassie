@@ -779,6 +779,7 @@ fn copy_table_like_indexes(
                 .into());
             }
             let name = table_like_index_name(target, &index, &mut reserved_names);
+            let index = cassie.current_index_definition(&index)?;
             copies.push(index.clone_for_relation(target, &name));
         }
     }
@@ -894,6 +895,7 @@ pub(super) fn create_index(
         unique: statement.unique,
         options: statement.options.clone(),
     };
+    metadata.definition_semantics_version = metadata.current_definition_version();
     // The index's `pg_class.oid` comes from the common identity allocator, so
     // it never collides with another object and survives rename and restart.
     if let Some(oid) = catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?) {

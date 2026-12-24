@@ -164,9 +164,12 @@ pub(super) fn binding(
             "CTE output columns do not match row shape".into(),
         ));
     }
+    let identities =
+        super::super::identity_origin::cte_positions(cte, row_fields.len(), scope, catalog);
     Ok(super::super::CteBinding {
         visible,
         row_fields,
+        identities,
     })
 }
 

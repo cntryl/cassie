@@ -357,6 +357,34 @@ impl TransactionUniqueWaits {
         Ok(RowKeyClaim::Claimed)
     }
 
+    /// Claims row `id` of `collection`, or fails if another transaction owns it.
+    pub(crate) fn claim_row_without_wait(
+        &self,
+        owner: Uuid,
+        collection: &str,
+        id: &str,
+    ) -> Result<(), CassieError> {
+        let key = RowTransactionKey {
+            collection: collection.to_ascii_lowercase(),
+            id: id.to_owned(),
+        };
+        let mut state = self.state.lock();
+        if state
+            .row_owners
+            .get(&key)
+            .is_some_and(|current| *current != owner)
+        {
+            return Err(CassieError::Transaction {
+                kind: TransactionErrorKind::SerializationFailure,
+                message: "row is owned by another active transaction; retry the transaction"
+                    .to_owned(),
+            });
+        }
+        state.row_owners.insert(key.clone(), owner);
+        state.rows_by_owner.entry(owner).or_default().insert(key);
+        Ok(())
+    }
+
     pub(crate) fn wait_for_row(
         &self,
         waiter: Uuid,
@@ -366,13 +394,28 @@ impl TransactionUniqueWaits {
         wait_id: Uuid,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
+        self.wait_for_row_while(waiter, owner, collection, id, wait_id, || {
+            controls.check_interruption()
+        })
+    }
+
+    /// Like [`Self::wait_for_row`], but ends with the first error of `check`.
+    pub(crate) fn wait_for_row_while(
+        &self,
+        waiter: Uuid,
+        owner: Uuid,
+        collection: &str,
+        id: &str,
+        wait_id: Uuid,
+        check: impl Fn() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
         let key = RowTransactionKey {
             collection: collection.to_ascii_lowercase(),
             id: id.to_owned(),
         };
         let mut state = self.state.lock();
         loop {
-            controls.check_interruption().inspect_err(|_| {
+            check().inspect_err(|_| {
                 clear_wait_edge(&mut state, waiter, owner, wait_id);
             })?;
             if state.waits_for.get(&waiter)

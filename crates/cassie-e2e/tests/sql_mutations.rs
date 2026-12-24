@@ -56,6 +56,9 @@ mod transaction_errors;
 #[path = "sql_mutations/transactions/ddl_beside_writes.rs"]
 mod ddl_beside_writes;
 
+#[path = "sql_mutations/transactions/open_writer_schema_change.rs"]
+mod open_writer_schema_change;
+
 #[path = "sql_mutations/transactions/transactional_ddl.rs"]
 mod postgresql18_transactional_ddl;
 
@@ -203,6 +206,8 @@ mod integration_sql_upsert_concurrency;
 // Formerly tests/integration_sql_upsert_row_claims.rs.
 #[path = "sql_mutations/conflicts/upsert_row_claims.rs"]
 mod integration_sql_upsert_row_claims;
+#[path = "sql_mutations/conflicts/upsert_commit_retry.rs"]
+mod upsert_commit_retry;
 
 // Formerly tests/migration_ddl_sequences.rs.
 #[path = "sql_mutations/ddl/migration_ddl_sequences.rs"]
@@ -305,5 +310,13 @@ mod like_sequence_default_follow;
 #[path = "sql_mutations/ddl/failed_index_publication.rs"]
 mod failed_index_publication;
 
+#[path = "sql_mutations/ddl/column_case_twins.rs"]
+mod column_case_twins;
+#[path = "sql_mutations/ddl/graph_column_names.rs"]
+mod graph_column_names;
+#[path = "sql_mutations/ddl/index_column_names.rs"]
+mod index_column_names;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
+#[path = "sql_mutations/ddl/staged_drop_columns.rs"]
+mod staged_drop_columns;

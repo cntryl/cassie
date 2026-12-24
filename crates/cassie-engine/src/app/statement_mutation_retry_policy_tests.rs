@@ -455,6 +455,45 @@ fn should_keep_a_real_unique_failure_without_an_independent_effect_buffered_on_r
 }
 
 #[test]
+fn should_commit_repeated_upserts_without_a_conflict_in_one_data_submission() {
+    // Arrange
+    let fixture = fixture(false, false);
+    fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "INSERT INTO retry_witness_rows (email, value) VALUES ('a', 2) ON CONFLICT (email) DO UPDATE SET value = excluded.value",
+            vec![],
+        )
+        .unwrap();
+
+    // Act
+    let (result, report, events) = commit(&fixture, false);
+    let rows = fixture
+        .cassie
+        .execute_sql(
+            &fixture.other,
+            "SELECT value FROM retry_witness_rows",
+            vec![],
+        )
+        .unwrap();
+
+    // Assert
+    result.unwrap();
+    assert_eq!(
+        events,
+        vec![Event::Initial {
+            policy: DurabilityPolicy::Buffered,
+            outcome: Outcome::Success,
+            data: 1
+        }]
+    );
+    assert_eq!(report.data.len(), 1);
+    assert!(report.data[0].succeeded);
+    assert_eq!(rows.rows(), &[vec![Value::Int64(2)]]);
+}
+
+#[test]
 fn should_fence_an_unknown_response_after_native_data_success_without_resolving_or_retrying() {
     // Arrange
     let fixture = fixture(false, false);

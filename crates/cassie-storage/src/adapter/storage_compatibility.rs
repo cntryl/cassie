@@ -145,8 +145,8 @@ impl Midge {
     /// # Errors
     /// Returns an error if the requested definition version is unsupported or its reader fence cannot be persisted.
     pub fn require_definition_version(&self, version: u32) -> Result<(), CassieError> {
-        cassie_sql::definition_guard::version(version)?;
-        if version == 1 {
+        cassie_sql::definition_guard::text_version(version)?;
+        if version >= 1 {
             self.require_storage_layout_version(V020_LAYOUT_VERSION)?;
         }
         Ok(())

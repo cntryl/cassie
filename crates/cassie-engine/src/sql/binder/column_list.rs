@@ -246,13 +246,14 @@ fn shape(
     scope: &CteScope<'_>,
 ) -> Result<Option<Shape>, CassieError> {
     let found = match source {
-        QuerySource::Collection(_) => {
+        QuerySource::Collection(name) => {
             let fields = super::aliases::columns(source, &[], catalog, scope)?;
+            let passed_on = super::identity_origin::stored_positions(catalog, name);
             let hidden: Vec<usize> = fields
                 .iter()
                 .enumerate()
                 .filter_map(|(index, (_, physical))| {
-                    (physical == ROW_IDENTITY_COLUMN).then_some(index)
+                    (physical == ROW_IDENTITY_COLUMN || passed_on.contains(&index)).then_some(index)
                 })
                 .collect();
             let names = fields.into_iter().map(|(name, _)| name).collect();
@@ -282,14 +283,15 @@ fn shape(
 /// # Errors
 ///
 /// Returns an error when the list has more names than the source has declared
-/// columns.
+/// columns, or when it belongs to a definition of an earlier version and passes
+/// over a hidden row identity.
 pub(super) fn bind(
     source: QuerySource,
     alias: &str,
     names: Vec<String>,
     starred: bool,
     catalog: &Catalog,
-    scope: &CteScope<'_>,
+    (scope, context): (&CteScope<'_>, &BindingContext),
 ) -> Result<(QuerySource, Vec<String>), CassieError> {
     if names.is_empty() {
         return Ok((source, names));
@@ -302,6 +304,9 @@ pub(super) fn bind(
     else {
         return Ok((source, names));
     };
+    if !hidden.is_empty() {
+        super::stored_definitions::refuse_hidden_list(context)?;
+    }
     if is_spread(&names, columns.len(), &hidden) {
         return Ok((source, names));
     }

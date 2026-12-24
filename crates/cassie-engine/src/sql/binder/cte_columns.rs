@@ -60,7 +60,7 @@ pub(super) fn bind_declarations(
             (&query, starred),
             &bound_ctes,
             catalog,
-            scope,
+            (scope, context),
         )?;
         let listed = !declared_aliases.is_empty() && !declared_aliases.iter().any(|a| a == "*");
         if listed && starred && cte.search.is_none() && cte.cycle.is_none() {
@@ -275,7 +275,7 @@ pub(super) fn cte_column_aliases(
     (query, starred): (&CteQuery, bool),
     bound_ctes: &[crate::sql::ast::CommonTableExpression],
     catalog: &Catalog,
-    scope: &CteScope<'_>,
+    (scope, context): (&CteScope<'_>, &super::super::BindingContext),
 ) -> Result<(Vec<String>, Vec<String>), CassieError> {
     let visible = super::cte_output_fields(query)?;
     if declared.is_empty() {
@@ -291,6 +291,9 @@ pub(super) fn cte_column_aliases(
         return Ok((declared.to_vec(), declared.to_vec()));
     }
     let hidden = hidden_columns(query, starred, visible.len(), scope, catalog);
+    if !hidden.is_empty() {
+        super::super::stored_definitions::refuse_hidden_list(context)?;
+    }
     if super::super::column_list::is_spread(declared, visible.len(), &hidden) {
         return Ok((declared.to_vec(), declared.to_vec()));
     }

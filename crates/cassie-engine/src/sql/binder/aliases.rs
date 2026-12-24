@@ -26,6 +26,9 @@ pub(super) fn columns(
             QuerySource::Subquery { select, .. } => {
                 super::identity_origin::select_positions(select, fields.len(), scope, catalog)
             }
+            QuerySource::Collection(name) => {
+                super::identity_origin::stored_positions(catalog, name)
+            }
             _ => Vec::new(),
         };
         let mut index = 0;

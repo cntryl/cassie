@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::materialized_projection::{
     build_specific_version, empty_command, now_ms, persist_projection_metadata,
+    refuse_older_definition,
 };
 use super::{catalog, Cassie, FunctionMeta, QueryError};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -20,6 +21,7 @@ pub(super) fn repair_materialized_projection_version(
         .ok_or_else(|| {
             QueryError::General(format!("materialized projection '{name}' does not exist"))
         })?;
+    refuse_older_definition(cassie, &metadata)?;
     let was_active = metadata.active_version.as_deref() == Some(version_id);
     let Some(version) = metadata
         .versions
@@ -100,6 +102,7 @@ pub(super) fn build_projection_version(
         ))
     })?;
     crate::sql::definition_guard::projection(&materialized).map_err(QueryError::Cassie)?;
+    refuse_older_definition(cassie, &metadata)?;
     let version_id = metadata.allocate_version_id();
     let output_collection = catalog::materialized_output_collection(name, &version_id);
     if metadata

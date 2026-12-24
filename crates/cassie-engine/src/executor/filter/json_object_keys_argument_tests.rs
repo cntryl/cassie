@@ -91,6 +91,7 @@ fn should_preserve_local_argument_precedence_missing_null_with_builtin_dispatch(
     let functions = HashMap::from([(
         "json_object_keys".into(),
         crate::catalog::FunctionMeta {
+            definition_semantics_version: 0,
             name: "json_object_keys".into(),
             args: vec![],
             return_type: crate::types::DataType::Text,

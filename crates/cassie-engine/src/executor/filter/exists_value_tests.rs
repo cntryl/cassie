@@ -119,6 +119,7 @@ fn should_resolve_selected_function_arguments_once() {
     let functions = HashMap::from([(
         "gate".into(),
         FunctionMeta {
+            definition_semantics_version: 0,
             name: "gate".into(),
             args: vec![crate::catalog::FunctionArgMeta {
                 name: "x".into(),
@@ -166,6 +167,7 @@ fn should_resolve_function_body_exists_with_the_callers_resolver() {
     let functions = HashMap::from([(
         "gate".into(),
         FunctionMeta {
+            definition_semantics_version: 0,
             name: "gate".into(),
             args: vec![],
             return_type: crate::types::DataType::Boolean,

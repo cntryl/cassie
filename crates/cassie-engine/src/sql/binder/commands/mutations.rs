@@ -88,7 +88,7 @@ fn refuse_repeated_target(
     // A table that is a source without an alias keys its columns in lowercase.
     let own = crate::catalog::local_name(table);
     let folded = (qualifier == crate::catalog::canonical_identifier_component(&own))
-        .then(|| own.to_ascii_lowercase());
+        .then(|| crate::catalog::canonical_identifier_component(&own.to_ascii_lowercase()));
     let Some(field) = fields
         .iter()
         .find(|field| field.qualifier == written || folded.as_ref() == Some(&field.qualifier))
@@ -256,12 +256,7 @@ fn source_leaves(
         }
         QuerySource::Collection(name) => {
             let columns = leaf_columns(&found(source)?, ctes, catalog)?;
-            let qualifier = if names_cte(ctes, name) {
-                name.to_string()
-            } else {
-                crate::catalog::local_name(name)
-            };
-            push_leaf(out, &qualifier, columns);
+            push_leaf(out, &collection_qualifier(name, ctes), columns);
             Ok(())
         }
         QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
@@ -282,6 +277,20 @@ fn source_leaves(
         )),
         QuerySource::SingleRow => Ok(()),
     }
+}
+
+/// The name that qualifies the columns of the table, view or `WITH` query
+/// `name` where no alias hides it. A table name that is only valid in quotes
+/// keeps them, as a reference to one of its columns does.
+pub(super) fn collection_qualifier(
+    name: &IdentifierPath,
+    ctes: &[CommonTableExpression],
+) -> String {
+    if names_cte(ctes, name) {
+        return name.to_string();
+    }
+    let folded = crate::catalog::local_name(name).to_ascii_lowercase();
+    crate::catalog::canonical_identifier_component(&folded)
 }
 
 /// The key that qualifies the columns of the relation `name`. A quoted name

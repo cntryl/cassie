@@ -246,6 +246,16 @@ fn field_key(field: &FieldMeta) -> String {
     crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key()
 }
 
+/// The name of a source column that needs quotes, without them. A reference
+/// that starts with the schema of its table is looked up by that name.
+fn stored_name(field: &MutationSourceField) -> Option<ColumnName> {
+    if !field.column.starts_with('"') {
+        return None;
+    }
+    let column = crate::sql::ColumnIdentifierPath::parse(&field.column).ok()?;
+    Some(format!("{}.{}", field.qualifier, column.final_name()).into())
+}
+
 /// Builds one joined row: the target's columns under `qualifier.column` (and
 /// bare names), the source's qualified columns, then `extras`.
 pub(super) fn combined_row(
@@ -284,6 +294,7 @@ pub(super) fn combined_row(
         if !field.hidden {
             aliases.push((field.column.as_str().into(), entries.len()));
         }
+        aliases.extend(stored_name(field).map(|name| (name, entries.len())));
         entries.push((field.qualified_name().into(), value));
     }
     // A target that declares no `id` calls its row identity `id` as well,

@@ -640,7 +640,7 @@ fn should_reject_a_joined_delete_binder_error_without_mutation() {
     );
 
     // Assert
-    assert_eq!(error.sql_state(), "42703");
+    assert_eq!(error.sql_state(), "42P01");
     assert_eq!(
         fixture.rows("SELECT id, keep FROM joined_delete_binder_target"),
         vec![vec![Value::Int64(1), Value::Int64(1)]]

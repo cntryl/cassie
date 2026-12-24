@@ -259,6 +259,9 @@ mod order_by_shared_names;
 #[path = "sql_queries/ordering/distinct_on_output_names.rs"]
 mod distinct_on_output_names;
 
+#[path = "sql_queries/ordering/output_named_like_alias.rs"]
+mod output_named_like_alias;
+
 #[path = "sql_queries/ordering/qualified_order_names.rs"]
 mod qualified_order_names;
 

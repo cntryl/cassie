@@ -5,6 +5,7 @@ use std::mem::size_of;
 use super::refresh_table_cardinality_stats;
 use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::IndexMeta;
+use crate::executor::batch::BatchRow;
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::{scan, QueryError};
 use crate::sql::ast::{AlterTableOperation, Expr};
@@ -177,24 +178,7 @@ impl Context<'_> {
             .reserve_query_memory(row_bytes(&document, &rewrite.schema)?)?;
         let row = rewrite.rows.document_row(&document);
         let row = scan::hydrate_character_arrays(row, self.controls)?;
-        let _expression_memory = self.controls.reserve_query_memory(
-            crate::executor::execution::source::source_set_function::argument_scratch(
-                rewrite.expression,
-                &[],
-                &row,
-            )?,
-        )?;
-        let memory = EvaluationMemory::new(self.controls)?;
-        let functions = std::collections::HashMap::new();
-        let value = filter::evaluate_source_argument(
-            &row,
-            rewrite.expression,
-            &[],
-            &functions,
-            self.session,
-            self.controls,
-            &memory,
-        )?;
+        let (value, _memory) = self.evaluated(rewrite.expression, &row)?;
         let bytes = mul(
             add(
                 add(
@@ -215,9 +199,34 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// `payload` with `value` in the column, stored through the same column
-    /// assignment INSERT uses, so a JSON/JSONB text result becomes a document,
-    /// not a string.
+    /// The value that `expression` has for `row`, with the memory admitted for it.
+    fn evaluated(
+        &self,
+        expression: &Expr,
+        row: &BatchRow,
+    ) -> Result<(Value, (QueryMemoryReservation, EvaluationMemory)), QueryError> {
+        let expression_memory = self.controls.reserve_query_memory(
+            crate::executor::execution::source::source_set_function::argument_scratch(
+                expression,
+                &[],
+                row,
+            )?,
+        )?;
+        let memory = EvaluationMemory::new(self.controls)?;
+        let functions = std::collections::HashMap::new();
+        let value = filter::evaluate_source_argument(
+            row,
+            expression,
+            &[],
+            &functions,
+            self.session,
+            self.controls,
+            &memory,
+        )?;
+        Ok((value, (expression_memory, memory)))
+    }
+
+    /// `payload` with `value` in the column.
     fn row_with_value(
         &self,
         rewrite: &Rewrite<'_>,
@@ -228,6 +237,30 @@ impl Context<'_> {
         // SQL NULL in a JSON column is an absent member, never JSON null.
         let sql_null_json =
             matches!(data_type, DataType::Json | DataType::Jsonb) && matches!(value, Value::Null);
+        let value = self.stored(field, data_type, value)?;
+        let object = payload.as_object_mut().ok_or_else(|| {
+            CassieError::from(QueryError::General(format!(
+                "row in '{}' is not an object",
+                rewrite.table
+            )))
+        })?;
+        if sql_null_json {
+            object.remove(field);
+        } else {
+            object.insert(field.to_owned(), value);
+        }
+        Ok(payload)
+    }
+
+    /// `value` as the column `field` of the type `data_type` stores it, through
+    /// the same assignment INSERT uses, so a JSON/JSONB text result becomes a
+    /// document, not a string.
+    fn stored(
+        &self,
+        field: &str,
+        data_type: &DataType,
+        value: Value,
+    ) -> Result<serde_json::Value, CassieError> {
         // A character array takes its lengths as an assignment applies them:
         // trailing spaces may go, nothing else.
         let value = match value {
@@ -253,18 +286,7 @@ impl Context<'_> {
             Cassie::validate_value_against_data_type(field, data_type, &value)?;
         }
         crate::midge::row_blob::encode_compact_value(data_type, &value)?;
-        let object = payload.as_object_mut().ok_or_else(|| {
-            CassieError::from(QueryError::General(format!(
-                "row in '{}' is not an object",
-                rewrite.table
-            )))
-        })?;
-        if sql_null_json {
-            object.remove(field);
-        } else {
-            object.insert(field.to_owned(), value);
-        }
-        Ok(payload)
+        Ok(value)
     }
 
     /// Stages the converted rows in place of the ones they were made from.

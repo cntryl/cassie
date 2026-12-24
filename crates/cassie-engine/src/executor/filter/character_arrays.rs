@@ -21,7 +21,7 @@ pub(super) fn cast(
     let target_element = base_element(element);
     if !matches!(
         target_element,
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
     ) {
         return None;
     }
@@ -95,7 +95,8 @@ fn convert(
         #[cfg(test)]
         CONVERTED_ELEMENTS.with(|count| count.set(count.get() + 1));
         let scalar = scalar_from_value(value);
-        let converted = if explicit {
+        // A name takes its text in the same way from either kind of cast.
+        let converted = if explicit || *target == DataType::Name {
             casts::scalar(&scalar, target, source_element, controls)?
         } else {
             let text = casts::scalar(&scalar, &DataType::Text, source_element, controls)?;

@@ -190,7 +190,7 @@ pub(super) fn derived_fields(
     let mut identity = false;
     for item in &select.projection {
         let columns = matches!(item, super::SelectItem::Wildcard)
-            .then(|| super::super::wildcard::star_fields(select, catalog, scope))
+            .then(|| super::super::wildcard::star_fields(select, scope, catalog))
             .flatten();
         let Some(columns) = columns else {
             names.extend(super::projected_column_names(std::slice::from_ref(item)));

@@ -22,6 +22,8 @@ pub(crate) fn source_field_type_map_with_parameters(
     catalog: &crate::catalog::Catalog,
     parameter_types: &[i32],
 ) -> FieldTypeMap {
+    // A list that is not bound yet skips no hidden identity by itself.
+    let ctes = &binder::written_ctes(ctes, catalog);
     match source {
         ast::QuerySource::Values { rows } => values_field_type_map(rows, parameter_types),
 
@@ -30,6 +32,7 @@ pub(crate) fn source_field_type_map_with_parameters(
             alias,
             column_aliases,
         } => {
+            let column_aliases = &binder::written_list(source, column_aliases, ctes, catalog);
             let bound = with_query(source, ctes);
             let source = bound.as_ref().unwrap_or(source);
             let mut fields = FieldTypeMap::new();

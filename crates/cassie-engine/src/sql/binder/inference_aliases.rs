@@ -27,6 +27,15 @@ pub(super) fn append_visible_fields(source: &QuerySource, lookup: &mut Schema) {
                 .then(|| (name.to_string(), field.data_type.clone(), field.nullable))
         })
         .collect::<Vec<_>>();
+    let hidden = physical
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _, _))| {
+            matches!(inner.as_ref(), QuerySource::Collection(_)) && name == "_id"
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let column_aliases = super::super::column_list::aligned(column_aliases, &hidden);
     let mut visible_fields = Vec::with_capacity(physical.len() * 2);
     for (index, (name, data_type, nullable)) in physical.into_iter().enumerate() {
         let visible = column_aliases

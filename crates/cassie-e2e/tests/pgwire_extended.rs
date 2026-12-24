@@ -30,6 +30,9 @@ mod name_arguments;
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
 
+#[path = "pgwire_extended/parameters/write_parameters.rs"]
+mod write_parameters;
+
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;
 

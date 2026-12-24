@@ -52,6 +52,39 @@ impl WireSession {
         assert_eq!(wire::error_code(&frames), None, "{sql}");
         wire::data_rows(&frames)
     }
+
+    /// Parses one statement with the declared parameter types, describes it and
+    /// runs it with text parameters. Returns the described types and the rows.
+    ///
+    /// # Panics
+    /// Panics if the statement reports an error.
+    pub async fn described_rows(
+        &mut self,
+        sql: &str,
+        declared: &[i32],
+        parameters: &[&str],
+    ) -> (Vec<i32>, Rows) {
+        wire::write_frames(
+            &mut self.writer,
+            vec![
+                wire::parse_frame_with_types("", sql, declared),
+                wire::describe_statement_frame(""),
+                wire::bind_frame("", "", parameters),
+                wire::execute_frame(""),
+                wire::sync_frame(),
+            ],
+        )
+        .await;
+        let frames =
+            wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await;
+        assert_eq!(wire::error_code(&frames), None, "{sql}");
+        let described = frames
+            .iter()
+            .find(|(tag, _)| *tag == b't')
+            .map(|(_, payload)| wire::parse_parameter_description(payload))
+            .expect("ParameterDescription");
+        (described, wire::data_rows(&frames))
+    }
 }
 
 pub struct WireFixture {

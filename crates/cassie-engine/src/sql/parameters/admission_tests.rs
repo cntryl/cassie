@@ -124,6 +124,61 @@ fn should_match_existing_parameter_counts_across_query_contexts() {
 }
 
 #[test]
+fn should_count_the_parameters_of_every_clause_of_a_write() {
+    // Arrange
+    let queries = [
+        (
+            "MERGE INTO held USING (SELECT $3 AS id) s ON s.id = held.id AND held.v = $1 \
+          WHEN MATCHED THEN UPDATE SET v = $2",
+            3,
+        ),
+        (
+            "WITH w AS (SELECT $4 AS id) MERGE INTO held USING w ON w.id = held.id \
+          WHEN MATCHED AND held.v = $1 THEN DELETE \
+          WHEN NOT MATCHED AND $2 THEN INSERT (id) VALUES ($3)",
+            4,
+        ),
+        (
+            "MERGE INTO held USING src ON src.id = held.id \
+          WHEN MATCHED THEN UPDATE SET (v, t) = (SELECT $1, $2) \
+          WHEN NOT MATCHED BY SOURCE THEN DELETE RETURNING $3",
+            3,
+        ),
+        ("UPDATE held SET v = 1 FROM (SELECT $1 AS id) s", 1),
+        ("UPDATE held SET (v, t) = (SELECT $1, $2)", 2),
+        ("UPDATE held SET v[$1] = 1", 1),
+        ("UPDATE held SET v[1:$1] = 1", 1),
+        ("DELETE FROM held USING (SELECT $1 AS id) s", 1),
+        ("WITH w AS (SELECT $1 AS id) UPDATE held SET v = 1", 1),
+        ("WITH w AS (SELECT $1 AS id) DELETE FROM held", 1),
+        ("WITH w AS (SELECT $1 AS id) INSERT INTO held VALUES (1)", 1),
+        (
+            "INSERT INTO held VALUES (1) ON CONFLICT (id) \
+          DO UPDATE SET (v, t) = (SELECT $1, $2)",
+            2,
+        ),
+    ];
+    let controls = controls(64 * 1_024);
+
+    // Act
+    let counts = queries.map(|(sql, expected)| {
+        let statement = parse_statement(sql).expect(sql);
+        (
+            sql,
+            checked_parameter_count(&statement, &controls).expect(sql),
+            parameter_count(&statement),
+            expected,
+        )
+    });
+
+    // Assert
+    for (sql, checked, counted, expected) in counts {
+        assert_eq!((checked, counted), (expected, expected), "{sql}");
+    }
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
 fn should_account_transient_parameter_storage_on_same_controls() {
     // Arrange
     let controls = controls(1_024);

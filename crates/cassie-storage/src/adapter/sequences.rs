@@ -181,6 +181,7 @@ impl Midge {
             serde_json::from_slice(&raw).map_err(|error| {
                 CassieError::Parse(format!("invalid sequence metadata for '{name}': {error}"))
             })?;
+        self.adopt_pending_sequence_owner(&stored_name, &mut metadata);
         let result = update(&mut metadata)?;
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;

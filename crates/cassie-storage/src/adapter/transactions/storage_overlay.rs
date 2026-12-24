@@ -13,7 +13,9 @@ use parking_lot::Mutex;
 use super::sequence_owner;
 use super::{CassieError, ConflictPolicy, Midge, TransactionMode};
 use crate::adapter::error::StorageRetryKind;
-use crate::catalog::{canonical_relation_name, is_system_schema, parse_name, ParsedName};
+use crate::catalog::{
+    canonical_relation_name, is_system_schema, parse_name, ParsedName, SequenceOwner,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct StorageOverlay {
@@ -22,6 +24,9 @@ pub struct StorageOverlay {
     pub(super) sequence_cursors: Arc<sequence_owner::SequenceOwner>,
     pub(super) sequence_epochs: Option<Arc<sequence_owner::EpochSelections>>,
     pub(super) sequence_fork: Option<Arc<sequence_owner::SequenceForkLease>>,
+    /// New owners of sequences a rename touched, by key, with the sequence
+    /// identity they are meant for.
+    pub(super) sequence_owners: BTreeMap<Vec<u8>, (u64, SequenceOwner)>,
     /// Published sequences whose cursor this transaction restarted. They are
     /// allocated from the staged cursor until COMMIT publishes it (#1302).
     pub(super) restarted_sequences: std::collections::BTreeSet<u64>,
@@ -36,6 +41,7 @@ impl PartialEq for StorageOverlay {
         self.changes == other.changes
             && self.ranges == other.ranges
             && self.restarted_sequences == other.restarted_sequences
+            && self.sequence_owners == other.sequence_owners
             && self.truncate_generations == other.truncate_generations
             && self.truncated_relations == other.truncated_relations
             && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)

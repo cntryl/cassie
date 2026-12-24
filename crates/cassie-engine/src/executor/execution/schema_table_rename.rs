@@ -26,6 +26,14 @@ pub(super) fn alter_table_rename_column(
         .alter_collection_rename_column_with_views(table, from, to, &rewritten_views)
         .map_err(QueryError::from)?;
     cassie.catalog.rename_collection_field(table, from, to);
+    schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
+        let owned = crate::catalog::name_matches(&owner.table, table)
+            && crate::sql::ColumnIdentifierPath::same_stored_field(&owner.column, from);
+        if owned {
+            to.clone_into(&mut owner.column);
+        }
+        owned
+    })?;
     for view in rewritten_views {
         cassie.catalog.register_view(view);
     }
@@ -411,6 +419,14 @@ pub(super) fn alter_table_rename_table(
         cassie.catalog.register_view(view);
     }
     schema_sequence_rename::rename_owned_table_sequences(cassie, next_table)?;
+    // Sequences that kept their name still record the old table.
+    schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
+        let owned = crate::catalog::name_matches(&owner.table, table);
+        if owned {
+            owner.table = cassie.midge.canonical_collection_name(next_table);
+        }
+        owned
+    })?;
     crate::executor::execution::property_graph_dependents::rename_table(cassie, table, next_table)?;
     schema_foreign_keys::rename_referenced_table(cassie, table, next_table)?;
     cassie

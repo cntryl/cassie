@@ -63,6 +63,8 @@ mod mutation_error;
 mod publication;
 #[path = "transactions/sequence_owner.rs"]
 pub(super) mod sequence_owner;
+#[path = "transactions/sequence_owner_renames.rs"]
+mod sequence_owner_renames;
 #[path = "transactions/truncate_generations.rs"]
 mod truncate_generations;
 pub use mutation_error::AdapterMutationError;

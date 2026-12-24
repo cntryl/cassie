@@ -1,5 +1,6 @@
-//! The `ORDER BY` positions that the parser leaves to the binder: those at or
-//! after a `*`, and those whose column another item's alias hides. A position
+//! The positions that the binder resolves: the keys of `DISTINCT ON` that are
+//! integers, and the `ORDER BY` positions that the parser leaves to it, those at
+//! or after a `*` and those whose column another item's alias hides. A position
 //! counts the columns that PostgreSQL shows, so it passes over the row identity
 //! that a table without an `id` column adds to `*`.
 //!
@@ -11,6 +12,7 @@
 //! or a place in the result that the sort reads; neither is a position again.
 
 use super::{Catalog, CteScope, Expr, HashSet, QuerySource, SelectItem, SelectStatement};
+use crate::executor::sort::alias_expr;
 use crate::sql::ast::OrderPosition;
 use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
@@ -34,7 +36,12 @@ fn is_row_identity(name: &str) -> bool {
 }
 
 /// The output columns of a query that has a position to resolve.
-pub(super) struct Outputs(Vec<Output>);
+pub(super) struct Outputs {
+    columns: Vec<Output>,
+    /// The keys of `DISTINCT ON` written as positions: their place among the
+    /// keys, and the position.
+    distinct: Vec<(usize, i64)>,
+}
 
 /// What a key reads for the output column that its position counts to.
 enum Key {
@@ -44,16 +51,27 @@ enum Key {
 }
 
 /// The output columns of `select` when it has a position to resolve. Call this
-/// while each `*` still stands in its list.
+/// while each `*` still stands in its list and each key of `DISTINCT ON` is as
+/// written.
 pub(super) fn written(
     select: &SelectStatement,
     catalog: &Catalog,
     scope: &CteScope<'_>,
 ) -> Result<Option<Outputs>, CassieError> {
-    if !select
-        .order
+    let distinct = select
+        .distinct_on
         .iter()
-        .any(|order| matches!(order.position, Some(OrderPosition::Written(_))))
+        .enumerate()
+        .filter_map(|(key, expr)| match expr {
+            Expr::IntegerLiteral(position) => Some((key, *position)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if distinct.is_empty()
+        && !select
+            .order
+            .iter()
+            .any(|order| matches!(order.position, Some(OrderPosition::Written(_))))
     {
         return Ok(None);
     }
@@ -92,7 +110,10 @@ pub(super) fn written(
             _ => None,
         }));
     }
-    Ok(Some(Outputs(outputs)))
+    Ok(Some(Outputs {
+        columns: outputs,
+        distinct,
+    }))
 }
 
 /// The columns that a bare `*` of `select` stands for.
@@ -110,7 +131,8 @@ fn star_columns(
 impl Outputs {
     /// Replaces each position of `select`, whose names are bound now over a
     /// source that has the columns `fields`, by what it counts to. A set
-    /// operation keeps positions, counted over every column that it returns.
+    /// operation keeps `ORDER BY` positions, counted over every column that it
+    /// returns.
     pub(super) fn resolve(
         &self,
         select: &mut SelectStatement,
@@ -118,22 +140,29 @@ impl Outputs {
         fields: &HashSet<String>,
     ) -> Result<(), CassieError> {
         let shown = self
-            .0
+            .columns
             .iter()
             .enumerate()
             .filter(|(_, output)| !output.hidden)
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
+        let column_at = |position: i64| {
+            usize::try_from(position)
+                .ok()
+                .and_then(|position| position.checked_sub(1))
+                .and_then(|position| shown.get(position).copied())
+        };
+        for &(key, position) in &self.distinct {
+            let index = column_at(position).ok_or_else(|| not_in_list("DISTINCT ON", position))?;
+            let read = self.distinct_key(index, select, fields)?;
+            select.distinct_on[key] = read;
+        }
         let mut order = std::mem::take(&mut select.order);
         for item in &mut order {
             let Some(OrderPosition::Written(position)) = item.position else {
                 continue;
             };
-            let index = usize::try_from(position)
-                .ok()
-                .and_then(|position| position.checked_sub(1))
-                .and_then(|position| shown.get(position).copied())
-                .ok_or_else(|| not_in_list(position))?;
+            let index = column_at(position).ok_or_else(|| not_in_list("ORDER BY", position))?;
             if set {
                 item.position = Some(OrderPosition::Output(index));
                 continue;
@@ -150,6 +179,37 @@ impl Outputs {
         Ok(())
     }
 
+    /// What `DISTINCT ON` reads for the output column `index`: what a sort by
+    /// that column reads, from the source.
+    fn distinct_key(
+        &self,
+        index: usize,
+        select: &mut SelectStatement,
+        fields: &HashSet<String>,
+    ) -> Result<Expr, CassieError> {
+        let at = if self.is_spelled_out(select) {
+            index
+        } else {
+            self.columns[index].item
+        };
+        if matches!(
+            select.projection.get(at),
+            Some(SelectItem::WindowFunction { .. })
+        ) {
+            return Err(window_key());
+        }
+        let Key::Expression(expr) = self.key(index, select, fields)? else {
+            return Err(window_key());
+        };
+        let read = alias_expr(&expr, &select.projection).unwrap_or(expr);
+        Ok(constant_key(read))
+    }
+
+    /// Lowering either spells out every `*` or leaves the list as written.
+    fn is_spelled_out(&self, select: &SelectStatement) -> bool {
+        select.projection.len() == self.columns.len() && !select.projection.iter().any(is_star)
+    }
+
     /// What orders by the output column `index`.
     fn key(
         &self,
@@ -157,10 +217,8 @@ impl Outputs {
         select: &mut SelectStatement,
         fields: &HashSet<String>,
     ) -> Result<Key, CassieError> {
-        let output = &self.0[index];
-        // Lowering either spells out every `*` or leaves the list as written.
-        let spelled_out =
-            select.projection.len() == self.0.len() && !select.projection.iter().any(is_star);
+        let output = &self.columns[index];
+        let spelled_out = self.is_spelled_out(select);
         if let (false, Some(name)) = (spelled_out, &output.starred) {
             let items = &select.projection;
             let name = plain_name(name, &select.source, items);
@@ -212,7 +270,7 @@ fn is_taken(name: &str, items: &[SelectItem], own: usize) -> bool {
 }
 
 /// The column `name` as `ORDER BY` reads it for the item at `own`.
-fn source_column(
+pub(super) fn source_column(
     name: &str,
     items: &[SelectItem],
     own: usize,
@@ -263,7 +321,7 @@ fn has_alias(items: &[SelectItem], own: usize, key: &str) -> bool {
     })
 }
 
-fn alias_of(item: &SelectItem) -> Option<&str> {
+pub(super) fn alias_of(item: &SelectItem) -> Option<&str> {
     match item {
         SelectItem::Wildcard => None,
         SelectItem::Column { alias, .. }
@@ -283,10 +341,37 @@ fn is_star(item: &SelectItem) -> bool {
         || matches!(item, SelectItem::Column { name, .. } if ColumnIdentifierPath::is_qualified_wildcard(name))
 }
 
-fn not_in_list(position: i64) -> CassieError {
+/// Whether every row reads the same value from `expr`, which is a literal.
+pub(super) fn is_constant(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::StringLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::IntegerLiteral(_)
+            | Expr::NumericLiteral(_)
+            | Expr::BoolLiteral(_)
+            | Expr::Null
+    )
+}
+
+/// The key of `DISTINCT ON` that `read` makes. All constants keep one row, and
+/// none may be taken for a position when the statement is bound again.
+pub(super) fn constant_key(read: Expr) -> Expr {
+    if is_constant(&read) {
+        Expr::Null
+    } else {
+        read
+    }
+}
+
+pub(super) fn window_key() -> CassieError {
+    CassieError::Unsupported("DISTINCT ON a window function result".into())
+}
+
+fn not_in_list(clause: &str, position: i64) -> CassieError {
     cassie_runtime::DiagnosticError::new(
         "42P10",
-        format!("ORDER BY position {position} is not in select list"),
+        format!("{clause} position {position} is not in select list"),
     )
     .into()
 }

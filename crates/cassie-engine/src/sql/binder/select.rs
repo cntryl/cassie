@@ -66,16 +66,15 @@ pub(super) fn bind_select_with_lateral_fields(
     select.source = source;
     select.ctes = bound_ctes;
     super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
-    // A set operation orders its result, not the columns of a source.
-    if set.is_none() {
-        super::aliases::order_outputs::read_shared_names(
-            &mut select,
-            catalog,
-            &scope,
-            lateral_fields,
-        )?;
-    }
+    // Positions are counted over the list as written, before a name reads an output.
     let positions = super::order_positions::written(&select, catalog, &scope)?;
+    super::aliases::order_outputs::read_output_names(
+        &mut select,
+        catalog,
+        &scope,
+        lateral_fields,
+        set.is_some(),
+    )?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
     let own_fields = source_fields(catalog, &select.source, &scope)?;
     if let Some(positions) = positions {
@@ -102,6 +101,12 @@ pub(super) fn bind_select_with_lateral_fields(
         &projection_aliases,
         super::references::ReferenceScope::new(&scope, catalog, context),
     )?;
+    // A set operation orders its result, so its keys are matched as they stand.
+    if set.is_some() {
+        validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
+    } else {
+        super::aliases::order_outputs::order_by_distinct_keys(&mut select, &known_fields)?;
+    }
     super::boolean_contexts::validate_select(&mut select, catalog, context, outer_scope)?;
     validate_select_operand_families(&select, catalog)?;
     super::coalesce_results::validate_select(&select, catalog, context)?;
@@ -174,7 +179,6 @@ fn validate_bound_select_references(
     validate_order_by_references(&select.order, known_fields, projection_aliases, scope)?;
     // Grouping is checked once every name is known, so an unknown one is 42703.
     super::grouped_projection::validate(select, projection_aliases, own_fields)?;
-    validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
     Ok(())
 }
 

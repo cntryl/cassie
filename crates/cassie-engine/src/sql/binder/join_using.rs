@@ -476,19 +476,24 @@ fn lower_clauses(
         .iter_mut()
         .chain(&mut select.having)
         .chain(&mut select.group_by)
-        .chain(&mut select.distinct_on)
         .chain(&mut select.limit)
         .chain(&mut select.offset)
     {
         rewrite(expr, columns, scope)?;
     }
-    for order in &mut select.order {
-        if matches!(&order.expr, Expr::Column(name)
+    // An output name comes first in these, also over a column of the source.
+    for expr in select
+        .order
+        .iter_mut()
+        .map(|order| &mut order.expr)
+        .chain(&mut select.distinct_on)
+    {
+        if matches!(&*expr, Expr::Column(name)
             if aliases.contains(&ColumnIdentifierPath::reference_field_key(name)))
         {
             continue;
         }
-        rewrite(&mut order.expr, columns, scope)?;
+        rewrite(expr, columns, scope)?;
     }
     Ok(())
 }

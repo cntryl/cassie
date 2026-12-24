@@ -35,6 +35,8 @@ mod integration_sql_fulltext_query;
 mod fulltext_analyzer_publication;
 #[path = "search/retrieval/fulltext_boost_match.rs"]
 mod fulltext_boost_match;
+#[path = "search/retrieval/fulltext_joined_settings.rs"]
+mod fulltext_joined_settings;
 #[path = "search/retrieval/fulltext_query_paths.rs"]
 mod fulltext_query_paths;
 #[path = "search/retrieval/fulltext_query_support.rs"]

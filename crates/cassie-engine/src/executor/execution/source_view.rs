@@ -78,6 +78,18 @@ pub(super) fn execute_view_source(
     )
 }
 
+/// The plan of `view`'s query, its names resolved as when the view runs.
+pub(super) fn view_source_plan(
+    env: &SourceExecutionEnv<'_>,
+    parsed: &crate::sql::ast::ParsedStatement,
+    view: &crate::catalog::ViewMeta,
+) -> Result<crate::planner::logical::LogicalPlan, QueryError> {
+    Ok(match stored_view_context(env, parsed, view) {
+        Some(context) => build_logical_plan_in_context(env.cassie, &context, parsed)?,
+        None => build_logical_plan_in_session(env.cassie, env.session, parsed)?,
+    })
+}
+
 fn retained_view_function(
     view: &crate::catalog::ViewMeta,
     function: &crate::catalog::FunctionMeta,

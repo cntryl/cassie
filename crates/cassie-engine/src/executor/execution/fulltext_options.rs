@@ -117,6 +117,18 @@ fn parse_index_float_option(
     })
 }
 
+/// Whether a select list only passes the columns of its source through.
+pub(super) fn passes_columns_through(projection: &[crate::sql::ast::SelectItem]) -> bool {
+    use crate::sql::ast::SelectItem;
+
+    projection.iter().all(|item| {
+        matches!(
+            item,
+            SelectItem::Wildcard | SelectItem::Column { alias: None, .. }
+        )
+    })
+}
+
 /// Returns the base collection whose columns `source` exposes unrenamed: the
 /// collection itself, or the single collection a derived table or CTE body
 /// selects from with only `*` and unaliased column references.
@@ -124,24 +136,16 @@ pub(super) fn fulltext_base_collection<'a>(
     source: &'a crate::sql::ast::QuerySource,
     ctes: &'a [crate::sql::ast::CommonTableExpression],
 ) -> Option<&'a str> {
-    use crate::sql::ast::{CteQuery, QuerySource, QueryStatement, SelectItem, SelectStatement};
-
-    fn passes_columns_through(select: &SelectStatement) -> bool {
-        select.set.is_none()
-            && select.projection.iter().all(|item| {
-                matches!(
-                    item,
-                    SelectItem::Wildcard | SelectItem::Column { alias: None, .. }
-                )
-            })
-    }
+    use crate::sql::ast::{CteQuery, QuerySource, QueryStatement};
 
     match source {
         QuerySource::Collection(name) => Some(name),
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             fulltext_base_collection(source, ctes)
         }
-        QuerySource::Subquery { select, .. } if passes_columns_through(select) => {
+        QuerySource::Subquery { select, .. }
+            if select.set.is_none() && passes_columns_through(&select.projection) =>
+        {
             let inner_ctes = if select.ctes.is_empty() {
                 ctes
             } else {
@@ -157,7 +161,7 @@ pub(super) fn fulltext_base_collection<'a>(
             let QueryStatement::Select(select) = &statement.statement else {
                 return None;
             };
-            if !passes_columns_through(select) {
+            if select.set.is_some() || !passes_columns_through(&select.projection) {
                 return None;
             }
             fulltext_base_collection(&select.source, &ctes[..position])

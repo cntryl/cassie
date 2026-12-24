@@ -222,6 +222,12 @@ fn execute_materialized_join_source(
     cte_context: &mut CteContext,
     lateral: bool,
 ) -> SourceExecution {
+    let on_search = super::source_search_context::join_condition_context(
+        env,
+        spec.source,
+        spec.on,
+        cte_context,
+    )?;
     if lateral {
         let left_row_budget = if matches!(spec.kind, JoinKind::Left | JoinKind::Cross) {
             spec.row_budget
@@ -238,7 +244,8 @@ fn execute_materialized_join_source(
             left_row_budget,
             rows.traversal(),
         )?;
-        return execute_lateral_join(env, &spec, cte_context, left_batches);
+        let search = on_search.as_ref();
+        return execute_lateral_join(env, &spec, cte_context, left_batches, search);
     }
     let left_template = super::source_shape::null_row(env, spec.left, cte_context)?;
     let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
@@ -261,6 +268,7 @@ fn execute_materialized_join_source(
                 subqueries: &subqueries,
                 ctes: cte_context,
                 outer_scope: outer_scope.as_ref(),
+                search: on_search.as_ref(),
             }),
             sources: Some((spec.left, spec.right)),
             on: spec.on,
@@ -382,19 +390,14 @@ fn execute_loaded_join_with_context(
     Ok(joined)
 }
 
-fn execute_lateral_join<'a>(
-    env: &'a SourceExecutionEnv<'a>,
-    spec: &'a JoinExecutionSpec<'a>,
-    cte_context: &'a mut CteContext,
-    left_batches: Vec<Batch>,
-) -> SourceExecution {
-    let (left_rows, _left_memory) =
-        prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
-    let mut joined = JoinRows::for_join(env)?;
-    let retention = JoinRetentionContext::default();
-    let mut matched_rows = 0usize;
-    let output_budget = spec.row_budget.unwrap_or(usize::MAX);
-    let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
+type LateralScopes = (Option<Arc<BatchRow>>, Option<Arc<BatchRow>>);
+
+/// The enclosing row that the `ON` of a lateral join reads, and the one that
+/// its right side reads.
+fn lateral_scopes(
+    env: &SourceExecutionEnv<'_>,
+    spec: &JoinExecutionSpec<'_>,
+) -> Result<LateralScopes, QueryError> {
     // Inside a correlated subquery the `ON` may read the enclosing row, exactly as the
     // `WHERE` does once the source rows carry their outer scope.
     let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
@@ -403,6 +406,24 @@ fn execute_lateral_join<'a>(
     } else {
         outer_scope.clone()
     };
+    Ok((outer_scope, preceding_scope))
+}
+
+fn execute_lateral_join<'a>(
+    env: &'a SourceExecutionEnv<'a>,
+    spec: &'a JoinExecutionSpec<'a>,
+    cte_context: &'a mut CteContext,
+    left_batches: Vec<Batch>,
+    on_search: Option<&'a filter::SearchContext>,
+) -> SourceExecution {
+    let (left_rows, _left_memory) =
+        prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
+    let mut joined = JoinRows::for_join(env)?;
+    let retention = JoinRetentionContext::default();
+    let mut matched_rows = 0usize;
+    let output_budget = spec.row_budget.unwrap_or(usize::MAX);
+    let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
+    let (outer_scope, preceding_scope) = lateral_scopes(env, spec)?;
 
     let subqueries = Subqueries::of(spec.source, [spec.on]);
     'left: for left_row in &left_rows {
@@ -461,6 +482,7 @@ fn execute_lateral_join<'a>(
                     subqueries: &subqueries,
                     ctes: cte_context,
                     outer_scope: outer_scope.as_ref(),
+                    search: on_search,
                 });
                 let passes = matches!(spec.kind, JoinKind::Cross)
                     || evaluate_scoped_join_on(env, context, &mut combined, spec.on)?;
@@ -515,6 +537,8 @@ struct JoinPredicateContext<'a> {
     subqueries: &'a Subqueries<'a>,
     ctes: &'a CteContext,
     outer_scope: Option<&'a Arc<BatchRow>>,
+    /// The search settings of the columns that the condition searches.
+    search: Option<&'a filter::SearchContext>,
 }
 
 fn owned_predicate_scope(
@@ -588,6 +612,7 @@ pub(super) fn left_terms_pass(
                 subqueries: &Subqueries::of(context.0, []),
                 ctes: context.1,
                 outer_scope: None,
+                search: None,
             }),
             row,
             term,
@@ -615,7 +640,7 @@ fn evaluate_join_on(
             context.subqueries,
             row,
             on,
-            None,
+            context.search,
         )? {
             Value::Bool(value) => Ok(value),
             Value::Null => Ok(false),
@@ -628,7 +653,7 @@ fn evaluate_join_on(
         row,
         on,
         env.params,
-        None,
+        context.and_then(|context| context.search),
         env.user_functions,
         None,
         env.session,

@@ -230,6 +230,7 @@ impl SearchContext {
         let (Some(context), Some(field)) = (context, field) else {
             return Self::resolve_uncached(input, &analyzer, &DocumentVocabulary(document));
         };
+        let context = context.of_field(field);
         let key = (field.to_owned(), input.text.clone());
         if let Ok(cache) = context.prepared_queries.0.lock() {
             if let Some(found) = cache.get(&key) {

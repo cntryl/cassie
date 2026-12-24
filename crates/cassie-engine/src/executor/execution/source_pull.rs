@@ -233,9 +233,8 @@ impl<'a> Cursor<'a> {
         }
         let search = SearchFields::for_plan(&plan, env.params);
         if ordinary(&plan, &search) {
-            let snippet =
-                super::source_search_context::snippet_context(env.cassie, &plan, &search)?
-                    .map(Box::new);
+            let snippet = super::source_search_context::snippet_context(env, &plan, ctes, &search)?
+                .map(Box::new);
             let outer = if *lateral { outer } else { None };
             if let Some(row) = outer {
                 memory.try_grow(cassie_runtime::memory::retained::add(
@@ -592,7 +591,7 @@ pub(super) fn try_execute(
         columns: columns.as_ref(),
         ..*env
     };
-    let snippet = super::source_search_context::snippet_context(env.cassie, plan, &search)?;
+    let snippet = super::source_search_context::snippet_context(env, plan, ctes, &search)?;
     let mut cursor = Cursor::open(
         env,
         &plan.source,

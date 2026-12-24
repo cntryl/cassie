@@ -431,3 +431,9 @@ mod join_whole_rows;
 
 #[path = "sql_queries/types/arrays/jsonb_elements.rs"]
 mod array_jsonb_elements;
+
+#[path = "sql_queries/types/temporal/array_element_zones.rs"]
+mod array_element_zones;
+
+#[path = "sql_queries/types/arrays/element_concatenation.rs"]
+mod array_element_concatenation;

@@ -14,6 +14,7 @@ pub(super) fn cast_source_type(
         return types.expression_type(expr).filter(|source| {
             matches!(source, DataType::Array(_))
                 && (source == target
+                    || crate::executor::filter::temporal::arrays::converts(source, target)
                     || matches!(
                         element.as_ref(),
                         DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }

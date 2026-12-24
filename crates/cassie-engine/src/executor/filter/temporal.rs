@@ -2,6 +2,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+#[path = "temporal_arrays.rs"]
+pub(crate) mod arrays;
+
 use super::{BinaryOp, EvalContext, QueryError, ScalarValue};
 use crate::types::extended::temporal::ops::{self, ArithmeticOp, Number, Operand, Outcome};
 use crate::types::extended::temporal::TemporalSession;

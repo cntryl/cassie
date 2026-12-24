@@ -323,6 +323,15 @@ impl Fold<'_, '_> {
         else {
             return Ok(None);
         };
+        // `jsonb[] || jsonb` appends an element to the array.
+        if args.iter().any(|argument| {
+            matches!(
+                binder::parameter_data_type_for_oid(argument.oid),
+                Some(crate::types::DataType::Array(_))
+            )
+        }) {
+            return Ok(None);
+        }
         // `text || jsonb` concatenates text.
         if args.iter().any(|argument| is_text_oid(argument.oid)) {
             return Ok(None);
@@ -577,7 +586,11 @@ impl Fold<'_, '_> {
                 crate::types::DataType::Array(inner) => *inner,
                 kind => kind,
             };
-            let Some(common) = cassie_binder::conditional::common_case_type(element, kind) else {
+            // `timestamptz[] || timestamp` is a `timestamptz[]`.
+            let Some(common) =
+                crate::executor::filter::temporal::arrays::common_type(&element, &kind)
+                    .or_else(|| cassie_binder::conditional::common_case_type(element, kind))
+            else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };

@@ -466,7 +466,11 @@ fn concat_operand_family(
     if expr_contains_parameters(left) || expr_contains_parameters(right) {
         return Ok(None);
     }
-    if left_family == Some(OperandFamily::Json) || right_family == Some(OperandFamily::Json) {
+    let is_array = |kind: Option<&DataType>| matches!(kind, Some(DataType::Array(_)));
+    if (left_family == Some(OperandFamily::Json) || right_family == Some(OperandFamily::Json))
+        && !is_array(left_type)
+        && !is_array(right_type)
+    {
         let json_or_null_or_literal = |expr: &Expr, family: Option<OperandFamily>| {
             family == Some(OperandFamily::Json)
                 || family.is_none()
@@ -498,17 +502,10 @@ fn concat_operand_family(
         let scalar_compatible =
             |array_element: &DataType, scalar: Option<&DataType>, expression: &Expr| {
                 matches!(expression, Expr::StringLiteral(_) | Expr::Null)
-                    || scalar.is_some_and(|scalar| {
-                        scalar == array_element
-                            || crate::types::extended::numeric_types::common(scalar, array_element)
-                                .is_some()
-                    })
+                    || scalar.is_some_and(|scalar| joinable_elements(scalar, array_element))
             };
         let compatible = match (left_element, right_element) {
-            (Some(left), Some(right)) => {
-                left == right
-                    || crate::types::extended::numeric_types::common(left, right).is_some()
-            }
+            (Some(left), Some(right)) => joinable_elements(left, right),
             (Some(element), None) => scalar_compatible(element, right_type, right),
             (None, Some(element)) => scalar_compatible(element, left_type, left),
             (None, None) => false,
@@ -538,6 +535,20 @@ fn concat_operand_family(
         ));
     }
     Ok(Some(OperandFamily::Text))
+}
+
+/// Whether arrays of the two element types join. `CHAR(n)` pads its values, so
+/// it joins only with itself.
+fn joinable_elements(left: &DataType, right: &DataType) -> bool {
+    let string = |kind: &DataType| {
+        matches!(
+            kind.flattened(),
+            DataType::Text | DataType::Varchar { .. } | DataType::Name
+        )
+    };
+    left == right
+        || crate::types::extended::numeric_types::common(left, right).is_some()
+        || (string(left) && string(right))
 }
 
 fn validate_typed_string_comparison(

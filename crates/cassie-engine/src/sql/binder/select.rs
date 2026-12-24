@@ -5,8 +5,8 @@ use super::{
     validate_expression_in_scope, validate_expression_operand_families,
     validate_expression_references, validate_functions, validate_order_by_references,
     validate_projection_references, validate_select_operand_families, virtual_views,
-    BindingContext, Catalog, CteQuery, CteScope, DataType, FieldSchema, HashMap, HashSet,
-    QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
+    BindingContext, Catalog, CteQuery, CteScope, DataType, HashMap, HashSet, QuerySource,
+    QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
 use crate::sql::ast::{Expr, JoinKind, TableSampleMethod};
@@ -211,19 +211,11 @@ pub(super) fn validate_recursive_cte_shape(
     );
     let outer_schemas = outer_scope
         .iter()
-        .map(|(name, aliases)| {
+        .map(|(name, binding)| {
             (
                 name.clone(),
                 Schema {
-                    fields: aliases
-                        .visible
-                        .iter()
-                        .map(|alias| FieldSchema {
-                            name: alias.clone(),
-                            data_type: DataType::Null,
-                            nullable: true,
-                        })
-                        .collect(),
+                    fields: binding.row_fields.clone(),
                 },
             )
         })

@@ -279,9 +279,9 @@ const WIDE_ROWS: u16 = 96;
 const WIDE_DIMENSIONS: usize = 256;
 const WIDE_BUDGET: usize = 512 * 1024;
 
-/// A table of rows that all match `alpha`, farther from the query vector the
-/// higher their number. Every second row is kept.
-fn create_wide_table(cassie: &Cassie, session: &CassieSession) {
+/// A table of rows that all have the text `body`, farther from the query vector
+/// the higher their number. Every second row is kept.
+fn create_wide_table(cassie: &Cassie, session: &CassieSession, body: &str) {
     run(
         cassie,
         session,
@@ -296,7 +296,7 @@ fn create_wide_table(cassie: &Cassie, session: &CassieSession) {
             let status = if number % 2 == 0 { "keep" } else { "skip" };
             (
                 Some(format!("w{number:03}")),
-                json!({"body": "alpha word", "embedding": embedding, "status": status}),
+                json!({"body": body, "embedding": embedding, "status": status}),
             )
         })
         .collect();
@@ -304,10 +304,13 @@ fn create_wide_table(cassie: &Cassie, session: &CassieSession) {
         .midge
         .put_fresh_documents(&collection, documents)
         .expect("seed rows");
-    // The index is built below the statement budget.
+}
+
+/// The index is built below the statement budget.
+fn index_wide_table(cassie: &Cassie) {
     let fulltext = IndexMeta {
         definition_semantics_version: 0,
-        collection,
+        collection: support_sql::canonical_test_collection(cassie, "wide"),
         name: "wide_body".to_owned(),
         field: "body".to_owned(),
         fields: vec!["body".to_owned()],
@@ -322,31 +325,103 @@ fn create_wide_table(cassie: &Cassie, session: &CassieSession) {
     cassie.catalog.register_index(fulltext);
 }
 
-#[test]
-fn should_rank_matches_whose_rows_outgrow_the_query_memory_budget() {
-    // Arrange
+/// The wide table without its text index, within `WIDE_BUDGET`.
+fn open_wide(candidate_max: usize, body: &str) -> (Cassie, CassieSession) {
     let mut config = uncached_config();
     config.limits.query_memory_budget_bytes = WIDE_BUDGET;
+    config.limits.adaptive_candidate_max = candidate_max;
     let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
     support_sql::install_vector_extension(&cassie);
     cassie.startup().expect("startup");
     let session = cassie.create_session("root", None);
-    create_wide_table(&cassie, &session);
+    create_wide_table(&cassie, &session, body);
+    (cassie, session)
+}
+
+fn wide_statement(filter: &str) -> String {
     let mut query = vec!["0"; WIDE_DIMENSIONS];
     query[0] = "1";
-    let every_row = format!(
+    format!(
         "SELECT _id, hybrid_score(search_score(body, 'alpha'), \
-         vector_score(embedding, '[{}]')) AS score FROM wide ORDER BY score DESC LIMIT 3",
+         vector_score(embedding, '[{}]')) AS score FROM wide {filter} ORDER BY score DESC LIMIT 3",
         query.join(",")
-    );
-    let kept_rows = every_row.replace("FROM wide", "FROM wide WHERE status = 'keep'");
+    )
+}
+
+#[test]
+fn should_rank_matches_whose_rows_outgrow_the_query_memory_budget() {
+    // Arrange
+    let (cassie, session) = open_wide(100_000, "alpha word");
+    index_wide_table(&cassie);
 
     // Act
-    let all = page(&cassie, &session, &every_row);
-    let kept = page(&cassie, &session, &kept_rows);
+    let all = page(&cassie, &session, &wide_statement(""));
+    let kept = page(&cassie, &session, &wide_statement("WHERE status = 'keep'"));
 
     // Assert
     assert_eq!(ids(&all), ["w001", "w002", "w003"]);
     assert_eq!(ids(&kept), ["w002", "w004", "w006"]);
     assert_eq!(hybrid_counter(&cassie, "row_scan_fallback_total"), 0);
+}
+
+#[test]
+fn should_scan_the_rows_over_the_candidate_cap_within_the_query_memory_budget() {
+    // Arrange
+    let (within, within_session) = open_wide(100_000, "alpha word");
+    index_wide_table(&within);
+    let (over, over_session) = open_wide(8, "alpha word");
+    index_wide_table(&over);
+
+    for filter in ["", "WHERE status = 'keep'", "WHERE search(body, 'alpha')"] {
+        let statement = wide_statement(filter);
+        let expected = page(&within, &within_session, &statement);
+
+        // Act
+        let actual = page(&over, &over_session, &statement);
+
+        // Assert
+        assert_same_page(&actual, &expected, filter);
+        let plan = analyzed(&over, &over_session, &statement);
+        assert!(plan.contains("hybrid_fallback=candidate-budget"), "{plan}");
+    }
+}
+
+#[test]
+fn should_scan_the_rows_without_a_text_index_within_the_query_memory_budget() {
+    // Arrange
+    let (indexed, indexed_session) = open_wide(100_000, "alpha word");
+    index_wide_table(&indexed);
+    let (plain, plain_session) = open_wide(100_000, "alpha word");
+
+    for filter in ["", "WHERE status = 'keep'"] {
+        let statement = wide_statement(filter);
+        let expected = page(&indexed, &indexed_session, &statement);
+
+        // Act
+        let actual = page(&plain, &plain_session, &statement);
+
+        // Assert
+        assert_same_page(&actual, &expected, filter);
+    }
+}
+
+#[test]
+fn should_scan_the_rows_when_the_postings_outgrow_the_query_memory_budget() {
+    // Arrange
+    let words = (0..200).map(|word| format!("word{word:03}"));
+    let body = std::iter::once("alpha".to_owned())
+        .chain(words)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (cassie, session) = open_wide(100_000, &body);
+    index_wide_table(&cassie);
+    let statement = wide_statement("");
+
+    // Act
+    let actual = page(&cassie, &session, &statement);
+    let plan = analyzed(&cassie, &session, &statement);
+
+    // Assert
+    assert_eq!(ids(&actual), ["w001", "w002", "w003"]);
+    assert!(plan.contains("hybrid_fallback=candidate-budget"), "{plan}");
 }

@@ -186,4 +186,7 @@ fn should_open_a_data_directory_that_holds_a_key_between_incomparable_types() {
 
     // Assert
     assert_eq!(results, [Ok(1), Ok(0), Ok(0)]);
+    drop(session);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(&path);
 }

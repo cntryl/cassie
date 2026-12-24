@@ -365,3 +365,6 @@ mod keyword_boundaries;
 
 #[path = "sql_queries/joins/star_order.rs"]
 mod join_star_order;
+
+#[path = "sql_queries/types/temporal/session_zone_forms.rs"]
+mod session_zone_forms;

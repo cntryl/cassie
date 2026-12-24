@@ -45,6 +45,8 @@ mod fulltext_query_paths;
 mod fulltext_query_support;
 #[path = "search/retrieval/fulltext_query_syntax.rs"]
 mod fulltext_query_syntax;
+#[path = "search/retrieval/fulltext_quoted_names.rs"]
+mod fulltext_quoted_names;
 #[path = "search/retrieval/fulltext_score_bounds.rs"]
 mod fulltext_score_bounds;
 #[path = "search/retrieval/fulltext_stemming.rs"]

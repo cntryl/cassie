@@ -425,3 +425,79 @@ fn should_scan_the_rows_when_the_postings_outgrow_the_query_memory_budget() {
     assert_eq!(ids(&actual), ["w001", "w002", "w003"]);
     assert!(plan.contains("hybrid_fallback=candidate-budget"), "{plan}");
 }
+
+/// The rows of the corpus in `plain` and, under names that need quotes, in
+/// `quoted`.
+fn create_quoted_table(cassie: &Cassie, session: &CassieSession) {
+    let rows = corpus();
+    create_table(cassie, session, "plain", &rows, None);
+    run(
+        cassie,
+        session,
+        "CREATE TABLE quoted (\"Body\" TEXT, \"e.mbedding\" VECTOR(2), \"Status\" TEXT)",
+    );
+    let documents = rows
+        .iter()
+        .map(|row| {
+            (
+                Some(row.id.clone()),
+                json!({"Body": row.body, "e.mbedding": row.embedding, "Status": row.status}),
+            )
+        })
+        .collect();
+    cassie
+        .midge
+        .put_fresh_documents(
+            &support_sql::canonical_test_collection(cassie, "quoted"),
+            documents,
+        )
+        .expect("seed rows");
+}
+
+/// `statement` for the table `quoted`.
+fn quoted(statement: &str) -> String {
+    statement
+        .replace("plain", "quoted")
+        .replace("body", "\"Body\"")
+        .replace("embedding", "\"e.mbedding\"")
+        .replace("status", "\"Status\"")
+}
+
+#[test]
+fn should_rank_columns_whose_names_need_quotes_as_plain_ones() {
+    // Arrange
+    let mut config = uncached_config();
+    config.limits.adaptive_candidate_max = 2;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+    support_sql::install_vector_extension(&cassie);
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    create_quoted_table(&cassie, &session);
+
+    for index in ["", "CREATE INDEX plain_text ON plain USING fulltext (body)"] {
+        if !index.is_empty() {
+            run(&cassie, &session, index);
+            run(&cassie, &session, &quoted(index));
+        }
+        for own_rows in [false, true] {
+            run(&cassie, &session, "BEGIN");
+            if own_rows {
+                let update = "UPDATE plain SET status = 'keep' WHERE body = 'alpha alpha alpha'";
+                run(&cassie, &session, update);
+                run(&cassie, &session, &quoted(update));
+            }
+            for filter in FILTERS {
+                let statement = statement("plain", filter, 2);
+                let expected = page(&cassie, &session, &statement);
+
+                // Act
+                let actual = page(&cassie, &session, &quoted(&statement));
+
+                // Assert
+                assert_eq!(expected.len(), 2, "{filter}");
+                assert_same_page(&actual, &expected, &format!("{index} {own_rows} {filter}"));
+            }
+            run(&cassie, &session, "ROLLBACK");
+        }
+    }
+}

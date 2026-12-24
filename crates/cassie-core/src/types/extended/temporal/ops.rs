@@ -404,7 +404,7 @@ mod tests {
     use super::{arithmetic, compare, ArithmeticOp, Number, Operand, Outcome};
     use crate::types::extended::temporal::{
         parse_date, parse_interval, parse_timestamp, parse_timestamptz, zone::lookup_zone,
-        TemporalSession,
+        Interval, TemporalSession, TimeTz,
     };
     use crate::types::typed::TypedValue;
 
@@ -481,5 +481,37 @@ mod tests {
 
         // Assert
         assert_eq!(ordering, Some(std::cmp::Ordering::Equal));
+    }
+
+    #[test]
+    fn should_compare_a_time_with_an_interval() {
+        // Arrange
+        let session = session();
+        let ten = TypedValue::Time(36_000_000_000);
+        let zoned = TypedValue::TimeTz(TimeTz {
+            time: 36_000_000_000,
+            zone: 0,
+        });
+        let hours = |count: i64| TypedValue::Interval(Interval::new(0, 0, count * 3_600_000_000));
+        let day = TypedValue::Interval(Interval::new(0, 1, 0));
+
+        // Act
+        let orderings = [
+            compare(&ten, &hours(10), &session),
+            compare(&ten, &hours(-1), &session),
+            compare(&day, &ten, &session),
+            compare(&zoned, &hours(10), &session),
+        ];
+
+        // Assert
+        assert_eq!(
+            orderings,
+            [
+                Some(std::cmp::Ordering::Equal),
+                Some(std::cmp::Ordering::Greater),
+                Some(std::cmp::Ordering::Greater),
+                None,
+            ]
+        );
     }
 }

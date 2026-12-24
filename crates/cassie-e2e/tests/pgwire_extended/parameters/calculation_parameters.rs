@@ -450,6 +450,42 @@ const REUSED_ELSEWHERE: [Case; 6] = [
     ),
 ];
 
+/// The calculation comes first and makes the parameter an interval, which a
+/// `TIME` compares with as an interval.
+const REUSED_BESIDE_TIME: [Case; 5] = [
+    (
+        "SELECT id FROM h WHERE tm BETWEEN $1 - interval '1 hour' AND $1 ORDER BY id",
+        &["03:00:00"],
+        &[INTERVAL],
+        "2",
+    ),
+    (
+        "SELECT id FROM h WHERE tm BETWEEN $1 - interval '2 hours' AND $1 ORDER BY id",
+        &["1 day"],
+        &[INTERVAL],
+        "3",
+    ),
+    (
+        "SELECT id FROM h WHERE tm NOT BETWEEN $1 - interval '1 hour' AND $1 ORDER BY id",
+        &["03:00:00"],
+        &[INTERVAL],
+        "1|3",
+    ),
+    (
+        "SELECT id FROM h WHERE tm IN ($1 - interval '90 minutes', $1) ORDER BY id",
+        &["02:30:00"],
+        &[INTERVAL],
+        "1|2",
+    ),
+    (
+        "SELECT CASE tm WHEN $1 - interval '90 minutes' THEN 'before' WHEN $1 THEN 'same' \
+         ELSE 'other' END FROM h ORDER BY id",
+        &["02:30:00"],
+        &[INTERVAL],
+        "before|same|other",
+    ),
+];
+
 const REUSED_WRITES: [Case; 2] = [
     (
         "DELETE FROM h WHERE d BETWEEN $1 AND $1 + interval '7 days'",
@@ -568,6 +604,18 @@ fn should_keep_the_type_that_an_earlier_branch_gives_a_parameter() {
 fn should_type_a_parameter_used_again_in_a_list_or_another_condition() {
     // Arrange
     let cases: &'static [Case] = &REUSED_ELSEWHERE;
+
+    // Act
+    let outcomes = read(cases);
+
+    // Assert
+    assert_eq!(outcomes, expected(cases));
+}
+
+#[test]
+fn should_compare_a_time_with_a_parameter_that_a_calculation_types() {
+    // Arrange
+    let cases: &'static [Case] = &REUSED_BESIDE_TIME;
 
     // Act
     let outcomes = read(cases);

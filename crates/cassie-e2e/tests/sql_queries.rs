@@ -81,6 +81,8 @@ mod integration_sql_aggregates;
 // Formerly tests/integration_sql_ctes.rs.
 #[path = "sql_queries/ctes/semantics.rs"]
 mod integration_sql_ctes;
+#[path = "sql_queries/ctes/later_query_results.rs"]
+mod later_with_query_results;
 
 // Formerly tests/integration_sql_explain.rs.
 #[path = "sql_queries/planning/explain.rs"]

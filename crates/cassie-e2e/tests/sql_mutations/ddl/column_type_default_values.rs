@@ -607,6 +607,44 @@ fn should_convert_a_column_of_a_table_whose_name_needs_quotes() {
 }
 
 #[test]
+fn should_convert_a_column_that_is_named_with_its_table_and_schema() {
+    for table in ["plain", r#""T1""#, r#""t.x""#, r#""t""z""#] {
+        for altered in [table.to_owned(), format!("public.{table}")] {
+            // Arrange
+            let fixture = fixture("type-default-qualified");
+            for sql in [
+                format!("CREATE TABLE {table} (id INT, a FLOAT8, b FLOAT8, c FLOAT8)"),
+                format!("INSERT INTO {table} VALUES (1, '1e300', '1e300', '1e300')"),
+            ] {
+                run(&fixture, &sql);
+            }
+
+            // Act
+            for (column, qualifier) in [
+                ("a", String::new()),
+                ("b", format!("{table}.")),
+                ("c", format!("public.{table}.")),
+            ] {
+                run(
+                    &fixture,
+                    &format!(
+                        "ALTER TABLE {altered} ALTER COLUMN {column} TYPE TEXT \
+                         USING {qualifier}{column}::text"
+                    ),
+                );
+            }
+
+            // Assert
+            assert_eq!(
+                fixture.rows(&format!("SELECT a, b, c FROM {table}")),
+                vec![vec![Value::String("1e+300".to_owned()); 3]],
+                "ALTER TABLE {altered}"
+            );
+        }
+    }
+}
+
+#[test]
 fn should_refuse_a_type_without_an_assignment_cast_for_a_name_in_quotes() {
     // Arrange
     let fixture = fixture("type-default-quoted-refused");

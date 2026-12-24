@@ -291,13 +291,19 @@ fn should_finish_a_vector_index_once_its_rows_hold_their_embeddings() {
         &cancellation,
     );
     let next = outcome(&fixture, "CREATE INDEX o_v ON o (v)");
-    let index = fixture
-        .rows("SELECT indexname FROM pg_catalog.pg_indexes WHERE indexname = 'docs_v'")
+    let embedded = fixture
+        .rows("SELECT id FROM docs WHERE embedding IS NOT NULL")
         .len();
+    // The PostgreSQL catalogs list no index of this Cassie method.
+    let index = [
+        outcome(&fixture, "CREATE INDEX docs_v ON o (v)"),
+        outcome(&fixture, "DROP INDEX docs_v"),
+    ];
 
     // Assert
     assert_eq!(next, "ok");
-    assert_eq!(index, 1, "{:?}", build.err());
+    assert_eq!(embedded, 1, "{:?}", build.err());
+    assert_eq!(index, ["42P07", "ok"], "{:?}", build.err());
 }
 
 #[test]

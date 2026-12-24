@@ -444,7 +444,7 @@ impl Cassie {
     /// `NOT NULL` and `CHECK` of one row whose columns have the types of
     /// `schema`, for a caller that already holds the schema.
     pub(crate) fn validate_row_constraints_in(
-        schema: Option<&crate::catalog::CollectionSchema>,
+        schema: Option<&cassie_catalog::CollectionSchema>,
         collection: &str,
         payload: &serde_json::Value,
         constraints: &[FieldConstraint],

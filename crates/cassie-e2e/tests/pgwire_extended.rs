@@ -77,6 +77,9 @@ mod with_query_privileges;
 #[path = "pgwire_extended/security/role_names.rs"]
 mod role_names;
 
+#[path = "pgwire_extended/security/prepare_privileges.rs"]
+mod prepare_privileges;
+
 #[path = "pgwire_extended/protocol/statement_visibility.rs"]
 mod statement_visibility;
 

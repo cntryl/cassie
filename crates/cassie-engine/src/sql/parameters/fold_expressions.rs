@@ -4,6 +4,11 @@ use super::check_controls;
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
 
+/// A type of the text family, which `||` joins with a value of any type.
+const fn is_text_oid(oid: i32) -> bool {
+    matches!(oid, 18 | 19 | 25 | 1042 | 1043)
+}
+
 fn array_subscript_summary(first: Summary, subscripts: &[ast::ArraySubscript]) -> Summary {
     let Some(mut data_type) = binder::parameter_data_type_for_oid(first.oid) else {
         return first;
@@ -301,6 +306,10 @@ impl Fold<'_, '_> {
         else {
             return Ok(None);
         };
+        // `text || jsonb` concatenates text.
+        if args.iter().any(|argument| is_text_oid(argument.oid)) {
+            return Ok(None);
+        }
         if args
             .iter()
             .any(|argument| !matches!(argument.oid, 0 | 705) && argument.oid != json_oid)
@@ -474,7 +483,7 @@ impl Fold<'_, '_> {
             }
             if args
                 .iter()
-                .all(|argument| !matches!(argument.oid, 0 | 705 | 25 | 1043))
+                .all(|argument| !matches!(argument.oid, 0 | 705) && !is_text_oid(argument.oid))
             {
                 self.occurrences.undefined_function("||", 2, None)?;
             }

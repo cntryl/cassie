@@ -218,3 +218,27 @@ fn should_type_a_parameter_in_the_sources_of_other_writes() {
 
     assert_writes(&cases);
 }
+
+#[test]
+fn should_prepare_merge_as_a_session_statement() {
+    // Arrange
+    let statements = [
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO held VALUES (1, 10)",
+        "PREPARE change AS MERGE INTO held USING (SELECT 1 AS id) s ON s.id = held.id \
+         WHEN MATCHED AND held.id = $1 THEN UPDATE SET v = $2",
+        "EXECUTE change (1, 3)",
+    ];
+
+    // Act
+    let held = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        for statement in statements {
+            session.rows(statement).await;
+        }
+        session.rows("SELECT id, v FROM held").await
+    });
+
+    // Assert
+    assert_eq!(held, rows("1:3"));
+}

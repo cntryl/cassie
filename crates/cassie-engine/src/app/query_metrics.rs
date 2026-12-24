@@ -316,6 +316,17 @@ pub(crate) fn append_explain_analyze(
             ))
         })?;
     }
+    if let Some(page) = controls
+        .ordered_page()
+        .filter(|_| report.ordered_join.is_none())
+    {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " actual_access_path={} actual_fallback_reason={} order_index_entries={} order_rows={}",
+                page.path, page.fallback, page.entries, page.rows
+            ))
+        })?;
+    }
     if let Some(counts) = report.ordered_join {
         plan.try_append(controls, |allocation| {
             allocation.format(format_args!(

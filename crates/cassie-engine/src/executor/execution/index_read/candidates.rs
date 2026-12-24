@@ -351,6 +351,7 @@ impl<'a> CandidateSearch<'a> {
                     Ok::<_, QueryError>(hits <= most)
                 },
             )?;
+        self.controls.record_page_entries(hits);
         found.memory.push(memory);
         Ok(hits <= most)
     }

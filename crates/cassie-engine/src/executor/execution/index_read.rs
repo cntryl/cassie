@@ -141,6 +141,11 @@ fn execute_scalar_spec(
     }
 
     record_scalar_index_read_path(cassie, spec, visited);
+    if spec.path == ScalarIndexPlanPath::OrderedBoundedScan {
+        controls.begin_ordered_page();
+        controls.record_page_entries(visited);
+        controls.record_page_path("ordered_bounded_scan", rows.len(), "none");
+    }
 
     let access_plan = cassie_planner::physical::partial_index::access_plan(plan, &spec.index);
     let plan = access_plan.as_ref();
@@ -367,7 +372,9 @@ fn selected_scalar_spec(
             .is_some_and(|filter| serde_json::to_string(filter).is_ok_and(|s| s != predicate))
     });
     let timestamp_fields = if use_for == IndexUse::OrderedJoin || new_partial_conjunct {
-        let Some(fields) = key_order::timestamp_fields(cassie, &index, &shape) else {
+        let Some(fields) =
+            key_order::timestamp_fields(cassie, &index, &shape, use_for == IndexUse::OrderedJoin)
+        else {
             return Ok(None);
         };
         fields

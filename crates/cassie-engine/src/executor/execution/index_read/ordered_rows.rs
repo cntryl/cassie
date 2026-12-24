@@ -23,6 +23,9 @@ use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use crate::types::semantic::SemanticValue;
 use cassie_planner::physical::conditions_on_index;
 
+mod cursor;
+use cursor::Cursor;
+
 /// The rows that are read together at first. More are read each time.
 const FIRST_ROWS: usize = 32;
 
@@ -33,6 +36,8 @@ const PATIENCE: usize = 4;
 /// A scan in the order that a plan asks for.
 struct OrderedScan<'a> {
     searched: &'a SearchedIndex<'a>,
+    /// The matching part of the boundary's tie, before the strict range.
+    ties: Option<ScalarIndexScanRequest>,
     request: ScalarIndexScanRequest,
     /// Whether the index has every row that its bounds allow.
     has_every_row: bool,
@@ -153,21 +158,32 @@ impl Progress {
 }
 
 impl CandidateSearch<'_> {
-    /// Rows among which the first ones of `query` are, when an index leads to
-    /// them soon enough.
+    /// Avoid probing an entire tenant before a cursor whose two ranges already
+    /// give the result in order. Other queries still prefer a small candidate
+    /// set when one is available.
     pub(super) fn first_rows(
         &self,
         query: &FirstRows<'_>,
         conditions: &[Condition<'_>],
+        few: usize,
     ) -> Result<Option<ControlledScalarCandidates>, QueryError> {
+        self.controls.begin_ordered_page();
         let most = self.most.max(FIRST_ROWS * PATIENCE);
-        if query.needed > most || !scan::uses_controlled_row_scan(self.cassie, self.table) {
-            return Ok(None);
+        let ordered =
+            if query.needed <= most && scan::uses_controlled_row_scan(self.cassie, self.table) {
+                self.ordered_scan(query, conditions)?
+            } else {
+                None
+            };
+        if ordered.as_ref().is_none_or(|scan| scan.ties.is_none()) {
+            if let Some(rows) = self.rows_of_all(conditions, &[], few)?.rows() {
+                self.controls
+                    .record_page_path("index_candidates", rows.ids.len(), "none");
+                return Ok(Some(rows));
+            }
         }
-        match self.ordered_scan(query, conditions)? {
-            Some(scan) => self.walk(query, &scan, most),
-            None => Ok(None),
-        }
+        let Some(scan) = ordered else { return Ok(None) };
+        self.walk(query, &scan, most)
     }
 
     /// The name of the index that can lead to the first rows of `query`.
@@ -188,6 +204,7 @@ impl CandidateSearch<'_> {
         conditions: &[Condition<'_>],
     ) -> Result<Option<OrderedScan<'_>>, QueryError> {
         let not_null_fields = self.not_null_fields_given(conditions);
+        let cursor = Cursor::find(self, conditions);
         let mut best: Option<OrderedScan<'_>> = None;
         for searched in &self.indexes {
             let Some(usable) = conditions_on_index(conditions, searched.index) else {
@@ -200,9 +217,17 @@ impl CandidateSearch<'_> {
             let given = (filter.as_ref(), not_null_fields.as_ref());
             for columns in (1..=query.plan.order.len()).rev() {
                 let scan = self.scan_by(query, searched, given, columns)?;
-                let Some(scan) = scan else { continue };
-                let rank =
-                    |scan: &OrderedScan<'_>| (scan.request.equality_prefix.len(), scan.columns);
+                let Some(mut scan) = scan else { continue };
+                if let Some(cursor) = &cursor {
+                    cursor.bound(&mut scan);
+                }
+                let rank = |scan: &OrderedScan<'_>| {
+                    (
+                        scan.ties.is_some(),
+                        scan.request.equality_prefix.len(),
+                        scan.columns,
+                    )
+                };
                 if best.as_ref().is_none_or(|best| rank(&scan) > rank(best)) {
                     best = Some(scan);
                 }
@@ -230,7 +255,9 @@ impl CandidateSearch<'_> {
             },
             covered: false,
             not_null_fields,
-            use_for: IndexUse::Candidates,
+            // An ordered walk needs one complete range. In particular, a
+            // FLOAT zero prefix requires the two probes used by candidates.
+            use_for: IndexUse::Rows,
         };
         let every_row = ProjectedFilteredReadSpec {
             collection: self.table.to_owned(),
@@ -263,6 +290,7 @@ impl CandidateSearch<'_> {
                 .all(is_told_apart_by);
         Ok(is_ordered.then(|| OrderedScan {
             searched,
+            ties: None,
             ties_like_the_table,
             request: ScalarIndexScanRequest {
                 limit: None,
@@ -291,31 +319,56 @@ impl CandidateSearch<'_> {
             is_complete: false,
         };
         let mut memory = self.controls.reserve_query_memory(0)?;
-        self.cassie
-            .midge
-            .visit_prepared_scalar_index_ids_with_staged(
-                prepared,
-                &scan.request,
-                staged.as_ref().map(|staged| staged as &dyn StagedIndexRows),
-                &self.controls.storage_request(),
-                |id| {
-                    memory.try_grow(ControlledScalarCandidates::id_bytes(&id))?;
-                    progress.pending.push(id);
-                    if progress.pending.len() < progress.batch {
-                        return Ok(true);
-                    }
-                    self.look_up(query, scan, &mut progress)?;
-                    progress.batch = progress.next_batch(query.needed, most);
-                    Ok::<_, QueryError>(!progress.is_complete && progress.batch > 0)
-                },
-            )?;
+        for request in scan.ties.iter().chain(std::iter::once(&scan.request)) {
+            let mut visited = 0;
+            let result = self
+                .cassie
+                .midge
+                .visit_prepared_scalar_index_ids_with_staged(
+                    prepared,
+                    request,
+                    staged.as_ref().map(|staged| staged as &dyn StagedIndexRows),
+                    &self.controls.storage_request(),
+                    |id| {
+                        visited += 1;
+                        memory.try_grow(ControlledScalarCandidates::id_bytes(&id))?;
+                        progress.pending.push(id);
+                        if progress.pending.len() < progress.batch {
+                            return Ok(true);
+                        }
+                        self.look_up(query, scan, &mut progress)?;
+                        progress.batch = progress.next_batch(query.needed, most);
+                        Ok::<_, QueryError>(!progress.is_complete && progress.batch > 0)
+                    },
+                );
+            self.controls.record_page_entries(visited);
+            result?;
+            if progress.is_complete || progress.batch == 0 {
+                break;
+            }
+        }
         let is_at_the_end = progress.batch > 0 && !progress.is_complete;
         if is_at_the_end {
             self.look_up(query, scan, &mut progress)?;
             progress.is_complete |= scan.has_every_row;
         }
+        if !progress.is_complete {
+            self.controls.record_page_path(
+                "collection_scan",
+                progress.read,
+                "ordered_walk_exhausted",
+            );
+            return Ok(None);
+        }
+        self.controls
+            .record_page_path("ordered_bounded_scan", progress.read, "none");
+        self.cassie.runtime.record_read_path_ordered_bounded_scan(
+            self.table,
+            progress.read,
+            &scan.searched.index.name,
+        );
         progress.passing.memory.push(memory);
-        Ok(progress.is_complete.then_some(progress.passing))
+        Ok(Some(progress.passing))
     }
 
     /// Applies the filter to the pending rows.

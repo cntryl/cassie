@@ -758,7 +758,7 @@ fn reads_a_row(expression: &Expr) -> bool {
     ) || expression.any_child(reads_a_row)
 }
 
-fn reversed(op: &BinaryOp) -> Option<BinaryOp> {
+pub(super) fn reversed(op: &BinaryOp) -> Option<BinaryOp> {
     Some(match op {
         BinaryOp::Eq | BinaryOp::IsNotDistinctFrom => op.clone(),
         BinaryOp::Lt => BinaryOp::Gt,

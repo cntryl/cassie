@@ -45,11 +45,10 @@ impl Relation {
 }
 
 /// A statement whose names are read.
-#[derive(Clone, Copy)]
 pub(super) enum Write<'a> {
-    Update(&'a UpdateStatement),
-    Delete(&'a DeleteStatement),
-    Merge(&'a MergeStatement),
+    Update(&'a mut UpdateStatement),
+    Delete(&'a mut DeleteStatement),
+    Merge(&'a mut MergeStatement),
 }
 
 /// The rows a clause reads.
@@ -77,7 +76,7 @@ impl Reach {
 
 /// One column reference of a write.
 struct Reference<'a> {
-    name: &'a str,
+    name: &'a mut String,
     reach: Reach,
     /// The `FROM` items of the subqueries around it.
     inner: &'a [String],
@@ -85,7 +84,7 @@ struct Reference<'a> {
     nested: bool,
 }
 
-type Visit<'v> = dyn FnMut(&Reference<'_>) -> Result<(), CassieError> + 'v;
+type Visit<'v> = dyn FnMut(&mut Reference<'_>) -> Result<(), CassieError> + 'v;
 
 struct Walker<'w, 'v> {
     reach: Reach,
@@ -98,63 +97,63 @@ impl Walker<'_, '_> {
     fn write(&mut self, write: Write<'_>) -> Result<(), CassieError> {
         match write {
             Write::Update(statement) => {
-                self.assignments(&statement.assignments, &statement.row_subqueries)?;
-                for target in &statement.array_targets {
-                    for subscript in &target.subscripts {
+                self.assignments(&mut statement.assignments, &mut statement.row_subqueries)?;
+                for target in &mut statement.array_targets {
+                    for subscript in &mut target.subscripts {
                         self.subscript(subscript)?;
                     }
                 }
-                self.optional(statement.filter.as_ref())?;
-                self.returning(&statement.returning)
+                self.optional(statement.filter.as_mut())?;
+                self.returning(&mut statement.returning)
             }
             Write::Delete(statement) => {
-                self.optional(statement.filter.as_ref())?;
-                self.returning(&statement.returning)
+                self.optional(statement.filter.as_mut())?;
+                self.returning(&mut statement.returning)
             }
             Write::Merge(statement) => self.merge(statement),
         }
     }
 
-    fn merge(&mut self, statement: &MergeStatement) -> Result<(), CassieError> {
-        self.expr(&statement.on)?;
-        for clause in &statement.clauses {
+    fn merge(&mut self, statement: &mut MergeStatement) -> Result<(), CassieError> {
+        self.expr(&mut statement.on)?;
+        for clause in &mut statement.clauses {
             self.reach = match clause.kind {
                 MergeMatch::Matched => Reach::Joined,
                 MergeMatch::NotMatchedBySource => Reach::Target,
                 MergeMatch::NotMatchedByTarget => Reach::Source,
             };
-            self.optional(clause.condition.as_ref())?;
-            match &clause.action {
+            self.optional(clause.condition.as_mut())?;
+            match &mut clause.action {
                 MergeAction::Update {
                     assignments,
                     row_subqueries,
                 } => self.assignments(assignments, row_subqueries)?,
                 MergeAction::Insert { values, .. } => {
-                    for value in values.iter().flatten() {
+                    for value in values.iter_mut().flatten() {
                         self.expr(value)?;
                     }
                 }
                 MergeAction::Delete | MergeAction::DoNothing => {}
             }
         }
-        self.returning(&statement.returning)
+        self.returning(&mut statement.returning)
     }
 
     fn assignments(
         &mut self,
-        assignments: &[(String, Expr)],
-        row_subqueries: &[RowSubqueryAssignment],
+        assignments: &mut [(String, Expr)],
+        row_subqueries: &mut [RowSubqueryAssignment],
     ) -> Result<(), CassieError> {
         for (_, value) in assignments {
             self.expr(value)?;
         }
         for assignment in row_subqueries {
-            self.query(&assignment.query)?;
+            self.query(&mut assignment.query)?;
         }
         Ok(())
     }
 
-    fn returning(&mut self, returning: &[SelectItem]) -> Result<(), CassieError> {
+    fn returning(&mut self, returning: &mut [SelectItem]) -> Result<(), CassieError> {
         self.reach = Reach::Returning;
         for item in returning {
             self.item(item)?;
@@ -162,8 +161,8 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    fn name(&mut self, name: &str) -> Result<(), CassieError> {
-        (self.visit)(&Reference {
+    fn name(&mut self, name: &mut String) -> Result<(), CassieError> {
+        (self.visit)(&mut Reference {
             name,
             reach: self.reach,
             inner: &self.inner,
@@ -171,36 +170,36 @@ impl Walker<'_, '_> {
         })
     }
 
-    fn expr(&mut self, expr: &Expr) -> Result<(), CassieError> {
+    fn expr(&mut self, expr: &mut Expr) -> Result<(), CassieError> {
         if let Expr::Column(name) = expr {
             return self.name(name);
         }
-        if let Some(statement) = expr.subquery_statement() {
+        if let Some(statement) = expr.subquery_statement_mut() {
             self.query(statement)?;
         }
-        expr.try_visit_children(|child| self.expr(child))
+        expr.try_visit_children_mut(|child| self.expr(child))
     }
 
-    fn optional(&mut self, expr: Option<&Expr>) -> Result<(), CassieError> {
+    fn optional(&mut self, expr: Option<&mut Expr>) -> Result<(), CassieError> {
         expr.map_or(Ok(()), |expr| self.expr(expr))
     }
 
-    fn subscript(&mut self, subscript: &ArraySubscript) -> Result<(), CassieError> {
+    fn subscript(&mut self, subscript: &mut ArraySubscript) -> Result<(), CassieError> {
         match subscript {
             ArraySubscript::Index(index) => self.expr(index),
             ArraySubscript::Slice { lower, upper } => {
-                self.optional(lower.as_ref())?;
-                self.optional(upper.as_ref())
+                self.optional(lower.as_mut())?;
+                self.optional(upper.as_mut())
             }
         }
     }
 
-    fn item(&mut self, item: &SelectItem) -> Result<(), CassieError> {
+    fn item(&mut self, item: &mut SelectItem) -> Result<(), CassieError> {
         match item {
             SelectItem::Wildcard => Ok(()),
             SelectItem::Column { name, .. } => self.name(name),
             SelectItem::Function { function, .. } => {
-                for expr in function.expressions() {
+                for expr in function.expressions_mut() {
                     self.expr(expr)?;
                 }
                 Ok(())
@@ -209,10 +208,10 @@ impl Walker<'_, '_> {
             SelectItem::WindowFunction { function, .. } => {
                 for expr in function
                     .args
-                    .iter()
-                    .chain(function.filter.as_deref())
-                    .chain(&function.partition_by)
-                    .chain(function.order_by.iter().map(|order| &order.expr))
+                    .iter_mut()
+                    .chain(function.filter.as_deref_mut())
+                    .chain(&mut function.partition_by)
+                    .chain(function.order_by.iter_mut().map(|order| &mut order.expr))
                 {
                     self.expr(expr)?;
                 }
@@ -221,23 +220,23 @@ impl Walker<'_, '_> {
         }
     }
 
-    fn query(&mut self, statement: &ParsedStatement) -> Result<(), CassieError> {
-        match &statement.statement {
+    fn query(&mut self, statement: &mut ParsedStatement) -> Result<(), CassieError> {
+        match &mut statement.statement {
             QueryStatement::Select(select) => self.nested(select),
             _ => Ok(()),
         }
     }
 
-    fn nested(&mut self, select: &SelectStatement) -> Result<(), CassieError> {
+    fn nested(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
         self.depth += 1;
         let walked = self.select(select);
         self.depth -= 1;
         walked
     }
 
-    fn select(&mut self, select: &SelectStatement) -> Result<(), CassieError> {
-        for cte in &select.ctes {
-            match &cte.query {
+    fn select(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
+        for cte in &mut select.ctes {
+            match &mut cte.query {
                 CteQuery::Simple(query) => self.query(query)?,
                 CteQuery::Recursive {
                     base, recursive, ..
@@ -254,34 +253,34 @@ impl Walker<'_, '_> {
         walked?;
         select
             .set
-            .as_ref()
-            .map_or(Ok(()), |set| self.select(&set.right))
+            .as_mut()
+            .map_or(Ok(()), |set| self.select(&mut set.right))
     }
 
-    fn clauses(&mut self, select: &SelectStatement) -> Result<(), CassieError> {
-        self.source(&select.source)?;
-        for item in &select.projection {
+    fn clauses(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
+        self.source(&mut select.source)?;
+        for item in &mut select.projection {
             self.item(item)?;
         }
         for expr in select
             .distinct_on
-            .iter()
-            .chain(&select.filter)
-            .chain(&select.group_by)
-            .chain(&select.having)
-            .chain(select.order.iter().map(|order| &order.expr))
-            .chain(&select.limit)
-            .chain(&select.offset)
+            .iter_mut()
+            .chain(&mut select.filter)
+            .chain(&mut select.group_by)
+            .chain(&mut select.having)
+            .chain(select.order.iter_mut().map(|order| &mut order.expr))
+            .chain(&mut select.limit)
+            .chain(&mut select.offset)
         {
             self.expr(expr)?;
         }
         Ok(())
     }
 
-    fn source(&mut self, source: &QuerySource) -> Result<(), CassieError> {
+    fn source(&mut self, source: &mut QuerySource) -> Result<(), CassieError> {
         match source {
             QuerySource::Values { rows } => {
-                for expr in rows.iter().flatten() {
+                for expr in rows.iter_mut().flatten() {
                     self.expr(expr)?;
                 }
                 Ok(())
@@ -293,12 +292,12 @@ impl Walker<'_, '_> {
                 ..
             } => {
                 self.expr(rate)?;
-                self.optional(repeatable.as_ref())?;
+                self.optional(repeatable.as_mut())?;
                 self.source(source)
             }
             QuerySource::Aliased { source, .. } => self.source(source),
             QuerySource::TableFunction { function, .. } => {
-                for expr in function.expressions() {
+                for expr in function.expressions_mut() {
                     self.expr(expr)?;
                 }
                 Ok(())
@@ -562,12 +561,16 @@ struct Relations<'a> {
 impl Relations<'_> {
     fn visible(&self, reach: Reach) -> impl Iterator<Item = &Relation> {
         let images = matches!(reach, Reach::Returning).then_some(&self.images);
+        self.joined(reach).chain(images.into_iter().flatten())
+    }
+
+    /// The target and the sources, as far as the clause sees them.
+    fn joined(&self, reach: Reach) -> impl Iterator<Item = &Relation> {
         reach
             .sees_target()
             .then_some(&self.target)
             .into_iter()
             .chain(self.sources.iter().filter(move |_| reach.sees_sources()))
-            .chain(images.into_iter().flatten())
     }
 
     /// Whether a relation the clause does not see has this qualifier.
@@ -577,8 +580,9 @@ impl Relations<'_> {
             || (!reach.sees_sources() && self.sources.iter().any(named))
     }
 
+    /// Refuses a name that its clause cannot read.
     fn admit(&self, reference: &Reference<'_>) -> Result<(), CassieError> {
-        let name = reference.name;
+        let name = reference.name.as_str();
         if name == "*"
             || name.ends_with(".*")
             || name.starts_with("__cassie")
@@ -629,17 +633,32 @@ impl Relations<'_> {
         )
         .into())
     }
+
+    /// The key under which a joined row holds the column that a qualified name
+    /// means. The row looks for any other spelling without its case and then by
+    /// the column alone, which can be a column of another relation. A name that
+    /// a relation of the subquery would capture stays as it is.
+    fn row_key(&self, reference: &Reference<'_>) -> Option<String> {
+        let column = ColumnIdentifierPath::parse(reference.name).ok()?;
+        let qualifier = qualifier(&column)?;
+        if reference.inner.contains(&qualifier) {
+            return None;
+        }
+        let relation = self
+            .joined(reference.reach)
+            .filter(|relation| relation.names.contains(&qualifier))
+            .find(|relation| relation.declares(&column) || relation.identifies(&column))?;
+        let own = &relation.names[0];
+        (!reference.inner.contains(own)).then(|| format!("{own}.{}", column.field_lookup_key()))
+    }
 }
 
-/// Refuses a name that its clause cannot read: a column that the named
-/// relation does not have with `42703`, and a relation that the clause does not
-/// see with `42P01`.
-pub(super) fn check(
-    write: Write<'_>,
+/// The relations of a write to `target` that reads `sources`.
+fn relations<'a>(
     target: Relation,
-    sources: &[Relation],
+    sources: &'a [Relation],
     aliases: Option<&ReturningAliases>,
-) -> Result<(), CassieError> {
+) -> Relations<'a> {
     let default_aliases = ReturningAliases::default();
     let aliases = aliases.unwrap_or(&default_aliases);
     let images = [&aliases.old, &aliases.new]
@@ -651,40 +670,59 @@ pub(super) fn check(
             declares_id: target.declares_id,
         })
         .into();
-    let relations = Relations {
+    Relations {
         target,
         sources,
         images,
-    };
-    walk(write, &mut |reference| relations.admit(reference))
+    }
 }
 
-/// [`check`] for a write that reads only its target. A relation that is not a
-/// stored table is left to the binding that follows.
+/// Refuses a name that its clause cannot read: a column that the named
+/// relation does not have with `42703`, and a relation that the clause does not
+/// see with `42P01`. Spells each name that is left as the joined row does.
+pub(super) fn resolve(
+    write: Write<'_>,
+    target: Relation,
+    sources: &[Relation],
+    aliases: Option<&ReturningAliases>,
+) -> Result<(), CassieError> {
+    let relations = relations(target, sources, aliases);
+    walk(write, &mut |reference| {
+        relations.admit(reference)?;
+        if let Some(key) = relations.row_key(reference) {
+            *reference.name = key;
+        }
+        Ok(())
+    })
+}
+
+/// Refuses a name that a write of only its target cannot read. A relation that is
+/// not a stored table is left to the binding that follows.
 pub(super) fn check_target_only(
     write: Write<'_>,
     (catalog, context): (&Catalog, &BindingContext),
 ) -> Result<(), CassieError> {
-    let (table, alias, aliases) = match write {
+    let (table, alias, aliases) = match &write {
         Write::Update(statement) => (
-            &statement.table,
-            &statement.alias,
-            &statement.returning_aliases,
+            statement.table.clone(),
+            statement.alias.clone(),
+            statement.returning_aliases.clone(),
         ),
         Write::Delete(statement) => (
-            &statement.table,
-            &statement.alias,
-            &statement.returning_aliases,
+            statement.table.clone(),
+            statement.alias.clone(),
+            statement.returning_aliases.clone(),
         ),
         Write::Merge(statement) => (
-            &statement.table,
-            &statement.alias,
-            &statement.returning_aliases,
+            statement.table.clone(),
+            statement.alias.clone(),
+            statement.returning_aliases.clone(),
         ),
     };
-    let Some((resolved, schema)) = stored_table(table, &[], catalog, context) else {
+    let Some((resolved, schema)) = stored_table(&table, &[], catalog, context) else {
         return Ok(());
     };
     let target = target(&resolved, alias.as_deref(), &schema);
-    check(write, target, &[], aliases.as_ref())
+    let relations = relations(target, &[], aliases.as_ref());
+    walk(write, &mut |reference| relations.admit(reference))
 }

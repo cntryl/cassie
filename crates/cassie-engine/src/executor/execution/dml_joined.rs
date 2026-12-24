@@ -18,7 +18,7 @@ use super::{
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
-use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
@@ -33,6 +33,8 @@ pub(super) struct JoinedTarget<'a> {
     pub(super) schema: &'a CollectionSchema,
     /// The types of a joined row without and with a target row.
     types: [Arc<Vec<DataType>>; 2],
+    /// The names of the row identity as `id`, for a target that declares none.
+    identity_names: Option<[ColumnName; 2]>,
 }
 
 impl<'a> JoinedTarget<'a> {
@@ -59,6 +61,12 @@ impl<'a> JoinedTarget<'a> {
             qualifier,
             schema,
             types: [Arc::new(types), Arc::new(with_target)],
+            identity_names: (!schema.declares_id()).then(|| {
+                [
+                    format!("{qualifier}.{LEGACY_ID_COLUMN}").into(),
+                    LEGACY_ID_COLUMN.into(),
+                ]
+            }),
         }
     }
 }
@@ -250,7 +258,8 @@ pub(super) fn combined_row(
     let mut entries =
         Vec::with_capacity(target.schema.fields.len() + source.fields.len() + extras.len() + 1);
     let mut aliases = Vec::new();
-    if let Some(row_id) = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN)) {
+    let row_id = target_row.and_then(|row| row.get(ROW_IDENTITY_COLUMN));
+    if let Some(row_id) = row_id {
         entries.push((ROW_IDENTITY_COLUMN.into(), row_id.clone()));
     }
     for field in &target.schema.fields {
@@ -272,8 +281,15 @@ pub(super) fn combined_row(
             .and_then(|row| row.get(index))
             .cloned()
             .unwrap_or(Value::Null);
-        aliases.push((field.column.as_str().into(), entries.len()));
+        if !field.hidden {
+            aliases.push((field.column.as_str().into(), entries.len()));
+        }
         entries.push((field.qualified_name().into(), value));
+    }
+    // A target that declares no `id` calls its row identity `id` as well,
+    // unless a source column has that name. The identity is the first entry.
+    if let (Some(_), Some(names)) = (row_id, &target.identity_names) {
+        aliases.extend(names.iter().map(|name| (name.clone(), 0)));
     }
     let types = target
         .types
@@ -666,7 +682,13 @@ fn target_field(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> O
         {
             return None
         }
-        None if source.fields.iter().any(|field| field.column == column) => return None,
+        None if source
+            .fields
+            .iter()
+            .any(|field| !field.hidden && field.column == column) =>
+        {
+            return None
+        }
         _ => {}
     }
     target
@@ -696,7 +718,8 @@ fn source_index(target: &JoinedTarget<'_>, source: &SourceRows, name: &str) -> O
         None => None,
     };
     let mut candidates = source.fields.iter().enumerate().filter(|(_, field)| {
-        field.column == column && relation.is_none_or(|relation| field.qualifier == relation)
+        field.column == column
+            && relation.map_or(!field.hidden, |relation| field.qualifier == relation)
     });
     let (index, _) = candidates.next()?;
     candidates.next().is_none().then_some(index)

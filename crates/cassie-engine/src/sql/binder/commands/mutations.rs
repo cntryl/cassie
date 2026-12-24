@@ -9,6 +9,7 @@ use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
+use super::write_names::{self, Write};
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
     MutationSourceField, QuerySource, ReturningAliases, SelectStatement, TruncateStatement,
@@ -127,6 +128,8 @@ pub(super) struct JoinedScope {
     pub(super) types: ResultTypes,
     /// Bare column names both the target and a source relation declare.
     pub(super) ambiguous: HashSet<String>,
+    /// The relations of the source.
+    pub(super) sources: Vec<write_names::Relation>,
 }
 
 impl JoinedScope {
@@ -134,6 +137,7 @@ impl JoinedScope {
         Self {
             types: self.types.with_extra_fields(fields),
             ambiguous: self.ambiguous,
+            sources: self.sources,
         }
     }
 }
@@ -143,8 +147,7 @@ impl JoinedScope {
 pub(super) fn bind_mutation_source(
     source: &mut MutationSource,
     ctes: Vec<CommonTableExpression>,
-    table: &str,
-    qualifier: &str,
+    (table, qualifier, wanted): (&str, &str, &[(String, String)]),
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<JoinedScope, CassieError> {
@@ -157,6 +160,13 @@ pub(super) fn bind_mutation_source(
     let mut fields = Vec::new();
     source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
     refuse_repeated_target(&fields, table, qualifier)?;
+    let ambiguous = catalog
+        .get_schema(table)
+        .map_or_else(HashSet::new, |schema| {
+            super::ambiguity::ambiguous_columns(&schema, &fields)
+        });
+    let scope = (catalog, context);
+    let sources = write_names::sources(&source.source, &ctes, &mut fields, wanted, scope);
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
@@ -187,14 +197,13 @@ pub(super) fn bind_mutation_source(
     });
     let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?
         .with_extra_fields(named.collect());
-    let ambiguous = catalog
-        .get_schema(table)
-        .map_or_else(HashSet::new, |schema| {
-            super::ambiguity::ambiguous_columns(&schema, &fields)
-        });
     source.query = Some(Box::new(bound));
     source.fields = fields;
-    Ok(JoinedScope { types, ambiguous })
+    Ok(JoinedScope {
+        types,
+        ambiguous,
+        sources,
+    })
 }
 
 fn source_leaves(
@@ -250,7 +259,7 @@ fn source_leaves(
 
 /// The key that qualifies the columns of the relation `name`. A quoted name
 /// keeps its case.
-fn relation_key(name: &str) -> String {
+pub(super) fn relation_key(name: &str) -> String {
     if name.starts_with('"') {
         crate::sql::ColumnIdentifierPath::reference_field_key(name)
     } else {
@@ -303,11 +312,12 @@ fn push_leaf(
                 qualifier: relation_key(qualifier),
                 column,
                 data_type,
+                hidden: false,
             }),
     );
 }
 
-fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -> bool {
+pub(super) fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -> bool {
     crate::sql::cte_identity::reference_name(name)
         .is_some_and(|local| ctes.iter().any(|cte| cte.name == local))
 }
@@ -630,7 +640,7 @@ fn expand_returning_wildcard(
                 alias: Some(field.name.clone()),
             });
         }
-        for field in of_source {
+        for field in of_source.into_iter().filter(|field| !field.hidden) {
             expanded.push(SelectItem::Column {
                 name: field.qualified_name(),
                 alias: Some(field.column.clone()),
@@ -653,13 +663,19 @@ pub(in crate::sql::binder) fn bind_merge(
         &qualifier,
     );
     let ctes = std::mem::take(&mut statement.ctes);
+    let wanted = write_names::identity_references(Write::Merge(&statement))?;
     let scope = bind_mutation_source(
         &mut statement.source,
         ctes,
-        &table,
-        &qualifier,
+        (&table, &qualifier, &wanted),
         catalog,
         context,
+    )?;
+    write_names::check(
+        Write::Merge(&statement),
+        write_names::target(&table, statement.alias.as_deref(), &schema),
+        &scope.sources,
+        statement.returning_aliases.as_ref(),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

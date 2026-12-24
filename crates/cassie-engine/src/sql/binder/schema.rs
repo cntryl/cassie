@@ -1,10 +1,10 @@
 use super::{
-    bind_select, bm25, infer_select_schema_with_context, normalize_relation_name,
-    resolve_relation_name, resolve_relation_path, resolve_schema_name, select_contains_parameters,
-    virtual_views, AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation,
-    AlterSchemaStatement, AlterTableOperation, AlterTableStatement, BindingContext, Catalog,
-    CollectionSchema, CreateViewStatement, DistanceMetric, DropIndexStatement, DropSchemaStatement,
-    DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement, ReindexTarget, Schema,
+    bind_select, bm25, normalize_relation_name, resolve_relation_name, resolve_relation_path,
+    resolve_schema_name, select_contains_parameters, virtual_views, AlterIndexOperation,
+    AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterTableOperation,
+    AlterTableStatement, BindingContext, Catalog, CollectionSchema, CreateViewStatement,
+    DistanceMetric, DropIndexStatement, DropSchemaStatement, DropViewStatement, Expr, HashSet,
+    QueryStatement, ReindexStatement, ReindexTarget, Schema,
 };
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
@@ -87,7 +87,7 @@ pub(super) fn bind_create_view(
         ));
     }
 
-    let mut schema = infer_select_schema_with_context(&bound, catalog, context)?;
+    let mut schema = super::output_names::relation_schema(&bound, catalog, context)?;
     super::column_list::name_view_query_columns(
         &mut statement.column_names,
         (&select_list, &bound),

@@ -158,6 +158,7 @@ pub(super) fn bind_mutation_source(
     let outer = CteScope::default();
     super::super::subquery_types::annotate_source(&mut written, &outer, catalog, context);
     source.source = written.source.clone();
+    super::super::output_names::name_source_columns(&mut source.source);
     let ctes = written.ctes.clone();
     let discovered = bind_select(written, catalog, &outer, context)?;
     let mut fields = Vec::new();

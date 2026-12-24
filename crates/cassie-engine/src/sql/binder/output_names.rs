@@ -1,11 +1,75 @@
-//! PostgreSQL's names for the unaliased function columns of a query that another
-//! query reads. The parser keeps a function's name as it is written and reads
-//! some syntax as a call of an internal function.
+//! PostgreSQL's names for the unaliased function columns of a query whose columns
+//! are read by name: by another query, or as the columns of a view or table. The
+//! parser keeps a function's name as it is written and reads some syntax as a
+//! call of an internal function.
 
+use crate::catalog::Catalog;
 use crate::sql::ast::{
-    CteQuery, Expr, QueryStatement, SelectItem, ARRAY_CONSTRUCTOR_FUNCTION, NAMED_ROW_FUNCTION,
-    ROW_CONSTRUCTOR_FUNCTION,
+    CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    ARRAY_CONSTRUCTOR_FUNCTION, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
+use crate::types::Schema;
+use cassie_binder::BindingContext;
+use cassie_runtime::CassieError;
+
+/// The columns of a view, materialized view or projection that holds `select`,
+/// each function column under its `PostgreSQL` name. Rows are matched to them
+/// by position, so the query itself keeps the names it was written with.
+///
+/// # Errors
+///
+/// Returns an error when the columns of the query cannot be typed.
+pub(crate) fn relation_schema(
+    select: &SelectStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Schema, CassieError> {
+    let mut named = select.clone();
+    name_function_columns(&mut named.projection);
+    super::inference::infer_select_schema_with_context(&named, catalog, context)
+}
+
+/// Names the columns of the query that fills a new table.
+pub(crate) fn name_table_columns(statement: &mut QueryStatement) {
+    if let QueryStatement::Select(select) = statement {
+        name_function_columns(&mut select.projection);
+    }
+}
+
+/// Names the function columns of the derived tables in `source`. The source of
+/// a joined write is read by name before it is bound.
+pub(super) fn name_source_columns(source: &mut QuerySource) {
+    match source {
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            name_source_columns(source);
+        }
+        QuerySource::Join { left, right, .. } => {
+            name_source_columns(left);
+            name_source_columns(right);
+        }
+        QuerySource::Subquery { select, .. } => name_nested_columns(select),
+        QuerySource::Collection(_)
+        | QuerySource::Cte(_)
+        | QuerySource::SingleRow
+        | QuerySource::TableFunction { .. }
+        | QuerySource::Values { .. } => {}
+    }
+}
+
+/// [`name_source_columns`] for a derived table and what a `*` in it passes on.
+fn name_nested_columns(select: &mut SelectStatement) {
+    name_function_columns(&mut select.projection);
+    name_source_columns(&mut select.source);
+    for cte in &mut select.ctes {
+        let body = match &mut cte.query {
+            CteQuery::Simple(statement) => statement,
+            CteQuery::Recursive { base, .. } => base,
+        };
+        if let QueryStatement::Select(body) = &mut body.statement {
+            name_nested_columns(body);
+        }
+    }
+}
 
 /// Gives each such column of `items` its name as an alias.
 pub(super) fn name_function_columns(items: &mut [SelectItem]) {

@@ -414,6 +414,8 @@ impl AdapterTransaction {
                     if let Some(existing) = shared.changes.get(&key) {
                         change.expected.clone_from(&existing.expected);
                     }
+                    // A sequence written after a rename holds its owner itself.
+                    shared.sequence_owners.remove(&key);
                     shared.changes.insert(key, change);
                 }
             }

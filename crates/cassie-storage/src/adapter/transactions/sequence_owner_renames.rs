@@ -41,9 +41,9 @@ impl Midge {
 
     /// Gives a sequence that transactional DDL reads the owner an earlier
     /// rename of the transaction left for COMMIT.
-    pub(crate) fn adopt_pending_sequence_owner(&self, name: &str, metadata: &mut SequenceMeta) {
+    pub(crate) fn adopt_pending_sequence_owner(&self, metadata: &mut SequenceMeta) {
         if let Some(overlay) = self.staging_overlay() {
-            let key = key_encoding::sequence_key(name);
+            let key = key_encoding::sequence_key(&metadata.name);
             overlay.lock().adopt_sequence_owner(&key, metadata);
         }
     }

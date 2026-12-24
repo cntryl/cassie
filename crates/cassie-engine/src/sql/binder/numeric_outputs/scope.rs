@@ -127,7 +127,12 @@ impl Analyzer<'_> {
         view: &SelectStatement,
         ctes: &CteScope,
     ) -> Result<OutputFields, CassieError> {
-        let mut source = self.source(&view.source, ctes, None)?;
+        let mut ctes = ctes.clone();
+        for cte in &view.ctes {
+            let fields = self.cte(cte, &ctes)?;
+            ctes.insert(cte.name.clone(), fields);
+        }
+        let mut source = self.source(&view.source, &ctes, None)?;
         let mut aliases = Vec::new();
         written_aliases(&view.source, &mut aliases);
         for alias in aliases {

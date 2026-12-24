@@ -386,3 +386,6 @@ mod text_clock_defaults;
 
 #[path = "sql_queries/joins/parenthesized_joins.rs"]
 mod join_parentheses;
+
+#[path = "sql_queries/functions/string/pattern_extraction.rs"]
+mod pattern_extraction;

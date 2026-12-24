@@ -307,6 +307,7 @@ impl Midge {
             .unwrap_or_else(|| RowSchema::from_schema(&schema));
         row_schema.add_field(field.clone())?;
         Self::save_row_schema_to_tx(&mut tx, collection, &row_schema)?;
+        schema_ops_helpers::forget_constraints_of_column_in_tx(&mut tx, collection, &field.name)?;
         Self::update_projection_schema_version_to_tx(
             &mut tx,
             collection,

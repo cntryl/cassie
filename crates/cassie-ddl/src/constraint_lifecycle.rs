@@ -9,7 +9,7 @@ use cassie_sql::column_identifier::ColumnIdentifierPath;
 use cassie_sql::composite_unique::{
     composite_primary_key_constraints, composite_unique_constraints,
 };
-use cassie_sql::declarations::FieldConstraint;
+use cassie_sql::declarations::{FieldConstraint, NotNullOwnership};
 
 /// One catalog relation supplied in canonical order. Iterating these sets on
 /// demand lets the caller stop fetching constraints at the first dependency.
@@ -197,6 +197,42 @@ pub fn composite_constraints_on_field<A>(
         })
         .map(|composite| composite.name)
         .collect()
+}
+
+/// Removes every rule of the dropped column `field`: each record of it and each
+/// multi-column key that has it. As in `PostgreSQL`, the other columns of such a
+/// primary key stay NOT NULL. Returns whether anything changed.
+pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstraint<A>>) -> bool {
+    let keys = composite_constraints_on_field(field, constraints);
+    let of_dropped_key = |name: Option<&str>| {
+        name.is_some_and(|name| keys.iter().any(|key| key.eq_ignore_ascii_case(name)))
+    };
+    let before = constraints.len();
+    constraints
+        .retain(|constraint| !ColumnIdentifierPath::same_stored_field(&constraint.field, field));
+    let mut changed = constraints.len() != before;
+    for constraint in constraints.iter_mut() {
+        if constraint.primary_key && of_dropped_key(constraint.primary_key_name.as_deref()) {
+            constraint.primary_key = false;
+            constraint.primary_key_name = None;
+            constraint.primary_key_ordinal = None;
+            if constraint.not_null {
+                constraint.not_null_ownership = NotNullOwnership::Explicit;
+            }
+            changed = true;
+        }
+        if constraint.unique && of_dropped_key(constraint.unique_name.as_deref()) {
+            constraint.unique = false;
+            constraint.unique_null_policy = UniqueNullPolicy::Distinct;
+            constraint.unique_name = None;
+            constraint.unique_ordinal = None;
+            changed = true;
+        }
+    }
+    if changed {
+        constraints.retain(constraint_is_populated);
+    }
+    changed
 }
 
 /// Returns an error when `index` is required by a table key constraint.

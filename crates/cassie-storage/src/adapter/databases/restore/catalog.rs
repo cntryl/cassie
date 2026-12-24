@@ -183,7 +183,8 @@ impl Midge {
         tx: &AdapterTransaction,
         name: &str,
     ) -> Result<Option<RestoredCollection>, CassieError> {
-        let schema = if let Some(row_schema) = Self::load_row_schema_from_tx(tx, name)? {
+        let row_schema = Self::load_row_schema_from_tx(tx, name)?;
+        let schema = if let Some(row_schema) = &row_schema {
             row_schema.active_schema()
         } else {
             let key = Self::collection_schema_key(name);
@@ -201,7 +202,7 @@ impl Midge {
             )));
         }
         let key = Self::constraints_key(name);
-        let constraints = tx
+        let mut constraints = tx
             .get(&key)
             .map_err(CassieError::from)?
             .map(|raw| decode_record::<Vec<FieldConstraint>>(&key, &raw))
@@ -209,6 +210,9 @@ impl Midge {
             .unwrap_or_default();
         for constraint in &constraints {
             definition_guard::version(constraint.definition_semantics_version)?;
+        }
+        if let Some(row_schema) = &row_schema {
+            constraints.retain(|constraint| !row_schema.is_dropped_column(&constraint.field));
         }
         if let Some(projection) = Self::load_projection_metadata_from_tx(tx, name)? {
             metadata.row_type_revision = u64::from(projection.schema_version);

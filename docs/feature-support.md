@@ -365,6 +365,16 @@ does not apply, including serialization through transaction resolution.
 
 ### Column dependency cascades
 
+`ALTER TABLE ... DROP COLUMN` removes every rule of the column: `NOT NULL`, the
+default, each `CHECK` and foreign key, its `PRIMARY KEY` or `UNIQUE` constraint
+and every multi-column one that has it, identity, and the sequences it owns. A
+column that is added again under the name has none of them. While another
+default uses such a sequence, the statement is refused with `2BP01`, and with
+`CASCADE` that default is dropped. An earlier version left rules of dropped
+columns in storage; they are ignored. Where a column of the same name had been
+added again by then, they cannot be told from its own rules and stay in force,
+until `DROP NOT NULL`, `DROP DEFAULT` or `DROP CONSTRAINT` removes them.
+
 `ALTER TABLE ... DROP COLUMN ... CASCADE` removes dependent views and foreign
 keys. Transaction rollback restores the dropped column, view, foreign key and
 referential-integrity check; committed removal remains consistent after local

@@ -10,6 +10,7 @@
 //! gives that to the record of the sequence alone (#2174).
 use super::{Cassie, QueryError};
 use crate::catalog::{name_matches, DefaultSequenceOwnership};
+use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::DiagnosticError;
 
 /// One column default in `table` that calls `nextval` on `sequence`.
@@ -19,13 +20,21 @@ pub(super) struct DefaultDependent {
     sequence: String,
 }
 
-/// Sequences that are dropped together with `table`.
-fn owned_sequences(cassie: &Cassie, table: &str) -> Vec<String> {
+/// Whether the two stored names mean one column.
+fn same_column(left: &str, right: &str) -> bool {
+    ColumnIdentifierPath::stored_field_key(left) == ColumnIdentifierPath::stored_field_key(right)
+}
+
+/// Sequences that are dropped together with `table`, or with `column` of it.
+fn owned_sequences(cassie: &Cassie, table: &str, column: Option<&str>) -> Vec<String> {
+    let dropped = |field: &str| column.is_none_or(|column| same_column(field, column));
     let from_defaults = cassie
         .catalog
         .get_constraints(table)
         .into_iter()
-        .filter(|constraint| constraint.default_sequence_owned.is_owned())
+        .filter(|constraint| {
+            constraint.default_sequence_owned.is_owned() && dropped(&constraint.field)
+        })
         .filter_map(|constraint| constraint.default_sequence);
     let from_ownership = cassie
         .catalog
@@ -35,7 +44,7 @@ fn owned_sequences(cassie: &Cassie, table: &str) -> Vec<String> {
             sequence
                 .owned_by
                 .as_ref()
-                .is_some_and(|owner| name_matches(&owner.table, table))
+                .is_some_and(|owner| name_matches(&owner.table, table) && dropped(&owner.column))
         })
         .map(|sequence| sequence.name);
     from_defaults.chain(from_ownership).collect()
@@ -120,7 +129,7 @@ pub(super) fn resolve_for_table(
 ) -> Result<(), QueryError> {
     let mut excluded = vec![table];
     excluded.extend_from_slice(dropped_together);
-    let found = dependents(cassie, &owned_sequences(cassie, table), &excluded);
+    let found = dependents(cassie, &owned_sequences(cassie, table, None), &excluded);
     if found.is_empty() {
         return Ok(());
     }
@@ -128,7 +137,34 @@ pub(super) fn resolve_for_table(
         let display_name = table.rsplit('.').next().unwrap_or(table);
         return Err(dependent_error("table", display_name, &found));
     }
-    for dependent in found {
+    drop_defaults(cassie, &found)
+}
+
+/// Handles the other defaults on the sequences a dropped column owns, in this
+/// table or another, as [`resolve_for_table`] does.
+pub(super) fn resolve_for_column(
+    cassie: &Cassie,
+    table: &str,
+    column: &str,
+    cascade: bool,
+) -> Result<(), QueryError> {
+    let mut found = dependents(cassie, &owned_sequences(cassie, table, Some(column)), &[]);
+    found.retain(|dependent| {
+        !(name_matches(&dependent.table, table) && same_column(&dependent.column, column))
+    });
+    if found.is_empty() {
+        return Ok(());
+    }
+    if !cascade {
+        let display_name = table.rsplit('.').next().unwrap_or(table);
+        let target = format!("{column} of table {display_name}");
+        return Err(dependent_error("column", &target, &found));
+    }
+    drop_defaults(cassie, &found)
+}
+
+fn drop_defaults(cassie: &Cassie, dependents: &[DefaultDependent]) -> Result<(), QueryError> {
+    for dependent in dependents {
         super::sequence_command::alter_column_drop_default(
             cassie,
             &dependent.table,

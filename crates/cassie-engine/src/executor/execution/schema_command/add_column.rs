@@ -174,7 +174,7 @@ fn merged_column_constraints(
         .cloned()
         .collect::<Vec<_>>();
     // A CHECK stored for this column is this statement's own from an earlier
-    // run, or one left by a dropped column. Neither is kept beside the new ones.
+    // run. It is not kept beside the new ones.
     cassie_ddl::constraint_lifecycle::clear_checks_on_column(context.column.field, &mut merged);
     let mut additions = context.column.constraints.to_vec();
     super::schema_constraint_helpers::name_constraints(

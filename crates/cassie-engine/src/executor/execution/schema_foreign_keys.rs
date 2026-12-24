@@ -127,17 +127,15 @@ pub(super) fn reject_referenced_column_drop(
     ))
 }
 
-/// Removes the CHECKs and FOREIGN KEYs declared on a dropped column and
-/// publishes its new metadata.
+/// Removes every rule of a dropped column and publishes the table's new
+/// metadata.
 pub(super) fn drop_column_rules(
     cassie: &Cassie,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
     let mut constraints = cassie.catalog.get_constraints(table);
-    let checks = ddl::clear_checks_on_column(field, &mut constraints);
-    let keys = ddl::clear_foreign_keys_on_column(field, &mut constraints);
-    if !checks && !keys {
+    if !ddl::drop_column_constraints(field, &mut constraints) {
         return Ok(());
     }
     save_constraints(cassie, table, constraints)

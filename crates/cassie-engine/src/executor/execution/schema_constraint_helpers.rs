@@ -189,19 +189,6 @@ fn drop_constraint_index(cassie: &Cassie, table: &str, index: &str) -> Result<()
     Ok(())
 }
 
-/// Drops every multi-column UNIQUE constraint that includes `field` with the column.
-pub(super) fn drop_composite_constraints_on_column(
-    cassie: &Cassie,
-    table: &str,
-    field: &str,
-) -> Result<(), QueryError> {
-    let constraints = cassie.catalog.get_constraints(table);
-    for name in ddl::composite_constraints_on_field(field, &constraints) {
-        alter_table_drop_constraint(cassie, table, &name, false)?;
-    }
-    Ok(())
-}
-
 /// Refuses to drop an index that backs a UNIQUE or PRIMARY KEY constraint.
 pub(super) fn reject_constraint_index_drop(
     cassie: &Cassie,

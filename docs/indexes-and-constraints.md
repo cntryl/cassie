@@ -555,6 +555,7 @@ Required behavior:
 Compatibility notes:
 
 - Primary key, unique, not-null, check, and default behavior should stay PostgreSQL-like for supported syntax.
+- `DROP COLUMN` removes [every rule of the column](feature-support.md#column-dependency-cascades).
 - Foreign key and generated-column behavior should be documented with explicit limits because Cassie is a projection/read-model database, not a full OLTP PostgreSQL replacement.
 
 CHECK constraints:

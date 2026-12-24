@@ -57,24 +57,16 @@ fn count_statistics(
     request: HybridRequest<'_>,
 ) -> Result<Option<PersistedFulltextCandidateSet>, QueryError> {
     let HybridRequest { spec, context, .. } = request;
-    let searched = context
-        .schema
-        .fields
-        .iter()
-        .map(|field| &field.name)
-        .filter(|name| {
-            crate::sql::ColumnIdentifierPath::reference_matches_stored(&spec.text_field, name)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let template = scan::RowTemplate::projected(&searched, Some(context.schema));
+    let template = scan::RowTemplate::declared(context.schema, |name| {
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(&spec.text_field, name)
+    });
     let mut document_frequency =
         filter::prepare_query_terms_with_analyzer(&spec.query, context.analyzer)
             .into_iter()
             .map(|term| (term, 0))
             .collect::<BTreeMap<_, _>>();
     let (mut documents, mut documents_with_text, mut length) = (0usize, 0usize, 0usize);
-    let read = read_rows(request, searched, |document, memory| {
+    let read = read_rows(request, template.stored_fields(), |document, memory| {
         let (_row_memory, row) = scan::own_document(document, &template, request.controls)?;
         documents += 1;
         let value = row.get(&spec.text_field);

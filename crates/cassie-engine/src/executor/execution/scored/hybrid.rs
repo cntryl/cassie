@@ -384,6 +384,7 @@ fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
 /// Ranks the rows that the filter keeps, one at a time as they are read.
 struct RowRanking<'a> {
     request: HybridRequest<'a>,
+    /// The identity and every column, as the decoder reads their names.
     fields: Vec<String>,
     template: scan::RowTemplate,
     ranking: HybridRanking<'a>,
@@ -396,15 +397,10 @@ impl<'a> RowRanking<'a> {
         request: HybridRequest<'a>,
         search_context: filter::SearchContext,
     ) -> Result<Self, QueryError> {
-        let schema = request.context.schema;
-        let fields = schema
-            .fields
-            .iter()
-            .map(|field| field.name.clone())
-            .collect::<Vec<_>>();
+        let template = scan::RowTemplate::declared(request.context.schema, |_| true);
         Ok(Self {
-            template: scan::RowTemplate::projected(&fields, Some(schema)),
-            fields,
+            fields: template.stored_fields(),
+            template,
             ranking: HybridRanking::try_new(
                 request.spec,
                 request.context.analyzer,
@@ -489,7 +485,7 @@ fn projected_hybrid_row_bytes(
     document: &cassie_storage::adapter::DocumentRef,
     fields: &[String],
 ) -> usize {
-    let entries = fields.len().saturating_add(1);
+    let entries = fields.len();
     std::mem::size_of::<BatchRow>()
         .saturating_add(std::mem::size_of::<QueryMemoryReservation>())
         .saturating_add(entries.saturating_mul(std::mem::size_of::<(ColumnName, Value)>()))

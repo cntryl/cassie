@@ -371,6 +371,17 @@ other expressions are converted where their inferred type allows it and are not
 refused for their type. Evidence:
 [`column_type_without_using.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/column_type_without_using.rs).
 
+### Sequence ownership
+
+A sequence keeps its owning column through `ALTER TABLE ... RENAME`,
+`RENAME COLUMN` and `ALTER SCHEMA ... RENAME`, so `pg_get_serial_sequence`,
+`TRUNCATE ... RESTART IDENTITY` and `DROP TABLE` find it under the new names. A
+sequence whose owner was renamed by an earlier version keeps the old name; set it
+again with `ALTER SEQUENCE ... OWNED BY`. A transaction that renames a `SERIAL`
+or identity table, or a schema, still cannot advance the renamed sequence before
+`COMMIT`. Evidence:
+[`sequence_owner_renames.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/sequence_owner_renames.rs).
+
 ### Table schema moves
 
 `ALTER TABLE ... SET SCHEMA` moves column-owned sequences with the table,

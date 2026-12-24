@@ -574,6 +574,7 @@ impl Midge {
             next_name,
         )?;
         schema_ops_helpers::transfer_collection_sidecars(&mut schema_tx, current_name, next_name)?;
+        Self::rename_projection_event_ledger(&mut schema_tx, current_name, next_name)?;
 
         let pending = PendingCollectionRename {
             current_name: current_name.to_string(),

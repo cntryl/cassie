@@ -222,6 +222,9 @@ impl Midge {
                 tx,
                 &ProjectionMeta::new(name, row_schema.schema_version),
             )?;
+            // A new table does not inherit the events replayed into an earlier
+            // table of its name (#2030).
+            Self::delete_projection_event_ledger(tx, name)?;
         }
         if tx
             .get(Self::cardinality_key(name).as_slice())

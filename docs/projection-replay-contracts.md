@@ -126,6 +126,28 @@ statement-snapshot implementation and remaining limitations are described below
 - Replay payloads must already contain deterministic timestamps, generated ids, and any values derived from clocks, random sources, sequence generators, or external services.
 - Handler schema-version decisions must happen before replay. Cassie validates the resulting document against the current projection schema, but it does not run event upcasters or handler migrations.
 
+## Ledger And Checkpoint Lifetime
+
+The duplicate ledger and the checkpoint of a table (source identity, source
+checkpoint and position, last applied event and batch, counters, freshness and
+`last_error`) describe its rows and live as long as they do (#2030).
+
+- `TRUNCATE` clears both in the commit that removes the rows. The table then
+  takes every event again, from any source identity. `ROLLBACK` and
+  `ROLLBACK TO SAVEPOINT` restore them. `DELETE` does not touch them.
+- `DROP TABLE` removes both. A new table of the name starts without them.
+- A rename of the table or of its schema moves both with the table. In a
+  rebuild through a staging table and a rename swap, the new live table skips
+  exactly the events that were replayed into it, and the retired table keeps
+  its own. A rename rewrites one storage entry for each recorded event.
+- `COMMIT` of a transaction that truncated a replayed table fails if a replay
+  changed the table's checkpoint after the `TRUNCATE`.
+
+Earlier versions kept the ledger under the table name. A table that one of them
+truncated, or dropped and created again, can still hold events of its former
+rows: `TRUNCATE` it before rebuilding. A table that one of them renamed has no
+ledger under its new name, so only source positions keep older events out.
+
 ## Failure Handling
 
 Replay failures are observable through `pg_catalog.pg_projection_checkpoints`, projection metrics, and the `ProjectionReplayReport`/error returned by the local API.

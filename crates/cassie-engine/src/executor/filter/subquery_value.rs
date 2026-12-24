@@ -1,5 +1,6 @@
 //! Evaluates an executed sublink against the current row, following
 //! PostgreSQL's cardinality and three-valued comparison rules.
+use super::binary_expr::execution_controls;
 use super::{
     binary_scalar, eval_scalar_with_context, scalar_from_value, EvalContext, PredicateResult,
     QueryError, RowAccess, ScalarValue,
@@ -47,7 +48,10 @@ pub(super) fn value<R: RowAccess + ?Sized>(
                 return Ok(Value::Null);
             };
             let left = operands(row, left, context)?;
-            Ok(row_compare(&left, *op, fields)?.into_scalar().to_value())
+            let controls = execution_controls(context);
+            Ok(row_compare(&left, *op, fields, controls)?
+                .into_scalar()
+                .to_value())
         }
         SubqueryKind::Quantified {
             left,
@@ -160,14 +164,14 @@ fn quantified(
         let compared = if left.len() == 1 {
             let mut right = fields.first().map_or(ScalarValue::Null, scalar_from_value);
             adjust(&mut right);
-            binary_scalar(&left[0], op, &right)?.predicate_result()?
+            binary_scalar(&left[0], op, &right, execution_controls(context))?.predicate_result()?
         } else {
             let op = RowComparisonOp::from_binary(op).ok_or_else(|| {
                 cassie_runtime::CassieError::Unsupported(
                     "operator on row constructors is not yet supported".into(),
                 )
             })?;
-            row_compare(left, op, fields)?
+            row_compare(left, op, fields, execution_controls(context))?
         };
         match (all, compared) {
             (false, PredicateResult::True) => return Ok(PredicateResult::True),
@@ -186,12 +190,13 @@ fn row_compare(
     left: &[ScalarValue],
     op: RowComparisonOp,
     right: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<PredicateResult, QueryError> {
     let right = right.iter().map(scalar_from_value).collect::<Vec<_>>();
     let equality = matches!(op, RowComparisonOp::Eq | RowComparisonOp::NotEq) || op.null_safe();
     let mut unknown = false;
     for (left, right) in left.iter().zip(&right) {
-        let equal = binary_scalar(left, &equality_op(op), right)?.predicate_result()?;
+        let equal = binary_scalar(left, &equality_op(op), right, controls)?.predicate_result()?;
         let equal = if op.null_safe() {
             // `IS [NOT] DISTINCT FROM` answers whether the pair differs.
             equal.not()
@@ -214,7 +219,7 @@ fn row_compare(
                 } else {
                     BinaryOp::Gt
                 };
-                return binary_scalar(left, &strict, right)?.predicate_result();
+                return binary_scalar(left, &strict, right, controls)?.predicate_result();
             }
         }
     }

@@ -259,13 +259,23 @@ fn compare_elements(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     }
 }
 
+/// Whether two elements are equal as `=` finds them: numbers by their value,
+/// whatever their scale, and JSON documents as `jsonb`.
+pub(in crate::executor::filter) fn same_element(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Json(_), Value::Json(_)) => {
+            compare_elements(left, right).is_some_and(std::cmp::Ordering::is_eq)
+        }
+        _ => crate::types::semantic::compare_values(left, right).is_eq(),
+    }
+}
+
 fn contains(candidate: &SqlArray, required: &SqlArray) -> bool {
     required.elements().iter().all(|element| {
         !matches!(element, Value::Null)
-            && candidate
-                .elements()
-                .iter()
-                .any(|candidate| !matches!(candidate, Value::Null) && candidate == element)
+            && candidate.elements().iter().any(|candidate| {
+                !matches!(candidate, Value::Null) && same_element(candidate, element)
+            })
     })
 }
 
@@ -275,7 +285,7 @@ fn overlaps(left: &SqlArray, right: &SqlArray) -> bool {
             && right
                 .elements()
                 .iter()
-                .any(|other| !matches!(other, Value::Null) && other == element)
+                .any(|other| !matches!(other, Value::Null) && same_element(other, element))
     })
 }
 

@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use super::{Cassie, CassieSession, FieldConstraint};
+use crate::types::extended::temporal::TemporalSession;
 use crate::types::DataType;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 pub(super) fn apply_default_values(
@@ -48,16 +52,38 @@ pub(super) fn apply_default_values(
             object.insert(constraint.field.clone(), value);
         } else if let Some(default) = &constraint.default_value {
             object.insert(constraint.field.clone(), default.clone());
-        } else if let Some(value) = constraint
-            .default_expression
-            .as_deref()
-            .and_then(crate::catalog::evaluate_volatile_default)
+        } else if let Some(value) =
+            constraint
+                .default_expression
+                .as_deref()
+                .and_then(|expression| {
+                    volatile_default(app, session, collection, &constraint.field, expression)
+                })
         {
             object.insert(constraint.field.clone(), value);
         }
     }
 
     Ok(())
+}
+
+/// The value of the volatile default `expression` of `field` for one row.
+fn volatile_default(
+    app: &Cassie,
+    session: Option<&CassieSession>,
+    collection: &str,
+    field: &str,
+    expression: &str,
+) -> Option<serde_json::Value> {
+    let data_type = app
+        .catalog
+        .field_type(collection, field)
+        .unwrap_or(DataType::Text);
+    crate::catalog::evaluate_volatile_default(
+        expression,
+        &data_type,
+        &Cassie::statement_clock(session),
+    )
 }
 
 /// Whether a sequence value is stored as text in `field`, as after
@@ -78,6 +104,20 @@ fn is_character_column(app: &Cassie, collection: &str, field: &str) -> bool {
 }
 
 impl Cassie {
+    /// The temporal view in which defaults read the clock: the one installed
+    /// for the running statement, else the session's, else UTC now.
+    pub(crate) fn statement_clock(session: Option<&CassieSession>) -> Arc<TemporalSession> {
+        session
+            .and_then(CassieSession::statement_execution_controls)
+            .and_then(QueryExecutionControls::temporal_session)
+            .or_else(|| {
+                crate::midge::adapter::PublicationControlScope::current_query_controls()
+                    .and_then(|controls| controls.temporal_session())
+            })
+            .or_else(|| session.and_then(CassieSession::binding_temporal_session))
+            .unwrap_or_default()
+    }
+
     /// The value `column = DEFAULT` assigns to `field`, or `None` when the
     /// column has no default (SQL NULL).
     ///
@@ -101,7 +141,7 @@ impl Cassie {
         Ok(payload
             .get(field)
             .cloned()
-            .or_else(|| self.domain_default_json(collection, field)))
+            .or_else(|| self.domain_default_json(collection, field, session)))
     }
 }
 
@@ -143,7 +183,7 @@ impl Cassie {
         if !constraints.is_empty() {
             apply_default_values(self, session, collection, &mut payload, &constraints)?;
         }
-        self.apply_domain_defaults(collection, &mut payload)?;
+        self.apply_domain_defaults(collection, &mut payload, session)?;
         if let Some(object) = payload.as_object_mut() {
             for field in explicit_json_nulls {
                 object.remove(*field);

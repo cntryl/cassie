@@ -69,7 +69,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         return result;
     }
 
-    let args = evaluate_argument_values(function, row, argument_context, &name)?;
+    let mut args = evaluate_argument_values(function, row, argument_context, &name)?;
 
     if name == "width_bucket"
         && context
@@ -84,6 +84,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         reserve_array_workspace(context, &args)?;
         return evaluate_array_constructor(function, row, args);
     }
+    super::super::text_output::render_arguments(local_name, function, row, context, &mut args);
     reserve_argument_workspace(context, &args)?;
     if name == crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION {
         return Ok(evaluate_row_constructor(args));

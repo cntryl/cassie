@@ -83,7 +83,13 @@ pub(super) fn alter_table_add_column(
                 constraint
                     .default_expression
                     .as_deref()
-                    .and_then(crate::catalog::evaluate_volatile_default)
+                    .and_then(|expression| {
+                        crate::catalog::evaluate_volatile_default(
+                            expression,
+                            data_type,
+                            &Cassie::statement_clock(session),
+                        )
+                    })
             })
         });
     let mut gated_collections = vec![table.to_string()];

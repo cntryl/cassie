@@ -136,6 +136,8 @@ pub(crate) mod temporal;
 mod temporal_format;
 #[path = "filter/temporal_functions.rs"]
 mod temporal_functions;
+#[path = "filter/text_output.rs"]
+mod text_output;
 #[path = "filter/unary_numeric.rs"]
 mod unary_numeric;
 
@@ -615,7 +617,7 @@ fn cast_scalar(
 ) -> Result<ScalarValue, QueryError> {
     if matches!(value, ScalarValue::Null) {
         return match data_type {
-            DataType::Domain(domain) => domain_check::cast_null(domain),
+            DataType::Domain(domain) => domain_check::cast_null(domain, controls),
             _ => Ok(ScalarValue::Null),
         };
     }
@@ -722,7 +724,7 @@ fn cast_to_text(value: &ScalarValue) -> Option<String> {
     match value {
         ScalarValue::Bool(value) => Some(value.to_string()),
         ScalarValue::Int(value) => Some(value.to_string()),
-        ScalarValue::Float(value) => Some(value.to_string()),
+        ScalarValue::Float(value) => Some(crate::types::float_text::format(*value)),
         ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
         ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
         ScalarValue::Typed(value) => Some(value.text()),
@@ -809,9 +811,10 @@ fn checked_math_result(
 fn ordered_cmp(
     left: &ScalarValue,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     cmp: impl Fn(std::cmp::Ordering) -> bool,
 ) -> Option<bool> {
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(cmp(ordering));
     }
     if let Some(ordering) = extended_ops::compare(left, right) {
@@ -842,11 +845,15 @@ fn binary_math(
         .map(|(left, right)| op(left, right))
 }
 
-fn eq_value(left: &ScalarValue, right: &ScalarValue) -> Option<bool> {
+fn eq_value(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<bool> {
     if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
         return None;
     }
-    if let Some(ordering) = temporal::compare_scalars(left, right) {
+    if let Some(ordering) = temporal::compare_scalars(left, right, controls) {
         return Some(ordering.is_eq());
     }
     if let Some(ordering) = numeric_ops::compare(left, right) {

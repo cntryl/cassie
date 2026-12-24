@@ -1,5 +1,5 @@
 //! Date/time builtins over evaluated argument values.
-use super::temporal::{session_of, type_error};
+use super::temporal::{session_of, type_error, SessionRef};
 use super::QueryError;
 use crate::types::extended::temporal::calendar::{round_time, round_timestamp, USECS_PER_DAY};
 use crate::types::extended::temporal::functions as temporal;
@@ -209,7 +209,12 @@ pub(super) fn evaluate(
     }
     let session = session_of(controls);
     if CLOCKS.contains(&name) {
-        return Some(clock(name, args, &session));
+        return Some(match &session {
+            SessionRef::Statement(_) => clock(name, args, &session),
+            // Without a statement's view the clock is read now, not when the
+            // process first needed the default view.
+            SessionRef::Default => clock(name, args, &TemporalSession::default()),
+        });
     }
     if let Some(result) = sleep::evaluate(name, args, &session, controls) {
         return Some(result);

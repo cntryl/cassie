@@ -365,3 +365,18 @@ mod keyword_boundaries;
 
 #[path = "sql_queries/joins/star_order.rs"]
 mod join_star_order;
+
+#[path = "sql_queries/types/temporal/session_zone_forms.rs"]
+mod session_zone_forms;
+
+#[path = "sql_queries/types/temporal/session_zone_defaults.rs"]
+mod session_zone_defaults;
+
+#[path = "sql_queries/functions/string/text_conversion.rs"]
+mod text_conversion;
+
+#[path = "sql_queries/types/arrays/empty_null_scale.rs"]
+mod array_empty_null_scale;
+
+#[path = "sql_queries/types/temporal/text_clock_defaults.rs"]
+mod text_clock_defaults;

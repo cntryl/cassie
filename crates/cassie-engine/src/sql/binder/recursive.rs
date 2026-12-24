@@ -1,12 +1,14 @@
+use super::cte_bodies::bind_simple_body;
 use super::select::{cte_output_fields, validate_recursive_cte_shape};
 use super::{
-    bind_statement, recursive_cte_reference_count, recursive_cte_references_self, Catalog,
-    CteQuery, CteScope,
+    recursive_cte_reference_count, recursive_cte_references_self, Catalog, CteQuery, CteScope,
 };
 use crate::sql::ast::{CteCycle, CteSearch};
 use cassie_runtime::CassieError;
 
 pub(super) struct RecursiveCteClauses<'a> {
+    /// Columns of the rows around the statement, which both terms may refer to.
+    pub(super) enclosing: &'a super::HashSet<String>,
     pub(super) search: Option<&'a CteSearch>,
     pub(super) cycle: Option<&'a CteCycle>,
 }
@@ -47,7 +49,7 @@ pub(super) fn bind_recursive_cte_query(
             "recursive CTE '{cte_name}' requires named output columns"
         )));
     }
-    let bound_base = bind_statement(*base, catalog, outer_scope, context)?;
+    let bound_base = bind_simple_body(*base, catalog, outer_scope, clauses.enclosing, context)?;
     let mut row_fields = anchor_fields(
         &bound_base,
         outer_scope,
@@ -79,7 +81,13 @@ pub(super) fn bind_recursive_cte_query(
         },
     );
 
-    let bound_recursive = bind_statement(*recursive, catalog, &recursive_scope, context)?;
+    let bound_recursive = bind_simple_body(
+        *recursive,
+        catalog,
+        &recursive_scope,
+        clauses.enclosing,
+        context,
+    )?;
 
     let reference_count = recursive_cte_reference_count(&bound_recursive, cte_name);
     if reference_count == 0 {

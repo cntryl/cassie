@@ -1,5 +1,6 @@
 //! `ALTER TABLE ... RENAME COLUMN`, `RENAME TO` and `SET SCHEMA`.
 
+use super::super::sequence_default_dependents::same_relation;
 use super::{refresh_table_cardinality_stats, schema_foreign_keys, schema_sequence_rename};
 use crate::app::{Cassie, CassieSession};
 use crate::executor::execution::QueryError;
@@ -27,7 +28,7 @@ pub(super) fn alter_table_rename_column(
         .map_err(QueryError::from)?;
     cassie.catalog.rename_collection_field(table, from, to);
     schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
-        let owned = crate::catalog::name_matches(&owner.table, table)
+        let owned = same_relation(cassie, &owner.table, table)
             && crate::sql::ColumnIdentifierPath::same_stored_field(&owner.column, from);
         if owned {
             to.clone_into(&mut owner.column);
@@ -421,7 +422,7 @@ pub(super) fn alter_table_rename_table(
     schema_sequence_rename::rename_owned_table_sequences(cassie, next_table)?;
     // Sequences that kept their name still record the old table.
     schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
-        let owned = crate::catalog::name_matches(&owner.table, table);
+        let owned = same_relation(cassie, &owner.table, table);
         if owned {
             owner.table = cassie.midge.canonical_collection_name(next_table);
         }

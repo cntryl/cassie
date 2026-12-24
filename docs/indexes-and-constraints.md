@@ -481,8 +481,10 @@ Current guarantee:
   every partition within the range. A constant that each session could read differently, such as a
   `timestamptz` without a zone, does not limit them.
 - An index read that does not fit in the query memory budget leaves the query to the row paths,
-  which can filter and limit without holding every row of the range.
-  Startup and database restore rebuild an index that lacks an entry for a row.
+  which can filter and limit without holding every row of the range. An index that is not in use
+  does the same: the query runs as if there were no index.
+- Startup and database restore rebuild an index that lacks an entry for a row. An index that they
+  cannot rebuild stays unused until it is dropped and created again.
 - Retention enforcement uses normal document deletion, refreshes source rollups, and marks dependent materialized projections stale for re-verification.
 - The indexed field must be a timestamp, and unsupported unique, partial, expression, or INCLUDE forms are rejected.
 

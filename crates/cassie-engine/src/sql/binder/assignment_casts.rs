@@ -115,10 +115,7 @@ pub(crate) fn has_modifier(data_type: &DataType) -> bool {
 
 /// Whether `data_type` is an array of character elements.
 pub(crate) fn character_array(data_type: &DataType) -> bool {
-    matches!(data_type.flattened(), DataType::Array(element) if matches!(
-        element.flattened(),
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    ))
+    matches!(data_type.flattened(), DataType::Array(element) if character_type(element))
 }
 
 /// Whether `data_type` is an array of timestamps without a time zone. Its

@@ -1,16 +1,36 @@
 //! A time range limits what a time-series index reads, also when the query
 //! names no partition, and an index read that does not fit in the query memory
-//! leaves the query to the rows (#2035).
+//! leaves the query to the rows (#2035). An index that is not in use does so
+//! too, and the rows are then filtered one at a time.
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::extended::ExtendedType;
 use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
+use serde_json::{json, Value as JsonValue};
 
 use super::support_sql as support;
 
 /// Rows per table, fifteen minutes apart, so that an hour bucket holds four.
 const ROWS: usize = 48;
+
+/// Rows that do not fit in [`SMALL_BUDGET`] at once.
+const MANY_ROWS: usize = 2_000;
+const SMALL_BUDGET: usize = 256 * 1024;
+
+/// Ranges that match many rows and keep few, with the values that
+/// PostgreSQL 18.6 returns for them from [`MANY_ROWS`] rows.
+const FEW_OF_MANY: [(&str, &[i64]); 2] = [
+    (
+        "at >= '2026-01-10 00:00:00' ORDER BY v LIMIT 3",
+        &[864, 865, 866],
+    ),
+    (
+        "at >= '2026-01-02 00:00:00' AND device = 'd1' ORDER BY v DESC LIMIT 2 OFFSET 1",
+        &[1996, 1993],
+    ),
+];
 
 fn run(cassie: &Cassie, session: &CassieSession, statement: &str) {
     cassie
@@ -40,7 +60,7 @@ fn seed(
     run(
         cassie,
         session,
-        &format!("CREATE TABLE {table} (device TEXT, v INT, at {column_type})"),
+        &format!("CREATE TABLE {table} (device TEXT, v BIGINT, at {column_type})"),
     );
     for start in (0..rows).step_by(ROWS) {
         let values = (start..rows.min(start + ROWS))
@@ -62,10 +82,61 @@ fn seed(
     }
 }
 
-fn entries_scanned(cassie: &Cassie) -> u64 {
-    cassie.metrics()["time_series"]["index_entries_scanned"]
+fn counter(cassie: &Cassie, name: &str) -> u64 {
+    cassie.metrics()["time_series"][name]
         .as_u64()
         .expect("time-series counter")
+}
+
+fn entries_scanned(cassie: &Cassie) -> u64 {
+    counter(cassie, "index_entries_scanned")
+}
+
+/// `indexed` with [`MANY_ROWS`] rows, an index and [`SMALL_BUDGET`].
+fn small_budget_fixture() -> (Cassie, CassieSession) {
+    let mut config =
+        support::with_test_root_password(CassieRuntimeConfig::from_env().expect("runtime config"));
+    config.limits.query_memory_budget_bytes = SMALL_BUDGET;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let index = Some("WITH (bucket_width = '1 day')");
+    seed(&cassie, &session, "indexed", "TIMESTAMP", MANY_ROWS, index);
+    (cassie, session)
+}
+
+/// Marks the index of `indexed` the way startup marks one that it cannot
+/// repair: with a generation that no table reaches.
+fn leave_index_unused(cassie: &Cassie) {
+    let collection = cassie
+        .catalog
+        .get_schema("indexed")
+        .expect("table")
+        .collection;
+    let index = cassie
+        .catalog
+        .get_index(&collection, "indexed_at")
+        .expect("index")
+        .name;
+    let key = cassie
+        .midge
+        .time_series_manifest_key_for_diagnostics(&collection, &index)
+        .expect("manifest key");
+    let raw = cassie
+        .midge
+        .raw_get(StorageFamily::Data, &key)
+        .expect("read manifest")
+        .expect("manifest");
+    let mut manifest: JsonValue = serde_json::from_slice(&raw).expect("manifest JSON");
+    manifest["generation"] = json!(u64::MAX);
+    cassie
+        .midge
+        .raw_put(
+            StorageFamily::Data,
+            &key,
+            &serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("retire the index");
 }
 
 fn values(cassie: &Cassie, session: &CassieSession, sql: &str, params: &[Value]) -> Vec<i64> {
@@ -199,14 +270,7 @@ fn should_read_each_unnamed_partition_within_the_bounds() {
 #[test]
 fn should_answer_from_the_rows_when_the_index_read_exceeds_its_memory() {
     // Arrange
-    let mut config =
-        support::with_test_root_password(CassieRuntimeConfig::from_env().expect("runtime config"));
-    config.limits.query_memory_budget_bytes = 256 * 1024;
-    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
-    cassie.startup().expect("startup");
-    let session = cassie.create_session("tester", None);
-    let index = Some("WITH (bucket_width = '1 day')");
-    seed(&cassie, &session, "indexed", "TIMESTAMP", 2_000, index);
+    let (cassie, session) = small_budget_fixture();
     let sql = "SELECT v FROM indexed WHERE at >= '2026-01-01 00:00:00' LIMIT 1";
 
     // Act
@@ -214,5 +278,51 @@ fn should_answer_from_the_rows_when_the_index_read_exceeds_its_memory() {
 
     // Assert
     assert_eq!(rows.len(), 1);
-    assert_eq!(cassie.metrics()["time_series"]["bucket_native_hits"], 0);
+    assert_eq!(counter(&cassie, "bucket_native_hits"), 0);
+}
+
+#[test]
+fn should_keep_few_rows_of_a_range_whose_index_read_exceeds_its_memory() {
+    // Arrange
+    let (cassie, session) = small_budget_fixture();
+
+    // Act
+    let answers = FEW_OF_MANY.map(|(rest, _)| {
+        let sql = format!("SELECT v FROM indexed WHERE {rest}");
+        values(&cassie, &session, &sql, &[])
+    });
+
+    // Assert
+    assert_eq!(answers, FEW_OF_MANY.map(|(_, expected)| expected.to_vec()));
+    assert_eq!(counter(&cassie, "bucket_native_hits"), 0);
+}
+
+#[test]
+fn should_filter_the_rows_one_at_a_time_while_the_index_is_unused() {
+    // Arrange
+    let (cassie, session) = small_budget_fixture();
+    leave_index_unused(&cassie);
+    let half_hour =
+        "SELECT v FROM indexed WHERE at >= '2026-01-10 00:00:00' AND at < '2026-01-10 00:30:00' \
+         ORDER BY v";
+
+    // Act
+    let few_of_many = FEW_OF_MANY.map(|(rest, _)| {
+        let sql = format!("SELECT v FROM indexed WHERE {rest}");
+        values(&cassie, &session, &sql, &[])
+    });
+    let few_matches = values(&cassie, &session, half_hour, &[]);
+
+    // Assert
+    assert_eq!(
+        few_of_many,
+        FEW_OF_MANY.map(|(_, expected)| expected.to_vec())
+    );
+    assert_eq!(few_matches, vec![864, 865]);
+    assert_eq!(counter(&cassie, "bucket_native_hits"), 0);
+    assert_eq!(counter(&cassie, "fallback_scans"), 3);
+    assert_eq!(
+        cassie.metrics()["time_series"]["last_fallback_reason"],
+        "stale-bucket-metadata"
+    );
 }

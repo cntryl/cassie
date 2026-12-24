@@ -10,8 +10,8 @@ use cassie_runtime::controls::QueryMemoryReservation;
 
 #[path = "source_search_relations.rs"]
 mod relations;
-pub(in crate::executor::execution) use relations::condition_settings;
 pub(super) use relations::join_condition_context;
+pub(in crate::executor::execution) use relations::{condition_settings, stored_table_context};
 #[path = "source_search_write.rs"]
 mod write;
 pub(in crate::executor::execution) use write::WriteSearch;

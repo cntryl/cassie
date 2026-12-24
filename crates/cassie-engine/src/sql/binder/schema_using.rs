@@ -24,9 +24,45 @@ pub(super) fn bind(
     else {
         return Ok(());
     };
-    let local = super::local_name(table);
-    let qualifiers: [&str; 3] = [source_table, table, &local];
-    let mut fields = Vec::with_capacity(schema.fields.len() * 4);
+    let mut qualifiers = vec![source_table.to_owned()];
+    qualifiers.extend(crate::catalog::qualifier_variants(
+        &super::canonical_relation_name(
+            &context.database,
+            &crate::catalog::relation_schema_name(table),
+            &super::local_name(table),
+        ),
+    ));
+    let types = column_types(&qualifiers, schema, catalog, context)?;
+    assign(field, data_type, using, &types, catalog, context)?;
+    let mut altered = schema.clone();
+    super::apply_bound_alter_to_schema(&mut altered, operation);
+    check_indexes(table, &altered, catalog, context)
+}
+
+/// The value of the column `field` of `schema`, converted to `data_type` as an
+/// assignment converts it: what a type change without `USING` writes.
+pub(crate) fn assigned_column(
+    field: &str,
+    data_type: &DataType,
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Expr, CassieError> {
+    let types = column_types(&[], schema, catalog, context)?;
+    let name = crate::sql::ColumnIdentifierPath::from_field_name(field).lookup_key();
+    let mut value = Expr::Column(name);
+    assign(field, data_type, &mut value, &types, catalog, context)?;
+    Ok(value)
+}
+
+/// The types of the columns of `schema`, also behind each of the `qualifiers`.
+fn column_types(
+    qualifiers: &[String],
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<ResultTypes, CassieError> {
+    let mut fields = Vec::with_capacity(schema.fields.len() * (qualifiers.len() + 1));
     for field in &schema.fields {
         let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
         fields.push(FieldSchema {
@@ -42,20 +78,29 @@ pub(super) fn bind(
             });
         }
     }
-    let types = ResultTypes::for_source(
+    Ok(ResultTypes::for_source(
         &crate::sql::ast::QuerySource::SingleRow,
         &[],
         catalog,
         context,
     )?
     .with_extra_fields(fields)
-    .with_resolved_coalesce_domains(true);
-    coerce_to_column(field, data_type, using, &types)?;
-    boolean_contexts::validate_value(using, &types, None, catalog, context)?;
-    temporal_arrays::assignment(using, &types, data_type);
-    let mut altered = schema.clone();
-    super::apply_bound_alter_to_schema(&mut altered, operation);
-    check_indexes(table, &altered, catalog, context)
+    .with_resolved_coalesce_domains(true))
+}
+
+/// Binds `value` and casts it to `data_type`, the type of the column `field`.
+fn assign(
+    field: &str,
+    data_type: &DataType,
+    value: &mut Expr,
+    types: &ResultTypes,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    coerce_to_column(field, data_type, value, types)?;
+    boolean_contexts::validate_value(value, types, None, catalog, context)?;
+    temporal_arrays::assignment(value, types, data_type);
+    Ok(())
 }
 
 /// Casts the value of `using` to the column type, as an assignment does.
@@ -117,22 +162,25 @@ fn coerce_to_column(
 
 fn refused(field: &str, data_type: &DataType, using: &Expr) -> CassieError {
     let name = data_type.type_name();
-    let diagnostic = if matches!(using, Expr::Column(column) if column == field) {
-        DiagnosticError::new(
-            "42804",
-            format!("column \"{field}\" cannot be cast automatically to type {name}"),
-        )
-        .with_hint(format!(
-            "You might need to specify \"USING {field}::{name}\"."
-        ))
-    } else {
-        DiagnosticError::new(
+    let diagnostic = match using {
+        Expr::Column(column)
+            if crate::sql::ColumnIdentifierPath::matches_stored_field(column, field) =>
+        {
+            DiagnosticError::new(
+                "42804",
+                format!("column \"{field}\" cannot be cast automatically to type {name}"),
+            )
+            .with_hint(format!(
+                "You might need to specify \"USING {column}::{name}\"."
+            ))
+        }
+        _ => DiagnosticError::new(
             "42804",
             format!(
                 "result of USING clause for column \"{field}\" cannot be cast automatically to type {name}"
             ),
         )
-        .with_hint("You might need to add an explicit cast.".to_string())
+        .with_hint("You might need to add an explicit cast.".to_string()),
     };
     diagnostic.into()
 }

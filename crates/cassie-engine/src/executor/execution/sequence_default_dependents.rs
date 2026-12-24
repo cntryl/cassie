@@ -20,6 +20,16 @@ pub(super) struct DefaultDependent {
     sequence: String,
 }
 
+/// Whether both names are the same relation. A name without its schema is in
+/// `public` of the default database: a `SERIAL` column of an unqualified table
+/// stores the name of its sequence that way.
+pub(super) fn same_relation(cassie: &Cassie, left: &str, right: &str) -> bool {
+    name_matches(
+        &cassie.midge.canonical_collection_name(left),
+        &cassie.midge.canonical_collection_name(right),
+    )
+}
+
 /// Whether the two stored names mean one column.
 fn same_column(left: &str, right: &str) -> bool {
     ColumnIdentifierPath::stored_field_key(left) == ColumnIdentifierPath::stored_field_key(right)
@@ -41,10 +51,9 @@ fn owned_sequences(cassie: &Cassie, table: &str, column: Option<&str>) -> Vec<St
         .list_sequences()
         .into_iter()
         .filter(|sequence| {
-            sequence
-                .owned_by
-                .as_ref()
-                .is_some_and(|owner| name_matches(&owner.table, table) && dropped(&owner.column))
+            sequence.owned_by.as_ref().is_some_and(|owner| {
+                same_relation(cassie, &owner.table, table) && dropped(&owner.column)
+            })
         })
         .map(|sequence| sequence.name);
     from_defaults.chain(from_ownership).collect()
@@ -68,7 +77,10 @@ fn dependents(
             let Some(used) = constraint.default_sequence.as_deref() else {
                 continue;
             };
-            if let Some(sequence) = sequences.iter().find(|name| name_matches(name, used)) {
+            if let Some(sequence) = sequences
+                .iter()
+                .find(|name| same_relation(cassie, name, used))
+            {
                 found.push(DefaultDependent {
                     table: collection.name.clone(),
                     column: constraint.field.clone(),
@@ -186,7 +198,7 @@ pub(super) fn serial_columns(
             if !constraint
                 .default_sequence
                 .as_deref()
-                .is_some_and(|used| name_matches(used, sequence))
+                .is_some_and(|used| same_relation(cassie, used, sequence))
             {
                 continue;
             }

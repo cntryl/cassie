@@ -45,6 +45,7 @@ fn should_match_scalar_dispatch_for_supported_predicates() {
         params: &[Value::Float64(9_007_199_254_740_992.0)],
         functions: &functions,
         session: None,
+        search: None,
     };
     let batch = TypedBatch::from_columns(
         &controls,
@@ -255,6 +256,7 @@ fn should_admit_parameter_carrier_clones_before_scalar_evaluation() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let source_bytes = controls.current_query_memory_bytes();
 
@@ -325,6 +327,7 @@ fn should_admit_large_scalar_literals_before_evaluating_a_selected_lane() {
         params: &[],
         functions: &functions,
         session: None,
+        search: None,
     };
     let expr = crate::sql::ast::Expr::StringLiteral("x".repeat(16_384));
     let source_bytes = controls.current_query_memory_bytes();

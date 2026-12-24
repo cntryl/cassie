@@ -19,6 +19,9 @@ mod time_series_every_timestamp;
 #[path = "domain_models/time_series/indexes/time_series_bounded_reads.rs"]
 mod time_series_bounded_reads;
 
+#[path = "domain_models/time_series/indexes/time_series_typed_columns.rs"]
+mod time_series_typed_columns;
+
 // Formerly tests/time_series_retention.rs.
 #[path = "domain_models/time_series/retention/time_series_retention.rs"]
 mod time_series_retention;

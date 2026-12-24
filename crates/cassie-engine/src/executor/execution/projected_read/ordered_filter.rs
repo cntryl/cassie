@@ -6,10 +6,9 @@ use std::time::Duration;
 use super::{
     batch, filter, finish_projected_batches, materialized::finish_projected_top_k,
     projected_scan_limit, projected_scan_pushdown_filter, record_projected_source_scan, scan,
-    selected_scalar_index_for_plan, sort, BatchRow, ExecutionBreakdownDurations, Instant,
-    ProjectedFilteredReadSpec, ProjectedReadFinalization, QueryError,
+    selected_scalar_index_for_plan, sort, BatchRow, Cassie, ExecutionBreakdownDurations, Instant,
+    LogicalPlan, ProjectedFilteredReadSpec, ProjectedReadFinalization, QueryError,
 };
-use crate::catalog::collections::CollectionStorageMode;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
@@ -26,24 +25,15 @@ pub(super) fn try_execute(
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let plan = finalization.plan;
     let cassie = finalization.cassie;
-    // Preserve legacy predicate pushdown, selected index paths, column tables
-    // and alias qualification. This path uses only the plain RowStore cursor.
-    let column_type = |field: &str| cassie.catalog.field_type(&spec.collection, field);
-    if plan.order.is_empty()
-        || !matches!(plan.source, QuerySource::Collection(_))
-        || cassie.catalog.collection_storage_mode(&spec.collection)
-            != Some(CollectionStorageMode::RowStore)
-        || !scan::uses_controlled_row_scan(cassie, &spec.collection)
-        || plan.filter.as_ref().is_some_and(|expression| {
-            projected_scan_pushdown_filter(expression, &column_type).is_some()
-        })
-        || scan::has_covering_column_index(cassie, &spec.collection, &spec.scan_fields)
-        || selected_scalar_index_for_plan(cassie, plan).is_some()
-    {
+    if !reads_ordered_rows(cassie, plan, spec) {
         return Ok(None);
     }
     let window = streaming_window(finalization, spec);
     if plan.filter.is_none() && window.is_none() {
+        return Ok(None);
+    }
+    let column_index = scan::column_index_use(cassie, &spec.collection, &spec.scan_fields)?;
+    if matches!(column_index, scan::ColumnIndexUse::Current) {
         return Ok(None);
     }
 
@@ -98,6 +88,9 @@ pub(super) fn try_execute(
     cassie
         .runtime
         .record_statement_storage_access(finalization.controls, "data", false, true);
+    if let scan::ColumnIndexUse::Unused(reason) = column_index {
+        cassie.runtime.record_column_batch_fallback(reason.as_str());
+    }
     record_projected_source_scan(cassie, spec, &source_rows, visited);
     if let (Some(breakdown), Some(started)) = (breakdown.as_deref_mut(), started) {
         breakdown.scan += started
@@ -122,6 +115,28 @@ pub(super) fn try_execute(
         batch::settle(finalization.controls, &mut batches, Some(slots))?;
         finish_projected_batches(finalization, batches, breakdown).map(Some)
     }
+}
+
+/// Preserves legacy predicate pushdown, selected index paths, column tables and
+/// alias qualification. This path reads the stored rows, which a table with a
+/// column index has too.
+fn reads_ordered_rows(
+    cassie: &Cassie,
+    plan: &LogicalPlan,
+    spec: &ProjectedFilteredReadSpec,
+) -> bool {
+    let column_type = |field: &str| cassie.catalog.field_type(&spec.collection, field);
+    !plan.order.is_empty()
+        && matches!(plan.source, QuerySource::Collection(_))
+        && cassie
+            .catalog
+            .collection_storage_mode(&spec.collection)
+            .is_some_and(|mode| !mode.uses_column_store_storage())
+        && scan::uses_controlled_row_scan(cassie, &spec.collection)
+        && plan.filter.as_ref().is_none_or(|expression| {
+            projected_scan_pushdown_filter(expression, &column_type).is_none()
+        })
+        && selected_scalar_index_for_plan(cassie, plan).is_none()
 }
 
 fn scan_selection(

@@ -23,6 +23,8 @@ pub(super) struct Scope<'a> {
     pub(super) params: &'a [Value],
     pub(super) session: Option<&'a CassieSession>,
     pub(super) functions: &'a std::collections::HashMap<String, FunctionMeta>,
+    /// The settings of the columns that the filters search.
+    pub(super) search: Option<&'a crate::executor::filter::SearchContext>,
 }
 
 struct Folded {
@@ -457,12 +459,13 @@ pub(super) fn filter_batch(
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
     let folded = folded(expression, scope.params, controls)?;
-    batch.filter(
+    batch.filter_searching(
         controls,
         &folded.expression,
         &folded.parameters,
         scope.functions,
         scope.session,
+        scope.search,
     )
 }
 

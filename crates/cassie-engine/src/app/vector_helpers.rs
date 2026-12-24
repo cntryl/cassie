@@ -148,8 +148,13 @@ pub(super) fn project_payload_fields(
 
     let mut projected = serde_json::Map::new();
     for field in fields {
-        if let Some(value) = object.get(field) {
-            projected.insert(field.clone(), value.clone());
+        // A name that needs quotes comes as a reference to the stored name.
+        let stored = object.get_key_value(field).or_else(|| {
+            let reference = crate::sql::ColumnIdentifierPath::parse(field).ok()?;
+            object.get_key_value(&reference.declared_name())
+        });
+        if let Some((name, value)) = stored {
+            projected.insert(name.clone(), value.clone());
         }
     }
 
@@ -158,7 +163,7 @@ pub(super) fn project_payload_fields(
 
 #[cfg(test)]
 mod tests {
-    use super::{vector_search_columns, vector_search_row};
+    use super::{project_payload_fields, vector_search_columns, vector_search_row};
     use crate::types::{DataType, Value};
     use cassie_catalog::{CollectionSchema, FieldMeta};
     use cassie_storage::adapter::DocumentRef;
@@ -177,6 +182,22 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn should_project_the_stored_fields_that_quoted_references_name() {
+        // Arrange
+        let payload = serde_json::json!({"Body": "One", "body": "one", "a.b": "dot", "n": 1});
+        let fields = ["\"Body\"", "\"a.b\"", "n", "_id"].map(str::to_owned);
+
+        // Act
+        let projected = project_payload_fields(&payload, &fields);
+
+        // Assert
+        assert_eq!(
+            projected,
+            serde_json::json!({"Body": "One", "a.b": "dot", "n": 1})
+        );
     }
 
     #[test]

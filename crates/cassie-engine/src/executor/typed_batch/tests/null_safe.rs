@@ -82,6 +82,7 @@ fn should_match_scalar_null_safe_results_in_the_native_kernel() {
         params: &params,
         functions: &functions,
         session: None,
+        search: None,
     };
     let operands = [
         (Expr::Column("i".to_owned()), Expr::Column("f".to_owned())),

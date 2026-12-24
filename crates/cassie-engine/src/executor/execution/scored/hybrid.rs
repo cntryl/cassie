@@ -5,18 +5,20 @@ use super::{
     vector_prefilter_supported, BatchRow, Cassie, CassieSession, CollectionSchema,
     FulltextIndexOptions, FunctionMeta, HybridTopKSpec, QueryError, Value,
 };
-use crate::executor::{batch, filter, scan};
+use crate::executor::{filter, scan};
 use crate::runtime::HybridRetrievalDiagnostics;
 use crate::search::analyzer::AnalyzerConfig;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_storage::adapter::RowDecode;
+use cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet;
 use std::collections::HashMap;
 
 #[path = "hybrid/filtered.rs"]
 mod filtered;
 #[path = "hybrid/ranking.rs"]
 mod ranking;
+#[path = "hybrid/table_scan.rs"]
+mod table_scan;
 
 use ranking::{HybridRanking, RankedHybridRows};
 
@@ -118,6 +120,14 @@ impl HybridSelectionDiagnostics {
         });
     }
 
+    /// Selects the row scan because the text index cannot be read.
+    fn reject_text_artifact(&mut self, error: &cassie_runtime::CassieError) {
+        let error = error.to_string();
+        self.generation_rejections =
+            usize::from(error.contains("generation") || error.contains("stale"));
+        self.select_fallback("invalid-text-artifact", Some("text-artifact"));
+    }
+
     pub(super) fn select_candidate_budget_fallback(&mut self, candidates: usize) {
         self.budget_rejection = true;
         self.fallback_reason = Some("candidate-budget");
@@ -137,24 +147,50 @@ impl HybridSelectionDiagnostics {
     }
 }
 
-/// Ranks the rows the persisted postings name for the query terms. They are
-/// the whole candidate set, because `hybrid_score` ranks only rows that match
-/// the text: a vector index could not add a row, and reading only its nearest
-/// vectors would drop matches. The candidate cap bounds the rows read, one is
-/// held at a time, and the query memory budget bounds the postings.
-pub(super) fn bounded_hybrid_rows(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    spec: &HybridTopKSpec,
-    context: &BoundedHybridContext<'_>,
-    controls: &QueryExecutionControls,
+/// One hybrid query and what reads its rows.
+#[derive(Clone, Copy)]
+struct HybridRequest<'a> {
+    cassie: &'a Cassie,
+    session: Option<&'a CassieSession>,
+    spec: &'a HybridTopKSpec,
+    context: &'a BoundedHybridContext<'a>,
+    controls: &'a QueryExecutionControls,
+}
+
+/// The text index of a hybrid query and its statistics for the query terms.
+struct HybridTextIndex {
+    name: String,
+    query_terms: Vec<String>,
+    statistics: PersistedFulltextCandidateSet,
+    _memory: QueryMemoryReservation,
+}
+
+impl HybridTextIndex {
+    /// The fewest rows that match the text: those with the most frequent term.
+    fn fewest_matches(&self) -> usize {
+        let frequencies = self.statistics.document_frequency.values();
+        frequencies.copied().max().unwrap_or(0)
+    }
+}
+
+/// The text index that can name the matches of the query, or the reason why
+/// the rows have to be scanned.
+fn hybrid_text_index(
+    request: HybridRequest<'_>,
     diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<HybridSelection>, QueryError> {
+) -> Result<Option<HybridTextIndex>, QueryError> {
+    let HybridRequest {
+        cassie,
+        session,
+        spec,
+        context,
+        controls,
+    } = request;
     if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
         diagnostics.select_fallback("transaction-overlay", None);
         return Ok(None);
     }
-    let Some(fulltext_index) = cassie
+    let Some(index) = cassie
         .catalog
         .list_indexes(&spec.collection)
         .into_iter()
@@ -178,42 +214,82 @@ pub(super) fn bounded_hybrid_rows(
         return Ok(None);
     }
     let query_terms = filter::prepare_query_terms_with_analyzer(&spec.query, context.analyzer);
-    let text_result = cassie.midge.fulltext_candidate_set_controlled(
+    let statistics = cassie.midge.fulltext_statistics_controlled(
         &spec.collection,
-        &fulltext_index.name,
+        &index.name,
         &query_terms,
         controls,
     );
-    let generation_rejection = text_result.as_ref().err().is_some_and(|error| {
-        error.to_string().contains("generation") || error.to_string().contains("stale")
-    });
-    let text_candidates = match text_result {
+    match statistics {
+        Ok(statistics) => {
+            let (statistics, memory) = statistics.into_parts();
+            Ok(Some(HybridTextIndex {
+                name: index.name,
+                query_terms,
+                statistics,
+                _memory: memory,
+            }))
+        }
+        Err(error) if is_query_control_error(&error) => Err(QueryError::from(error)),
+        Err(error) => {
+            diagnostics.reject_text_artifact(&error);
+            Ok(None)
+        }
+    }
+}
+
+/// Ranks the rows the persisted postings name for the query terms. They are
+/// the whole candidate set, because `hybrid_score` ranks only rows that match
+/// the text: a vector index could not add a row, and reading only its nearest
+/// vectors would drop matches. One row is held at a time. Declines when the
+/// matches exceed the candidate cap or the memory of the query.
+fn bounded_hybrid_rows(
+    request: HybridRequest<'_>,
+    index: &HybridTextIndex,
+    diagnostics: &mut HybridSelectionDiagnostics,
+) -> Result<Option<HybridSelection>, QueryError> {
+    let HybridRequest {
+        cassie,
+        spec,
+        context,
+        controls,
+        ..
+    } = request;
+    let candidate_max = cassie.runtime.limits().adaptive_candidate_max;
+    let fewest_matches = index.fewest_matches();
+    if fewest_matches > candidate_max {
+        diagnostics.select_candidate_budget_fallback(fewest_matches);
+        return Ok(None);
+    }
+    let text_candidates = match cassie.midge.fulltext_candidate_set_controlled(
+        &spec.collection,
+        &index.name,
+        &index.query_terms,
+        controls,
+    ) {
         Ok(candidates) => candidates,
+        Err(cassie_runtime::CassieError::ResourceLimit(_)) => {
+            diagnostics.select_candidate_budget_fallback(fewest_matches);
+            return Ok(None);
+        }
         Err(error) if is_query_control_error(&error) => return Err(QueryError::from(error)),
-        Err(_) => {
-            diagnostics.generation_rejections = usize::from(generation_rejection);
-            diagnostics.select_fallback("invalid-text-artifact", Some("text-artifact"));
+        Err(error) => {
+            diagnostics.reject_text_artifact(&error);
             return Ok(None);
         }
     };
     let (text_candidates, _text_memory) = text_candidates.into_parts();
     let stats = &text_candidates.document_stats;
-    if stats.len() > cassie.runtime.limits().adaptive_candidate_max {
+    if stats.len() > candidate_max {
         diagnostics.select_candidate_budget_fallback(stats.len());
         return Ok(None);
     }
     let (search_context, _search_context_memory) =
         persisted_search_context(&text_candidates, context, spec, controls)?;
     rank_hybrid_candidate_rows(
-        &HybridCandidateFetch {
-            cassie,
-            session,
-            spec,
-            context,
-            posting_reads: text_candidates.posting_block_reads,
-            controls,
-        },
+        request,
         stats.keys(),
+        text_candidates.posting_block_reads,
         search_context,
         diagnostics,
     )
@@ -221,7 +297,7 @@ pub(super) fn bounded_hybrid_rows(
 
 /// Corpus-wide persisted BM25 statistics for one text field plus the memory that retains them.
 pub(super) fn persisted_search_context(
-    text_candidates: &cassie_storage::adapter::fulltext_retrieval::PersistedFulltextCandidateSet,
+    text_candidates: &PersistedFulltextCandidateSet,
     context: &BoundedHybridContext<'_>,
     spec: &HybridTopKSpec,
     controls: &QueryExecutionControls,
@@ -264,27 +340,31 @@ pub(super) fn select_hybrid_top_k(
         selection.diagnostics = diagnostics;
         return Ok(Some(selection));
     }
-    if let Some(mut selection) =
-        bounded_hybrid_rows(cassie, session, spec, context, controls, &mut diagnostics)?
-    {
-        selection.diagnostics = diagnostics;
-        return Ok(Some(selection));
+    let request = HybridRequest {
+        cassie,
+        session,
+        spec,
+        context,
+        controls,
+    };
+    let index = hybrid_text_index(request, &mut diagnostics)?;
+    if let Some(index) = &index {
+        if let Some(mut selection) = bounded_hybrid_rows(request, index, &mut diagnostics)? {
+            selection.diagnostics = diagnostics;
+            return Ok(Some(selection));
+        }
     }
     if let Some(reason) = diagnostics.fallback_reason {
         controls.record_hybrid_fallback(reason);
     }
-    let Some(exact) =
-        prefilter_hybrid_rows(cassie, session, spec, context, controls, &mut diagnostics)?
-    else {
-        return Ok(None);
-    };
-    let mut ranking =
-        HybridRanking::try_new(spec, context.analyzer, exact.search_context, controls)?;
-    for row in &exact.rows {
-        ranking.rank(row)?;
-    }
-    Ok(Some(HybridSelection {
-        ranked: ranking.finish(),
+    // An index that named a missing row, or that cannot be read, may also hold
+    // wrong statistics.
+    let statistics = index
+        .filter(|_| diagnostics.budget_rejection)
+        .map(|index| index.statistics);
+    let ranked = table_scan::rank_every_row(request, statistics, &mut diagnostics)?;
+    Ok(ranked.map(|ranked| HybridSelection {
+        ranked,
         posting_reads: 0,
         candidate_row_fetches: 0,
         diagnostics,
@@ -301,52 +381,48 @@ fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
     )
 }
 
-struct HybridCandidateFetch<'a> {
-    cassie: &'a Cassie,
-    session: Option<&'a CassieSession>,
-    spec: &'a HybridTopKSpec,
-    context: &'a BoundedHybridContext<'a>,
-    posting_reads: usize,
-    controls: &'a QueryExecutionControls,
+/// Ranks the rows that the filter keeps, one at a time as they are read.
+struct RowRanking<'a> {
+    request: HybridRequest<'a>,
+    /// The identity and every column, as the decoder reads their names.
+    fields: Vec<String>,
+    template: scan::RowTemplate,
+    ranking: HybridRanking<'a>,
+    read_rows: usize,
+    kept_rows: usize,
 }
 
-/// Reads the candidate rows one at a time and ranks those the filter keeps.
-fn rank_hybrid_candidate_rows<'a>(
-    request: &HybridCandidateFetch<'_>,
-    text_ids: impl Iterator<Item = &'a String>,
-    search_context: filter::SearchContext,
-    diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<HybridSelection>, QueryError> {
-    let fields = request
-        .context
-        .schema
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<Vec<_>>();
-    let template = scan::RowTemplate::projected(&fields, Some(request.context.schema));
-    let mut ranking = HybridRanking::try_new(
-        request.spec,
-        request.context.analyzer,
-        search_context,
-        request.controls,
-    )?;
-    let mut candidate_row_fetches = 0usize;
-    let mut kept_rows = 0usize;
-    for id in text_ids {
-        candidate_row_fetches += 1;
-        let Some(document) = request.cassie.midge.get_retrieval_document_controlled(
-            &request.spec.collection,
-            id,
-            request.controls,
-        )?
-        else {
-            diagnostics.select_fallback("missing-candidate-row", None);
-            return Ok(None);
-        };
-        let (document, mut document_memory) = document.into_parts();
-        document_memory.try_grow(projected_hybrid_row_bytes(&document, &fields))?;
-        let row = template.document_row(&document);
+impl<'a> RowRanking<'a> {
+    fn try_new(
+        request: HybridRequest<'a>,
+        search_context: filter::SearchContext,
+    ) -> Result<Self, QueryError> {
+        let template = scan::RowTemplate::declared(request.context.schema, |_| true);
+        Ok(Self {
+            fields: template.stored_fields(),
+            template,
+            ranking: HybridRanking::try_new(
+                request.spec,
+                request.context.analyzer,
+                search_context,
+                request.controls,
+            )?,
+            request,
+            read_rows: 0,
+            kept_rows: 0,
+        })
+    }
+
+    /// `memory` holds the bytes of `document`, and those of its row until the
+    /// caller drops it.
+    fn rank(
+        &mut self,
+        document: &cassie_storage::adapter::DocumentRef,
+        memory: &mut QueryMemoryReservation,
+    ) -> Result<(), QueryError> {
+        let request = self.request;
+        memory.try_grow(projected_hybrid_row_bytes(document, &self.fields))?;
+        let row = self.template.document_row(document);
         let mut rows = vec![scan::hydrate_character_arrays(row, request.controls)?];
         if let Some(filter_expr) = &request.spec.filter {
             rows = filter::filter_rows(
@@ -358,116 +434,50 @@ fn rank_hybrid_candidate_rows<'a>(
                 request.session,
             )?;
         }
+        self.read_rows += 1;
+        self.kept_rows += rows.len();
         for row in &rows {
-            kept_rows += 1;
-            ranking.rank(row)?;
+            self.ranking.rank(row)?;
         }
+        Ok(())
     }
-    if request.spec.filter.is_some() {
-        diagnostics.select_prefilter(candidate_row_fetches, kept_rows);
+
+    fn finish(self, diagnostics: &mut HybridSelectionDiagnostics) -> RankedHybridRows {
+        if self.request.spec.filter.is_some() {
+            diagnostics.select_prefilter(self.read_rows, self.kept_rows);
+        }
+        self.ranking.finish()
     }
+}
+
+/// Reads the candidate rows one at a time and ranks those the filter keeps.
+fn rank_hybrid_candidate_rows<'a>(
+    request: HybridRequest<'_>,
+    text_ids: impl Iterator<Item = &'a String>,
+    posting_reads: usize,
+    search_context: filter::SearchContext,
+    diagnostics: &mut HybridSelectionDiagnostics,
+) -> Result<Option<HybridSelection>, QueryError> {
+    let mut ranking = RowRanking::try_new(request, search_context)?;
+    for id in text_ids {
+        let Some(document) = request.cassie.midge.get_retrieval_document_controlled(
+            &request.spec.collection,
+            id,
+            request.controls,
+        )?
+        else {
+            diagnostics.select_fallback("missing-candidate-row", None);
+            return Ok(None);
+        };
+        let (document, mut document_memory) = document.into_parts();
+        ranking.rank(&document, &mut document_memory)?;
+    }
+    let candidate_row_fetches = ranking.read_rows;
     Ok(Some(HybridSelection {
-        ranked: ranking.finish(),
-        posting_reads: request.posting_reads,
+        ranked: ranking.finish(diagnostics),
+        posting_reads,
         candidate_row_fetches,
         diagnostics: HybridSelectionDiagnostics::default(),
-    }))
-}
-
-struct AccountedHybridRows {
-    rows: Vec<BatchRow>,
-    _memory: Vec<QueryMemoryReservation>,
-    search_context: filter::SearchContext,
-}
-
-fn prefilter_hybrid_rows(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    spec: &HybridTopKSpec,
-    context: &BoundedHybridContext<'_>,
-    controls: &QueryExecutionControls,
-    diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<AccountedHybridRows>, QueryError> {
-    let fields = context
-        .schema
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<Vec<_>>();
-    let Some(mut cursor) = cassie
-        .open_session_row_cursor(
-            session,
-            &spec.collection,
-            RowDecode::ProjectedHistorical(fields.clone()),
-            controls,
-        )
-        .map_err(QueryError::from)?
-    else {
-        return Ok(None);
-    };
-    let mut rows = Vec::new();
-    let mut memory = Vec::new();
-    let template = scan::RowTemplate::projected(&fields, Some(context.schema));
-    loop {
-        let accounted = cursor
-            .next_accounted_documents(&cassie.midge, batch::DEFAULT_BATCH_SIZE, controls)
-            .map_err(QueryError::from)?;
-        if accounted.is_empty() {
-            break;
-        }
-        for document in accounted {
-            let (document, reservation) = document.into_parts();
-            let mut reservation = QueryMemoryReservation::from_core(reservation);
-            reservation.try_grow(projected_hybrid_row_bytes(&document, &fields))?;
-            let row = template.document_row(&document);
-            let row = scan::hydrate_character_arrays(row, controls)?;
-            memory.push(reservation);
-            rows.push(row);
-        }
-    }
-    if spec
-        .filter
-        .as_ref()
-        .is_some_and(|filter_expr| !vector_prefilter_supported(filter_expr, context.schema))
-    {
-        return Ok(None);
-    }
-    let search_context_memory = super::memory::reserve_hybrid_fallback_search_context(
-        controls,
-        &rows,
-        &spec.text_field,
-        context.analyzer,
-        context.search_index_options,
-    )?;
-    let search_context = filter::SearchContext::from_rows(
-        rows.iter(),
-        std::slice::from_ref(&spec.text_field),
-        &context.search_index_options.field_boost,
-        &context.search_index_options.field_k1,
-        &context.search_index_options.field_b,
-        &context.search_index_options.field_analyzer,
-    );
-    memory.push(search_context_memory);
-    if let Some(filter_expr) = &spec.filter {
-        let before = rows.len();
-        memory.push(
-            controls
-                .reserve_query_memory(before.saturating_mul(std::mem::size_of::<BatchRow>()))?,
-        );
-        rows = filter::filter_rows(
-            rows,
-            filter_expr,
-            context.params,
-            None,
-            context.user_functions,
-            session,
-        )?;
-        diagnostics.select_prefilter(before, rows.len());
-    }
-    Ok(Some(AccountedHybridRows {
-        rows,
-        _memory: memory,
-        search_context,
     }))
 }
 
@@ -475,7 +485,7 @@ fn projected_hybrid_row_bytes(
     document: &cassie_storage::adapter::DocumentRef,
     fields: &[String],
 ) -> usize {
-    let entries = fields.len().saturating_add(1);
+    let entries = fields.len();
     std::mem::size_of::<BatchRow>()
         .saturating_add(std::mem::size_of::<QueryMemoryReservation>())
         .saturating_add(entries.saturating_mul(std::mem::size_of::<(ColumnName, Value)>()))

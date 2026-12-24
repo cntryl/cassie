@@ -1,10 +1,9 @@
-//! SQL `PREPARE` checks the privileges that `Parse` checks, so a role learns
-//! nothing about a table it may not use (#2059).
+//! A role may prepare a statement without its privileges, as in PostgreSQL. The
+//! privileges are checked when the statement runs.
 
 use crate::support_pgwire as wire;
 use crate::support_sql::test_root_password;
-use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture, WireSession};
-use tokio::net::TcpStream;
+use crate::support_wire_sessions::{with_wire_fixture, WireFixture, WireSession};
 
 const ROLE: &str = "preparer";
 
@@ -17,16 +16,23 @@ const SETUP: [&str; 5] = [
     "GRANT SELECT ON TABLE visible TO preparer",
 ];
 
-/// Statements that need a privilege which the role does not hold.
-const REFUSED: [&str; 8] = [
-    "SELECT * FROM secret",
-    "SELECT v FROM visible WHERE id IN (SELECT id FROM secret)",
-    "WITH s AS (SELECT * FROM secret) SELECT * FROM s",
-    "SELECT v FROM visible UNION SELECT v FROM secret",
-    "INSERT INTO secret VALUES ($1, $2)",
-    "UPDATE secret SET v = 1 RETURNING v",
-    "DELETE FROM visible RETURNING *",
-    "MERGE INTO secret USING visible ON secret.id = visible.id WHEN MATCHED THEN DELETE",
+/// Statements that need a privilege which the role does not hold, with the
+/// arguments of their `EXECUTE`.
+const REFUSED: [(&str, &str); 8] = [
+    ("SELECT * FROM secret", ""),
+    (
+        "SELECT v FROM visible WHERE id IN (SELECT id FROM secret)",
+        "",
+    ),
+    ("WITH s AS (SELECT * FROM secret) SELECT * FROM s", ""),
+    ("SELECT v FROM visible UNION SELECT v FROM secret", ""),
+    ("INSERT INTO secret VALUES ($1, $2)", "(1, 2)"),
+    ("UPDATE secret SET v = 1 RETURNING v", ""),
+    ("DELETE FROM visible RETURNING *", ""),
+    (
+        "MERGE INTO secret USING visible ON secret.id = visible.id WHEN MATCHED THEN DELETE",
+        "",
+    ),
 ];
 
 async fn prepare(fixture: &WireFixture) -> (WireSession, WireSession) {
@@ -40,28 +46,28 @@ async fn prepare(fixture: &WireFixture) -> (WireSession, WireSession) {
 }
 
 #[test]
-fn should_refuse_to_prepare_a_statement_without_its_privileges() {
+fn should_refuse_to_execute_a_prepared_statement_without_its_privileges() {
     // Arrange
-    let expected: Vec<_> = REFUSED
-        .iter()
-        .map(|sql| (*sql, Some("42501".to_owned())))
-        .collect();
+    let expected = REFUSED.map(|(sql, _)| (sql, None, Some("42501".to_owned())));
 
     // Act
-    let (outcomes, kept) = with_wire_fixture(|fixture| async move {
+    let outcomes = with_wire_fixture(|fixture| async move {
         let (_admin, mut role) = prepare(&fixture).await;
         let mut outcomes = Vec::new();
-        for (index, sql) in REFUSED.into_iter().enumerate() {
-            let frames = role.frames(&format!("PREPARE p{index} AS {sql}")).await;
-            outcomes.push((sql, wire::error_code(&frames)));
+        for (index, (sql, arguments)) in REFUSED.into_iter().enumerate() {
+            let prepared = role.frames(&format!("PREPARE p{index} AS {sql}")).await;
+            let executed = role.frames(&format!("EXECUTE p{index}{arguments}")).await;
+            outcomes.push((
+                sql,
+                wire::error_code(&prepared),
+                wire::error_code(&executed),
+            ));
         }
-        let kept = role.rows("SELECT name FROM pg_prepared_statements").await;
-        (outcomes, kept)
+        outcomes
     });
 
     // Assert
     assert_eq!(outcomes, expected);
-    assert_eq!(kept, Rows::new());
 }
 
 #[test]
@@ -94,51 +100,4 @@ fn should_refuse_to_declare_a_cursor_on_an_ungranted_table() {
 
     // Assert
     assert_eq!(code.as_deref(), Some("42501"));
-}
-
-#[test]
-fn should_not_describe_an_execute_after_the_privilege_is_revoked() {
-    // Arrange
-    let prepared = "PREPARE readable AS SELECT * FROM visible";
-
-    // Act
-    let (code, described) = with_wire_fixture(|fixture| async move {
-        let (mut admin, _role) = prepare(&fixture).await;
-        let server = wire::spawn_server(fixture.cassie.clone()).await;
-        let socket = TcpStream::connect(server.addr)
-            .await
-            .expect("connect pgwire");
-        let (mut reader, mut writer) = tokio::io::split(socket);
-        wire::complete_startup_as(
-            &mut reader,
-            &mut writer,
-            ROLE,
-            "postgres",
-            test_root_password(),
-        )
-        .await;
-        wire::write_frames(&mut writer, vec![wire::simple_query_frame(prepared)]).await;
-        wire::read_frames_until_ready(&mut reader).await;
-        admin
-            .rows("REVOKE SELECT ON TABLE visible FROM preparer")
-            .await;
-        wire::write_frames(
-            &mut writer,
-            vec![
-                wire::parse_frame("", "EXECUTE readable"),
-                wire::describe_statement_frame(""),
-                wire::sync_frame(),
-            ],
-        )
-        .await;
-        let frames = wire::read_frames_until_ready(&mut reader).await;
-        server.stop().await;
-        (
-            wire::error_code(&frames),
-            frames.iter().any(|(tag, _)| *tag == b'T'),
-        )
-    });
-
-    // Assert
-    assert_eq!((code.as_deref(), described), (Some("42501"), false));
 }

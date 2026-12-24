@@ -2,8 +2,8 @@
 //!
 //! `sqlx` 0.9 resolves user-defined composite and array OIDs with a catalog query that needs
 //! `pg_catalog.pg_range`, an oid-typed `pg_attribute.attrelid`, `regtype` casts, row values in
-//! `array_agg` and alias-without-`AS` after function calls. Cassie has none of those yet (the
-//! catalog scope is #905), so the `sqlx` round-trip of the graph types is a recorded blocker and
+//! `array_agg` and alias-without-`AS` after function calls. `pg_range` is there and empty, but
+//! Cassie does not answer all of that query yet (the catalog scope is #905), so the `sqlx` round-trip of the graph types is a recorded blocker and
 //! this module pins the boundary and qualifies the builtin-typed results (no type resolution). The first real driver is `tokio-postgres`
 //! (`driver.rs`). The connection is plaintext to a local listener owned by the test; the
 //! runtime is a current-thread runtime built by hand.
@@ -58,26 +58,29 @@ impl Server {
 }
 
 #[test]
-fn should_reject_the_sqlx_type_resolver_range_catalog_join_until_ranges_exist() {
+fn should_answer_the_range_catalog_join_of_the_sqlx_type_resolver() {
     // Arrange
     let work = async {
         let mut server = start().await;
         let outcome = raw_sql(
             "SELECT t.oid, r.rngsubtype FROM pg_catalog.pg_type t \
-             LEFT JOIN pg_catalog.pg_range r ON t.oid = r.rngtypid",
+             LEFT JOIN pg_catalog.pg_range r ON t.oid = r.rngtypid \
+             WHERE t.typname = 'int4'",
         )
         .fetch_all(&mut server.connection)
         .await;
-        let sql_state = outcome.err().map(|error| state(&error));
+        let answer = outcome
+            .map(|rows| rows.len())
+            .map_err(|error| state(&error));
         server.stop().await;
-        sql_state
+        answer
     };
 
     // Act
-    let sql_state = run(work);
+    let matched = run(work);
 
     // Assert
-    assert_eq!(sql_state.as_deref(), Some("42P01"));
+    assert_eq!(matched, Ok(1));
 }
 
 fn path() -> String {

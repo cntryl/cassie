@@ -15,7 +15,7 @@ use super::{table_search_options, QueryError, SearchContextOptions};
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{SearchContext, SearchStatistics};
 use crate::executor::scan;
-use crate::sql::ast::{CommonTableExpression, Expr, QuerySource, QueryStatement};
+use crate::sql::ast::{CommonTableExpression, Expr, IdentifierPath, QuerySource, QueryStatement};
 use crate::sql::ColumnIdentifierPath;
 
 /// The most views a searched column is followed through.
@@ -229,6 +229,20 @@ pub(super) fn relation_context(
     ))
 }
 
+/// The settings of the `references` that an aggregate searches in the stored
+/// table `table`, which it reads without holding its rows.
+pub(in crate::executor::execution) fn stored_table_context(
+    env: &SourceExecutionEnv<'_>,
+    table: &str,
+    references: &[&String],
+    statistics: bool,
+) -> Result<SearchContext, QueryError> {
+    let source =
+        QuerySource::Collection(IdentifierPath::parse(table).map_err(QueryError::General)?);
+    let mut ctes = CteContext::new();
+    relation_context(env, (&source, table), &mut ctes, references, statistics)
+}
+
 /// The statistics of a stored table, whose rows are read one at a time with
 /// only the searched columns: a write must not hold the whole table to score
 /// one row. `None` for a relation that has to be run as a query.
@@ -245,11 +259,13 @@ fn stored_table_statistics(
     let Some(schema) = catalog.get_schema(table) else {
         return Ok(None);
     };
+    // The decoder reads a name as a reference, which finds capitals and dots
+    // only in quotes.
     let searched = schema
         .fields
         .iter()
-        .filter(|field| text_fields.contains(&ColumnIdentifierPath::stored_field_key(&field.name)))
-        .map(|field| field.name.clone())
+        .map(|field| ColumnIdentifierPath::stored_field_key(&field.name))
+        .filter(|field| text_fields.contains(field))
         .collect::<Vec<_>>();
     if searched.is_empty() {
         return Ok(None);

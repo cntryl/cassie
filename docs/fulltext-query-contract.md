@@ -164,6 +164,11 @@ relation alone returns, however often the join repeats the row. A join condition
 searches with the same options, except that a CTE's columns use the default
 settings there.
 
+`count`, `sum`, `avg`, `min` and `max` over a search use the same options, also
+over an inner join. They read a table in batches, so the query memory they need
+does not grow with the number of rows, except for the terms of the column when
+the query asks for a score, a prefix or a typo.
+
 A correlated subquery that compares its own columns with the outer row runs
 once for all outer rows, also when another of its conditions searches for a
 value of the outer row. A condition that needs statistics, such as

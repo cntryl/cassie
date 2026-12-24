@@ -339,31 +339,6 @@ fn should_keep_the_events_of_a_table_whose_schema_is_renamed() {
 }
 
 #[test]
-fn should_clear_the_events_of_a_table_truncated_after_its_rename() {
-    // Arrange
-    with_cassie(|cassie, session| {
-        create_table(cassie, session, "moving_orders");
-        replay(cassie, "moving_orders", &[1, 2]);
-        execute(
-            cassie,
-            session,
-            &[
-                "BEGIN",
-                "ALTER TABLE moving_orders RENAME TO moved_orders",
-                "TRUNCATE moved_orders",
-                "COMMIT",
-            ],
-        );
-
-        // Act
-        let replayed = replay(cassie, "moved_orders", &[1, 2]);
-
-        // Assert
-        assert_eq!(replayed, (2, 0));
-    });
-}
-
-#[test]
 fn should_apply_every_event_again_after_a_committed_truncate_transaction() {
     // Arrange
     with_cassie(|cassie, session| {

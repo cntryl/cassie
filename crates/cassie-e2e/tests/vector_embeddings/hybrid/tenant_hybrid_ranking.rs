@@ -28,7 +28,10 @@ struct HybridCounters {
     posting_reads: u64,
     ann_reads: u64,
     row_fetches: u64,
+    /// Row scans that the hybrid read chose itself, with a reason.
     row_scan_fallbacks: u64,
+    /// Row scans of the generic full-text path.
+    text_row_scans: u64,
     candidates: u64,
 }
 
@@ -41,7 +44,8 @@ impl HybridCounters {
             posting_reads: field("posting_reads_total"),
             ann_reads: field("ann_reads_total"),
             row_fetches: field("candidate_row_fetches_total"),
-            row_scan_fallbacks: metrics["search"]["row_scan_fallback_total"]
+            row_scan_fallbacks: field("row_scan_fallback_total"),
+            text_row_scans: metrics["search"]["row_scan_fallback_total"]
                 .as_u64()
                 .unwrap_or(0),
             candidates: field("candidate_count_total"),
@@ -54,6 +58,7 @@ impl HybridCounters {
             ann_reads: self.ann_reads - before.ann_reads,
             row_fetches: self.row_fetches - before.row_fetches,
             row_scan_fallbacks: self.row_scan_fallbacks - before.row_scan_fallbacks,
+            text_row_scans: self.text_row_scans - before.text_row_scans,
             candidates: self.candidates.wrapping_sub(before.candidates),
         }
     }
@@ -148,7 +153,8 @@ async fn assert_hybrid_pages(eligible: usize, with_ann: bool) {
             "postings are read (ann={with_ann})"
         );
         assert_eq!(
-            delta.row_scan_fallbacks, 0,
+            (delta.row_scan_fallbacks, delta.text_row_scans),
+            (0, 0),
             "the tenant filter must not select the exact row scan (ann={with_ann})"
         );
         assert!(
@@ -356,7 +362,7 @@ const UNFILTERED_HYBRID_PAGE: &str =
     FROM docs ORDER BY score DESC LIMIT $3";
 
 #[test]
-fn should_record_vector_candidates_given_an_ann_served_hybrid_query() {
+fn should_rank_every_text_match_given_an_ann_index_without_a_filter() {
     runtime().block_on(async {
         // Arrange
         let corpus = tenant_corpus(20);
@@ -365,28 +371,28 @@ fn should_record_vector_candidates_given_an_ann_served_hybrid_query() {
         let fixture = WireFixture::start(cassie).await;
         fixture.load_corpus(&corpus);
         create_vector_index_in_process(&fixture.cassie);
-        let vector_candidates = |cassie: &Cassie| {
-            cassie.metrics()["hybrid"]["vector_candidate_count_total"]
-                .as_u64()
-                .unwrap_or(0)
-        };
+        let expected = ranked_page(
+            &hybrid_scores(&corpus, &TERMS, NEAREST),
+            &corpus,
+            |_| true,
+            5,
+            0,
+        );
         let before = HybridCounters::read(&fixture.cassie);
-        let candidates_before = vector_candidates(&fixture.cassie);
 
         // Act
         let rows = fixture
             .scored(UNFILTERED_HYBRID_PAGE, &[QUERY, "[1,0]"], &[5])
             .await;
         let delta = HybridCounters::read(&fixture.cassie).since(before);
-        let candidates = vector_candidates(&fixture.cassie) - candidates_before;
 
         // Assert
-        assert_ne!(rows.len(), 0);
-        assert!(delta.ann_reads > 0, "the ANN stage served the query");
-        assert!(
-            candidates >= u64::try_from(rows.len()).unwrap(),
-            "at least the returned rows were vector candidates"
-        );
+        assert_eq!(rows.len(), 5);
+        assert_page_matches(&rows, &expected, HYBRID_TOLERANCE);
+        // The text matches are the candidates, so no vector window is read.
+        assert_eq!(delta.ann_reads, 0);
+        assert!(delta.posting_reads > 0, "the text index served the query");
+        assert_eq!((delta.row_scan_fallbacks, delta.text_row_scans), (0, 0));
         fixture.stop().await;
     });
 }

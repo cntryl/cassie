@@ -148,6 +148,19 @@ pub fn has_current_header(bytes: &[u8]) -> bool {
             .is_some_and(|raw| raw == FORMAT_VERSION.to_le_bytes())
 }
 
+/// The generation of the rows that a manifest was built from, taken from its
+/// header without decoding the segments.
+///
+/// # Errors
+/// Returns a codec error when the header is cut off.
+pub fn built_generation(bytes: &[u8]) -> Result<u64, StorageCodecError> {
+    let mut reader = Reader::new(bytes);
+    reader.expect_magic(*MAGIC)?;
+    // Both versions, the revision, the next segment and the schema version.
+    reader.read_exact(2 + 2 + 8 + 8 + 4)?;
+    reader.read_u64()
+}
+
 #[must_use]
 pub fn checksum_hex(bytes: &[u8]) -> String {
     hex(Sha256::digest(bytes).as_slice())

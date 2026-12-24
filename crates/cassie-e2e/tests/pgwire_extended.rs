@@ -24,6 +24,9 @@ mod ddl_cancellation;
 #[path = "pgwire_extended/ddl/extended_ddl_forms.rs"]
 mod extended_ddl_forms;
 
+#[path = "pgwire_extended/ddl/detached_sequences.rs"]
+mod detached_sequences;
+
 #[path = "pgwire_extended/ddl/quoted_schema_names.rs"]
 mod quoted_schema_names;
 

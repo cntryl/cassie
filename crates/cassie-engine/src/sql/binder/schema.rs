@@ -35,6 +35,7 @@ use crate::catalog::{
 };
 use crate::sql::ast::IdentifierPath;
 use schema_alter_constraints::{bind_alter_constraint_targets, in_key_order};
+pub(crate) use schema_using::assigned_column;
 #[path = "schema_create_table.rs"]
 mod schema_create_table;
 pub(super) use schema_create_table::{

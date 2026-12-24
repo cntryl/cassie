@@ -62,7 +62,7 @@ pub(in crate::executor::execution) fn explain_shape(
         return Ok(ProjectedShape::Expression);
     };
     if (plan.filter.is_some() || plan.limit_value().is_some() || plan.offset_value().is_some())
-        && scan::has_covering_column_index(cassie, collection, &fields)
+        && reads_column_index(cassie, collection, &fields)?
     {
         return Ok(ProjectedShape::CoveringIndex);
     }
@@ -116,7 +116,7 @@ pub(super) fn try_execute(
     };
     // CBC1 retains its pruning, bounded reads and all-or-nothing fallback boundary.
     if (plan.filter.is_some() || plan.limit_value().is_some() || plan.offset_value().is_some())
-        && scan::has_covering_column_index(cassie, collection, &fields)
+        && reads_column_index(cassie, collection, &fields)?
     {
         return Ok(None);
     }
@@ -284,6 +284,17 @@ fn supports_plan(plan: &LogicalPlan) -> bool {
         || plan.having.is_some()
         || plan.set.is_some()
         || !plan.order.is_empty())
+}
+
+/// Whether a column index serves the read. One that is not in use leaves it to
+/// the typed rows, which hold no more than the query keeps.
+fn reads_column_index(
+    cassie: &Cassie,
+    collection: &str,
+    fields: &[String],
+) -> Result<bool, QueryError> {
+    let index = scan::column_index_use(cassie, collection, fields)?;
+    Ok(matches!(index, scan::ColumnIndexUse::Current))
 }
 
 fn has_transport_budget(controls: &QueryExecutionControls) -> Result<bool, QueryError> {

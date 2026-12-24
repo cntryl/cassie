@@ -340,6 +340,9 @@ mod support_catalog_directory;
 #[path = "sql_mutations/ddl/column_type_defaults.rs"]
 mod column_type_defaults;
 
+#[path = "sql_mutations/ddl/column_type_default_values.rs"]
+mod column_type_default_values;
+
 // The type change without USING (#2114).
 #[path = "sql_mutations/ddl/column_type_without_using.rs"]
 mod column_type_without_using;

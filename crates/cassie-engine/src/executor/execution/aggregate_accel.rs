@@ -6,7 +6,9 @@ use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
     IndexMeta,
 };
+use crate::executor::scan::json_to_typed_value;
 use crate::types::extended::index_key::{compare_stored_values, is_keyed_by_date};
+use crate::types::json::try_value_to_json;
 use crate::types::numeric::{i64_to_f64, usize_to_f64};
 use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -159,8 +161,7 @@ fn execute_summary_aggregate(
 
     let mut values = Vec::with_capacity(specs.len());
     for spec in specs {
-        let dated = column_type(spec).is_some_and(|data_type| is_keyed_by_date(&data_type));
-        let value = match aggregate_value(spec, &metadata, dated)? {
+        let value = match aggregate_value(spec, &metadata, column_type(spec).as_ref())? {
             AggregateSummaryValue::Ready(value) => value,
             AggregateSummaryValue::Fallback(reason) => {
                 cassie.runtime.record_column_batch_fallback(reason);
@@ -327,7 +328,7 @@ fn covering_column_index(
 fn aggregate_value(
     spec: &AggregateSummarySpec,
     metadata: &ColumnBatchMetadata,
-    dated: bool,
+    data_type: Option<&DataType>,
 ) -> Result<AggregateSummaryValue, QueryError> {
     match spec.function.as_str() {
         "count" => count_value(spec, metadata).map(AggregateSummaryValue::Ready),
@@ -343,13 +344,13 @@ fn aggregate_value(
                 AggregateSummaryValue::Ready,
             )
         }),
-        "min" => minmax_value(spec, metadata, false, dated).map(|value| {
+        "min" => minmax_value(spec, metadata, false, data_type).map(|value| {
             value.map_or(
                 AggregateSummaryValue::Fallback("typed_summary_requires_rows"),
                 AggregateSummaryValue::Ready,
             )
         }),
-        "max" => minmax_value(spec, metadata, true, dated).map(|value| {
+        "max" => minmax_value(spec, metadata, true, data_type).map(|value| {
             value.map_or(
                 AggregateSummaryValue::Fallback("typed_summary_requires_rows"),
                 AggregateSummaryValue::Ready,
@@ -513,16 +514,22 @@ fn stored_form_sorts_as_values(data_type: &DataType) -> bool {
     )
 }
 
+/// The extreme of a column as a value of its type. A summary holds it in the
+/// form that the column stores, as a row does, so it is read like a row.
 fn minmax_value(
     spec: &AggregateSummarySpec,
     metadata: &ColumnBatchMetadata,
     max: bool,
-    dated: bool,
+    data_type: Option<&DataType>,
 ) -> Result<Option<Value>, QueryError> {
     let field = spec
         .field
         .as_ref()
         .ok_or_else(|| QueryError::General("MIN/MAX requires a field".to_string()))?;
+    let Some(data_type) = data_type else {
+        return Ok(None);
+    };
+    let dated = is_keyed_by_date(data_type);
     let mut selected: Option<Value> = None;
     for segment in &metadata.segments {
         let Some(summary) = field_summary(segment, field) else {
@@ -547,7 +554,10 @@ fn minmax_value(
             selected = Some(candidate.clone());
         }
     }
-    Ok(Some(selected.unwrap_or(Value::Null)))
+    let stored = selected.map_or(Ok(serde_json::Value::Null), try_value_to_json);
+    Ok(stored
+        .ok()
+        .map(|stored| json_to_typed_value(&stored, data_type)))
 }
 
 fn field_summary<'a>(

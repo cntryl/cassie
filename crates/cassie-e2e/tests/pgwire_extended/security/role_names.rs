@@ -167,6 +167,68 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
     );
 }
 
+/// What each statement about a role returns, with `quoted` as its name in SQL.
+async fn role_statements(admin: &mut WireSession, quoted: &str) -> Vec<(String, String)> {
+    let statements = [
+        format!("REVOKE CONNECT ON DATABASE postgres FROM {quoted}"),
+        format!("GRANT CONNECT ON DATABASE postgres TO {quoted}"),
+        format!("GRANT USAGE ON SCHEMA public TO {quoted}"),
+        format!("GRANT SELECT ON TABLE src TO {quoted}"),
+        format!("ALTER ROLE {quoted} NOLOGIN"),
+        format!("ALTER ROLE {quoted} LOGIN"),
+    ];
+    refused(admin, &statements.each_ref().map(String::as_str)).await
+}
+
+#[test]
+fn should_use_a_role_whose_name_is_no_valid_path() {
+    // Arrange
+    let roles = [
+        ("\"we\"\"ird role\"", "we\"ird role"),
+        ("\"a.b.c.d\"", "a.b.c.d"),
+        ("\".\"", "."),
+    ];
+    for (quoted, role) in roles {
+        let privilege = format!("SELECT has_table_privilege('{role}', 'src', 'SELECT')");
+        let revoke = format!("REVOKE SELECT ON TABLE src FROM {quoted}");
+        let drop = format!("DROP ROLE {quoted}");
+
+        // Act
+        let outcome = with_wire_fixture(|fixture| async move {
+            let mut admin = fixture.connect().await;
+            admin.rows(TABLE).await;
+            admin.create_login_role(quoted).await;
+            let mut failures = role_statements(&mut admin, quoted).await;
+            let granted = admin.rows(&privilege).await;
+            let mut session = fixture.connect_as(role, test_root_password()).await;
+            let user = session.rows("SELECT current_user").await;
+            failures.extend(refused(&mut admin, &[&revoke]).await);
+            let revoked = admin.rows(&privilege).await;
+            failures.extend(refused(&mut admin, &[&drop]).await);
+            (
+                failures,
+                granted,
+                user,
+                revoked,
+                role_names(&mut admin).await,
+            )
+        });
+
+        // Assert
+        assert_eq!(
+            outcome,
+            (
+                Vec::new(),
+                flags(&["t"]),
+                flags(&[role]),
+                flags(&["f"]),
+                vec!["root".to_owned()],
+            ),
+            "{quoted}"
+        );
+    }
+}
+
 #[test]
 fn should_keep_roles_that_differ_in_case_apart() {
     // Arrange

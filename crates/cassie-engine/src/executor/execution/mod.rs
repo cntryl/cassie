@@ -34,7 +34,6 @@ use crate::sql::ast::{
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
-use cassie_storage::adapter::RowDecode;
 
 fn primary_key_indexes(
     table: &str,

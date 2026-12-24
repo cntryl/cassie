@@ -103,6 +103,40 @@ fn should_retain_repeatable_read_view_from_the_first_query() {
 }
 
 #[test]
+fn should_number_the_columns_that_a_repeatable_read_view_lists() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("repeatable_read_column_numbers").await;
+        let (reader, reader_connection) = server.connect().await;
+        let (writer, writer_connection) = server.connect().await;
+        execute_statements(&writer, &[
+            "CREATE TABLE rr_numbered (a INT, b INT, c INT)",
+            "ALTER TABLE rr_numbered DROP COLUMN b",
+        ]).await.expect("leave a gap in the column numbers");
+        reader.batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT 1")
+            .await.expect("capture the old column names");
+
+        // Act
+        execute_statements(&writer, &["ALTER TABLE rr_numbered RENAME COLUMN c TO d"])
+            .await.expect("rename a column after the snapshot");
+        let columns = reader.query("SELECT column_name, ordinal_position::int FROM information_schema.columns WHERE table_name = 'rr_numbered' ORDER BY ordinal_position", &[])
+            .await.expect("list the old columns");
+        reader.batch_execute("ROLLBACK").await.expect("release view");
+
+        // Assert
+        assert_eq!(
+            columns.iter().map(|row| (row.get::<_, String>(0), row.get::<_, i32>(1))).collect::<Vec<_>>(),
+            vec![("a".to_owned(), 1), ("c".to_owned(), 3)]
+        );
+        drop((reader, writer));
+        server.shutdown(reader_connection).await;
+        writer_connection.abort();
+        let _ = writer_connection.await;
+    });
+}
+
+#[test]
 fn should_read_historical_rows_through_current_repeatable_read_descriptors() {
     // Arrange
     let runtime = current_thread_runtime();

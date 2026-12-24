@@ -47,6 +47,7 @@ pub(super) fn bind_declarations(
                 scope,
                 cte_name,
                 &super::super::recursive::RecursiveCteClauses {
+                    enclosing: lateral_fields,
                     search: cte.search.as_ref(),
                     cycle: cte.cycle.as_ref(),
                 },

@@ -1,9 +1,10 @@
 use super::{
     batch, catalog, check_timeout, filter, projection, sort, BatchRow, BinaryOp, Cassie,
     CassieSession, CollectionSchema, DataType, Expr, FunctionMeta, HashMap, LogicalPlan,
-    QueryError, QuerySource, RowDecode, Value,
+    QueryError, QuerySource, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
+use crate::types::TypedValue;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
@@ -13,16 +14,12 @@ use cassie_storage::adapter::DocumentRef;
 use cassie_storage::adapter::QueryStorageRequest;
 use time::Duration as TimeDuration;
 
-use super::projected_read::json_to_query_value;
-
 #[path = "time_series_read/memory.rs"]
 mod memory;
 mod range;
-mod rows;
 #[cfg(test)]
 mod sort_tests;
 use range::{RangeColumn, TimestampRange};
-use rows::{document_to_row, RowNames};
 
 pub(super) fn try_execute_time_series_read(
     cassie: &Cassie,
@@ -71,7 +68,6 @@ pub(super) fn try_execute_time_series_read(
     let (lower_bucket_seconds, upper_bucket_seconds) =
         time_series_bucket_width(&index).map_or((None, None), |width| range.bucket_bounds(width));
     let scan_request = TimeSeriesScanRequest {
-        session,
         collection: &spec.collection,
         scan_fields: &scan_fields,
         index: &index,
@@ -83,7 +79,6 @@ pub(super) fn try_execute_time_series_read(
     let Some(selected) = time_series_documents(cassie, &scan_request, controls)? else {
         return Ok(None);
     };
-    let indexed = selected.bucket_native;
     let context = TimeSeriesExecutionContext {
         cassie,
         session,
@@ -101,7 +96,7 @@ pub(super) fn try_execute_time_series_read(
         Err(
             QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
             | QueryError::SortRunWorkspaceRefused(_),
-        ) if indexed => Ok(None),
+        ) => Ok(None),
         result => result,
     }
 }
@@ -150,16 +145,11 @@ fn execute_time_series_rows(
         mut documents,
         index_entries_scanned,
         row_point_fetches,
-        indexed_total_buckets,
-        bucket_native,
-        fallback_reason,
+        total_buckets,
         memory: source_memory,
     } = selected;
     check_timeout(context.controls)?;
     sort_time_series_documents(&mut documents, context.timestamp_field);
-    let total_buckets = indexed_total_buckets.unwrap_or_else(|| {
-        count_document_buckets(&documents, context.timestamp_field, context.index)
-    });
     let accounted = memory::document_batches(
         documents,
         context.scan_fields,
@@ -224,8 +214,6 @@ fn execute_time_series_rows(
             skipped_buckets,
             index_entries_scanned,
             row_point_fetches,
-            bucket_native,
-            fallback_reason,
         },
     )
 }
@@ -235,8 +223,6 @@ struct TimeSeriesReadMetrics {
     skipped_buckets: usize,
     index_entries_scanned: usize,
     row_point_fetches: usize,
-    bucket_native: bool,
-    fallback_reason: Option<&'static str>,
 }
 
 fn finish_time_series_rows(
@@ -245,15 +231,10 @@ fn finish_time_series_rows(
     metrics: &TimeSeriesReadMetrics,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let rows = memory::finalize_batches(batches, context.controls)?;
-    if metrics.bucket_native {
-        context
-            .cassie
-            .runtime
-            .record_time_series_bucket_native_hit();
-    }
-    if let Some(reason) = metrics.fallback_reason {
-        context.cassie.runtime.record_time_series_fallback(reason);
-    }
+    context
+        .cassie
+        .runtime
+        .record_time_series_bucket_native_hit();
     context.cassie.runtime.record_time_series_scan(
         &context.index.name,
         rows.len(),
@@ -265,15 +246,17 @@ fn finish_time_series_rows(
     Ok(Some(rows))
 }
 
-/// Orders candidates by timestamp then row id. Each sort key is extracted once
-/// per document: a comparator that re-reads the payload field would parse the
-/// column path on every comparison of an `n log n` sort.
+/// Orders candidates by the instant of their timestamp then row id. Each sort
+/// key is extracted once per document: a comparator that re-reads the payload
+/// field would parse the column path on every comparison of an `n log n` sort.
 fn sort_time_series_documents(documents: &mut Vec<DocumentRef>, timestamp_field: &str) {
     let mut keyed = std::mem::take(documents)
         .into_iter()
         .map(|document| {
             (
-                timestamp_sort_key(&document.payload, timestamp_field).into_owned(),
+                payload_field(&document.payload, timestamp_field)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::types::temporal::timestamp_instant),
                 document,
             )
         })
@@ -348,7 +331,6 @@ fn time_series_bucket_metrics(
 }
 
 struct TimeSeriesScanRequest<'a> {
-    session: Option<&'a CassieSession>,
     collection: &'a str,
     scan_fields: &'a [String],
     index: &'a catalog::IndexMeta,
@@ -362,15 +344,15 @@ struct TimeSeriesDocuments {
     documents: Vec<DocumentRef>,
     index_entries_scanned: usize,
     row_point_fetches: usize,
-    indexed_total_buckets: Option<usize>,
-    bucket_native: bool,
-    fallback_reason: Option<&'static str>,
+    /// The buckets of the index that the request could have read.
+    total_buckets: usize,
     memory: Vec<cassie_core::request::RequestMemoryReservation>,
 }
 
-/// The rows the query selects from, through the index where it can. `None`
-/// when reading through the index does not fit in the query memory: the row
-/// paths hold no more than they need.
+/// The rows the query selects from, through the index. `None` leaves the query
+/// to the row paths, as if there were no index: when the index is not in use,
+/// or when reading through it does not fit in the query memory. The row paths
+/// hold no more rows than they need.
 fn time_series_documents(
     cassie: &Cassie,
     request: &TimeSeriesScanRequest<'_>,
@@ -394,16 +376,8 @@ fn time_series_documents(
         Err(cassie_runtime::CassieError::ResourceLimit(_)) => return Ok(None),
         Err(error) => index_error_reason(error)?,
     };
-    scan_row_backed_documents(
-        cassie,
-        request.collection,
-        request.scan_fields,
-        request.session,
-        controls,
-        0,
-        reason,
-    )
-    .map(Some)
+    cassie.runtime.record_time_series_fallback(reason);
+    Ok(None)
 }
 
 /// The rows of the entries that the index returned.
@@ -413,17 +387,15 @@ fn indexed_documents(
     controls: &QueryExecutionControls,
     report: ControlledTimeSeriesIndexScanReport,
 ) -> Result<Option<TimeSeriesDocuments>, QueryError> {
-    let indexed_total_buckets =
-        Some(hit_bucket_count(report.hits.as_slice()).saturating_add(report.buckets_left_out));
+    let total_buckets =
+        hit_bucket_count(report.hits.as_slice()).saturating_add(report.buckets_left_out);
     let hits = request.range.prune(report.hits);
     if hits.is_empty() {
         return Ok(Some(TimeSeriesDocuments {
             documents: Vec::new(),
             index_entries_scanned: report.entries_scanned,
             row_point_fetches: 0,
-            indexed_total_buckets,
-            bucket_native: true,
-            fallback_reason: None,
+            total_buckets,
             memory: report.memory,
         }));
     }
@@ -455,25 +427,15 @@ fn indexed_documents(
                 documents: documents.documents,
                 index_entries_scanned: report.entries_scanned,
                 row_point_fetches: hits.len(),
-                indexed_total_buckets,
-                bucket_native: true,
-                fallback_reason: None,
+                total_buckets,
                 memory,
             }));
         }
         ControlledTimeSeriesDocumentScanOutcome::Native(_) => "stale-bucket-metadata",
         ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => reason,
     };
-    scan_row_backed_documents(
-        cassie,
-        request.collection,
-        request.scan_fields,
-        request.session,
-        controls,
-        report.entries_scanned,
-        reason,
-    )
-    .map(Some)
+    cassie.runtime.record_time_series_fallback(reason);
+    Ok(None)
 }
 
 /// Why the rows are read after the index could not be.
@@ -656,54 +618,6 @@ fn hit_bucket_count(
         .1
 }
 
-fn scan_row_backed_documents(
-    cassie: &Cassie,
-    collection: &str,
-    scan_fields: &[String],
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
-    index_entries_scanned: usize,
-    fallback_reason: &'static str,
-) -> Result<TimeSeriesDocuments, QueryError> {
-    let Some(mut cursor) = cassie
-        .open_session_row_cursor(
-            session,
-            collection,
-            RowDecode::ProjectedHistorical(scan_fields.to_vec()),
-            controls,
-        )
-        .map_err(QueryError::from)?
-    else {
-        return Err(QueryError::General(
-            "time-series row fallback requires row storage".to_string(),
-        ));
-    };
-    let mut documents = Vec::new();
-    let mut memory = Vec::new();
-    loop {
-        let accounted = cursor
-            .next_accounted_documents(&cassie.midge, batch::DEFAULT_BATCH_SIZE, controls)
-            .map_err(QueryError::from)?;
-        if accounted.is_empty() {
-            break;
-        }
-        for document in accounted {
-            let (document, reservation) = document.into_parts();
-            documents.push(document);
-            memory.push(reservation);
-        }
-    }
-    Ok(TimeSeriesDocuments {
-        documents,
-        index_entries_scanned,
-        row_point_fetches: 0,
-        indexed_total_buckets: None,
-        bucket_native: false,
-        fallback_reason: Some(fallback_reason),
-        memory,
-    })
-}
-
 fn selected_time_series_index(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalog::IndexMeta> {
     let QuerySource::Collection(collection) = &plan.source else {
         return None;
@@ -729,87 +643,22 @@ fn payload_field<'a>(payload: &'a serde_json::Value, field: &str) -> Option<&'a 
     crate::executor::scan::projected_field_value(payload.as_object()?, field)
 }
 
-fn timestamp_sort_key<'a>(
-    payload: &'a serde_json::Value,
-    field: &str,
-) -> std::borrow::Cow<'a, str> {
-    crate::types::temporal::timestamp_order_text(
-        payload_field(payload, field)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-    )
-}
-
-fn count_document_buckets(
-    documents: &[DocumentRef],
-    timestamp_field: &str,
-    index: &catalog::IndexMeta,
-) -> usize {
-    count_ordered_buckets(
-        documents.iter().filter_map(|document| {
-            payload_field(&document.payload, timestamp_field).and_then(serde_json::Value::as_str)
-        }),
-        bucket_precision(index),
-    )
-}
-
+/// The runs of rows whose timestamps share an hour or a day, as the width of
+/// the index has it.
 fn count_batch_row_buckets(
     batches: &[batch::Batch],
     timestamp_field: &str,
     index: &catalog::IndexMeta,
 ) -> usize {
-    let timestamps = batches
+    let unit = bucket_unit_micros(index);
+    batches
         .iter()
         .flatten()
-        .filter_map(|row| {
-            row.get(timestamp_field).and_then(|value| match value {
-                Value::String(value) => Some(value.clone()),
-                Value::Typed(typed) => crate::types::extended::temporal_legacy_text(typed),
-                _ => None,
-            })
-        })
-        .collect::<Vec<_>>();
-    count_ordered_buckets(
-        timestamps.iter().map(String::as_str),
-        bucket_precision(index),
-    )
-}
-
-#[derive(Clone, Copy)]
-enum BucketPrecision {
-    Hour,
-    Day,
-    Exact,
-}
-
-fn bucket_precision(index: &catalog::IndexMeta) -> BucketPrecision {
-    let Some(width) = index.options.get("bucket_width") else {
-        return BucketPrecision::Exact;
-    };
-    if width
-        .split_whitespace()
-        .any(|part| part.eq_ignore_ascii_case("hour") || part.eq_ignore_ascii_case("hours"))
-    {
-        BucketPrecision::Hour
-    } else if width
-        .split_whitespace()
-        .any(|part| part.eq_ignore_ascii_case("day") || part.eq_ignore_ascii_case("days"))
-    {
-        BucketPrecision::Day
-    } else {
-        BucketPrecision::Exact
-    }
-}
-
-fn count_ordered_buckets<'a>(
-    timestamps: impl Iterator<Item = &'a str>,
-    precision: BucketPrecision,
-) -> usize {
-    timestamps
-        .map(|timestamp| match precision {
-            BucketPrecision::Hour => timestamp.get(..13).unwrap_or(timestamp),
-            BucketPrecision::Day => timestamp.get(..10).unwrap_or(timestamp),
-            BucketPrecision::Exact => timestamp,
+        .filter_map(|row| match row.get(timestamp_field)? {
+            Value::Typed(TypedValue::Timestamp(micros) | TypedValue::TimestampTz(micros)) => {
+                Some(micros.div_euclid(unit))
+            }
+            _ => None,
         })
         .fold((None, 0usize), |(previous, count), bucket| {
             if previous == Some(bucket) {
@@ -819,4 +668,21 @@ fn count_ordered_buckets<'a>(
             }
         })
         .1
+}
+
+fn bucket_unit_micros(index: &catalog::IndexMeta) -> i64 {
+    let names = |units: [&str; 2]| {
+        index.options.get("bucket_width").is_some_and(|width| {
+            width
+                .split_whitespace()
+                .any(|part| units.iter().any(|unit| part.eq_ignore_ascii_case(unit)))
+        })
+    };
+    if names(["hour", "hours"]) {
+        3_600_000_000
+    } else if names(["day", "days"]) {
+        86_400_000_000
+    } else {
+        1
+    }
 }

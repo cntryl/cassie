@@ -16,7 +16,7 @@ pub(super) fn catalog_cast_kind(
     match (target, source) {
         (DataType::ObjectId(kind), _) if kind.is_alias() => Some(CatalogCast::Resolve(*kind)),
         (
-            DataType::Text | DataType::Varchar { .. } | DataType::Char { .. },
+            DataType::Text | DataType::Name | DataType::Varchar { .. } | DataType::Char { .. },
             Some(DataType::ObjectId(kind)),
         ) if kind.is_alias() => Some(CatalogCast::Render(*kind)),
         _ => None,
@@ -41,7 +41,11 @@ pub(super) fn catalog_cast(
                 QueryError::Cassie(ObjectIdentifierError::OutOfRange(oid.to_string()).into())
             })?;
             let label = with_scope(session, |scope| Ok(scope.label(kind, oid)))?;
-            Ok(Some(ScalarValue::Str(label)))
+            Ok(Some(ScalarValue::Str(if *target == DataType::Name {
+                crate::types::name::parse_text(&label)
+            } else {
+                label
+            })))
         }
         _ => Ok(None),
     }

@@ -5,8 +5,8 @@ use cntryl_midge::Query;
 use super::layout::{self, TermBlockValidator};
 use super::vocabulary::TermDirectory;
 use super::{
-    codec, LoadedCandidatePostings, PersistedFulltextCandidateSet, PersistedFulltextDocumentStats,
-    STATE_VERSION,
+    codec, FulltextIndexMetadata, LoadedCandidatePostings, PersistedFulltextCandidateSet,
+    PersistedFulltextDocumentStats, STATE_VERSION,
 };
 use crate::adapter::column_store::validation as column_validation;
 use crate::adapter::CassieError;
@@ -415,6 +415,91 @@ impl Midge {
         }
     }
 
+    /// Reads what the scores of `terms` need to know about the whole index, but
+    /// not the documents that hold them: `document_stats` of the result is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an interruption, resource-limit, or storage error when the requested read fails.
+    pub fn fulltext_statistics_with_request(
+        &self,
+        collection: &str,
+        index_name: &str,
+        terms: &[String],
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ControlledFulltextCandidateSet, CassieError> {
+        controls.check_interruption()?;
+        let collection = self.canonical_collection_name(collection);
+        let index = self
+            .get_index(&collection, index_name)?
+            .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
+        let (relation_id, index_id) = Self::fulltext_storage_ids(&index)?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let mut memory = controls.reserve(0)?;
+        let metadata = self.current_fulltext_metadata(
+            &tx,
+            &collection,
+            (relation_id, index_id),
+            controls,
+            &mut memory,
+        )?;
+        let mut document_frequency = BTreeMap::new();
+        for term in terms {
+            let record = layout::read_term_record(&tx, relation_id, index_id, term)?;
+            record_controlled_read(self, controls)?;
+            grow_memory(
+                &mut memory,
+                retained_string_bytes(term).saturating_add(std::mem::size_of::<usize>()),
+            )?;
+            document_frequency.insert(
+                term.clone(),
+                record.map_or(0, |record| record.posting_count),
+            );
+        }
+        Ok(ControlledFulltextCandidateSet {
+            candidates: PersistedFulltextCandidateSet {
+                total_documents: metadata.total_documents,
+                average_document_length: layout::average_document_length(
+                    metadata.total_document_length,
+                    metadata.documents_with_text,
+                ),
+                analyzer: metadata.analyzer,
+                document_frequency,
+                document_stats: BTreeMap::new(),
+                posting_block_reads: 0,
+            },
+            memory,
+        })
+    }
+
+    /// The metadata of an index that is as new as its table.
+    fn current_fulltext_metadata(
+        &self,
+        tx: &AdapterTransaction,
+        collection: &str,
+        (relation_id, index_id): (u64, u64),
+        controls: &StorageRequestContext<'_>,
+        memory: &mut RequestMemoryReservation,
+    ) -> Result<FulltextIndexMetadata, CassieError> {
+        let key = Self::fulltext_index_key(relation_id, index_id);
+        let raw = tx
+            .get(&key)
+            .map_err(CassieError::from)?
+            .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
+        record_controlled_read(self, controls)?;
+        grow_memory(memory, key.len().saturating_add(raw.len()))?;
+        grow_memory(memory, raw.len().saturating_mul(2))?;
+        let metadata = codec::decode_metadata(&raw)?;
+        if metadata.version != STATE_VERSION
+            || metadata.built_generation != self.collection_generation(collection)?
+        {
+            return Err(CassieError::Execution(
+                "fulltext fallback:stale-generation".to_string(),
+            ));
+        }
+        Ok(metadata)
+    }
+
     fn fulltext_candidate_set_inner_controlled(
         &self,
         collection: &str,
@@ -448,26 +533,13 @@ impl Midge {
         let (relation_id, index_id) = Self::fulltext_storage_ids(&index)?;
         let tx = self.begin_data_readonly_tx_for(&collection)?;
         let mut memory = controls.reserve(0)?;
-
-        let metadata_key = Self::fulltext_index_key(relation_id, index_id);
-        let metadata_raw = tx
-            .get(&metadata_key)
-            .map_err(CassieError::from)?
-            .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
-        record_controlled_read(self, controls)?;
-        grow_memory(
+        let metadata = self.current_fulltext_metadata(
+            &tx,
+            &collection,
+            (relation_id, index_id),
+            controls,
             &mut memory,
-            metadata_key.len().saturating_add(metadata_raw.len()),
         )?;
-        grow_memory(&mut memory, metadata_raw.len().saturating_mul(2))?;
-        let metadata = codec::decode_metadata(&metadata_raw)?;
-        if metadata.version != STATE_VERSION
-            || metadata.built_generation != self.collection_generation(&collection)?
-        {
-            return Err(CassieError::Execution(
-                "fulltext fallback:stale-generation".to_string(),
-            ));
-        }
 
         let terms = resolve_terms(&TermDirectory {
             tx: &tx,

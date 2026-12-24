@@ -35,9 +35,6 @@ impl Cassie {
                 "prepared statement limit exceeded".to_string(),
             ));
         }
-        // The description names the columns and types of the tables that the
-        // statement reads, so it takes the privileges that `Parse` takes.
-        self.authorize_role_object_access(session, &prepare.statement.statement)?;
         let parameter_count =
             prepare
                 .parameter_types
@@ -148,7 +145,7 @@ impl Cassie {
         execute: &ExecuteStatement,
         wire_output: bool,
     ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
-        let parsed = self.prepared_sql_query(session, execute)?;
+        let parsed = bound_statement(self, session, execute)?;
         let fingerprint = crate::runtime::sql_fingerprint(&parsed);
         if wire_output {
             self.describe_pgwire_parsed_statement_for_session(session, parsed, fingerprint, &[])

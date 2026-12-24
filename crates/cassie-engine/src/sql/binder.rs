@@ -105,6 +105,8 @@ mod references;
 #[path = "binder/scope.rs"]
 mod scope;
 use scope::CteScope;
+#[path = "binder/cte_field_types.rs"]
+mod cte_field_types;
 #[path = "binder/identity_origin.rs"]
 mod identity_origin;
 #[path = "binder/initial.rs"]

@@ -219,3 +219,44 @@ fn should_type_a_parameter_by_a_column_of_the_source_of_a_write() {
     // Assert
     assert_eq!(actual, statements.map(|(sql, _, value)| (sql, row(value))));
 }
+
+#[test]
+fn should_describe_the_qualified_columns_a_joined_with_write_returns() {
+    // Arrange
+    let setup = &[
+        "CREATE TABLE note (id TEXT PRIMARY KEY, source_id INT, body TEXT)",
+        "INSERT INTO note VALUES ('n1', 1, 'a'), ('n3', 3, 'b')",
+    ];
+    let statements = [
+        (
+            "WITH u AS (UPDATE source SET v = 7 FROM note \
+             WHERE note.source_id = source.id AND note.body = $1 \
+             RETURNING source.id, note.body) SELECT id || body FROM u",
+            "3b",
+        ),
+        (
+            "WITH u AS (UPDATE source t SET v = 7 FROM note AS \"N\" \
+             WHERE \"N\".source_id = t.id AND \"N\".body = $1 \
+             RETURNING t.id, \"N\".body) SELECT id || body FROM u",
+            "3b",
+        ),
+        (
+            "WITH d AS (DELETE FROM source USING note n JOIN source o ON o.id = n.source_id \
+             WHERE o.id = source.id AND n.body = $1 \
+             RETURNING source.v, o.id) SELECT v + id FROM d",
+            "303",
+        ),
+        (
+            "WITH s AS (SELECT source_id, body FROM note), \
+             d AS (DELETE FROM source USING s WHERE s.source_id = source.id AND s.body = $1 \
+             RETURNING source.id, s.body) SELECT id || body FROM d",
+            "3b",
+        ),
+    ];
+
+    // Act
+    let actual = statements.map(|(sql, _)| (sql, run(setup, sql, &["b"])));
+
+    // Assert
+    assert_eq!(actual, statements.map(|(sql, value)| (sql, row(value))));
+}

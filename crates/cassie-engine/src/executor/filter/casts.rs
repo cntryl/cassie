@@ -251,7 +251,11 @@ fn jsonb_text(
     value: &ScalarValue,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
-    let document = super::json_concat::as_json_document(value)?;
+    let document = match value {
+        // A function or a subquery hands a document on as its text.
+        ScalarValue::Str(text) => ScalarValue::Json(text.clone()),
+        value => super::json_concat::as_json_document(value)?,
+    };
     let ScalarValue::Json(text) = document else {
         return Ok(ScalarValue::Null);
     };

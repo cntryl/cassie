@@ -292,6 +292,9 @@ mod foreign_key_multiple_keys;
 #[path = "sql_mutations/constraints/multiple_checks.rs"]
 mod multiple_checks;
 
+#[path = "sql_mutations/constraints/constraint_name_case.rs"]
+mod constraint_name_case;
+
 #[path = "sql_mutations/constraints/unique/unique_violation_reporting.rs"]
 mod unique_violation_reporting;
 

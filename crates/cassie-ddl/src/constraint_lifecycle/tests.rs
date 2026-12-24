@@ -623,7 +623,7 @@ fn should_preserve_primary_index_precedence_given_a_matching_explicit_unique_ali
     // Arrange
     let mut primary = FieldConstraint::new("id");
     primary.primary_key = true;
-    let unique = unique_constraint("email", "ORDERS_ID_PRIMARY_KEY");
+    let unique = unique_constraint("email", "orders_id_primary_key");
     let constraints = vec![primary, unique];
 
     // Act
@@ -643,4 +643,68 @@ fn should_preserve_primary_index_precedence_given_a_matching_explicit_unique_ali
     assert!(!plan.remaining_constraints[0].primary_key);
     assert!(!plan.remaining_constraints[1].unique);
     assert!(miss.expect("IF EXISTS is valid").is_none());
+}
+
+fn named_check(field: &str, name: &str) -> FieldConstraint {
+    let mut constraint = FieldConstraint::new(field);
+    constraint.check = Some(ConstraintCheck {
+        field: field.to_owned(),
+        operator: ConstraintOperator::Gt,
+        value: serde_json::json!(0),
+        bound_expression: None,
+    });
+    constraint.check_name = Some(name.to_owned());
+    constraint
+}
+
+// Control: passes without the fix as well. Older versions stored an unquoted
+// name with its capitals.
+#[test]
+fn should_drop_a_constraint_whose_only_name_differs_in_case() {
+    // Arrange
+    let constraints = vec![named_check("a", "Abc"), named_check("b", "other")];
+
+    // Act
+    let plan = plan_constraint_drop("orders", constraints, "abc", false)
+        .expect("valid drop")
+        .expect("one name matches");
+
+    // Assert
+    assert!(plan.remaining_constraints[0].check.is_none());
+    assert!(plan.remaining_constraints[1].check.is_some());
+}
+
+#[test]
+fn should_prefer_the_constraint_with_the_requested_spelling() {
+    // Arrange
+    let constraints = vec![
+        named_check("a", "Abc"),
+        named_check("b", "abc"),
+        foreign_key("c", "ABC", "parents", "id"),
+    ];
+
+    // Act
+    let plan = plan_constraint_drop("orders", constraints, "abc", false)
+        .expect("valid drop")
+        .expect("the name exists");
+
+    // Assert
+    assert!(plan.remaining_constraints[0].check.is_some());
+    assert!(plan.remaining_constraints[1].check.is_none());
+    assert!(plan.remaining_constraints[2].references_table.is_some());
+}
+
+#[test]
+fn should_not_choose_between_two_names_that_differ_in_case() {
+    // Arrange
+    let constraints = vec![named_check("a", "Abc"), named_check("b", "aBC")];
+
+    // Act
+    let refused = plan_constraint_drop("orders", constraints, "abc", false);
+
+    // Assert
+    assert_eq!(
+        refused.expect_err("two names match"),
+        "constraint 'abc' does not exist on collection 'orders'"
+    );
 }

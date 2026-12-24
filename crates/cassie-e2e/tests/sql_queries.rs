@@ -144,6 +144,9 @@ mod sql_type_derived_subquery_columns;
 #[path = "sql_queries/relations/nested_outer_references.rs"]
 mod sql_nested_outer_references;
 
+#[path = "sql_queries/relations/outer_id_references.rs"]
+mod outer_id_references;
+
 // Formerly tests/integration_sql_sets.rs.
 #[path = "sql_queries/set_operations/sets.rs"]
 mod integration_sql_sets;

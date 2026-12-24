@@ -120,3 +120,43 @@ fn should_reject_invalid_case_forms() {
         .contains("CASE result"));
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_give_case_the_type_of_a_column_whose_name_needs_quotes() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let rows = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]);
+        result
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+            .rows()
+            .to_vec()
+    };
+    let half = Value::String("3.5000000000000000".into());
+
+    for name in ["num", r#""Num""#, r#""a.b""#, r#""my col""#, r#""q""t""#] {
+        rows(&format!("CREATE TABLE cased (id INT, {name} INT)"));
+        rows("INSERT INTO cased VALUES (1, 7)");
+
+        // Act
+        let projected = rows(&format!(
+            "SELECT (CASE WHEN id = 1 THEN {name} ELSE 1.5 END / 2)::text, \
+             (CASE {name} WHEN 7 THEN cased.{name} ELSE 1.5 END / 2)::text FROM cased"
+        ));
+        let filtered = rows(&format!(
+            "SELECT id FROM cased WHERE CASE WHEN id = 1 THEN {name} ELSE 1.5 END / 2 = 3.5"
+        ));
+        let grouped = rows(&format!(
+            "SELECT sum(CASE WHEN id = 1 THEN {name} ELSE 1.5 END / 2)::text FROM cased \
+             HAVING CASE WHEN true THEN sum({name}) ELSE 1.5 END / 2 > 3"
+        ));
+
+        // Assert
+        assert_eq!(projected, vec![vec![half.clone(); 2]], "{name}");
+        assert_eq!(filtered, vec![vec![Value::Int64(1)]], "{name}");
+        assert_eq!(grouped, vec![vec![half.clone()]], "{name}");
+        rows("DROP TABLE cased");
+    }
+}

@@ -17,6 +17,7 @@ use super::{
     LogicalPlan, QueryError, QuerySource, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
+use crate::executor::execution::volatile_plan_inspection::expression_evaluates_volatile;
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
 use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
 use crate::types::DataType;
@@ -433,7 +434,8 @@ pub(super) fn join_condition(
 /// A condition with what evaluating it shares between the joined rows.
 pub(super) struct PairCondition<'a> {
     condition: Option<&'a Expr>,
-    /// The conjuncts that rule a row out before a subquery is run for it.
+    /// The conjuncts that rule a row out before a subquery is run for it. They
+    /// are evaluated again with the whole condition, so none is volatile.
     plain: Vec<&'a Expr>,
     subqueries: Subqueries<'a>,
 }
@@ -449,7 +451,7 @@ impl<'a> PairCondition<'a> {
                 !crate::executor::execution::exists_correlated::contains_exists_or_routine_subquery(
                     term,
                     scope.user_functions,
-                )
+                ) && !expression_evaluates_volatile(term, &scope.cassie.catalog)
             });
         }
         Self {

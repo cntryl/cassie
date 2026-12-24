@@ -365,6 +365,7 @@ impl MapAttachment for RowSubqueryAssignment<()> {
         RowSubqueryAssignment {
             columns: self.columns,
             query: self.query.rebind_attachment::<B>(),
+            casts: self.casts,
         }
     }
 }

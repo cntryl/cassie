@@ -483,6 +483,7 @@ impl<'a> MergeRun<'a> {
             alias: None,
             returning_aliases: None,
             ctes: Vec::new(),
+            casts: Vec::new(),
         };
         let row_id = super::dml_insert::insert_evaluated_row(
             self.scope.cassie,

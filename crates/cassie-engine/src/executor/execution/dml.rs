@@ -10,6 +10,8 @@ use crate::types::SqlArray;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 
+#[path = "dml_assigned_casts.rs"]
+mod dml_assigned_casts;
 #[path = "dml_delete.rs"]
 mod dml_delete;
 #[path = "dml_insert.rs"]

@@ -1,4 +1,6 @@
+mod array_assignment;
 pub(crate) mod array_outputs;
+mod assigned_casts;
 pub(crate) mod assignment_casts;
 #[path = "binder/bound_checks.rs"]
 mod bound_checks;
@@ -66,6 +68,7 @@ mod bytea_functions;
 mod character_comparison;
 #[path = "binder/comments.rs"]
 mod comments;
+mod common_element;
 #[path = "binder/extended_inference.rs"]
 mod extended_inference;
 mod power_coercion;

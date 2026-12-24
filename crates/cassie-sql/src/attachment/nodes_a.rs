@@ -545,6 +545,7 @@ impl MapAttachment for InsertStatement<()> {
             alias: self.alias,
             returning_aliases: self.returning_aliases,
             ctes: self.ctes.rebind_attachment::<B>(),
+            casts: self.casts,
         }
     }
 }

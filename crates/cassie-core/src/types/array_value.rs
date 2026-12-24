@@ -488,10 +488,15 @@ pub fn format_text_in(
                     let text = match value {
                         Value::String(text) => {
                             use crate::types::extended::ExtendedType;
-                            let kind = match element_type {
-                                DataType::Date => Some(ExtendedType::Date),
-                                DataType::Time => Some(ExtendedType::Time { precision: None }),
-                                DataType::Timestamp => {
+                            let kind = match element_type.flattened() {
+                                DataType::Date | DataType::Extended(ExtendedType::Date) => {
+                                    Some(ExtendedType::Date)
+                                }
+                                DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => {
+                                    Some(ExtendedType::Time { precision: None })
+                                }
+                                DataType::Timestamp
+                                | DataType::Extended(ExtendedType::Timestamp { .. }) => {
                                     Some(ExtendedType::Timestamp { precision: None })
                                 }
                                 _ => None,

@@ -36,6 +36,10 @@ impl OwnedInsertSource {
         &self.rows
     }
 
+    pub(super) fn rows_mut(&mut self) -> &mut [Vec<InsertValue>] {
+        &mut self.rows
+    }
+
     pub(super) fn take_rows(&mut self) -> Vec<Vec<InsertValue>> {
         std::mem::take(&mut self.rows)
     }

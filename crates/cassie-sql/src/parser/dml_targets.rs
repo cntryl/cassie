@@ -185,6 +185,7 @@ fn parse_tuple_assignment(
         parsed.row_subqueries.push(RowSubqueryAssignment {
             columns,
             query: Box::new(query),
+            casts: Vec::new(),
         });
         return Ok(());
     }

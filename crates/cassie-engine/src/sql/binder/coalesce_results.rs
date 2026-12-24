@@ -133,6 +133,10 @@ impl ResultTypes {
         &self.parameter_types
     }
 
+    pub(super) fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
     pub(super) fn cte_schemas(&self) -> &std::collections::HashMap<String, Schema> {
         &self.cte_schemas
     }

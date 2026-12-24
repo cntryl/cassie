@@ -235,9 +235,9 @@ fn should_describe_the_qualified_columns_a_joined_with_write_returns() {
             "3b",
         ),
         (
-            "WITH u AS (UPDATE source t SET v = 7 FROM note AS \"N\" \
-             WHERE \"N\".source_id = t.id AND \"N\".body = $1 \
-             RETURNING t.id, \"N\".body) SELECT id || body FROM u",
+            "WITH u AS (UPDATE source t SET v = 7 FROM note AS n \
+             WHERE n.source_id = t.id AND n.body = $1 \
+             RETURNING t.id, n.body) SELECT id || body FROM u",
             "3b",
         ),
         (

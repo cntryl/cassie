@@ -2,8 +2,11 @@
 
 use crate::support_wire_sessions::with_wire_fixture;
 
-fn text(value: &str) -> Option<String> {
-    Some(value.to_owned())
+fn row(values: &[&str]) -> Vec<Option<String>> {
+    values
+        .iter()
+        .map(|value| Some((*value).to_owned()))
+        .collect()
 }
 
 #[test]
@@ -49,7 +52,10 @@ fn should_accept_a_name_column_for_every_text_argument() {
     });
 
     // Assert
-    let expected = statements.map(|(sql, row)| (sql, vec![row.split(' ').map(text).collect()]));
+    let expected = statements.map(|(sql, values)| {
+        let values: Vec<_> = values.split(' ').collect();
+        (sql, vec![row(&values)])
+    });
     assert_eq!(actual, expected);
 }
 
@@ -57,7 +63,7 @@ fn should_accept_a_name_column_for_every_text_argument() {
 fn should_accept_an_untyped_pattern_for_a_name_column() {
     // Arrange
     let sql = "SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname ~ $1";
-    let expected = vec![vec![text("information_schema")]];
+    let expected = vec![row(&["information_schema"])];
 
     // Act
     let actual = with_wire_fixture(|fixture| async move {
@@ -91,16 +97,11 @@ fn should_answer_the_list_commands_of_psql() {
          AND pg_catalog.pg_table_is_visible(c.oid)\nORDER BY 1,2;";
     let expected = (
         vec![
-            vec![text("app"), text("root")],
-            vec![text("cassie_graph"), text("root")],
-            vec![text("public"), text("root")],
+            row(&["app", "root"]),
+            row(&["cassie_graph", "root"]),
+            row(&["public", "root"]),
         ],
-        vec![vec![
-            text("public"),
-            text("items"),
-            text("table"),
-            text("root"),
-        ]],
+        vec![row(&["public", "items", "table", "root"])],
     );
 
     // Act

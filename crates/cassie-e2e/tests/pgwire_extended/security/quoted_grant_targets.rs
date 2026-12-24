@@ -79,11 +79,11 @@ fn should_grant_on_exactly_the_named_table() {
             admin
                 .rows(&format!("GRANT SELECT ON TABLE {table} TO {ROLE}"))
                 .await;
-            let granted = readable(&mut grantee).await;
+            let after_grant = readable(&mut grantee).await;
             admin
                 .rows(&format!("REVOKE SELECT ON TABLE {table} FROM {ROLE}"))
                 .await;
-            outcomes.push((table, granted, readable(&mut grantee).await));
+            outcomes.push((table, after_grant, readable(&mut grantee).await));
         }
         outcomes
     });
@@ -130,9 +130,9 @@ fn should_grant_on_a_quoted_table_without_a_lower_case_one() {
     let outcome = with_wire_fixture(|fixture| async move {
         let (mut admin, mut grantee) = prepare(&fixture).await;
         admin.rows("CREATE TABLE \"Alone\" (id INT)").await;
-        let granted = wire::error_code(&admin.frames(grant).await);
+        let grant_code = wire::error_code(&admin.frames(grant).await);
         let read = wire::error_code(&grantee.frames("SELECT id FROM \"Alone\"").await);
-        (granted, read)
+        (grant_code, read)
     });
 
     // Assert

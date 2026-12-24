@@ -279,7 +279,6 @@ fn should_preserve_identity_hiding_in_aliased_cte_wildcards() {
             "INSERT INTO declared VALUES (10), (20)",
         ],
     );
-    let original = fixture.rows("SELECT id, score FROM records ORDER BY score");
     let joined = fixture.execute("SELECT * FROM records JOIN declared ON records.score=declared.id ORDER BY records.score").expect("existing join");
 
     // Act

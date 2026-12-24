@@ -21,7 +21,7 @@ pub(super) fn bind_declarations(
 
         let declared_aliases = cte.aliases.clone();
         let starred = has_star_body(&cte.query);
-        let query = match cte.query {
+        let mut query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(recursive_with, cte_name, next.as_ref())?;
                 CteQuery::Simple(Box::new(super::super::cte_bodies::bind_simple_body(
@@ -54,7 +54,7 @@ pub(super) fn bind_declarations(
             )?,
         };
 
-        let (_, stored_aliases) = cte_column_aliases(
+        let (_, mut stored_aliases) = cte_column_aliases(
             &cte.name,
             &declared_aliases,
             (&query, starred),
@@ -62,6 +62,15 @@ pub(super) fn bind_declarations(
             catalog,
             scope,
         )?;
+        let listed = !declared_aliases.is_empty() && !declared_aliases.iter().any(|a| a == "*");
+        if listed && starred && cte.search.is_none() && cte.cycle.is_none() {
+            super::super::column_list::drop_hidden_columns(
+                &mut query,
+                &mut stored_aliases,
+                catalog,
+                scope,
+            );
+        }
         let bound_cte = crate::sql::ast::CommonTableExpression {
             name: cte.name,
             aliases: stored_aliases,
@@ -312,10 +321,9 @@ fn hidden_columns(
     };
     super::super::cte_bodies::select_view(statement)
         .filter(|_| starred)
-        .map(|select| {
+        .map_or_default(|select| {
             super::super::identity_origin::select_positions(&select, width, scope, catalog)
         })
-        .unwrap_or_default()
 }
 
 /// The output column names of a wildcard CTE body, in row order.

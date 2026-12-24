@@ -8,12 +8,13 @@
 //! the first.
 
 use super::{
-    BindingContext, Catalog, CteScope, ParsedStatement, QuerySource, QueryStatement, Schema,
-    SelectItem, SelectStatement,
+    BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, ParsedStatement,
+    QuerySource, QueryStatement, Schema, SelectItem, SelectStatement,
 };
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::CassieError;
+use std::borrow::Cow;
 
 /// Whether `projection` passes on the columns of a source, among them perhaps a
 /// hidden row identity.
@@ -65,6 +66,112 @@ pub(super) fn is_spread(names: &[String], width: usize, hidden: &[usize]) -> boo
                 .get(index)
                 .is_some_and(|name| name == ROW_IDENTITY_COLUMN)
         })
+}
+
+/// The list `names` as written, with `_id` put at the `hidden` positions that
+/// it passes over. A list that already is bound is returned as it is.
+pub(super) fn aligned(names: &[String], hidden: &[usize]) -> Vec<String> {
+    let bound = hidden.iter().any(|&index| {
+        names
+            .get(index)
+            .is_some_and(|name| name == ROW_IDENTITY_COLUMN)
+    });
+    if bound || hidden.is_empty() {
+        return names.to_vec();
+    }
+    let mut listed = Vec::with_capacity(names.len() + hidden.len());
+    let mut rest = names.iter().peekable();
+    while rest.peek().is_some() {
+        if hidden.contains(&listed.len()) {
+            listed.push(ROW_IDENTITY_COLUMN.to_string());
+        } else {
+            listed.extend(rest.next().cloned());
+        }
+    }
+    listed
+}
+
+/// The list `names` over `source` as written, for a reader that sees the
+/// statement before its names are bound.
+pub(crate) fn written_list(
+    source: &QuerySource,
+    names: &[String],
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<String> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let hidden = super::identity_origin::written_positions(source, ctes, catalog);
+    aligned(names, &hidden)
+}
+
+/// The `WITH` list as written, with each column list aligned with the columns
+/// of its query as [`written_list`] aligns one.
+pub(crate) fn written_ctes<'a>(
+    ctes: &'a [CommonTableExpression],
+    catalog: &Catalog,
+) -> Cow<'a, [CommonTableExpression]> {
+    let listed = |cte: &CommonTableExpression| {
+        !cte.aliases.is_empty() && !cte.aliases.iter().any(|alias| alias == "*")
+    };
+    if !ctes.iter().any(listed) {
+        return Cow::Borrowed(ctes);
+    }
+    let mut written = ctes.to_vec();
+    for index in 0..written.len() {
+        if listed(&written[index]) {
+            let hidden = super::identity_origin::written_cte_positions(
+                &written[index],
+                &written[..index],
+                catalog,
+            );
+            written[index].aliases = aligned(&written[index].aliases, &hidden);
+        }
+    }
+    Cow::Owned(written)
+}
+
+/// Rewrites the bound body of a `WITH` query with the column list `names` to
+/// return only the listed and unlisted declared columns, so that `*` over the
+/// query shows no hidden row identity.
+pub(super) fn drop_hidden_columns(
+    query: &mut CteQuery,
+    names: &mut Vec<String>,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) {
+    let CteQuery::Simple(statement) = query else {
+        return;
+    };
+    let QueryStatement::Select(select) = &mut statement.statement else {
+        return;
+    };
+    if select.set.is_some() {
+        return;
+    }
+    let width = names.len();
+    let hidden = super::identity_origin::select_positions(select, width, scope, catalog);
+    if hidden.is_empty() {
+        return;
+    }
+    let mut expanded = select.as_ref().clone();
+    if super::aliases::expand_star(&mut expanded, catalog, scope).is_err()
+        || expanded.projection.len() != width
+    {
+        return;
+    }
+    let mut index = 0;
+    expanded.projection.retain(|_| {
+        index += 1;
+        !hidden.contains(&(index - 1))
+    });
+    let mut index = 0;
+    names.retain(|_| {
+        index += 1;
+        !hidden.contains(&(index - 1))
+    });
+    **select = expanded;
 }
 
 /// The positions of the hidden row identities among the `width` output columns
@@ -124,14 +231,20 @@ pub(super) fn name_view_query_columns(
     *names = listed;
 }
 
-/// The names of the columns of `source` and the positions of its hidden row
-/// identities, or `None` for a source that has none.
+/// The columns of a source of an alias list.
+struct Shape {
+    names: Vec<String>,
+    /// The positions of the hidden row identities among them.
+    hidden: Vec<usize>,
+}
+
+/// The columns of `source`, or `None` when they cannot be told.
 fn shape(
     source: &QuerySource,
     starred: bool,
     catalog: &Catalog,
     scope: &CteScope<'_>,
-) -> Result<Option<(Vec<String>, Vec<usize>)>, CassieError> {
+) -> Result<Option<Shape>, CassieError> {
     let found = match source {
         QuerySource::Collection(_) => {
             let fields = super::aliases::columns(source, &[], catalog, scope)?;
@@ -142,11 +255,13 @@ fn shape(
                     (physical == ROW_IDENTITY_COLUMN).then_some(index)
                 })
                 .collect();
-            Some((fields.into_iter().map(|(name, _)| name).collect(), hidden))
+            let names = fields.into_iter().map(|(name, _)| name).collect();
+            Some(Shape { names, hidden })
         }
-        QuerySource::Cte(name) => scope
-            .get(name)
-            .map(|binding| (binding.visible.clone(), binding.identities.clone())),
+        QuerySource::Cte(name) => scope.get(name).map(|binding| Shape {
+            names: binding.visible.clone(),
+            hidden: binding.identities.clone(),
+        }),
         QuerySource::Subquery { select, .. } => {
             let names = super::aliases::subquery_names(select, catalog, scope)?;
             let hidden = if starred {
@@ -154,7 +269,7 @@ fn shape(
             } else {
                 Vec::new()
             };
-            Some((names, hidden))
+            Some(Shape { names, hidden })
         }
         QuerySource::TableSample { source, .. } => return shape(source, starred, catalog, scope),
         _ => None,
@@ -180,7 +295,11 @@ pub(super) fn bind(
         return Ok((source, names));
     }
     let (mut source, starred) = reread_repeated_cte(source, alias, starred, scope);
-    let Some((columns, hidden)) = shape(&source, starred, catalog, scope)? else {
+    let Some(Shape {
+        names: columns,
+        hidden,
+    }) = shape(&source, starred, catalog, scope)?
+    else {
         return Ok((source, names));
     };
     if is_spread(&names, columns.len(), &hidden) {

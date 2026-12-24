@@ -186,10 +186,10 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
     let Some(table) = qualifier.last().map(IdentifierComponent::value) else {
         return;
     };
-    // A relation of exactly that name is meant before one that differs in case.
-    let exact = joined.names.iter().any(|other| other == table);
     let mut found = joined.quoted.iter().filter(|relation| {
-        if exact && relation.name != table {
+        // A qualifier of another case can name a subquery, a `WITH` query or a
+        // relation of an enclosing query.
+        if relation.name != table {
             return false;
         }
         let Some(start) = relation.path.len().checked_sub(qualifier.len()) else {
@@ -199,13 +199,11 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
             .iter()
             .zip(qualifier)
             .all(|(own, written)| {
-                // Only an unquoted spelling may differ in case.
+                // Only an unquoted schema name may differ in case.
                 own == written.value()
                     || (!written.is_delimited() && own.eq_ignore_ascii_case(written.value()))
             })
     });
-    // An unquoted spelling of another case still finds the only table it can
-    // mean, as it did before.
     let relation = found.next().filter(|_| found.next().is_none());
     let Some(relation) = relation else {
         return;

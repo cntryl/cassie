@@ -317,6 +317,9 @@ mod sequence_owner_renames;
 #[path = "sql_mutations/ddl/sequence_detach.rs"]
 mod sequence_detach;
 
+#[path = "sql_mutations/ddl/sequence_owner_columns.rs"]
+mod sequence_owner_columns;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 

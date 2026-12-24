@@ -1,3 +1,4 @@
+use super::super::sequence_default_dependents::same_relation;
 use super::schema_namespace_command::{
     object_in_schema, rewrite_relation_name_for_schema, RelationRenames,
 };
@@ -148,8 +149,9 @@ pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result
         .filter(|constraint| constraint.default_sequence_owned.is_owned())
     {
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            cassie.midge.delete_sequence(sequence)?;
-            cassie.catalog.unregister_sequence(sequence);
+            let sequence = cassie.midge.canonical_collection_name(sequence);
+            cassie.midge.delete_sequence(&sequence)?;
+            cassie.catalog.unregister_sequence(&sequence);
         }
     }
     for sequence in cassie
@@ -160,7 +162,7 @@ pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result
             sequence
                 .owned_by
                 .as_ref()
-                .is_some_and(|owner| crate::catalog::name_matches(&owner.table, table))
+                .is_some_and(|owner| same_relation(cassie, &owner.table, table))
         })
     {
         cassie.midge.delete_sequence(&sequence.name)?;
@@ -189,8 +191,9 @@ pub(super) fn drop_owned_column_sequences(
         })
     {
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            cassie.midge.delete_sequence(sequence)?;
-            cassie.catalog.unregister_sequence(sequence);
+            let sequence = cassie.midge.canonical_collection_name(sequence);
+            cassie.midge.delete_sequence(&sequence)?;
+            cassie.catalog.unregister_sequence(&sequence);
         }
     }
     for sequence in cassie
@@ -199,7 +202,7 @@ pub(super) fn drop_owned_column_sequences(
         .into_iter()
         .filter(|sequence| {
             sequence.owned_by.as_ref().is_some_and(|owner| {
-                crate::catalog::name_matches(&owner.table, table)
+                same_relation(cassie, &owner.table, table)
                     && crate::sql::ColumnIdentifierPath::stored_field_key(&owner.column)
                         == column_key
             })

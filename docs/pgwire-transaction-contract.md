@@ -278,8 +278,21 @@ wait that is canceled or reaches `statement_timeout` returns `57014` and claims 
 A wait cycle returns `40P01` to the statement that closes it, also when the two
 transactions use different isolation levels.
 
-A REPEATABLE READ `UPDATE`, `DELETE` or `MERGE` does not claim unique keys, and referential
-actions do not claim the child rows they change at either level.
+A REPEATABLE READ `UPDATE`, `DELETE` or `MERGE` does not claim unique keys.
+
+The child rows that `ON DELETE` and `ON UPDATE` actions change belong to the statement's
+transaction in the same way, at every level of the foreign keys
+([#2026](https://github.com/cntryl/cassie/issues/2026)). The statement claims them once
+it has found them, before it publishes. When another transaction owns one, the statement
+waits for it without the write gates and then runs again on the committed rows; the rows
+that its `WHERE` or join matched stay the same, but its `SET`, `DEFAULT` and `RETURNING`
+expressions are evaluated again, so a sequence can advance twice. A REPEATABLE READ
+statement fails with `40001` when the owner committed a change of that child row. Claims
+of child rows end like other row claims, also with `ROLLBACK TO SAVEPOINT`, and a wait
+cycle through them returns `40P01`. A REST document delete and a retention enforcement
+do not claim child rows: a transaction that holds one of them fails its foreign key check
+at `COMMIT` instead. Focused regressions are in
+[`referential_row_claims.rs`](../crates/cassie-e2e/tests/sql_mutations/constraints/foreign_keys/referential_row_claims.rs).
 
 Two writes outside SQL follow the rules of an autocommit statement: a REST document
 delete and an event replay batch. The delete waits for the owner of its row. The batch

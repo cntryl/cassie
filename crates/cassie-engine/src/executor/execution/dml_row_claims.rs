@@ -51,8 +51,15 @@ pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) expression_read: Option<Arc<crate::app::StatementDataRead>>,
     pub(super) join: Option<AdmittedJoin>,
-    _claim: Option<RowClaim>,
+    claim: Option<RowClaim>,
     _target_memory: QueryMemoryReservation,
+}
+
+impl AdmittedRows {
+    /// The owner of an autocommit statement's claims on the rows it matched.
+    pub(in crate::executor::execution) fn temporary_owner(&self) -> Option<Uuid> {
+        self.claim.as_ref().map(|claim| claim.owner)
+    }
 }
 
 /// Source rows and their statement-start target pairs. A target can occur in
@@ -247,7 +254,7 @@ fn admit(
         ids,
         expression_read,
         join,
-        _claim: claim,
+        claim,
         _target_memory: target_memory,
     }))
 }

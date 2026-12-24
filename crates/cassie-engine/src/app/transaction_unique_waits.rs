@@ -315,14 +315,27 @@ impl TransactionUniqueWaits {
         collection: &str,
         ids: &BTreeSet<String>,
     ) -> Result<RowKeyClaim, CassieError> {
-        let keys = ids
+        self.claim_row_set(owner, row_keys(collection, ids).collect())
+    }
+
+    /// Claims rows of several tables, all of them or none.
+    pub(crate) fn claim_rows_of_tables(
+        &self,
+        owner: Uuid,
+        rows: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<RowKeyClaim, CassieError> {
+        let keys = rows
             .iter()
-            .cloned()
-            .map(|id| RowTransactionKey {
-                collection: collection.to_ascii_lowercase(),
-                id,
-            })
-            .collect::<BTreeSet<_>>();
+            .flat_map(|(collection, ids)| row_keys(collection, ids))
+            .collect();
+        self.claim_row_set(owner, keys)
+    }
+
+    fn claim_row_set(
+        &self,
+        owner: Uuid,
+        keys: BTreeSet<RowTransactionKey>,
+    ) -> Result<RowKeyClaim, CassieError> {
         let mut state = self.state.lock();
         state.waits_for.remove(&owner);
         if let Some((key, blocker)) = keys.iter().find_map(|key| {
@@ -531,6 +544,17 @@ impl TransactionUniqueWaits {
 #[cfg(test)]
 #[path = "transaction_unique_waits_issue_tests.rs"]
 mod issue_tests;
+
+fn row_keys<'a>(
+    collection: &str,
+    ids: &'a BTreeSet<String>,
+) -> impl Iterator<Item = RowTransactionKey> + 'a {
+    let collection = collection.to_ascii_lowercase();
+    ids.iter().map(move |id| RowTransactionKey {
+        collection: collection.clone(),
+        id: id.clone(),
+    })
+}
 
 fn release_owner_state(state: &mut RegistryState, owner: Uuid) {
     if let Some(keys) = state.keys_by_owner.remove(&owner) {

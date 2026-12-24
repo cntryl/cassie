@@ -7,6 +7,9 @@ use super::{
     QueryError, Value,
 };
 
+#[path = "dml_insert_conflict_action.rs"]
+mod action;
+
 /// Like PostgreSQL, one INSERT ... ON CONFLICT DO UPDATE may not affect the
 /// same row twice, whether it inserted that row earlier in the statement or
 /// already updated it.
@@ -97,6 +100,21 @@ struct ConflictAssignmentContext<'a> {
     table: &'a str,
 }
 
+/// Where the subqueries of the action run.
+fn write_scope<'a>(
+    context: &'a InsertExecutionContext<'_>,
+    children: &'a dml_referential_actions::ChildRows,
+) -> super::super::dml_joined::ExecutionScope<'a> {
+    super::super::dml_joined::ExecutionScope {
+        cassie: context.cassie,
+        session: context.session,
+        params: context.params,
+        user_functions: context.user_functions,
+        controls: context.controls,
+        children,
+    }
+}
+
 /// Whether the `DO UPDATE ... WHERE` condition holds for the conflicting row.
 fn conflict_filter_holds(
     context: &InsertExecutionContext<'_>,
@@ -107,6 +125,15 @@ fn conflict_filter_holds(
     let Some(filter_expr) = conflict_filter else {
         return Ok(true);
     };
+    if filter_expr.contains_subquery() {
+        return match action::evaluate(context, existing_row, excluded_args, filter_expr)? {
+            Value::Bool(holds) => Ok(holds),
+            Value::Null => Ok(false),
+            _ => Err(QueryError::General(
+                "argument of WHERE must be type boolean".into(),
+            )),
+        };
+    }
     let filter_expr = crate::executor::execution::resolve_statement_exists(
         context.cassie,
         context.session,
@@ -137,15 +164,8 @@ fn apply_row_subqueries(
     if row_subqueries.is_empty() {
         return Ok(());
     }
-    let children = super::super::dml_referential_actions::ChildRows::default();
-    let scope = super::super::dml_joined::ExecutionScope {
-        cassie: context.cassie,
-        session: context.session,
-        params: context.params,
-        user_functions: context.user_functions,
-        controls: context.controls,
-        children: &children,
-    };
+    let children = dml_referential_actions::ChildRows::default();
+    let scope = write_scope(context, &children);
     for assignment in row_subqueries {
         let mut values =
             super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?;
@@ -185,25 +205,9 @@ fn resolved_conflict_payload(
     assignments: &[(String, Expr)],
     assignment_context: &ConflictAssignmentContext<'_>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
-    let children = super::super::dml_referential_actions::ChildRows::default();
-    let scope = super::super::dml_joined::ExecutionScope {
-        cassie: context.cassie,
-        session: context.session,
-        params: context.params,
-        user_functions: context.user_functions,
-        controls: context.controls,
-        children: &children,
-    };
-    let assignments = assignments
-        .iter()
-        .map(|(column, value)| {
-            super::super::dml_subqueries::resolve_statement_subqueries(&scope, value)
-                .map(|value| (column.clone(), value))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let (_read, _overlay) =
         crate::executor::execution::entrypoints::enter_statement_read(context.controls);
-    merged_conflict_payload(current, &assignments, assignment_context)
+    merged_conflict_payload(context, current, assignments, assignment_context)
 }
 
 /// The conflicting row as it is once this statement owns it.
@@ -342,6 +346,7 @@ fn conflict_existing_row(
 }
 
 fn merged_conflict_payload(
+    statement_context: &InsertExecutionContext<'_>,
     current_payload: &serde_json::Value,
     assignments: &[(String, Expr)],
     context: &ConflictAssignmentContext<'_>,
@@ -362,14 +367,23 @@ fn merged_conflict_payload(
             };
             continue;
         }
-        let value = conflict_assignment_value(
-            expr,
-            context.existing_row,
-            context.excluded_args,
-            context.params,
-            context.user_functions,
-            context.session,
-        )?;
+        let value = if expr.contains_subquery() {
+            action::evaluate(
+                statement_context,
+                context.existing_row,
+                context.excluded_args,
+                expr,
+            )?
+        } else {
+            conflict_assignment_value(
+                expr,
+                context.existing_row,
+                context.excluded_args,
+                context.params,
+                context.user_functions,
+                context.session,
+            )?
+        };
         apply_update_value(
             &mut merged_payload,
             field,

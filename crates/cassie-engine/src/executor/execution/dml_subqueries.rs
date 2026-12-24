@@ -159,15 +159,9 @@ fn should_defer_correlated_resolution(error: &QueryError) -> bool {
 }
 
 /// Replaces every uncorrelated subquery of `expr` by its value, read from the
-/// data as it was when the statement began. An expression without a subquery
-/// is returned unchanged.
-pub(super) fn resolve_statement_subqueries(
-    scope: &super::dml_joined::ExecutionScope<'_>,
-    expr: &Expr,
-) -> Result<Expr, QueryError> {
-    resolve_statement_subqueries_with_outer(scope, expr, &HashSet::new())
-}
-
+/// data as it was when the statement began. One that names a relation of
+/// `outer_qualifiers` stays. An expression without a subquery is returned
+/// unchanged.
 pub(super) fn resolve_statement_subqueries_with_outer(
     scope: &super::dml_joined::ExecutionScope<'_>,
     expr: &Expr,

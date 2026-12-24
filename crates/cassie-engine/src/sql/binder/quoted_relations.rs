@@ -10,8 +10,9 @@ use crate::sql::ColumnIdentifierPath;
 
 /// A joined table under its exact name.
 struct Relation {
-    /// Its name as written, and the alias that now stands for it.
+    /// Its name as written.
     name: String,
+    /// The alias that now stands for it.
     alias: String,
     /// The components of its resolved path.
     path: Vec<String>,
@@ -182,31 +183,26 @@ fn rewrite_name(name: &mut String, joined: &Joined) {
     let [qualifier @ .., column] = path.components() else {
         return;
     };
-    let relation = match qualifier {
-        [] => return,
-        [table] => {
-            let table = table.value();
-            if joined.names.iter().any(|other| other == table) {
-                return;
-            }
-            let mut folded = joined
-                .quoted
-                .iter()
-                .filter(|relation| relation.name.eq_ignore_ascii_case(table));
-            // An unquoted spelling of another case still finds the only table
-            // it can mean, as it did before.
-            folded.next().filter(|_| folded.next().is_none())
-        }
-        _ => joined.quoted.iter().find(|relation| {
-            let Some(start) = relation.path.len().checked_sub(qualifier.len()) else {
-                return false;
-            };
-            relation.path[start..]
-                .iter()
-                .zip(qualifier)
-                .all(|(own, written)| own.eq_ignore_ascii_case(written.value()))
-        }),
+    let Some(table) = qualifier.last().map(IdentifierComponent::value) else {
+        return;
     };
+    // A relation of exactly that name is meant before one that differs in case.
+    let exact = joined.names.iter().any(|other| other == table);
+    let mut found = joined.quoted.iter().filter(|relation| {
+        if exact && relation.name != table {
+            return false;
+        }
+        let Some(start) = relation.path.len().checked_sub(qualifier.len()) else {
+            return false;
+        };
+        relation.path[start..]
+            .iter()
+            .zip(qualifier)
+            .all(|(own, written)| own.eq_ignore_ascii_case(written.value()))
+    });
+    // An unquoted spelling of another case still finds the only table it can
+    // mean, as it did before.
+    let relation = found.next().filter(|_| found.next().is_none());
     let Some(relation) = relation else {
         return;
     };

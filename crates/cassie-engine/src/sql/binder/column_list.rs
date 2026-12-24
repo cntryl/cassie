@@ -135,7 +135,7 @@ fn shape(
     let found = match source {
         QuerySource::Collection(_) => {
             let fields = super::aliases::columns(source, &[], catalog, scope)?;
-            let hidden = fields
+            let hidden: Vec<usize> = fields
                 .iter()
                 .enumerate()
                 .filter_map(|(index, (_, physical))| {
@@ -200,9 +200,12 @@ pub(super) fn bind(
     if hidden.is_empty() && !renamed {
         return Ok((source, names));
     }
-    let names = spread(&columns, &hidden, &names, |column| {
-        ColumnIdentifierPath::stored_field_key(column)
-    });
+    let names = spread(
+        &columns,
+        &hidden,
+        &names,
+        ColumnIdentifierPath::stored_field_key,
+    );
     Ok((source, names))
 }
 

@@ -226,6 +226,12 @@ fn should_keep_a_volatile_default_the_new_type_can_hold() {
             "TEXT USING a::text",
             "text",
         ),
+        ("DATE DEFAULT CURRENT_DATE", "NAME USING a::text", "name"),
+        (
+            "TIMESTAMP DEFAULT now()",
+            "CHAR(40) USING a::char(40)",
+            "character",
+        ),
     ];
 
     for (declared, altered, type_name) in cases {

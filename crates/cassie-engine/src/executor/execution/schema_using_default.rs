@@ -294,10 +294,13 @@ fn assignable(source: &DataType, target: &DataType) -> bool {
 }
 
 /// Whether a `target` column can still evaluate the volatile default
-/// `expression`. A date or timestamp column reads either clock.
+/// `expression`. Every character column stores its text, and a date or
+/// timestamp column reads either clock.
 fn volatile_survives(expression: &str, target: &DataType) -> bool {
     let target = target.flattened();
     volatile_default_accepts(expression, target)
+        || (matches!(target, DataType::Name | DataType::Char { .. })
+            && volatile_default_accepts(expression, &DataType::Text))
         || (matches!(
             family(target),
             Some(Family::Date | Family::Timestamp | Family::TimestampTz)

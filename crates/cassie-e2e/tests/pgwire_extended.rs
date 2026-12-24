@@ -33,6 +33,12 @@ mod name_arguments;
 #[path = "pgwire_extended/catalogs/psql_list_commands.rs"]
 mod psql_list_commands;
 
+#[path = "pgwire_extended/catalogs/column_numbers.rs"]
+mod column_numbers;
+
+#[path = "pgwire_extended/catalogs/constraint_rows.rs"]
+mod constraint_rows;
+
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
 

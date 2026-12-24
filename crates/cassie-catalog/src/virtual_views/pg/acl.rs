@@ -3,7 +3,7 @@ use crate::catalog::{
     SchemaId,
 };
 use crate::object_identity::quote_identifier;
-use cassie_core::types::Value;
+use cassie_core::types::{SqlArray, Value};
 use std::collections::HashMap;
 
 #[must_use]
@@ -82,17 +82,13 @@ fn acl_value(
         .collect::<Vec<_>>();
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     if entries.is_empty() {
-        Value::Null
-    } else {
-        Value::String(format!(
-            "{{{}}}",
-            entries
-                .into_iter()
-                .map(|(_, grantee, privileges)| format!("{grantee}={privileges}/root"))
-                .collect::<Vec<_>>()
-                .join(",")
-        ))
+        return Value::Null;
     }
+    let entries = entries
+        .into_iter()
+        .map(|(_, grantee, privileges)| Value::String(format!("{grantee}={privileges}/root")))
+        .collect();
+    SqlArray::from_elements(entries).map_or(Value::Null, Value::Array)
 }
 
 fn selected_privilege_text(grant: &RoleObjectGrantMeta, is_schema: bool) -> String {

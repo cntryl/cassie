@@ -8,6 +8,14 @@ pub fn catalog_table_columns(name: &str) -> Option<Vec<(String, DataType)>> {
     if super::is_loaded_modules(name) {
         return Some(super::loaded_modules_columns());
     }
+    if super::is_available_extensions(name) {
+        return Some(
+            ["name", "default_version", "comment"]
+                .into_iter()
+                .map(|column| (column.to_owned(), DataType::Text))
+                .collect(),
+        );
+    }
     if super::object_identity::is_identify_object(name) {
         return Some(super::object_identity::identify_object_columns());
     }

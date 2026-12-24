@@ -35,6 +35,7 @@ mod identify;
 mod relation_tests;
 #[path = "object_identity/user_routines.rs"]
 mod user_routines;
+pub use user_routines::RoutineDescription;
 #[path = "object_identity/user_types.rs"]
 mod user_types;
 

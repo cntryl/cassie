@@ -475,7 +475,7 @@ fn should_recover_grants_after_local_restart() {
     let acl = restarted
         .execute_sql(
             &reader,
-            "SELECT namespace.nspacl, relation.relacl \
+            "SELECT namespace.nspacl::text, relation.relacl::text \
              FROM pg_catalog.pg_namespace AS namespace \
              CROSS JOIN pg_catalog.pg_class AS relation \
              WHERE namespace.nspname = 'public' \

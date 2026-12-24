@@ -8,6 +8,7 @@ use cassie_storage::adapter::Midge;
 
 use super::VirtualRow;
 use attributes::{attribute_row, AttributeSpec};
+use column_numbers::ColumnNumbers;
 
 use cassie_catalog::virtual_views::pg::{acl, attributes, type_identity};
 pub(super) use cassie_catalog::virtual_views::pg::{
@@ -18,6 +19,10 @@ pub(super) use cassie_catalog::virtual_views::pg::{
 pub(super) use cassie_catalog::virtual_views::row::{
     bool, bool_value, int, int_value, oid, string, text,
 };
+#[path = "virtual_views_pg/account_catalogs.rs"]
+pub(super) mod account_catalogs;
+#[path = "virtual_views_pg/column_numbers.rs"]
+pub(super) mod column_numbers;
 #[path = "virtual_views_pg/composite_catalogs.rs"]
 mod composite_catalogs;
 #[path = "virtual_views_pg/domain_catalogs.rs"]
@@ -31,12 +36,16 @@ pub(super) use index_definitions::{index_definition_by_name, index_definition_by
 mod type_rows;
 use type_rows::{builtin_type_rows, type_row_with_oid};
 
+fn text_array(name: &str) -> (String, DataType) {
+    (name.to_owned(), DataType::Array(Box::new(DataType::Text)))
+}
+
 pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         ("nspname".to_owned(), DataType::Name),
         int("nspowner"),
-        text("nspacl"),
+        text_array("nspacl"),
     ]
 }
 
@@ -54,7 +63,7 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
         bool("relhasindex"),
         text("relpersistence"),
         int("reltuples"),
-        text("relacl"),
+        text_array("relacl"),
         text("reloptions"),
         ("relchecks".to_owned(), DataType::SmallInt),
         bool("relhasrules"),
@@ -89,6 +98,8 @@ pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
         text("attstorage"),
         text("attcompression"),
         oid("attcollation"),
+        int("attstattarget"),
+        text_array("attacl"),
     ]
 }
 
@@ -149,6 +160,7 @@ pub(super) fn type_schema() -> Vec<(String, DataType)> {
         int("typtypmod"),
         oid("typrelid"),
         oid("typcollation"),
+        text("typdefault"),
     ]
 }
 
@@ -372,7 +384,11 @@ pub(super) fn pg_indexes(catalog: &Catalog, current_database: Option<&str>) -> V
         .collect()
 }
 
-pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub(super) fn pg_index(
+    numbers: &ColumnNumbers<'_>,
+    current_database: Option<&str>,
+) -> Vec<VirtualRow> {
+    let catalog = numbers.catalog();
     sorted_indexes(catalog)
         .into_iter()
         .filter(|index| {
@@ -395,9 +411,9 @@ pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec
                 bool_value("indisunique", index.unique),
                 bool_value("indisprimary", primary),
                 bool_value("indnullsnotdistinct", index.nulls_not_distinct()),
-                string("indkey", index_keys(catalog, &index)),
-                int_value("indnatts", index_attribute_count(catalog, &index)),
-                int_value("indnkeyatts", index_key_count(catalog, &index)),
+                string("indkey", index_keys(numbers, &index)),
+                int_value("indnatts", index_attribute_count(&index)),
+                int_value("indnkeyatts", index_key_count(&index)),
                 string("indoption", index_options(&index)),
                 bool_value("indisvalid", ready),
                 bool_value("indisready", ready),
@@ -424,7 +440,11 @@ pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec
         .collect()
 }
 
-pub(super) fn pg_attrdef(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub(super) fn pg_attrdef(
+    numbers: &ColumnNumbers<'_>,
+    current_database: Option<&str>,
+) -> Vec<VirtualRow> {
+    let catalog = numbers.catalog();
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
         if current_database
@@ -436,17 +456,20 @@ pub(super) fn pg_attrdef(catalog: &Catalog, current_database: Option<&str>) -> V
             continue;
         };
         let constraints = catalog.get_constraints(&collection.name);
-        for (index, field) in schema.fields.iter().enumerate() {
+        for field in &schema.fields {
             let Some(constraint) = constraint_for_field(&constraints, &field.name) else {
                 continue;
             };
             let Some(default) = constraint_default_expression(constraint, &field.data_type) else {
                 continue;
             };
+            let Some(number) = numbers.find(&collection.name, |name| name == field.name) else {
+                continue;
+            };
             rows.push(vec![
                 int_value("adrelid", relation_oid(catalog, &schema.collection)),
                 int_value("adrelid_oid", relation_oid(catalog, &schema.collection)),
-                int_value("adnum", index + 1),
+                int_value("adnum", number),
                 string("adbin", default.clone()),
                 string("adsrc", default),
             ]);
@@ -718,57 +741,36 @@ fn index_is_primary(catalog: &Catalog, index: &IndexMeta) -> bool {
             .all(|(left, right)| left.eq_ignore_ascii_case(right))
 }
 
-fn index_keys(catalog: &Catalog, index: &IndexMeta) -> String {
-    let Some(schema) = catalog.get_schema(&index.collection) else {
-        return String::new();
+fn index_keys(numbers: &ColumnNumbers<'_>, index: &IndexMeta) -> String {
+    let number = |field: String| {
+        numbers
+            .find(&index.collection, |candidate| {
+                crate::sql::ColumnIdentifierPath::same_stored_field(candidate, &field)
+            })
+            .unwrap_or(0)
+            .to_string()
     };
-    let keys = index
+    index
         .normalized_fields()
         .into_iter()
-        .map(|field| {
-            schema
-                .fields
-                .iter()
-                .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::same_stored_field(&candidate.name, &field)
-                })
-                .map_or_else(|| "0".to_string(), |position| (position + 1).to_string())
-        })
+        .map(number)
         .chain(
             index
                 .normalized_expressions()
                 .into_iter()
                 .map(|_| "0".to_string()),
         )
-        .chain(index.normalized_include_fields().into_iter().map(|field| {
-            schema
-                .fields
-                .iter()
-                .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::same_stored_field(&candidate.name, &field)
-                })
-                .map_or_else(|| "0".to_string(), |position| (position + 1).to_string())
-        }))
-        .collect::<Vec<_>>();
-    keys.join(" ")
+        .chain(index.normalized_include_fields().into_iter().map(number))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn index_key_count(catalog: &Catalog, index: &IndexMeta) -> usize {
-    let field_count = index.normalized_fields().len();
-    let expression_count = index.normalized_expressions().len();
-    if field_count + expression_count > 0 {
-        field_count + expression_count
-    } else {
-        index_keys(catalog, index)
-            .split_whitespace()
-            .filter(|key| !key.is_empty())
-            .count()
-            .saturating_sub(index.normalized_include_fields().len())
-    }
+fn index_key_count(index: &IndexMeta) -> usize {
+    index.normalized_fields().len() + index.normalized_expressions().len()
 }
 
-fn index_attribute_count(catalog: &Catalog, index: &IndexMeta) -> usize {
-    index_key_count(catalog, index) + index.normalized_include_fields().len()
+fn index_attribute_count(index: &IndexMeta) -> usize {
+    index_key_count(index) + index.normalized_include_fields().len()
 }
 
 fn index_options(index: &IndexMeta) -> String {

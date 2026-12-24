@@ -361,7 +361,7 @@ pub fn stored_relation_parts<L: UserTypeLookup + ?Sized>(
 
 /// Whether `schema.local` is the first matching user type on `search_order`.
 #[must_use]
-fn user_type_is_visible<L: UserTypeLookup + ?Sized>(
+pub(crate) fn user_type_is_visible<L: UserTypeLookup + ?Sized>(
     lookup: &L,
     database: &str,
     search_order: &[&str],

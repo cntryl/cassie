@@ -75,19 +75,51 @@ pub(crate) fn evaluate_lookup(
         return Some(user_by_oid(name, args, session));
     }
     match name.strip_prefix("pg_catalog.").unwrap_or(name) {
-        "pg_get_statisticsobjdef_columns" => {
-            // No extended-statistics objects are stored. Check oid input before lookup.
+        "pg_get_statisticsobjdef_columns" | "pg_conversion_is_visible" => {
+            // No extended statistics and no conversions are stored. Check the
+            // oid input all the same.
             return Some(oid_argument(name, args).map(|_| Value::Null));
         }
         "pg_relation_is_publishable" => {
-            return Some(relation_property(name, args, session, |scope, oid| {
-                scope.relation_is_publishable(oid)
-            }));
+            return Some(object_property(
+                ObjectIdKind::RegClass,
+                (name, args),
+                session,
+                |scope, oid| scope.relation_is_publishable(oid),
+            ));
         }
         "pg_table_is_visible" => {
-            return Some(relation_property(name, args, session, |scope, oid| {
-                scope.relation_is_visible(oid)
-            }));
+            return Some(object_property(
+                ObjectIdKind::RegClass,
+                (name, args),
+                session,
+                |scope, oid| scope.relation_is_visible(oid),
+            ));
+        }
+        "pg_type_is_visible" => {
+            return Some(object_property(
+                ObjectIdKind::RegType,
+                (name, args),
+                session,
+                |scope, oid| scope.type_is_visible(oid),
+            ));
+        }
+        "pg_function_is_visible" => {
+            return Some(object_property(
+                ObjectIdKind::RegProc,
+                (name, args),
+                session,
+                |scope, oid| scope.routine_is_visible(oid),
+            ));
+        }
+        // Relation sizes are not tracked, so an existing relation has none.
+        "pg_table_size" => {
+            return Some(object_property(
+                ObjectIdKind::RegClass,
+                (name, args),
+                session,
+                |_, _| None,
+            ));
         }
         _ => {}
     }
@@ -135,18 +167,16 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     Ok(Some(oid))
 }
 
-/// A property of the relation an OID or a name identifies; NULL for an OID
-/// that identifies none.
-fn relation_property(
-    name: &str,
-    args: &[Value],
+/// A property of the object an OID or a name of `kind` identifies; NULL for an
+/// OID that identifies none.
+fn object_property(
+    kind: ObjectIdKind,
+    (name, args): (&str, &[Value]),
     session: Option<&CassieSession>,
     property: impl FnOnce(&ObjectScope<'_>, u32) -> Option<bool>,
 ) -> Result<Value, QueryError> {
     let oid = if let [Value::String(text)] = args {
-        with_scope(session, |scope| {
-            scope.resolve_required(ObjectIdKind::RegClass, text)
-        })?
+        with_scope(session, |scope| scope.resolve_required(kind, text))?
     } else {
         let Some(oid) = oid_argument(name, args)? else {
             return Ok(Value::Null);

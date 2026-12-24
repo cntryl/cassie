@@ -466,7 +466,7 @@ fn should_report_direct_acl_privilege_state() {
     let acl = cassie
         .execute_sql(
             &root,
-            "SELECT namespace.nspacl, relation.relacl \
+            "SELECT namespace.nspacl::text, relation.relacl::text \
              FROM pg_catalog.pg_namespace AS namespace \
              CROSS JOIN pg_catalog.pg_class AS relation \
              WHERE namespace.nspname = 'public' \
@@ -649,7 +649,7 @@ fn should_return_null_for_catalog_acl_without_direct_grants() {
     let acl = cassie
         .execute_sql(
             &root,
-            "SELECT namespace.nspacl, relation.relacl \
+            "SELECT namespace.nspacl::text, relation.relacl::text \
              FROM pg_catalog.pg_namespace AS namespace \
              CROSS JOIN pg_catalog.pg_class AS relation \
              WHERE namespace.nspname = 'public' \

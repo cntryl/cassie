@@ -52,7 +52,10 @@ fn should_accept_a_name_column_for_every_text_argument() {
     });
 
     // Assert
-    let expected = statements.map(|(sql, row)| (sql, vec![row.split(' ').map(text).collect()]));
+    let expected = statements.map(|(sql, values)| {
+        let values: Vec<_> = values.split(' ').collect();
+        (sql, vec![row(&values)])
+    });
     assert_eq!(actual, expected);
 }
 

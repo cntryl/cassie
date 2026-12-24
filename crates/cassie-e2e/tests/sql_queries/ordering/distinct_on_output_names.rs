@@ -90,7 +90,7 @@ fn should_count_a_position_in_distinct_on() {
             numbers(&[&[1, 10], &[3, 20], &[2, 40]]),
         ),
         (
-            "SELECT DISTINCT ON (1) * FROM l ORDER BY 1",
+            "SELECT DISTINCT ON (1) * FROM (SELECT k, w FROM l) s ORDER BY 1",
             numbers(&[&[1, 10], &[2, 40], &[3, 20], &[4, 40]]),
         ),
         // The output at the position is a constant, which is no position.

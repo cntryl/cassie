@@ -6,14 +6,16 @@ use cassie::types::Value;
 
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
 
-/// `gi` declares an `id` and `g` does not.
-const SETUP: [&str; 6] = [
+/// `gi` declares an `id`, `g` does not, and the columns of `qc` need quotes.
+const SETUP: [&str; 8] = [
     "CREATE TABLE held (id INT PRIMARY KEY, n TEXT)",
     "CREATE TABLE gi (id INT PRIMARY KEY, x TEXT, n INT)",
     "CREATE TABLE g (x TEXT, y INT)",
-    "CREATE TABLE copied (c1 TEXT, c2 TEXT, c3 TEXT, c4 TEXT, c5 TEXT, c6 TEXT)",
+    "CREATE TABLE copied (c1 INT, c2 TEXT, c3 INT, c4 INT, c5 TEXT, c6 INT)",
     "INSERT INTO gi VALUES (1, 'a', 10), (2, 'b', 20)",
     "INSERT INTO g VALUES ('a', 1), ('b', 3)",
+    "CREATE TABLE qc (\"My Col\" TEXT, \"Num\" INT, num INT)",
+    "INSERT INTO qc VALUES ('q', 1, 3)",
 ];
 
 const RESET: [&str; 3] = [
@@ -57,7 +59,7 @@ const DELETES: [(&str, &str); 7] = [
     ),
 ];
 
-const UPDATES: [(&str, &str); 9] = [
+const UPDATES: [(&str, &str); 10] = [
     (
         "UPDATE held SET n = a.f FROM (SELECT gi.*, 'new' AS f FROM gi) a WHERE held.id = a.id",
         "1|new,2|new,3|c",
@@ -83,9 +85,9 @@ const UPDATES: [(&str, &str); 9] = [
         "1|new,2|new,3|c",
     ),
     (
-        "UPDATE held SET n = a.c FROM (SELECT q.*, 1 AS f FROM gi q(a, b, c)) a \
+        "UPDATE held SET n = a.b || a.c FROM (SELECT q.*, 1 AS f FROM gi q(a, b, c)) a \
          WHERE held.id = a.a",
-        "1|10,2|20,3|c",
+        "1|a10,2|b20,3|c",
     ),
     (
         "UPDATE held SET n = a.f || a.y || a.id \
@@ -97,6 +99,11 @@ const UPDATES: [(&str, &str); 9] = [
         "UPDATE held SET n = a.r || a.f FROM (SELECT g.*, 'new' AS f FROM g) a(q, r, f) \
          WHERE held.id = a.r",
         "1|1new,2|b,3|3new",
+    ),
+    (
+        "UPDATE held SET n = a.\"My Col\" || a.num FROM (SELECT qc.*, 'new' AS f FROM qc) a \
+         WHERE held.id = a.\"Num\"",
+        "1|q3,2|b,3|c",
     ),
     (
         "WITH a AS (SELECT gi.*, 'new' AS f FROM gi) \
@@ -142,10 +149,10 @@ const LATERALS: [(&str, &str); 3] = [
 const REPEATED: [(&str, &str); 5] = [
     (
         "WITH d AS (UPDATE held SET n = 'new' \
-         FROM (SELECT gi.*, h.x, h.n FROM gi JOIN gi h ON gi.id < h.id) s(p, q, r, o, m) \
+         FROM (SELECT gi.*, h.id, h.x FROM gi JOIN gi h ON gi.id < h.id) s(p, q, r, o, m) \
          WHERE held.id = s.p RETURNING s.*) \
          INSERT INTO copied (c1, c2, c3, c4, c5) SELECT * FROM d",
-        "1|a|10|b|20|NULL",
+        "1|a|10|2|b|NULL",
     ),
     (
         "WITH d AS (UPDATE held SET n = 'new' \
@@ -155,10 +162,10 @@ const REPEATED: [(&str, &str); 5] = [
     ),
     (
         "WITH d AS (DELETE FROM held \
-         USING (SELECT gi.x, h.x, h.n FROM gi JOIN gi h ON gi.id < h.id) s \
+         USING (SELECT gi.n, h.n, h.x FROM gi JOIN gi h ON gi.id < h.id) s \
          WHERE held.n = 'c' RETURNING *) \
          INSERT INTO copied (c1, c2, c3, c4, c5) SELECT * FROM d",
-        "3|c|a|b|20|NULL",
+        "3|c|10|20|b|NULL",
     ),
     (
         "WITH s AS (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id), \

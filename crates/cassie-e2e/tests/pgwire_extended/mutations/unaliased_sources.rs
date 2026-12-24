@@ -142,3 +142,24 @@ fn should_read_the_columns_of_a_source_whose_name_needs_quotes() {
     // Assert
     assert_eq!(found.as_slice(), expected.as_slice());
 }
+
+#[test]
+fn should_refuse_a_quoted_target_that_is_also_an_unaliased_source() {
+    // Arrange
+    let expected = QUOTED.map(|table| (table, Some("42712".to_owned())));
+
+    // Act
+    let found = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        prepare(&mut session).await;
+        let mut found = Vec::new();
+        for table in QUOTED {
+            let write = format!("UPDATE {table} SET n = 1 FROM {table}");
+            found.push((table, session.prepare_error(&write).await));
+        }
+        found
+    });
+
+    // Assert
+    assert_eq!(found.as_slice(), expected.as_slice());
+}

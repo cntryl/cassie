@@ -9,7 +9,7 @@ use super::super::{
     resolve_relation_path, virtual_views, BindingContext, Catalog, CollectionSchema, Expr,
     SelectItem,
 };
-use super::mutations::{names_cte, relation_key};
+use super::mutations::{collection_qualifier, names_cte, relation_key};
 use crate::sql::ast::{
     ArraySubscript, CommonTableExpression, CteQuery, DeleteStatement, IdentifierPath, MergeAction,
     MergeMatch, MergeStatement, MutationSourceField, ParsedStatement, QuerySource, QueryStatement,
@@ -375,6 +375,20 @@ fn qualifier(column: &ColumnIdentifierPath) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The full name of the table or view that `name` means, unless it names a
+/// `WITH` query.
+fn found_relation(
+    name: &IdentifierPath,
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<String> {
+    if names_cte(ctes, name) {
+        return None;
+    }
+    resolve_relation_path(name, catalog, context).ok()
+}
+
 /// A stored table that `name` means, unless it names a `WITH` query.
 fn stored_table(
     name: &IdentifierPath,
@@ -382,12 +396,7 @@ fn stored_table(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Option<(String, CollectionSchema)> {
-    let with_query = crate::sql::cte_identity::reference_name(name)
-        .is_some_and(|local| ctes.iter().any(|cte| cte.name == local));
-    if with_query {
-        return None;
-    }
-    let resolved = resolve_relation_path(name, catalog, context).ok()?;
+    let resolved = found_relation(name, ctes, catalog, context)?;
     if virtual_views::schema(&resolved).is_some()
         || catalog.get_view(&resolved).is_some()
         || catalog.is_materialized_projection(&resolved)
@@ -467,19 +476,14 @@ fn source_relations(
         }
         QuerySource::Collection(name) => {
             let local = crate::catalog::local_name(name);
-            let written = if names_cte(ctes, name) {
-                name.to_string()
-            } else {
-                local.clone()
-            };
             let mut names = vec![
-                relation_key(&written),
+                relation_key(&collection_qualifier(name, ctes)),
                 crate::catalog::canonical_identifier_component(&local),
             ];
-            let table = stored_table(name, ctes, catalog, context);
-            if let Some((resolved, _)) = &table {
-                names.extend(table_names(resolved));
+            if let Some(resolved) = found_relation(name, ctes, catalog, context) {
+                names.extend(table_names(&resolved));
             }
+            let table = stored_table(name, ctes, catalog, context);
             (names, table.map(|(_, schema)| schema.declares_id()))
         }
         QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {

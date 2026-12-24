@@ -563,10 +563,10 @@ fn should_replay_unapplied_vector_backfill_after_publication_interruption() {
 }
 
 #[test]
-fn should_replay_atomic_vector_backfill_after_data_commit_failure() {
+fn should_leave_nothing_of_a_vector_index_whose_data_commit_fails_once() {
     // Arrange
     use_local_storage();
-    let path = data_dir("vector_backfill_atomic_restart");
+    let path = data_dir("vector_backfill_failed_commit");
     let cassie = start_vector_cassie(&path);
     create_table(&cassie, "recover_backfill", false);
     run(
@@ -574,6 +574,7 @@ fn should_replay_atomic_vector_backfill_after_data_commit_failure() {
         "INSERT INTO recover_backfill (id, body) VALUES ('a', 'hello'), ('b', 'world')",
         vec![],
     );
+    let create = "CREATE INDEX recover_idx ON recover_backfill USING vector (embedding) WITH (source_field = body)";
     cassie_storage::adapter::set_document_write_storage_failures(
         cassie_storage::adapter::DocumentWriteStorageFailure::Fenced,
         1,
@@ -581,20 +582,22 @@ fn should_replay_atomic_vector_backfill_after_data_commit_failure() {
 
     // Act
     let session = cassie.create_session("tester", None);
-    let result = cassie.execute_sql(&session, "CREATE INDEX recover_idx ON recover_backfill USING vector (embedding) WITH (source_field = body)", vec![]);
-
-    // Assert
-    assert!(result.is_err());
-    assert!(matches!(
-        embedding_of(&cassie, "recover_backfill", "a"),
-        Value::Null
-    ));
-    assert!(matches!(
-        embedding_of(&cassie, "recover_backfill", "b"),
-        Value::Null
-    ));
+    let failed = cassie.execute_sql(&session, create, vec![]);
     drop(cassie);
     let cassie = reopen_without_provider_calls(&path);
+    let after_restart = ["a", "b"].map(|id| embedding_of(&cassie, "recover_backfill", id));
+    let index_after_restart = cassie
+        .midge
+        .get_vector_index("recover_backfill", "embedding")
+        .expect("vector metadata");
+    drop(cassie);
+    let cassie = start_vector_cassie(&path);
+    run(&cassie, create, vec![]);
+
+    // Assert
+    assert!(failed.is_err());
+    assert!(matches!(after_restart, [Value::Null, Value::Null]));
+    assert!(index_after_restart.is_none());
     assert_recovered_backfill(&cassie);
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);

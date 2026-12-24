@@ -7,7 +7,7 @@ use super::mutations::{
     row_image_fields, target_qualifier, JoinedScope,
 };
 use super::write_names::{self, Write};
-use crate::sql::ast::{DeleteStatement, Expr, IdentifierPath, QuerySource, UpdateStatement};
+use crate::sql::ast::{DeleteStatement, IdentifierPath, QuerySource, UpdateStatement};
 use cassie_runtime::CassieError;
 
 fn target_only_scope(

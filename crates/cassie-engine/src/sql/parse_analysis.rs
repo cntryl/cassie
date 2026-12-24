@@ -28,22 +28,34 @@ pub use type_functions::normalize as normalize_type_functions;
 /// arguments of `EXECUTE` none. Cassie explains no `DECLARE`.
 #[doc(hidden)]
 pub fn parameter_source(statement: &mut ParsedStatement) -> &mut ParsedStatement {
+    if !holds_parameter_source(&statement.statement) {
+        return statement;
+    }
     match statement.statement {
-        QueryStatement::Explain(ref mut explain)
-            if matches!(explain.statement.statement, QueryStatement::CreateTable(_)) =>
-        {
-            parameter_source(&mut explain.statement)
-        }
+        QueryStatement::Explain(ref mut explain) => parameter_source(&mut explain.statement),
         QueryStatement::SessionObject(SessionObjectStatement::DeclareCursor(ref mut declare)) => {
             &mut declare.query
         }
         QueryStatement::CreateTable(CreateTableStatement {
             as_query: Some(ref mut as_query),
             ..
-        }) if !matches!(as_query.query.statement, QueryStatement::SessionObject(_)) => {
-            &mut as_query.query
-        }
+        }) => &mut as_query.query,
         _ => statement,
+    }
+}
+
+/// Whether `statement` takes its parameters from a query that it holds.
+fn holds_parameter_source(statement: &QueryStatement) -> bool {
+    match statement {
+        QueryStatement::Explain(explain) => {
+            matches!(explain.statement.statement, QueryStatement::CreateTable(_))
+        }
+        QueryStatement::SessionObject(SessionObjectStatement::DeclareCursor(_)) => true,
+        QueryStatement::CreateTable(CreateTableStatement {
+            as_query: Some(as_query),
+            ..
+        }) => !matches!(as_query.query.statement, QueryStatement::SessionObject(_)),
+        _ => false,
     }
 }
 

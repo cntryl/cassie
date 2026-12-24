@@ -136,6 +136,8 @@ pub(crate) mod temporal;
 mod temporal_format;
 #[path = "filter/temporal_functions.rs"]
 mod temporal_functions;
+#[path = "filter/text_output.rs"]
+mod text_output;
 #[path = "filter/unary_numeric.rs"]
 mod unary_numeric;
 
@@ -722,7 +724,7 @@ fn cast_to_text(value: &ScalarValue) -> Option<String> {
     match value {
         ScalarValue::Bool(value) => Some(value.to_string()),
         ScalarValue::Int(value) => Some(value.to_string()),
-        ScalarValue::Float(value) => Some(value.to_string()),
+        ScalarValue::Float(value) => Some(crate::types::float_text::format(*value)),
         ScalarValue::Str(value) | ScalarValue::Json(value) => Some(value.clone()),
         ScalarValue::Array(value) => Some(value.to_nested_json().to_string()),
         ScalarValue::Typed(value) => Some(value.text()),

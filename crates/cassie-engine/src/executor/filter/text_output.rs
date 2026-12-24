@@ -1,0 +1,90 @@
+//! The text that `concat`, `concat_ws`, `format` and `quote_nullable` make of
+//! their arguments: the output function of each type in `PostgreSQL`, with the
+//! time zone and the styles of the session.
+
+use crate::types::extended::temporal::TemporalSession;
+use crate::types::{DataType, SqlArray};
+
+use super::{temporal, EvalContext, Expr, FunctionCall, RowAccess, Value};
+
+/// Replaces each argument that the function `name` writes out with its text.
+/// NULL stays NULL. The format string and the separator stay as they are,
+/// because both have to be text.
+pub(super) fn render_arguments<R: RowAccess + ?Sized>(
+    name: &str,
+    function: &FunctionCall,
+    row: &R,
+    context: EvalContext<'_>,
+    args: &mut [Value],
+) {
+    let skipped = match name {
+        "concat" | "quote_nullable" => 0,
+        "concat_ws" | "format" => 1,
+        _ => return,
+    };
+    // `quote_nullable` quotes the cast to text, which spells a boolean out.
+    let spells_boolean = name == "quote_nullable";
+    let mut session = None;
+    for (expression, value) in function.args.iter().zip(args).skip(skipped) {
+        if matches!(value, Value::Null | Value::String(_))
+            || (spells_boolean && matches!(value, Value::Bool(_)))
+        {
+            continue;
+        }
+        let session = session
+            .get_or_insert_with(|| temporal::session_of(temporal::context_controls(context)));
+        // Only a JSON document and an array do not say what type they have.
+        let declared = match (&*value, expression) {
+            (Value::Json(_) | Value::Array(_), Expr::Cast { data_type, .. }) => {
+                Some(data_type.clone())
+            }
+            (Value::Json(_) | Value::Array(_), _) => crate::executor::array_order::expression_type(
+                row,
+                expression,
+                context.user_functions,
+            ),
+            _ => None,
+        };
+        let declared = declared.as_ref().map(DataType::flattened);
+        *value = Value::String(output(value, declared, session));
+    }
+}
+
+/// The output of one value that is not NULL.
+fn output(value: &Value, declared: Option<&DataType>, session: &TemporalSession) -> String {
+    match value {
+        Value::Bool(value) => if *value { "t" } else { "f" }.to_owned(),
+        Value::Float64(value) => crate::types::float_text::format(*value),
+        Value::Typed(value) => value.text_in(session),
+        Value::Json(document) if declared == Some(&DataType::Jsonb) => {
+            crate::types::jsonb_format::format(document).unwrap_or_else(|_| document.to_string())
+        }
+        Value::Array(array) => array_output(array, declared, session)
+            .unwrap_or_else(|| super::functions::to_text(value)),
+        other => super::functions::to_text(other),
+    }
+}
+
+/// The array output of `array`, whose elements have the declared type, or the
+/// type of the first element that has one.
+fn array_output(
+    array: &SqlArray,
+    declared: Option<&DataType>,
+    session: &TemporalSession,
+) -> Option<String> {
+    let mut element = declared;
+    while let Some(DataType::Array(inner)) = element {
+        element = Some(inner.flattened());
+    }
+    let element = element
+        .filter(|element| !matches!(element, DataType::Null))
+        .cloned()
+        .or_else(|| {
+            array
+                .elements()
+                .iter()
+                .find_map(super::functions::array_element_type)
+        })
+        .unwrap_or(DataType::Text);
+    crate::types::array_value::format_text_in(array, &element, session)
+}

@@ -471,6 +471,11 @@ fn concat_operand_family(
         {
             return Ok(Some(OperandFamily::Json));
         }
+        if super::string_operators::is_typed_text(left, left_type)
+            || super::string_operators::is_typed_text(right, right_type)
+        {
+            return Ok(Some(OperandFamily::Text));
+        }
         return Err(CassieError::Execution(
             "operator does not exist: jsonb || incompatible operands".into(),
         ));
@@ -519,16 +524,6 @@ fn concat_operand_family(
     };
     let left = family(left, left_family);
     let right = family(right, right_family);
-    if [left, right].into_iter().flatten().any(|family| {
-        !matches!(
-            family,
-            OperandFamily::Numeric | OperandFamily::Boolean | OperandFamily::Text
-        )
-    }) {
-        return Err(CassieError::Unsupported(
-            "concatenation for this input layout remains pending under #793/#796".into(),
-        ));
-    }
     if left.is_some_and(|family| family != OperandFamily::Text)
         && right.is_some_and(|family| family != OperandFamily::Text)
     {

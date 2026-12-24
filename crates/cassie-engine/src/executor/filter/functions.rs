@@ -698,7 +698,7 @@ pub(super) fn to_text(value: &Value) -> String {
     }
 }
 
-fn array_element_type(value: &Value) -> Option<crate::types::DataType> {
+pub(super) fn array_element_type(value: &Value) -> Option<crate::types::DataType> {
     Some(match value {
         Value::Null | Value::Array(_) => return None,
         Value::Bool(_) => crate::types::DataType::Boolean,

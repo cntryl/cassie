@@ -117,13 +117,7 @@ pub(super) fn binary_scalar(
             super::json_extract::evaluate(left, right, *path, *as_text, *jsonb)?
         }
         BinaryOp::ByteaConcat => super::bytea_casts::concatenate(left, right)?,
-        BinaryOp::Concat => match (cast_to_text(left), cast_to_text(right)) {
-            (Some(mut left), Some(right)) => {
-                left.push_str(&right);
-                ScalarValue::Str(left)
-            }
-            _ => ScalarValue::Null,
-        },
+        BinaryOp::Concat => concatenate_text(left, right, controls),
         BinaryOp::And => left
             .predicate_result()?
             .and(right.predicate_result()?)
@@ -166,6 +160,25 @@ pub(super) fn binary_scalar(
         }
     };
     Ok(result)
+}
+
+/// `||` casts each side to text. A record is written in the styles of the
+/// session.
+fn concatenate_text(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> ScalarValue {
+    let text = |value: &ScalarValue| {
+        super::composite_cast::session_text(value, controls).or_else(|| cast_to_text(value))
+    };
+    match (text(left), text(right)) {
+        (Some(mut left), Some(right)) => {
+            left.push_str(&right);
+            ScalarValue::Str(left)
+        }
+        _ => ScalarValue::Null,
+    }
 }
 
 /// Integer operands divide with truncation toward zero, as in PostgreSQL;

@@ -39,6 +39,8 @@ pub mod data_policy_test_observer;
 
 #[path = "transactions/native_commit.rs"]
 mod native_commit;
+#[path = "transactions/native_open.rs"]
+mod native_open;
 use native_commit::commit_native_transaction;
 pub(in crate::adapter) use native_commit::native_commit_generation;
 #[path = "transactions/hash_stage.rs"]
@@ -852,63 +854,6 @@ impl Midge {
         #[cfg(any(test, feature = "storage-test-hooks"))]
         COLLECTION_FLUSH_FAMILY.set(Some(family.id()));
         self.engine.flush_cf(&family).map_err(CassieError::from)
-    }
-
-    pub(super) fn transaction(
-        &self,
-        family: StorageFamily,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.ensure_recovered()?;
-        let layout = self.ensure_families_ready()?;
-        match family {
-            StorageFamily::Schema => self.open_native_transaction(layout.schema.id(), mode),
-            StorageFamily::Data => self.database_tx(&self.default_database, mode),
-            StorageFamily::Temp => self.open_native_transaction(layout.temp.id(), mode),
-        }
-    }
-
-    pub(super) fn transaction_by_name(
-        &self,
-        family: &str,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.ensure_recovered()?;
-        let Some(cf) = self.engine.get_column_family(family) else {
-            return Err(CassieError::StorageMissingFamily(format!(
-                "required column family '{family}' is missing"
-            )));
-        };
-
-        self.open_native_transaction(cf.id(), mode)
-    }
-
-    fn open_native_transaction(
-        &self,
-        family: cntryl_midge::ColumnFamilyId,
-        mode: TransactionMode,
-    ) -> Result<cntryl_midge::Transaction, CassieError> {
-        self.publication.open_native(family, mode, || {
-            self.publication.ensure_recovered()?;
-            self.engine
-                .begin_tx(family, mode)
-                .map_err(CassieError::from)
-        })
-    }
-
-    pub(super) fn get_or_create_family(
-        &self,
-        family: StorageFamily,
-    ) -> Result<ColumnFamilyHandle, CassieError> {
-        let name = family.name();
-        if let Some(existing) = self.engine.get_column_family(name) {
-            return Ok(existing);
-        }
-
-        self.publication.ensure_recovered()?;
-        self.publication
-            .observe_native(self.engine.create_column_family(name))
-            .map_err(CassieError::from)
     }
 
     pub(super) fn begin_schema_readonly_tx(&self) -> Result<AdapterTransaction, CassieError> {

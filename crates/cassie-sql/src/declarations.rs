@@ -396,23 +396,120 @@ fn unique_name<A>(collection: &str, constraint: &FieldConstraint<A>) -> String {
         .unwrap_or_else(|| generated_constraint_name(collection, &constraint.field, "UNIQUE"))
 }
 
+/// Adds what `additions` declare to the record of each column. A record holds
+/// one foreign key, so a further key of a column gets a record of its own,
+/// after the first record, which keeps what else the column declares.
 pub fn merge_constraint_set<A>(
     existing: &mut Vec<FieldConstraint<A>>,
     additions: impl IntoIterator<Item = FieldConstraint<A>>,
 ) {
-    for addition in additions {
-        if !is_constraint_populated(&addition) {
+    for mut addition in additions {
+        let further_key = take_further_foreign_key(existing, &mut addition);
+        if is_constraint_populated(&addition) {
+            if let Some(current) = existing
+                .iter_mut()
+                .find(|entry| same_column(entry, &addition))
+            {
+                merge_constraint(current, addition);
+            } else {
+                existing.push(addition);
+            }
+        }
+        existing.extend(further_key);
+    }
+}
+
+/// Takes the foreign key out of `addition` when its column has one already, as
+/// a record of its own. A key that the column holds with the same target and
+/// actions, under the same name or with none given, is dropped instead.
+fn take_further_foreign_key<A>(
+    existing: &[FieldConstraint<A>],
+    addition: &mut FieldConstraint<A>,
+) -> Option<FieldConstraint<A>> {
+    addition.references_table.as_ref()?;
+    if !existing
+        .iter()
+        .any(|entry| entry.references_table.is_some() && same_column(entry, addition))
+    {
+        return None;
+    }
+    if existing.iter().any(|entry| declares_key(entry, addition)) {
+        addition.clear_foreign_key();
+        return None;
+    }
+    let mut further = FieldConstraint::new(addition.field.clone());
+    further.references_table = addition.references_table.take();
+    further.references_field = addition.references_field.take();
+    further.foreign_key_name = addition.foreign_key_name.take();
+    further.foreign_key_ordinal = addition.foreign_key_ordinal.take();
+    further.foreign_key_on_delete = addition.foreign_key_on_delete.take();
+    further.foreign_key_on_update = addition.foreign_key_on_update.take();
+    Some(further)
+}
+
+/// Names the foreign keys that `additions` bring to the table `collection` with
+/// the `existing` constraints, before the two are merged. No two keys of a
+/// table share a name: an unnamed key whose generated name is taken gets a
+/// numbered one, which is stored with it.
+///
+/// # Errors
+/// Returns a declared name that another key of the table has.
+pub fn name_new_foreign_keys<A>(
+    collection: &str,
+    existing: &[FieldConstraint<A>],
+    additions: &mut [FieldConstraint<A>],
+) -> Result<(), String> {
+    for index in 0..additions.len() {
+        let (earlier, rest) = additions.split_at_mut(index);
+        let Some(addition) = rest.first_mut() else {
+            break;
+        };
+        if addition.references_table.is_none()
+            || existing
+                .iter()
+                .chain(earlier.iter())
+                .any(|entry| declares_key(entry, addition))
+        {
             continue;
         }
-        if let Some(current) = existing.iter_mut().find(|entry| {
-            crate::column_identifier::ColumnIdentifierPath::stored_field_key(&entry.field)
-                == crate::column_identifier::ColumnIdentifierPath::stored_field_key(&addition.field)
-        }) {
-            merge_constraint(current, addition);
-        } else {
-            existing.push(addition);
+        let taken = |name: &str| {
+            existing.iter().chain(earlier.iter()).any(|entry| {
+                entry.references_table.is_some()
+                    && entry
+                        .foreign_key_constraint_name(collection)
+                        .eq_ignore_ascii_case(name)
+            })
+        };
+        if let Some(name) = &addition.foreign_key_name {
+            if taken(name) {
+                return Err(name.clone());
+            }
+            continue;
+        }
+        let generated = generated_constraint_name(collection, &addition.field, "FOREIGN KEY");
+        if taken(&generated) {
+            addition.foreign_key_name = (1..=existing.len() + index)
+                .map(|number| format!("{generated}{number}"))
+                .find(|name| !taken(name));
         }
     }
+    Ok(())
+}
+
+/// Whether `entry` already is the foreign key that `addition` declares.
+fn declares_key<A>(entry: &FieldConstraint<A>, addition: &FieldConstraint<A>) -> bool {
+    same_column(entry, addition)
+        && entry.references_table == addition.references_table
+        && entry.references_field == addition.references_field
+        && entry.foreign_key_on_delete == addition.foreign_key_on_delete
+        && entry.foreign_key_on_update == addition.foreign_key_on_update
+        && (addition.foreign_key_name.is_none()
+            || addition.foreign_key_name == entry.foreign_key_name)
+}
+
+fn same_column<A>(left: &FieldConstraint<A>, right: &FieldConstraint<A>) -> bool {
+    crate::column_identifier::ColumnIdentifierPath::stored_field_key(&left.field)
+        == crate::column_identifier::ColumnIdentifierPath::stored_field_key(&right.field)
 }
 
 fn is_constraint_populated<A>(constraint: &FieldConstraint<A>) -> bool {

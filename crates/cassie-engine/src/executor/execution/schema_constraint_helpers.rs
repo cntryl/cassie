@@ -7,6 +7,23 @@ pub(super) fn name_composite_primary_key(table: &str, additions: &mut [FieldCons
     ddl::assign_composite_primary_key_name(table, additions);
 }
 
+/// Names the foreign keys that a statement adds to `table`, and refuses a name
+/// that another key of the table has (`42710`).
+pub(in crate::executor::execution) fn name_foreign_keys(
+    table: &str,
+    existing: &[FieldConstraint],
+    additions: &mut [FieldConstraint],
+) -> Result<(), QueryError> {
+    crate::catalog::name_new_foreign_keys(table, existing, additions).map_err(|name| {
+        let relation = crate::catalog::local_name(table);
+        cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
+            "42710",
+            format!("constraint \"{name}\" for relation \"{relation}\" already exists"),
+        ))
+        .into()
+    })
+}
+
 pub(super) fn validate_constraint_index_attachment(
     cassie: &Cassie,
     table: &str,

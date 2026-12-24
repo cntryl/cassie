@@ -155,6 +155,34 @@ fn reject_unverifiable_legacy_default(
     Ok(())
 }
 
+/// The table's constraints with those of the added column, whose foreign keys
+/// are named. The column's own records are left out of the naming, so that a
+/// resumed statement gives its keys the names that it gave them before.
+fn merged_column_constraints(
+    cassie: &Cassie,
+    context: &AddColumnContext<'_>,
+) -> Result<Vec<crate::catalog::FieldConstraint>, QueryError> {
+    let mut merged = cassie.catalog.get_constraints(context.table);
+    let other_columns = merged
+        .iter()
+        .filter(|constraint| {
+            !crate::sql::ColumnIdentifierPath::same_stored_field(
+                &constraint.field,
+                context.column.field,
+            )
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut additions = context.column.constraints.to_vec();
+    super::schema_constraint_helpers::name_foreign_keys(
+        context.table,
+        &other_columns,
+        &mut additions,
+    )?;
+    crate::catalog::merge_constraint_set(&mut merged, additions);
+    Ok(merged)
+}
+
 fn apply_add_column_under_gates(
     cassie: &Cassie,
     context: &AddColumnContext<'_>,
@@ -165,8 +193,7 @@ fn apply_add_column_under_gates(
         if_not_exists,
         ..
     } = *context.column;
-    let mut merged_constraints = cassie.catalog.get_constraints(context.table);
-    crate::catalog::merge_constraint_set(&mut merged_constraints, constraints.to_vec());
+    let merged_constraints = merged_column_constraints(cassie, context)?;
     let default_value = cassie.domain_add_column_default(
         context.session,
         context.table,

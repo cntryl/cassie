@@ -662,6 +662,7 @@ fn alter_table_add_constraint(
             {
                 return Err(QueryError::General(message));
             }
+            schema_constraint_helpers::name_foreign_keys(table, &existing, &mut additions)?;
             cassie.validate_existing_check_and_not_null_rows(table, &additions)?;
             cassie.validate_existing_foreign_key_rows(table, &additions)?;
             let attached_index_name =

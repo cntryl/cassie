@@ -42,7 +42,15 @@ pub(super) fn parse_field_definition_for_table(
         );
     }
     let mut pending_constraint_name: Option<String> = None;
+    let mut further_keys = Vec::new();
     while let Some(token) = parts.next() {
+        // A record holds one foreign key, so a further one gets its own.
+        if token.eq_ignore_ascii_case("references") && constraint.references_table.is_some() {
+            let mut further = FieldConstraint::new(name.clone());
+            apply_references_constraint(&mut parts, &mut further, &mut pending_constraint_name)?;
+            further_keys.push(further);
+            continue;
+        }
         apply_field_constraint(
             &token,
             &mut parts,
@@ -79,10 +87,12 @@ pub(super) fn parse_field_definition_for_table(
         });
     }
 
+    let mut constraints = vec![constraint];
+    crate::declarations::merge_constraint_set(&mut constraints, further_keys);
     Ok(FieldDefinition {
         name: name.clone(),
         data_type,
-        constraints: vec![constraint],
+        constraints,
     })
 }
 

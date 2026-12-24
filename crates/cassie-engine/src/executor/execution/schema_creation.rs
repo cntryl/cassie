@@ -397,10 +397,15 @@ fn prepare_table_definition(
     } else {
         statement.fields.clone()
     };
-    let constraints = fields
+    let mut constraints = fields
         .iter()
         .flat_map(|field| field.constraints.iter().cloned())
         .collect::<Vec<_>>();
+    super::schema_command::schema_constraint_helpers::name_foreign_keys(
+        table,
+        &[],
+        &mut constraints,
+    )?;
     let schema = Schema {
         fields: fields
             .iter()

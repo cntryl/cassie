@@ -4,9 +4,36 @@ use super::{
     json_extract, temporal, BinaryOp, EvalContext, Expr, QueryError, RowAccess, ScalarValue,
 };
 
-#[cfg(test)]
-#[path = "json_extract_tree_tests.rs"]
-mod json_extract_tree_tests;
+#[path = "json_extract_tree.rs"]
+mod json_extract_tree;
+pub(crate) use json_extract_tree::constant_part;
+
+/// One of `->`, `->>`, `#>` and `#>>`.
+#[derive(Clone, Copy)]
+pub(super) struct JsonOperator {
+    /// The selector is a path of keys and indexes.
+    pub(super) path: bool,
+    pub(super) as_text: bool,
+    /// The left operand is JSONB.
+    pub(super) jsonb: bool,
+}
+
+impl JsonOperator {
+    fn of(op: &BinaryOp) -> Option<Self> {
+        match op {
+            BinaryOp::JsonExtract {
+                path,
+                as_text,
+                jsonb,
+            } => Some(Self {
+                path: *path,
+                as_text: *as_text,
+                jsonb: *jsonb,
+            }),
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn eval_binary_expr<R: RowAccess + ?Sized>(
     row: &R,
@@ -17,6 +44,9 @@ pub(super) fn eval_binary_expr<R: RowAccess + ?Sized>(
 ) -> Result<ScalarValue, QueryError> {
     if matches!(op, BinaryOp::And | BinaryOp::Or) {
         return eval_logical_expr(row, left, op, right, context);
+    }
+    if let Some(value) = json_extract_tree::evaluate(row, left, op, right, context)? {
+        return Ok(value);
     }
     let operand_context = if *op == BinaryOp::Power && context.memory.is_none() {
         EvalContext {
@@ -152,39 +182,46 @@ fn try_json_extract(
     let JsonDispatch::Continue(left_value, right_value) = dispatch else {
         return Ok(dispatch);
     };
-    let BinaryOp::JsonExtract {
-        path,
-        as_text,
-        jsonb,
-    } = op
-    else {
+    let Some(operator) = JsonOperator::of(op) else {
         return Ok(JsonDispatch::Continue(left_value, right_value));
     };
+    extract_from_text(left_value, operator, &right_value, context, controls)
+        .map(JsonDispatch::Handled)
+}
+
+/// Extracts from the text of a document.
+fn extract_from_text(
+    document: ScalarValue,
+    operator: JsonOperator,
+    selector: &ScalarValue,
+    context: EvalContext<'_>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<ScalarValue, QueryError> {
     let document = json_operand(
-        left_value,
+        document,
         true,
         controls.filter(|_| context.deletion_memory.is_some()),
     )?;
     if let (Some(controls), Some(owner)) = (controls, context.deletion_memory) {
         if let Some(value) = json_delete::controlled_extraction(
             document.value(),
-            &right_value,
-            *path,
-            *as_text,
-            *jsonb,
+            selector,
+            operator.path,
+            operator.as_text,
+            operator.jsonb,
             controls,
             owner,
         )? {
-            return Ok(JsonDispatch::Handled(value));
+            return Ok(value);
         }
     }
-    Ok(JsonDispatch::Handled(json_extract::evaluate(
+    json_extract::evaluate(
         document.value(),
-        &right_value,
-        *path,
-        *as_text,
-        *jsonb,
-    )?))
+        selector,
+        operator.path,
+        operator.as_text,
+        operator.jsonb,
+    )
 }
 
 fn try_json_delete<R: RowAccess + ?Sized>(

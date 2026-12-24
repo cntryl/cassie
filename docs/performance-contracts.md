@@ -330,6 +330,16 @@ functions and schema-qualified UDFs keep their required generic workspace. NULL,
 empty and multidimensional counts, cancellation and the default query budget
 are unchanged (#1337).
 
+`->`, `->>`, `#>` and `#>>` follow their selectors in the parsed document when a
+chain of them starts at a stored JSON or JSONB column or at a parameter. Only the
+selected part is written as text, so another extraction from the same row costs its
+own result and no copy of the document (#2056). With constant selectors the memory
+admitted before the expression runs is that of the selected part as well. Chains that
+start at a computed value, such as a cast or `||`, and columns that hold a document as
+text still read that text once for each extraction, and so do the `json_extract_path`
+functions. The `json_extract_1_field` and `json_extract_10_fields` shapes of
+`tier2_subsystem_operator_shapes` measure the cost of each further field.
+
 Cancellation and deadline checkpoints bracket storage/decode calls and row conversion, and
 check aggregate merge and adaptive replacement before success diagnostics. Checkpoints do not
 interrupt an individual Midge, decoder or native sorting call, so this contract specifies

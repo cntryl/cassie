@@ -32,8 +32,16 @@ pub(super) fn controlled_extraction(
     controls: &cassie_runtime::controls::QueryExecutionControls,
     owner: &super::EvaluationMemory,
 ) -> Result<Option<ScalarValue>, QueryError> {
-    raw_scan::extract::evaluate(document, selector, path, as_text, jsonb, controls, owner)
+    let operator = super::binary_expr::JsonOperator {
+        path,
+        as_text,
+        jsonb,
+    };
+    raw_scan::extract::evaluate(document, selector, operator, controls, owner)
 }
+
+pub(super) use raw_scan::extract::{render_part, select_part};
+pub(crate) use raw_scan::extract::{Document, Selection};
 
 pub(super) fn controlled_function_extraction(
     document: &str,

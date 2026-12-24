@@ -6,7 +6,7 @@ use super::{check_controls, Cell, QueryError, TypedBatch};
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::RowAccess;
-use crate::executor::expression_work::{expression_work, own_operand, Operand};
+use crate::executor::expression_work::{expression_work, extracted_part, own_operand, Operand};
 use crate::executor::filter;
 use crate::sql::ast::Expr;
 use crate::types::{ColumnName, DataType, Value};
@@ -61,6 +61,15 @@ fn cell_operand(batch: &TypedBatch, index: usize, lane: usize) -> Result<Operand
     }
 }
 
+/// Bytes that a copy of the cell holds outside its slot.
+fn cell_copy(batch: &TypedBatch, index: usize, lane: usize) -> Result<usize, CassieError> {
+    match batch.cell(index, lane).map_err(CassieError::from)? {
+        Cell::Text(text) => Ok(text.len()),
+        Cell::Scalar(value) => value_clone_bytes(value),
+        _ => Ok(0),
+    }
+}
+
 pub(super) struct Environment<'a> {
     pub(super) controls: &'a QueryExecutionControls,
     pub(super) params: &'a [Value],
@@ -80,16 +89,30 @@ impl Environment<'_> {
         check_controls(self.controls)?;
         let row_bytes = (0..batch.schema().len()).try_fold(
             mul(batch.schema().len(), size_of::<(ColumnName, Value)>())?,
-            |bytes, index| add(bytes, cell_operand(batch, index, lane)?.value),
+            |bytes, index| add(bytes, cell_copy(batch, index, lane)?),
         )?;
         // The lane's own copy, then what evaluating the expression over it can hold.
-        let work = expression_work(expr, &|expr| match expr {
+        let leaf = |expr: &Expr| match expr {
             Expr::Column(name) => match column_index(batch.schema(), name) {
                 Some(index) => cell_operand(batch, index, lane),
                 // A reference to a whole row copies each of its values.
                 None => Ok(Operand::plain(row_bytes)),
             },
             _ => own_operand(expr, self.params),
+        };
+        let document = |name: &str| {
+            let index = column_index(batch.schema(), name)?;
+            match batch.cell(index, lane) {
+                Ok(Cell::Scalar(Value::Json(document))) => Some(document),
+                _ => None,
+            }
+        };
+        // The evaluation below takes its controls from the session.
+        let controls = self
+            .session
+            .and_then(CassieSession::statement_execution_controls);
+        let work = expression_work(expr, &leaf, &|expr| {
+            extracted_part(expr, self.params, &document, controls)
         })?;
         let evaluation = add(add(work.operands, work.result)?, 1024)?;
         let memory = self

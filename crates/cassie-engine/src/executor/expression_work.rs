@@ -3,10 +3,12 @@
 //! Functions reserve the scratch of their own algorithms. This bounds what
 //! passes between expressions: the copies of the operands, and their results.
 use crate::executor::batch::RowAccess;
+use crate::executor::filter::{self, Document, Selection};
 use crate::sql::ast::Expr;
 use crate::types::Value;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{
-    add, data_type_clone_bytes, serialized_json_bytes, value_clone_bytes,
+    add, data_type_clone_bytes, mul, serialized_json_bytes, value_clone_bytes,
 };
 use cassie_runtime::CassieError;
 
@@ -61,12 +63,14 @@ struct Bound {
     result: Operand,
 }
 
-/// Bounds `expr`, given what each leaf copies.
+/// Bounds `expr`, given what each leaf copies, and what `part` says that an extraction
+/// reads of a document it does not copy.
 pub(crate) fn expression_work(
     expr: &Expr,
     leaf: &dyn Fn(&Expr) -> Result<Operand, CassieError>,
+    part: &dyn Fn(&Expr) -> Result<Option<Operand>, CassieError>,
 ) -> Result<ExpressionWork, CassieError> {
-    let bound = bound(expr, leaf)?;
+    let bound = bound(expr, leaf, part)?;
     Ok(ExpressionWork {
         operands: bound.operands,
         result: bound.result.value,
@@ -76,12 +80,19 @@ pub(crate) fn expression_work(
 fn bound(
     expr: &Expr,
     leaf: &dyn Fn(&Expr) -> Result<Operand, CassieError>,
+    part: &dyn Fn(&Expr) -> Result<Option<Operand>, CassieError>,
 ) -> Result<Bound, CassieError> {
+    if let Some(part) = part(expr)? {
+        return Ok(Bound {
+            operands: 0,
+            result: part.add(Operand::plain(RESULT_BYTES))?,
+        });
+    }
     let reads_values = matches!(expr, Expr::Function(_));
     let mut operands = 0;
     let mut result = leaf(expr)?.add(Operand::plain(RESULT_BYTES))?;
     expr.try_visit_children(|child| {
-        let child = bound(child, leaf)?;
+        let child = bound(child, leaf, part)?;
         let passed = if reads_values {
             child.result.value
         } else {
@@ -98,13 +109,41 @@ fn bound(
     Ok(Bound { operands, result })
 }
 
-/// [`expression_work`] over the values of `row`.
+/// The text of the part that `expr` extracts from a parsed document, if the selectors are
+/// constants. Holds for an evaluation with `controls`, which admits that part as it is written.
+pub(crate) fn extracted_part<'a>(
+    expr: &Expr,
+    params: &[Value],
+    document: &dyn Fn(&str) -> Option<&'a serde_json::Value>,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Option<Operand>, CassieError> {
+    let Some(controls) = controls else {
+        return Ok(None);
+    };
+    let bytes = match filter::constant_part(expr, params, document, controls)? {
+        Selection::Part(Document::Parsed(part)) => {
+            // JSONB writes a space after each comma and colon.
+            let spaced = if part.is_array() || part.is_object() {
+                2
+            } else {
+                1
+            };
+            mul(serialized_json_bytes(part)?, spaced)?
+        }
+        Selection::Missing => 0,
+        Selection::Part(Document::Text(_)) | Selection::Unsupported => return Ok(None),
+    };
+    Ok(Some(Operand::plain(bytes)))
+}
+
+/// [`expression_work`] over the values of `row`, for an evaluation with `controls` if given.
 pub(crate) fn row_expression_work<R: RowAccess + ?Sized>(
     expr: &Expr,
     params: &[Value],
     row: &R,
+    controls: Option<&QueryExecutionControls>,
 ) -> Result<ExpressionWork, CassieError> {
-    expression_work(expr, &|expr| match expr {
+    let leaf = |expr: &Expr| match expr {
         Expr::Column(name) => match row.get(name) {
             Some(value) => Operand::of(value),
             // A reference to a whole row copies each of its values.
@@ -115,6 +154,13 @@ pub(crate) fn row_expression_work<R: RowAccess + ?Sized>(
                 .map(Operand::plain),
         },
         _ => own_operand(expr, params),
+    };
+    let document = |name: &str| match row.get(name) {
+        Some(Value::Json(document)) => Some(document),
+        _ => None,
+    };
+    expression_work(expr, &leaf, &|expr| {
+        extracted_part(expr, params, &document, controls)
     })
 }
 
@@ -122,6 +168,7 @@ pub(crate) fn row_expression_work<R: RowAccess + ?Sized>(
 pub(crate) fn row_function_work<R: RowAccess + ?Sized>(
     arguments: &[Expr],
     row: &R,
+    controls: &QueryExecutionControls,
 ) -> Result<ExpressionWork, CassieError> {
     arguments.iter().try_fold(
         ExpressionWork {
@@ -129,7 +176,7 @@ pub(crate) fn row_function_work<R: RowAccess + ?Sized>(
             result: RESULT_BYTES,
         },
         |work, argument| {
-            let argument = row_expression_work(argument, &[], row)?;
+            let argument = row_expression_work(argument, &[], row, Some(controls))?;
             Ok(ExpressionWork {
                 operands: add(work.operands, add(argument.operands, argument.result)?)?,
                 result: add(work.result, argument.result)?,

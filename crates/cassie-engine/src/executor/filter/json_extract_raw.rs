@@ -1,5 +1,8 @@
 //! Checked selection of borrowed spans from a syntax-validated raw document.
-use cassie_runtime::accounted::compact_json::{OwnedJsonText, Progress as SinkProgress, Sink};
+use crate::executor::filter::binary_expr::JsonOperator;
+use cassie_runtime::accounted::compact_json::{
+    self, OwnedJsonText, Progress as SinkProgress, Sink,
+};
 use cassie_runtime::accounted::json_arena::raw_decode;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -65,7 +68,7 @@ pub(in crate::executor::filter) fn evaluate_function_path(
         .map_err(render::RenderError::from)
         .map_err(render::RenderError::into_query_error)?;
     let selected = follow(
-        &document[range],
+        Document::Text(&document[range]),
         segments.len(),
         |index| {
             Ok(match &segments[index] {
@@ -76,7 +79,7 @@ pub(in crate::executor::filter) fn evaluate_function_path(
         jsonb,
         controls,
     )?;
-    let Some(value) = selected else {
+    let Some(Document::Text(value)) = selected else {
         return Ok(ScalarValue::Null);
     };
     let output = render_selected_observing(value, as_text, jsonb, controls, function_copy_progress)
@@ -88,6 +91,45 @@ pub(in crate::executor::filter) fn evaluate_function_path(
         owner,
         "JSON path owner uses a different query tracker",
     )
+}
+
+/// A document, or a part of one, that selectors are applied to.
+#[derive(Clone, Copy)]
+pub(crate) enum Document<'a> {
+    Text(&'a str),
+    Parsed(&'a serde_json::Value),
+}
+
+/// The part of a document that a selector names.
+pub(crate) enum Selection<'a> {
+    /// The selector does not apply to documents. Evaluation without controls reports why.
+    Unsupported,
+    Missing,
+    Part(Document<'a>),
+}
+
+impl<'a> From<Option<Document<'a>>> for Selection<'a> {
+    fn from(part: Option<Document<'a>>) -> Self {
+        part.map_or(Self::Missing, Self::Part)
+    }
+}
+
+impl Document<'_> {
+    /// Validates the text of a document that comes from outside. Parsed ones are valid.
+    fn validated(
+        self,
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, crate::executor::QueryError> {
+        match self {
+            Self::Parsed(_) => Ok(self),
+            Self::Text(text) => {
+                let range = scan(text, controls)
+                    .map_err(render::RenderError::from)
+                    .map_err(render::RenderError::into_query_error)?;
+                Ok(Self::Text(&text[range]))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -105,119 +147,115 @@ enum Output {
 pub(in crate::executor::filter) fn evaluate(
     document: &crate::executor::filter::ScalarValue,
     selector: &crate::executor::filter::ScalarValue,
-    path: bool,
-    as_text: bool,
-    jsonb: bool,
+    operator: JsonOperator,
     controls: &QueryExecutionControls,
     owner: &crate::executor::filter::EvaluationMemory,
 ) -> Result<Option<crate::executor::filter::ScalarValue>, crate::executor::QueryError> {
     use crate::executor::filter::ScalarValue;
-    use crate::types::Value;
     if matches!(document, ScalarValue::Null) || matches!(selector, ScalarValue::Null) {
         return Ok(Some(ScalarValue::Null));
     }
     let ScalarValue::Json(document) = document else {
         return Ok(None);
     };
-    if path {
-        if let ScalarValue::Str(text) | ScalarValue::Json(text) = selector {
-            let range = scan(document, controls)
-                .map_err(render::RenderError::from)
-                .map_err(render::RenderError::into_query_error)?;
-            let current = &document[range];
-            let parsed = match super::super::owned_path::parse(text, controls) {
-                Ok(path) => path,
-                Err(crate::executor::QueryError::Cassie(CassieError::ArrayInput(_))) => {
-                    return Ok(None)
-                }
-                Err(error) => return Err(error),
-            };
-            if let Some(path) = parsed {
-                super::super::after_owned_path(controls)?;
-                let values = path.values();
-                let selected = follow(
-                    current,
-                    values.len(),
-                    |index| Ok(values[index].as_deref()),
-                    jsonb,
-                    controls,
-                )?;
-                return match selected {
-                    Some(value) => output(value, as_text, jsonb, controls, owner).map(Some),
-                    None => Ok(Some(ScalarValue::Null)),
-                };
+    match select_part(Document::Text(document), selector, operator, controls)? {
+        Selection::Unsupported => Ok(None),
+        Selection::Missing => Ok(Some(ScalarValue::Null)),
+        Selection::Part(part) => output(part, operator, controls, owner).map(Some),
+    }
+}
+
+/// Applies the selector of one operator. Neither operand is NULL.
+pub(in crate::executor::filter) fn select_part<'a>(
+    document: Document<'a>,
+    selector: &crate::executor::filter::ScalarValue,
+    operator: JsonOperator,
+    controls: &QueryExecutionControls,
+) -> Result<Selection<'a>, crate::executor::QueryError> {
+    use crate::executor::filter::ScalarValue;
+    if operator.path {
+        return match selector {
+            ScalarValue::Str(text) | ScalarValue::Json(text) => {
+                select_text_path(document, text, operator.jsonb, controls)
             }
-            if let Some(path) =
-                cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
-            {
-                super::super::after_owned_path(controls)?;
-                let selected = follow(
-                    current,
-                    path.len(),
-                    |index| path.get(index),
-                    jsonb,
-                    controls,
-                )?;
-                return match selected {
-                    Some(value) => output(value, as_text, jsonb, controls, owner).map(Some),
-                    None => Ok(Some(ScalarValue::Null)),
-                };
+            ScalarValue::Array(segments) => {
+                select_array_path(document, segments.elements(), operator.jsonb, controls)
             }
-            return Ok(None);
-        }
-        let ScalarValue::Array(segments) = selector else {
-            return Ok(None);
-        };
-        for value in segments.elements() {
-            controls.check_interruption()?;
-            if !matches!(value, Value::String(_) | Value::Null) {
-                return Ok(None);
-            }
-        }
-        let range = scan(document, controls)
-            .map_err(render::RenderError::from)
-            .map_err(render::RenderError::into_query_error)?;
-        let values = segments.elements();
-        let selected = follow(
-            &document[range],
-            values.len(),
-            |index| {
-                Ok(match &values[index] {
-                    Value::String(text) => Some(text.as_str()),
-                    _ => None,
-                })
-            },
-            jsonb,
-            controls,
-        )?;
-        return match selected {
-            Some(value) => output(value, as_text, jsonb, controls, owner).map(Some),
-            None => Ok(Some(ScalarValue::Null)),
+            _ => Ok(Selection::Unsupported),
         };
     }
     let selector = match selector {
         ScalarValue::Str(key) => Selector::Key(key),
         ScalarValue::Int(index) => Selector::Index(*index),
-        _ => return Ok(None),
+        _ => return Ok(Selection::Unsupported),
     };
-    let range = scan(document, controls)
-        .map_err(render::RenderError::from)
-        .map_err(render::RenderError::into_query_error)?;
-    let Some(value) = select_validated(&document[range], selector, jsonb, controls)
-        .map_err(render::RenderError::into_query_error)?
-    else {
-        return Ok(Some(ScalarValue::Null));
+    let document = document.validated(controls)?;
+    select_validated(document, selector, operator.jsonb, controls)
+        .map(Selection::from)
+        .map_err(render::RenderError::into_query_error)
+}
+
+/// Follows a path written as the text of a `TEXT[]`.
+fn select_text_path<'a>(
+    document: Document<'a>,
+    text: &str,
+    jsonb: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Selection<'a>, crate::executor::QueryError> {
+    let document = document.validated(controls)?;
+    let parsed = match super::super::owned_path::parse(text, controls) {
+        Ok(path) => path,
+        Err(crate::executor::QueryError::Cassie(CassieError::ArrayInput(_))) => {
+            return Ok(Selection::Unsupported)
+        }
+        Err(error) => return Err(error),
     };
-    output(value, as_text, jsonb, controls, owner).map(Some)
+    if let Some(path) = parsed {
+        super::super::after_owned_path(controls)?;
+        let values = path.values();
+        let segment = |index: usize| Ok(values[index].as_deref());
+        return follow(document, values.len(), segment, jsonb, controls).map(Selection::from);
+    }
+    if let Some(path) =
+        cassie_runtime::accounted::json_arena::parse_text_array_candidate(text, controls)?
+    {
+        super::super::after_owned_path(controls)?;
+        let segment = |index| path.get(index);
+        return follow(document, path.len(), segment, jsonb, controls).map(Selection::from);
+    }
+    Ok(Selection::Unsupported)
+}
+
+fn select_array_path<'a>(
+    document: Document<'a>,
+    segments: &[crate::types::Value],
+    jsonb: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Selection<'a>, crate::executor::QueryError> {
+    use crate::types::Value;
+    for value in segments {
+        controls.check_interruption()?;
+        if !matches!(value, Value::String(_) | Value::Null) {
+            return Ok(Selection::Unsupported);
+        }
+    }
+    let document = document.validated(controls)?;
+    let segment = |index: usize| {
+        Ok(match &segments[index] {
+            Value::String(text) => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    follow(document, segments.len(), segment, jsonb, controls).map(Selection::from)
 }
 
 fn follow<'a, 'b>(
-    mut current: &'a str,
+    mut current: Document<'a>,
     length: usize,
     mut segment: impl FnMut(usize) -> Result<Option<&'b str>, CassieError>,
     jsonb: bool,
     controls: &QueryExecutionControls,
-) -> Result<Option<&'a str>, crate::executor::QueryError> {
+) -> Result<Option<Document<'a>>, crate::executor::QueryError> {
     for index in 0..length {
         controls.check_interruption()?;
         let Some(segment) = segment(index)? else {
@@ -234,14 +272,53 @@ fn follow<'a, 'b>(
 }
 
 fn output(
-    value: &str,
-    as_text: bool,
-    jsonb: bool,
+    part: Document<'_>,
+    operator: JsonOperator,
     controls: &QueryExecutionControls,
     owner: &crate::executor::filter::EvaluationMemory,
 ) -> Result<crate::executor::filter::ScalarValue, crate::executor::QueryError> {
-    let output = render_selected(value, as_text, jsonb, controls)
-        .map_err(render::RenderError::into_query_error)?;
+    let output = match part {
+        Document::Parsed(value) => {
+            return render_part(value, operator.as_text, operator.jsonb, controls, owner)
+        }
+        Document::Text(text) => render_selected(text, operator.as_text, operator.jsonb, controls)
+            .map_err(render::RenderError::into_query_error)?,
+    };
+    adopt_output(
+        output,
+        operator.as_text,
+        controls,
+        owner,
+        "JSON extraction owner uses a different query tracker",
+    )
+}
+
+/// The result for a selected part of a parsed document. Only this part becomes text, in the
+/// spelling of JSONB when `canonical`.
+pub(in crate::executor::filter) fn render_part(
+    value: &serde_json::Value,
+    as_text: bool,
+    canonical: bool,
+    controls: &QueryExecutionControls,
+    owner: &crate::executor::filter::EvaluationMemory,
+) -> Result<crate::executor::filter::ScalarValue, crate::executor::QueryError> {
+    let output = match value {
+        serde_json::Value::Null if as_text => Output::Null,
+        serde_json::Value::String(text) if as_text => {
+            let mut sink = Sink::for_arena(controls)?;
+            sink.write(text, &mut |_| {})?;
+            Output::Text(sink.finish_output())
+        }
+        _ => {
+            let text = compact_json::serialize(value, controls)?;
+            Output::Text(if canonical {
+                render::render_value(text.as_str(), controls)
+                    .map_err(render::RenderError::into_query_error)?
+            } else {
+                text
+            })
+        }
+    };
     adopt_output(
         output,
         as_text,
@@ -336,11 +413,51 @@ fn select_observing<'a>(
     observe: impl FnMut(Progress),
 ) -> Result<Option<&'a str>, render::RenderError> {
     let range = scan_observing(source, controls, observe)?;
-    let token = &source[range];
-    select_validated(token, selector, jsonb, controls)
+    select_token(&source[range], selector, jsonb, controls)
 }
 
 fn select_validated<'a>(
+    document: Document<'a>,
+    selector: Selector<'_>,
+    jsonb: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Document<'a>>, render::RenderError> {
+    match document {
+        Document::Text(token) => {
+            Ok(select_token(token, selector, jsonb, controls)?.map(Document::Text))
+        }
+        Document::Parsed(value) => {
+            Ok(select_value(value, selector, jsonb, controls)?.map(Document::Parsed))
+        }
+    }
+}
+
+/// [`select_token`] for a parsed document.
+fn select_value<'a>(
+    document: &'a serde_json::Value,
+    selector: Selector<'_>,
+    jsonb: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Option<&'a serde_json::Value>, CassieError> {
+    use serde_json::Value;
+    controls.check_interruption()?;
+    let (values, index) = match (document, selector) {
+        (Value::Object(fields), Selector::Key(key) | Selector::Path(key)) => {
+            return Ok(fields.get(key))
+        }
+        (Value::Array(values), Selector::Index(index)) => (values, index),
+        (Value::Array(values), Selector::Path(index)) => match parse_index(index, controls)? {
+            Some(index) => (values, i64::from(index)),
+            None => return Ok(None),
+        },
+        (Value::Array(_) | Value::Object(_), _) => return Ok(None),
+        (_, Selector::Index(0 | -1)) if jsonb => return Ok(Some(document)),
+        _ => return Ok(None),
+    };
+    Ok(array_position(index, values.len()).and_then(|position| values.get(position)))
+}
+
+fn select_token<'a>(
     token: &'a str,
     selector: Selector<'_>,
     jsonb: bool,
@@ -368,19 +485,9 @@ fn array_element<'a>(
     index: i64,
     controls: &QueryExecutionControls,
 ) -> Result<Option<&'a str>, render::RenderError> {
-    let length = render::array_count(source, controls)?;
-    let length = i64::try_from(length).unwrap_or(i64::MAX);
-    let target = if index < 0 {
-        index.checked_add(length)
-    } else {
-        Some(index)
-    };
-    let Some(target) = target.and_then(|value| usize::try_from(value).ok()) else {
+    let Some(target) = array_position(index, render::array_count(source, controls)?) else {
         return Ok(None);
     };
-    if target >= usize::try_from(length).unwrap_or(usize::MAX) {
-        return Ok(None);
-    }
     let mut scanner = render::array_scanner(source, controls)?;
     let _consumed = scanner.next()?;
     for position in 0..=target {
@@ -394,6 +501,18 @@ fn array_element<'a>(
         }
     }
     Ok(None)
+}
+
+/// The position that `index` names in an array of `length`; negative ones count from its end.
+fn array_position(index: i64, length: usize) -> Option<usize> {
+    let position = if index < 0 {
+        index.checked_add(i64::try_from(length).unwrap_or(i64::MAX))?
+    } else {
+        index
+    };
+    usize::try_from(position)
+        .ok()
+        .filter(|position| *position < length)
 }
 
 fn parse_index(text: &str, controls: &QueryExecutionControls) -> Result<Option<i32>, CassieError> {

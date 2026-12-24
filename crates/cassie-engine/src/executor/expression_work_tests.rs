@@ -2,6 +2,7 @@ use super::{expression_work, row_expression_work, ExpressionWork, Operand, RESUL
 use crate::executor::batch::BatchRow;
 use crate::sql::ast::{BinaryOp, Expr, FunctionCall};
 use crate::types::{ColumnName, DataType, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::Arc;
 
 const TREE: Operand = Operand {
@@ -22,12 +23,16 @@ fn concat(left: Expr, right: Expr) -> Expr {
 }
 
 fn tree_work(expr: &Expr) -> ExpressionWork {
-    expression_work(expr, &|expr| {
-        Ok(match expr {
-            Expr::Column(_) => TREE,
-            _ => Operand::default(),
-        })
-    })
+    expression_work(
+        expr,
+        &|expr| {
+            Ok(match expr {
+                Expr::Column(_) => TREE,
+                _ => Operand::default(),
+            })
+        },
+        &|_| Ok(None),
+    )
     .expect("bound")
 }
 
@@ -75,10 +80,42 @@ fn should_leave_out_columns_the_expression_does_not_read() {
     let row = row();
 
     // Act
-    let read = row_expression_work(&column("a"), &[], &row).expect("bound");
-    let whole = row_expression_work(&column("t"), &[], &row).expect("bound");
+    let read = row_expression_work(&column("a"), &[], &row, None).expect("bound");
+    let whole = row_expression_work(&column("t"), &[], &row, None).expect("bound");
 
     // Assert
     assert_eq!(read.result, 5 + RESULT_BYTES);
     assert_eq!(whole.result, 1_005 + RESULT_BYTES);
+}
+
+#[test]
+fn should_charge_an_extraction_for_the_part_it_reads() {
+    // Arrange
+    let document = serde_json::json!({"wide": "x".repeat(4_000), "a": {"b": [1, "two"]}});
+    let row = BatchRow::new(vec![(ColumnName::from("doc"), Value::Json(document))]);
+    let limits = crate::config::CassieRuntimeLimits::default();
+    let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let params = [Value::String("a".to_owned())];
+    let work = |text: &str| {
+        let expr = crate::sql::parser::parse_expression(text).expect("expression");
+        row_expression_work(&expr, &params, &row, Some(&controls)).expect("bound")
+    };
+
+    // Act
+    let parts = [
+        ("doc ->> 'a'", 30),
+        ("doc -> $1 -> 'b' ->> 1", 5),
+        ("doc #>> '{a,b,0}'", 1),
+        ("doc ->> 'missing'", 0),
+    ]
+    .map(|(text, part)| (work(text), part));
+    let compared = work("doc ->> 'a' = 'x' AND doc ->> 'missing' = 'y'");
+    let unknown_selector = work("doc -> lower('A')");
+
+    // Assert
+    for (work, part) in parts {
+        assert_eq!((work.operands, work.result), (0, part + RESULT_BYTES));
+    }
+    assert!(compared.operands < 1_000, "{compared:?}");
+    assert!(unknown_selector.operands > 4_000, "{unknown_selector:?}");
 }

@@ -2,6 +2,7 @@
 //! without a copy of the document.
 use crate::config::CassieRuntimeLimits;
 use crate::executor::batch::BatchRow;
+use crate::executor::filter::json_scalar_leaf::document_copies;
 use crate::executor::filter::{
     evaluate_expr_value_with_context, EvalContext, EvaluationMemory, Expr, Value,
 };
@@ -80,11 +81,14 @@ fn controls(budget: usize) -> QueryExecutionControls {
 /// `outer`, those before it as `inner`.
 fn expression(text: &str, inner: bool, outer: bool) -> Expr {
     fn bind(expression: &mut Expr, inner: bool, outer: bool) {
-        if let Expr::Binary { left, op, .. } = expression {
-            if let BinaryOp::JsonExtract { jsonb, .. } = op {
-                *jsonb = outer;
-                bind(left, inner, inner);
-            }
+        if let Expr::Binary {
+            left,
+            op: BinaryOp::JsonExtract { jsonb, .. },
+            ..
+        } = expression
+        {
+            *jsonb = outer;
+            bind(left, inner, inner);
         }
     }
     let mut parsed = crate::sql::parser::parse_expression(text).expect("expression");
@@ -137,17 +141,22 @@ fn should_extract_the_same_value_from_a_parsed_document_as_from_its_text() {
             for (inner, outer) in [(false, false), (false, true), (true, false), (true, true)] {
                 let expression = expression(text, inner, outer);
                 let owner = EvaluationMemory::new(&controls).expect("owner");
-                let [from_text, from_tree] =
-                    [(None, None), (Some(&controls), Some(&owner))].map(|(controls, owner)| {
-                        evaluate_expr_value_with_context(
-                            &row,
-                            &expression,
-                            context(&functions, controls, owner),
-                        )
+                let [from_text, scanned, retained] = [
+                    (None, None),
+                    (Some(&controls), None),
+                    (Some(&controls), Some(&owner)),
+                ]
+                .map(|(controls, owner)| {
+                    let context = context(&functions, controls, owner);
+                    evaluate_expr_value_with_context(&row, &expression, context)
                         .map_err(|error| error.to_string())
-                    });
-                if from_text != from_tree {
-                    differences.push((document, text, (inner, outer), from_text, from_tree));
+                });
+                for from_tree in [scanned, retained] {
+                    if from_text != from_tree {
+                        let operators = (inner, outer);
+                        let results = (from_text.clone(), from_tree);
+                        differences.push((document, text, operators, results));
+                    }
                 }
             }
         }
@@ -183,6 +192,30 @@ fn should_retain_only_the_extracted_fields_of_a_document() {
     assert_eq!(fields, vec![Value::String("x".repeat(50)); 10]);
     assert!((500..document.len()).contains(&retained), "{retained}");
     assert!(peak < document.len(), "{peak}");
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_not_write_the_document_of_a_scanned_row_as_text() {
+    // Arrange
+    let functions = HashMap::new();
+    let row = row(&wide_document());
+    let controls = controls(10 * 1024 * 1024);
+    // A plain scan evaluates its expressions without an owner for their results.
+    let context = context(&functions, Some(&controls), None);
+    let before = document_copies();
+
+    // Act
+    let fields = (0..10)
+        .map(|field| {
+            let expression = expression(&format!("doc -> 'f{field}' ->> 'v'"), true, true);
+            evaluate_expr_value_with_context(&row, &expression, context).expect("field")
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(fields, vec![Value::String("x".repeat(50)); 10]);
+    assert_eq!(document_copies() - before, 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

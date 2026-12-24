@@ -191,7 +191,8 @@ pub(in crate::executor::execution) fn argument_scratch(
     params: &[Value],
     row: &BatchRow,
 ) -> Result<usize, QueryError> {
-    let work = crate::executor::expression_work::row_expression_work(expression, params, row)?;
+    let work =
+        crate::executor::expression_work::row_expression_work(expression, params, row, None)?;
     Ok(add(add(work.operands, work.result)?, 1024)?)
 }
 

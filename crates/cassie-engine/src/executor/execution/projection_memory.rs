@@ -46,7 +46,7 @@ pub(super) fn output_bytes(
         let mut evaluation = 0;
         // A value from an outer row is copied, whatever the projection moves.
         if copies_values || row.has_outer_scope() {
-            let values = values_work(row, projection)?;
+            let values = values_work(row, projection, controls)?;
             output = add(output, values.result)?;
             evaluation = values.operands;
         } else {
@@ -120,7 +120,11 @@ fn output_width(row: &BatchRow, projection: &[SelectItem]) -> usize {
 
 /// Heap bytes of the values one output row holds. An expression's result is
 /// bounded by the values it reads here and measured once it exists.
-fn values_work(row: &BatchRow, projection: &[SelectItem]) -> Result<ExpressionWork, CassieError> {
+fn values_work(
+    row: &BatchRow,
+    projection: &[SelectItem],
+    controls: &QueryExecutionControls,
+) -> Result<ExpressionWork, CassieError> {
     let mut whole = None;
     let mut row_values = || match whole {
         Some(bytes) => Ok(bytes),
@@ -138,8 +142,12 @@ fn values_work(row: &BatchRow, projection: &[SelectItem]) -> Result<ExpressionWo
                 SelectItem::Column { name, .. } => {
                     copied(row.get(name).map_or(Ok(0), value_clone_bytes)?)
                 }
-                SelectItem::Function { function, .. } => row_function_work(&function.args, row)?,
-                SelectItem::Expr { expr, .. } => row_expression_work(expr, &[], row)?,
+                SelectItem::Function { function, .. } => {
+                    row_function_work(&function.args, row, controls)?
+                }
+                SelectItem::Expr { expr, .. } => {
+                    row_expression_work(expr, &[], row, Some(controls))?
+                }
             };
             Ok(ExpressionWork {
                 // One item is evaluated at a time, beside the results before it.

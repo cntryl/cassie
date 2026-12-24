@@ -232,22 +232,34 @@ fn formatted_text_cast(
             }
         }
         if let ScalarValue::Str(text) = value {
-            let formatted = match source {
-                Some(DataType::Timestamp) => Some(crate::types::temporal::timestamp_text(text)),
-                Some(DataType::Time) => Some(crate::types::temporal::time_text(text)),
-                _ => None,
-            };
-            if let Some(formatted) = formatted {
-                return cast_scalar(
-                    &ScalarValue::Str(formatted.map_err(QueryError::General)?),
-                    target,
-                    controls,
-                )
-                .map(Some);
+            if let Some(formatted) = temporal_text(text, source) {
+                return cast_scalar(&ScalarValue::Str(formatted?), target, controls).map(Some);
             }
         }
     }
     Ok(None)
+}
+
+/// The text of a timestamp or a time that is held as text itself.
+fn temporal_text(text: &str, source: Option<&DataType>) -> Option<Result<String, QueryError>> {
+    let (formatted, kind) = match source? {
+        DataType::Timestamp => (
+            crate::types::temporal::timestamp_text(text),
+            ExtendedType::Timestamp { precision: None },
+        ),
+        DataType::Time => (
+            crate::types::temporal::time_text(text),
+            ExtendedType::Time { precision: None },
+        ),
+        _ => return None,
+    };
+    // `infinity`, a year outside 0001 to 9999 and `24:00:00` have no plain
+    // calendar value, only a typed one.
+    Some(formatted.or_else(|error| {
+        kind.parse_text(text)
+            .map(|value| value.text())
+            .map_err(|_| QueryError::General(error))
+    }))
 }
 
 fn float_input(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {

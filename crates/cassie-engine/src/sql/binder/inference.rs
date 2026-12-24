@@ -539,6 +539,9 @@ pub(super) fn schema_field_type(schema: &Schema, name: &str) -> Option<DataType>
                     == field_key
             })
         })
+        // Some lists name their fields by the key itself, which quotes a name
+        // such as `"Num"` already.
+        .or_else(|| schema.fields.iter().find(|field| field.name == field_key))
         .map(|field| field.data_type.clone())
 }
 

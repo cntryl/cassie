@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use super::worker_returns::WorkerSlot;
 use super::{QueryWorkerPermit, RuntimeState};
 
 #[derive(Debug, Default)]
@@ -11,7 +12,9 @@ pub(super) struct SchemaEpochTracker {
 pub struct RunningQueryGuard {
     pub(super) runtime: Arc<RuntimeState>,
     pub(super) schema_epoch: u64,
-    _permit: Option<QueryWorkerPermit>,
+    /// Empty for a statement without a worker, and while it waits for another
+    /// transaction.
+    pub(super) worker: WorkerSlot,
 }
 
 impl Drop for RunningQueryGuard {
@@ -75,7 +78,7 @@ impl RuntimeState {
         RunningQueryGuard {
             runtime: Arc::clone(self),
             schema_epoch,
-            _permit: permit,
+            worker: Arc::new(parking_lot::Mutex::new(permit)),
         }
     }
 

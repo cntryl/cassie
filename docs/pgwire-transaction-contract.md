@@ -81,9 +81,11 @@ within nested documents. `UPDATE` and `MERGE` claim both pre-write and
 staged post-write unique values; `DELETE` and `MERGE`-delete retain the
 pre-write values until the transaction resolves. The claim is made after the
 statement batch is prepared and before it is published. The waiter releases
-collection write gates while waiting, then rechecks every staged candidate
-against gated live constraint state before waiting on another owner or
-publishing. A committed duplicate returns `23505` without waiting on unrelated
+collection write gates, its query worker and its shared catalog publication
+guard [while waiting](#what-a-waiting-statement-holds-2069), then rechecks every
+staged candidate against gated live constraint state before waiting on another
+owner or publishing. It returns `40001` when the target table itself changed
+during the wait. A committed duplicate returns `23505` without waiting on unrelated
 unresolved keys. If the owner rolls back, the waiting `INSERT` rechecks the
 committed row state and reports a duplicate where it remains; if the owner
 commits a removal, the insert may proceed. The waiting `INSERT` does not evaluate
@@ -192,6 +194,26 @@ generation under the registry claim. [#1654](https://github.com/cntryl/cassie/is
 The registry is Cassie-side and in-memory. The focused update regressions are
 `should_preserve_concurrent_read_committed_column_updates` and
 `should_apply_overlapping_read_committed_increments_twice`.
+
+### What a waiting statement holds (#2069)
+
+A statement that waits for a row or a unique key of another transaction holds
+neither a query worker nor the shared catalog publication guard, because the
+owner may need either to end its transaction. It keeps its claims, its memory
+reservations and its blocking thread. It still counts in `running_queries`, and
+its cancellation and statement timeout still apply.
+
+After the wait, the statement first takes a worker and then the catalog guard,
+as a new statement does. A schema change holds a worker while it waits for the
+guard, so a statement that holds the guard must not wait for a worker. Woken
+statements queue for a worker in the order in which they woke. A freed worker goes
+to them and to queued new statements by turns, so many woken statements do not
+stall the next statement of the owner. The number of working statements never
+exceeds `CASSIE_MAX_QUERY_WORKERS`. A statement that is canceled or times out in
+this queue ends without a worker. Evidence is in
+[`row_wait_workers.rs`](../crates/cassie-e2e/tests/pgwire_extended/transactions/row_wait_workers.rs).
+
+A replay batch and a REST delete that wait for a row owner hold no query worker.
 
 ### Row ownership for DELETE and MERGE
 

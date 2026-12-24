@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use super::auth::LazyPasswordHash;
 use super::auth_rate_limit::AuthRateLimiter;
@@ -10,6 +11,10 @@ use super::{
 };
 use crate::embeddings::EmbeddingProvider;
 use cassie_runtime::controls::QueryExecutionControls;
+
+/// Interval at which an analysis that waits for a schema change re-checks
+/// cancellation and deadline. The end of the change wakes it at once.
+const ANALYSIS_WAIT_SLICE: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CassieRuntimeConfigState {
@@ -96,11 +101,24 @@ pub struct Cassie {
 }
 
 impl Cassie {
-    /// Runs an inspection against the admitted transaction catalog view.
+    /// Holds the catalog against publication, unless a schema change publishes
+    /// now. An analysis on a network thread needs this guard, because it must
+    /// not wait there for the end of an index build.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn try_hold_catalog_publication(
+        &self,
+    ) -> Option<parking_lot::RecursiveRwLockReadGuard<'_, ()>> {
+        self.catalog_publication.try_read()
+    }
+
+    /// Runs an inspection against the admitted transaction catalog view. It
+    /// blocks the thread while a schema change publishes.
     ///
     /// # Errors
     ///
-    /// Returns an error when descriptor admission or the inspection fails.
+    /// Returns an error when the statement is interrupted, or when descriptor
+    /// admission or the inspection fails.
     #[doc(hidden)]
     pub fn with_transaction_analysis_view<T, E>(
         &self,
@@ -111,7 +129,12 @@ impl Cassie {
     where
         E: From<cassie_runtime::CassieError>,
     {
-        let _publication = self.catalog_publication.read();
+        let _publication = loop {
+            controls.check_interruption()?;
+            if let Some(guard) = self.catalog_publication.try_read_for(ANALYSIS_WAIT_SLICE) {
+                break guard;
+            }
+        };
         let descriptor_owner = session
             .command_descriptor_snapshot(&self.publication_catalog, controls)
             .map_err(E::from)?;

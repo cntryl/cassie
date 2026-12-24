@@ -9,7 +9,9 @@ Use that report together with host disk measurements for `CASSIE_STORAGE_PATH`, 
 Deployment-profile evidence is advisory until a production owner records targets and thresholds for that profile.
 Pgwire and REST have transport-level connection caps, and SQL execution has a local query-worker
 cap through `CASSIE_MAX_QUERY_WORKERS`. Exhausted query permits return SQLSTATE `53300` and are
-released on completion or error. These local caps do not replace capacity planning, tenant
+released on completion or error. A statement that waits for a row or unique key of another
+transaction gives its worker up for the wait, so more statements can be open than workers exist.
+Pgwire connections and the shared query-memory budget bound them. These local caps do not replace capacity planning, tenant
 movement, or workload-specific benchmark thresholds.
 
 ## Signal Sources

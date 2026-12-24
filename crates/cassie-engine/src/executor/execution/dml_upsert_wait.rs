@@ -246,7 +246,7 @@ impl PendingUpsert<'_> {
         let context = RowWaitContext {
             cassie,
             session: self.session,
-            mutation: RowMutation::Upsert(statement),
+            mutation: RowMutation::Insert(statement),
             functions,
             admission_owner: self.identity,
         };

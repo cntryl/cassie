@@ -68,9 +68,15 @@ impl Drop for StatementCatalogReadScope {
 }
 
 impl Cassie {
-    /// Run only the row-registry wait without this engine's statement readers.
-    /// Returns whether a containing command may still depend on old bindings.
-    pub(crate) fn wait_without_statement_catalog(
+    /// Runs only the registry wait for another transaction, without this
+    /// engine's statement readers and without the query worker: the owner may
+    /// need either to end. Returns whether a containing command may still
+    /// depend on old bindings.
+    ///
+    /// Afterwards the worker comes first and the readers second, as at the start
+    /// of a statement. A schema change holds a worker while it waits for the
+    /// readers to leave, so a reader must never wait for a worker.
+    pub(crate) fn wait_without_statement_resources(
         &self,
         controls: &QueryExecutionControls,
         wait: impl FnOnce() -> Result<(), CassieError>,
@@ -94,8 +100,9 @@ impl Cassie {
         });
 
         // The registry releases its mutex before this call returns. A failed
-        // wait unwinds the command without competing for publication again.
-        wait()?;
+        // wait unwinds the command without competing for a worker or for
+        // publication again.
+        self.runtime.wait_without_worker(controls, wait)?;
         let Some((&first, remaining)) = positions.split_first() else {
             return Ok(enclosing_statement);
         };

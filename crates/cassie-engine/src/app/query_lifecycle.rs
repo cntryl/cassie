@@ -162,7 +162,7 @@ impl Cassie {
             );
             return result;
         }
-        let Some(running) = self.runtime.try_begin_running_query() else {
+        let Some(running) = self.runtime.try_begin_running_statement() else {
             session.reject_operation_admission();
             return Err(CassieError::Execution(
                 "query admission exhausted".to_owned(),
@@ -227,7 +227,7 @@ impl Cassie {
             );
             return result;
         }
-        let Some(running) = self.runtime.try_begin_running_query() else {
+        let Some(running) = self.runtime.try_begin_running_statement() else {
             session.reject_operation_admission();
             return Err(CassieError::Execution(
                 "query admission exhausted".to_owned(),
@@ -284,7 +284,7 @@ impl Cassie {
     ) -> Result<T, CassieError> {
         self.check_storage_recovery_required()?;
         let started = Instant::now();
-        let Some(running) = self.runtime.try_begin_running_query() else {
+        let Some(running) = self.runtime.try_begin_running_statement() else {
             session.reject_operation_admission();
             return Err(CassieError::Execution(
                 "query admission exhausted".to_owned(),

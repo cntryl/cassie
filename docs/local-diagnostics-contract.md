@@ -91,7 +91,7 @@ same object for embedded operators. The top-level fields include:
 | Field | Meaning |
 | --- | --- |
 | `uptime_seconds` | Local process uptime. |
-| `running_queries` | Currently admitted query workers. |
+| `running_queries` | Statements that run now, including those that wait for another transaction and hold no query worker meanwhile. |
 | `ready` | Current local startup state. |
 | `runtime` and `query` | Admission, cancellation, latency, and query outcome counters. |
 | `plan_cache`, `query_cache`, `execution_result_cache`, `feedback` | Cache occupancy, limits, and hit/miss or invalidation counters where applicable. |

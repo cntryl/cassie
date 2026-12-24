@@ -344,7 +344,9 @@ impl Cassie {
         let (worker, controls) = admission.map_or((None, None), |admission| {
             (Some(admission.worker), Some(admission.controls))
         });
-        let running_guard = self.pgwire_running_query(session, worker, recovery_required)?;
+        let running_guard = self
+            .pgwire_running_query(session, worker, recovery_required)?
+            .map(crate::runtime::RunningQueryGuard::on_this_thread);
         let controls = controls
             .unwrap_or_else(|| self.pgwire_query_controls(session, cancellation, query_started));
         #[cfg(test)]

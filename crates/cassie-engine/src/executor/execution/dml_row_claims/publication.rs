@@ -22,9 +22,9 @@ pub(in crate::executor::execution) enum RowMutation<'a> {
     Update(&'a UpdateStatement),
     Delete(&'a DeleteStatement),
     Merge(&'a MergeStatement),
-    /// `INSERT ... ON CONFLICT DO UPDATE`, whose inserted rows are evaluated
-    /// before the first wait.
-    Upsert(&'a InsertStatement),
+    /// `INSERT`, whose new rows are evaluated before the first wait, with the
+    /// update of its `ON CONFLICT` clause, if any.
+    Insert(&'a InsertStatement),
 }
 
 /// The parts of the update that an upsert applies to an existing row.
@@ -50,14 +50,14 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => &statement.table,
             Self::Delete(statement) => &statement.table,
             Self::Merge(statement) => &statement.table,
-            Self::Upsert(statement) => &statement.table,
+            Self::Insert(statement) => &statement.table,
         }
     }
 
     fn deletes_rows(self) -> bool {
         match self {
             Self::Delete(_) => true,
-            Self::Update(_) | Self::Upsert(_) => false,
+            Self::Update(_) | Self::Insert(_) => false,
             Self::Merge(statement) => statement
                 .clauses
                 .iter()
@@ -70,7 +70,7 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => (Some(statement), None, None),
             Self::Delete(_) => (None, None, None),
             Self::Merge(statement) => (None, Some(statement), None),
-            Self::Upsert(statement) => (None, None, Some(statement)),
+            Self::Insert(statement) => (None, None, Some(statement)),
         };
         let upsert_fields = upsert.into_iter().flat_map(|statement| {
             let (assignments, _, subqueries) = conflict_update(statement);
@@ -170,7 +170,7 @@ impl<'a> RowMutation<'a> {
                     })
                     || returning(&statement.returning)
             }
-            Self::Upsert(statement) => {
+            Self::Insert(statement) => {
                 let (assignments, filter, subqueries) = conflict_update(statement);
                 !subqueries.is_empty()
                     || filter.is_some_and(deferred)
@@ -189,7 +189,7 @@ impl<'a> RowMutation<'a> {
         match self {
             Self::Update(statement) => uses_default(&statement.assignments),
             Self::Delete(_) => false,
-            Self::Upsert(statement) => uses_default(conflict_update(statement).0),
+            Self::Insert(statement) => uses_default(conflict_update(statement).0),
             Self::Merge(statement) => statement.clauses.iter().any(|clause| match &clause.action {
                 MergeAction::Update { assignments, .. } => uses_default(assignments),
                 // INSERT can use a column's default even without a DEFAULT expression.
@@ -204,7 +204,7 @@ impl<'a> RowMutation<'a> {
             Self::Update(statement) => current.authorize_update(session, binding, statement),
             Self::Delete(statement) => current.authorize_delete(session, binding, statement),
             Self::Merge(statement) => current.authorize_merge(session, binding, statement),
-            Self::Upsert(statement) => current.authorize_insert(session, binding, statement),
+            Self::Insert(statement) => current.authorize_insert(session, binding, statement),
         })
     }
 }
@@ -288,7 +288,9 @@ impl RowWaitContext<'_> {
                 Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
-        let enclosing_statement = self.cassie.wait_without_statement_catalog(controls, wait)?;
+        let enclosing_statement = self
+            .cassie
+            .wait_without_statement_resources(controls, wait)?;
 
         if expected_target != self.published_target()?
             || expected_encoding != self.target_encoding()?

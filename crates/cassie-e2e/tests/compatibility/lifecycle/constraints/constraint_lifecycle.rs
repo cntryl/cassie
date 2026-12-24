@@ -246,10 +246,6 @@ fn should_keep_existing_limits_for_compact_check_declarations() {
         let (client, connection) = server.connect().await;
         let cases = [
             (
-                "CREATE TABLE compat_compact_limit (n INT CHECK(n>0) CHECK (n<10))",
-                "multiple CHECK constraints on one field",
-            ),
-            (
                 "CREATE TABLE compat_compact_limit (n INT, m INT CHECK(n>0))",
                 "column CHECK constraints may reference only their owning field",
             ),

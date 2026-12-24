@@ -15,12 +15,11 @@ use crate::types::DataType;
 /// of its type is not stored as that text.
 pub(super) fn assignment(expression: &mut Expr, types: &ResultTypes, target: &DataType) {
     let target = target.flattened();
-    let is_character = matches!(
-        target,
-        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    );
     // A parameter keeps the type that the client or its column gives it.
-    if !is_character || matches!(expression, Expr::Param(_)) || expression.is_default_assignment() {
+    if !is_character(target)
+        || matches!(expression, Expr::Param(_))
+        || expression.is_default_assignment()
+    {
         return;
     }
     let Some(source) = types
@@ -38,7 +37,15 @@ pub(super) fn assignment(expression: &mut Expr, types: &ResultTypes, target: &Da
     };
 }
 
-fn converts(source: &DataType, target: &DataType) -> bool {
+/// Whether a column of the type `target` stores text.
+pub(super) fn is_character(target: &DataType) -> bool {
+    matches!(
+        target.flattened(),
+        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    )
+}
+
+pub(super) fn converts(source: &DataType, target: &DataType) -> bool {
     match source {
         DataType::SmallInt
         | DataType::Int

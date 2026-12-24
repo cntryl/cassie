@@ -1,5 +1,6 @@
 //! Bind generated-source and nested array input identities in the concrete OID pass.
 use super::coalesce_results::ResultTypes;
+use super::common_element;
 use super::{
     BindingContext, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
@@ -8,7 +9,7 @@ use crate::sql::{
     ast::{CastIdentity, CommonTableExpression, CteQuery, FunctionCall, ParsedStatement},
     table_sources,
 };
-use crate::types::{extended::ExtendedType, DataType, Schema};
+use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
 
 #[path = "source_bindings_writes.rs"]
@@ -310,7 +311,7 @@ fn expression(
 ) -> Result<(), CassieError> {
     if let Expr::Cast {
         expr: child,
-        data_type: target @ DataType::Array(_),
+        data_type: target,
         ..
     } = expr
     {
@@ -343,7 +344,11 @@ fn expression(
     if let Expr::Function(function) = expr {
         return function_arguments(function, types, catalog, context, parameters);
     }
-    expr.try_visit_children_mut(|child| expression(child, types, catalog, context, parameters))
+    expr.try_visit_children_mut(|child| expression(child, types, catalog, context, parameters))?;
+    if let Expr::Binary { left, op, right } = expr {
+        super::character_comparison::qualify_arrays(op, left, right, types);
+    }
+    Ok(())
 }
 
 fn function_arguments(
@@ -353,7 +358,9 @@ fn function_arguments(
     context: &BindingContext,
     parameters: &[i32],
 ) -> Result<(), CassieError> {
-    typed_function_arguments(function, types, catalog, context, parameters, None)
+    typed_function_arguments(function, types, catalog, context, parameters, None)?;
+    super::character_comparison::qualify_search(function, types);
+    Ok(())
 }
 
 fn typed_function_arguments(
@@ -362,8 +369,9 @@ fn typed_function_arguments(
     catalog: &Catalog,
     context: &BindingContext,
     parameters: &[i32],
-    array_type: Option<&DataType>,
+    cast_type: Option<&DataType>,
 ) -> Result<(), CassieError> {
+    let array_type = cast_type.filter(|target| matches!(target, DataType::Array(_)));
     let constructor = function
         .name
         .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION);
@@ -376,19 +384,17 @@ fn typed_function_arguments(
     }
     let mut common = DataType::Null;
     if constructor {
-        for argument in &function.args {
-            if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-                continue;
-            }
-            if let Some(kind) = types.expression_type(argument) {
-                common = common_element(common, kind).ok_or_else(|| {
-                    cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
-                })?;
-            }
-        }
-        if common == DataType::Null {
-            common = DataType::Text;
-        }
+        let usage = if cast_type.is_some_and(super::text_assignment::is_character) {
+            common_element::Use::Text
+        } else {
+            common_element::Use::Elements
+        };
+        common = common_element::of(&function.args, usage, |argument| {
+            Ok::<_, CassieError>(types.expression_type(argument).unwrap_or(DataType::Null))
+        })?
+        .ok_or_else(|| {
+            cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
+        })?;
     }
     for argument in function.expressions_mut() {
         if constructor && array_type.is_some() {
@@ -410,36 +416,6 @@ fn typed_function_arguments(
         }
     }
     Ok(())
-}
-
-/// The type that `ARRAY[...]` gives elements of the types `left` and `right`.
-fn common_element(left: DataType, right: DataType) -> Option<DataType> {
-    match (left, right) {
-        (DataType::Array(left), DataType::Array(right)) => time_and_interval(&left, &right)
-            .or_else(|| common_element(*left, *right))
-            .map(|element| DataType::Array(Box::new(element))),
-        (left, right) => crate::executor::filter::temporal::arrays::common_type(&left, &right)
-            .or_else(|| cassie_binder::conditional::common_case_type(left, right)),
-    }
-}
-
-/// `interval` when one type is that and the other is `time`. Arrays of them have
-/// this common type, although a `time` beside an `interval` has none.
-fn time_and_interval(left: &DataType, right: &DataType) -> Option<DataType> {
-    let is_interval = |data_type: &&DataType| {
-        matches!(
-            data_type.flattened(),
-            DataType::Extended(ExtendedType::Interval { .. })
-        )
-    };
-    let is_time = |data_type: &DataType| {
-        matches!(
-            crate::executor::filter::temporal::arrays::kind(data_type),
-            Some(ExtendedType::Time { .. })
-        )
-    };
-    let interval = [left, right].into_iter().find(is_interval)?;
-    (is_time(left) || is_time(right)).then(|| interval.clone())
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {

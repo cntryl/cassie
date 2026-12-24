@@ -1,0 +1,104 @@
+use super::{array_of, of, Use};
+use crate::sql::ast::Expr;
+use crate::types::extended::ExtendedType;
+use crate::types::DataType;
+
+const fn varchar(length: Option<u32>) -> DataType {
+    DataType::Varchar { length }
+}
+
+const fn character(length: Option<u32>) -> DataType {
+    DataType::Char { length }
+}
+
+const fn timestamp(precision: Option<u8>) -> DataType {
+    DataType::Extended(ExtendedType::Timestamp { precision })
+}
+
+/// The common type of columns of the types `kinds`, beside a literal when
+/// `has_literal` is set.
+fn common(kinds: &[DataType], has_literal: bool, usage: Use) -> Option<DataType> {
+    let mut elements = (0..kinds.len())
+        .map(|index| Expr::Column(index.to_string()))
+        .collect::<Vec<_>>();
+    if has_literal {
+        elements.push(Expr::StringLiteral("a long literal".into()));
+    }
+    of(&elements, usage, |element| match element {
+        Expr::Column(name) => name
+            .parse::<usize>()
+            .map(|index| kinds[index].clone())
+            .map_err(|error| error.to_string()),
+        other => Err(format!("asked for the type of {other:?}")),
+    })
+    .expect("only columns are asked for")
+}
+
+#[test]
+fn should_keep_the_length_that_all_elements_have() {
+    // Arrange
+    let same = [varchar(Some(3)), varchar(Some(3))];
+    let nested = [array_of(varchar(Some(3)))];
+
+    // Act
+    let found = [
+        common(&same, false, Use::Elements),
+        common(&same, true, Use::Elements),
+        common(&nested, true, Use::Elements),
+    ];
+
+    // Assert
+    assert_eq!(
+        found,
+        [
+            Some(varchar(Some(3))),
+            Some(varchar(None)),
+            Some(array_of(varchar(None))),
+        ]
+    );
+}
+
+#[test]
+fn should_give_two_lengths_the_type_without_one() {
+    // Arrange
+    let bit = |length| DataType::Extended(ExtendedType::Bit { length });
+    let varbit = |length| DataType::Extended(ExtendedType::VarBit { length });
+    let pairs = [
+        [timestamp(Some(3)), DataType::Timestamp],
+        [bit(Some(3)), bit(Some(4))],
+        [bit(Some(3)), varbit(Some(9))],
+        [DataType::Boolean, DataType::Int],
+    ];
+
+    // Act
+    let found = pairs.map(|pair| common(&pair, false, Use::Elements));
+
+    // Assert
+    assert_eq!(
+        found,
+        [
+            Some(DataType::Timestamp),
+            Some(bit(None)),
+            Some(varbit(None)),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn should_keep_the_blanks_of_a_char_value_only_in_an_array_that_is_written() {
+    // Arrange
+    let first = [character(Some(5)), DataType::Text];
+    let last = [DataType::Text, character(Some(5))];
+
+    // Act
+    let read = common(&first, false, Use::Elements);
+    let written = [
+        common(&first, false, Use::Text),
+        common(&last, false, Use::Text),
+    ];
+
+    // Assert
+    assert_eq!(read, Some(DataType::Text));
+    assert_eq!(written, [Some(character(None)), Some(DataType::Text)]);
+}
